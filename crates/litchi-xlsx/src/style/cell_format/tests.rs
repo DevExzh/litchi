@@ -740,7 +740,7 @@ fn weight_counts_retained_records_and_strings() {
         assert_eq!(size_of::<Font>(), 88);
         assert_eq!(size_of::<Fill>(), 64);
         assert_eq!(size_of::<Border>(), 304);
-        assert_eq!(maximal.weight(), 3_664_176);
+        assert_eq!(maximal.weight(), 3_664_168);
     }
     assert!(
         maximal.weight() < MAX_RETAINED_WEIGHT,
@@ -981,21 +981,4 @@ fn alignment_justification_retains_false_and_absence() {
         format(&table, 2).alignment().unwrap().justify_last_line,
         None
     );
-}
-
-#[test]
-fn normal_style_protection_is_independent_of_cell_zero() {
-    for (base, cell) in [(true, false), (false, true)] {
-        let table = parse_table(&format!(
-            r#"<styleSheet xmlns="{S}">
-            <cellStyleXfs><xf/><xf><protection locked="{base}" hidden="1"/></xf></cellStyleXfs>
-            <cellXfs><xf xfId="1"><protection locked="{cell}"/></xf></cellXfs>
-            <cellStyles><cellStyle name="Normal" builtinId="0" xfId="1"/></cellStyles>
-            </styleSheet>"#
-        ));
-        let xf = format(&table, 0);
-        assert_eq!(xf.normal_protection().unwrap().locked(), Some(base));
-        assert_eq!(xf.normal_protection().unwrap().hidden(), Some(true));
-        assert_eq!(xf.protection().unwrap().locked(), Some(cell));
-    }
 }

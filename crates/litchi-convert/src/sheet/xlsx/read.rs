@@ -128,22 +128,6 @@ pub(in crate::sheet) fn read_for_xls(
     )
 }
 
-/// Resolve inherited protection before translating row and column defaults.
-pub(in crate::sheet) fn read_for_binary(
-    package: &Package,
-    recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
-    read_workbook(
-        package,
-        recorder,
-        StyleReader {
-            binary: true,
-            ..Default::default()
-        },
-        |_| {},
-    )
-}
-
 /// ODS needs both the effective cell format and the original type of ISO date strings.
 #[cfg(feature = "ods")]
 pub(in crate::sheet) fn read_for_ods(
@@ -151,43 +135,44 @@ pub(in crate::sheet) fn read_for_ods(
     recorder: &mut Recorder<'_>,
     record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
-    let source = package.workbook();
-    if source
-        .workbook_protection_metadata()
-        .map_err(|e| Error::read(FileFormat::Xlsx, e))?
-        .is_some_and(|p| {
-            p.workbook_verifier().is_some()
-                || p.revisions_verifier().is_some()
-                || p.revision_locked()
-        })
-    {
-        recorder.degraded(
-            Category::Protection,
-            Location::Document,
-            Reason::NotRepresentable,
-        )?;
-    }
+    if recorder.options().on_loss != crate::OnLoss::Fail {
+        let source = package.workbook();
+        if source
+            .workbook_protection_metadata()
+            .map_err(|e| Error::read(FileFormat::Xlsx, e))?
+            .is_some_and(|p| {
+                p.workbook_verifier().is_some()
+                    || p.revisions_verifier().is_some()
+                    || p.revision_locked()
+            })
+        {
+            recorder.degraded(
+                Category::Protection,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
 
-    let policy = source
-        .calculation_metadata()
-        .map_err(|e| Error::read(FileFormat::Xlsx, e))?;
-    if policy.properties().is_some_and(|p| {
-        p.iterative_calculation()
-            || !p.full_precision()
-            || p.calculation_mode() != litchi_xlsx::calculation_properties::Mode::Automatic
-    }) {
-        recorder.degraded(
-            Category::Calculation,
-            Location::Document,
-            Reason::NotRepresentable,
-        )?;
+        let policy = source
+            .calculation_metadata()
+            .map_err(|e| Error::read(FileFormat::Xlsx, e))?;
+        if policy.properties().is_some_and(|p| {
+            p.iterative_calculation()
+                || !p.full_precision()
+                || p.calculation_mode() != litchi_xlsx::calculation_properties::Mode::Automatic
+        }) {
+            recorder.degraded(
+                Category::Calculation,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
     }
     read_workbook(
         package,
         recorder,
         StyleReader {
             resolve_defaults: true,
-            ..Default::default()
         },
         None,
         record_date,
@@ -229,13 +214,6 @@ fn read_workbook(
         .map(differential)
         .collect();
     let positions = styles.read(&source, &mut workbook.styles);
-    if styles.binary {
-        styles.resolve_defaults = workbook
-            .styles
-            .cell_xfs
-            .iter()
-            .any(|xf| !xf.locked || xf.hidden);
-    }
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
         .styles()
         .map(|table| {
@@ -580,8 +558,6 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 #[derive(Default)]
 struct StyleReader {
     resolve_defaults: bool,
-    binary: bool,
-    implicit: u32,
 }
 
 impl StyleReader {
@@ -607,11 +583,6 @@ impl StyleReader {
                 && !styles.number_formats.iter().any(|(held, _)| *held == id)
             {
                 styles.number_formats.push((id, code.to_owned()));
-            }
-            if self.binary && index == 0 {
-                let normal = format.normal_protection();
-                styles.style_xfs[0].locked = normal.and_then(|p| p.locked()).unwrap_or(true);
-                styles.style_xfs[0].hidden = normal.and_then(|p| p.hidden()).unwrap_or(false);
             }
             let protection = format.protection();
             let xf = Xf {
@@ -641,16 +612,6 @@ impl StyleReader {
         if styles.cell_xfs.is_empty() {
             styles.cell_xfs.push(Xf::default());
         }
-        if self.binary {
-            let normal = &styles.style_xfs[0];
-            let zero = &styles.cell_xfs[0];
-            if (normal.locked, normal.hidden) != (zero.locked, zero.hidden) {
-                let mut implicit = zero.clone();
-                implicit.locked = normal.locked;
-                implicit.hidden = normal.hidden;
-                self.implicit = intern(&mut styles.cell_xfs, implicit);
-            }
-        }
         map
     }
 
@@ -678,7 +639,7 @@ impl StyleReader {
                     .get(index)
                     .filter(|span| span.first <= col)
                     .and_then(|span| span.xf)
-                    .unwrap_or(self.implicit)
+                    .unwrap_or(0)
             },
             _ => 0,
         }
@@ -738,9 +699,8 @@ fn read_dimensions(
     worksheet: &litchi_xlsx::Worksheet,
     sheet: &mut Sheet,
     style_handles: &HashMap<litchi_xlsx::Style, u32>,
-    reader: &StyleReader,
+    resolve_defaults: bool,
 ) -> std::result::Result<(), ReadError> {
-    let resolve_defaults = reader.resolve_defaults;
     let defaults = worksheet.defaults()?;
     let keep_visible = resolve_defaults && defaults.is_some_and(|d| d.hidden());
     if let Some(defaults) = defaults {
@@ -759,15 +719,9 @@ fn read_dimensions(
                 litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
                 _ => None,
             });
-        // BrtRowHdr distinguishes automatic height from a fixed point
-        // value. Other outputs retain the producer's descent-based layout.
-        let keep_height = if reader.binary {
-            row.explicit_custom_height()
-        } else {
-            row.custom_height()
-        };
         let info = RowInfo {
-            height: keep_height
+            height: row
+                .custom_height()
                 .then(|| {
                     row.height()
                         .map(|height| (height.get() * 20.0).round() as u16)
@@ -843,20 +797,7 @@ fn read_sheet(
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
-    read_dimensions(worksheet, sheet, style_handles, reader)?;
-    // The binary writer starts XF zero with its own default font.
-    // Freezing a producer's height cache when automatic layout is still
-    // appropriate can clip wrapped strings and even short formula rows.
-    let larger_default = reader.binary
-        && styles
-            .cell_xfs
-            .first()
-            .and_then(|xf| styles.fonts.get(xf.font as usize))
-            .is_some_and(|font| {
-                font.height > height(Some(litchi_xlsb::styles::Font::default().size))
-            });
-    let mut populated_row = None;
-    let mut measured = false;
+    read_dimensions(worksheet, sheet, style_handles, reader.resolve_defaults)?;
     if let Some(extent) = worksheet.stored_extent()? {
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
@@ -931,33 +872,6 @@ fn read_sheet(
                 },
                 _ => (Value::Blank, None),
             };
-            if reader.binary
-                && populated_row != Some(row)
-                && (!matches!(cell_value, Value::Blank) || formula.is_some())
-            {
-                populated_row = Some(row);
-                let source_row = worksheet.row(at.row())?;
-                // Preserve the measurement when a smaller base font would
-                // shrink the populated row. Other automatic rows stay automatic.
-                // The source measurement is advisory in either case.
-                if !source_row.explicit_custom_height()
-                    && source_row.descent().is_some()
-                    && let Some(height) = source_row.height()
-                {
-                    if larger_default {
-                        let twips = (height.get() * 20.).round() as u16;
-                        sheet.rows.entry(row).or_default().height = Some(twips);
-                    }
-                    if !measured {
-                        recorder.degraded(
-                            Category::Dimensions,
-                            Location::Row { sheet: index, row },
-                            Reason::Approximated,
-                        )?;
-                        measured = true;
-                    }
-                }
-            }
             sheet.cells.push(Cell {
                 row,
                 column,
@@ -1454,23 +1368,4 @@ fn read_features(
         setup.column_breaks = columns.breaks().iter().map(|brk| brk.id()).collect();
     }
     Ok(())
-}
-
-#[cfg(test)]
-#[test]
-fn matching_default_font_keeps_populated_rows_automatic_on_the_binary_route() {
-    let data = include_bytes!(
-        "../../../../../test-data/poi/test-data/spreadsheet/workbookProtection-sheet_password-2013.xlsx"
-    );
-    let package = Package::from_bytes(data).unwrap();
-    let options = crate::Options::new();
-    let mut rec = Recorder::new(&options);
-    let workbook = read_for_binary(&package, &mut rec).unwrap();
-    assert_eq!(workbook.sheets[0].rows.get(&0).and_then(|r| r.height), None);
-    assert!(
-        rec.finish(())
-            .report
-            .findings_in(Category::Dimensions)
-            .any(|f| f.reason == Reason::Approximated)
-    );
 }

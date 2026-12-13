@@ -165,7 +165,7 @@ pub fn xlsx_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read_for_binary(source, &mut recorder)?;
+    let workbook = xlsx::read::read(source, &mut recorder)?;
     let package = xlsb::write::write(&workbook, FileFormat::Xlsx, &mut recorder)?;
     Ok(recorder.finish(package))
 }

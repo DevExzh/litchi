@@ -748,7 +748,6 @@ pub(crate) struct FormatTable {
     fills: Box<[Fill]>,
     borders: Box<[Border]>,
     cell_formats: Box<[CellXf]>,
-    normal_protection: Option<Protection>,
     weight: usize,
 }
 
@@ -784,7 +783,6 @@ impl FormatTable {
             fills: fills.into_boxed_slice(),
             borders: borders.into_boxed_slice(),
             cell_formats: cell_formats.into_boxed_slice(),
-            normal_protection: None,
             weight: 0,
         };
         table.weight = table.measure();
@@ -946,13 +944,6 @@ impl Format {
     #[must_use]
     pub fn alignment(&self) -> Option<&Alignment> {
         self.record().alignment.as_ref()
-    }
-
-    /// Protection on the workbook's built-in Normal style. An unstyled
-    /// cell uses this independently of any explicit reference to cell XF zero.
-    #[must_use]
-    pub fn normal_protection(&self) -> Option<Protection> {
-        self.table.normal_protection
     }
 
     /// The record's own protection, when it authors one.

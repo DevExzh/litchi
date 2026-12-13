@@ -290,8 +290,7 @@ fn parses_checked_grid_defaults_and_effective_x14ac_descent() {
                     defaultRowHeight="16" customHeight="false" zeroHeight="true"
                     thickTop="1" thickBottom="true" outlineLevelRow="3"
                     outlineLevelCol="2" ac:dyDescent="0.2" future:keep="yes"/>
-                <x:sheetData><x:row r="2" ht="45" customHeight="0" ac:dyDescent="0.3"/><x:row r="3" ht="45" ac:dyDescent="0.25"/>
-                <x:row r="4" ht="45" customHeight="1" ac:dyDescent="0.25"/></x:sheetData>
+                <x:sheetData><x:row r="2" customHeight="0" ac:dyDescent="0.3"/></x:sheetData>
             </x:worksheet>"#
     );
     let store = parse(xml.as_bytes(), || Ok(None)).expect("valid worksheet defaults");
@@ -311,17 +310,6 @@ fn parses_checked_grid_defaults_and_effective_x14ac_descent() {
     let row = store.row(RowIndex::new(1).expect("row 2"));
     assert_eq!(row.descent().map(layout::Descent::get), Some(0.3));
     assert!(row.custom_height());
-    assert!(!row.explicit_custom_height());
-    assert!(
-        !store
-            .row(RowIndex::new(2).unwrap())
-            .explicit_custom_height()
-    );
-    assert!(
-        store
-            .row(RowIndex::new(3).unwrap())
-            .explicit_custom_height()
-    );
 }
 
 #[test]

@@ -64,8 +64,8 @@ impl StylesWriter {
             borders: vec![Border::default()],
             cell_xfs: Vec::new(),
             named: Vec::new(),
-            default_protection: LOCKED,
-            normal_protection: LOCKED,
+            default_protection: 0,
+            normal_protection: 0,
             number_formats: Vec::new(),
             dxfs: Vec::new(),
         }
@@ -141,7 +141,7 @@ impl StylesWriter {
     ///
     /// The returned index includes the writer's built-in default XF at zero.
     pub fn add_cell_xf(&mut self, format: CellFormat) -> usize {
-        self.cell_xfs.push((format, LOCKED, 0));
+        self.cell_xfs.push((format, self.normal_protection, 0));
         self.cell_xfs.len()
     }
 
@@ -841,6 +841,8 @@ mod tests {
     #[test]
     fn explicit_protection_changes_only_the_selected_binary_format() {
         let mut styles = StylesWriter::new();
+        styles.set_normal_protection(true, false);
+        styles.set_cell_xf_protection(0, true, false).unwrap();
         let first = styles.add_cell_xf(CellFormat::default());
         let last = styles.add_cell_xf(CellFormat::default());
         styles.set_cell_xf_protection(first, false, true).unwrap();

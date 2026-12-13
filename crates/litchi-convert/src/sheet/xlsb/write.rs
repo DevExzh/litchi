@@ -130,8 +130,6 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         || fill.gradient
         || border.diagonal.style != LineStyle::None;
     let mut format = Format::default();
-    format.locked = Some(xf.locked);
-    format.formula_hidden = Some(xf.hidden);
     format.bold = Some(font.bold);
     format.italic = Some(font.italic);
     format.strike = Some(font.strike);
@@ -166,60 +164,28 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
     (format, lossy)
 }
 
-// Large sheets can exceed the post-write formatting limit. Register
-// protection up front for those sheets, and otherwise keep the normal
-// format edit path so its number, font and alignment mappings survive.
-fn stream_cells(sheet: &crate::sheet::model::Sheet, source: FileFormat) -> bool {
-    source == FileFormat::Ods
-        || (sheet.cells.len() > MAX_FORMATTED_CELLS
-            && sheet
-                .cells
-                .iter()
-                .filter(|cell| cell.xf != 0)
-                .nth(MAX_FORMATTED_CELLS)
-                .is_some())
-}
-
 fn register_styles(
     workbook: &Workbook,
     source: FileFormat,
     builder: &mut Builder,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u32>> {
-    if source == FileFormat::Xlsx
-        && let Some(normal) = workbook.styles.style_xfs.first()
+    if source == FileFormat::Ods
+        && let Some(xf) = workbook.styles.cell_xfs.first()
     {
-        builder
-            .styles_mut()
-            .set_normal_protection(normal.locked, normal.hidden);
-    }
-    let default = workbook.styles.cell_xfs.first();
-    if let Some(xf) = default {
+        builder.styles_mut().set_normal_protection(true, false);
         builder
             .styles_mut()
             .set_cell_xf_protection(0, xf.locked, xf.hidden)
             .map_err(write_error)?;
     }
-    let changed_default = default.is_some_and(|xf| !xf.locked || xf.hidden);
-    let explicit = workbook
-        .styles
-        .cell_xfs
-        .iter()
-        .any(|xf| !xf.locked || xf.hidden);
     let mut references = BTreeMap::new();
     for (sheet, value) in workbook.sheets.iter().enumerate() {
         // ODF repeats can cover entire columns. Emit their shared formats
         // alongside the values in the initial stream.
-        if (source == FileFormat::Ods || explicit) && stream_cells(value, source) {
+        if source == FileFormat::Ods {
             for cell in &value.cells {
-                if cell.xf != 0
-                    && (source == FileFormat::Ods
-                        || workbook
-                            .styles
-                            .cell_xfs
-                            .get(cell.xf as usize)
-                            .is_some_and(|xf| !xf.locked || xf.hidden || changed_default))
-                {
+                if cell.xf != 0 {
                     references.entry(cell.xf).or_insert(Location::Cell {
                         sheet,
                         row: cell.row,
@@ -306,7 +272,7 @@ fn register_styles(
             border_id,
             num_fmt_id: if xf.number_format < 164 {
                 u32::from(xf.number_format)
-            } else if source == FileFormat::Ods || matches!(location, Location::Cell { .. }) {
+            } else if source == FileFormat::Ods {
                 let id = workbook
                     .styles
                     .number_format_code(xf.number_format)
@@ -337,14 +303,16 @@ fn register_styles(
             }),
         };
         let (_, lossy) = format(workbook, xf);
-        if lossy || xf.quote_prefix {
+        if lossy || xf.quote_prefix || (source != FileFormat::Ods && (!xf.locked || xf.hidden)) {
             recorder.degraded(Category::CellStyles, location, Reason::Approximated)?;
         }
         let id = builder.styles_mut().add_cell_xf(cell);
-        builder
-            .styles_mut()
-            .set_cell_xf_protection(id, xf.locked, xf.hidden)
-            .map_err(write_error)?;
+        if source == FileFormat::Ods {
+            builder
+                .styles_mut()
+                .set_cell_xf_protection(id, xf.locked, xf.hidden)
+                .map_err(write_error)?;
+        }
         indexes[xf_index as usize] = id as u32;
     }
     if source == FileFormat::Ods && workbook.styles.cell_styles.len() > 1 {
@@ -465,22 +433,6 @@ pub(crate) fn write(
         }
     }
     let mut styled: Vec<Vec<(u32, u32, u32)>> = Vec::new();
-    let custom_default = workbook
-        .styles
-        .cell_xfs
-        .first()
-        .is_some_and(|base| !base.locked || base.hidden);
-    let direct: Vec<u32> = style_indexes
-        .iter()
-        .zip(&workbook.styles.cell_xfs)
-        .map(|(&index, xf)| {
-            if source == FileFormat::Ods || !xf.locked || xf.hidden || custom_default {
-                index
-            } else {
-                0
-            }
-        })
-        .collect();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != crate::sheet::model::SheetKind::Worksheet {
             recorder.degraded(
@@ -490,7 +442,7 @@ pub(crate) fn write(
             )?;
         }
         let mut target = Worksheet::new(sheet.name.clone());
-        let stream = stream_cells(sheet, source);
+
         let mut cells_styled = Vec::new();
         let current = u32::try_from(sheet_index).unwrap_or(0);
         for cell in &sheet.cells {
@@ -499,10 +451,9 @@ pub(crate) fn write(
                 row: cell.row,
                 column: cell.column,
             };
-            // Protected cells must retain their XF even above the optional
-            // post-write style edit limit.
-            let index = if stream {
-                direct.get(cell.xf as usize).copied().unwrap_or(0)
+            // Calc can expand repeated styles beyond the post-write edit ceiling.
+            let index = if source == FileFormat::Ods {
+                style_indexes.get(cell.xf as usize).copied().unwrap_or(0)
             } else {
                 0
             };
@@ -583,7 +534,7 @@ pub(crate) fn write(
                     )?;
                 }
                 target.set_cell_with_style(cell.row, cell.column, plain, index);
-            } else if cell.xf != 0 || (source == FileFormat::Xlsx && sheet.protection.protected) {
+            } else if cell.xf != 0 {
                 target.set_cell_with_style(cell.row, cell.column, CellValue::Empty, index);
             }
             if cell.xf != 0 && index == 0 {
@@ -603,13 +554,14 @@ pub(crate) fn write(
             if column.first <= 16_383
                 && (column.width.is_some()
                     || column.hidden
-                    || column.xf.is_some_and(|id| {
-                        workbook
-                            .styles
-                            .cell_xfs
-                            .get(id as usize)
-                            .is_some_and(|xf| !xf.locked || xf.hidden)
-                    }))
+                    || source == FileFormat::Ods
+                        && column.xf.is_some_and(|id| {
+                            workbook
+                                .styles
+                                .cell_xfs
+                                .get(id as usize)
+                                .is_some_and(|xf| !xf.locked || xf.hidden)
+                        }))
             {
                 target.set_column_span_with(
                     column.first,
@@ -628,24 +580,25 @@ pub(crate) fn write(
                 );
             }
         }
+        // The Excel importers supply cached row metrics. Preserve their
+        // original behavior: only rows with serialized cells carry them.
+        // Calc also has explicit runs of empty, hidden or sized rows.
+        let mut written = sheet
+            .cells
+            .iter()
+            .filter(|cell| cell.formula.is_some() || cell.xf != 0 || cell.value != Value::Blank)
+            .peekable();
         for (row, info) in &sheet.rows {
-            if let Some(height) = info.height {
-                target.set_row_height(*row, f64::from(height) / 20.0);
+            if source != FileFormat::Ods && (info.height.is_some() || info.hidden) {
+                while written.next_if(|cell| cell.row < *row).is_some() {}
             }
-            if info.hidden {
-                target.set_row_hidden(*row, true);
-            }
-            // A row default also governs blanks outside the stored cells.
-            // BrtRowHdr currently carries only height and visibility here.
-            if sheet.protection.protected && info.xf.is_some() {
-                recorder.degraded(
-                    Category::Protection,
-                    Location::Row {
-                        sheet: sheet_index,
-                        row: *row,
-                    },
-                    Reason::NotYetSupported,
-                )?;
+            if source == FileFormat::Ods || written.peek().is_some_and(|cell| cell.row == *row) {
+                if let Some(height) = info.height {
+                    target.set_row_height(*row, f64::from(height) / 20.0);
+                }
+                if info.hidden {
+                    target.set_row_hidden(*row, true);
+                }
             }
             if info.outline > 0 || info.xf.is_some() {
                 recorder.degraded(
@@ -822,11 +775,13 @@ pub(crate) fn write(
             std::collections::HashMap::new();
         for (row, column, xf) in cells {
             let (cell_format, lossy) = cache.entry(*xf).or_insert_with(|| {
-                workbook
-                    .styles
-                    .cell_xfs
-                    .get(*xf as usize)
-                    .map_or((Format::default(), false), |model| format(workbook, model))
+                workbook.styles.cell_xfs.get(*xf as usize).map_or(
+                    (Format::default(), false),
+                    |model| {
+                        let (format, lossy) = format(workbook, model);
+                        (format, lossy || !model.locked || model.hidden)
+                    },
+                )
             });
             if *lossy && !lossy_reported {
                 lossy_reported = true;
@@ -898,10 +853,11 @@ mod tests {
     }
 
     #[test]
-    fn binary_cell_protection_is_written_for_each_format() {
+    fn calc_cell_protection_is_written_for_each_format() {
         use crate::sheet::model::{Cell, Sheet};
         let opts = crate::Options::new();
-        for source in [FileFormat::Xlsx, FileFormat::Xls, FileFormat::Ods] {
+        {
+            let source = FileFormat::Ods;
             let mut model = Workbook::default();
             let mut sheet = Sheet::new("Grid");
             sheet.protection.protected = true;

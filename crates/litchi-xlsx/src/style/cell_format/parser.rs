@@ -1,8 +1,8 @@
 //! One-pass reader of the format-bearing collections of `xl/styles.xml`.
 //!
 //! The reader keeps exactly what [`super::Format`] exposes: declared number
-//! formats, fonts, fills, borders, the `cellXfs` records and the Normal
-//! style's protection. Other collections (`dxfs`, colours, extension
+//! formats, fonts, fills, borders and the `cellXfs` records. Collections it
+//! does not expose (`cellStyleXfs`, `cellStyles`, `dxfs`, colours, extension
 //! lists) are skipped without interpretation.
 //!
 //! The `cellXfs` structure follows the shared-style catalog
@@ -66,9 +66,6 @@ enum Frame {
     BorderSide(SideSlot),
     CellFormats,
     CellFormat,
-    NamedFormats,
-    NamedFormat,
-    StyleNames,
     /// An element whose content is not read.
     Ignored,
 }
@@ -182,8 +179,6 @@ struct Reader {
     fills: Vec<Fill>,
     borders: Vec<Border>,
     cell_formats: Vec<CellXf>,
-    named_protection: Vec<Option<Protection>>,
-    normal: Option<u32>,
     sections: u8,
     declared_cell_formats: Option<u32>,
     cell_format_count: u32,
@@ -350,39 +345,6 @@ impl Reader {
                 side.color = Some(color(element, decoder)?);
                 Ok(Frame::Ignored)
             },
-            Frame::NamedFormats if named(b"xf") => {
-                push(&mut self.named_protection, None, "named style protection")?;
-                Ok(Frame::NamedFormat)
-            },
-            Frame::NamedFormat if named(b"protection") => {
-                let slot = self
-                    .named_protection
-                    .last_mut()
-                    .ok_or_else(missing_record)?;
-                if slot.is_some() {
-                    return Err(invalid("duplicate named format protection"));
-                }
-                *slot = Some(protection(element, decoder)?);
-                Ok(Frame::Ignored)
-            },
-            Frame::StyleNames if named(b"cellStyle") => {
-                let mut index = None;
-                let mut normal = false;
-                for a in element.checked_attributes() {
-                    let a = a.map_err(attribute_error)?;
-                    match unqualified(&a) {
-                        Some(b"xfId") => {
-                            index = Some(parse_u32(&value(&a, decoder)?, "style format index")?)
-                        },
-                        Some(b"builtinId") => normal = value(&a, decoder)? == "0",
-                        _ => {},
-                    }
-                }
-                if normal {
-                    self.normal = index
-                }
-                Ok(Frame::Ignored)
-            },
             Frame::CellFormats if named(b"xf") => {
                 self.start_cell_format(element, decoder)?;
                 Ok(Frame::CellFormat)
@@ -416,9 +378,6 @@ impl Reader {
             | Frame::Borders
             | Frame::Border
             | Frame::BorderSide(_)
-            | Frame::NamedFormats
-            | Frame::NamedFormat
-            | Frame::StyleNames
             | Frame::CellFormats
             | Frame::CellFormat
             | Frame::Ignored => Ok(Frame::Ignored),
@@ -439,10 +398,6 @@ impl Reader {
             (FILLS, Frame::Fills, "fills")
         } else if named(b"borders") {
             (BORDERS, Frame::Borders, "borders")
-        } else if named(b"cellStyleXfs") {
-            (32, Frame::NamedFormats, "cellStyleXfs")
-        } else if named(b"cellStyles") {
-            (64, Frame::StyleNames, "cellStyles")
         } else if named(b"cellXfs") {
             (CELL_FORMATS, Frame::CellFormats, "cellXfs")
         } else {
@@ -512,9 +467,6 @@ impl Reader {
             | Frame::Fonts
             | Frame::Fills
             | Frame::Borders
-            | Frame::NamedFormats
-            | Frame::NamedFormat
-            | Frame::StyleNames
             | Frame::CellFormats
             | Frame::Ignored => Ok(()),
         }
@@ -543,17 +495,13 @@ impl Reader {
                 self.cell_format_count
             )));
         }
-        let mut table = FormatTable::from_parts(
+        Ok(FormatTable::from_parts(
             self.number_formats,
             self.fonts,
             self.fills,
             self.borders,
             self.cell_formats,
-        );
-        let index = usize::try_from(self.normal.unwrap_or(0))
-            .map_err(|_range| invalid("Normal style index out of range"))?;
-        table.normal_protection = self.named_protection.get(index).copied().flatten();
-        Ok(table)
+        ))
     }
 
     fn number_format(&mut self, element: &BytesStart<'_>, decoder: Decoder) -> Result<()> {
