@@ -17,10 +17,11 @@ use litchi_xlsb as xlsb;
 use xlsb::drawing::edit::Placement;
 
 use super::node::{Item, Node, Sheet, SheetHandle};
+use super::plot;
 use super::spec::Kind;
 use super::{Xlsb, XlsbOwner};
 use crate::error::{Code, Error, Result};
-use crate::format::chart::{self as shared, LazySummary, Role, Summary};
+use crate::format::chart::{self as shared, Role, Summary};
 use crate::node::spec::{GapSpec, PropSpec};
 use crate::node::{PathStep, Value};
 use crate::path::navigate::{Lookup, Select};
@@ -78,20 +79,26 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
 const _: () = assert!(CHART_KEYS.len() == CHART_PROPS.len());
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
-pub(crate) const SERIES_PROPS: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
-    PropSpec::new("values", ValueType::Text),
-    PropSpec::new("categories", ValueType::Text),
-    PropSpec::new("color", ValueType::Text),
-];
+pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
+    &[
+        PropSpec::new("name", ValueType::Text),
+        PropSpec::new("values", ValueType::Text),
+        PropSpec::new("categories", ValueType::Text),
+        PropSpec::new("color", ValueType::Text),
+    ],
+    false,
+);
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &[
-    PropSpec::new("role", ValueType::Text),
-    writable("title", ValueType::Text),
-    writable("min", ValueType::Number),
-    writable("max", ValueType::Number),
-];
+pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
+    &[
+        PropSpec::new("role", ValueType::Text),
+        writable("title", ValueType::Text),
+        writable("min", ValueType::Number),
+        writable("max", ValueType::Number),
+    ],
+    true,
+);
 
 /// A worksheet chart read from its part: the chart's position on the sheet,
 /// its anchor's cell geometry and, for a series or axis, the child's
@@ -99,7 +106,7 @@ pub(crate) const AXIS_PROPS: &[PropSpec] = &[
 #[derive(Clone)]
 pub(crate) struct ChartItem {
     pub(super) chart: u32,
-    part: Arc<LazySummary>,
+    pub(super) part: Arc<plot::Part>,
     cells: Option<[u32; 4]>,
     pub(super) child: u32,
 }
@@ -152,7 +159,7 @@ impl ChartItem {
                         .color
                         .as_deref()
                         .map(|color| Value::Text(Cow::Borrowed(color))),
-                    _ => None,
+                    _ => self.part.series(series.index, index),
                 }
             },
             _ => {
@@ -165,7 +172,7 @@ impl ChartItem {
                         .map(|title| Value::Text(Cow::Borrowed(title))),
                     2 => axis.min.and_then(Value::number),
                     3 => axis.max.and_then(Value::number),
-                    _ => None,
+                    _ => self.part.axis(axis.id, index),
                 }
             },
         }
@@ -265,7 +272,10 @@ pub(super) fn list(sheet: &Sheet) -> Result<Vec<ChartItem>> {
         .map(|(index, part)| ChartItem {
             chart: u32::try_from(index).unwrap_or(u32::MAX),
             cells: cells(part.placement),
-            part: Arc::new(LazySummary::new(part.xml)),
+            part: Arc::new({
+                let extra = xlsb::drawing::edit::plot_properties(&part.xml).ok();
+                plot::Part::new(part.xml, extra)
+            }),
             child: 0,
         })
         .collect())

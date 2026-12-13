@@ -15,6 +15,11 @@
 //!   source-preserving chart edit; `remove` deletes the chart's anchor and
 //!   part.
 
+#[cfg(feature = "xlsb")]
+pub(super) use crate::format::xlsb::plot;
+#[cfg(not(feature = "xlsb"))]
+#[path = "../xlsx_plot.rs"]
+pub(super) mod plot;
 use std::borrow::Cow;
 use std::mem::size_of;
 use std::sync::Arc;
@@ -175,20 +180,26 @@ pub(crate) enum SeriesKey {
 }
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
-pub(crate) const SERIES_PROPS: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
-    PropSpec::new("values", ValueType::Text),
-    PropSpec::new("categories", ValueType::Text),
-    PropSpec::new("color", ValueType::Text),
-];
+pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
+    &[
+        PropSpec::new("name", ValueType::Text),
+        PropSpec::new("values", ValueType::Text),
+        PropSpec::new("categories", ValueType::Text),
+        PropSpec::new("color", ValueType::Text),
+    ],
+    false,
+);
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &[
-    PropSpec::new("role", ValueType::Text),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("min", ValueType::Number),
-    PropSpec::new("max", ValueType::Number),
-];
+pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
+    &[
+        PropSpec::new("role", ValueType::Text),
+        PropSpec::new("title", ValueType::Text),
+        PropSpec::new("min", ValueType::Number),
+        PropSpec::new("max", ValueType::Number),
+    ],
+    true,
+);
 
 /// Chart assignments.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -426,7 +437,8 @@ pub(crate) const SERIES_WRITE_TABLE: Table<SeriesSetter, 4, 0> = Table::new(
     ],
     [],
 );
-pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
+pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] =
+    &plot::extend(&SERIES_WRITE_TABLE.readable(), false);
 
 #[derive(Clone, Copy)]
 pub(crate) enum AxisSetter {
@@ -458,7 +470,8 @@ pub(crate) const AXIS_WRITE_TABLE: Table<AxisSetter, 4, 0> = Table::new(
     ],
     [],
 );
-pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] = &AXIS_WRITE_TABLE.readable();
+pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] =
+    &plot::extend(&AXIS_WRITE_TABLE.readable(), true);
 
 fn text(value: Option<Scalar<'_>>) -> Option<String> {
     match value {
@@ -534,6 +547,9 @@ pub(crate) fn chart_value(summary: &Summary, key: ChartKey) -> Option<Value<'sta
 /// The value of a series node's key (`name`, `values`, `categories`).
 pub(crate) fn series_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
     let series = item.summary().ok()?.series.get(item.child as usize)?;
+    if index >= 4 {
+        return item.part.series(series.index, index);
+    }
     let key = [
         SeriesKey::Name,
         SeriesKey::Values,
@@ -567,7 +583,7 @@ pub(crate) fn axis_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
             .map(|title| Value::Text(Cow::Borrowed(title))),
         2 => axis.min.and_then(Value::number),
         3 => axis.max.and_then(Value::number),
-        _ => None,
+        _ => item.part.axis(axis.id, index),
     }
 }
 
@@ -597,7 +613,7 @@ impl Xlsx {
         &self,
         sheet: usize,
         index: usize,
-    ) -> Result<Option<Arc<shared::LazySummary>>> {
+    ) -> Result<Option<Arc<plot::Part>>> {
         let xml = self.0.owner.finish(|| {
             Ok(match &self.0.owner {
                 super::XlsxOwner::Source(workbook) => match workbook.sheet(sheet)? {
@@ -614,7 +630,10 @@ impl Xlsx {
                 },
             })
         })?;
-        Ok(xml.map(|xml| Arc::new(shared::LazySummary::new(xml))))
+        Ok(xml.map(|xml| {
+            let extra = xlsx::drawing::edit::plot_properties(&xml).ok();
+            Arc::new(plot::Part::new(xml, extra))
+        }))
     }
 
     /// The two-cell anchor of the chart at `index` on the worksheet at
@@ -1210,6 +1229,35 @@ impl Xlsx {
         let (Item::Chart(item) | Item::Series(item) | Item::Axis(item)) = node.item() else {
             return Ok(None);
         };
+        if !matches!(node.item(), Item::Chart(_))
+            && let Some(change) = item
+                .part
+                .change(
+                    matches!(node.item(), Item::Axis(_)),
+                    item.child,
+                    props,
+                    limits,
+                )
+                .map_err(|e| e.with_format(FileFormat::Xlsx))?
+        {
+            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = source.edit_drawings_with_options(
+                super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
+            )?;
+            edit.set_plot(node.sheet_position(), item.part.digest, &change)?;
+            let commit = edit.commit()?;
+            let changed = commit.diagnostics().changed();
+            let charge = commit.patch().retained_bytes();
+            return self
+                .publish_with_limit(
+                    source,
+                    commit.into_package(),
+                    changed,
+                    charge,
+                    limits.max_snapshot_bytes(),
+                )
+                .map(Some);
+        }
         let mut edit = ChartEdit::default();
         let mut staged = StageLedger::new(limits.max_staged_bytes());
         let mut expanded = ExpansionLedger::new(limits.max_expanded_targets());

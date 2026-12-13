@@ -2114,6 +2114,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             "table",
             "chart",
             "axis",
+            "series",
             "run",
             "mergeCell",
             "pivottable",

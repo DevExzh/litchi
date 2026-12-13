@@ -47,6 +47,8 @@ use crate::detect::workbook_metadata::{MetadataRepairs, read_source_backed_metad
 use crate::error::{Code, Error, Result};
 use crate::options::{OpenOptions, SourceMode};
 
+#[path = "xlsx_appearance.rs"]
+pub(crate) mod appearance;
 #[cfg(feature = "eval")]
 pub(crate) mod calc;
 mod chart;
@@ -61,6 +63,8 @@ mod name_write;
 mod nav;
 mod node;
 mod owner;
+#[path = "xlsx_plot.rs"]
+pub(crate) mod plot;
 #[cfg(test)]
 mod read_tests;
 mod runs;

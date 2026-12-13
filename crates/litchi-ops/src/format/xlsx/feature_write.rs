@@ -18,6 +18,12 @@
 //! adapter is stricter (an unknown CF `type`, a list literal with quotes) it
 //! refuses rather than guesses.
 
+#[cfg(feature = "xlsb")]
+use crate::format::xlsb::appearance;
+#[cfg(not(feature = "xlsb"))]
+#[path = "../xlsx_appearance.rs"]
+mod appearance;
+
 use std::io::Read as _;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -1830,6 +1836,47 @@ impl Xlsx {
         let picture = feature.kind == Kind::Picture;
         // A new image for the picture.
         let mut image = None;
+        let style = if picture {
+            appearance::take(
+                props,
+                &features::PICTURE_TABLE,
+                true,
+                FileFormat::Xlsx,
+                limits,
+            )?
+        } else {
+            appearance::take(
+                props,
+                &features::SHAPE_TABLE,
+                false,
+                FileFormat::Xlsx,
+                limits,
+            )?
+        };
+        if let Some(style) = style {
+            let id = element.id.ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the drawing object has no unique ID",
+                )
+            })?;
+            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = source.edit_drawings_with_options(part_edit_options(
+                &source,
+                limits.max_snapshot_bytes(),
+            ))?;
+            edit.set_appearance(sheet, id, &style).map_err(authored)?;
+            let commit = edit.commit()?;
+            let changed = commit.diagnostics().changed();
+            let charge = commit.patch().retained_bytes();
+            return self.publish_with_limit(
+                source,
+                commit.into_package(),
+                changed,
+                charge,
+                limits.max_snapshot_bytes(),
+            );
+        }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
             admit(&features::PICTURE_TABLE, Operation::Set, props)?
                 .into_iter()

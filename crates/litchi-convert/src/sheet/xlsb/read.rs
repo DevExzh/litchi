@@ -511,6 +511,11 @@ pub(crate) fn read(
     let native_entries;
     let entries = if let Some(p) = &projection {
         for drawing in source.sheet_drawings() {
+            if target == FileFormat::Xlsx && drawing.drawing.anchors.iter().any(|anchor| {
+                !matches!(&anchor.object, litchi_xlsb::package::drawing::Object::GraphicFrame(frame) if frame.is_chart())
+            }) {
+                recorder.dropped(Category::Shapes, Location::Sheet {sheet: drawing.sheet_index}, Reason::NotYetSupported)?;
+            }
             for index in 0..drawing.charts.len() {
                 recorder.dropped(
                     Category::Charts,

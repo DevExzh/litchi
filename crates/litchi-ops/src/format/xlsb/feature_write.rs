@@ -19,6 +19,7 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
+use super::appearance;
 use std::sync::OnceLock;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -439,7 +440,7 @@ impl Xlsb {
             .path()
             .steps()
             .last()
-            .is_some_and(|v| matches!(v.name(), "chart" | "axis"))
+            .is_some_and(|v| matches!(v.name(), "chart" | "axis" | "series"))
         {
             return Ok(None);
         }
@@ -447,8 +448,26 @@ impl Xlsb {
         let (item, kind) = match node.item() {
             Item::Chart(c) => (c, Kind::Chart),
             Item::Axis(c) => (c, Kind::Axis),
+            Item::Series(c) => (c, Kind::Series),
             _ => return Ok(None),
         };
+        if kind != Kind::Chart
+            && let Some(change) = item
+                .part
+                .change(kind == Kind::Axis, item.child, props, limits)
+                .map_err(|e| e.with_format(FileFormat::Xlsb))?
+        {
+            let base = self.editor_for_write()?;
+            let mut edit = base.edit_drawings_with_options(feature_edit_options!(
+                drawing,
+                limits.max_snapshot_bytes()
+            ))?;
+            edit.set_plot(node.sheet_position(), item.part.digest, &change)
+                .map_err(native)?;
+            return self
+                .publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+                .map(Some);
+        }
         let mut title = None;
         let mut legend = None;
         let mut min = None;
@@ -2008,6 +2027,40 @@ impl Xlsb {
         let mut geometry = Geometry::default();
         let (mut flip_h, mut flip_v) = (None, None);
         let picture = feature.kind == Kind::Picture;
+        let style = if picture {
+            appearance::take(
+                props,
+                &features::PICTURE_TABLE,
+                true,
+                FileFormat::Xlsb,
+                limits,
+            )?
+        } else {
+            appearance::take(
+                props,
+                &features::SHAPE_TABLE,
+                false,
+                FileFormat::Xlsb,
+                limits,
+            )?
+        };
+        if let Some(style) = style {
+            let id = element.id.ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the drawing object has no unique ID",
+                )
+            })?;
+            let source = self.editor_for_write()?;
+            let mut edit = source
+                .edit_drawings_with_options(feature_edit_options!(
+                    drawing,
+                    limits.max_snapshot_bytes()
+                ))
+                .map_err(native)?;
+            edit.set_appearance(sheet, id, &style).map_err(authored)?;
+            return publish!(self, edit, limits);
+        }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
             admit(&features::PICTURE_TABLE, Operation::Set, props)?
                 .into_iter()
