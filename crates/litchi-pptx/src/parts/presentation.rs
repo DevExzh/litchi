@@ -1047,11 +1047,13 @@ fn parse_slide_size(
         .ok_or_else(|| invalid("presentation slide size lacks cx"))?;
     let height = litchi_ooxml_common::xml::unqualified_attribute_value(element, b"cy", decoder)?
         .ok_or_else(|| invalid("presentation slide size lacks cy"))?;
-    let width = litchi_drawingml::lexical::integer::<i64>(&width)
+    let width = width
+        .parse::<i64>()
         .ok()
         .filter(|value| (MIN_SLIDE_SIZE_EMU..=MAX_SLIDE_SIZE_EMU).contains(value))
         .ok_or_else(|| invalid("presentation slide width is outside the allowed range"))?;
-    let height = litchi_drawingml::lexical::integer::<i64>(&height)
+    let height = height
+        .parse::<i64>()
         .ok()
         .filter(|value| (MIN_SLIDE_SIZE_EMU..=MAX_SLIDE_SIZE_EMU).contains(value))
         .ok_or_else(|| invalid("presentation slide height is outside the allowed range"))?;
@@ -1135,7 +1137,8 @@ fn parse_native_id(
     else {
         return Ok(None);
     };
-    let value = litchi_drawingml::lexical::integer::<u32>(&value)
+    let value = value
+        .parse::<u32>()
         .ok()
         .filter(|value| *value >= MIN_NATIVE_ID)
         .ok_or_else(|| invalid("presentation slide-master native ID is invalid"))?;

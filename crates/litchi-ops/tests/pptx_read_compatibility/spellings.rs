@@ -216,3 +216,43 @@ fn smartart_navigation_uses_authored_model_identifiers() {
         }
     }
 }
+
+#[test]
+fn whitespace_in_slide_ids_keeps_opening_and_theme_error_classes() {
+    use litchi_ops::Code;
+    for (name, theme) in [
+        (SHAPES, None),
+        ("ooxml/pptx/sample.pptx", Some(Code::InvalidValue)),
+        (
+            "poi/test-data/slideshow/45545_Comment.pptx",
+            Some(Code::InvalidValue),
+        ),
+    ] {
+        let bytes = variant(name, "ppt/presentation.xml", |xml| {
+            let mut xml = xml.to_owned();
+            let tag = xml.find("<p:sldId ").unwrap();
+            let first = tag + xml[tag..].find(" id=\"").unwrap() + 5;
+            let end = first + xml[first..].find('"').unwrap();
+            xml.insert(end, ' ');
+            xml.insert(first, ' ');
+            xml
+        });
+        let auto = open_bytes_with(
+            bytes.clone(),
+            &OpenOptions::new().source_mode(SourceMode::Auto),
+        );
+        assert_eq!(
+            auto.err().map(|error| error.code()),
+            Some(Code::CorruptFile),
+            "{name}"
+        );
+        let eager =
+            open_bytes_with(bytes, &OpenOptions::new().source_mode(SourceMode::Eager)).unwrap();
+        assert!(eager.get("/").is_ok());
+        assert_eq!(
+            eager.get("/theme").err().map(|error| error.code()),
+            theme,
+            "{name}"
+        );
+    }
+}
