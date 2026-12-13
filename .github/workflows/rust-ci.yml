@@ -583,6 +583,7 @@ jobs:
           -p litchi-sheet
           -p litchi-sheet-text
           -p litchi-sign
+          -p litchi-simd
           -p litchi-slide
           -p litchi-vba
           -p litchi-word
