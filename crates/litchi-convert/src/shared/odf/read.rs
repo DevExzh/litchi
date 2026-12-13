@@ -426,19 +426,9 @@ impl<'a> Styles<'a> {
         declared.or(family).or(face)
     }
 
-    /// The named Calc Default supplies the number format when the
-    /// selected cell style has no data-style name on its parent chain.
-    /// Use this exact lookup for both display admission and emission.
     #[cfg(feature = "ods")]
     pub(crate) fn cell_data_style(&self, name: &str) -> Option<&'a str> {
-        let get = |key| self.property("table-cell", key, "", STYLENS, "data-style-name");
-        get(name).or_else(|| {
-            if name == "Default" {
-                None
-            } else {
-                get("Default")
-            }
-        })
+        self.property("table-cell", name, "", STYLENS, "data-style-name")
     }
 
     pub(crate) fn property(
@@ -464,6 +454,27 @@ impl<'a> Styles<'a> {
             style = node.map_attribute((STYLENS, "parent-style-name"), |parent| {
                 self.get(family, parent)
             });
+        }
+        // Calc uses the common named Default after exhausting the cell's
+        // parent chain. An empty property element does not reset a field.
+        if family == "table-cell"
+            && name != "Default"
+            && matches!(
+                (element, ns, attr),
+                ("", STYLENS, "data-style-name")
+                    | (
+                        "paragraph-properties",
+                        litchi_odf_common::namespace::FONS,
+                        "text-align"
+                    )
+                    | (
+                        "text-properties",
+                        litchi_odf_common::namespace::FONS,
+                        "color"
+                    )
+            )
+        {
+            return self.property(family, "Default", element, ns, attr);
         }
         self.get(family, "")
             .and_then(|n| child(n, STYLENS, element))?

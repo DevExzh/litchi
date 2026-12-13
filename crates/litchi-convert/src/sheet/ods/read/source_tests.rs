@@ -2261,3 +2261,35 @@ fn binary_defaults_do_not_open_ambiguous_protected_cells() {
         .collect::<Vec<_>>();
     assert_eq!(locks, [true, false, true]);
 }
+
+#[test]
+fn calc_color_and_alignment_inherit_independently_after_parent_styles() {
+    use crate::shared::odf::package::{StylesXml, sample_with_styles};
+    let common=StylesXml {
+        styles:r##"<style:style style:name="Default" style:family="table-cell"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:color="#CC0080"/></style:style>
+        <style:style style:name="Right" style:family="table-cell"><style:paragraph-properties fo:text-align="end"/></style:style>"##.into(),
+        ..Default::default()
+    };
+    let styles = r##"<style:style style:name="Child" style:family="table-cell" style:parent-style-name="Right"><style:text-properties/></style:style>
+        <style:style style:name="White" style:family="table-cell"><style:paragraph-properties/><style:text-properties fo:color="#FFFFFF"/></style:style>"##;
+    let body = r#"<table:table table:name="Sheet"><table:table-row>
+        <table:table-cell table:style-name="Child" office:value-type="float" office:value="1"/>
+        <table:table-cell table:style-name="White" office:value-type="float" office:value="2"/>
+        </table:table-row></table:table>"#;
+    let bytes = sample_with_styles(Kind::Spreadsheet, styles, body, &common);
+    let options = Options::new();
+    let book = read(&bytes, &mut Recorder::new(&options)).unwrap();
+    for (cell, (color, alignment)) in book.sheets[0]
+        .cells
+        .iter()
+        .zip([("#CC0080", HAlign::Right), ("#FFFFFF", HAlign::Center)])
+    {
+        let xf = &book.styles.cell_xfs[cell.xf as usize];
+        assert_eq!(xf.alignment.horizontal, alignment);
+        assert_eq!(
+            book.styles.fonts[xf.font as usize].color,
+            Color::Rgb(litchi_core::RGBColor::from_hex(color).unwrap())
+        );
+    }
+    assert_eq!(book.sheets[0].cells.len(), 2);
+}
