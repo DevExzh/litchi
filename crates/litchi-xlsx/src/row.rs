@@ -305,7 +305,19 @@ impl<'a> Row<'a> {
         }
     }
 
-    /// Whether the producer stored a custom-height marker.
+    /// Whether the row sets the SpreadsheetML `customHeight` flag.
+    ///
+    /// Descent describes font metrics. A writer that fixes heights should
+    /// use this flag even when the producer supplied a measured height.
+    #[must_use]
+    pub const fn explicit_custom_height(self) -> bool {
+        match self.stored {
+            Some(row) => row.properties.flags.contains(Flags::CUSTOM_HEIGHT),
+            None => false,
+        }
+    }
+
+    /// Whether the row has a custom height or stored typographic descent.
     #[must_use]
     pub const fn custom_height(self) -> bool {
         match self.stored {

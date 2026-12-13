@@ -689,7 +689,7 @@ fn read_dimensions(
             });
         let info = RowInfo {
             height: row
-                .custom_height()
+                .explicit_custom_height()
                 .then(|| {
                     row.height()
                         .map(|height| (height.get() * 20.0).round() as u16)
