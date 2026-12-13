@@ -2006,3 +2006,136 @@ fn ods_names_report_builtins_in_cells_and_aliases() {
         }
     }
 }
+
+#[test]
+fn transfer_follows_reordered_deep_aliases_and_checks_the_tail() {
+    let original = transfer_source(
+        &[("BaseCost", 0, 13), ("Total", 0x23, 1), ("Price", 0x23, 2)],
+        3,
+    );
+    for (base, allowed) in [(13, true), (14, false)] {
+        let target = transfer_source(
+            &[
+                ("Pad", 0, 1),
+                ("basecost", 0, base),
+                ("TOTAL", 0x23, 2),
+                ("Price", 0x23, 3),
+            ],
+            4,
+        );
+        transfer_name(&original, &target, allowed);
+    }
+    let absent = transfer_source(&[("Other", 0, 13)], 1);
+    transfer_name(&original, &absent, false);
+    let hidden = edit_part(&original.to_bytes().unwrap(), "/xl/workbook.bin", |blob| {
+        use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+        let old = std::mem::take(blob);
+        let mut encoder = Encoder::new(blob, Limits::DEFAULT);
+        for record in Records::new(&old, Limits::DEFAULT).map(Result::unwrap) {
+            let mut payload = record.payload().to_vec();
+            if record.kind() == kind::NAME {
+                payload[0] |= 1;
+            }
+            encoder.write_record(record.kind(), &payload).unwrap();
+        }
+    });
+    transfer_name(
+        &original,
+        &litchi_xlsb::Package::from_bytes(&hidden).unwrap(),
+        true,
+    );
+}
+
+#[test]
+fn legacy_name_spellings_that_are_now_cell_addresses_stay_bound() {
+    use litchi_sheet::formula::NameRef;
+    use litchi_xls::writer::book as native;
+    for spelling in ["TAX2010", "IW1", "LOG10"] {
+        let mut book = native::Book::default();
+        book.names.push(native::DefinedName {
+            name: spelling.into(),
+            scope: native::NameScope::Workbook,
+            builtin: None,
+            hidden: false,
+            function: false,
+            formula: Some(Expr::Number(13.)),
+        });
+        let mut tab = native::Sheet::new("Data");
+        let mut formula = native::Formula::parse("Rate*2").unwrap();
+        formula.expr.walk_mut(&mut |node| {
+            if matches!(node, Expr::Name(_)) {
+                *node = Expr::Name(NameRef {
+                    scope: SheetScope::Local,
+                    name: spelling.into(),
+                });
+            }
+        });
+        tab.cells.push(native::Cell {
+            row: 0,
+            column: 0,
+            xf: 0,
+            value: native::Value::Number(26.),
+            formula: Some(Box::new(formula)),
+        });
+        book.sheets.push(tab);
+        let bytes = native::write(&book).unwrap().package.to_bytes().unwrap();
+        let out = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        assert!(
+            out.report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::DefinedNames
+                    && f.reason == litchi_convert::Reason::Approximated)
+        );
+        let pkg = litchi_xlsx::Package::from_bytes(&out.output).unwrap();
+        let new_name = &pkg.workbook_ref().defined_names()[0].name;
+        assert_eq!(new_name, &format!("_{spelling}"));
+        let sheet = pkg.workbook_ref().sheets().next().unwrap();
+        let (_, cell) = sheet
+            .cells(sheet.stored_extent().unwrap().unwrap())
+            .unwrap()
+            .next()
+            .unwrap();
+        assert!(matches!(cell,litchi_xlsx::Cell::Formula(f) if f.text().contains(new_name)));
+        assert!(matches!(
+            convert(
+                &bytes,
+                FileFormat::Xlsx,
+                &Options::new().on_loss(OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}
+
+#[test]
+fn catalog_change_checks_extended_rule_owners_and_hidden_aliases() {
+    const CF: &str = r#"<ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="expression" priority="2" id="{00000000-0000-0000-0000-000000000001}"><xm:f>Other!Rate&gt;5</xm:f><x14:dxf><font><b/></font></x14:dxf></x14:cfRule><xm:sqref>D4</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext>"#;
+    const DV: &str = r#"<ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}"><x14:dataValidations count="1"><x14:dataValidation type="list" allowBlank="1"><x14:formula1><xm:f>Other!Rate</xm:f></x14:formula1><xm:sqref>D4</xm:sqref></x14:dataValidation></x14:dataValidations></ext>"#;
+    for extra in [CF, DV] {
+        let mut book = xml::Workbook::default();
+        book.names
+            .push(declaration("Rate", xml::NameScope::Workbook, "13"));
+        let mut local = declaration("Rate", xml::NameScope::Sheet(1), "Other!$A$1:$A$3");
+        local.hidden = true;
+        book.names.push(local);
+        book.sheets.extend([
+            xml::Sheet::new("Data"),
+            xml::Sheet::new("Other"),
+            xml::Sheet::new("Third"),
+        ]);
+        let input = edit_part(&xlsx_bytes(&book), "/xl/worksheets/sheet3.xml", |blob| {
+            let raw = String::from_utf8(std::mem::take(blob)).unwrap();
+            *blob=raw.replace("</worksheet>",&format!(r#"<extLst xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">{extra}</extLst></worksheet>"#)).into_bytes();
+        });
+        let pkg = litchi_xlsx::Package::from_bytes(&input).unwrap();
+        let wb = pkg.workbook_ref();
+        assert_eq!(wb.defined_name_dependency(0).unwrap(), None);
+        assert!(
+            wb.defined_name_dependency(1)
+                .unwrap()
+                .unwrap()
+                .starts_with("/sheet[3]/")
+        );
+    }
+}
