@@ -13,8 +13,8 @@ pub(in super::super) const SERIES: &[PropSpec] =
 pub(in super::super) const MERGE: &[PropSpec] = props!("ref"=>Text);
 pub(in super::super) const TABLE: &[PropSpec] = props!("name"=>Text, "displayName"=>Text, "ref"=>Text, "style"=>Text,
     "bandedRows"=>Bool,"bandedCols"=>Bool,"firstCol"=>Bool,"lastCol"=>Bool,"headerRow"=>Bool,"totalRow"=>Bool,"columns"=>Text);
-pub(in super::super) const PIVOT: &[PropSpec] =
-    props!("name"=>Text, "ref"=>Text, "cacheIndex"=>Int, "fieldCount"=>Int);
+pub(in super::super) const PIVOT: &[PropSpec] = props!("name"=>Text, "ref"=>Text, "cacheIndex"=>Int, "fieldCount"=>Int,
+    "cacheRecordCount"=>Int,"cacheSaved"=>Bool,"cacheFields"=>List,"sourceSheet"=>Text,"sourceRange"=>Text,"sourceName"=>Text);
 
 #[derive(Clone)]
 pub(crate) struct Summary {
@@ -130,6 +130,31 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
             .enumerate()
             .map(|(index, table)| {
                 let v = &table.view;
+                // The view references a workbook cache, not its position
+                // among the worksheet's tables. A missing cache does not
+                // remove the view or any of its existing properties.
+                let reader = handle.package().reader_ref().ok();
+                let cache = reader.and_then(|r| r.pivot_cache_for_table(table).ok());
+                let source =
+                    reader.and_then(|r| r.pivot_cache_source(v.cache_index).ok().flatten());
+                let (sheet_name, range) = match source {
+                    Some(litchi_xls::PivotCacheSource {
+                        source_type: litchi_xls::PivotSourceType::Worksheet,
+                        reference: Some(litchi_xls::ConsolidationSource::CellRange { range, file }),
+                        ..
+                    }) if !file.is_external() => (
+                        file.encoded_path()
+                            .strip_prefix('\u{2}')
+                            .map(|s| owned(s.to_owned())),
+                        Some(owned(area(
+                            range.first_row(),
+                            range.first_column().into(),
+                            range.last_row(),
+                            range.last_column().into(),
+                        ))),
+                    ),
+                    _ => (None, None),
+                };
                 feature(
                     kind,
                     index,
@@ -144,6 +169,21 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
                         ))),
                         Some(int(v.cache_index)),
                         Some(int(v.field_count)),
+                        cache.map(|c| int(c.record_count())),
+                        cache.map(|c| Value::Bool(c.has_saved_records())),
+                        cache.map(|c| {
+                            Value::List(std::borrow::Cow::Owned(
+                                c.fields().iter().map(|f| f.name().to_owned()).collect(),
+                            ))
+                        }),
+                        sheet_name,
+                        range,
+                        source.and_then(|s| match s.reference.as_ref()? {
+                            litchi_xls::ConsolidationSource::DefinedName { name, .. } => {
+                                Some(owned(name.clone()))
+                            },
+                            _ => None,
+                        }),
                     ],
                     None,
                     vec![],

@@ -924,3 +924,40 @@ fn comment_visibility_changes_only_the_requested_note_and_can_be_reversed() {
     );
     assert_eq!(file.to_bytes().unwrap(), source);
 }
+
+#[test]
+fn pivot_view_reads_its_linked_cache_and_local_source() {
+    let input = fixture("libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls");
+    for file in [
+        crate::open(&input).unwrap(),
+        open_bytes(std::fs::read(&input).unwrap()).unwrap(),
+    ] {
+        let path = "/sheet[1]/pivottable[1]";
+        for (key, expected) in [
+            ("name", "PivotTable1"),
+            ("ref", "A3:B6"),
+            ("sourceSheet", "Sheet1"),
+            ("sourceRange", "C1:D4"),
+            ("cacheFields", "Category, Amount"),
+            ("cacheRecordCount", "3"),
+            ("cacheSaved", "true"),
+        ] {
+            assert_eq!(
+                property(&file, path, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert!(property(&file, path, "sourceName").is_none());
+        assert!(
+            file.set(path, props! {Key::wire("cacheRecordCount")=>0})
+                .is_err()
+        );
+    }
+    let file = crate::open(fixture("microsoft-office/excel/excel-pivot-controls.xls")).unwrap();
+    assert_eq!(
+        property(&file, "/sheet[2]/pivottable[1]", "cacheRecordCount").as_deref(),
+        Some("8")
+    );
+    assert!(property(&file, "/sheet[2]/pivottable[1]", "sourceName").is_some());
+}

@@ -1283,6 +1283,42 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "cacheRecordCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheSaved": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheFields": {
+          "type": "list",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sourceSheet": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sourceRange": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sourceName": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {

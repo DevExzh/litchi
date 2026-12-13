@@ -51,6 +51,17 @@ pub(in crate::sheet) fn read_with_drawings(
     binary_drawings: bool,
 ) -> Result<ReadWorkbook> {
     let mut drawing_hosts = Vec::new();
+    if target == FileFormat::Xlsb {
+        for _ in 0..package.legacy_pivot_table_count() {
+            recorder.dropped(
+                Category::Pivots,
+                Location::Document,
+                Reason::PivotTable {
+                    detail: "pre-BIFF8 PivotTable view and cache",
+                },
+            )?;
+        }
+    }
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
@@ -1256,8 +1267,8 @@ fn read_sheet(
     {
         recorder.dropped(Category::Scenarios, location, Reason::NotYetSupported)?;
     }
-    if target == FileFormat::Xlsb && !worksheet.pivot_tables().is_empty() {
-        recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
+    if target == FileFormat::Xlsb {
+        super::pivots::binary_losses(worksheet, sheet_index, recorder)?;
     }
     if !worksheet.list_objects().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
