@@ -172,6 +172,8 @@ impl Element {
 /// reader counts them.
 #[derive(Debug, Clone)]
 pub(crate) struct RunSlot {
+    /// Physical element in the same fragment as its hyperlink properties.
+    pub(crate) span: Range<usize>,
     /// Whether it is a text run (`a:r`).
     pub(crate) text: bool,
     /// The end of the run's start tag (where a new `a:rPr` goes).
@@ -349,6 +351,7 @@ impl ShapeLinks {
                             {
                                 if let Some(runs) = out.paragraphs.last_mut() {
                                     runs.push(RunSlot {
+                                        span: before..after,
                                         text: local == b"r",
                                         open_end: after,
                                         prefix: prefix.clone(),
@@ -404,6 +407,18 @@ impl ShapeLinks {
                         && let Some(click) = element.clicks.last_mut()
                     {
                         click.end = after;
+                    }
+                    if in_body
+                        && dml
+                        && stack.len() == 3
+                        && matches!(local.as_slice(), b"r" | b"br" | b"fld")
+                        && stack
+                            .last()
+                            .is_some_and(|(name, dml, _, _)| *dml && name.as_slice() == b"p")
+                        && let Some(slot) =
+                            out.paragraphs.last_mut().and_then(|runs| runs.last_mut())
+                    {
+                        slot.span.end = after;
                     }
                     if pml && local == b"txBody" && stack.len() == 1 {
                         in_body = false;

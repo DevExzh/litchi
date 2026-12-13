@@ -326,6 +326,7 @@ impl Pptx {
         link: Option<&Link>,
         allow_signed_noop: bool,
         limits: &SemanticLimits,
+        formatting: Option<&super::write::text::TextValues>,
     ) -> Result<Commit> {
         let tree = match owner {
             Owner::Shape(tree) => tree,
@@ -357,9 +358,20 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_limit))
             .map_err(super::write::native_error)?;
-        match owner {
-            Owner::Shape(_) => native.set_shape_hyperlink(slide as usize, shape, link)?,
-            Owner::Run(text) => native.set_run_hyperlink(
+        match (owner, formatting) {
+            (Owner::Shape(_), _) => native.set_shape_hyperlink(slide as usize, shape, link)?,
+            (Owner::Run(text), Some(formatting)) => {
+                let edit = litchi_pptx::opened::TextAssignment::new(
+                    litchi_pptx::opened::TextTarget::Run {
+                        shape: tree.handle.position(),
+                        paragraph: Position::new(text.paragraph as usize),
+                        run: Position::new(text.run as usize),
+                    },
+                    formatting.properties(),
+                );
+                native.set_linked_run(slide as usize, &edit, link)?
+            },
+            (Owner::Run(text), None) => native.set_run_hyperlink(
                 slide as usize,
                 shape,
                 Position::new(text.paragraph as usize),
@@ -419,7 +431,7 @@ impl Pptx {
             target,
             tooltip: assignment.tooltip.flatten(),
         };
-        let commit = self.write_link(&owner, Some(&link), false, limits)?;
+        let commit = self.write_link(&owner, Some(&link), false, limits, None)?;
         let text = format!("{path}/hyperlink");
         let path = Path::parse(&text)
             .map(Path::into_owned)
@@ -452,7 +464,7 @@ impl Pptx {
                 tooltip: assignment.tooltip.flatten(),
             }),
         };
-        self.write_link(&item.owner, link.as_ref(), true, limits)
+        self.write_link(&item.owner, link.as_ref(), true, limits, None)
             .map(Some)
     }
 
@@ -466,7 +478,8 @@ impl Pptx {
             return Ok(None);
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        self.write_link(&item.owner, None, false, limits).map(Some)
+        self.write_link(&item.owner, None, false, limits, None)
+            .map(Some)
     }
 
     fn hyperlink_target(&self, target: &TargetArg<'_>) -> Result<Option<LinkItem>> {
@@ -575,9 +588,9 @@ impl Pptx {
         if target.path().is_none() || !props.iter().any(|(key, _)| is_click_key(key.as_str())) {
             return Ok(None);
         }
-        if self.click_owner(target)?.is_none() {
+        let Some(owner) = self.click_owner(target)? else {
             return Ok(None);
-        }
+        };
         let mut click = ClickInput::default();
         let mut rest = Props::with_capacity(props.len());
         for (key, value) in props.iter() {
@@ -596,7 +609,27 @@ impl Pptx {
                 click.stage(key, scalar, limits)
             })?;
         }
-        let first = if rest.is_empty() {
+        // Keep the run and click in one splice. Resolving a path against an
+        // intermediate presentation could choose another physical run.
+        let formatting = if matches!(owner, Owner::Run(_)) && !rest.is_empty() {
+            let body = request.limits(super::write::request::Owner::Body, total);
+            let values = super::write::text::admit_for(
+                &super::spec::RUN_WRITE_TABLE,
+                &rest,
+                Operation::Set,
+                &body,
+            )?;
+            if values.text().is_some_and(|s| s.contains(['\n', '\r'])) {
+                return Err(
+                    error(Code::InvalidValue, "run text cannot contain a line break")
+                        .with_property_wire("text"),
+                );
+            }
+            Some(values)
+        } else {
+            None
+        };
+        let first = if rest.is_empty() || formatting.is_some() {
             None
         } else {
             Some(self.set_admitted(target.clone(), rest, total, request)?)
@@ -611,9 +644,12 @@ impl Pptx {
                 ),
             )
         });
-        let owner = file
-            .click_owner(target)?
-            .ok_or_else(|| error(Code::InternalError, "the click target moved"))?;
+        let owner = if first.is_some() {
+            file.click_owner(target)?
+                .ok_or_else(|| error(Code::InternalError, "the click target moved"))?
+        } else {
+            owner
+        };
         let current = match &owner {
             Owner::Shape(tree) if matches!(tree.kind, Kind::Shape | Kind::Placeholder) => {
                 of_shape(file, tree)?
@@ -647,7 +683,13 @@ impl Pptx {
             },
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let second = file.write_link(&owner, link.as_ref(), true, &second_limits)?;
+        let second = file.write_link(
+            &owner,
+            link.as_ref(),
+            true,
+            &second_limits,
+            formatting.as_ref(),
+        )?;
         Ok(Some(match first {
             None => second,
             Some(first) => {

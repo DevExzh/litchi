@@ -645,9 +645,22 @@ fn stage_admitted_text_edits(
     let mut bodies: std::collections::HashMap<usize, ShapeParagraphs> =
         std::collections::HashMap::new();
     let strict = strict_part(xml)?;
+    let mut checked = std::collections::HashSet::new();
+    let may_have_references = memchr::memchr(b'&', xml).is_some();
     for edit in edits {
         let shape = original.at(shape_position(edit.target).get())?;
         edit.properties.validate_drawing_target(shape)?;
+        if may_have_references
+            && edit.properties.has_body_properties()
+            && checked.insert(shape_position(edit.target))
+        {
+            crate::namespace::positions::check(
+                xml,
+                shape.common().span()?.range(xml.len())?,
+                crate::namespace::positions::Selection::Text,
+                "set_text_properties",
+            )?;
+        }
     }
     let mut changed = 0;
     for original_edit in edits {
@@ -793,7 +806,7 @@ fn stage_admitted_text_edits(
                         let Some(located) = bodies.get_mut(&slot) else {
                             unreachable!("the shape's paragraphs were just located")
                         };
-                        let current = located.paragraph(element, paragraph)?;
+                        let (physical, current) = located.paragraph(element, paragraph)?;
                         let rewritten = rewrite_scoped_paragraph(
                             current,
                             run,
@@ -809,7 +822,7 @@ fn stage_admitted_text_edits(
                                     Some(&located.scope),
                                 )?)
                         {
-                            located.rewritten.insert(paragraph, rewritten);
+                            located.rewritten.insert(physical, rewritten);
                             changed += 1;
                             mark(&mut changes);
                         }
@@ -1976,6 +1989,43 @@ pub(super) fn rewrite_run(
     rewrite_scoped_run(run, properties, text, None)
 }
 
+/// Apply the other assignments to the same physical run as the click.
+/// The click splice can change the run's length but never its start.
+pub(super) fn rewrite_linked_run(
+    xml: &mut Vec<u8>,
+    span: Range<usize>,
+    assignment: &TextAssignment<'_>,
+    max_text_bytes: usize,
+    max_output_bytes: usize,
+) -> Result<()> {
+    validate(assignment)?;
+    let mut properties = assignment.properties;
+    let size = properties.text.map_or(0, str::len);
+    if size > max_text_bytes {
+        return Err(Error::Limit {
+            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextBytes),
+            observed: size,
+            maximum: max_text_bytes,
+        });
+    }
+    properties.strict = strict_part(xml)?;
+    let scope = crate::table::shape::inherited_scope(xml, span.start)?;
+    let run = xml
+        .get(span.clone())
+        .ok_or_else(|| invalid("invalid hyperlink run range"))?;
+    let replaced = rewrite_scoped_run(run, &properties, properties.text, Some(&scope))?;
+    let size = (xml.len() - run.len()).saturating_add(replaced.len());
+    if size > max_output_bytes {
+        return Err(Error::Limit {
+            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
+            observed: size,
+            maximum: max_output_bytes,
+        });
+    }
+    xml.splice(span, replaced);
+    Ok(())
+}
+
 fn rewrite_scoped_run(
     run: &[u8],
     properties: &TextProperties<'_>,
@@ -2701,8 +2751,8 @@ struct ShapeParagraphs {
     scope: NamespaceResolver,
     /// The paragraph spans in the shape element.
     spans: Vec<Range<usize>>,
-    /// The rewritten paragraphs, by position.
-    rewritten: std::collections::HashMap<usize, Vec<u8>>,
+    /// Use the admitted ranges until the final splice.
+    rewritten: std::collections::HashMap<Range<usize>, Vec<u8>>,
 }
 
 impl ShapeParagraphs {
@@ -2729,22 +2779,24 @@ impl ShapeParagraphs {
     }
 
     /// The current bytes of the paragraph at `index`.
-    fn paragraph<'a>(&'a self, shape: &'a [u8], index: usize) -> Result<&'a [u8]> {
+    fn paragraph<'a>(&'a self, shape: &'a [u8], index: usize) -> Result<(Range<usize>, &'a [u8])> {
         let span = self.spans.get(index).ok_or(Error::IndexOutOfBounds {
             index,
             len: self.spans.len(),
         })?;
-        Ok(self
-            .rewritten
-            .get(&index)
-            .map_or(&shape[span.clone()], Vec::as_slice))
+        Ok((
+            span.clone(),
+            self.rewritten
+                .get(span)
+                .map_or(&shape[span.clone()], Vec::as_slice),
+        ))
     }
 
     /// The shape with every rewritten paragraph spliced in.
     fn splice(&self, shape: &[u8]) -> Result<Vec<u8>> {
         let mut splices = Splices::new();
-        for (&index, bytes) in &self.rewritten {
-            splices.replace(self.spans[index].clone(), bytes.clone());
+        for (span, bytes) in &self.rewritten {
+            splices.replace(span.clone(), bytes.clone());
         }
         splices.apply(shape)
     }

@@ -90,7 +90,7 @@ impl Edit {
         shape: impl Into<crate::shape::Key<'k>>,
         link: Option<&Link>,
     ) -> Result<bool> {
-        self.write_clicks(slide.into(), shape.into(), Scope::Shape, link)
+        self.write_clicks(slide.into(), shape.into(), Scope::Shape, link, None)
     }
 
     /// Set (`Some`) or remove (`None`) the click action of one text run: the
@@ -119,6 +119,38 @@ impl Edit {
                 run: run.get(),
             },
             link,
+            None,
+        )
+    }
+
+    /// Apply run formatting and a click action to one physical run.
+    ///
+    /// # Errors
+    /// Refuses non-run assignments, ambiguous XML positions, and the same
+    /// invalid assignments as the individual text and hyperlink setters.
+    pub fn set_linked_run<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        edit: &crate::opened::TextAssignment<'_>,
+        link: Option<&Link>,
+    ) -> Result<bool> {
+        let crate::opened::TextTarget::Run {
+            shape,
+            paragraph,
+            run,
+        } = edit.target()
+        else {
+            return Err(invalid("a linked run requires one shape text run"));
+        };
+        self.write_clicks(
+            slide.into(),
+            shape.get().into(),
+            Scope::Run {
+                paragraph: paragraph.get(),
+                run: run.get(),
+            },
+            link,
+            Some(edit),
         )
     }
 
@@ -128,6 +160,7 @@ impl Edit {
         key: crate::shape::Key<'_>,
         scope: Scope,
         link: Option<&Link>,
+        assignment: Option<&crate::opened::TextAssignment<'_>>,
     ) -> Result<bool> {
         self.ensure_ready()?;
         if let Some(link) = link {
@@ -166,6 +199,12 @@ impl Edit {
             },
         }
         let span = shape.common().span()?.range(xml.len())?;
+        crate::namespace::positions::check(
+            &xml,
+            span.clone(),
+            crate::namespace::positions::Selection::Text,
+            "set_hyperlink",
+        )?;
         let fragment = shape.common().self_contained_xml()?;
         let links = ShapeLinks::scan(&fragment)?;
         let delta = fragment
@@ -185,6 +224,7 @@ impl Edit {
         // The elements the verb writes and the runs that lack properties.
         let mut targets: Vec<&Element> = Vec::new();
         let mut bare: Vec<(usize, &[u8])> = Vec::new();
+        let mut run_span = None;
         match scope {
             Scope::Shape => {
                 if let Some(non_visual) = &links.non_visual {
@@ -203,6 +243,7 @@ impl Edit {
                     .get(paragraph)
                     .and_then(|runs| runs.get(run))
                     .ok_or_else(|| invalid("the run position is past the last run"))?;
+                run_span = Some(slot.span.clone());
                 if !slot.text {
                     return Err(invalid("hyperlinks are written on text runs"));
                 }
@@ -229,7 +270,7 @@ impl Edit {
                     })
             },
         };
-        if unchanged {
+        if unchanged && assignment.is_none() {
             return Ok(false);
         }
 
@@ -336,8 +377,9 @@ impl Edit {
                 edits.push((at..at, content));
             }
         }
-        if edits.is_empty() {
-            return Ok(false);
+        if unchanged {
+            edits.clear();
+            candidate = self.working.clone();
         }
         let mut mapped = Vec::with_capacity(edits.len());
         for (range, bytes) in edits {
@@ -358,6 +400,24 @@ impl Edit {
             cursor = range.end;
         }
         out.extend_from_slice(&xml[cursor..]);
+        if let (Some(run), Some(edit)) = (&run_span, assignment) {
+            let start = map(run.start)?;
+            let tail = xml.len() - map(run.end)?;
+            let end = out
+                .len()
+                .checked_sub(tail)
+                .ok_or_else(|| invalid("invalid run length"))?;
+            super::super::text_format::rewrite_linked_run(
+                &mut out,
+                start..end,
+                edit,
+                self.source_ref()?.limits.max_text_bytes(),
+                shape_limits.output_bytes(),
+            )?;
+        }
+        if out == xml && unchanged {
+            return Ok(false);
+        }
         // Read the candidate back: the same shapes, the click in place.
         let staged = crate::shape::Scene::read(&out, shape_limits)?;
         let staged_shape = staged.shape(key)?;
@@ -367,10 +427,15 @@ impl Edit {
         let read = ShapeLinks::scan(&staged_shape.common().self_contained_xml()?)?;
         let present = match scope {
             Scope::Shape => read.shape_click.is_some(),
-            Scope::Run { paragraph, run } => read
+            Scope::Run { .. } => read
                 .paragraphs
-                .get(paragraph)
-                .and_then(|runs| runs.get(run))
+                .iter()
+                .flatten()
+                .find(|slot| {
+                    run_span
+                        .as_ref()
+                        .is_some_and(|span| span.start == slot.span.start)
+                })
                 .and_then(|slot| slot.properties.as_ref())
                 .is_some_and(|properties| !properties.clicks.is_empty()),
         };

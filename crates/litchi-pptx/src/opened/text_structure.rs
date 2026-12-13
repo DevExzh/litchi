@@ -15,9 +15,10 @@
 //! read back as a complete shape scene with unchanged shape identities.
 
 use litchi_core::Position;
+use quick_xml::name::NamespaceResolver;
 
 use super::{
-    Node, Splices, TextProperties, child, children, invalid, is_run, qualified, rewrite_cell_frame,
+    Node, Splices, TextProperties, child, invalid, is_run, qualified, rewrite_cell_frame,
     rewrite_paragraph, rewrite_run, root,
 };
 use crate::{Error, Result};
@@ -180,12 +181,13 @@ fn new_run(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
 }
 
 /// Apply `change` to the bytes of one text body element.
-fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
+fn change_body(body: &[u8], change: &Change<'_>, inherited: &NamespaceResolver) -> Result<Vec<u8>> {
     let node = root(body)?;
     if node.empty {
         return Err(invalid("an empty text body holds no paragraphs"));
     }
-    let kids = children(body, &node)?;
+    let kids = super::drawing_children(body, &node, Some(inherited))?;
+    let scope = super::element_scope(body, &node, inherited)?;
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
     let out_of_bounds = |index: usize, len: usize| Error::IndexOutOfBounds { index, len };
     let mut splices = Splices::new();
@@ -234,7 +236,7 @@ fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
                 .get(paragraph)
                 .ok_or_else(|| out_of_bounds(paragraph, paragraphs.len()))?;
             let element = &body[target.span.clone()];
-            let replaced = insert_run(element, position, properties)?;
+            let replaced = insert_run(element, position, properties, &scope)?;
             splices.replace(target.span.clone(), replaced);
         },
         Change::RemoveRun { paragraph, run } => {
@@ -243,7 +245,7 @@ fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
                 .ok_or_else(|| out_of_bounds(paragraph, paragraphs.len()))?;
             let element = &body[target.span.clone()];
             let local = root(element)?;
-            let inner = children(element, &local)?;
+            let inner = super::drawing_children(element, &local, Some(&scope))?;
             let runs: Vec<&Node> = inner
                 .iter()
                 .filter(|kid| is_run(kid.local(element)))
@@ -264,6 +266,7 @@ fn insert_run(
     paragraph: &[u8],
     position: usize,
     properties: &TextProperties<'_>,
+    inherited: &NamespaceResolver,
 ) -> Result<Vec<u8>> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
@@ -284,7 +287,7 @@ fn insert_run(
         output.push(b'>');
         return Ok(output);
     }
-    let kids = children(paragraph, &node)?;
+    let kids = super::drawing_children(paragraph, &node, Some(inherited))?;
     let runs: Vec<&Node> = kids
         .iter()
         .filter(|kid| is_run(kid.local(paragraph)))
@@ -378,7 +381,8 @@ pub(crate) fn stage_text_structure_with_limits(
                         operation,
                         "the table cell has no text body",
                     ))?;
-                    let rewritten = change_body(&cell[text.span.clone()], change)?;
+                    let scope = super::element_scope(cell, &node, inherited)?;
+                    let rewritten = change_body(&cell[text.span.clone()], change, &scope)?;
                     let mut splices = Splices::new();
                     splices.replace(text.span.clone(), rewritten);
                     splices.apply(cell)
@@ -394,13 +398,15 @@ pub(crate) fn stage_text_structure_with_limits(
                 ));
             }
             let node = root(element)?;
-            let kids = children(element, &node)?;
+            let inherited = crate::table::shape::inherited_scope(xml, span.start)?;
+            let kids = super::shape_children(element, &node, &inherited)?;
             let text = child(element, &kids, b"txBody").ok_or(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,
                 operation,
                 "the shape has no text body",
             ))?;
-            let rewritten = change_body(&element[text.span.clone()], change)?;
+            let scope = super::element_scope(element, &node, &inherited)?;
+            let rewritten = change_body(&element[text.span.clone()], change, &scope)?;
             let mut splices = Splices::new();
             splices.replace(text.span.clone(), rewritten);
             splices.apply(element)?

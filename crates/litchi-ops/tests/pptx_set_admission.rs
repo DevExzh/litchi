@@ -865,3 +865,81 @@ fn table_positions_require_the_entire_physical_list_to_agree() {
         }
     }
 }
+
+#[test]
+fn text_and_click_edits_reject_ambiguous_paragraphs_and_runs() {
+    let paragraph = "/slide[1]/shape[1]/paragraph[1]";
+    for tag in ["p", "r"] {
+        for uri in ["ma&#x69;n", "ma&#105;n"] {
+            for last in [false, true] {
+                let bytes = addressed_siblings(tag, uri, last);
+                for file in owners(&bytes) {
+                    assert_eq!(reported(&file, RUN, "lang"), "en-US");
+                    for (key, value) in [
+                        ("lang", "fr-CA"),
+                        ("text", "Updated"),
+                        ("bold", "true"),
+                        ("link", "https://example.org/r"),
+                    ] {
+                        refuses_position(&file, RUN, Some(props! {Key::wire(key)=>value}));
+                    }
+                    for reverse in [false, true] {
+                        refuses_position(
+                            &file,
+                            RUN,
+                            Some(pair(
+                                [("text", "Updated"), ("link", "https://example.org/r")],
+                                reverse,
+                            )),
+                        );
+                    }
+                    refuses_position(&file, RUN, None);
+                    if tag == "p" {
+                        refuses_position(
+                            &file,
+                            paragraph,
+                            Some(props! {Key::wire("spaceBefore")=>"12pt"}),
+                        );
+                        refuses_position(&file, paragraph, None);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_mixed_run_change_shares_one_physical_range() {
+    let bytes = addressed_siblings("r", "main", false);
+    for file in owners(&bytes) {
+        for reverse in [false, true] {
+            let props = pair(
+                [("text", "Updated"), ("link", "https://example.org/r")],
+                reverse,
+            );
+            let mut item = BatchItem::new("set");
+            item.path = Some(RUN.into());
+            item.props = Some(props.clone());
+            let direct = file.set(RUN, props).unwrap();
+            let batch = file.batch([item], BatchMode::Atomic).unwrap();
+            for saved in [&direct, batch.file()] {
+                let raw = saved.to_bytes().unwrap();
+                let mut zip = zip::ZipArchive::new(Cursor::new(raw)).unwrap();
+                let mut xml = String::new();
+                zip.by_name("ppt/slides/slide1.xml")
+                    .unwrap()
+                    .read_to_string(&mut xml)
+                    .unwrap();
+                let mut runs = xml.split("</a:r>");
+                let changed = runs.next().unwrap();
+                assert!(
+                    changed.contains("Updated")
+                        && changed.contains("hlinkClick")
+                        && changed.contains("de-DE")
+                );
+                let unchanged = runs.next().unwrap();
+                assert!(unchanged.contains("Learning PPTX") && !unchanged.contains("hlinkClick"));
+            }
+        }
+    }
+}
