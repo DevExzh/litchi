@@ -3086,7 +3086,7 @@ mod tests {
             1,
         );
         assert!(read(empty.as_bytes()).is_err());
-        let theme = super::read_for_edit(empty.as_bytes(), Limits::DEFAULT).unwrap();
+        let theme = read_for_edit(empty.as_bytes(), Limits::DEFAULT).unwrap();
         assert_eq!(theme.colors.name(), "");
         let fragment = encode_palette_fragment(&theme.colors).unwrap();
         assert!(replace_scheme(empty.as_bytes(), b"clrScheme", &fragment).is_ok());
