@@ -515,3 +515,73 @@ fn explicit_transform_defaults_are_absent_from_get_and_query() {
         }
     }
 }
+
+#[test]
+fn optional_descriptors_never_hide_the_original_node() {
+    let table = "/slide[1]/table[1]";
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let shape = "/slide[1]/shape[1]";
+    for (path, key, needle, replacement, absent) in [
+        (
+            table,
+            "rows",
+            "<a:tblGrid>",
+            "<a:tblGrid/><a:tblGrid>",
+            "colWidths",
+        ),
+        (
+            table,
+            "rows",
+            r#"<a:gridCol w=""#,
+            r#"<a:gridCol w="&n;"#,
+            "colWidths",
+        ),
+        (
+            table,
+            "cols",
+            r#"<a:tr h=""#,
+            r#"<a:tr h="&n;"#,
+            "rowHeight",
+        ),
+        (
+            cell,
+            "padding.left",
+            "<a:tcPr/>",
+            r#"<a:tcPr marL="25400"><a:lnL w="&n;"/></a:tcPr>"#,
+            "border.left",
+        ),
+        (
+            shape,
+            "name",
+            "<a:spAutoFit/>",
+            r#"<a:normAutofit fontScale="&n;"/>"#,
+            "fontScale",
+        ),
+        (
+            shape,
+            "name",
+            "<a:noFill/>",
+            r#"<a:noFill/><a:ln cap="&n;"/>"#,
+            "lineCap",
+        ),
+        (
+            "/slide[1]/picture[1]",
+            "name",
+            "<a:blip ",
+            r#"<a:blip cstate="&n;" "#,
+            "compressionState",
+        ),
+    ] {
+        let bytes = variant(SHAPES, SLIDE, |xml| xml.replacen(needle, replacement, 1));
+        for file in owners(&bytes) {
+            assert!(
+                display(&file, path, key).is_some(),
+                "{path}.{key} after {replacement}"
+            );
+            assert_eq!(display(&file, path, absent), None);
+            if path == table && absent == "colWidths" {
+                assert!(display(&file, table, "rowHeight").is_some());
+            }
+        }
+    }
+}

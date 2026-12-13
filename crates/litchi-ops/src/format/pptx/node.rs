@@ -1330,8 +1330,13 @@ impl<'f> Node<'f> {
             },
             Kind::Connector if index >= FRAME_PROPS.len() => {
                 match super::spec::CONNECTOR_PROPS.get(index) {
-                    Some(p) => visual::Visual::of_shape(tree.handle.view())?
-                        .value(if p.name == "color" { "line" } else { p.name }),
+                    Some(p) => {
+                        visual::Visual::of_shape(tree.handle.view())
+                            .ok()
+                            .and_then(|visual| {
+                                visual.value(if p.name == "color" { "line" } else { p.name })
+                            })
+                    },
                     None => None,
                 }
             },
@@ -1504,7 +1509,7 @@ impl<'f> Node<'f> {
                 ),
                 Kind::Connector => {
                     let mut props = TreeProps::read(tree, false)?;
-                    props.visual = visual::Visual::of_shape(tree.handle.view())?;
+                    props.visual = visual::Visual::of_shape(tree.handle.view()).unwrap_or_default();
                     (
                         super::spec::CONNECTOR_PROPS,
                         PropKind::Frame(Box::new(props)),
@@ -1545,9 +1550,7 @@ impl<'f> Node<'f> {
                             .unwrap_or_default(),
                         merge,
                         selected
-                            .map(|c| c.display_text_body())
-                            .transpose()?
-                            .flatten()
+                            .and_then(|cell| cell.display_text_body().ok().flatten())
                             .map(Box::new),
                     ),
                 )

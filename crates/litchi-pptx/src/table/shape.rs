@@ -1601,7 +1601,9 @@ impl<'a> Cell<'a> {
         if memchr::memmem::find(xml, b"ln").is_some()
             || memchr::memmem::find(xml, b"vert").is_some()
         {
-            self.additional_properties(scope, &mut properties)?;
+            // The source reader above owns the public value and its errors.
+            // Extra fields can be absent on otherwise readable cells.
+            let _ = self.additional_properties(scope, &mut properties);
         }
         Ok(properties)
     }
@@ -1644,15 +1646,15 @@ impl<'a> Cell<'a> {
             let local = start.local_name().as_ref().to_vec();
             if path.len() == 1 && local == b"tcPr" {
                 properties.direction =
-                    litchi_drawingml::lexical::attribute(start, b"vert", start.decoder())?
+                    litchi_drawingml::lexical::attribute(start, b"vert", start.decoder())
+                        .ok()
+                        .flatten()
                         .and_then(|v| v.parse().ok());
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
                 if path.len() == 2 {
-                    line = match CellEdge::from_local(&local) {
-                        Some(edge) => Some((edge, Stroke::start(start)?)),
-                        None => None,
-                    };
+                    line = CellEdge::from_local(&local)
+                        .and_then(|edge| Stroke::start(start).ok().map(|stroke| (edge, stroke)));
                 } else if let Some((edge, stroke)) = &mut line {
                     let parent = match path.len() {
                         3 => StrokeNode::Line,
@@ -1660,8 +1662,12 @@ impl<'a> Cell<'a> {
                         5 if path[3] == b"solidFill" && path[4] == b"srgbClr" => StrokeNode::Rgb,
                         _ => StrokeNode::Other,
                     };
-                    stroke.child(parent, start)?;
-                    properties.borders[*edge as usize] = stroke.value();
+                    if stroke.child(parent, start).is_ok() {
+                        properties.borders[*edge as usize] = stroke.value();
+                    } else {
+                        properties.borders[*edge as usize] = None;
+                        line = None;
+                    }
                 }
             }
             if !empty {

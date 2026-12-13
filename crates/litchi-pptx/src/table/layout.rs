@@ -73,6 +73,15 @@ struct Projection {
     line: Option<(CellEdge, Stroke)>,
 }
 
+/// A display-only scalar can be absent even when an edit requires a
+/// well-formed value. Keep this distinction out of the XML traversal.
+fn optional<T>(display: bool, read: Result<Option<T>>) -> Result<Option<T>> {
+    match read {
+        Err(_) if display => Ok(None),
+        value => value,
+    }
+}
+
 impl Projection {
     fn start(&mut self, parent: Option<Node>, tag: &BytesStart<'_>) -> Result<Node> {
         use Node::*;
@@ -98,6 +107,11 @@ impl Projection {
                 StyleId
             },
             (Some(Table), b"tblGrid") => {
+                if self.seen_grid && self.display {
+                    self.layout.widths.clear();
+                    self.incomplete_widths = true;
+                    return Ok(Other);
+                }
                 if self.seen_grid {
                     return Err(invalid("table has multiple direct grids"));
                 }
@@ -107,7 +121,7 @@ impl Projection {
             (Some(Grid), b"gridCol") => {
                 // Keep the vector positional. Never shift later columns into
                 // the slot of an absent or malformed width.
-                match decoded_attribute(tag, b"w", grid_coordinate)? {
+                match optional(self.display, decoded_attribute(tag, b"w", grid_coordinate))? {
                     Some(Ok(width)) if !self.incomplete_widths => self.layout.widths.push(width),
                     Some(Ok(_)) => {},
                     _ => {
@@ -131,7 +145,8 @@ impl Projection {
                         super::shape::MAX_ROWS,
                     ));
                 }
-                let height = decoded_attribute(tag, b"h", grid_coordinate)?.and_then(Result::ok);
+                let height = optional(self.display, decoded_attribute(tag, b"h", grid_coordinate))?
+                    .and_then(Result::ok);
                 include(&mut self.heights, height);
                 Row
             },
@@ -142,7 +157,10 @@ impl Projection {
             (Some(Cell), b"tcPr") => CellProperties,
             (Some(CellProperties), name) => {
                 if let Some(edge) = CellEdge::from_local(name).filter(|e| (*e as usize) < 4) {
-                    self.line = Some((edge, super::border::Stroke::start(tag)?));
+                    self.line = optional(
+                        self.display,
+                        super::border::Stroke::start(tag).map(|s| Some((edge, s))),
+                    )?;
                     Stroke(StrokeNode::Line)
                 } else {
                     Other
@@ -150,7 +168,13 @@ impl Projection {
             },
             (Some(Stroke(parent)), _) => {
                 if let Some((_, line)) = &mut self.line {
-                    Stroke(line.child(parent, tag)?)
+                    if let Some(child) = optional(self.display, line.child(parent, tag).map(Some))?
+                    {
+                        Stroke(child)
+                    } else {
+                        self.line = None;
+                        Other
+                    }
                 } else {
                     Other
                 }

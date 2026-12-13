@@ -85,7 +85,7 @@ fn malformed(message: impl std::fmt::Display) -> Error {
     Error::Xml(message.to_string())
 }
 
-fn attr(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
+fn read_attribute(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
     litchi_drawingml::lexical::attribute(tag, key, tag.decoder()).map_err(malformed)
 }
 
@@ -152,6 +152,12 @@ impl Appearance {
 
     fn read(xml: &[u8], paints: bool) -> Result<Self> {
         use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
+        // The document view asks only for extra descriptors. A malformed
+        // optional scalar is absent there. Editing keeps strict validation.
+        let attr = |tag: &BytesStart<'_>, key: &[u8]| match read_attribute(tag, key) {
+            Err(_) if !paints => Ok(None),
+            result => result,
+        };
         let mut result = Self::default();
         let mut reader = NsReader::from_reader(xml);
         let origin = litchi_core::xml::ReaderOrigin::of(xml);

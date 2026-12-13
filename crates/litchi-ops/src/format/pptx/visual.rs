@@ -58,7 +58,9 @@ impl Visual {
     pub(super) fn of_shape(shape: litchi_pptx::shape::Shape<'_>) -> Result<Self> {
         let xml = shape.self_contained_xml()?;
         let mut visual = Self::read(&xml)?;
-        visual.attributes = Appearance::attributes(&xml)?;
+        // Existing paint, geometry and crop reads above retain their errors.
+        // Additional formatting must not invalidate that projection.
+        visual.attributes = Appearance::attributes(&xml).unwrap_or_default();
         Ok(visual)
     }
 
