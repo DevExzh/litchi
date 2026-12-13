@@ -1401,12 +1401,19 @@ impl<'f> Node<'f> {
                     PRESENTATION_PROPS,
                     PropKind::Root {
                         size: (width, height),
-                        // A producer can supply an incomplete palette. Its
-                        // optional descriptors must not hide the document's
-                        // own metadata or slide dimensions.
+                        // The root's optional theme fields cannot make
+                        // metadata depend on a malformed theme part.
+                        // Direct theme reads still return the parse error.
                         theme: match self.file.presentation_theme() {
                             Ok(theme) => theme.map(AsRef::as_ref),
-                            Err(e) if e.code() == crate::Code::InvalidValue => None,
+                            Err(e)
+                                if matches!(
+                                    e.code(),
+                                    crate::Code::InvalidValue | crate::Code::CorruptFile
+                                ) =>
+                            {
+                                None
+                            },
                             Err(e) => return Err(e),
                         },
                         metadata,

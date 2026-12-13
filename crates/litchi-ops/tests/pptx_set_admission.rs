@@ -740,3 +740,20 @@ fn editing_row_heights_does_not_rebind_a_referenced_namespace() {
         );
     }
 }
+
+#[test]
+fn a_malformed_theme_preserves_root_metadata_and_the_theme_error() {
+    let bytes = fixture("ooxml/pptx/shapes.pptx");
+    for declaration_text in [
+        r#"xmlns:t="urn:1" xmlns:t="urn:&#50;""#,
+        r#"xmlns:u="urn:&#49;" custom="a" custom="b""#,
+    ] {
+        let changed = declaration(&bytes, "ppt/theme/theme1.xml", declaration_text);
+        for (a, b) in owners(&bytes).zip(owners(&changed)) {
+            assert_eq!(b.get("/theme").err().unwrap().code(), Code::CorruptFile);
+            for key in ["author", "slideWidth", "slideHeight"] {
+                assert_eq!(reported(&a, "/", key), reported(&b, "/", key));
+            }
+        }
+    }
+}
