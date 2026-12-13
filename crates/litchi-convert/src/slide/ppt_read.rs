@@ -677,31 +677,6 @@ impl Reader<'_, '_, '_> {
             let defaults = title
                 .and_then(|t| t.2.as_ref())
                 .or(master_headers[master].0.as_ref());
-            let role = if title.is_some() {
-                LayoutRole::Title
-            } else {
-                layout_role(atom.geometry)
-            };
-            let layout = if let Some(title) = title {
-                title.1
-            } else if let Some(&layout) = layout_for_role.get(&(master, role)) {
-                layout
-            } else {
-                let shapes = layout_placeholders(&deck.masters[master].shapes, role);
-                let layouts = &mut deck.masters[master].layouts;
-                layouts.push(Layout {
-                    name: Some(role_name(role).to_owned()),
-                    role,
-                    shapes,
-                    background: None,
-                    hide_master_shapes: false,
-                });
-                self.recorder.converted(Category::MastersLayouts, 1);
-                let index = layouts.len() - 1;
-                layout_for_role.insert((master, role), index);
-                index
-            };
-
             self.scheme = if atom.follow_master_scheme {
                 scheme_from_record(
                     inventory
@@ -733,6 +708,64 @@ impl Reader<'_, '_, '_> {
                     number: Some(number),
                 },
             )?;
+            // [MS-PPT] 2.13.25 assigns 0x10 to a blank layout. Only
+            // use it for the all-empty hint list without a newer binding.
+            let native = slide.layout().filter(|_| {
+                slide
+                    .record()
+                    .find_child(RecordType::RoundTripContentMasterId12Atom)
+                    .is_none()
+            });
+            let role = if title.is_some() {
+                LayoutRole::Title
+            } else if native.is_some_and(|l| {
+                l.geometry == litchi_ppt::writer::spec::SlideLayoutType::Blank
+                    && l.placeholders == [0; 8]
+            }) {
+                LayoutRole::Blank
+            } else {
+                layout_role(atom.geometry)
+            };
+            let title_pair = if title.is_none()
+                && native.is_some_and(|l| {
+                    l.geometry == litchi_ppt::writer::spec::SlideLayoutType::TitleSlide
+                        && l.placeholders == [15, 16, 0, 0, 0, 0, 0, 0]
+                }) {
+                title_bounds(&shapes, &deck.masters[master].shapes)
+            } else {
+                None
+            };
+            let key = (master, role, title_pair.is_some());
+            let layout = if let Some(title) = title {
+                title.1
+            } else if let Some(&layout) = layout_for_role.get(&key) {
+                layout
+            } else {
+                let source = &deck.masters[master].shapes;
+                let shapes = if let Some(bounds) = title_pair {
+                    self.recorder.degraded(
+                        Category::MastersLayouts,
+                        Location::Slide { slide: index },
+                        Reason::Approximated,
+                    )?;
+                    title_placeholders(source, bounds)
+                } else {
+                    layout_placeholders(source, role)
+                };
+                let layouts = &mut deck.masters[master].layouts;
+                layouts.push(Layout {
+                    name: Some(role_name(role).to_owned()),
+                    role,
+                    shapes,
+                    background: None,
+                    hide_master_shapes: false,
+                });
+                self.recorder.converted(Category::MastersLayouts, 1);
+                let index = layouts.len() - 1;
+                layout_for_role.insert(key, index);
+                index
+            };
+
             while let Some(equation) = equations.next_if(|equation| equation.slide() == index) {
                 let native = match equation.equation_native() {
                     Ok(native) => native,
@@ -2489,6 +2522,48 @@ fn placeholder_kind(kind: litchi_ppt::PlaceholderKind) -> Option<PlaceholderKind
         K::VerticalObject => PlaceholderKind::VerticalObject,
         K::Picture => PlaceholderKind::Picture,
     })
+}
+
+/// A title slide without a title master can still have a positioned
+/// centered title and subtitle. Require both slots and both inherited
+/// styles before synthesizing their layout.
+fn title_bounds(shapes: &[Shape], master: &[Shape]) -> Option<[Xfrm; 2]> {
+    fn unique(shapes: &[Shape], kind: PlaceholderKind) -> Option<&Shape> {
+        let mut matches = shapes
+            .iter()
+            .filter(|shape| shape.placeholder.is_some_and(|p| p.kind == kind));
+        let only = matches.next()?;
+        matches.next().is_none().then_some(only)
+    }
+    unique(master, PlaceholderKind::Title)?;
+    unique(master, PlaceholderKind::Body)?;
+    Some([
+        unique(shapes, PlaceholderKind::CenterTitle)?.xfrm?,
+        unique(shapes, PlaceholderKind::SubTitle)?.xfrm?,
+    ])
+}
+
+fn title_placeholders(master: &[Shape], bounds: [Xfrm; 2]) -> Vec<Shape> {
+    // Inherit styles and prompt text from the master. The slide contributes
+    // only its geometry, never its content or click targets.
+    let mut shapes = layout_placeholders(master, LayoutRole::TitleAndContent);
+    for shape in &mut shapes {
+        if let Some(placeholder) = &mut shape.placeholder {
+            match placeholder.kind {
+                PlaceholderKind::Title => {
+                    placeholder.kind = PlaceholderKind::CenterTitle;
+                    shape.xfrm = Some(bounds[0]);
+                },
+                PlaceholderKind::Body => {
+                    placeholder.kind = PlaceholderKind::SubTitle;
+                    placeholder.index = 1;
+                    shape.xfrm = Some(bounds[1]);
+                },
+                _ => {},
+            }
+        }
+    }
+    shapes
 }
 
 /// Layout placeholders derived from the master's: title and body, plus the

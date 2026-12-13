@@ -507,3 +507,46 @@ fn an_unreadable_graph_uses_its_frame_preview_and_a_chart_finding() {
     );
     assert_eq!(converted.report.converted(Category::Charts), 0);
 }
+
+#[test]
+fn a_native_blank_layout_has_only_header_footer_slots() {
+    let (package, _) = reopen(FOOTERS);
+    let layout = xml(package.opc().unwrap(), "/ppt/slideLayouts/slideLayout1.xml");
+    assert!(layout.contains("type=\"blank\""));
+    assert!(!layout.contains("<p:ph type=\"title\""));
+    assert!(!layout.contains("<p:ph type=\"body\""));
+    assert!(layout.contains("<p:ph type=\"ftr\""));
+}
+
+#[test]
+fn a_title_slide_without_a_title_master_keeps_both_placeholder_roles() {
+    let bytes =
+        include_bytes!("../../../test-data/poi/test-data/slideshow/basic_test_ppt_file.ppt");
+    let converted = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let opc = package.opc().unwrap();
+    let title = xml(opc, "/ppt/slideLayouts/slideLayout1.xml");
+    let slide = xml(opc, "/ppt/slides/slide1.xml");
+    for part in [title, slide] {
+        assert!(part.contains("<p:ph type=\"ctrTitle\""));
+        assert!(part.contains("<p:ph type=\"subTitle\" idx=\"1\""));
+    }
+    assert!(!title.contains("This is a test subtitle"));
+    assert!(slide.contains("This is a test subtitle"));
+    assert!(xml(opc, "/ppt/slideLayouts/slideLayout2.xml").contains("<p:ph type=\"body\""));
+    assert!(
+        converted
+            .report
+            .findings_in(Category::MastersLayouts)
+            .next()
+            .is_some()
+    );
+    assert!(
+        convert(
+            bytes,
+            FileFormat::Pptx,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+        )
+        .is_err()
+    );
+}
