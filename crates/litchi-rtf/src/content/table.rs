@@ -2324,6 +2324,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parsed_single_paragraph_cells_do_not_reserve_a_growth_buffer() {
+        let source = r"{\rtf1\ansi\trowd\cellx1440\cellx2880\pard\intbl One\cell Two\cell\row}";
+        // Check the transient parse tree before conversion to the owned
+        // model copies the paragraph vectors at their final lengths.
+        let arena = bumpalo::Bump::new();
+        let limits = crate::codec::limits::SourceLimits::default();
+        let (tokens, spans) = crate::codec::lexer::Lexer::new_with_limits(source, &arena, limits)
+            .tokenize_with_spans()
+            .unwrap();
+        let parsed =
+            crate::codec::parser::Parser::new_with_source(&tokens, &spans, source, &arena, limits)
+                .parse()
+                .unwrap();
+        let cells = parsed.tables[0].rows()[0].cells();
+        assert_eq!(cells.len(), 2);
+        for cell in cells {
+            assert_eq!(cell.paragraphs.len(), 1);
+            assert_eq!(cell.paragraphs.capacity(), cell.paragraphs.len());
+        }
+    }
+
+    #[test]
     fn malformed_story_references_fail_without_mutating_the_cell() {
         let mut cell = Cell::new(Cow::Borrowed("abc"));
         cell.add_nested_table(1, Table::new()).unwrap();

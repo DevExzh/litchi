@@ -180,10 +180,7 @@ impl<'a> Parser<'a> {
             .or(self.current_cell_paragraph_frame);
         let end = self.current_cell_text.len();
         if self.current_cell_paragraphs.is_empty() || self.current_cell_paragraph_start <= end {
-            crate::error::try_reserve_one(
-                &mut self.current_cell_paragraphs,
-                "table-cell paragraphs",
-            )?;
+            reserve_final_paragraph(&mut self.current_cell_paragraphs, "table-cell paragraphs")?;
             self.current_cell_paragraphs.push(crate::CellParagraph::new(
                 self.current_cell_paragraph_start,
                 end,
@@ -207,10 +204,7 @@ impl<'a> Parser<'a> {
         let frame = frame.or(builder.cell_paragraph_frame);
         let end = builder.cell_text.len();
         if builder.cell_paragraphs.is_empty() || builder.cell_paragraph_start <= end {
-            crate::error::try_reserve_one(
-                &mut builder.cell_paragraphs,
-                "nested table-cell paragraphs",
-            )?;
+            reserve_final_paragraph(&mut builder.cell_paragraphs, "nested table-cell paragraphs")?;
             builder.cell_paragraphs.push(crate::CellParagraph::new(
                 builder.cell_paragraph_start,
                 end,
@@ -624,4 +618,21 @@ impl<'a> Parser<'a> {
         }
         Ok(false)
     }
+}
+
+// No further spans are appended after the cell closes. Geometric growth
+// would leave unused slots in every single-paragraph cell in the table.
+fn reserve_final_paragraph(
+    paragraphs: &mut Vec<crate::CellParagraph>,
+    resource: &'static str,
+) -> crate::Result<()> {
+    paragraphs
+        .try_reserve_exact(1)
+        .map_err(|_| crate::Error::AllocationFailed {
+            resource,
+            requested: paragraphs
+                .len()
+                .saturating_add(1)
+                .saturating_mul(size_of::<crate::CellParagraph>()),
+        })
 }
