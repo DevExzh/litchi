@@ -577,3 +577,44 @@ mod iwork_metadata_write {
         }
     }
 }
+
+#[cfg(all(feature = "pages", feature = "markdown"))]
+#[test]
+fn markdown_reads_visible_paragraphs_and_refuses_tables() {
+    use litchi_ops::markdown::ToMarkdown;
+    let doc = create(FileFormat::Pages)
+        .unwrap()
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "A paragraph" },
+        )
+        .unwrap();
+    assert_eq!(doc.to_markdown().unwrap(), "A paragraph\n\n");
+    assert_eq!(
+        read("pages/body-table-read-native.pages")
+            .to_markdown()
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedElement,
+    );
+}
+
+#[cfg(all(feature = "keynote", feature = "markdown"))]
+#[test]
+fn markdown_projects_title_and_body_without_speaker_notes() {
+    use litchi_ops::markdown::ToMarkdown;
+    let package = litchi_keynote::Builder::new()
+        .identity(litchi_keynote::Identity::BLANK)
+        .title("Quarterly review")
+        .subtitle("Annual figures")
+        .notes("For speakers only")
+        .build()
+        .unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    let file = open_bytes(bytes).unwrap();
+    let markdown = file.to_markdown().unwrap();
+    assert!(markdown.starts_with("# Slide 1 Quarterly review\n\n"));
+    assert!(markdown.contains("Annual figures"));
+    assert!(!markdown.contains("For speakers only"));
+}

@@ -108,7 +108,7 @@ pub(crate) const PLACEHOLDER_PROPS: &[PropSpec] = &[
     writable("hidden", ValueType::Bool),
 ];
 
-const NOTES_PROPS: &[PropSpec] = &[writable("text", ValueType::Text)];
+const NOTES_PROPS: &[PropSpec] = &[addable("text", ValueType::Text)];
 
 const PARAGRAPH_PROPS: &[PropSpec] = &[addable("text", ValueType::Text)];
 
@@ -514,7 +514,7 @@ pub(crate) static WRITES: super::Writes = super::Writes {
         "tc",
         "chart",
     ],
-    addable: &["slide", "paragraph", "shape", "picture", "table"],
+    addable: &["slide", "notes", "paragraph", "shape", "picture", "table"],
     removable: &[
         "slide",
         "paragraph",

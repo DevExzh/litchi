@@ -986,6 +986,18 @@ impl Presentation {
         self.fonts_with_limits(crate::font::Limits::default())
     }
 
+    /// Read the base font table used by binary character runs. This only
+    /// visits the live Environment, independently of extension font tables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for ambiguous or malformed base fonts or exceeded limits.
+    pub fn base_fonts(&self) -> Result<Option<crate::font::FontCollection>> {
+        let mut limits = crate::font::Limits::default();
+        limits.records = limits.records.constrained_by(self.inner.source_limits);
+        Ok(crate::font::FontCollections::parse_base(self.live_document_ref()?, limits)?.0)
+    }
+
     /// Parse live font owners with explicit composed record/font limits.
     ///
     /// # Errors
@@ -1496,9 +1508,13 @@ impl Presentation {
     /// Returns an error if the operation fails.
     pub fn text(&self) -> Result<String> {
         self.check_source()?;
-        let mut text = String::new();
+        let slides = self.inner.slide_directory.entries();
+        // Reuse the lengths of the decoded outline strings. A drawing can
+        // override the outline, so bound the speculative allocation.
+        let outline_bytes: usize = slides.iter().map(|s| s.list_text().len()).sum();
+        let mut text = String::with_capacity(outline_bytes.min(64 * 1024));
 
-        for entry in self.inner.slide_directory.entries() {
+        for entry in slides {
             let before = text.len();
             if before != 0 {
                 text.push_str("\n\n");

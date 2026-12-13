@@ -441,7 +441,7 @@ impl<'a> AutoShape<'a> {
     /// Get the text contained by this shape.
     #[must_use]
     pub fn text(&self) -> &str {
-        self.container.text_content.as_deref().unwrap_or_default()
+        self.container.text_content().unwrap_or_default()
     }
 
     /// Set the text contained by this shape.
@@ -454,8 +454,12 @@ impl<'a> AutoShape<'a> {
         self.container.set_text(text)
     }
 
-    pub(crate) fn set_decoded_text(&mut self, text: String) {
-        self.container.set_decoded_text(text);
+    pub(crate) fn set_decoded_text(&mut self, text: super::shape::ShapeText) {
+        self.container.text_content = text;
+    }
+
+    pub(crate) fn paragraph_text(&self) -> &str {
+        self.container.text_content.paragraphs()
     }
 
     pub(crate) fn mark_source_bound(&mut self) {

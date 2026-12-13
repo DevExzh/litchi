@@ -11,6 +11,13 @@
 //! Both retain the canonical immutable PPT owner and its owned presentation
 //! projection. The native owner preserves the original CFB index and source,
 //! so the first edit starts from it without reopening it.
+//!
+//! Paragraph paths follow native paragraph marks. In a shape containing
+//! `\rFirst\rSecond`, `paragraph[1]` is empty and `paragraph[2]` contains
+//! `First`. This rule also applies to runs, formatting and replacement.
+//! Aggregate text remains trimmed. Without a leading blank, existing
+//! addresses stay unchanged, including any suppressed trailing marks.
+//! Replacing a paragraph retains the unselected marks in the text atom.
 
 use std::io::{Cursor, Write};
 use std::mem::size_of;
@@ -32,6 +39,7 @@ mod metadata;
 mod nav;
 mod node;
 mod spec;
+mod styles;
 mod views;
 pub(crate) mod write;
 
@@ -65,6 +73,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "notes",
     "paragraph",
     "comment",
+    "tr",
     "tc",
     "hyperlink",
     "run",
@@ -83,7 +92,7 @@ pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equati
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
         "table" => const { &spec::TABLE_FRAME.readable() },
-        "group" => const { &spec::GROUP_FRAME.readable() },
+        "group" => spec::GROUP_CAPABILITY_PROPS,
         "connector" => const { &spec::CONNECTOR_FRAME.readable() },
         "chart" => const { &spec::CHART_FRAME.readable() },
         "ole" => const { &spec::OLE_FRAME.readable() },
@@ -97,6 +106,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "notes" => NOTES_CAPABILITY_PROPS,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "comment" => COMMENT_CAPABILITY_PROPS,
+        "tr" => const { &spec::ROW_WRITE_TABLE.readable() },
         "tc" => CELL_CAPABILITY_PROPS,
         "hyperlink" => HYPERLINK_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
@@ -107,6 +117,46 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 
 /// Operation gaps of the PPT write surface, listed in `capabilities()`.
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "paragraph",
+            context: "shared-text-ruler",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
+        reason: "A ruler edit requires a nonempty text body. A PPT text ruler stores one margin and first-line position per level. A paragraph cannot change offsets shared with unselected paragraphs. Both the margin and the resulting first-line position must fit nonnegative native coordinates.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "presentation",
+            context: "print-options-creation",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set all five properties together to create print settings",
+        reason: "A presentation without a PrintOptionsAtom needs print.what, print.colorMode, print.hiddenSlides, print.scaleToFitPaper and print.frameSlides in one set. Existing settings accept individual changes.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "presentation",
+            context: "metadata-and-preferences",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Use separate set operations in one transaction",
+        reason: "OLE metadata and slide dimensions, print or slide show preferences have separate native owners and cannot be set in the same operation.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "picture",
+            context: "media-frame-name",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set the description with alt",
+        reason: "Media frame names are replaced on import, including when selected as pictures.",
+    },
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",

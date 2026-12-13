@@ -7,7 +7,7 @@
 //! presentation scene for an unrelated sibling.
 
 #[path = "visual.rs"]
-mod visual;
+pub(super) mod visual;
 pub(super) use visual::transition;
 
 use crate::vocab::ElementKind;
@@ -40,7 +40,15 @@ const UNTITLED: &str = "(untitled)";
 pub struct Node<'f> {
     file: &'f Ppt,
     item: Item,
-    steps: Arc<[PathStep<'static>]>,
+    pub(super) steps: Arc<[PathStep<'static>]>,
+}
+
+fn child_steps(parent: &[PathStep<'static>], child: PathStep<'static>) -> Arc<[PathStep<'static>]> {
+    parent
+        .iter()
+        .cloned()
+        .chain(std::iter::once(child))
+        .collect()
 }
 
 /// The native-backed element carried by a node.
@@ -66,12 +74,13 @@ pub(crate) struct NotesItem {
 }
 
 /// A paragraph of a text shape: the shape it belongs to and its zero-based
-/// index among the shape's paragraphs. Its text is cut from the shape's
-/// aggregate text at the paragraph marks (`\r`) the binary format stores.
+/// index among the shape's original native paragraphs, including leading
+/// blank paragraphs. Shape text for bulk extraction can be trimmed.
 #[derive(Clone)]
 pub(crate) struct ParagraphItem {
     pub(crate) shape: ShapeItem,
     pub(crate) index: usize,
+    bytes: std::ops::Range<usize>,
 }
 
 /// A catalog position.  Slide positions are zero-based internally and are
@@ -130,8 +139,6 @@ impl<'f> Node<'f> {
         source: Arc<[ShapeEnum<'static>]>,
         path: Arc<[usize]>,
     ) -> Self {
-        let mut steps = parent_steps.to_vec();
-        steps.push(PathStep::at(kind.name(), Position::new(ordinal)));
         Self {
             file,
             item: Item::Shape(ShapeItem {
@@ -140,7 +147,10 @@ impl<'f> Node<'f> {
                 source,
                 path,
             }),
-            steps: Arc::from(steps.into_boxed_slice()),
+            steps: child_steps(
+                parent_steps,
+                PathStep::at(kind.name(), Position::new(ordinal)),
+            ),
         }
     }
 
@@ -159,24 +169,22 @@ impl<'f> Node<'f> {
         }
     }
 
-    /// Construct the paragraph at `index` of a text shape node.
-    pub(crate) fn paragraph_node(parent: &Self, shape: ShapeItem, index: usize) -> Self {
-        Self::paragraph_at(parent.file, &parent.steps, shape, index)
-    }
-
     /// Construct the paragraph at `index` of the text shape at `shape_steps`.
     pub(crate) fn paragraph_at(
         file: &'f Ppt,
         shape_steps: &[PathStep<'static>],
         shape: ShapeItem,
         index: usize,
+        bytes: std::ops::Range<usize>,
     ) -> Self {
-        let mut steps = shape_steps.to_vec();
-        steps.push(PathStep::at("paragraph", Position::new(index)));
         Self {
             file,
-            item: Item::Paragraph(ParagraphItem { shape, index }),
-            steps: Arc::from(steps.into_boxed_slice()),
+            item: Item::Paragraph(ParagraphItem {
+                shape,
+                index,
+                bytes,
+            }),
+            steps: child_steps(shape_steps, PathStep::at("paragraph", Position::new(index))),
         }
     }
 
@@ -187,12 +195,10 @@ impl<'f> Node<'f> {
         step: PathStep<'static>,
         element: Element,
     ) -> Self {
-        let mut steps = parent_steps.to_vec();
-        steps.push(step);
         Self {
             file,
             item: Item::Element(Box::new(element)),
-            steps: Arc::from(steps.into_boxed_slice()),
+            steps: child_steps(parent_steps, step),
         }
     }
 
@@ -351,6 +357,19 @@ impl<'f> Node<'f> {
         }
     }
 
+    pub(crate) fn paragraph_source(&self) -> Result<ParagraphSource> {
+        let body = super::elements::shape_runs(self).map_err(super::write::text_edit_error)?;
+        let display = if body.is_none() {
+            self.shape()
+                .ok_or_else(vanished)?
+                .text()
+                .map_err(Error::from)?
+        } else {
+            String::new()
+        };
+        Ok(ParagraphSource { body, display })
+    }
+
     /// The zero-based paragraph index of a paragraph node.
     pub(crate) fn paragraph_index(&self) -> Option<usize> {
         match &self.item {
@@ -421,16 +440,12 @@ impl<'f> Node<'f> {
                 .map(|s| Cow::Owned(s.text()))),
             Item::Notes(notes) => Ok(Some(Cow::Borrowed(&notes.text))),
             Item::Paragraph(paragraph) => {
-                let Some(shape) = self.shape() else {
-                    return Err(vanished());
-                };
-                let text = shape.text().map_err(Error::from)?;
-                Ok(Some(Cow::Owned(
-                    paragraphs(&text)
-                        .nth(paragraph.index)
-                        .ok_or_else(vanished)?
-                        .to_owned(),
-                )))
+                let text = self
+                    .shape()
+                    .and_then(ShapeEnum::paragraph_text)
+                    .and_then(|text| text.get(paragraph.bytes.clone()))
+                    .ok_or_else(vanished)?;
+                Ok(Some(Cow::Borrowed(text)))
             },
             Item::Element(element) => element.text(self),
             _ => match self.shape() {
@@ -478,7 +493,7 @@ impl<'f> Node<'f> {
                 .shape_count()?,
             Item::Shape(shape) => match resolve_shape(&shape.source, &shape.path) {
                 Some(ShapeEnum::Group(group)) => group.children().len(),
-                Some(native) => paragraph_count(native)?,
+                Some(native) => paragraph_count(native),
                 None => 0,
             },
             Item::Notes(_) | Item::Paragraph(_) => 0,
@@ -488,7 +503,12 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn format_member(&self) -> Result<Format<'_>> {
-        let props = Props::new(self)?;
+        self.project_values(false)
+    }
+
+    /// Include implicit Boolean and baseline defaults when testing assignments.
+    pub(super) fn project_values(&self, include_defaults: bool) -> Result<Format<'_>> {
+        let props = Props::new(self, include_defaults)?;
         let table = self.property_kind().spec().props;
         Ok(Format::new(table, Source::Ppt(props)))
     }
@@ -557,6 +577,7 @@ pub(crate) struct Props<'a> {
 
 enum PropKind<'a> {
     Root {
+        properties: Vec<(&'static str, Value<'static>)>,
         slide_count: usize,
         size: Option<litchi_ppt::DocumentDimensions>,
     },
@@ -572,6 +593,8 @@ enum PropKind<'a> {
         timing: Option<litchi_ppt::ParsedSlideTiming>,
         background: Option<String>,
         transition: Option<&'static str>,
+        speed: Option<&'static str>,
+        notes: Option<Arc<str>>,
     },
     Shape {
         kind: Kind,
@@ -579,17 +602,18 @@ enum PropKind<'a> {
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
         style: visual::ShapeStyle,
-        list: Option<String>,
-        character: super::elements::CharacterStyle,
+        paragraph: Box<visual::ParagraphStyle>,
+        click: Option<Box<litchi_ppt::hyperlink::Click>>,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
 }
 
 impl<'a> Props<'a> {
-    fn new(node: &'a Node<'_>) -> Result<Self> {
+    fn new(node: &'a Node<'_>, include_defaults: bool) -> Result<Self> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
+                properties: super::metadata::root_values(node.file)?,
                 slide_count: node.file.slide_count()?,
                 size: node.file.slide_dimensions()?,
             },
@@ -602,16 +626,20 @@ impl<'a> Props<'a> {
                     .reader()?
                     .slide_at(slide.position)?
                     .ok_or_else(|| missing_slide(slide.position))?;
+                let effect = selected.transition()?.filter(|t| t.has_effect());
                 PropKind::Slide {
                     number: selected.slide_number(),
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
                     timing: selected.timing(),
-                    background: visual::background(&selected)?,
-                    transition: selected
-                        .transition()?
-                        .filter(|t| t.has_effect())
-                        .map(|t| transition(t.transition_type)),
+                    background: visual::background(&selected, node.file.reader()?)?,
+                    transition: effect.as_ref().map(|t| transition(t.transition_type)),
+                    speed: effect.map(|t| match t.speed {
+                        litchi_ppt::TransitionSpeed::Slow => "slow",
+                        litchi_ppt::TransitionSpeed::Medium => "medium",
+                        litchi_ppt::TransitionSpeed::Fast => "fast",
+                    }),
+                    notes: super::nav::slide_notes(node.file, slide.position)?,
                 }
             },
             Item::Shape(item) => {
@@ -623,7 +651,14 @@ impl<'a> Props<'a> {
                     .ok_or_else(|| missing_slide(item.slide))?;
                 let kind = node.property_kind();
                 let paragraph = if matches!(kind, Kind::Shape | Kind::Placeholder) {
-                    visual::ParagraphStyle::read(&slide, shape, 0)?
+                    visual::ParagraphStyle::read(
+                        &slide,
+                        Some(shape),
+                        shape.id(),
+                        None,
+                        node.file,
+                        include_defaults,
+                    )?
                 } else {
                     Default::default()
                 };
@@ -631,13 +666,27 @@ impl<'a> Props<'a> {
                     kind,
                     shape,
                     space: enclosing_space(&item.source, &item.path),
-                    style: if matches!(kind, Kind::Picture | Kind::Shape | Kind::Placeholder) {
-                        visual::ShapeStyle::read(&slide, shape.id())?
+                    style: if matches!(
+                        kind,
+                        Kind::Picture
+                            | Kind::Shape
+                            | Kind::Placeholder
+                            | Kind::Connector
+                            | Kind::Group
+                    ) {
+                        visual::ShapeStyle::read(&slide, shape.id(), node.file.reader()?)?
                     } else {
                         Default::default()
                     },
-                    list: paragraph.list,
-                    character: paragraph.character,
+                    paragraph: Box::new(paragraph),
+                    click: if matches!(
+                        kind,
+                        Kind::Shape | Kind::Placeholder | Kind::Picture | Kind::Group
+                    ) {
+                        super::elements::shape_click(node)?.map(Box::new)
+                    } else {
+                        None
+                    },
                 }
             },
             Item::Notes(_) => PropKind::Text(node.text_member()?.ok_or_else(vanished)?),
@@ -649,11 +698,14 @@ impl<'a> Props<'a> {
                     .ok_or_else(|| missing_slide(item.shape.slide))?;
                 PropKind::Paragraph(visual::ParagraphStyle::read(
                     &slide,
-                    node.shape().ok_or_else(vanished)?,
-                    item.index,
+                    node.shape(),
+                    node.shape().ok_or_else(vanished)?.id(),
+                    Some(item.index),
+                    node.file,
+                    include_defaults,
                 )?)
             },
-            Item::Element(element) => PropKind::Element(element.values(node)?),
+            Item::Element(element) => PropKind::Element(element.values(node, include_defaults)?),
         };
         Ok(Self { kind })
     }
@@ -664,15 +716,18 @@ impl<'a> Props<'a> {
             PropKind::LegacySlide(number) => {
                 (Kind::Slide.spec().props.get(index)?.name == "slideNumber").then(|| count(*number))
             },
-            PropKind::Root { slide_count, size } => {
-                match Kind::Presentation.spec().props.get(index)?.name {
-                    "slideWidth" => size.map(|s| length(s.width)),
-                    "slideHeight" => size.map(|s| length(s.height)),
-                    "slideCount" => {
-                        Some(Value::Int(i64::try_from(*slide_count).unwrap_or(i64::MAX)))
-                    },
-                    _ => None,
-                }
+            PropKind::Root {
+                slide_count,
+                size,
+                properties,
+            } => match Kind::Presentation.spec().props.get(index)?.name {
+                "slideWidth" => size.map(|s| length(s.width)),
+                "slideHeight" => size.map(|s| length(s.height)),
+                "slideCount" => Some(Value::Int(i64::try_from(*slide_count).unwrap_or(i64::MAX))),
+                key => properties
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.clone()),
             },
             PropKind::Slide {
                 number,
@@ -681,10 +736,16 @@ impl<'a> Props<'a> {
                 timing,
                 background,
                 transition,
+                speed,
+                notes,
             } => match Kind::Slide.spec().props.get(index)?.name {
                 "background" => background
                     .as_deref()
                     .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
+                "transitionSpeed" => speed.map(Value::Token),
+                "notes" => notes
+                    .as_ref()
+                    .map(|s| Value::Text(Cow::Owned(s.to_string()))),
                 "transition" => transition.map(|s| Value::Text(Cow::Borrowed(s))),
                 "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
                 "slideId" => Some(Value::Int(i64::from(*slide_id))),
@@ -704,14 +765,20 @@ impl<'a> Props<'a> {
                 shape,
                 space,
                 style,
-                list,
-                character,
+                paragraph,
+                click,
             } => {
                 let key = kind.spec().props.get(index)?.name;
-                if key == "list" {
-                    list.clone().map(|s| Value::Text(Cow::Owned(s)))
-                } else if super::spec::is_character_key(key) {
-                    character.value(key)
+                if super::spec::is_link_key(key) {
+                    return super::elements::link_value(click.as_deref(), key);
+                }
+                if *kind == Kind::Connector && key == "color" {
+                    return style.value("line");
+                }
+                if matches!(kind, Kind::Shape | Kind::Placeholder)
+                    && super::spec::is_character_key(key)
+                {
+                    paragraph.value(key)
                 } else {
                     style
                         .value(key)
@@ -727,31 +794,51 @@ impl<'a> Props<'a> {
     }
 }
 
-/// The paragraphs of a shape's aggregate text, split at the paragraph marks
-/// (`\r`) of the binary text atom. A text shape always has at least one
-/// (possibly empty) paragraph.
-pub(crate) fn paragraphs(text: &str) -> std::str::Split<'_, char> {
-    text.split('\r')
+pub(crate) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
+    litchi_ppt::text_edit::paragraphs(text).map(|(part, _)| part)
 }
 
-/// The paragraph count of a text-capable shape; zero for other shapes.
-pub(crate) fn paragraph_count(shape: &ShapeEnum<'static>) -> Result<usize> {
-    if !has_text_body(shape) {
-        return Ok(0);
+/// The native atom determines paragraph boundaries. The aggregate shape
+/// text records how the producer presented its outer whitespace and is the
+/// read fallback for a shape with no unique text atom.
+pub(crate) struct ParagraphSource {
+    body: Option<Arc<litchi_ppt::text_edit::TextRuns>>,
+    display: String,
+}
+
+impl ParagraphSource {
+    pub(crate) fn original(&self) -> &str {
+        self.body.as_ref().map_or(&self.display, |body| body.text())
     }
-    let text = shape.text().map_err(Error::from)?;
-    Ok(paragraphs(&text).count())
+
+    pub(crate) fn replacement_source(&self) -> Option<&str> {
+        // With no existing text, the native writer can create the first
+        // textbox after checking ownership. Never rebuild nonempty content
+        // from a potentially trimmed aggregate.
+        match &self.body {
+            Some(body) => Some(body.text()),
+            None if self.display.is_empty() => Some(""),
+            None => None,
+        }
+    }
 }
 
-/// Whether a native shape holds a text body with paragraphs.
-pub(crate) fn has_text_body(shape: &ShapeEnum<'_>) -> bool {
-    matches!(
-        shape,
-        ShapeEnum::TextBox(_) | ShapeEnum::Placeholder(_) | ShapeEnum::AutoShape(_)
-    ) || matches!(shape, ShapeEnum::Line(line) if line.text().is_some())
+/// Byte bounds into the shape-owned text. The enumeration cursor advances
+/// over one mark at a time, including a leading or consecutive empty slot.
+pub(crate) fn paragraph_bytes(text: &str, start: usize) -> Option<std::ops::Range<usize>> {
+    let rest = text.get(start..)?;
+    Some(start..start + rest.find('\r').unwrap_or(rest.len()))
 }
 
-fn vanished() -> Error {
+pub(crate) fn paragraph_count(shape: &ShapeEnum<'static>) -> usize {
+    shape.paragraph_text().map_or(0, |s| s.split('\r').count())
+}
+
+pub(crate) fn has_text_body(shape: &ShapeEnum<'static>) -> bool {
+    shape.paragraph_text().is_some()
+}
+
+pub(super) fn vanished() -> Error {
     Error::new(Code::InternalError, "shape vanished from the native scene")
         .with_format(FileFormat::Ppt)
 }
@@ -892,7 +979,11 @@ fn generic_shape_value<'a>(
     key: &str,
 ) -> Option<Value<'a>> {
     if let Some(axis) = axis(key) {
-        return common_properties(shape).map(|props| placed(space, property_box(props), axis));
+        let bounds = match shape {
+            ShapeEnum::Line(line) => line_bounds(line)?,
+            _ => property_box(common_properties(shape)?),
+        };
+        return Some(placed(space, bounds, axis));
     }
     match key {
         "id" => shape_id(shape).map(|id| Value::Int(i64::from(id))),

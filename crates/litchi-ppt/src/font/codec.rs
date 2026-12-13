@@ -30,13 +30,10 @@ impl FontCollections {
         Self::parse_with_limits(root, *limits)
     }
 
-    /// Parse only the live document's direct `Environment` and document-level
-    /// `___PPT10` owners. Slide/master programmable tags are not searched.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the input cannot be read or is malformed.
-    pub(crate) fn parse_with_limits(root: &Record, limits: Limits) -> Result<Self> {
+    pub(crate) fn parse_base(
+        root: &Record,
+        limits: Limits,
+    ) -> Result<(Option<FontCollection>, RecordParseSession)> {
         validation::validate_limits(limits)?;
         let mut session = RecordParseSession::new(limits.records, root.data.len())?;
         session.account_existing(root, 0)?;
@@ -89,6 +86,17 @@ impl FontCollections {
             None
         };
 
+        Ok((base, session))
+    }
+
+    /// Parse only the live document's direct `Environment` and document-level
+    /// `___PPT10` owners. Slide/master programmable tags are not searched.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the input cannot be read or is malformed.
+    pub(crate) fn parse_with_limits(root: &Record, limits: Limits) -> Result<Self> {
+        let (base, mut session) = Self::parse_base(root, limits)?;
         let records = ppt10_records(root, limits, &mut session)?;
         let mut international = None;
         let mut embedding_flags = None;

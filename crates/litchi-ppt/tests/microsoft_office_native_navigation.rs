@@ -117,12 +117,58 @@ fn action(id: u32, trigger: Trigger, kind: Action, jump: Jump, target: LinkTarge
     }
 }
 
+/// The optional Office link cache mirrors ExHyperlink definitions in order.
+/// Require every other property and all original cache entries to survive,
+/// including producer hashes. Durable undo can retain allocation padding.
+fn check_link_cache(before: &[u8], after: &[u8], package: &Package) {
+    use litchi_ole_common::property_set::{
+        Stream, USER_DEFINED_PROPERTIES_FMTID,
+        user_defined::{Edit, Hyperlink, Hyperlinks, Limits, Properties},
+    };
+    let mut expected = Stream::parse(before).unwrap();
+    let section = expected.section_mut(USER_DEFINED_PROPERTIES_FMTID).unwrap();
+    let cache = Properties::new(section, Limits::default())
+        .unwrap()
+        .hyperlinks()
+        .unwrap()
+        .unwrap();
+    let mut entries = cache.links().to_vec();
+    let definitions = package
+        .presentation()
+        .unwrap()
+        .hyperlinks()
+        .unwrap()
+        .hyperlinks;
+    if definitions.len() != entries.len() {
+        assert_eq!(definitions.len(), entries.len() + 1);
+        let link = definitions.last().unwrap();
+        entries.push(
+            Hyperlink::new(
+                6,
+                0,
+                7,
+                link.target.as_deref().unwrap_or_default(),
+                link.location.as_deref().unwrap_or_default(),
+            )
+            .unwrap(),
+        );
+        Edit::new(section, Limits::default())
+            .unwrap()
+            .set_hyperlinks(Hyperlinks::new(entries))
+            .unwrap();
+    }
+    assert_eq!(Stream::parse(after).unwrap(), expected);
+}
+
 fn preserve_other_records(before: &[u8], after: &[u8], changed_slide: usize) {
     let a = streams(before);
     let b = streams(after);
     assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    let updated = Package::from_bytes(after).unwrap();
     for (path, data) in &a {
-        if path != &["PowerPoint Document"] && path != &["Current User"] {
+        if path == &["\x05DocumentSummaryInformation"] {
+            check_link_cache(data, &b[path], &updated);
+        } else if path != &["PowerPoint Document"] && path != &["Current User"] {
             assert!(data == &b[path], "changed {path:?}");
         }
     }
@@ -130,7 +176,6 @@ fn preserve_other_records(before: &[u8], after: &[u8], changed_slide: usize) {
         b[&vec!["PowerPoint Document".into()]].starts_with(&a[&vec!["PowerPoint Document".into()]])
     );
     let original = Package::from_bytes(before).unwrap();
-    let updated = Package::from_bytes(after).unwrap();
     assert_eq!(texts(&updated), texts(&original));
     let p = original.presentation().unwrap();
     let q = updated.presentation().unwrap();

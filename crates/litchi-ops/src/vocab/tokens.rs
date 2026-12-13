@@ -166,6 +166,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `print.colorMode`.
+    ColorMode {
+        /// `blackAndWhite`
+        BlackAndWhite => "blackAndWhite",
+        /// `grayscale`
+        Grayscale => "grayscale",
+        /// `color`
+        Color => "color",
+    }
+}
+token_enum! {
     /// The values of `compressionState`.
     CompressionState {
         /// `email`
@@ -405,12 +416,12 @@ token_enum! {
 token_enum! {
     /// The values of `lineCap`.
     LineCap {
-        /// `flat`
-        Flat => "flat",
         /// `round`
         Round => "round",
         /// `square`
         Square => "square",
+        /// `flat`
+        Flat => "flat",
     }
 }
 token_enum! {
@@ -418,6 +429,14 @@ token_enum! {
     LineDash {
         /// `solid`
         Solid => "solid",
+        /// `sysDash`
+        SysDash => "sysDash",
+        /// `sysDot`
+        SysDot => "sysDot",
+        /// `sysDashDot`
+        SysDashDot => "sysDashDot",
+        /// `sysDashDotDot`
+        SysDashDotDot => "sysDashDotDot",
         /// `dot`
         Dot => "dot",
         /// `dash`
@@ -430,14 +449,17 @@ token_enum! {
         LgDashDot => "lgDashDot",
         /// `lgDashDotDot`
         LgDashDotDot => "lgDashDotDot",
-        /// `sysDash`
-        SysDash => "sysDash",
-        /// `sysDot`
-        SysDot => "sysDot",
-        /// `sysDashDot`
-        SysDashDot => "sysDashDot",
-        /// `sysDashDotDot`
-        SysDashDotDot => "sysDashDotDot",
+    }
+}
+token_enum! {
+    /// The values of `lineJoin`.
+    LineJoin {
+        /// `bevel`
+        Bevel => "bevel",
+        /// `miter`
+        Miter => "miter",
+        /// `round`
+        Round => "round",
     }
 }
 token_enum! {
@@ -738,6 +760,17 @@ token_enum! {
         MinorAscii => "minorAscii",
         /// `minorHAnsi`
         MinorHAnsi => "minorHAnsi",
+    }
+}
+token_enum! {
+    /// The values of `transitionSpeed`.
+    TransitionSpeed {
+        /// `slow`
+        Slow => "slow",
+        /// `medium`
+        Medium => "medium",
+        /// `fast`
+        Fast => "fast",
     }
 }
 token_enum! {
@@ -1056,6 +1089,31 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `print.what`.
+    What {
+        /// `slides`
+        Slides => "slides",
+        /// `buildSlides`
+        BuildSlides => "buildSlides",
+        /// `handouts2`
+        Handouts2 => "handouts2",
+        /// `handouts3`
+        Handouts3 => "handouts3",
+        /// `handouts6`
+        Handouts6 => "handouts6",
+        /// `notes`
+        Notes => "notes",
+        /// `outline`
+        Outline => "outline",
+        /// `handouts4`
+        Handouts4 => "handouts4",
+        /// `handouts9`
+        Handouts9 => "handouts9",
+        /// `handouts1`
+        Handouts1 => "handouts1",
+    }
+}
+token_enum! {
     /// The values of `wrap`.
     Wrap {
         /// `topAndBottom`
@@ -1107,6 +1165,7 @@ pub mod comment {
 pub mod connector {
     pub use super::HeadEnd;
     pub use super::LineDash;
+    pub use super::LineJoin;
 }
 
 pub mod endnote {
@@ -1201,7 +1260,10 @@ pub mod placeholder {
 }
 
 pub mod presentation {
+    pub use super::ColorMode;
+    pub use super::Direction;
     pub use super::SlideSize;
+    pub use super::What;
 }
 
 pub mod range {
@@ -1262,6 +1324,7 @@ pub mod shape {
     pub use super::LineAlign;
     pub use super::LineCap;
     pub use super::LineDash;
+    pub use super::LineJoin;
     pub use super::PhType;
     pub use super::Strike;
     pub use super::TextDirection;
@@ -1273,6 +1336,10 @@ pub mod shape {
 
 pub mod sheet {
     pub use super::Visibility;
+}
+
+pub mod slide {
+    pub use super::TransitionSpeed;
 }
 
 pub mod slide_layout {

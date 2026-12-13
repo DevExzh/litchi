@@ -39,6 +39,7 @@ pub(crate) fn test_entry_read_count() -> usize {
 /// Opaque ZIP reader used by the physical component catalog.
 pub(crate) struct ZipArchive<'data> {
     reader: ArchiveReader<'data>,
+    raw: soapberry_zip::ZipSliceArchive<&'data [u8]>,
     physical_entries: Vec<PhysicalEntry>,
     central_order: Vec<usize>,
     data: &'data [u8],
@@ -70,8 +71,7 @@ pub(crate) struct PhysicalEntry {
     central_record: Range<usize>,
     local_header: PhysicalHeader,
     central_header: PhysicalHeader,
-    compressed_size: u64,
-    uncompressed_size: u64,
+    wayfinder: soapberry_zip::ZipArchiveEntryWayfinder,
     crc32: u32,
 }
 
@@ -121,11 +121,11 @@ impl PhysicalEntry {
     }
 
     pub(crate) fn compressed_size(&self) -> u64 {
-        self.compressed_size
+        self.wayfinder.compressed_size_hint()
     }
 
     pub(crate) fn uncompressed_size(&self) -> u64 {
-        self.uncompressed_size
+        self.wayfinder.uncompressed_size_hint()
     }
 
     pub(crate) fn crc32(&self) -> u32 {
@@ -173,6 +173,7 @@ impl<'data> ZipArchive<'data> {
             })?;
         Ok(Self {
             reader,
+            raw: raw_archive,
             physical_entries,
             central_order,
             data,
@@ -194,6 +195,35 @@ impl<'data> ZipArchive<'data> {
         #[cfg(test)]
         TEST_ENTRY_READ_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         self.read(entry.name())
+    }
+
+    /// Stored members already occupy a checked, disjoint range of the
+    /// immutable package. Verify the same claims as an owned ZIP read before
+    /// exposing that range. Only Deflate needs a separate output buffer.
+    pub(crate) fn retained_payload(&self, entry: &PhysicalEntry) -> Result<Option<Vec<u8>>> {
+        match entry.central_header.compression_method {
+            0 => {
+                #[cfg(test)]
+                TEST_ENTRY_READ_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+                let member = self.raw.get_entry(entry.wayfinder)?;
+                let data = entry.compressed_data(self.data);
+                if !std::ptr::eq(member.data(), data) {
+                    return Err(Error::InvalidBundle(
+                        "stored ZIP member has inconsistent payload bounds".to_owned(),
+                    ));
+                }
+                member
+                    .claim_verifier()
+                    .valid(soapberry_zip::ZipVerification {
+                        crc: soapberry_zip::crc32(data),
+                        uncompressed_size: entry.compressed_size(),
+                    })?;
+                Ok(None)
+            },
+            8 => self.read_entry(entry).map(Some),
+            // Opaque members expose only the original compressed stream.
+            _ => Ok(None),
+        }
     }
 
     /// Census the owned physical ZIP structures retained while this archive
@@ -614,8 +644,7 @@ fn parse_physical_entry(
         central_record: central_start..central_start + central_record_len,
         local_header: local_header_metadata,
         central_header,
-        compressed_size,
-        uncompressed_size: entry.uncompressed_size_hint(),
+        wayfinder: entry.wayfinder(),
         crc32: entry.crc32(),
     })
 }

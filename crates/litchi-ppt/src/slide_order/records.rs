@@ -108,6 +108,76 @@ pub(crate) fn owner_record(snapshot: &Snapshot, owner: Owner) -> Result<Vec<u8>>
     }
 }
 
+/// An inserted style or click pair shifts later slide-list child indices.
+/// Keep the exact slide references, text and every unrelated record.
+fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
+    fn list(snapshot: &Snapshot) -> Option<&crate::Record> {
+        let doc = &snapshot.document;
+        doc.record()
+            .children
+            .get(doc.structure().slide_list_child_index()?)
+    }
+    let (Some(a), Some(b)) = (list(before), list(after)) else {
+        return false;
+    };
+    let (short, long) = if a.children.len() < b.children.len() {
+        (&a.children, &b.children)
+    } else {
+        (&b.children, &a.children)
+    };
+    if long.len() - short.len() == 2 && one_click_difference(short, long, before.limits) {
+        return true;
+    }
+    let keep = |r: &&crate::Record| r.record_type != crate::RecordType::StyleTextPropAtom;
+    a.children
+        .iter()
+        .filter(keep)
+        .eq(b.children.iter().filter(keep))
+}
+
+/// Verify a single added or removed click and its adjacent UTF-16 range.
+/// The requested target is checked separately by the native hyperlink edit.
+fn one_click_difference(
+    short: &[crate::Record],
+    long: &[crate::Record],
+    limits: crate::SourceLimits,
+) -> bool {
+    use crate::RecordType as T;
+    let mut at = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+    // Two adjacent links can have identical actions but different anchors.
+    if at > 0 && long[at - 1].record_type == T::InteractiveInfo {
+        at -= 1;
+    }
+    let pair = &long[at..at + 2];
+    if pair[0].record_type != T::InteractiveInfo
+        || pair[0].instance != 0
+        || pair[1].record_type != T::TextInteractiveInfoAtom
+        || pair[1].instance != 0
+        || short[at..] != long[at + 2..]
+    {
+        return false;
+    }
+    let Some(header) = long[..at]
+        .iter()
+        .rposition(|r| matches!(r.record_type, T::TextHeaderAtom | T::SlidePersistAtom))
+    else {
+        return false;
+    };
+    if long[header].record_type != T::TextHeaderAtom {
+        return false;
+    }
+    let Ok(units) = crate::text_interaction::text_units_from_records(long[header..at].iter())
+    else {
+        return false;
+    };
+    crate::text_interaction::TextInteraction::parse_records(
+        pair,
+        units,
+        crate::text_interaction::limits_for_source(limits),
+    )
+    .is_ok()
+}
+
 /// Publish `rewrites` over `snapshot` in one append-only user edit.
 ///
 /// Every rewrite's `before` must be the owner's current exact record. The
@@ -129,10 +199,28 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         }
         editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
     }
+    let mut related = None;
+    if let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
+        && let Some(source) = editor.presentation_stream(super::link_cache::STREAM)
+        && let Some(updated) =
+            super::link_cache::update(source, &document.before, &document.after, &snapshot.limits)?
+    {
+        let path = editor.presentation_stream_path(super::link_cache::STREAM);
+        editor.replace_presentation_stream(super::link_cache::STREAM, updated.clone())?;
+        related = Some((path, updated));
+    }
     let bytes = editor.finish()?;
-    crate::font::validate_unrelated_streams(snapshot.bytes(), &bytes)?;
+    crate::font::validate_streams(
+        snapshot.bytes(),
+        &bytes,
+        related
+            .as_ref()
+            .map(|(path, bytes)| (path.as_slice(), bytes.as_slice())),
+    )?;
     let published = Snapshot::from_bytes_with_options(bytes, snapshot.open_options())?;
-    if published.document.slides() != snapshot.document.slides() {
+    if published.document.slides() != snapshot.document.slides()
+        && !same_outline_content(snapshot, &published)
+    {
         return Err(PackageError::Corrupted(
             "PPT element publication changed the slide list".into(),
         )

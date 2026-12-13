@@ -843,3 +843,42 @@ fn public_mutation_values_are_send_sync_and_debug_redacted() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn replacing_existing_formulas_and_their_inputs_reopens_with_fresh_caches() -> TestResult {
+    use litchi_numbers::formula::Expression;
+    use litchi_numbers::table::FormulaCachedValue;
+    let a = At::new(0, 0);
+    let b = At::new(0, 1);
+    let write = |pkg: &Package, n: f64, formula: &str| -> TestResult<Package> {
+        let changes = [
+            Change::set(a, Input::number(n)?),
+            Change::set_formula(b, Expression::parse(formula)?),
+        ];
+        let commit = pkg
+            .edit_table_cells(0usize, 0usize)?
+            .extend(changes)?
+            .commit()?;
+        Ok(Package::from_bytes(&commit.package().to_bytes()?)?)
+    };
+    for (original, expected) in [
+        ("=1+1", 2.0),
+        ("=A1+1", 3.0),
+        ("=1", 1.0),
+        ("=B2+1", 1.0),
+        ("=SUM(A1:A2)", 2.0),
+    ] {
+        let first = write(&Package::new(), 1.0, original)?;
+        for (next, expected) in [(original, expected), ("=1+2", 3.0)] {
+            let result = write(&first, 2.0, next)?;
+            let table = result.table(0usize, 0usize)?.unwrap();
+            assert_eq!(table.get(a), Some(&Value::number(2.0)?));
+            let Some(FormulaCachedValue::Number(value)) = table.formula_cache(b) else {
+                panic!("missing cache for {next}")
+            };
+            assert_eq!(value.get(), expected, "{original} to {next}");
+            assert_eq!(write(&result, 2.0, next)?.to_bytes()?, result.to_bytes()?);
+        }
+    }
+    Ok(())
+}

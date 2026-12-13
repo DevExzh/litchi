@@ -1,5 +1,7 @@
 //! Exact-source, selector-first Keynote speaker-notes text transactions.
 
+mod create;
+
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -138,6 +140,12 @@ pub enum Refusal {
     /// The selected slide has no existing writable speaker-notes graph.
     #[error("the selected Keynote slide has no writable speaker-notes storage")]
     NotesStorageNotFound,
+    /// Adding notes would replace an existing speaker note.
+    #[error("the selected slide already has speaker notes")]
+    NotesAlreadyPresent,
+    /// A new note needs visible text.
+    #[error("new Keynote speaker notes require nonempty text")]
+    EmptyNotes,
     /// A staged span exceeds the selected notes storage's UTF-16 length.
     #[error("the Keynote speaker-notes span exceeds the selected text length")]
     SpanOutOfBounds {
@@ -172,7 +180,9 @@ impl Refusal {
             Self::UnsupportedSource { .. }
             | Self::ObjectMarkerReplacement { .. }
             | Self::DependentContent { .. } => RefusalKind::UnsupportedContent,
-            Self::AmbiguousSelector { .. }
+            Self::NotesAlreadyPresent
+            | Self::EmptyNotes
+            | Self::AmbiguousSelector { .. }
             | Self::EmptySlideName { .. }
             | Self::SpanOutOfBounds { .. }
             | Self::SurrogateBoundary { .. } => RefusalKind::InvalidValue,
@@ -390,6 +400,7 @@ impl<'a> Edit<'a> {
                     position: self.position,
                     note_identifier: self.note_identifier,
                     storage_identifier: self.storage_identifier,
+                    graph: Graph::Existing,
                     span: operation.span,
                     inverse_span,
                     before,
@@ -431,6 +442,7 @@ impl<'a> Edit<'a> {
                 position: self.position,
                 note_identifier: self.note_identifier,
                 storage_identifier: self.storage_identifier,
+                graph: Graph::Existing,
                 span: operation.span,
                 inverse_span,
                 before,
@@ -440,6 +452,13 @@ impl<'a> Edit<'a> {
             diagnostics: Diagnostics::published(),
         })
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Graph {
+    Existing,
+    Created,
+    Removed,
 }
 
 /// An exact-source-checked reversible speaker-notes patch.
@@ -452,6 +471,7 @@ pub struct Patch {
     position: Position,
     note_identifier: u64,
     storage_identifier: u64,
+    graph: Graph,
     span: TextSpan,
     inverse_span: TextSpan,
     before: Arc<String>,
@@ -524,6 +544,11 @@ impl Patch {
             position: self.position,
             note_identifier: self.note_identifier,
             storage_identifier: self.storage_identifier,
+            graph: match self.graph {
+                Graph::Created => Graph::Removed,
+                Graph::Removed => Graph::Created,
+                Graph::Existing => Graph::Existing,
+            },
             span: self.inverse_span,
             inverse_span: self.span,
             before: Arc::clone(&self.after),
@@ -546,6 +571,13 @@ impl Diagnostics {
             changed: false,
             touched_components: 0,
             full_reparse_performed: false,
+        }
+    }
+
+    const fn structural() -> Self {
+        Self {
+            touched_components: 2,
+            ..Self::published()
         }
     }
 
@@ -651,6 +683,34 @@ impl Package {
                 && source_bytes.as_ref() == patch.source.as_ref());
         if !exact_source {
             return Err(Error::PatchConflict);
+        }
+        if patch.graph != Graph::Existing {
+            if !catalog.source_is_exact() || fingerprint(&patch.target) != patch.target_fingerprint
+            {
+                return Err(Error::PatchConflict);
+            }
+            self.validate().map_err(map_read_error)?;
+            let candidate = self
+                .structure_reopen_shared(Arc::clone(&patch.target))
+                .map_err(map_read_error)?;
+            let (absent, present, expected) = if patch.graph == Graph::Created {
+                (self, &candidate, patch.after())
+            } else {
+                (&candidate, self, patch.before())
+            };
+            create::verify(
+                absent,
+                present,
+                patch.position,
+                patch.note_identifier,
+                patch.storage_identifier,
+                expected,
+            )?;
+            return Ok(Commit {
+                package: candidate,
+                patch: patch.clone(),
+                diagnostics: Diagnostics::structural(),
+            });
         }
         let current = notes_snapshot_at(self, patch.position)?.ok_or(Error::PatchConflict)?;
         if current.note_identifier != patch.note_identifier
@@ -995,6 +1055,14 @@ fn verify_candidate(
         candidate_notes.note_identifier,
         candidate_notes.storage_identifier,
     )?;
+    verify_slide_unchanged(source, candidate, position)
+}
+
+fn verify_slide_unchanged(
+    source: &Package,
+    candidate: &Package,
+    position: Position,
+) -> Result<(), Error> {
     let before = selected_slide_snapshot(source, position)?;
     let after = selected_slide_snapshot(candidate, position)?;
     if before.index() != after.index()

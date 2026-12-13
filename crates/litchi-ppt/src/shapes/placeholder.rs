@@ -216,7 +216,7 @@ impl<'a> Placeholder<'a> {
         placeholder_type: PlaceholderType,
         size: PlaceholderSize,
         index: Option<u16>,
-        text: Option<String>,
+        text: super::shape::ShapeText,
     ) -> Self {
         let mut container = ShapeContainer::new(properties, Vec::new());
         container.text_content = text;
@@ -403,6 +403,10 @@ impl<'a> Placeholder<'a> {
         Ok(())
     }
 
+    pub(crate) fn paragraph_text(&self) -> &str {
+        self.container.text_content.paragraphs()
+    }
+
     pub(crate) fn mark_source_bound(&mut self) {
         self.container.mark_source_bound();
     }
@@ -425,13 +429,12 @@ where
     }
 
     fn text(&self) -> super::super::package::Result<String> {
-        Ok(self.container.text_content.clone().unwrap_or_default())
+        Ok(self.container.text_content().unwrap_or_default().to_owned())
     }
 
     fn has_text(&self) -> bool {
         self.container
-            .text_content
-            .as_ref()
+            .text_content()
             .is_some_and(|text| !text.is_empty())
     }
 

@@ -47,6 +47,7 @@ pub(crate) struct Plan {
     // A box keeps this one-time transfer small in subsequent retained plans.
     scene: Option<Box<SceneCache>>,
     target: NativeTarget,
+    text_owner: Option<u32>,
     text: Option<String>,
     anchor: Option<litchi_ppt::Anchor>,
     changed: bool,
@@ -251,6 +252,15 @@ impl Run {
         .then(|| base.original_package_for_noop())
         .transpose()?;
         base.check_source_for_write()?;
+        // Resolve style ownership for the whole batch before staging any
+        // changes. Queuing a plan only needs the ID, not a second copy of
+        // the source text. Failures still identify the original command.
+        for item in &items {
+            if let Some(id) = item.plan.text_owner {
+                super::check_shape_text(&base, item.plan.target.slide().get(), id)
+                    .map_err(|error| error.with_item(item.index))?;
+            }
+        }
         let result = (|| {
             stage_all(&mut edit, &items)?;
             let native = edit.commit().map_err(native_edit_error)?;
@@ -324,10 +334,10 @@ pub(crate) fn shape_plan(
     limits: &SemanticLimits,
     scene: &mut Option<SceneCache>,
 ) -> Result<Option<Plan>> {
-    if props
-        .iter()
-        .any(|(k, _)| super::super::spec::is_character_key(k.as_str()))
-    {
+    if props.iter().any(|(k, _)| {
+        super::super::spec::is_character_key(k.as_str())
+            || super::super::spec::is_link_key(k.as_str())
+    }) {
         return Ok(None);
     }
     let Some(path) = target.path() else {
@@ -398,10 +408,11 @@ pub(crate) fn shape_plan(
         admit_shape_props(props, property_kind, limits)?
     };
     super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-    if values.flips != [None; 2] {
+    if !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }
-    let staged_bytes = values.charge();
+    let staged_bytes =
+        super::authored_charge(props, 1, limits)?.saturating_add(size_of::<super::Plan>());
     super::bound(
         LimitKind::StagedBytes,
         staged_bytes,
@@ -449,6 +460,7 @@ pub(crate) fn shape_plan(
     Ok(Some(Plan {
         scene: None,
         target,
+        text_owner: (text_changed && super::super::node::has_text_body(shape)).then(|| shape.id()),
         text,
         anchor,
         changed,
@@ -536,6 +548,10 @@ fn direct_path(path: &Path<'_>) -> Option<(usize, DirectKind, usize)> {
 }
 
 fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Result<()> {
+    if items.iter().all(|item| !item.plan.changed) {
+        return Ok(());
+    }
+
     let text_only = items.iter().all(|item| item.plan.anchor.is_none())
         && (!items.iter().any(|item| item.plan.original_text.is_some()) || {
             let mut targets = HashSet::new();

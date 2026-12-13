@@ -211,6 +211,8 @@ pub struct Report {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExecutionRequirements {
+    /// Maximum nesting of the source and candidate dependency messages.
+    pub max_depth: u32,
     pub output_bytes: usize,
     pub fields: usize,
     pub work_bytes: usize,
@@ -320,6 +322,8 @@ pub enum LimitKind {
     ScratchBytes,
     /// [`Limits::max_allocations`].
     Allocations,
+    /// [`Limits::recursion_limit`].
+    Depth,
 }
 
 impl fmt::Display for Error {
@@ -393,7 +397,12 @@ pub fn prepare_graph<'source>(
         formula_count: engine_formula_count,
         mirrored_ranges: source.mirrored_ranges,
     };
-    let preflight = Preflight::new(complete, remaining)?;
+    let preflight = Preflight::new(
+        complete,
+        remaining,
+        source.execution_references,
+        source_report.max_depth,
+    )?;
     let retained_bytes = prepared_graph_retained(
         &final_hosts,
         &logical_hosts,
@@ -528,6 +537,11 @@ impl<'source> PreparedGraph<'source> {
 
 impl ExecutionRequirements {
     fn ensure(self, limits: Limits) -> Result<(), Error> {
+        ensure_limit(
+            LimitKind::Depth,
+            self.max_depth as usize,
+            limits.recursion_limit as usize,
+        )?;
         ensure_limit(
             LimitKind::OutputBytes,
             self.output_bytes,
@@ -1386,6 +1400,7 @@ fn change_key(change: HostChange<'_>) -> Result<HostKey, Error> {
 }
 
 struct DecodedSource<'a> {
+    execution_references: usize,
     hosts: Vec<OwnedHost<'a>>,
     formula_count: u64,
     report: Report,
@@ -1410,6 +1425,9 @@ fn decode_source_hosts<'source>(
     )
     .map_err(|_error| Error::StrictDependency)?;
     add_decode_report(&mut report, tracker_report)?;
+    // Execution validates the original and patched engine, including
+    // a separate tracker decode on each side. Only the count changes.
+    let mut execution_references = checked_mul(report.references, 2)?;
     let formula_count = tracker.number_of_formulas().ok_or(Error::InvalidGraph)?;
     if graph
         .existing_formula_hosts
@@ -1438,12 +1456,28 @@ fn decode_source_hosts<'source>(
         )
         .map_err(|_error| Error::StrictDependency)?;
         add_decode_report(&mut report, decoded)?;
+        if owner.internal_owner == graph.table_owner {
+            // The selected owner is decoded once on input and twice on
+            // output (reference validation, then the final dependency facts).
+            // New tile links occur only in the two output visits.
+            let added = owner
+                .cell_tiles
+                .iter()
+                .filter(|tile| !tile.source_present)
+                .count();
+            let visits = checked_add(
+                checked_mul(decoded.references(), 3)?,
+                checked_mul(added, 2)?,
+            )?;
+            execution_references = checked_add(execution_references, visits)?;
+        }
         if snapshot.internal_formula_owner_id() != owner.internal_owner
             || snapshot.formula_owner_uid().lower() != owner.uid_lower
             || snapshot.formula_owner_uid().upper() != owner.uid_upper
         {
             return Err(Error::InvalidGraph);
         }
+        inline.check_decoded()?;
         attach_cell_raw(&mut inline.hosts, snapshot.cell_dependencies(), 1, limits)?;
         attach_inline_range_raw(&mut inline.hosts, snapshot.range_dependencies(), limits)?;
         // The selected owner may mirror its range records inline and in its
@@ -1464,6 +1498,9 @@ fn decode_source_hosts<'source>(
                 }
                 host.raw_range_records.clear();
             }
+            // The tiled facts below will supply these ranges. Drop the
+            // drained temporary hosts before admitting their tiled copies.
+            inline.hosts.retain(|host| host.has_cell_record);
             inline_ranges.sort_unstable();
         }
         let mut tiled_ranges = Vec::new();
@@ -1508,6 +1545,7 @@ fn decode_source_hosts<'source>(
             {
                 return Err(Error::InvalidGraph);
             }
+            facts.check_decoded()?;
             attach_cell_raw(&mut facts.hosts, Some(tile.message.payload), 4, limits)?;
             add_source_fact_counts(
                 &mut aggregate_precedents,
@@ -1609,6 +1647,7 @@ fn decode_source_hosts<'source>(
         limits.max_references,
     )?;
     Ok(DecodedSource {
+        execution_references,
         hosts,
         formula_count,
         report,
@@ -1719,6 +1758,7 @@ struct SourceFacts<'source, 'index> {
     cell_tile_object_id: Option<u64>,
     arrays: [Vec<u32>; 5],
     hosts: Vec<OwnedHost<'source>>,
+    range_hosts: usize,
     limits: Limits,
     invalid: bool,
     limit_resource: Option<LimitKind>,
@@ -1734,7 +1774,10 @@ impl<'source, 'index> SourceFacts<'source, 'index> {
         limits: Limits,
     ) -> Result<Self, Error> {
         let precedent_capacity = source_bytes.min(limits.max_precedents);
-        let host_capacity = (source_bytes / 2 + 1).min(limits.max_hosts);
+        // Inline range records occupy separate temporary hosts until
+        // coalescing, even if they all belong to a single formula.
+        let host_capacity =
+            (source_bytes / 2 + 1).min(checked_add(limits.max_hosts, limits.max_ranges)?);
         let mut arrays = core::array::from_fn(|_| Vec::new());
         for values in &mut arrays {
             reserve_exact_capacity(values, precedent_capacity)?;
@@ -1744,11 +1787,34 @@ impl<'source, 'index> SourceFacts<'source, 'index> {
             cell_tile_object_id,
             arrays,
             hosts: try_vec(host_capacity)?,
+            range_hosts: 0,
             limits,
             invalid: false,
             limit_resource: None,
             uid_index,
         })
+    }
+}
+
+impl SourceFacts<'_, '_> {
+    // Refuse incomplete decoded records before pairing them with raw fields.
+    fn check_decoded(&self) -> Result<(), Error> {
+        if let Some(kind) = self.limit_resource {
+            let maximum = match kind {
+                LimitKind::Hosts => self.limits.max_hosts,
+                LimitKind::Ranges => self.limits.max_ranges,
+                _ => self.limits.max_precedents,
+            };
+            return Err(Error::Limit {
+                kind,
+                observed: checked_add(maximum, 1)?,
+                maximum,
+            });
+        }
+        if self.invalid || !self.arrays.iter().all(Vec::is_empty) {
+            return Err(Error::InvalidGraph);
+        }
+        Ok(())
     }
 }
 
@@ -1807,7 +1873,7 @@ impl dependency::DependencyVisitor for SourceFacts<'_, '_> {
             self.invalid = true;
             return Ok(());
         }
-        if self.hosts.len() >= self.limits.max_hosts {
+        if self.hosts.len() - self.range_hosts >= self.limits.max_hosts {
             self.limit_resource = Some(LimitKind::Hosts);
             return Ok(());
         }
@@ -1863,10 +1929,11 @@ impl dependency::DependencyVisitor for SourceFacts<'_, '_> {
             bottom: range.bottom_right_row(),
             right: range.bottom_right_column(),
         });
-        if self.hosts.len() >= self.limits.max_hosts {
-            self.limit_resource = Some(LimitKind::Hosts);
+        if self.range_hosts >= self.limits.max_ranges {
+            self.limit_resource = Some(LimitKind::Ranges);
             return Ok(());
         }
+        self.range_hosts += 1;
         self.hosts.push(OwnedHost {
             key: HostKey {
                 owner: self.owner,
@@ -1988,21 +2055,6 @@ fn append_owned_hosts<'source>(
     source: SourceFacts<'source, '_>,
     limits: Limits,
 ) -> Result<(), Error> {
-    if let Some(resource) = source.limit_resource {
-        let maximum = if resource == LimitKind::Hosts {
-            limits.max_hosts
-        } else {
-            limits.max_precedents
-        };
-        return Err(Error::Limit {
-            kind: resource,
-            observed: maximum.checked_add(1).ok_or(Error::InvalidGraph)?,
-            maximum,
-        });
-    }
-    if source.invalid || !source.arrays.iter().all(Vec::is_empty) {
-        return Err(Error::InvalidGraph);
-    }
     ensure_limit(
         LimitKind::Hosts,
         checked_add(destination.len(), source.hosts.len())?,
@@ -2287,6 +2339,13 @@ fn final_table_formula_count(
     )
 }
 
+// Only the selected owner is rewritten. A tiled owner publishes inline
+// range records only if the source carried a matching inline mirror.
+fn emits_inline_ranges(graph: CompleteGraph<'_, '_>, owner: &SourceOwner<'_, '_>) -> bool {
+    owner.internal_owner == graph.table_owner
+        && (owner.range_tiles.is_empty() || graph.mirrored_ranges)
+}
+
 fn rewrite_owner(
     graph: CompleteGraph<'_, '_>,
     owner: &SourceOwner<'_, '_>,
@@ -2403,7 +2462,7 @@ fn rewrite_owner(
             report,
             range_edits,
         )?;
-        if graph.mirrored_ranges && owner.internal_owner == graph.table_owner {
+        if emits_inline_ranges(graph, owner) {
             Some(encode_mirrored_inline_ranges(hosts, limits)?)
         } else {
             None
@@ -3160,25 +3219,49 @@ fn encode_reference_list(ids: &[u64], limits: Limits) -> Result<Vec<u8>, Error> 
     encode_repeated_message(1, &references, limits.max_output_bytes)
 }
 
+fn cell_tile_header_len(
+    internal_owner: u32,
+    tile_column_begin: u32,
+    tile_row_begin: u32,
+) -> Result<usize, Error> {
+    checked_add(
+        varint_field_len(1, u64::from(internal_owner))?,
+        checked_add(
+            varint_field_len(2, u64::from(tile_column_begin))?,
+            varint_field_len(3, u64::from(tile_row_begin))?,
+        )?,
+    )
+}
+
 fn encode_empty_cell_tile(
     internal_owner: u32,
     tile_column_begin: u32,
     tile_row_begin: u32,
     limits: Limits,
 ) -> Result<Vec<u8>, Error> {
-    let size = checked_add(
-        varint_field_len(1, u64::from(internal_owner))?,
-        checked_add(
-            varint_field_len(2, u64::from(tile_column_begin))?,
-            varint_field_len(3, u64::from(tile_row_begin))?,
-        )?,
-    )?;
+    let size = cell_tile_header_len(internal_owner, tile_column_begin, tile_row_begin)?;
     ensure_limit(LimitKind::OutputBytes, size, limits.max_output_bytes)?;
     let mut output = try_vec_bytes(size)?;
     append_varint(&mut output, 1, u64::from(internal_owner));
     append_varint(&mut output, 2, u64::from(tile_column_begin));
     append_varint(&mut output, 3, u64::from(tile_row_begin));
     Ok(output)
+}
+
+/// Split an owner's references where additional cell tiles belong. All
+/// existing range links and their trailing sidecars stay together.
+pub fn split_tile_references(
+    references: &[u64],
+    first_range: Option<u64>,
+) -> Result<(&[u64], &[u64]), Error> {
+    let offset = match first_range {
+        Some(id) => references
+            .iter()
+            .position(|reference| *reference == id)
+            .ok_or(Error::InvalidGraph)?,
+        None => references.len(),
+    };
+    Ok(references.split_at(offset))
 }
 
 fn final_owner_references(owner: &SourceOwner<'_, '_>) -> Result<Vec<u64>, Error> {
@@ -3191,13 +3274,38 @@ fn final_owner_references(owner: &SourceOwner<'_, '_>) -> Result<Vec<u64>, Error
         owner.message.object_references.len(),
         new_count,
     )?)?;
-    references.extend_from_slice(owner.message.object_references);
-    for tile in owner.cell_tiles.iter().filter(|tile| !tile.source_present) {
-        if references.contains(&tile.message.object_id) {
-            return Err(Error::InvalidGraph);
+    // The owner lists cell tiles before range tiles. Merge new links at
+    // their semantic position, preserving unrelated ArchiveInfo references
+    // and the relative order of every existing link.
+    let (mut remaining, range_links) = split_tile_references(
+        owner.message.object_references,
+        owner.range_tiles.first().map(|tile| tile.message.object_id),
+    )?;
+    let mut existing = owner.cell_tiles.len() - new_count;
+    for tile in owner.cell_tiles {
+        let id = tile.message.object_id;
+        if tile.source_present {
+            let index = remaining
+                .iter()
+                .position(|reference| *reference == id)
+                .ok_or(Error::InvalidGraph)?;
+            let (prefix, rest) = remaining.split_at(index + 1);
+            references.extend_from_slice(prefix);
+            remaining = rest;
+            existing -= 1;
+        } else {
+            if existing == 0 {
+                references.extend_from_slice(remaining);
+                remaining = &[];
+            }
+            if owner.message.object_references.contains(&id) {
+                return Err(Error::InvalidGraph);
+            }
+            references.push(id);
         }
-        references.push(tile.message.object_id);
     }
+    references.extend_from_slice(remaining);
+    references.extend_from_slice(range_links);
     Ok(references)
 }
 
@@ -3499,6 +3607,7 @@ fn remaining_decode_options(
 
 #[derive(Debug)]
 struct Preflight {
+    max_depth: u32,
     object_ids: Vec<u64>,
     source_bytes: usize,
     output_upper: usize,
@@ -3520,6 +3629,7 @@ struct Preflight {
 impl Preflight {
     fn requirements(&self) -> Result<ExecutionRequirements, Error> {
         Ok(ExecutionRequirements {
+            max_depth: self.max_depth,
             output_bytes: self.output_upper,
             fields: self.field_upper,
             work_bytes: checked_add(self.strict_work_upper, self.graph_work_bytes)?,
@@ -3581,7 +3691,12 @@ impl<'a> RangeFact<'a> {
 }
 
 impl Preflight {
-    fn new(graph: CompleteGraph<'_, '_>, limits: Limits) -> Result<Self, Error> {
+    fn new(
+        graph: CompleteGraph<'_, '_>,
+        limits: Limits,
+        reference_upper: usize,
+        source_depth: u32,
+    ) -> Result<Self, Error> {
         ensure_limit(LimitKind::Hosts, graph.hosts.len(), limits.max_hosts)?;
         ensure_limit(LimitKind::Messages, 1, limits.max_messages)?;
         if graph.owners.is_empty() {
@@ -3602,7 +3717,9 @@ impl Preflight {
         let mut range_tiles = 0usize;
         let mut object_ids = try_vec(messages)?;
         object_ids.push(graph.engine.object_id);
+        let mut inline_ranges = false;
         for owner in graph.owners {
+            inline_ranges |= emits_inline_ranges(graph, owner);
             if owner.message.object_id == 0 {
                 return Err(Error::InvalidGraph);
             }
@@ -3651,7 +3768,19 @@ impl Preflight {
         let mut precedents = 0usize;
         let mut ranges = 0usize;
         let mut previous_host = None;
+        // Engine, tracker and owner references occupy three levels.
+        let mut candidate_depth = 3;
         for host in graph.hosts {
+            if host.owner == graph.table_owner {
+                // The inline back-reference wraps a range one level
+                // deeper than the from/to records of a range tile.
+                if !host.ranges.is_empty() {
+                    candidate_depth = candidate_depth.max(if inline_ranges { 5 } else { 4 });
+                }
+                if !host.precedents.is_empty() {
+                    candidate_depth = candidate_depth.max(4);
+                }
+            }
             let key = (host.owner, host.row, host.column);
             if previous_host.is_some_and(|previous| previous >= key)
                 || !owner_exists(graph.owners, host.owner)
@@ -3693,13 +3822,35 @@ impl Preflight {
         ensure_limit(LimitKind::Precedents, precedents, limits.max_precedents)?;
         ensure_limit(LimitKind::Ranges, ranges, limits.max_ranges)?;
 
-        let encoded_upper = checked_add(
+        let max_depth = source_depth.max(candidate_depth);
+        ensure_limit(
+            LimitKind::Depth,
+            max_depth as usize,
+            limits.recursion_limit as usize,
+        )?;
+
+        // The engine count and the three owner envelopes can grow even
+        // for a graph of constants. Cell records and range facts may be
+        // emitted twice (inline and tiled). A constant has no dependency
+        // record, but it still needs a tile and the owner's link to it.
+        let mut encoded_upper = checked_add(
             64,
             checked_add(
                 checked_mul(graph.hosts.len(), 64)?,
                 checked_add(checked_mul(precedents, 40)?, checked_mul(ranges, 96)?)?,
             )?,
         )?;
+        for owner in graph.owners {
+            for tile in owner.cell_tiles.iter().filter(|tile| !tile.source_present) {
+                let envelope = cell_tile_header_len(
+                    owner.internal_owner,
+                    tile.tile_column_begin,
+                    tile.tile_row_begin,
+                )?;
+                let link = message_field_len(1, varint_field_len(1, tile.message.object_id)?)?;
+                encoded_upper = checked_add(encoded_upper, checked_add(envelope, link)?)?;
+            }
+        }
         let output_upper = checked_add(source_bytes, encoded_upper)?;
         ensure_limit(
             LimitKind::OutputBytes,
@@ -3713,16 +3864,6 @@ impl Preflight {
         ensure_limit(LimitKind::Work, strict_upper, limits.max_work_bytes)?;
         let field_upper = checked_mul(checked_add(source_bytes, output_upper)?, 4)?;
         ensure_limit(LimitKind::Fields, field_upper, limits.max_fields)?;
-        // Each owner may gain one dependency tile (an owner without tiles,
-        // such as a created workbook's table owner, gets its first one), so
-        // the bound allows one more reference per owner.
-        let reference_upper = checked_add(
-            checked_mul(
-                checked_add(graph.owners.len(), checked_add(cell_tiles, range_tiles)?)?,
-                4,
-            )?,
-            graph.owners.len(),
-        )?;
         ensure_limit(
             LimitKind::References,
             reference_upper,
@@ -3786,10 +3927,15 @@ impl Preflight {
                             .try_fold(0usize, |tile_sum, tile| {
                                 checked_add(tile_sum, tile.message.object_references.len())
                             })?;
+                    let added = owner
+                        .cell_tiles
+                        .iter()
+                        .filter(|tile| !tile.source_present)
+                        .count();
                     checked_add(
                         sum,
                         checked_add(
-                            owner.message.object_references.len(),
+                            checked_add(owner.message.object_references.len(), added)?,
                             checked_add(cell_references, range_references)?,
                         )?,
                     )
@@ -3811,6 +3957,7 @@ impl Preflight {
             limits.max_retained_bytes,
         )?;
         Ok(Self {
+            max_depth,
             object_ids,
             source_bytes,
             output_upper,
@@ -3916,6 +4063,9 @@ fn ensure_limit(kind: LimitKind, observed: usize, maximum: usize) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+    mod mixed_tiles;
+    mod preflight;
+
     use litchi_iwa_protos::numbers_formula_codec::{
         self as formula, BinaryOperator, DecodeError, FormulaWriteCellReference,
         FormulaWriteContext, FormulaWriteDependencyLimits, FormulaWriteDependencyVisitor,
@@ -4134,6 +4284,11 @@ mod tests {
         }
 
         let artifact = rewrite_graph(graph, generous_limits()).unwrap();
+        assert_eq!(artifact.report.references, requirements.references);
+        assert_eq!(
+            artifact.report.retained_elements,
+            requirements.retained_elements
+        );
         let engine_output = artifact.engine.payload.as_deref().unwrap();
         assert!(engine_output.ends_with(&[0x98, 0x06, 0x07]));
         let owner_output = artifact.owners[0].payload.as_deref().unwrap();
@@ -4223,10 +4378,26 @@ mod tests {
             }) if observed == requirements.output_bytes && maximum + 1 == observed
         ));
 
+        let mut exact = generous_limits();
+        exact.max_references = requirements.references;
         let artifact = prepare_graph(graph, generous_limits())
             .unwrap()
-            .execute(generous_limits())
+            .execute(exact)
             .unwrap();
+        assert_eq!(artifact.report.references, requirements.references);
+        assert_eq!(
+            artifact.report.retained_elements,
+            requirements.retained_elements
+        );
+        let below = Limits {
+            max_references: requirements.references - 1,
+            ..exact
+        };
+        assert!(
+            matches!(prepare_graph(graph, generous_limits()).unwrap().execute(below),
+            Err(Error::Limit { kind: LimitKind::References, observed, maximum })
+            if observed == requirements.references && maximum + 1 == observed)
+        );
         assert_eq!(artifact.owners[0].object_references, [202]);
         let owner_candidate = artifact.owners[0].payload.as_deref().unwrap();
         let tile_candidate = artifact.cell_tiles[0].payload.as_deref().unwrap();
