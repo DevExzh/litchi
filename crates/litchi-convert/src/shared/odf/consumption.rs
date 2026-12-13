@@ -66,6 +66,17 @@ impl<'input> Document<'input> {
         (&self.bits[i / 64], 1 << (i % 64))
     }
 
+    /// The definition index only marks named automatic styles with no
+    /// references. A later lookup can still make the definition effective.
+    pub(super) fn unused(&self, n: XmlNode<'_, '_>) -> bool {
+        let (bits, mask) = self.bit(n, UNUSED_AUTOMATIC);
+        if bits.get() & mask == 0 {
+            return false;
+        }
+        let (bits, mask) = self.bit(n, ELEMENT);
+        bits.get() & mask == 0
+    }
+
     pub(crate) fn descendants(&self) -> impl DoubleEndedIterator<Item = Node<'_, 'input>> {
         self.xml.descendants().map(|raw| Node { raw, doc: self })
     }
@@ -95,7 +106,7 @@ impl<'input> Document<'input> {
                 let (bits, mask) = self.bit(n, field);
                 bits.get() & mask != 0
             };
-            if consumed(REPORTED_SUBTREE) || (consumed(UNUSED_AUTOMATIC) && !consumed(ELEMENT)) {
+            if consumed(REPORTED_SUBTREE) || self.unused(n) {
                 if let Some(last) = n.descendants().next_back() {
                     skip_until = last.id().get() + 1;
                 }

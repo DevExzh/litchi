@@ -94,11 +94,14 @@ impl Rendering {
 
     pub(crate) fn part(&mut self, part: &'static str, doc: &Document<'_>) {
         if self.source != self.target {
-            self.odf(part, doc.root().raw);
+            self.odf(part, doc, doc.root().raw);
         }
     }
 
-    fn odf(&mut self, part: &'static str, n: Node<'_, '_>) {
+    fn odf(&mut self, part: &'static str, doc: &Document<'_>, n: Node<'_, '_>) {
+        if doc.unused(n) {
+            return;
+        }
         #[cfg(feature = "odp")]
         if self.source == FileFormat::Odp
             && self.target == FileFormat::Pptx
@@ -136,7 +139,7 @@ impl Rendering {
             return;
         }
         for a in n.attributes() {
-            if !Self::attribute(n, a) {
+            if !unit_repeat(n, a) && !Self::attribute(n, a) {
                 let feature = match (a.namespace(), a.name()) {
                     (Some(TABLENS), "protected" | "structure-protected") => Category::Protection,
                     (Some(TABLENS), "formula") => Category::Formulas,
@@ -160,7 +163,7 @@ impl Rendering {
         }
         for child in n.children() {
             if child.is_element() {
-                self.odf(part, child);
+                self.odf(part, doc, child);
             } else if child.is_text() && child.text().is_some_and(|v| !v.trim().is_empty()) {
                 self.uncertain.insert(Category::Text);
             }
@@ -234,7 +237,9 @@ impl Rendering {
             },
             (Some(TABLENS), "table-cell") if calc && parent(TABLENS, "table-row") => {
                 self.cells = self.cells.saturating_add(1);
-                if n.attributes().next().is_some() || n.has_children() || self.cells > self.columns
+                if n.attributes().any(|a| !unit_repeat(n, a))
+                    || n.has_children()
+                    || self.cells > self.columns
                 {
                     if n.attribute((TABLENS, "formula")).is_some() {
                         return Err(Category::Formulas);
@@ -453,10 +458,25 @@ mod calc;
 
 /// Closed attribute sets for the profiles below. Required values are checked
 /// by each owner. Whitespace between elements has no effect on the layout.
+fn unit_repeat(n: Node<'_, '_>, a: Attribute<'_, '_>) -> bool {
+    a.namespace() == Some(TABLENS)
+        && n.tag_name().namespace() == Some(TABLENS)
+        && matches!(
+            (n.tag_name().name(), a.name()),
+            ("table-row", "number-rows-repeated")
+                | (
+                    "table-column" | "table-cell" | "covered-table-cell",
+                    "number-columns-repeated"
+                )
+        )
+        && a.value().parse::<u32>() == Ok(1)
+}
+
 fn fields(n: Node<'_, '_>, allowed: &[(&str, &str)]) -> bool {
     n.attributes().all(|a| {
-        a.namespace()
-            .is_some_and(|ns| allowed.contains(&(ns, a.name())))
+        unit_repeat(n, a)
+            || a.namespace()
+                .is_some_and(|ns| allowed.contains(&(ns, a.name())))
     }) && n
         .children()
         .filter(Node::is_text)

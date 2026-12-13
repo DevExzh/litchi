@@ -45,7 +45,8 @@ fn master<'a>(n: Element<'a>, target: FileFormat) -> Option<&'a str> {
             return None;
         }
         match (node.tag_name().namespace(), node.tag_name().name()) {
-            (Some(OFFICENS), "font-face-decls" | "styles") if leaf(node, &[]) => {},
+            (Some(OFFICENS), "font-face-decls") if leaf(node, &[]) => {},
+            (Some(OFFICENS), "styles") => {},
             (Some(OFFICENS), "automatic-styles") if page.is_none() => {
                 let layout = single(node, (STYLENS, "page-layout"))?;
                 if !fields(layout, &[NAME]) {
@@ -131,68 +132,82 @@ fn display(n: Element<'_>) -> Option<Display> {
     parts.next().is_none().then_some(Display::Date)
 }
 
-fn typography(p: Element<'_>) -> bool {
-    let value = |k| p.attribute((FONS, k));
-    leaf(
-        p,
-        &[
-            (FONS, "font-family"),
-            (FONS, "font-size"),
-            (FONS, "font-weight"),
-            (FONS, "font-style"),
-            (FONS, "color"),
-        ],
-    ) && matches!(value("font-family"), Some("Liberation Sans" | "Arial"))
-        && value("font-size")
-            .and_then(|s| positive_points(s, 8..=16))
-            .is_some()
-        && matches!(value("font-weight"), None | Some("normal" | "bold"))
-        && matches!(value("font-style"), None | Some("normal" | "italic"))
-        && value("color").is_none_or(hex_color)
-}
+const PARENT: (&str, &str) = (STYLENS, "parent-style-name");
 
-fn cell_style(n: Element<'_>, target: FileFormat) -> bool {
-    let mut seen = BTreeSet::new();
-    for p in children(n) {
-        if !seen.insert(p.tag_name().name()) {
-            return false;
+/// Collect only the effective fields of the referenced chain. Automatic
+/// styles can inherit from common named styles, not other automatic styles.
+/// A property not in this vocabulary still requires a finding.
+fn cell_style<'a>(
+    mut n: Element<'a>,
+    parents: &BTreeMap<&str, Element<'a>>,
+    formats: &BTreeMap<&str, Display>,
+    target: FileFormat,
+) -> Option<CellStyle> {
+    let mut props = BTreeMap::new();
+    let mut data = None;
+    let mut chain = BTreeSet::new();
+    loop {
+        if !chain.insert(n.attribute(NAME)?) || !fields(n, &[NAME, FAMILY, DATA, PARENT]) {
+            return None;
         }
-        let ok = match (p.tag_name().namespace(), p.tag_name().name()) {
-            (Some(STYLENS), "text-properties") => {
-                // BIFF8 has additional horizontal padding. Large fonts can
-                // clip a date even when both readers report the same width.
-                typography(p)
-                    && (target != FileFormat::Xls
-                        || p.attribute((FONS, "font-size"))
-                            .and_then(|s| positive_points(s, 8..=10))
-                            .is_some())
-                    && (target != FileFormat::Xls
-                        || matches!(
-                            p.attribute((FONS, "color")),
-                            None | Some("#003366" | "#000000" | "#ff0000")
-                        ))
-            },
-            (Some(STYLENS), "table-cell-properties") => {
-                let align = (STYLENS, "vertical-align");
-                leaf(p, &[align])
-                    && (target != FileFormat::Xls || p.attribute(align) == Some("top"))
-                    && matches!(p.attribute(align), Some("top" | "middle" | "bottom"))
-            },
-            (Some(STYLENS), "paragraph-properties") => {
-                let align = (FONS, "text-align");
-                leaf(p, &[align])
-                    && (target != FileFormat::Xls || p.attribute(align) == Some("start"))
-                    && matches!(p.attribute(align), Some("start" | "end" | "center"))
-            },
-            _ => false,
+        data = data.or_else(|| n.attribute(DATA));
+        let mut seen = BTreeSet::new();
+        for p in children(n) {
+            if p.tag_name().namespace() != Some(STYLENS) || !seen.insert(p.tag_name().name()) {
+                return None;
+            }
+            let allowed: &[(&str, &str)] = match p.tag_name().name() {
+                "text-properties" => &[
+                    (FONS, "font-family"),
+                    (FONS, "font-size"),
+                    (FONS, "font-weight"),
+                    (FONS, "font-style"),
+                    (FONS, "color"),
+                ],
+                "paragraph-properties" => &[(FONS, "text-align")],
+                "table-cell-properties" => &[(STYLENS, "vertical-align")],
+                _ => return None,
+            };
+            if !leaf(p, allowed) {
+                return None;
+            }
+            for a in p.attributes() {
+                props.entry(a.name()).or_insert(a.value());
+            }
+        }
+        let Some(parent) = n.attribute(PARENT) else {
+            break;
         };
-        if !ok {
-            return false;
-        }
+        n = *parents.get(parent)?;
     }
-    seen.contains("text-properties")
-        && seen.contains("table-cell-properties")
-        && (target != FileFormat::Xls || seen.contains("paragraph-properties"))
+    let value = |k| props.get(k).copied();
+    let points = positive_points(value("font-size")?, 8..=16)?;
+    if !matches!(value("font-family")?, "Liberation Sans" | "Arial")
+        || !matches!(value("font-weight"), None | Some("normal" | "bold"))
+        || !matches!(value("font-style"), None | Some("normal" | "italic"))
+        || !value("color").is_none_or(hex_color)
+        || !matches!(value("vertical-align")?, "top" | "middle" | "bottom")
+        || !matches!(value("text-align"), None | Some("start" | "end" | "center"))
+    {
+        return None;
+    }
+    if target == FileFormat::Xls
+        && (points > 10
+            || value("text-align")? != "start"
+            || value("vertical-align")? != "top"
+            || !matches!(
+                value("color"),
+                None | Some("#003366" | "#000000" | "#ff0000")
+            ))
+    {
+        return None;
+    }
+    let display = if let Some(id) = data {
+        *formats.get(id)?
+    } else {
+        Display::General
+    };
+    Some(CellStyle { points, display })
 }
 
 #[derive(Clone, Copy)]
@@ -209,11 +224,25 @@ struct Styles<'a> {
     tables: BTreeSet<&'a str>,
 }
 
-fn styles<'a>(n: Element<'a>, master: &str, target: FileFormat) -> Option<Styles<'a>> {
+fn styles<'a>(
+    n: Element<'a>,
+    doc: &Document<'_>,
+    common: Element<'a>,
+    master: &str,
+    target: FileFormat,
+) -> Option<Styles<'a>> {
     let mut result = Styles::default();
     let mut formats = BTreeMap::new();
+    let mut parents = BTreeMap::new();
+    let mut styles = Vec::new();
     let mut ids = BTreeSet::new();
-    for node in children(n) {
+    let named = children(common)
+        .filter(|g| g.has_tag_name((OFFICENS, "styles")))
+        .flat_map(children);
+    for (node, automatic) in named
+        .map(|n| (n, false))
+        .chain(children(n).filter(|n| !doc.unused(*n)).map(|n| (n, true)))
+    {
         let name = node.attribute(NAME)?;
         if ids.len() >= 64 || !simple_name(name) || !ids.insert(name) {
             return None;
@@ -225,6 +254,15 @@ fn styles<'a>(n: Element<'a>, master: &str, target: FileFormat) -> Option<Styles
         if !node.has_tag_name((STYLENS, "style")) {
             return None;
         }
+        if !automatic {
+            if node.attribute(FAMILY)? != "table-cell" {
+                return None;
+            }
+            parents.insert(name, node);
+        }
+        styles.push((name, node));
+    }
+    for (name, node) in styles {
         match node.attribute(FAMILY)? {
             "table"
                 if leaf(node, &[NAME, FAMILY, (STYLENS, "master-page-name")])
@@ -262,14 +300,9 @@ fn styles<'a>(n: Element<'a>, master: &str, target: FileFormat) -> Option<Styles
                     )?,
                 );
             },
-            "table-cell" if fields(node, &[NAME, FAMILY, DATA]) && cell_style(node, target) => {
-                let display = match node.attribute(DATA) {
-                    Some(id) => *formats.get(id)?,
-                    None => Display::General,
-                };
-                let font = children(node).find(|p| p.has_tag_name((STYLENS, "text-properties")))?;
-                let points = positive_points(font.attribute((FONS, "font-size"))?, 8..=16)?;
-                result.cells.insert(name, CellStyle { display, points });
+            "table-cell" => {
+                let style = cell_style(node, &parents, &formats, target)?;
+                result.cells.insert(name, style);
             },
             _ => return None,
         }
@@ -526,7 +559,7 @@ pub(super) fn verified(
         match (item.tag_name().namespace(), item.tag_name().name()) {
             (Some(OFFICENS), "font-face-decls") if leaf(item, &[]) => {},
             (Some(OFFICENS), "automatic-styles") if styleset.is_none() => {
-                styleset = Some(styles(item, master, target)?)
+                styleset = Some(styles(item, doc, common.root().raw, master, target)?)
             },
             (Some(OFFICENS), "body") if names.is_empty() => {
                 let grid = single(item, (OFFICENS, "spreadsheet"))?;

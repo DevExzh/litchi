@@ -208,6 +208,13 @@ impl<'a> Styles<'a> {
                             | "master-page",
                         ) => {
                             if let Some(name) = n.attribute((STYLENS, "name")) {
+                                if n.parent() == Some(group)
+                                    && group.has_tag_name((OFFICENS, "automatic-styles"))
+                                    && !name.is_empty()
+                                    && matches!(tag.namespace(), Some(NUMBERNS | TEXTNS))
+                                {
+                                    automatic.push((name, n));
+                                }
                                 named.insert(
                                     (tag.name(), name),
                                     Definition::new((tag.name(), name), n),
