@@ -2,7 +2,7 @@
 
 Run with a Python interpreter with PyUNO installed, --cli pointing to the
 litchi executable and --office pointing to a LibreOffice program directory.
-The oracle needs pdfinfo and pdftoppm from Poppler. It also runs paired
+The oracle needs fontTools and Poppler (pdfinfo, pdftotext, pdftocairo and pdftoppm). It also runs paired
 digest controls, positive render cases and generated strict regression cases.
 Tracked ODS and ODP inputs are always included. Additional files or directories
 can be supplied as positional arguments. Input directories are nonrecursive.
@@ -11,7 +11,6 @@ can be supplied as positional arguments. Input directories are nonrecursive.
 import argparse
 import collections
 import ctypes
-import hashlib
 import json
 import math
 import os
@@ -22,6 +21,12 @@ import sys
 import tempfile
 import zipfile
 from xml.etree import ElementTree
+
+
+if __package__:
+    from . import odf_pdf
+else:
+    import odf_pdf
 
 
 def inputs(extra):
@@ -277,18 +282,10 @@ def render(doc, path, prop, uno):
     doc.storeToURL(pdf.as_uri(), (prop("FilterName", "calc_pdf_Export" if spreadsheet
                                      else "impress_pdf_Export"), prop("FilterData", options),
                                  prop("Overwrite", True)))
-    summary = subprocess.check_output(["pdfinfo", pdf], text=True,
-                                      env={**os.environ, "LC_ALL": "C"}, timeout=120)
-    count = int(re.search(r"^Pages:\s+(\d+)", summary, re.M)[1])
-    assert count > 0
-    pages = []
-    for page in range(1, count + 1):
-        pixels = subprocess.check_output(["pdftoppm", "-singlefile", "-r", "90", "-f",
-                                          str(page), "-l", str(page), pdf], timeout=120)
-        assert pixels.startswith(b"P6") and len(pixels) > 32
-        pages.append(hashlib.sha256(pixels).hexdigest())
-    pdf.unlink()
-    return pages
+    try:
+        return odf_pdf.pages(pdf, spreadsheet)
+    finally:
+        pdf.unlink(missing_ok=True)
 
 
 def snapshots(office, profile, jobs):
@@ -336,7 +333,8 @@ def differences(left, right, path=""):
         for i, (x, y) in enumerate(zip(left, right)):
             yield from differences(x, y, f"{path}/{i}")
     elif isinstance(left, float) and isinstance(right, float):
-        if not math.isclose(left, right, rel_tol=1e-12, abs_tol=1e-12):
+        tolerance = odf_pdf.TOLERANCE_PT if path.startswith("/pages/") and "/words/" in path else 1e-12
+        if not math.isclose(left, right, rel_tol=1e-12, abs_tol=tolerance):
             yield path, left, right
     elif left != right:
         yield path, left, right
@@ -417,7 +415,8 @@ def controls(cli, office, work):
     changed = 0
     for left, right, before, after in paired_digests(pairs, office, work):
         assert next(differences(before["semantic"], after["semantic"]), None), (left, right)
-        changed += before["pages"] != after["pages"]
+        changed += any(a[dpi] != b[dpi] for a, b in zip(before["pages"], after["pages"])
+                       for dpi in ("90", "200")) or len(before["pages"]) != len(after["pages"])
     print(json.dumps({"group": "controls", "distinguished": len(pairs), "raster_changes": changed}))
     # Guard against a policy that just refuses all inputs.
     required = dict(samples.accepted(work))
