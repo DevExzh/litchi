@@ -106,7 +106,7 @@ impl Decimal {
 
     /// Return the nearest binary64 if its shortest display spelling is
     /// the same decimal, including signed zero. This is the admission rule
-    /// for Numbers formulas. Use [`Self::exact_f64`] for mathematical equality.
+    /// for newly parsed formula literals. Use [`Self::exact_f64`] for mathematical equality.
     #[must_use]
     pub fn roundtrip_f64(self) -> Option<f64> {
         // Every decimal with up to fifteen significant digits in the normal
@@ -119,8 +119,8 @@ impl Decimal {
     }
 
     /// The decimal spelled by the shortest display of a finite binary64
-    /// number, including the sign of zero. Cell writers and comparisons
-    /// must use the same rounding of decimal ties as [`Self::roundtrip_f64`].
+    /// number, including the sign of zero. This matches [`Self::roundtrip_f64`].
+    /// Native file encoders may choose the other shortest spelling at a tie.
     #[must_use]
     pub fn from_shortest_f64(value: f64) -> Option<Self> {
         use std::io::Write as _;

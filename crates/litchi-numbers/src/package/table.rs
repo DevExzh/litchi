@@ -21,6 +21,7 @@ pub(super) fn map_table_error(error: TableError) -> super::Error {
 #[derive(Debug, Clone)]
 pub(super) struct Table {
     model: TableBuilder,
+    alternate_decimals: Vec<(At, crate::cell::Decimal)>,
     comments: HashMap<(usize, usize), Comment>,
     dynamic_dimensions: bool,
 }
@@ -30,6 +31,7 @@ impl Table {
     pub(super) fn new(name: impl Into<String>) -> Self {
         Self {
             model: TableBuilder::new(name, Dimensions::new(0, 0)),
+            alternate_decimals: Vec::new(),
             comments: HashMap::new(),
             dynamic_dimensions: true,
         }
@@ -45,6 +47,7 @@ impl Table {
             Dimensions::try_from_usize(row_count, column_count).map_err(map_table_error)?;
         Ok(Self {
             model: TableBuilder::new(name, dimensions),
+            alternate_decimals: Vec::new(),
             comments: HashMap::new(),
             dynamic_dimensions: false,
         })
@@ -147,6 +150,23 @@ impl Table {
         self.model
             .set(position, value)
             .map_err(|failure| map_table_error(failure.into_parts().0))
+    }
+
+    pub(super) fn remember_decimal(
+        &mut self,
+        row: usize,
+        column: usize,
+        amount: crate::cell::Decimal,
+    ) -> super::Result<()> {
+        let at = At::try_from_usize(row, column).map_err(|error| map_table_error(error.into()))?;
+        self.alternate_decimals.try_reserve(1).map_err(|_| {
+            map_table_error(TableError::Allocation {
+                resource: "Numbers decimal cells",
+                amount: 1,
+            })
+        })?;
+        self.alternate_decimals.push((at, amount));
+        Ok(())
     }
 
     /// Attach a typed display cache to a formula cell already admitted to the
@@ -324,8 +344,11 @@ impl Table {
     /// this path separate from [`Self::into_semantic_parts`] avoids sorting
     /// and boxing native comments that would otherwise be discarded.
     pub(super) fn into_semantic_table(self) -> super::Result<crate::Table> {
-        let Self { model, .. } = self;
-        model.finish().map_err(map_table_error)
+        Ok(self
+            .model
+            .finish()
+            .map_err(map_table_error)?
+            .with_alternate_decimals(self.alternate_decimals))
     }
 
     /// Consume the archive adapter while moving its canonical sparse table
@@ -334,9 +357,15 @@ impl Table {
         self,
     ) -> super::Result<(crate::Table, Box<[((usize, usize), Comment)]>)> {
         let Self {
-            model, comments, ..
+            model,
+            comments,
+            alternate_decimals,
+            ..
         } = self;
-        let table = model.finish().map_err(map_table_error)?;
+        let table = model
+            .finish()
+            .map_err(map_table_error)?
+            .with_alternate_decimals(alternate_decimals);
         let mut sorted_comments = Vec::new();
         sorted_comments.try_reserve(comments.len()).map_err(|_| {
             super::Error::Common(litchi_iwa_common::Error::Allocation {

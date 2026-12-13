@@ -78,6 +78,13 @@ pub fn exact_decimal(value: f64) -> Option<Decimal> {
     Decimal::new(value.is_sign_negative(), coefficient, exponent).ok()
 }
 
+/// Return the float that Numbers reads from an ordinary stored decimal.
+/// The input must be exact or a reversible shortest spelling.
+#[must_use]
+pub fn stored_f64(value: Decimal) -> Option<f64> {
+    litchi_numbers_wire::formula_decimal_number(value).map(|number| number.get())
+}
+
 /// Native BNC adapters stay crate-private.  Their wire/common finite scalar
 /// is converted to the shared semantic [`FiniteF64`] at this boundary.
 pub(crate) mod wire {

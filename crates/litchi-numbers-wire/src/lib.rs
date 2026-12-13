@@ -405,8 +405,8 @@ struct EncodedScalar {
     length: usize,
 }
 
-// Numbers displays the sign of zero. Numeric equality alone would
-// discard a requested sign change as a no-op.
+// Cache publication verifies the computed bits, including signed zero.
+// Native scalar replacements use numeric equality instead.
 fn number_matches(actual: Option<CachedScalar>, expected: FiniteF64) -> bool {
     matches!(actual, Some(CachedScalar::Number(value)) if value.get().to_bits() == expected.get().to_bits())
 }
@@ -417,7 +417,6 @@ fn encoded_cache_matches(value: ScalarValue, encoded: &EncodedScalar) -> Result<
         decode_scalar_fields(|flag| {
             (flag == encoded.flag).then_some(&encoded.bytes[..encoded.length])
         })?,
-        false,
     );
     Ok(match value {
         ScalarValue::String(_) => encoded.cell_type == CELL_TYPE_TEXT,
@@ -814,11 +813,7 @@ impl BncCell {
     /// decimal128 field cannot be decoded, or a scalar is non-finite.
     pub fn cached_scalar(&self) -> Result<Option<CachedScalar>> {
         let fields = decode_scalar_fields(|flag| self.fields.get(&flag).map(Vec::as_slice))?;
-        Ok(cached_scalar_from(
-            self.prefix[1],
-            fields,
-            self.fields.contains_key(&FORMULA_FLAG),
-        ))
+        Ok(cached_scalar_from(self.prefix[1], fields))
     }
 
     /// Read the stored decimal amount, including sign and exponent.
@@ -2125,11 +2120,7 @@ impl<'a> BncCellView<'a> {
             flags,
             cell_type: data[1],
             fields,
-            cached_scalar: cached_scalar_from(
-                data[1],
-                decoded_scalar_fields,
-                flags & FORMULA_FLAG != 0,
-            ),
+            cached_scalar: cached_scalar_from(data[1], decoded_scalar_fields),
             decimal: decoded_scalar_fields.decimal,
             tail: &data[cursor..],
             limits: *limits,
@@ -2464,10 +2455,7 @@ impl<'a> BncCellView<'a> {
             },
             ScalarValue::Number(value) => {
                 self.stored_value() == StoredValue::Number
-                    && self.decimal.map_or_else(
-                        || number_matches(self.cached_scalar, value),
-                        |stored| matches_decimal_encoding(stored, value.get()),
-                    )
+                    && self.cached_scalar == Some(CachedScalar::Number(value))
             },
             ScalarValue::Boolean(value) => {
                 self.stored_value() == StoredValue::Boolean
@@ -2613,7 +2601,6 @@ impl<'a> BncCellView<'a> {
                 decode_scalar_fields(|flag| {
                     (flag == encoded.flag).then_some(&encoded.bytes[..encoded.length])
                 })?,
-                false,
             ),
             Some(CachedScalar::Number(_) | CachedScalar::Boolean(_))
         ) {
@@ -3169,19 +3156,11 @@ fn decode_scalar_fields<'a>(
     })
 }
 
-fn cached_scalar_from(
-    cell_type: u8,
-    fields: DecodedScalarFields,
-    formula: bool,
-) -> Option<CachedScalar> {
+fn cached_scalar_from(cell_type: u8, fields: DecodedScalarFields) -> Option<CachedScalar> {
     match cell_type {
         CELL_TYPE_NUMBER | CELL_TYPE_RICH_TEXT_OR_NUMBER | CELL_TYPE_ALTERNATE_NUMBER => fields
             .decimal
-            .map(if formula {
-                legacy_formula_number
-            } else {
-                formula_decimal_number
-            })
+            .map(formula_decimal_number)
             .unwrap_or(fields.number)
             .map(CachedScalar::Number)
             .or(Some(CachedScalar::Unsupported(cell_type))),
@@ -3277,70 +3256,52 @@ pub fn exact_decimal_number(decimal: Decimal) -> Option<FiniteF64> {
     FiniteF64::new(decimal.exact_f64()?).ok()
 }
 
-/// Admit a Numbers formula operand if its shortest binary64 spelling
-/// reproduces the input decimal. The semantic cell retains its exact amount.
+/// Interpret a stored scalar or cache using the Numbers binary64 domain.
+/// Exact values and both the writer's and the renderer's shortest spellings
+/// are valid. Other decimal amounts stay out of binary64 arithmetic.
 #[must_use]
 pub fn formula_decimal_number(decimal: Decimal) -> Option<FiniteF64> {
-    FiniteF64::new(decimal.roundtrip_f64()?).ok()
+    if let Some(value) = decimal.roundtrip_f64().or_else(|| decimal.exact_f64()) {
+        return FiniteF64::new(value).ok();
+    }
+    // At a tie the original writer used Ryu's even last digit. Accept
+    // that candidate only after proving the original encoding is reversible.
+    let candidate = decimal.to_f64_lossy()?;
+    if matches_decimal_encoding(decimal, candidate) {
+        FiniteF64::new(candidate).ok()
+    } else {
+        None
+    }
 }
 
-/// A float supplied to a cell setter is published as its shortest decimal
-/// spelling. Use the same admission rule on the overlay as on reopen.
+/// A native float setter always writes a reversible binary64 spelling.
 #[must_use]
 pub fn stored_number_operand(number: f64) -> Option<FiniteF64> {
-    // The setter publishes Decimal::from_shortest_f64, whose inverse
-    // recovers the very same bits. No intermediate encoding is needed.
     FiniteF64::new(number).ok()
 }
 
-// Older formula writers serialized a binary64 result as its shortest
-// decimal spelling. Only invert that encoding for a formula cache, and
-// require proof that re-encoding recovers the original field exactly.
-// Source cell operands never take this compatibility path.
-fn legacy_formula_number(decimal: Decimal) -> Option<FiniteF64> {
-    use std::io::Write as _;
-    if let Some(value) = exact_decimal_number(decimal).or_else(|| formula_decimal_number(decimal)) {
-        return Some(value);
+/// The native writer's shortest decimal, including the sign of zero.
+/// Rendering the resulting float may choose another last digit at a tie.
+#[must_use]
+pub fn float_decimal(number: f64) -> Option<Decimal> {
+    if !number.is_finite() {
+        return None;
     }
-    let mut buffer = [0u8; 48];
-    let mut out = std::io::Cursor::new(&mut buffer[..]);
-    write!(out, "{decimal}").ok()?;
-    let len = out.position() as usize;
-    let candidate = std::str::from_utf8(&buffer[..len])
-        .ok()?
-        .parse::<f64>()
-        .ok()?;
-    let number = FiniteF64::new(candidate).ok()?;
-    // Only legacy formula caches may carry Ryu's other spelling at a tie.
-    let legacy = ryu::Buffer::new()
-        .format_finite(candidate)
-        .parse::<Decimal>()
-        .ok()?;
-    (legacy == decimal).then_some(number)
+    ryu::Buffer::new().format_finite(number).parse().ok()
 }
 
-/// Whether writing a binary64 cell would produce these decimal bytes,
-/// including the sign of zero. Use [`Decimal::exact_f64`] for arithmetic
-/// or numeric equality. A shortest encoding can differ from the actual value.
+/// Whether the float writer would produce this normalized decimal field.
 pub fn matches_decimal_encoding(decimal: Decimal, number: f64) -> bool {
-    Decimal::from_shortest_f64(number) == Some(decimal)
+    float_decimal(number) == Some(decimal)
 }
 
-/// Encode the finite `f64`'s shortest round-tripping decimal spelling into
-/// the little-endian IEEE 754 decimal128 layout used by Numbers BNC cells and
-/// formula AST compatibility fields.
+/// Encode the native float writer's decimal spelling into a Numbers BNC field.
 ///
 /// # Errors
 ///
-/// Returns an error when `value` is non-finite, its coefficient exceeds the
-/// decimal128 precision, or its exponent cannot be represented.
+/// Returns an error for a non-finite or unencodable value.
 pub fn decimal128_le(value: f64) -> Result<[u8; 16]> {
-    if !value.is_finite() {
-        return Err(Error::ParseError(
-            "Numbers cannot encode a non-finite decimal value".to_owned(),
-        ));
-    }
-    Decimal::from_shortest_f64(value)
+    float_decimal(value)
         .map(encode_decimal)
         .ok_or_else(|| Error::ParseError("Invalid Numbers decimal128 spelling".to_owned()))
 }
@@ -3385,7 +3346,7 @@ mod tests {
         let view = BncCellView::parse(&source, &TEST_LIMITS).unwrap();
         for spelling in [
             "9007199254740993",
-            "123456789012345.12",
+            "123456789012345.121",
             "1e-400",
             "-1e400",
             "1000000000000000129",
@@ -3574,13 +3535,14 @@ mod tests {
     }
 
     #[test]
-    fn stored_numbers_and_formula_caches_distinguish_signed_zero() {
+    fn native_float_replacements_ignore_zero_sign_but_decimal_and_cache_writes_keep_it() {
         let mut cell = BncCell::minimal();
         cell.set_number(0.0).unwrap();
         let bytes = cell.encode(&TEST_LIMITS).unwrap();
         let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
         let negative = ScalarValue::Number(finite(-0.0));
-        assert!(!view.scalar_equals(negative));
+        assert!(view.scalar_equals(negative));
+        assert!(!view.scalar_equals(ScalarValue::Decimal("-0".parse().unwrap())));
         let formula = view.rewrite_formula(1, negative, &TEST_LIMITS).unwrap();
         let cached = BncCellView::parse(&formula, &TEST_LIMITS).unwrap();
         assert!(cached.formula_cache_equals(CachedScalar::Number(finite(-0.0))));

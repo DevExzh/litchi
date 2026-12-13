@@ -32,7 +32,6 @@ use litchi_iwa_common::color::{RgbColorSpace, Rgba};
 pub(crate) use litchi_iwa_common::table::cell::conditional_highlight::{
     Condition, Date, DateRange, Rule,
 };
-use litchi_iwa_common::table::cell::value::Decimal;
 use thiserror::Error as ThisError;
 
 use self::native::{
@@ -651,7 +650,7 @@ enum ConditionalCellValue {
     Boolean(bool),
     Checkbox(bool),
     Date(f64),
-    Number(Decimal),
+    Number(f64),
     Other,
     Text(String),
 }
@@ -682,17 +681,9 @@ fn cell_value<P: TableLeaf>(
             .cached_scalar()
             .map_err(|_error| Error::InvalidSource)?
         {
-            Some(CachedScalar::Number(value)) => {
-                let amount = predicate_decimal(value.get())?;
-                if cell
-                    .stored_decimal()
-                    .map_err(|_| Error::InvalidSource)?
-                    .is_some_and(|stored| stored != amount)
-                {
-                    return Err(Error::Refused(Refusal::UnsupportedSource));
-                }
-                ConditionalCellValue::Number(amount)
-            },
+            // Stored scalar and cache decimals that project to the same
+            // binary64 share comparison semantics, including legacy ties.
+            Some(CachedScalar::Number(value)) => ConditionalCellValue::Number(value.get()),
             Some(CachedScalar::Date(value)) => ConditionalCellValue::Date(value.get()),
             Some(CachedScalar::Boolean(value))
                 if cell.cell_format_kind()
@@ -715,22 +706,16 @@ fn cell_value<P: TableLeaf>(
 /// The first rule the cell's value matches, or the no-rule value (the
 /// host's `applied_rule_for_cell`; volatile rules are never written here).
 fn applied_rule(value: &ConditionalCellValue, rules: &[Rule]) -> Result<u32> {
-    for (index, rule) in rules.iter().enumerate() {
-        if condition_matches(&rule.condition, value)? {
-            return u32::try_from(index).map_err(|_| Error::InvalidSource);
-        }
-    }
-    Ok(CONDITIONAL_STYLE_NO_APPLIED_RULE)
+    rules
+        .iter()
+        .position(|rule| condition_matches(&rule.condition, value))
+        .map(|index| u32::try_from(index).map_err(|_error| Error::InvalidSource))
+        .transpose()
+        .map(|matched| matched.unwrap_or(CONDITIONAL_STYLE_NO_APPLIED_RULE))
 }
 
-// Use the same decimal that the predicate argument and its two formula
-// graphs publish. The applied rule must agree with the stored amounts.
-fn predicate_decimal(number: f64) -> Result<Decimal> {
-    Decimal::from_shortest_f64(number).ok_or(Error::Refused(Refusal::UnsupportedSource))
-}
-
-fn condition_matches(condition: &Condition, value: &ConditionalCellValue) -> Result<bool> {
-    Ok(match (condition, value) {
+fn condition_matches(condition: &Condition, value: &ConditionalCellValue) -> bool {
+    match (condition, value) {
         (Condition::CellIsBlank, ConditionalCellValue::Blank) => true,
         (
             Condition::CellIsNotBlank,
@@ -751,12 +736,8 @@ fn condition_matches(condition: &Condition, value: &ConditionalCellValue) -> Res
             Condition::BooleanIsFalse,
             ConditionalCellValue::Boolean(value) | ConditionalCellValue::Checkbox(value),
         ) => !*value,
-        (Condition::NumberIsPositive, ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(0.0)?).is_gt()
-        },
-        (Condition::NumberIsNegative, ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(0.0)?).is_lt()
-        },
+        (Condition::NumberIsPositive, ConditionalCellValue::Number(value)) => *value > 0.0,
+        (Condition::NumberIsNegative, ConditionalCellValue::Number(value)) => *value < 0.0,
         (Condition::DateIs(date), ConditionalCellValue::Date(value)) => {
             let lower = date.apple_seconds();
             *value >= lower && *value < lower + SECONDS_PER_DAY
@@ -772,38 +753,28 @@ fn condition_matches(condition: &Condition, value: &ConditionalCellValue) -> Res
                 && *value < range.upper().apple_seconds() + SECONDS_PER_DAY
         },
         (Condition::EqualTo(operand), ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(operand.get())?).is_eq()
+            *value == operand.get()
         },
         (Condition::NotEqualTo(operand), ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(operand.get())?).is_ne()
+            *value != operand.get()
         },
         (Condition::GreaterThan(operand), ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(operand.get())?).is_gt()
+            *value > operand.get()
         },
         (Condition::GreaterThanOrEqualTo(operand), ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(operand.get())?).is_ge()
+            *value >= operand.get()
         },
         (Condition::LessThan(operand), ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(operand.get())?).is_lt()
+            *value < operand.get()
         },
         (Condition::LessThanOrEqualTo(operand), ConditionalCellValue::Number(value)) => {
-            value.numeric_cmp(predicate_decimal(operand.get())?).is_le()
+            *value <= operand.get()
         },
         (Condition::Between(range), ConditionalCellValue::Number(value)) => {
-            value
-                .numeric_cmp(predicate_decimal(range.lower().get())?)
-                .is_ge()
-                && value
-                    .numeric_cmp(predicate_decimal(range.upper().get())?)
-                    .is_le()
+            *value >= range.lower().get() && *value <= range.upper().get()
         },
         (Condition::NotBetween(range), ConditionalCellValue::Number(value)) => {
-            value
-                .numeric_cmp(predicate_decimal(range.lower().get())?)
-                .is_lt()
-                || value
-                    .numeric_cmp(predicate_decimal(range.upper().get())?)
-                    .is_gt()
+            *value < range.lower().get() || *value > range.upper().get()
         },
         (Condition::TextEqualTo(needle), ConditionalCellValue::Text(value)) => {
             equals_case_insensitive(value, needle.as_str())
@@ -830,7 +801,7 @@ fn condition_matches(condition: &Condition, value: &ConditionalCellValue) -> Res
             !contains_case_insensitive(value, needle.as_str())
         },
         _ => false,
-    })
+    }
 }
 
 fn equals_case_insensitive(value: &str, expected: &str) -> bool {

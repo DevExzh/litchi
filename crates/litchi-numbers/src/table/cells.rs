@@ -92,14 +92,21 @@ impl Input {
         Ok(Self::Text(owned))
     }
 
-    /// Construct a finite numeric scalar.
+    /// Construct a finite numeric scalar. Numbers writes its native shortest
+    /// decimal spelling. Replacing either sign of zero with the other is a
+    /// no-op. Use [`Self::decimal`] to specify an exact amount or zero sign.
     pub fn number(value: f64) -> Result<Self, FiniteF64Error> {
         FiniteF64::new(value)
             .map(Self::Number)
             .map_err(|_error| FiniteF64Error)
     }
 
-    /// Parse a decimal without rounding to binary64.
+    /// Write an exact decimal amount, including the sign of zero.
+    ///
+    /// Reopening uses the same policy as native Numbers files. A decimal
+    /// represented exactly by a float or by a shortest spelling of that
+    /// float reads as [`Value::Number`]. Its display can differ at a tie.
+    /// All other amounts read as [`Value::Decimal`].
     ///
     /// # Errors
     ///
@@ -186,19 +193,17 @@ impl Input {
         }
     }
 
-    pub(crate) fn matches_value(&self, value: &Value) -> bool {
+    pub(crate) fn matches_value(&self, table: &crate::Table, at: At, value: &Value) -> bool {
         match (self, value) {
             (Self::Text(left), Value::Text(right)) => left == right,
             (Self::Decimal(left), Value::Decimal(right)) => left == right,
             (Self::Number(input), Value::Decimal(stored)) => {
                 litchi_numbers_wire::matches_decimal_encoding(*stored, input.get())
             },
-            (Self::Decimal(input), Value::Number(stored)) => input
-                .roundtrip_f64()
-                .is_some_and(|number| number.to_bits() == stored.get().to_bits()),
-            (Self::Number(left), Value::Number(right)) => {
-                left.get().to_bits() == right.get().to_bits()
+            (Self::Decimal(input), Value::Number(stored)) => {
+                table.decimal_matches(at, *input, stored.get())
             },
+            (Self::Number(left), Value::Number(right)) => left == right,
             (Self::Date(left), Value::Date(right))
             | (Self::Duration(left), Value::Duration(right)) => left == right,
             (Self::Boolean(left), Value::Boolean(right)) => left == right,

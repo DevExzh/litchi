@@ -719,7 +719,7 @@ fn semantic_change_is_noop(
 ) -> bool {
     match change.input_ref() {
         Some(input) => match table.view(change.position()) {
-            View::Stored(value) => input.matches_value(value),
+            View::Stored(value) => input.matches_value(table, change.position(), value),
             View::Missing | View::Covered => false,
         },
         None => matches!(

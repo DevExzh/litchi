@@ -59,8 +59,17 @@ pub use litchi_iwa_common::table::model::{
 /// Numbers keeps this small facade so existing callers retain the exact-name
 /// selector API. The owned sparse storage, bounded grid, and CSV projection
 /// live in the shared common model.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Table(litchi_iwa_common::table::model::Table);
+#[derive(Debug, Clone)]
+pub struct Table(
+    litchi_iwa_common::table::model::Table,
+    Box<[(At, crate::cell::Decimal)]>,
+);
+
+impl PartialEq for Table {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 /// The shared table representation accepted by host and cross-format APIs.
 pub type SharedTable = litchi_iwa_common::table::model::Table;
@@ -69,7 +78,7 @@ impl Table {
     /// Creates an empty immutable table with a declared extent.
     #[must_use]
     pub fn new(name: impl Into<String>, dimensions: Dimensions) -> Self {
-        Self(SharedTable::new(name, dimensions))
+        Self::from_shared(SharedTable::new(name, dimensions))
     }
 
     /// Creates a mutable builder for a table.
@@ -81,7 +90,25 @@ impl Table {
     /// Wraps the shared table model in the Numbers compatibility facade.
     #[must_use]
     pub fn from_shared(table: SharedTable) -> Self {
-        Self(table)
+        Self(table, Box::default())
+    }
+
+    // Only non-default decimal spellings need an entry. This keeps the
+    // ordinary sparse cell representation and public float semantics intact.
+    pub(crate) fn with_alternate_decimals(
+        mut self,
+        mut amounts: Vec<(At, crate::cell::Decimal)>,
+    ) -> Self {
+        amounts.sort_unstable_by_key(|entry| entry.0);
+        self.1 = amounts.into_boxed_slice();
+        self
+    }
+
+    pub(crate) fn decimal_matches(&self, at: At, input: crate::cell::Decimal, number: f64) -> bool {
+        match self.1.binary_search_by_key(&at, |entry| entry.0) {
+            Ok(index) => self.1[index].1 == input,
+            Err(_) => litchi_numbers_wire::matches_decimal_encoding(input, number),
+        }
     }
 
     /// Consumes the Numbers facade and returns the shared table model.

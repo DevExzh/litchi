@@ -2371,12 +2371,20 @@ pub fn exact_formula_decimal(value: f64) -> Option<(u128, i32)> {
 }
 
 fn formula_decimal128_parts(value: f64) -> Result<(u64, u64), DecodeError> {
-    use std::io::Write as _;
     if !value.is_finite() {
         return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
     }
-    // Match the shortest digits used by formula admission and rendering.
-    // The decimal sidecar describes the literal in the formula text.
+    let mut buffer = ryu::Buffer::new();
+    let spelling = if value == 0.0 {
+        "0"
+    } else {
+        buffer.format_finite(value.abs())
+    };
+    formula_decimal_from_spelling(value, spelling)
+}
+
+fn display_formula_decimal(value: f64) -> Result<(u64, u64), DecodeError> {
+    use std::io::Write as _;
     let mut bytes = [0u8; 32];
     let mut out = std::io::Cursor::new(&mut bytes[..]);
     write!(out, "{:e}", value.abs()).map_err(|_| malformed())?;
@@ -2399,9 +2407,7 @@ fn matches_formula_decimal(value: f64, expected: (u64, u64)) -> bool {
     {
         return true;
     }
-    let mut buffer = ryu::Buffer::new();
-    let legacy = buffer.format_finite(value.abs());
-    formula_decimal_from_spelling(value, legacy).ok() == Some(expected)
+    display_formula_decimal(value).ok() == Some(expected)
 }
 
 fn formula_decimal_from_spelling(value: f64, spelling: &str) -> Result<(u64, u64), DecodeError> {
@@ -7224,10 +7230,12 @@ mod tests {
     }
 
     #[test]
-    fn formula_sidecars_follow_the_shortest_display_spelling() {
+    fn formula_sidecars_follow_the_native_float_writer() {
         for (value, coefficient, exponent) in [
-            (123_456_789_012_345.0 + 0.125, 12345678901234513u128, -2),
-            (1_000_000_000_000_000.0 + 0.25, 10000000000000003, -1),
+            (0.0, 0, 0),
+            (-0.0, 0, 0),
+            (123_456_789_012_345.0 + 0.125, 12345678901234512u128, -2),
+            (1_000_000_000_000_000.0 + 0.25, 10000000000000002, -1),
             (1e18 + 128.0, 10000000000000001, 2),
             (1e23, 1, 23),
             (0.1, 1, -1),

@@ -596,8 +596,12 @@ fn numeric_highlights_agree_with_the_stored_cell_and_both_predicate_graphs() -> 
         ("0.1", 0.1, Some(0)),
         ("1", 1.0, Some(0)),
         ("1", 2.0, Some(15)),
-        ("123456789012345.12", 123_456_789_012_345.0 + 0.125, None),
-        ("123456789012345.125", 123_456_789_012_345.0 + 0.125, None),
+        ("123456789012345.12", 123_456_789_012_345.0 + 0.125, Some(0)),
+        (
+            "123456789012345.125",
+            123_456_789_012_345.0 + 0.125,
+            Some(0),
+        ),
         ("1e-400", 0.0, None),
     ] {
         let original = Package::new()
@@ -659,7 +663,13 @@ fn numeric_highlights_agree_with_the_stored_cell_and_both_predicate_graphs() -> 
                         .arg_value
                         .as_ref()
                         .unwrap();
-                    let decimal = threshold.to_string().parse::<Decimal>()?;
+                    let decimal = if threshold == 123_456_789_012_345.0 + 0.125 {
+                        "123456789012345.12".parse::<Decimal>()?
+                    } else if threshold == 1_000_000_000_000_000.0 + 0.25 {
+                        "1000000000000000.2".parse::<Decimal>()?
+                    } else {
+                        threshold.to_string().parse::<Decimal>()?
+                    };
                     let bits =
                         decimal.coefficient() | (((decimal.exponent() + 6176) as u128) << 113);
                     let parts = (Some(bits as u64), Some((bits >> 64) as u64));
