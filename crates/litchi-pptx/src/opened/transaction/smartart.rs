@@ -242,7 +242,7 @@ impl Edit {
         )?;
         let read_error =
             |error: litchi_drawingml::Error| drawing_error(error, "SmartArt data model");
-        diagram_edit::Outline::read(&parts.data, &Limits::default()).map_err(read_error)?;
+        diagram_edit::Outline::for_edit(&parts.data, &Limits::default()).map_err(read_error)?;
         let mut candidate = self.working.clone();
         let SmartArtParts {
             data,
@@ -512,8 +512,9 @@ fn targets(
         "diagramColors",
         ct::DML_DIAGRAM_COLORS,
     )?;
-    let outline = diagram_edit::Outline::read(package.get_part(&data)?.blob(), &Limits::default())
-        .map_err(|error| drawing_error(error, "SmartArt data model"))?;
+    let outline =
+        diagram_edit::Outline::for_edit(package.get_part(&data)?.blob(), &Limits::default())
+            .map_err(|error| drawing_error(error, "SmartArt data model"))?;
     let drawing = match outline.drawing_relationship {
         Some(id) => match owner.rels().get(&id) {
             Some(found) if !found.is_external() && found.reltype() == MS_DIAGRAM_DRAWING_REL => {
@@ -547,7 +548,7 @@ pub(crate) fn drawing_relationship(
     }
     let name = found.target_partname().ok()?;
     let outline =
-        diagram_edit::Outline::read(package.get_part(&name).ok()?.blob(), &Limits::default())
+        diagram_edit::Outline::for_edit(package.get_part(&name).ok()?.blob(), &Limits::default())
             .ok()?;
     let id = outline.drawing_relationship?;
     let drawing = owner.rels().get(&id)?;

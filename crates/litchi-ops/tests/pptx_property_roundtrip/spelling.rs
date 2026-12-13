@@ -21,6 +21,31 @@ fn variant(tag: &[u8], name: &[u8], value: &str) -> Option<String> {
         return None;
     }
     let id = name.rsplit(|&b| b == b':').next()?;
+    // The original ID reader accepts references and leading zeros, but
+    // rejects padded IDs. Exercise the latter in the frozen error matrix.
+    if (matches!(tag, b"sldId" | b"sldMasterId" | b"sldLayoutId" | b"cNvPr") && name == b"id")
+        || (tag == b"ph" && name == b"idx")
+    {
+        return Some(format!("00{}", reference(value)));
+    }
+    if matches!(tag, b"gridCol" | b"tr") && matches!(name, b"w" | b"h") {
+        return Some(format!(" +00{value} "));
+    }
+    if matches!(tag, b"pt" | b"cxn" | b"ph") && name == b"type" {
+        return Some(reference(value));
+    }
+    if matches!(
+        tag,
+        b"off" | b"ext" | b"chOff" | b"chExt" | b"sldSz" | b"notesSz"
+    ) && matches!(name, b"x" | b"y" | b"cx" | b"cy")
+    {
+        let n = value.parse::<i64>().ok()?;
+        return Some(format!(
+            "{}00{}",
+            if n < 0 { "-" } else { "" },
+            reference(&n.unsigned_abs().to_string())
+        ));
+    }
     if value.starts_with("rId")
         || matches!(id, b"name" | b"descr" | b"lang" | b"typeface" | b"script")
     {

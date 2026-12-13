@@ -90,6 +90,16 @@ impl Outline {
         Ok(Parsed::parse(xml, limits, false)?.outline)
     }
 
+    /// Resolve point and connection identities for an edit. A structural
+    /// rebuild must also check completeness with [`Self::for_rebuild`].
+    ///
+    /// # Errors
+    /// Rejects invalid diagram XML, unresolved declarations and exceeded limits.
+    pub fn for_edit(xml: &[u8], limits: &Limits) -> Result<Self> {
+        limits.validate()?;
+        Ok(Parsed::read(xml, limits)?.outline)
+    }
+
     /// Read an outline for a layout change. An incomplete tree can still
     /// be displayed, but regenerating it would drop disconnected nodes.
     /// Returns `None` if the outline cannot represent every content point
