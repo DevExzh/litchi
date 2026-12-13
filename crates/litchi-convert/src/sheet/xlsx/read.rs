@@ -813,6 +813,17 @@ fn read_sheet(
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
     read_dimensions(worksheet, sheet, style_handles, reader)?;
+    // The binary writer starts XF zero with its own default font.
+    // Freezing a producer's height cache when automatic layout is still
+    // appropriate can clip wrapped strings and even short formula rows.
+    let larger_default = reader.binary
+        && styles
+            .cell_xfs
+            .first()
+            .and_then(|xf| styles.fonts.get(xf.font as usize))
+            .is_some_and(|font| {
+                font.height > height(Some(litchi_xlsb::styles::Font::default().size))
+            });
     let mut populated_row = None;
     let mut measured = false;
     if let Some(extent) = worksheet.stored_extent()? {
@@ -887,14 +898,17 @@ fn read_sheet(
             {
                 populated_row = Some(row);
                 let source_row = worksheet.row(at.row())?;
-                // A stored measurement is a useful print height on a row
-                // containing text or values. Let empty rows stay automatic.
+                // Preserve the measurement when a smaller base font would
+                // shrink the populated row. Other automatic rows stay automatic.
+                // The source measurement is advisory in either case.
                 if !source_row.explicit_custom_height()
                     && source_row.descent().is_some()
                     && let Some(height) = source_row.height()
                 {
-                    let twips = (height.get() * 20.).round() as u16;
-                    sheet.rows.entry(row).or_default().height = Some(twips);
+                    if larger_default {
+                        let twips = (height.get() * 20.).round() as u16;
+                        sheet.rows.entry(row).or_default().height = Some(twips);
+                    }
                     if !measured {
                         recorder.degraded(
                             Category::Dimensions,
@@ -1405,7 +1419,7 @@ fn read_features(
 
 #[cfg(test)]
 #[test]
-fn populated_rows_keep_their_print_height_on_the_binary_route() {
+fn matching_default_font_keeps_populated_rows_automatic_on_the_binary_route() {
     let data = include_bytes!(
         "../../../../../test-data/poi/test-data/spreadsheet/workbookProtection-sheet_password-2013.xlsx"
     );
@@ -1413,7 +1427,7 @@ fn populated_rows_keep_their_print_height_on_the_binary_route() {
     let options = crate::Options::new();
     let mut rec = Recorder::new(&options);
     let workbook = read_for_binary(&package, &mut rec).unwrap();
-    assert_eq!(workbook.sheets[0].rows[&0].height, Some(315));
+    assert_eq!(workbook.sheets[0].rows.get(&0).and_then(|r| r.height), None);
     assert!(
         rec.finish(())
             .report

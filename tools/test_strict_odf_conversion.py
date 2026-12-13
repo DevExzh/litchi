@@ -314,7 +314,7 @@ def snapshots(office, profile, jobs):
         grid = declared_grid(source) if source.suffix.lower() == ".ods" else None
         if source.suffix.lower() == ".xlsx":
             grid = [Grid()]
-            grid[0].rows.update((0, 1, 2, 21))
+            grid[0].rows.update((0, 1, 2, 5, 21))
         for path in [source, *targets]:
             doc = desktop.loadComponentFromURL(path.as_uri(), "_blank", 0, tuple(options))
             if not doc:
