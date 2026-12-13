@@ -5,9 +5,6 @@
 
 use std::fmt;
 
-mod decimal;
-pub use decimal::{Decimal, DecimalError};
-
 /// Failure returned when an iWork semantic scalar is not finite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("semantic scalar must be finite")]
@@ -113,8 +110,6 @@ pub enum Value {
     Text(String),
     /// Numeric value.
     Number(FiniteF64),
-    /// A numeric value whose exact spelling would be lost as binary64.
-    Decimal(Decimal),
     /// Boolean value.
     Boolean(bool),
     /// Seconds since Apple's 2001-01-01 UTC epoch.
@@ -182,7 +177,6 @@ impl Value {
             Self::Empty
             | Self::Text(_)
             | Self::Number(_)
-            | Self::Decimal(_)
             | Self::Boolean(_)
             | Self::Duration(_)
             | Self::Formula(_)
@@ -202,7 +196,7 @@ impl Value {
         match self {
             Self::Empty => Type::Empty,
             Self::Text(_) => Type::Text,
-            Self::Number(_) | Self::Decimal(_) => Type::Number,
+            Self::Number(_) => Type::Number,
             Self::Boolean(_) => Type::Boolean,
             Self::Date(_) => Type::Date,
             Self::Duration(_) => Type::Duration,
@@ -216,7 +210,6 @@ impl Value {
     pub fn as_text(&self) -> String {
         match self {
             Self::Empty => String::new(),
-            Self::Decimal(value) => value.to_string(),
             Self::Text(value) | Self::Formula(value) => value.clone(),
             Self::Number(value) | Self::Date(value) | Self::Duration(value) => {
                 value.get().to_string()
@@ -226,14 +219,15 @@ impl Value {
         }
     }
 
-    /// Convert a scalar to binary64 only when no precision would be lost.
-    /// Match [`Value::Decimal`] to retain the full base-ten value.
+    /// Converts numeric-compatible values without allocating.
     #[must_use]
-    pub fn exact_f64(&self) -> Option<f64> {
+    pub fn as_number(&self) -> Option<f64> {
         match self {
             Self::Number(value) | Self::Date(value) | Self::Duration(value) => Some(value.get()),
-            Self::Decimal(value) => value.exact_f64(),
-            Self::Text(value) => value.parse::<Decimal>().ok()?.exact_f64(),
+            Self::Text(value) => value
+                .parse::<f64>()
+                .ok()
+                .filter(|parsed| parsed.is_finite()),
             Self::Boolean(value) => Some(if *value { 1.0 } else { 0.0 }),
             Self::Empty | Self::Formula(_) | Self::Error(_) => None,
         }
@@ -245,7 +239,6 @@ impl Value {
         match self {
             Self::Boolean(value) => Some(*value),
             Self::Number(value) => Some(value.get() != 0.0),
-            Self::Decimal(value) => Some(value.coefficient() != 0),
             Self::Text(value) => {
                 if value.eq_ignore_ascii_case("true")
                     || value.eq_ignore_ascii_case("yes")
@@ -360,27 +353,7 @@ mod tests {
             Some(APPLE_EPOCH_UNIX_OFFSET_SECONDS + 123.5)
         );
         assert_eq!(Value::Text("true".to_owned()).as_boolean(), Some(true));
-        assert_eq!(Value::Text("123.45".to_owned()).exact_f64(), None);
-        assert_eq!(Value::Text("123.5".to_owned()).exact_f64(), Some(123.5));
-    }
-
-    #[test]
-    fn rounding_requires_an_explicit_lossy_projection() {
-        for (input, rounded) in [
-            ("9007199254740993", Some(9007199254740992.0_f64)),
-            ("-1e-400", Some(-0.0)),
-            ("1e400", None),
-        ] {
-            let decimal = input.parse::<Decimal>().unwrap();
-            let value = Value::Decimal(decimal);
-            assert_eq!(value.exact_f64(), None);
-            assert_eq!(
-                decimal.to_f64_lossy().map(f64::to_bits),
-                rounded.map(f64::to_bits)
-            );
-            assert_eq!(value.as_boolean(), Some(true));
-            assert_eq!(value.as_text(), input);
-        }
+        assert_eq!(Value::Text("123.45".to_owned()).as_number(), Some(123.45));
     }
 
     #[test]

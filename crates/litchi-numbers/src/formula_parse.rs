@@ -33,12 +33,26 @@ impl Expression {
     ///
     /// # Errors
     ///
-    /// [`Error::InexactLiteral`] for numeric literals that do not round-trip
-    /// through the formula engine's binary64 representation, [`Error::Syntax`] for text outside the accepted language (including
+    /// [`Error::Syntax`] for text outside the accepted language (including
     /// cross-table references), [`Error::UnsupportedFunction`] or
     /// [`Error::InvalidArity`] for a function outside the authorable subset,
     /// and the construction errors of the individual expression builders.
     pub fn parse(text: &str) -> Result<Self, Error> {
+        Self::parse_with_number_check(text, |_, _| true)
+    }
+
+    /// Parse with an additional admission check for numeric literals.
+    /// Importers can check the source token against its binary64 value
+    /// before construction of the expression discards the spelling.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Syntax`] at a rejected literal, or the same errors
+    /// as [`Self::parse`].
+    pub fn parse_with_number_check(
+        text: &str,
+        accept: fn(&str, f64) -> bool,
+    ) -> Result<Self, Error> {
         if text.len() > MAX_TEXT_BYTES {
             return Err(Error::Limit {
                 kind: super::LimitKind::OwnedBytes,
@@ -48,6 +62,7 @@ impl Expression {
         }
         let mut parser = Parser {
             source: text.as_bytes(),
+            accept,
             offset: 0,
             depth: 0,
         };
@@ -66,6 +81,7 @@ impl Expression {
 
 struct Parser<'a> {
     source: &'a [u8],
+    accept: fn(&str, f64) -> bool,
     offset: usize,
     depth: usize,
 }
@@ -257,13 +273,13 @@ impl Parser<'_> {
         }
         let literal = std::str::from_utf8(&self.source[start..self.offset])
             .map_err(|_| Error::Syntax { offset: start })?;
-        let decimal = literal
-            .parse::<crate::cell::Decimal>()
-            .map_err(|err| match err {
-                crate::cell::DecimalError::Syntax => Error::Syntax { offset: start },
-                crate::cell::DecimalError::Range => Error::InexactLiteral,
-            })?;
-        Expression::number(decimal.roundtrip_f64().ok_or(Error::InexactLiteral)?)
+        let value: f64 = literal
+            .parse()
+            .map_err(|_| Error::Syntax { offset: start })?;
+        if !(self.accept)(literal, value) {
+            return Err(Error::Syntax { offset: start });
+        }
+        Expression::number(value)
     }
 
     fn text(&mut self) -> Result<Expression, Error> {

@@ -4401,9 +4401,6 @@ fn verify_table(
             (TableCellValue::Number(number), Some(Value::Number(stored))) => {
                 stored.get() == *number
             },
-            (TableCellValue::Number(number), Some(Value::Decimal(stored))) => {
-                litchi_numbers_wire::matches_decimal_encoding(*stored, *number)
-            },
             (TableCellValue::Boolean(flag), Some(Value::Boolean(stored))) => stored == flag,
             (TableCellValue::Empty, None | Some(Value::Empty)) => true,
             _ => false,

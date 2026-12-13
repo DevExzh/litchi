@@ -719,7 +719,7 @@ fn semantic_change_is_noop(
 ) -> bool {
     match change.input_ref() {
         Some(input) => match table.view(change.position()) {
-            View::Stored(value) => input.matches_value(table, change.position(), value),
+            View::Stored(value) => input.matches_value(value),
             View::Missing | View::Covered => false,
         },
         None => matches!(
@@ -3261,13 +3261,6 @@ fn commit_existing_scalar_tiles(
             &mut budget,
             path,
         )?;
-        verify_semantic_changes(
-            &publication.outcome.package,
-            sheet_position,
-            table_position,
-            &changes,
-            path,
-        )?;
         let changed_cells = changes.len();
         for change in changes {
             let (_position, input) = change.into_parts();
@@ -3554,13 +3547,15 @@ fn commit_existing_scalar_tiles(
         budget.cancel_authorization();
         return Err(error);
     }
-    verify_semantic_changes(
-        &outcome.package,
-        sheet_position,
-        table_position,
-        &changes,
-        path,
-    )?;
+    if !formula_publication {
+        verify_semantic_changes(
+            &outcome.package,
+            sheet_position,
+            table_position,
+            &changes,
+            path,
+        )?;
+    }
     let changed_cells = changes.len();
     for change in changes {
         let (_position, input) = change.into_parts();
@@ -5965,7 +5960,6 @@ fn scalar_change(
             ));
         },
         None => tile::BncChange::Clear,
-        Some(Input::Decimal(value)) => tile::BncChange::Set(tile::ScalarInput::Decimal(*value)),
         Some(Input::Number(value)) => tile::BncChange::Set(tile::ScalarInput::Number(*value)),
         Some(Input::Boolean(value)) => tile::BncChange::Set(tile::ScalarInput::Boolean(*value)),
         Some(Input::Date(value)) => tile::BncChange::Set(tile::ScalarInput::Date(*value)),
@@ -6579,11 +6573,17 @@ fn verify_semantic_changes(
         TableSelector::index(table_position),
     )?;
     for change in changes {
-        // Formula hosts use the dependency and cache proofs. Every scalar
-        // and clear in the same publication must match the reopened table.
-        if !matches!(change.input_ref(), Some(Input::Formula { .. }))
-            && !semantic_change_is_noop(selected.table, change)
-        {
+        let valid = match change.input_ref() {
+            Some(input) => match selected.table.view(change.position()) {
+                View::Stored(value) => input.matches_value(value),
+                View::Missing | View::Covered => false,
+            },
+            None => matches!(
+                selected.table.view(change.position()),
+                View::Missing | View::Stored(crate::cell::Value::Empty)
+            ),
+        };
+        if !valid {
             return Err(Error::Verification { path });
         }
     }

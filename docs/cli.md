@@ -76,27 +76,17 @@ or an origin cell such as `/sheet[1]/table[1]/B2`. A table path starts at A1
 unless you supply `--start-cell`. All rows and columns must fit in that table.
 A sheet path alone cannot select a destination.
 
-Numbers imports a decimal as a number only if it fits exactly in decimal128.
-After removing redundant zeros, the coefficient must fit in 34 digits with a
-power of ten from −6176 through 6111. For example, `1e6144` fits by using
-a 34-digit coefficient. Values that would require rounding or fall outside
-this range stay as text. Use `--no-infer` to keep all fields as text.
+Numbers uses the native cell writer. Before writing an inferred number or
+a numeric formula literal, import checks that the nearest finite binary64
+value has the same decimal value in its shortest display. Spelling differences
+such as `1.50` and `1.5` are accepted. Values such as `9007199254740993` and
+`1e-400` cause `invalid_value` and leave the workbook unchanged. Use
+`--no-infer` with formula inference off to keep the fields as text.
 
-Numbers stores the exact imported amount, including the sign of zero.
-On read, a decimal that equals a binary64 value or either shortest spelling
-of that value behaves like a native float. For example, `123456789012345.12`
-can display and export as `123456789012345.13`. Reimporting the original
-field preserves its stored amount. Other decimal cells retain their exact
-digits in text and compare exactly in numeric selectors, including grouped
-numbers and unit suffixes.
-
-The formula engine uses binary64 arithmetic. It accepts native float cells
-and numeric literals whose nearest binary64 value has the same shortest
-display spelling. For example, `=A1*0.1` is supported. A formula that reads
-`9007199254740993` or uses `1e-400` as a literal returns
-`unsupported_capability`. Numbers also refuses to create a formula in a table
-tile that has not yet been allocated. In each refusal the workbook stays
-unchanged.
+Native Numbers encoding, readback and verification rules still apply.
+A displayed value can differ from the input, and the native writer can
+refuse a value it cannot verify. Creating a formula in a table tile that
+has not yet been allocated is unsupported.
 
 `import`, `merge` and `refresh` take `--max-cells`, `--max-replacements`,
 `--max-changes` and `--max-bytes` limits; the defaults are 65,536 items and

@@ -8,7 +8,6 @@
 use std::fmt;
 
 use litchi_iwa_common::formula::FiniteF64;
-use litchi_iwa_common::table::cell::value::Decimal;
 
 use crate::pre_bnc::PreBncCellView;
 use crate::{BncCellView, CachedScalar, Error as WireError, Limits, StoredValue};
@@ -18,8 +17,6 @@ use crate::{BncCellView, CachedScalar, Error as WireError, Limits, StoredValue};
 pub enum ValueSource {
     /// The cell has no value-bearing representation.
     Empty,
-    /// A decimal that binary64 cannot reproduce exactly.
-    Decimal(Decimal),
     /// A finite native Numbers scalar.
     Number(FiniteF64),
     /// A finite Apple-epoch date scalar.
@@ -118,40 +115,13 @@ impl std::error::Error for DecodeError {
 /// package adapter. Formula identifiers take precedence over cached scalar
 /// values in both storage generations.
 pub fn decode_cell_value(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeError> {
-    decode_with_decimal(source, limits).map(|(cell, _)| cell)
-}
-
-/// Return the semantic value and any alternate stored decimal spelling of
-/// a projected float. Exact decimal edits need to distinguish equal floats
-/// whose stored amounts differ. Parsing still visits the cell only once.
-pub fn decode_with_decimal(
-    source: &[u8],
-    limits: &Limits,
-) -> Result<(CellValueSource, Option<Decimal>), DecodeError> {
     limits
         .check_input(source.len())
         .map_err(|error| DecodeError::Bnc(error.into()))?;
     match source.first().copied() {
         None => Err(DecodeError::Empty),
-        Some(0..=4) => decode_pre_bnc(source, limits).map(|cell| (cell, None)),
-        Some(5) => {
-            let cell = BncCellView::parse(source, limits).map_err(DecodeError::Bnc)?;
-            let value = decode_bnc(&cell)?;
-            // Normal floats preserve all decimals with at most 15 significant
-            // digits. Only larger coefficients or subnormal values can have
-            // a different shortest spelling on write.
-            let alternate = match (value.value, cell.decimal) {
-                (ValueSource::Number(number), Some(decimal))
-                    if (decimal.coefficient() >= 1_000_000_000_000_000
-                        || decimal.exponent() < -307)
-                        && !crate::matches_decimal_encoding(decimal, number.get()) =>
-                {
-                    Some(decimal)
-                },
-                _ => None,
-            };
-            Ok((value, alternate))
-        },
+        Some(0..=4) => decode_pre_bnc(source, limits),
+        Some(5) => decode_bnc(source, limits),
         Some(version) => Err(DecodeError::UnsupportedVersion(version)),
     }
 }
@@ -160,8 +130,7 @@ pub fn decode_with_decimal(
 ///
 /// This accessor keeps the compatibility value projection allocation-free and
 /// lets a package owner resolve text and error identifiers through its own
-/// sidecar tables. Unsupported caches, including decimals that do not
-/// round-trip through binary64, return `None` without rounding the cache.
+/// sidecar tables.
 pub fn formula_cache(
     source: &[u8],
     limits: &Limits,
@@ -188,7 +157,8 @@ pub fn formula_cache(
     }
 }
 
-fn decode_bnc(cell: &BncCellView<'_>) -> Result<CellValueSource, DecodeError> {
+fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeError> {
+    let cell = BncCellView::parse(source, limits).map_err(DecodeError::Bnc)?;
     let comment_identifier = cell.comment_identifier();
     let stored_value = cell.stored_value();
     if let StoredValue::Formula(identifier) = stored_value {
@@ -200,10 +170,7 @@ fn decode_bnc(cell: &BncCellView<'_>) -> Result<CellValueSource, DecodeError> {
 
     let value = match stored_value {
         StoredValue::Empty => ValueSource::Empty,
-        StoredValue::Number => match (cell.decimal, cell.cached_scalar()) {
-            (Some(decimal), Some(CachedScalar::Unsupported(_))) => ValueSource::Decimal(decimal),
-            (_, scalar) => decode_bnc_number(scalar)?,
-        },
+        StoredValue::Number => decode_bnc_number(cell.cached_scalar())?,
         StoredValue::Text(identifier) => ValueSource::Text(identifier),
         StoredValue::RichText(identifier) => ValueSource::RichText(identifier),
         StoredValue::Date => ValueSource::Date(decode_bnc_date(cell.cached_scalar())?),

@@ -44,7 +44,7 @@ use litchi_iwa_protos::table_info_codec;
 use litchi_iwa_protos::tsce;
 use litchi_iwa_protos::{numbers_formula_codec, numbers_table_cell_storage_codec, tst};
 use litchi_numbers_wire::cell_value::{
-    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource, decode_with_decimal,
+    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource, decode_cell_value,
     formula_cache,
 };
 use litchi_numbers_wire::formula_envelope::{
@@ -436,7 +436,6 @@ struct CellTables<'a> {
 
 struct ParsedCell {
     value: CellValue,
-    alternate_decimal: Option<crate::cell::Decimal>,
     comment_identifier: Option<u32>,
     cached: Option<FormulaCachedValue>,
 }
@@ -3330,9 +3329,6 @@ impl<'a> TableDataExtractor<'a> {
                 column_count,
             )?;
             table.try_set_cell(row_index, column_index, parsed.value)?;
-            if let Some(amount) = parsed.alternate_decimal {
-                table.remember_decimal(row_index, column_index, amount)?;
-            }
             if let Some(cache) = parsed.cached {
                 table.set_formula_cache(row_index, column_index, cache)?;
             }
@@ -3370,14 +3366,12 @@ impl<'a> TableDataExtractor<'a> {
         row_count: usize,
         column_count: usize,
     ) -> Result<ParsedCell> {
-        let (decoded, alternate_decimal) =
-            decode_with_decimal(data, &crate::cell::wire::limits_for_source(data))
-                .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
+        let decoded = decode_cell_value(data, &crate::cell::wire::limits_for_source(data))
+            .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
         let comment_identifier = decoded.comment_identifier;
         let mut cached = None;
         let value = match decoded.value {
             ValueSource::Empty => CellValue::Empty,
-            ValueSource::Decimal(value) => CellValue::Decimal(value),
             ValueSource::Number(value) => CellValue::Number(to_cell_finite(value)?),
             ValueSource::Date(value) => CellValue::Date(to_cell_finite(value)?),
             ValueSource::Boolean(value) => CellValue::Boolean(value),
@@ -3427,7 +3421,6 @@ impl<'a> TableDataExtractor<'a> {
         };
         Ok(ParsedCell {
             value,
-            alternate_decimal,
             comment_identifier,
             cached,
         })

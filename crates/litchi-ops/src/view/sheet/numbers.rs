@@ -21,10 +21,8 @@
 //! header rows and columns included, with `A1` at the table's top-left
 //! cell.
 //!
-//! An exact decimal that would lose digits as a float becomes an integer
-//! if it fits in an i64, otherwise its decimal spelling is returned as text.
-//! Other numbers, text, booleans and error text keep their kind.
-//! A date (seconds since 2001-01-01) becomes a
+//! Values convert as follows: text, numbers, booleans and error text keep
+//! their kind; a date (seconds since 2001-01-01) becomes a
 //! [`CellValue::DateTime`] serial in the 1900 date system; a duration becomes
 //! a [`CellValue::Float`] count of days; a formula becomes a
 //! [`CellValue::Formula`] with its typed cached result when the package stores
@@ -179,13 +177,6 @@ pub(crate) fn convert(value: &Value, cache: Option<&FormulaCachedValue>) -> Cell
         Value::Empty => CellValue::Empty,
         Value::Text(text) => CellValue::String(text.clone()),
         Value::Number(number) => CellValue::Float(number.get()),
-        Value::Decimal(number) => {
-            let spelling = number.to_string();
-            spelling
-                .parse::<i64>()
-                .map(CellValue::Int)
-                .unwrap_or_else(|_| CellValue::String(spelling))
-        },
         Value::Boolean(value) => CellValue::Bool(*value),
         Value::Date(seconds) => {
             CellValue::DateTime(APPLE_EPOCH_SERIAL + seconds.get() / SECONDS_PER_DAY)

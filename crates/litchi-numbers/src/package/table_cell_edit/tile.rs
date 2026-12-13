@@ -57,7 +57,6 @@ fn record_prepared_execution_allocation() {
 pub(crate) enum ScalarInput {
     String(u32),
     RichText(u32),
-    Decimal(crate::cell::Decimal),
     Number(FiniteF64),
     Boolean(bool),
     Date(FiniteF64),
@@ -2775,7 +2774,7 @@ fn planned_transition(
             after_references.rich_text = Some(identifier);
             CellValue::RichText(identifier)
         },
-        BncChange::Set(ScalarInput::Number(_) | ScalarInput::Decimal(_)) => CellValue::Number,
+        BncChange::Set(ScalarInput::Number(_)) => CellValue::Number,
         BncChange::Set(ScalarInput::Boolean(_)) => CellValue::Boolean,
         BncChange::Set(ScalarInput::Date(_)) => CellValue::Date,
         BncChange::Set(ScalarInput::Duration(_)) => CellValue::Duration,
@@ -3145,7 +3144,6 @@ impl ScalarInput {
         match self {
             Self::String(identifier) => ScalarValue::String(identifier),
             Self::RichText(identifier) => ScalarValue::RichText(identifier),
-            Self::Decimal(value) => ScalarValue::Decimal(value),
             Self::Number(value) => ScalarValue::Number(value),
             Self::Boolean(value) => ScalarValue::Boolean(value),
             Self::Date(value) => ScalarValue::Date(value),

@@ -67,11 +67,6 @@ fn record(out: &mut Vec<u8>, label: &str, p: &Package) -> Result<Package> {
 fn native_cases(out: &mut Vec<u8>) -> Result {
     for value in [0.0, -0.0, 0.1, 0.2, 1.5, 12.75, 123.45, 1e-5, 1e18, 1e23] {
         let source = input_workbook(Input::number(value)?)?;
-        #[cfg(test)]
-        {
-            let decimal = input_workbook(Input::decimal(&value.to_string())?)?;
-            assert_eq!(bytes(&source)?, bytes(&decimal)?);
-        }
         let source = record(out, "float", &source)?;
         let Some(Value::Number(n)) = source.table(0usize, 0usize)?.unwrap().get(A) else {
             panic!("cell kind changed for {value}")
@@ -122,8 +117,7 @@ fn native_cases(out: &mut Vec<u8>) -> Result {
 }
 
 fn reference_matches(file: &File, key: &str, op: CompareOp, literal: &str) -> Result<Vec<String>> {
-    // This is the original generic comparison, independent of the Numbers
-    // decimal predicate. Numeric-looking strings and dates stay on it.
+    // Evaluate the generic comparator independently of the query walker.
     let test = Test::with_text(op, literal, (key == "value").then_some(ValueType::Scalar));
     let mut hits = Vec::new();
     for item in file.query("cell")? {
@@ -303,12 +297,6 @@ fn float_ties_keep_their_kind_and_cache_bits() -> Result {
         };
         let before = input_workbook(Input::number(value)?)?;
         let reopened = Package::from_bytes(&bytes(&before)?)?;
-        let decimal = input_workbook(Input::decimal(&value.to_string())?)?;
-        assert!(bytes(&before)? != bytes(&decimal)?);
-        assert_eq!(
-            before.table(0usize, 0usize)?,
-            decimal.table(0usize, 0usize)?
-        );
         for package in [
             Package::new()
                 .edit_table_cells(0usize, 0usize)?
@@ -334,31 +322,6 @@ fn float_ties_keep_their_kind_and_cache_bits() -> Result {
     Ok(())
 }
 
-#[test]
-fn roundtripping_decimal_and_float_inputs_produce_the_same_number_cells() -> Result {
-    for value in [
-        0.1_f64,
-        0.3,
-        2.675,
-        1e-300,
-        1e23,
-        1e18 + 128.0,
-        f64::MAX,
-        f64::MIN_POSITIVE,
-        f64::from_bits(1),
-        -0.0,
-    ] {
-        let via_float = input_workbook(Input::number(value)?)?;
-        let via_decimal = input_workbook(Input::decimal(&value.to_string())?)?;
-        assert_eq!(bytes(&via_float)?, bytes(&via_decimal)?);
-        let reopened = Package::from_bytes(&bytes(&via_decimal)?)?;
-        assert!(
-            matches!(reopened.table(0usize,0usize)?.unwrap().get(A),Some(Value::Number(v)) if v.get().to_bits()==value.to_bits())
-        );
-    }
-    Ok(())
-}
-
 #[path = "numbers_compatibility/legacy.rs"]
 mod legacy;
 
@@ -371,12 +334,12 @@ fn original_float_workbooks_keep_their_values_selectors_formulas_and_highlights(
         assert_eq!(original.len(), data.len());
         assert_eq!(original.iter().zip(&data).position(|(a, b)| a != b), None);
     }
-    assert_eq!(soapberry_zip::crc32(&data), 0x3fc1_966e);
+    assert_eq!(soapberry_zip::crc32(&data), 0xf135_fc4d);
     Ok(())
 }
 
 #[test]
-fn native_zero_replacements_preserve_sign_and_cache_while_decimal_writes_replace_both() -> Result {
+fn native_and_unified_zero_replacements_preserve_sign_and_cache() -> Result {
     for (old, new) in [(0., -0.), (-0., 0.)] {
         for dependent in [true, false] {
             let blank = Package::new();
@@ -394,18 +357,17 @@ fn native_zero_replacements_preserve_sign_and_cache_while_decimal_writes_replace
                 .commit()?;
             assert!(!replacement.diagnostics().changed());
             assert!(bytes(replacement.package())? == before);
-            let exact = package
-                .edit_table_cells(0usize, 0usize)?
-                .set(A, Input::decimal(&new.to_string())?)?
-                .commit()?;
-            assert!(exact.diagnostics().changed());
-            let after = Package::from_bytes(&bytes(exact.package())?)?;
-            assert!(
-                matches!(after.table(0usize,0usize)?.unwrap().get(A),Some(Value::Number(v)) if v.get().to_bits()==new.to_bits())
-            );
-            if dependent {
-                assert_eq!(cache(replacement.package(), B)?, old.to_bits());
-                assert_eq!(cache(&after, B)?, new.to_bits());
+            let file = litchi_ops::open_bytes(before.clone())?;
+            for edit in [
+                file.set("/sheet[1]/table[1]/A1", props! {Key::wire("value")=>0_i64}),
+                file.set("/sheet[1]/table[1]/A1", props! {Key::wire("value")=>0_u64}),
+                file.set("/sheet[1]/table[1]/A1", props! {Key::wire("value")=>new}),
+            ] {
+                let output = edit?.to_bytes()?;
+                assert!(before == output);
+                if dependent {
+                    assert_eq!(cache(&Package::from_bytes(&output)?, B)?, old.to_bits());
+                }
             }
         }
     }
@@ -413,25 +375,74 @@ fn native_zero_replacements_preserve_sign_and_cache_while_decimal_writes_replace
 }
 
 #[test]
-fn decimal_edits_distinguish_alternate_spellings_of_one_float() -> Result {
-    let native = input_workbook(Input::number(123_456_789_012_345.0 + 0.125)?)?;
-    let mut source = Package::from_bytes(&bytes(&native)?)?;
-    for (suffix, changed) in [
-        ("12", false),
-        ("13", true),
-        ("13", false),
-        ("125", true),
-        ("12", true),
+fn csv_numbers_use_the_native_setter_for_each_accepted_spelling() -> Result {
+    use litchi_ops::import::Options;
+    let blank = litchi_ops::open_bytes(bytes(&Package::new())?)?;
+    for field in [
+        "0",
+        "-0.000e+42",
+        "00000.000",
+        "+.50",
+        "-02.5000",
+        "1.",
+        "10.0",
+        "0.1",
+        "0.3",
+        "19.99",
+        "2.675",
+        "0.3333333333333333",
+        "1e-300",
+        "1.7976931348623157e308",
+        "5e-324",
+        "9007199254740992",
+        "1000000000000000100",
+        "1.2345678901234513e14",
+        "1e+23",
     ] {
-        let spelling = format!("123456789012345.{suffix}");
-        let edit = source
+        let number = field.parse::<f64>()?;
+        let native = input_workbook(Input::number(number)?);
+        let csv = blank.import(TABLE, field.as_bytes(), &Options::csv());
+        match native {
+            Ok(package) => {
+                let commit = csv?;
+                assert_eq!(commit.value().numbers(), 1, "{field}");
+                assert!(commit.file().to_bytes()? == bytes(&package)?, "{field}");
+            },
+            Err(_) => {
+                let direct = blank
+                    .set("/sheet[1]/table[1]/A1", props! {Key::wire("value")=>number})
+                    .unwrap_err();
+                assert_eq!(csv.unwrap_err().code(), direct.code(), "{field}");
+            },
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn native_formula_literals_keep_their_original_binary64_parser() -> Result {
+    let package = input_workbook(Input::number(1.)?)?;
+    for text in [
+        "1152921504606846976",
+        "123456789012345.125",
+        "1000000000000000.25",
+    ] {
+        let expr = format!("={text}");
+        let edited = package
             .edit_table_cells(0usize, 0usize)?
-            .set(A, Input::decimal(&spelling)?)?
+            .set_formula(B, Expression::parse(&expr)?)?
             .commit()?;
-        assert_eq!(edit.diagnostics().changed(), changed, "{spelling}");
-        source = Package::from_bytes(&bytes(edit.package())?)?;
-        assert_eq!(source.table(0usize, 0usize)?, native.table(0usize, 0usize)?);
-        assert!(bytes(&source)? == bytes(&input_workbook(Input::decimal(&spelling)?)?)?);
+        let file = litchi_ops::open_bytes(bytes(&package)?)?;
+        let via_ops = file.set(
+            "/sheet[1]/table[1]/B1",
+            props! {Key::wire("formula")=>expr.as_str()},
+        )?;
+        let raw = via_ops.to_bytes()?;
+        assert!(raw == bytes(edited.package())?);
+        assert_eq!(
+            cache(&Package::from_bytes(&raw)?, B)?,
+            text.parse::<f64>()?.to_bits()
+        );
     }
     Ok(())
 }

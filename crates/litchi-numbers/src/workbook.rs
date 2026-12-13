@@ -770,11 +770,6 @@ fn charge_plain_text_line(
 fn value_text_len(value: &Value) -> usize {
     match value {
         Value::Empty => 0,
-        Value::Decimal(value) => {
-            let mut counter = CountingWriter::default();
-            let _ = write!(&mut counter, "{value}");
-            counter.bytes
-        },
         Value::Text(value) | Value::Formula(value) => value.len(),
         Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
             if let Some(integer) = exact_integer(value.get()) {
@@ -847,9 +842,6 @@ fn append_value_text(value: &Value, output: &mut String) {
     match value {
         Value::Empty => {},
         Value::Text(value) | Value::Formula(value) => output.push_str(value),
-        Value::Decimal(value) => {
-            let _ = write!(output, "{value}");
-        },
         Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
             if let Some(integer) = exact_integer(value.get()) {
                 let _ = write!(output, "{integer}");

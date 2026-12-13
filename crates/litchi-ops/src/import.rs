@@ -9,10 +9,11 @@
 //!
 //! Numbers imports into one existing table at `/sheet[N]/table[M]` or an
 //! origin cell such as `/sheet[1]/table[1]/B2`. The fields must fit that
-//! table. Numeric inference writes exact finite decimal128 values, including
-//! signed zero. Values requiring rounding or outside the decimal128 range
-//! remain text. Dates use native seconds since 2001-01-01. With formula inference
-//! enabled, formulas must be supported by the Numbers cell editor.
+//! table. Numbers checks that the nearest finite binary64 value's shortest
+//! display has the same decimal value as each inferred number or formula
+//! literal. Otherwise the entire import returns [`crate::Code::InvalidValue`].
+//! Use [`Options::infer_numbers`] with `false` to keep numeric fields as text.
+//! Numbers uses the native cell writer and dates in seconds since 2001-01-01.
 //!
 //! ```
 //! # #[cfg(feature = "xlsx")]
@@ -535,10 +536,6 @@ pub(crate) struct Field {
 pub(crate) struct Table {
     text: String,
     fields: Vec<Field>,
-    /// First data row eligible for native decimal inference. The Numbers
-    /// adapter receives the unmodified token, including its exponent.
-    #[cfg(feature = "numbers")]
-    pub(crate) decimal_start: Option<u32>,
     rows: u32,
     columns: u32,
 }
@@ -665,11 +662,7 @@ pub(crate) fn parse_for_format(
     let mut parser = Tokenizer::new(body, dialect)
         .map_err(leaf)?
         .first_line(1 + usize::from(declared.is_some()));
-    let mut table = Table {
-        #[cfg(feature = "numbers")]
-        decimal_start: (numbers_table && options.numbers).then_some(u32::from(options.header)),
-        ..Table::default()
-    };
+    let mut table = Table::default();
     let mut staged = 0usize;
     let mut record = 0u32;
     while parser.next_record() {
@@ -807,16 +800,32 @@ fn infer(
             formula
         })?));
     }
-    if !numbers_table
-        && options.numbers
-        && let Some(value) = number(field)
-    {
-        let lexical = if canonical_number(field) {
-            store(field)?
-        } else {
-            store(&value.to_string())?
-        };
-        return Ok(Value::Number { value, lexical });
+    if options.numbers && number_syntax(field) {
+        let parsed = field.parse::<f64>().ok();
+        #[cfg(feature = "numbers")]
+        if numbers_table {
+            let value = parsed.filter(|&n| number_round_trips(field, n)).ok_or_else(|| {
+                UnifiedError::new(
+                    crate::Code::InvalidValue,
+                    "Numbers cannot import this number without rounding. Disable numeric inference to keep it as text",
+                ).with_format(litchi_core::FileFormat::Numbers)
+            })?;
+            return Ok(Value::Number {
+                value,
+                lexical: store(field)?,
+            });
+        }
+        // BIFF cannot store subnormal values. Other workbook adapters
+        // use the same inference and canonicalize either sign of zero.
+        if let Some(number) = parsed.filter(|v| v.is_normal() || *v == 0.0) {
+            let value = if number == 0.0 { 0.0 } else { number };
+            let lexical = if canonical_number(field) {
+                store(field)?
+            } else {
+                store(&value.to_string())?
+            };
+            return Ok(Value::Number { value, lexical });
+        }
     }
     if options.dates
         && let Some((days, seconds, time)) = date(field)
@@ -840,9 +849,8 @@ fn infer(
 }
 
 /// The number grammar: `[+-]? (digits ('.' digits*)? | '.' digits)
-/// ([eE] [+-]? digits)?`. Numbers decimal128 also preserves signed zero
-/// and subnormals, which have no exact BIFF representation.
-fn number(field: &str) -> Option<f64> {
+/// ([eE] [+-]? digits)?`.
+fn number_syntax(field: &str) -> bool {
     let bytes = field.as_bytes();
     let mut index = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let integer = digits(bytes, &mut index);
@@ -852,7 +860,7 @@ fn number(field: &str) -> Option<f64> {
         fraction = digits(bytes, &mut index);
     }
     if integer == 0 && fraction == 0 {
-        return None;
+        return false;
     }
     if matches!(bytes.get(index), Some(b'e' | b'E')) {
         index += 1;
@@ -860,17 +868,52 @@ fn number(field: &str) -> Option<f64> {
             index += 1;
         }
         if digits(bytes, &mut index) == 0 {
-            return None;
+            return false;
         }
     }
-    if index != bytes.len() {
-        return None;
+    index == bytes.len()
+}
+
+/// Compare a syntax-checked CSV field or formula literal to the shortest
+/// display of the parsed number. Compare digits and the position of the
+/// first significant digit separately so a long input never needs a large
+/// integer coefficient or a second floating-point conversion.
+#[cfg(feature = "numbers")]
+pub(crate) fn number_round_trips(token: &str, value: f64) -> bool {
+    if !value.is_finite() {
+        return false;
     }
-    let value: f64 = field.parse().ok()?;
-    if !value.is_finite() || !(value.is_normal() || value == 0.0) {
-        return None;
+    let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
+    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
+    if value == 0.0 {
+        return mantissa.bytes().all(|b| matches!(b, b'.' | b'0'));
     }
-    Some(if value == 0.0 { 0.0 } else { value })
+    // A normal binary64 preserves any decimal with at most 15 significant
+    // digits. The byte length is a conservative bound on that count.
+    if value.is_normal() && mantissa.len() <= f64::DIGITS as usize {
+        return true;
+    }
+    let Ok(exponent) = exponent.parse::<i64>() else {
+        return false;
+    };
+    let integer_digits = mantissa.find('.').unwrap_or(mantissa.len());
+    let leading = mantissa
+        .bytes()
+        .filter(|&b| b != b'.')
+        .take_while(|&b| b == b'0')
+        .count();
+    let shortest = format!("{:e}", value.abs());
+    let Some((digits, power)) = shortest.split_once('e') else {
+        return false;
+    };
+    // Both callers bound the token length before parsing.
+    exponent.checked_add(integer_digits as i64 - leading as i64 - 1) == power.parse().ok()
+        && mantissa
+            .trim_end_matches(['.', '0'])
+            .bytes()
+            .filter(|&b| b != b'.')
+            .skip(leading)
+            .eq(digits.bytes().filter(|&b| b != b'.'))
 }
 
 fn digits(bytes: &[u8], index: &mut usize) -> usize {

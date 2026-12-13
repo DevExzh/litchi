@@ -819,7 +819,9 @@ impl File {
     /// For XLSX, XLSB, XLS and ODS, select a sheet ("/Sheet1", origin A1)
     /// or an origin cell ("/Sheet1/B2"). For Numbers, select an existing
     /// table ("/sheet[1]/table[1]") or a cell in it ("/sheet[1]/table[1]/B2").
-    /// All fields must fit within the selected table.
+    /// All fields must fit within the selected table. Numbers rejects inferred
+    /// numbers and formula literals that do not round-trip through binary64
+    /// and its shortest display. Pass ``infer=False`` with formulas off for text.
     ///
     /// The import is atomic. Empty input changes nothing. Numeric values,
     /// ISO dates and TRUE/FALSE are inferred unless ``infer`` is False.

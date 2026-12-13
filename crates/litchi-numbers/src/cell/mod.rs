@@ -66,25 +66,8 @@ pub use data_format::control::CellControl;
 
 /// Archive-free semantic cell values shared by the concrete iWork owners.
 pub use litchi_iwa_common::table::cell::value::{
-    APPLE_EPOCH_UNIX_OFFSET_SECONDS, Decimal, DecimalError, FiniteF64, FiniteF64Error, Type,
-    Update, Value,
+    APPLE_EPOCH_UNIX_OFFSET_SECONDS, FiniteF64, FiniteF64Error, Type, Update, Value,
 };
-/// Return the exact decimal128 value of a binary64 scalar, if it fits.
-/// This is the inverse of [`Decimal::exact_f64`], including signed zero.
-#[must_use]
-pub fn exact_decimal(value: f64) -> Option<Decimal> {
-    let (coefficient, exponent) =
-        litchi_iwa_protos::numbers_formula_codec::exact_formula_decimal(value)?;
-    Decimal::new(value.is_sign_negative(), coefficient, exponent).ok()
-}
-
-/// Return the float that Numbers reads from an ordinary stored decimal.
-/// The input must be exact or a reversible shortest spelling.
-#[must_use]
-pub fn stored_f64(value: Decimal) -> Option<f64> {
-    litchi_numbers_wire::formula_decimal_number(value).map(|number| number.get())
-}
-
 /// Native BNC adapters stay crate-private.  Their wire/common finite scalar
 /// is converted to the shared semantic [`FiniteF64`] at this boundary.
 pub(crate) mod wire {
@@ -120,7 +103,6 @@ pub(crate) mod wire {
     pub(crate) enum ScalarValue {
         String(u32),
         RichText(u32),
-        Decimal(super::Decimal),
         Number(FiniteF64),
         Boolean(bool),
         Date(FiniteF64),
@@ -132,7 +114,6 @@ pub(crate) mod wire {
             match self {
                 Self::String(identifier) => native::ScalarValue::String(identifier),
                 Self::RichText(identifier) => native::ScalarValue::RichText(identifier),
-                Self::Decimal(value) => native::ScalarValue::Decimal(value),
                 Self::Number(value) => native::ScalarValue::Number(to_native(value)),
                 Self::Boolean(value) => native::ScalarValue::Boolean(value),
                 Self::Date(value) => native::ScalarValue::Date(to_native(value)),

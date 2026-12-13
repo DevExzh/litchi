@@ -64,7 +64,6 @@ fn tables_are_created_read_back_reopened_and_inverted() -> TestResult {
             .with_name("Forecast")
             .with_cell(0, 0, TableCellValue::Text("Region".into()))
             .with_cell(1, 2, TableCellValue::Number(12.5))
-            .with_cell(2, 2, TableCellValue::Number(123456789012345.12))
             .with_cell(3, 1, TableCellValue::Boolean(true)),
     )?;
     let commit = edit.commit()?;
@@ -99,10 +98,6 @@ fn tables_are_created_read_back_reopened_and_inverted() -> TestResult {
         table.get(At::new(1, 2)),
         Some(Value::Number(number)) if number.get() == 12.5
     ));
-    assert_eq!(
-        table.get(At::new(2, 2)).unwrap().as_text(),
-        "123456789012345.13"
-    );
     assert_eq!(table.get(At::new(3, 1)), Some(&Value::Boolean(true)));
     // The template table reads as before.
     let original = package.slide_table_cells(SlideSelector::index(0), TableSelector::index(0))?;

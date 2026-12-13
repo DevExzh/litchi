@@ -393,8 +393,10 @@ pub fn plan<'a>(
     for write in writes {
         let value = match write.value {
             CellInput::Empty => FinalValue::clear(),
-            CellInput::Number(number) => crate::stored_number_operand(*number)
-                .map_or_else(FinalValue::unrepresentable, FinalValue::number),
+            CellInput::Number(number) => FinalValue::number(
+                litchi_iwa_common::formula::FiniteF64::new(*number)
+                    .map_err(|_| Error::InvalidSource)?,
+            ),
             CellInput::Boolean(flag) => FinalValue::boolean(*flag),
             CellInput::Text(_) => FinalValue::aggregate_ignored(),
         };

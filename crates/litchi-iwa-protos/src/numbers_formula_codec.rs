@@ -2332,85 +2332,17 @@ fn lowered_axis(target: u32, host: u32, absolute: bool) -> Result<FormulaWriteAx
     ))
 }
 
-/// Exact unsigned coefficient and decimal exponent for a finite formula
-/// literal, when its binary value fits in decimal128. The sign stays on
-/// the fixed64 value. This supports exact comparisons and older sidecars.
-#[must_use]
-pub fn exact_formula_decimal(value: f64) -> Option<(u128, i32)> {
-    if value == 0.0 {
-        return Some((0, 0));
-    }
-    let bits = value.abs().to_bits();
-    let biased = (bits >> 52) as i32;
-    if biased == 0 || biased == 2047 {
-        return None;
-    }
-    let mantissa = bits & ((1 << 52) - 1) | (1 << 52);
-    let twos = mantissa.trailing_zeros();
-    let mut odd = u128::from(mantissa >> twos);
-    let mut binary_power = biased - 1023 - 52 + twos as i32;
-    let (coefficient, exponent) = if binary_power < 0 {
-        // Each remaining factor 1/2 contributes 5/10.
-        (
-            odd.checked_mul(5u128.checked_pow(binary_power.unsigned_abs())?)?,
-            binary_power,
-        )
-    } else {
-        let mut exponent = 0;
-        while binary_power > 0 && odd.is_multiple_of(5) {
-            odd /= 5;
-            exponent += 1;
-            binary_power -= 1;
-        }
-        (
-            odd.checked_mul(2u128.checked_pow(binary_power as u32)?)?,
-            exponent,
-        )
-    };
-    (coefficient < 10u128.pow(34)).then_some((coefficient, exponent))
-}
-
 fn formula_decimal128_parts(value: f64) -> Result<(u64, u64), DecodeError> {
     if !value.is_finite() {
         return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
     }
+    let magnitude = value.abs();
     let mut buffer = ryu::Buffer::new();
-    let spelling = if value == 0.0 {
+    let spelling = if magnitude == 0.0 {
         "0"
     } else {
-        buffer.format_finite(value.abs())
+        buffer.format_finite(magnitude)
     };
-    formula_decimal_from_spelling(value, spelling)
-}
-
-fn display_formula_decimal(value: f64) -> Result<(u64, u64), DecodeError> {
-    use std::io::Write as _;
-    let mut bytes = [0u8; 32];
-    let mut out = std::io::Cursor::new(&mut bytes[..]);
-    write!(out, "{:e}", value.abs()).map_err(|_| malformed())?;
-    let len = out.position() as usize;
-    let spelling = str::from_utf8(&bytes[..len]).map_err(|_| malformed())?;
-    formula_decimal_from_spelling(value, spelling)
-}
-
-fn matches_formula_decimal(value: f64, expected: (u64, u64)) -> bool {
-    if !value.is_finite() {
-        return false;
-    }
-    if formula_decimal128_parts(value).ok() == Some(expected) {
-        return true;
-    }
-    // Read exact expansions and the alternative shortest spelling
-    // chosen by older writers at a decimal tie.
-    if let Some((coefficient, exponent)) = exact_formula_decimal(value)
-        && pack_formula_decimal(value, coefficient, exponent).ok() == Some(expected)
-    {
-        return true;
-    }
-    display_formula_decimal(value).ok() == Some(expected)
-}
-
-fn formula_decimal_from_spelling(value: f64, spelling: &str) -> Result<(u64, u64), DecodeError> {
     let (mantissa, explicit) = spelling
         .split_once(['e', 'E'])
         .map_or((spelling, 0), |(mantissa, exponent)| {
@@ -2456,14 +2388,6 @@ fn formula_decimal_from_spelling(value: f64, spelling: &str) -> Result<(u64, u64
         .checked_sub(i32::try_from(fractional).map_err(|_error| malformed())?)
         .and_then(|value| value.checked_add(trailing))
         .ok_or_else(malformed)?;
-    pack_formula_decimal(value, coefficient, exponent)
-}
-
-fn pack_formula_decimal(
-    value: f64,
-    coefficient: u128,
-    exponent: i32,
-) -> Result<(u64, u64), DecodeError> {
     let biased = exponent
         .checked_add(DECIMAL128_EXPONENT_BIAS)
         .filter(|value| (0..=0x3fff).contains(value))
@@ -5545,10 +5469,13 @@ fn decode_node<V: FormulaVisitor + ?Sized>(
     // shape, while a resolved writer archive fails strict scalar validation.
     let decimal_shape_valid = match (fields.decimal_low, fields.decimal_high) {
         (None, None) => true,
-        (Some(low), Some(high)) => fields
-            .number
-            .map(f64::from_bits)
-            .is_some_and(|value| matches_formula_decimal(value, (low, high))),
+        (Some(low), Some(high)) => {
+            fields
+                .number
+                .map(f64::from_bits)
+                .and_then(|value| formula_decimal128_parts(value).ok())
+                == Some((low, high))
+        },
         _ => false,
     };
     if resolution.is_none() {
@@ -7227,42 +7154,6 @@ mod tests {
         assert_eq!(calls.arrays, [(2, 1)]);
         assert_eq!(calls.colon_tracts, 1);
         assert_eq!(calls.categories, 1);
-    }
-
-    #[test]
-    fn formula_sidecars_follow_the_native_float_writer() {
-        for (value, coefficient, exponent) in [
-            (0.0, 0, 0),
-            (-0.0, 0, 0),
-            (123_456_789_012_345.0 + 0.125, 12345678901234512u128, -2),
-            (1_000_000_000_000_000.0 + 0.25, 10000000000000002, -1),
-            (1e18 + 128.0, 10000000000000001, 2),
-            (1e23, 1, 23),
-            (0.1, 1, -1),
-            (1e-300, 1, -300),
-        ] {
-            assert_eq!(
-                formula_decimal128_parts(value).unwrap(),
-                pack_formula_decimal(value, coefficient, exponent).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn formula_sidecars_still_accept_legacy_tie_spellings() {
-        let value = 123_456_789_012_345.0 + 0.125;
-        for (coefficient, exponent) in [
-            (123456789012345125, -3),
-            (12345678901234512, -2),
-            (12345678901234513, -2),
-        ] {
-            let fields = pack_formula_decimal(value, coefficient, exponent).unwrap();
-            assert!(matches_formula_decimal(value, fields));
-        }
-        assert!(!matches_formula_decimal(
-            value,
-            pack_formula_decimal(value, 12345678901234514, -2).unwrap()
-        ));
     }
 
     #[test]

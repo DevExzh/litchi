@@ -156,11 +156,11 @@ every read and write.
 
 These verbs return a `Commit` whose `value` is a typed summary.
 
-For Numbers, `import_csv` stores numeric fields that fit in decimal128
-exactly. A stored amount equal to a binary64 number or one of its shortest
-spellings behaves like a native float on read. Its displayed last digit may
-differ at a tie. For amounts outside that domain, the node's `text` retains
-the exact decimal and the numeric selector compares it without rounding.
+For Numbers, `import_csv` uses the native cell writer. Inferred numbers and
+numeric formula literals must round-trip through binary64 and its shortest
+decimal display. Otherwise the import fails with `ErrorCode.InvalidValue`.
+To keep numeric fields as text, pass `infer=False` and leave formulas off.
+The [CLI guide](cli.md) describes native readback and verification.
 
 ```python
 import datetime

@@ -8,9 +8,11 @@ application stored.
 
 from __future__ import annotations
 
+import os
 import typing
 import unittest
 from decimal import Decimal
+from pathlib import Path
 
 from _support import L, fixture
 from litchi_py import (
@@ -41,9 +43,7 @@ class ImportTests(unittest.TestCase):
         for data, key, literal in [
             ("10%", "text", "10%"),
             ("15pt", "value", "15pt"),
-            ("1e6145", "text", "1e6145"),
             ("1,2001-01-01T00:00:00.1", "value", "1"),
-            ("1,1e6145", "value", "1"),
             ("1,99999999999999999999999999999999999t", "value", "1"),
         ]:
             with self.subTest(data=data):
@@ -69,37 +69,6 @@ class ImportTests(unittest.TestCase):
             reopened = L.open_bytes(edited.to_bytes())
             self.assertEqual(cell_text(reopened, f"{table}/B1"), "=A1")
 
-    def test_numbers_decimal_projection_and_selector_writes(self) -> None:
-        table = "/sheet[1]/table[1]"
-        blank = L.create(FileFormat.Numbers)
-        for a, b, relation in [
-            ("9007199254740993", "9007199254740992", ">"),
-            ("123456789012345.121", "123456789012345.13", "<"),
-            ("1e-400", "0", ">"),
-            ("1000000000000000100", "1000000000000000000", ">"),
-            ("1e23", "99999999999999900000000", ">"),
-        ]:
-            with self.subTest(amount=a):
-                source = L.open_bytes(blank.import_csv(table, f"{a},{b}").file.to_bytes())
-                before = source.to_bytes()
-                for address, amount in [("A1", a), ("B1", b)]:
-                    cell = source.get(f"{table}/{address}", depth=0)
-                    self.assertEqual(Decimal(cell["text"]), Decimal(amount))
-                    actual = cell["format"]["value"]
-                    if amount in {"9007199254740993", "123456789012345.121", "1e-400"}:
-                        self.assertNotIsInstance(actual, float)
-                        self.assertEqual(Decimal(actual), Decimal(amount))
-                    else:
-                        self.assertEqual(actual, float(amount))
-                for key in ["value", "text"]:
-                    for condition in [f"={a}", f"{relation}{b}"]:
-                        selector = f"{table}/cell[{key}{condition}]"
-                        self.assertEqual([n["path"] for n in source.query(selector)], [f"{table}/A1"])
-                        changed = L.open_bytes(source.set(selector, {"value": "changed"}).to_bytes())
-                        self.assertEqual(cell_text(changed, f"{table}/A1"), "changed")
-                        self.assertEqual(cell_text(changed, f"{table}/B1"), cell_text(source, f"{table}/B1"))
-                self.assertEqual(before, source.to_bytes())
-
     def test_numbers_ordinary_values_stay_numeric_when_copied(self) -> None:
         blank = L.create(FileFormat.Numbers)
         table = "/sheet[1]/table[1]"
@@ -112,57 +81,69 @@ class ImportTests(unittest.TestCase):
                 copy = L.open_bytes(book.set(f"{table}/B1", {"value": value}).to_bytes())
                 self.assertEqual(copy.get(f"{table}/B1", 0)["format"]["type"], "number")
 
-    def test_numbers_numeric_selector_spellings_limit_mutations(self) -> None:
+    def test_numbers_native_selectors_and_zero_replacements(self) -> None:
         blank = L.create(FileFormat.Numbers)
         table = "/sheet[1]/table[1]"
-        for row, condition, target in [
-            ("9007199254740993,9007199254740992", "=9,007,199,254,740,993", "A1"),
-            ("9007199254740993,9007199254740992", "=9007199254740993%", "A1"),
-            ("0.1,0.10000000000000001", "=0.1+", "A1"),
-            ("0.1,0.10000000000000001", "=0.10000000000000001px", "B1"),
-            ("1,99999999999999999999999999999999999", ">=99999999999999999999999999999999999", "B1"),
+        path = f"{table}/A1"
+        for x, test, code in [
+            (0.1, "value!=0.10000000000000001", ErrorCode.ZeroMatches),
+            (1.0, "value<1e400", ErrorCode.InvalidSelector),
+            (-0.0, "text<1e-400", ErrorCode.ZeroMatches),
         ]:
-            source = L.open_bytes(blank.import_csv(table, row).file.to_bytes())
-            for key in ("value", "text"):
-                selector = f"{table}/cell[{key}{condition}]"
-                with self.subTest(selector=selector):
-                    self.assertEqual([n["path"] for n in source.query(selector)], [f"{table}/{target}"])
-                    other = f"{table}/{'A1' if target == 'B1' else 'B1'}"
-                    edited = L.open_bytes(source.set(selector, {"value": "hit"}).to_bytes())
-                    self.assertEqual(cell_text(edited, f"{table}/{target}"), "hit")
-                    self.assertEqual(edited.get(other, 0), source.get(other, 0))
+            book = L.open_bytes(blank.set(path, {"value": x}).to_bytes())
+            selector = f"{table}/cell[{test}]"
+            self.assertEqual(list(book.query(selector)), [])
+            with self.assertRaises(L.LitchiError) as raised:
+                book.set(selector, {"value": "hit"})
+            self.assertEqual(raised.exception.code, code)
+        for dependent in (False, True):
+            source = blank.set(path, {"value": -0.0})
+            if dependent:
+                source = source.set(f"{table}/B1", {"formula": "=A1"})
+            before = source.to_bytes()
+            changed = L.open_bytes(before).set(path, {"value": 0})
+            self.assertEqual(cell_text(changed, path), "-0")
+            self.assertEqual(changed.to_bytes(), before)
 
-    def test_numbers_ordinary_decimals_accept_operands_and_literals(self) -> None:
+    def test_numbers_mixed_native_values_keep_original_projection(self) -> None:
         table = "/sheet[1]/table[1]"
         blank = L.create(FileFormat.Numbers)
-        for amount in (
-            "0.1", "0.2", "0.3", "0.3333333333333333", "2.675",
-            "123.45", "1e-300", "1.7976931348623157e308", "-0.0",
-        ):
-            with self.subTest(amount=amount):
-                csv = f"{amount},=A1,={amount},=A1*0.1"
-                commit = blank.import_csv(table, csv, formulas=True)
-                opened = L.open_bytes(commit.file.to_bytes())
-                self.assertEqual(Decimal(cell_text(opened, f"{table}/A1")), Decimal(amount))
-                self.assertTrue(opened.import_csv(table, csv, formulas=True).patch.is_noop())
+        root = os.environ.get("LITCHI_NUMBERS_LEGACY")
+        for index, (token, expected) in enumerate([
+            ("0.3", 0.30000000000000004), ("0.35", 0.35000000000000003),
+            ("0.7", 0.7000000000000001), ("2.675", 2.6750000000000003),
+            ("19.99", 19.990000000000002),
+        ]):
+            with self.subTest(number=token):
+                imported = blank.import_csv(table, f"{token},=1+1", formulas=True)
+                data = imported.file.to_bytes()
+                if root:
+                    original = (Path(root) / f"mixed-{index}.numbers").read_bytes()
+                    self.assertEqual(data, original)
+                    data = original
+                source = L.open_bytes(data)
+                cell = source.get(f"{table}/A1", 0)
+                self.assertEqual(cell["format"]["value"], expected)
+                self.assertEqual(next(iter(source.query("cell")))["text"], cell["text"])
+                self.assertEqual(list(source.query(f"{table}/cell[value={token}]")), [])
 
-    def test_numbers_formula_precision_and_cache_publication(self) -> None:
+    def test_numbers_csv_refuses_rounding_and_supports_explicit_text(self) -> None:
         table = "/sheet[1]/table[1]"
         blank = L.create(FileFormat.Numbers)
         before = blank.to_bytes()
-        for csv in [
-            "9007199254740993,9007199254740992,=A1-B1",
-            "123456789012345.121,123456789012345,=A1-B1",
-            "1234567890123456789012345678901234,=A1",
-            "1e400,=A1",
-            "1e-400,=A1",
-            "=9007199254740993-9007199254740992",
-            "=9007199254740993=9007199254740992",
-            "=1e-400",
+        for token in [
+            "9007199254740993", "123456789012345.121", "1234567890123456789012345678901234",
+            "1e400", "1e-400", "-1e-400", "0.10000000000000001", "1e6145",
         ]:
-            with self.subTest(csv=csv), self.assertRaises(L.UnsupportedError):
-                blank.import_csv(table, csv, formulas=True)
-            self.assertEqual(before, blank.to_bytes())
+            for csv in [f"{token},1", f"1,=A1+{token}"]:
+                with self.subTest(csv=csv), self.assertRaises(L.LitchiError) as caught:
+                    blank.import_csv(table, csv, formulas=True)
+                self.assertEqual(caught.exception.code, ErrorCode.InvalidValue)
+                self.assertEqual(before, blank.to_bytes())
+            data = blank.import_csv(table, token, infer=False).file.to_bytes()
+            source = L.open_bytes(data)
+            self.assertEqual(cell_text(source, f"{table}/A1"), token)
+            self.assertEqual(source.get(f"{table}/A1", 0)["format"]["type"], "text")
         for csv in ["=1000000000000000+1/4", "\n".join(f"={i}" for i in range(1, 10))]:
             commit = blank.import_csv(table, csv, formulas=True)
             reopened = L.open_bytes(commit.file.to_bytes())
@@ -174,8 +155,8 @@ class ImportTests(unittest.TestCase):
         self.assertIn("/sheet[1]/table[1]/B2", help_text)
         self.assertIn("fit", help_text)
         file = L.create(FileFormat.Numbers)
-        commit = file.import_csv("/sheet[1]/table[1]/B2", "Item,Price\nWidget,19.99")
-        self.assertEqual(cell_text(commit.file, "/sheet[1]/table[1]/C3"), "19.99")
+        commit = file.import_csv("/sheet[1]/table[1]/B2", "Item,Price\nWidget,19.5")
+        self.assertEqual(cell_text(commit.file, "/sheet[1]/table[1]/C3"), "19.5")
 
     def test_typed_import_into_every_workbook_format(self) -> None:
         for kind in WORKBOOKS:

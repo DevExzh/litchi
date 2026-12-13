@@ -681,8 +681,6 @@ fn cell_value<P: TableLeaf>(
             .cached_scalar()
             .map_err(|_error| Error::InvalidSource)?
         {
-            // Stored scalar and cache decimals that project to the same
-            // binary64 share comparison semantics, including legacy ties.
             Some(CachedScalar::Number(value)) => ConditionalCellValue::Number(value.get()),
             Some(CachedScalar::Date(value)) => ConditionalCellValue::Date(value.get()),
             Some(CachedScalar::Boolean(value))
@@ -693,11 +691,6 @@ fn cell_value<P: TableLeaf>(
                 ConditionalCellValue::Checkbox(value)
             },
             Some(CachedScalar::Boolean(value)) => ConditionalCellValue::Boolean(value),
-            // An exact decimal outside the scalar domain is still a
-            // number. Treating it as Other would cache a false rule result.
-            Some(CachedScalar::Unsupported(_)) if cell.stored_value() == StoredValue::Number => {
-                return Err(Error::Refused(Refusal::UnsupportedSource));
-            },
             _ => ConditionalCellValue::Other,
         },
     })

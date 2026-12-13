@@ -852,8 +852,6 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         let mut by_kind = vec![0_u8; self.kind_count()];
         let mut targets = vec![Target::Absent(test(None))];
         let mut keys: Vec<TargetKey> = vec![TargetKey::Absent];
-        #[cfg(feature = "numbers")]
-        let mut decimal = None;
         let mut known = false;
         match header {
             Some(header) => {
@@ -876,15 +874,6 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             None => {
                 for ordinal in ordinals(kinds) {
                     let (key, target) = self.target(ordinal, name, &test)?;
-                    #[cfg(feature = "numbers")]
-                    if N::FORMAT == litchi_core::FileFormat::Numbers
-                        && self.spec(ordinal).kind.name() == "cell"
-                        && (matches!(target, Target::Text(_))
-                            || matches!(target, Target::Prop { index, .. }
-                                if self.spec(ordinal).props[usize::from(index)].name == "value"))
-                    {
-                        decimal = compare::NumbersDecimal::compile(op, &literal);
-                    }
                     known |= key != TargetKey::Absent;
                     let index = match keys.iter().position(|seen| *seen == key) {
                         Some(index) => index,
@@ -902,11 +891,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             self.unknown_key(name, kinds);
         }
         if op.is_some() {
-            #[cfg(feature = "numbers")]
-            let numeric_cell = decimal.is_some_and(compare::NumbersDecimal::is_numeric);
-            #[cfg(not(feature = "numbers"))]
-            let numeric_cell = false;
-            if !numeric_cell && test(None).warning().is_some() {
+            if test(None).warning().is_some() {
                 self.plan.diagnostics.push(Diagnostic::new(
                     DiagnosticKind::NonNumeric,
                     name,
@@ -918,8 +903,6 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         let id = to_u32(self.plan.conds.len())?;
         self.plan.conds.push(CondPlan {
             literal,
-            #[cfg(feature = "numbers")]
-            decimal,
             by_kind,
             targets,
             direct: false,

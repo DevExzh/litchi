@@ -248,6 +248,8 @@ pub(super) fn observations(directory: Option<&Path>) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     legacy_caches(&mut out, directory)?;
     mixed_cells(&mut out)?;
+    mixed_formula_values(&mut out, directory)?;
+    numeric_selectors(&mut out, directory)?;
     let blank = Package::new();
     let large = blank
         .edit_table_lifecycle(0usize)?
@@ -262,4 +264,167 @@ pub(super) fn observations(directory: Option<&Path>) -> Result<Vec<u8>> {
         }
     }
     Ok(out)
+}
+
+// Native writers can store a scalar beside a formula even when a standalone
+// write of that scalar would fail verification. Always read the original
+// bytes and compare both the exposed value and the applied highlight rule.
+fn mixed_formula_values(out: &mut Vec<u8>, directory: Option<&Path>) -> Result {
+    for (i, number) in [
+        0.3,
+        0.35,
+        0.7,
+        2.675,
+        19.99,
+        1_000_000_000_000_000.0 + 0.75,
+        1e-314,
+        f64::from_bits(1),
+        1e-300,
+        0.125,
+        1.23,
+        123_456_789_012_345.0 + 0.125,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let edit = Package::new()
+            .edit_table_cells(0usize, 0usize)?
+            .set(A, Input::number(number)?)?
+            .set_formula(B, Expression::parse("=1+1")?)?
+            .commit()?;
+        let p = reopen(directory, &format!("mixed-{i}.numbers"), edit.package())?;
+        let table = p.table(0usize, 0usize)?.unwrap();
+        let file = litchi_ops::open_bytes(bytes(&p)?)?;
+        let book = file.workbook()?;
+        let sheet = WorkbookTrait::worksheet_by_index(&book, 0)?;
+        writeln!(
+            out,
+            "{number} {:?} {:?} {:?} {:?} {:?}",
+            table.get(A),
+            table.to_csv(),
+            file.text()?,
+            sheet.cell(1, 1)?.value(),
+            table.formula_cache(B)
+        )?;
+        selector_results(out, &file, &number.to_string())?;
+        highlight(out, &p, 0, Condition::EqualTo(Number::new(number)?))?;
+    }
+    Ok(())
+}
+
+fn selector_results(out: &mut Vec<u8>, file: &File, literal: &str) -> Result {
+    for key in ["value", "text"] {
+        for op in ["=", "!=", ">", "<", ">=", "<="] {
+            let selector = format!("{TABLE}/cell[{key}{op}{literal}]");
+            let hits = file
+                .query(selector.as_str())?
+                .map(|n| n.map(|n| n.path().to_string()))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            write!(out, "{selector} {hits:?}")?;
+            if matches!(op, "=" | "!=" | "<") {
+                let outcome = file
+                    .set(selector.as_str(), props! {Key::wire("value")=>"HIT"})
+                    .and_then(|change| litchi_ops::open_bytes(change.to_bytes()?)?.text())
+                    .map_err(|e| e.code());
+                write!(out, " {outcome:?}")?;
+            }
+            writeln!(out)?;
+        }
+    }
+    Ok(())
+}
+
+fn numeric_selectors(out: &mut Vec<u8>, directory: Option<&Path>) -> Result {
+    let examples = [
+        (0.1, "0.10000000000000001", "0.1+"),
+        (1.23, "1.230000000000000001", "1.23-"),
+        (0., "1e-400", "1pc"),
+        (-0., "-1e-400", "1mm"),
+        (1., "1.00000000000000001", "1e400"),
+        (
+            9_007_199_254_740_992.,
+            "9007199254740993",
+            "9,007,199,254,740,993",
+        ),
+        (
+            -9_007_199_254_740_992.,
+            "-9007199254740993",
+            "'(9,007,199,254,740,993)'",
+        ),
+        (1e23, "99999999999999999999999", "1e6145"),
+        (
+            123_456_789_012_345.0 + 0.125,
+            "123456789012345.121",
+            "123456789012345.12",
+        ),
+        (
+            -1_000_000_000_000_000.0 - 0.25,
+            "-1000000000000000.2501",
+            "1q",
+        ),
+        (8.125, "8.12500000000000001", "8.125%"),
+        (-0.1, "-0.10000000000000001", "¤0.1"),
+    ];
+    for (i, (x, target, other)) in examples.into_iter().enumerate() {
+        for mixed in [false, true] {
+            let blank = Package::new();
+            let mut edit = blank
+                .edit_table_cells(0usize, 0usize)?
+                .set(A, Input::number(x)?)?
+                .set(B, Input::text(target)?)?
+                .set(At::new(0, 2), Input::boolean(i % 2 == 1))?
+                .set(At::new(0, 3), Input::date((i + 1) as f64 * 86400.)?)?
+                .set(At::new(0, 4), Input::duration((i + 1) as f64 * 60.)?)?
+                .set(At::new(1, 0), Input::number((i + 1) as f64 / 8.)?)?;
+            if mixed {
+                let expr = [
+                    "=1000000000000000+1/4",
+                    "=123456789012345+1/8",
+                    "=A1",
+                    "=A1*2",
+                    "=1+2",
+                    "=A1>0",
+                ][i % 6];
+                edit = edit.set_formula(At::new(1, 1), Expression::parse(expr)?)?;
+            }
+            let p = reopen(
+                directory,
+                &format!("selectors-{mixed}-{i}.numbers"),
+                edit.commit()?.package(),
+            )?;
+            let f = litchi_ops::open_bytes(bytes(&p)?)?;
+            selector_results(out, &f, target)?;
+            selector_results(out, &f, other)?;
+            selector_results(out, &f, &format!("{x:e}"))?;
+            selector_results(out, &f, &format!("{target}pt"))?;
+        }
+    }
+    let p = Package::new()
+        .edit_table_cells(0usize, 0usize)?
+        .set(A, Input::number(9_007_199_254_740_992.)?)?
+        .set(B, Input::number(1.)?)?
+        .commit()?;
+    let file = litchi_ops::open_bytes(bytes(p.package())?)?;
+    for literal in [
+        "9007199254740993emu",
+        "9007199254740992emu",
+        "9007199254740994emu",
+        "9007199254740993EMU",
+        "1mm",
+        "1pc",
+        "1q",
+        "1Q",
+        "1pt",
+        "1%",
+        "2px",
+        "1.25em",
+        "1.5cm",
+        "3in",
+        "1,234",
+        "1e-6200",
+        "-1e400",
+    ] {
+        selector_results(out, &file, literal)?;
+    }
+    Ok(())
 }

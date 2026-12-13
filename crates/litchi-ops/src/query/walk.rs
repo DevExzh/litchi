@@ -1484,13 +1484,6 @@ where
             .or_else(|| cond.targets.first())
             .copied()
             .ok_or_else(|| Error::new(Code::InternalError, "a query condition has no target"))?;
-        #[cfg(feature = "numbers")]
-        if let Some(test) = cond.decimal
-            && let Some(cell) = nav.numbers_cell(candidate.node)
-            && let Some(result) = test.eval(cell, &cond.literal)
-        {
-            return Ok(result);
-        }
         let literal = cond.literal.as_ref();
         Ok(match target {
             Target::Absent(test) => test.eval(literal, None),
