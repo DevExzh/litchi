@@ -107,6 +107,64 @@ impl RevisionEditor {
         Ok(true)
     }
 
+    /// Stage each selected group's pattern independently. Keep the
+    /// existing reversible Boolean edit when it emits the exact same bytes.
+    pub(crate) fn stage_underline(
+        &mut self,
+        document: &crate::Document,
+        start: u32,
+        end: u32,
+        pattern: crate::parts::chp::UnderlineStyle,
+    ) -> Result<crate::formatting::underline::UnderlineEdit> {
+        use crate::formatting::underline::UnderlineEdit;
+        use crate::parts::chp::UnderlineStyle;
+        use crate::sprm_operations::SPRM_C_KUL;
+        let owner = document.formatting_paragraph_at(start)?;
+        let table = match owner {
+            Some(p) if p.in_table => document.formatting_table_at(start, p)?,
+            _ => Vec::new(),
+        };
+        let baseline = self.toggle_baseline(start, end)?;
+        let (styles, style) = match &baseline {
+            Some((sheet, index)) => (Some(sheet), Some(*index)),
+            None => (document.stylesheet(), owner.and_then(|p| p.style_index)),
+        };
+        let intervals = self.fc_intervals(start, end)?;
+        let mut runs = self.chpx.clone();
+        let mut semantic = matches!(pattern, UnderlineStyle::None | UnderlineStyle::Single)
+            && self.uniform_underline_override(start, end)?.is_some();
+        let mut changed = false;
+        super::split_transform_chpx(&mut runs, &intervals, |group| {
+            let ops = super::strict_sprms(group)?;
+            let active = super::character_edit_start(&ops, &[SPRM_C_KUL])?;
+            let next = crate::formatting::underline::set_pattern(
+                styles, style, &table, group, &ops, active, pattern,
+            )?;
+            changed |= next != group;
+            if semantic {
+                let [lo, hi] = SPRM_C_KUL.to_le_bytes();
+                let old = super::replace_character_sprms(
+                    group,
+                    &[SPRM_C_KUL],
+                    &[lo, hi, pattern.wire_code()],
+                )?;
+                semantic = old == next;
+            }
+            Ok(next)
+        })?;
+        if !changed {
+            return Ok(UnderlineEdit::Unchanged);
+        }
+        if semantic {
+            return Ok(UnderlineEdit::Semantic);
+        }
+        self.chpx = runs;
+        self.chpx_dirty = true;
+        self.changed = true;
+        self.release_retained_render();
+        Ok(UnderlineEdit::Patched)
+    }
+
     /// Writer displays only the last single/double strike operand. To
     /// clear double strike without clearing an existing single strike,
     /// restate single strike only when it is uniform in both projections.

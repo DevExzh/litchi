@@ -28,7 +28,12 @@ fn package_error(error: PackageError) -> Error {
 
 pub(super) fn edit_error(error: EditError) -> Error {
     match error {
-        EditError::Package(PackageError::UnsupportedStructure(
+        EditError::Body(litchi_doc::body_text::Error::Invalid(
+            PackageError::UnsupportedStructure(UnsupportedStructure::CharacterFormatting {
+                property,
+            }),
+        ))
+        | EditError::Package(PackageError::UnsupportedStructure(
             UnsupportedStructure::CharacterFormatting { property },
         )) => refusal(property),
         _ => error.into(),

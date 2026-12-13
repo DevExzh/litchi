@@ -57,7 +57,10 @@ impl RunFormatting {
     /// Attributes for which the modifier sequence prevents a safe no-op.
     #[must_use]
     pub fn ordered_format_checks(&self) -> FormatChecks {
-        self.ordered | self.toggles.checks() | (self.mentioned - self.literal)
+        self.ordered
+            | self.toggles.checks()
+            | (self.mentioned - self.literal)
+            | self.proofing.needs_literal
     }
 }
 
@@ -686,6 +689,8 @@ impl RunFormatting {
                 // preserves the shared display slot on a second write.
                 0x37 => double_off && sp.operand_byte() == Some(1),
                 0x3d | 0x3f | 0x41 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d => false,
+                0x6d | 0x73 => sp.opcode == op::SPRM_C_RG_LID0,
+                0x6e | 0x74 => sp.opcode == op::SPRM_C_RG_LID1,
                 0x5f => sp.opcode == op::SPRM_C_LID_BI,
                 0x40 => sp.opcode == op::SPRM_C_DXA_SPACE,
                 // Writer can retain an earlier RGB value across an indexed

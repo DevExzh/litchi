@@ -460,7 +460,7 @@ pub(super) fn papx_grpprl(body: &[u8]) -> Result<Grpprl<'_>> {
 pub(super) fn split_transform_chpx(
     runs: &mut Vec<FcRun>,
     intervals: &[(u32, u32)],
-    transform: impl Fn(&[u8]) -> Result<Vec<u8>>,
+    mut transform: impl FnMut(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<()> {
     let mut output = Vec::new();
     for run in runs.iter() {

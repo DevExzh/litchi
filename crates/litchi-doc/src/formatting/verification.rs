@@ -1,5 +1,6 @@
 //! Compare the original and re-opened CHPX intervals, independently of
 //! the runs that the compatibility reader coalesces for addressing.
+use super::underline::WriterUnderline;
 use super::{FormatChecks as F, RunFormatting, RunValue, resolution::resolve_with_table};
 use crate::body_text::CharacterValue;
 use crate::package::{Error, Result, UnsupportedStructure};
@@ -44,6 +45,8 @@ pub(crate) fn unsupported(property: &'static str) -> Error {
 struct Display {
     props: CharacterProperties,
     other_underline: Option<u8>,
+    word_mode: Option<bool>,
+    unverified_languages: F,
     relative_size: bool,
 }
 
@@ -52,6 +55,8 @@ impl Display {
         Self {
             props: span.properties.clone(),
             other_underline: span.unmodeled_underline,
+            word_mode: None,
+            unverified_languages: F::empty(),
             relative_size: span.unresolved_size,
         }
     }
@@ -79,12 +84,7 @@ impl Display {
             | 0x73
             | 0x74 => return Ok(()),
             0x31 | 0x47 | 0x4c => return Err(unsupported("rStyle")),
-            0x3e => {
-                let code = sp.operand_byte().ok_or_else(|| unsupported("underline"))?;
-                self.other_underline = UnderlineStyle::from_wire(code).is_none().then_some(code);
-                self.props.underline = UnderlineStyle::from_wire(code).unwrap_or_default();
-                return Ok(());
-            },
+            0x3e | 0x77 => return Ok(()),
             0x43 => self.relative_size = false,
             0x44 | 0x4d => {
                 self.relative_size |= sp.operand_bytes().iter().any(|b| *b != 0);
@@ -125,7 +125,14 @@ impl Display {
                 displayed.apply(&sp)?;
             }
         }
+        let line = WriterUnderline::resolve(styles, paragraph, group, table)?;
+        let code = line.code.unwrap_or(0);
         let p = &mut displayed.props;
+        let pattern = UnderlineStyle::from_wire(code);
+        p.underline = pattern.unwrap_or_default();
+        displayed.other_underline = pattern.is_none().then_some(code);
+        displayed.word_mode = Some(line.words);
+        p.underline_color = line.color;
         let flags = span.toggles.office;
         p.is_bold = Some(flags.contains(F::BOLD));
         p.is_italic = Some(flags.contains(F::ITALIC));
@@ -136,7 +143,11 @@ impl Display {
         p.is_vanish = Some(flags.contains(F::HIDDEN));
         p.is_small_caps = Some(flags.contains(F::SMALL_CAPS));
         p.is_all_caps = Some(flags.contains(F::CAPS));
-        [p.language_id, p.language_id_fe, p.language_id_bidi] = span.proofing.displayed;
+        // Do not accept a style projection as evidence of a direct
+        // language assignment. Re-evaluate the stored script operands.
+        let proofing = super::proofing::Proofing::resolve(styles, paragraph, group, table)?;
+        [p.language_id, p.language_id_fe, p.language_id_bidi] = proofing.displayed;
+        displayed.unverified_languages = proofing.needs_literal;
         Ok(displayed)
     }
 
@@ -228,13 +239,33 @@ impl Display {
                         char_spacing
                     ),
                     RunValue::LatinLanguage(v) => {
-                        check!("lang.latin", a.language_id == Some(v), language_id)
+                        check!(
+                            "lang.latin",
+                            !after.unverified_languages.contains(F::LATIN_LANGUAGE)
+                                && a.language_id == Some(v),
+                            language_id
+                        );
+                        self.unverified_languages.remove(F::LATIN_LANGUAGE);
                     },
                     RunValue::EastAsianLanguage(v) => {
-                        check!("lang.ea", a.language_id_fe == Some(v), language_id_fe)
+                        check!(
+                            "lang.ea",
+                            !after.unverified_languages.contains(F::EAST_ASIAN_LANGUAGE)
+                                && a.language_id_fe == Some(v),
+                            language_id_fe
+                        );
+                        self.unverified_languages.remove(F::EAST_ASIAN_LANGUAGE);
                     },
                     RunValue::ComplexScriptLanguage(v) => {
-                        check!("lang.cs", a.language_id_bidi == Some(v), language_id_bidi)
+                        check!(
+                            "lang.cs",
+                            !after
+                                .unverified_languages
+                                .contains(F::COMPLEX_SCRIPT_LANGUAGE)
+                                && a.language_id_bidi == Some(v),
+                            language_id_bidi
+                        );
+                        self.unverified_languages.remove(F::COMPLEX_SCRIPT_LANGUAGE);
                     },
                     RunValue::Underline(v) => {
                         check!(
@@ -242,6 +273,13 @@ impl Display {
                             after.other_underline.is_none() && a.underline == v,
                             underline
                         );
+                        if after
+                            .word_mode
+                            .is_some_and(|words| words != (v == UnderlineStyle::WordsOnly))
+                        {
+                            return Err(unsupported("wordMode"));
+                        }
+                        self.word_mode = after.word_mode;
                         self.other_underline = None;
                     },
                 },
@@ -268,6 +306,9 @@ impl Display {
             font_index_other=>"font.other",font_index_bidi=>"font.cs",is_bold_bidi=>"bold.cs",is_italic_bidi=>"italic.cs",
             position=>"position",vertical_position=>"vertAlign",char_spacing=>"charSpacing",kerning=>"kerning",
             language_id=>"lang.latin",language_id_fe=>"lang.ea",language_id_bidi=>"lang.cs",style_index=>"rStyle");
+        if self.word_mode != after.word_mode {
+            return "wordMode";
+        }
         if self.relative_size != after.relative_size {
             return "size";
         }

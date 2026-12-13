@@ -12,39 +12,22 @@ impl Edit {
         assignment: crate::formatting::Assignment,
     ) -> Result<()> {
         use crate::formatting::Assignment;
-        // Keep semantic patch replay for the historically supported Boolean
-        // underline edits. A patterned or mixed CHPX requires a byte patch.
-        if let Assignment::Run(target, crate::formatting::RunValue::Underline(style)) = assignment
-            && matches!(
-                style,
-                crate::parts::chp::UnderlineStyle::None | crate::parts::chp::UnderlineStyle::Single
-            )
-        {
-            let span = body_text::resolve_target(&self.editor, target)?;
-            if span.start_cp == span.end_cp {
-                return Err(Error::Refused(Refusal::EmptyParagraph));
-            }
-            if self
-                .editor
-                .uniform_underline_override(span.start_cp, span.end_cp)
-                .map_err(Error::Invalid)?
-                .is_some()
-            {
-                return self.set_character_property(
-                    target,
-                    body_text::CharacterProperty::Underline,
-                    style == crate::parts::chp::UnderlineStyle::Single,
-                );
-            }
-        }
+        use crate::parts::chp::UnderlineStyle;
+        use body_text::CharacterProperty;
         let changed = match assignment {
             Assignment::Toggle(target, property, enabled) => {
-                use crate::body_text::CharacterProperty;
                 use crate::sprm_operations as op;
                 let opcode = match property {
                     CharacterProperty::Bold => op::SPRM_C_F_BOLD,
                     CharacterProperty::Italic => op::SPRM_C_F_ITALIC,
-                    CharacterProperty::Underline => op::SPRM_C_KUL,
+                    CharacterProperty::Underline => {
+                        let pattern = if enabled {
+                            UnderlineStyle::Single
+                        } else {
+                            UnderlineStyle::None
+                        };
+                        return self.set_underline(package, target, pattern);
+                    },
                 };
                 self.set_direct_run_value(target, &[opcode], &[u8::from(enabled)])?
             },
@@ -73,7 +56,7 @@ impl Edit {
                     .ok_or(Error::Refused(Refusal::TargetNotFound))?;
                 self.set_row_borders(&table, changes)?
             },
-            Assignment::Run(target, value) => self.set_run_formatting(target, value)?,
+            Assignment::Run(target, value) => self.set_run_formatting(package, target, value)?,
             Assignment::OutlineLevel(position, level) => self.set_outline_level(position, level)?,
         };
         if changed {
@@ -83,8 +66,37 @@ impl Edit {
         Ok(())
     }
 
+    fn set_underline(
+        &mut self,
+        package: &crate::Package,
+        target: TextTarget,
+        pattern: crate::parts::chp::UnderlineStyle,
+    ) -> Result<()> {
+        use crate::formatting::underline::UnderlineEdit;
+        let (start, end) = self.direct_character_range(target)?;
+        match self
+            .editor
+            .stage_underline(&package.document(), start, end, pattern)
+            .map_err(Error::Invalid)?
+        {
+            UnderlineEdit::Unchanged => Ok(()),
+            UnderlineEdit::Semantic => self.set_character_property(
+                target,
+                body_text::CharacterProperty::Underline,
+                pattern == crate::parts::chp::UnderlineStyle::Single,
+            ),
+            UnderlineEdit::Patched => {
+                self.ensure_operation_capacity()?;
+                self.auxiliary_operations += 1;
+                self.auxiliary_changed = true;
+                Ok(())
+            },
+        }
+    }
+
     fn set_run_formatting(
         &mut self,
+        package: &crate::Package,
         target: TextTarget,
         value: crate::formatting::RunValue,
     ) -> Result<bool> {
@@ -95,7 +107,12 @@ impl Edit {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
         let (opcodes, operand): (&[u16], Vec<u8>) = match value {
-            RunValue::Underline(v) => (&[op::SPRM_C_KUL], vec![v.wire_code()]),
+            RunValue::Underline(v) => {
+                self.set_underline(package, target, v)?;
+                // The underline path records either a Boolean change or
+                // an exact byte patch including its colour.
+                return Ok(false);
+            },
             RunValue::Highlight(v) => (&[op::SPRM_C_ICO_HIGHLIGHT], vec![v.wire_code()]),
             RunValue::Spacing(v) => (&[op::SPRM_C_DXA_SPACE], v.to_le_bytes().to_vec()),
             RunValue::LatinLanguage(v) => (
@@ -130,6 +147,40 @@ impl Edit {
         opcodes: &[u16],
         operand: &[u8],
     ) -> Result<bool> {
+        let (start, end) = self.direct_character_range(target)?;
+        // Replace historical synonyms too. The first opcode is the one
+        // emitted by the writer for a fresh Word 97 document.
+        let mut direct = opcodes[0].to_le_bytes().to_vec();
+        direct.extend_from_slice(operand);
+        if self
+            .editor
+            .has_direct_character_value(start, end, opcodes, &direct)
+            .map_err(Error::Invalid)?
+        {
+            return Ok(false);
+        }
+        use crate::sprm_operations::{SPRM_C_F_D_STRIKE, SPRM_C_F_STRIKE};
+        let opcodes = if opcodes == [SPRM_C_F_D_STRIKE]
+            && operand == [0]
+            && self
+                .editor
+                .preserve_single_strike(start, end)
+                .map_err(Error::Invalid)?
+        {
+            direct.extend_from_slice(&SPRM_C_F_STRIKE.to_le_bytes());
+            direct.push(1);
+            &[SPRM_C_F_D_STRIKE, SPRM_C_F_STRIKE][..]
+        } else {
+            opcodes
+        };
+        self.ensure_operation_capacity()?;
+        self.editor
+            .set_character_sprms(start, end, opcodes, &direct)
+            .map_err(Error::Invalid)?;
+        Ok(true)
+    }
+
+    fn direct_character_range(&self, target: TextTarget) -> Result<(u32, u32)> {
         let span = body_text::resolve_character_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
@@ -151,36 +202,7 @@ impl Edit {
             return Err(Error::Refused(Refusal::TrackedText));
         }
 
-        // Replace historical synonyms too. The first opcode is the one
-        // emitted by the writer for a fresh Word 97 document.
-        let mut direct = opcodes[0].to_le_bytes().to_vec();
-        direct.extend_from_slice(operand);
-        if self
-            .editor
-            .has_direct_character_value(span.start_cp, span.end_cp, opcodes, &direct)
-            .map_err(Error::Invalid)?
-        {
-            return Ok(false);
-        }
-        use crate::sprm_operations::{SPRM_C_F_D_STRIKE, SPRM_C_F_STRIKE};
-        let opcodes = if opcodes == [SPRM_C_F_D_STRIKE]
-            && operand == [0]
-            && self
-                .editor
-                .preserve_single_strike(span.start_cp, span.end_cp)
-                .map_err(Error::Invalid)?
-        {
-            direct.extend_from_slice(&SPRM_C_F_STRIKE.to_le_bytes());
-            direct.push(1);
-            &[SPRM_C_F_D_STRIKE, SPRM_C_F_STRIKE][..]
-        } else {
-            opcodes
-        };
-        self.ensure_operation_capacity()?;
-        self.editor
-            .set_character_sprms(span.start_cp, span.end_cp, opcodes, &direct)
-            .map_err(Error::Invalid)?;
-        Ok(true)
+        Ok((span.start_cp, span.end_cp))
     }
 
     fn set_outline_level(&mut self, position: Position, level: u8) -> Result<bool> {

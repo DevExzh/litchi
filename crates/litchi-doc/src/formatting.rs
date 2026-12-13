@@ -10,6 +10,7 @@ mod proofing;
 pub(crate) mod resolution;
 mod toggles;
 mod transfer;
+pub(crate) mod underline;
 pub(crate) mod verification;
 pub use language::{language_id, language_tag};
 pub use resolution::{FormatChecks, RunFormatting, RunValues};

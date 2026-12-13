@@ -1,6 +1,7 @@
 //! The fixture columns give Writer's imported underline and colour.
 //! Language pairs give the requested language and Writer's readback of
 //! a canonical direct operand, independently applied to the input CHPX.
+//! The last language column records the original Writer value.
 use super::fixtures::case;
 use litchi_doc::sprm_operations as op;
 use litchi_ops::{Code, Key, open_bytes, props};
@@ -182,24 +183,28 @@ fn language_matrix(rows: &str, attempts: usize) {
             let out = result.unwrap().to_bytes().unwrap();
             let modifiers = first_group(&out);
             let ops = litchi_doc::sprm::parse_sprms(&modifiers).unwrap();
-            let last = ops
-                .iter()
-                .rev()
-                .find(|s| {
-                    matches!(s.opcode, 0x4a30 | 0x2a33 | 0x2a32)
-                        || match key {
-                            "lang.ea" => matches!(s.opcode, 0x486e | 0x4874),
-                            "lang.latin" => matches!(s.opcode, 0x486d | 0x4873 | 0x4a41),
-                            _ => matches!(s.opcode, 0x485f | 0x4a5f),
-                        }
-                })
-                .unwrap();
-            assert_eq!(last.opcode, opcode, "{name} {key} {value}");
-            assert_eq!(
-                last.operand_word(),
-                litchi_doc::formatting::language_id(value),
-                "{name}"
-            );
+            let last = ops.iter().rev().find(|s| {
+                matches!(s.opcode, 0x4a30 | 0x2a33 | 0x2a32)
+                    || match key {
+                        "lang.ea" => matches!(s.opcode, 0x486e | 0x4874),
+                        "lang.latin" => matches!(s.opcode, 0x486d | 0x4873 | 0x4a41),
+                        _ => matches!(s.opcode, 0x485f | 0x4a5f),
+                    }
+            });
+            if let Some(last) = last {
+                assert_eq!(last.opcode, opcode, "{name} {key} {value}");
+                assert_eq!(
+                    last.operand_word(),
+                    litchi_doc::formatting::language_id(value),
+                    "{name}"
+                );
+            } else {
+                // A purely inherited match needs no new direct operand.
+                assert!(out == bytes, "{name} {key}");
+            }
+            if out == bytes {
+                assert_eq!(fields[5], value, "{name} {key}");
+            }
             let reopened = open_bytes(out.clone()).unwrap();
             assert!(
                 reopened.set(RUN, assignment).unwrap().to_bytes().unwrap() == out,
