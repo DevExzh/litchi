@@ -149,7 +149,7 @@ impl Pptx {
             )]
         };
         let link = click.for_add(self.slides_in_catalog()?)?;
-        let (target, proof, after, ordinal) = match &source {
+        let (target, proof, after, ordinal, id) = match &source {
             // A click action needs the eager editor's hyperlink verbs.
             Editable::Source(package) if link.is_none() => {
                 let mut edit = package
@@ -177,6 +177,7 @@ impl Pptx {
                     Proof::Source(patch),
                     after,
                     ordinal,
+                    id,
                 )
             },
             Editable::Eager(_) | Editable::Source(_) => {
@@ -194,8 +195,11 @@ impl Pptx {
                 } else {
                     edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?
                 };
-                let (scene_index, ordinal) =
-                    edit.inserted_shape_location(Position::new(slide), id)?;
+                let (scene_index, ordinal) = edit.inserted_shape_location(
+                    Position::new(slide),
+                    id,
+                    litchi_pptx::opened::InsertedKind::Shape,
+                )?;
                 if !format.is_empty() {
                     edit.set_text_properties(Position::new(slide), &assignment(scene_index))?;
                 }
@@ -205,13 +209,20 @@ impl Pptx {
                 let (target, patch) = edit.commit()?.into_parts();
                 let target = Arc::new(target);
                 let after = self.adopt_eager(Arc::clone(&target));
-                (Editable::Eager(target), Proof::Eager(patch), after, ordinal)
+                (
+                    Editable::Eager(target),
+                    Proof::Eager(patch),
+                    after,
+                    ordinal,
+                    id,
+                )
             },
         };
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("shape").with(Predicate::Index(ordinal)),
         ]);
+        after.verify_inserted_drawing(&path, Kind::Shape, id, 0)?;
         Ok((
             Commit::new(
                 after,

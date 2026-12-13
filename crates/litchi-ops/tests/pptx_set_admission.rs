@@ -1616,3 +1616,121 @@ fn retained_typed_values_reserve_their_registry_spelling() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+fn frame_additions(use_encoded_drawing_uri: bool) {
+    let slide = "/slide[2]";
+    let base = litchi_ops::open_bytes(fixture("ooxml/pptx/shapes.pptx")).unwrap();
+    for (kind, fields, child, expected) in [
+        (
+            "chart",
+            vec![
+                ("chartType", "column"),
+                ("categories", "Q1,Q2"),
+                ("data", "Sales:1,2"),
+            ],
+            "series[1]",
+            "Sales",
+        ),
+        (
+            "smartart",
+            vec![("text", "First\nSecond")],
+            "node[2]",
+            "Second",
+        ),
+    ] {
+        let (seed, _) = add_request(kind, &fields, slide);
+        let seed = base
+            .add(slide, seed.prop(Key::wire("name"), "Existing"))
+            .unwrap()
+            .file
+            .to_bytes()
+            .unwrap();
+        for uri in ["literal", "encoded", "foreign"] {
+            let bytes = rewrite(&seed, |name, xml| {
+                if name != "ppt/slides/slide2.xml" {
+                    return None;
+                }
+                let (prefix, base_uri) = if use_encoded_drawing_uri {
+                    ("a", "http://schemas.openxmlformats.org/drawingml/2006/main")
+                } else {
+                    (
+                        "r",
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                    )
+                };
+                let binding = match uri {
+                    "literal" => base_uri.to_string(),
+                    "encoded" => base_uri
+                        .replace("main", "ma&#x69;n")
+                        .replace("relationships", "relat&#105;onships"),
+                    _ => "urn:other".to_owned(),
+                };
+                // Give existing roots explicit bindings while changing the
+                // namespace inherited by a newly generated sibling.
+                let mut input = xml.replace(
+                    "<p:spTree>",
+                    &format!(r#"<p:spTree xmlns:{prefix}="{binding}">"#),
+                );
+                for tag in ["graphicFrame", "sp", "grpSpPr"] {
+                    input = input.replace(
+                        &format!("<p:{tag}>"),
+                        &format!(r#"<p:{tag} xmlns:{prefix}="{base_uri}">"#),
+                    );
+                }
+                assert!(input.contains(&binding));
+                Some(input)
+            });
+            for file in owners(&bytes) {
+                let mut props = fields.clone();
+                props.push(("name", "Inserted"));
+                let (node, item) = add_request(kind, &props, slide);
+                let direct = file.add(slide, node).unwrap();
+                let batch = file.batch([item], BatchMode::Atomic).unwrap();
+                let litchi_ops::ItemResult::Applied(applied) = &batch.value()[0] else {
+                    panic!("atomic insertion failed")
+                };
+                let path = format!("{slide}/{kind}[2]");
+                assert_eq!(direct.path.to_string(), path);
+                assert_eq!(applied.path.as_ref().unwrap().to_string(), path);
+                for output in [&direct.file, batch.file()] {
+                    let saved = litchi_ops::open_bytes(output.to_bytes().unwrap()).unwrap();
+                    assert_eq!(reported(&saved, &path, "name"), "Inserted");
+                    let nested = format!("{path}/{child}");
+                    if kind == "chart" {
+                        assert_eq!(reported(&saved, &nested, "name"), expected);
+                    } else {
+                        assert_eq!(
+                            saved
+                                .get(nested.as_str())
+                                .unwrap()
+                                .view()
+                                .text()
+                                .unwrap()
+                                .as_deref(),
+                            Some(expected)
+                        );
+                    }
+                    let changed = saved
+                        .set(path.as_str(), props! {Key::wire("name")=>"After"})
+                        .unwrap();
+                    assert_eq!(
+                        reported(&changed, &format!("{slide}/{kind}[1]"), "name"),
+                        "Existing"
+                    );
+                    assert_eq!(reported(&changed, &path, "name"), "After");
+                }
+                assert!(file.to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn frame_additions_keep_the_requested_kind_and_identity_in_a_rebound_drawing_scope() {
+    frame_additions(true);
+}
+
+#[test]
+fn frame_additions_expose_children_in_a_rebound_relationship_scope() {
+    frame_additions(false);
+}

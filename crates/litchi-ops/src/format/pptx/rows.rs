@@ -747,7 +747,8 @@ impl Pptx {
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
         let id = edit.add_table(slide, &cells, bounds)?;
-        let (position, ordinal) = edit.inserted_shape_location(slide, id)?;
+        let (position, ordinal) =
+            edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Table)?;
         if let Some(style) = style {
             edit.set_table_properties(slide, position.get(), |p| p.style_id = Some(style))?;
         }
@@ -762,6 +763,7 @@ impl Pptx {
         ))
         .map(Path::into_owned)
         .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
+        after.verify_inserted_drawing(&path, Kind::Table, id, 0)?;
         Ok((
             Commit::new(
                 after,

@@ -1580,6 +1580,23 @@ impl Slide {
         self.scene_with_max_patch_bytes(crate::opened::Limits::default().max_patch_bytes())
     }
 
+    /// Check a direct shape path against the immutable append index for this
+    /// exact slide revision. A cache miss requires ordinary path resolution.
+    #[doc(hidden)]
+    pub fn proves_appended_shape(&self, position: Position, id: u32) -> Result<bool> {
+        self.package.check()?;
+        let matches = self.snapshot.context.is_none()
+            && self.snapshot.xml.unmanaged_bytes().is_some_and(|bytes| {
+                self.package
+                    .owner
+                    .text_boxes
+                    .inserted_location(&bytes, id)
+                    .is_some_and(|(_, ordinal)| ordinal == position)
+            });
+        self.package.check()?;
+        Ok(matches)
+    }
+
     /// Count direct auto shapes and all shapes in pre-order on a strictly readable slide.
     ///
     /// The first count is the insertion ordinal among ordinary shapes, excluding
@@ -1792,6 +1809,7 @@ impl Edit {
         crate::opened::inserted_location(
             snapshot.xml.as_bytes(),
             id,
+            crate::opened::InsertedKind::Shape,
             crate::open_options::selected(snapshot.semantic_limits.as_ref()).shape(),
         )
     }

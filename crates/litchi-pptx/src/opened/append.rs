@@ -150,7 +150,7 @@ impl TextBoxCache {
             index.offset,
         )?);
         if after.is_none() {
-            super::transaction::ensure_shape_id(&output, index.next_id, "text box", limits)?;
+            super::inserted_location(&output, index.next_id, super::InsertedKind::Shape, limits)?;
         }
         if let Some(key) = key
             && incremental

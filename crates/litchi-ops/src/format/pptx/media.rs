@@ -300,6 +300,7 @@ impl Pptx {
             Step::new(element.name_static())
                 .with(Predicate::Index(Position::new(ordinal as usize))),
         ]);
+        after.verify_inserted_drawing(&path, element, id, 0)?;
         Ok((
             Commit::new(
                 after,

@@ -152,21 +152,26 @@ impl Edit {
         for ((name, content_type, _), blob) in names.into_iter().zip(blobs) {
             candidate.add_part(Box::new(BlobPart::new(name, content_type.to_owned(), blob)));
         }
-        let fragment = frame(shape_id, name, bounds, [&ids[0], &ids[1], &ids[2], &ids[3]]);
         let owner = candidate.get_part(&selected.part_name)?;
+        let conformance = crate::media_parts::document_conformance_with_limits(
+            owner.blob(),
+            self.semantic_limits()
+                .media_parts()
+                .constrained_by_source(self.working.read_limits()),
+        )?;
+        let fragment = frame(
+            shape_id,
+            name,
+            bounds,
+            [&ids[0], &ids[1], &ids[2], &ids[3]],
+            conformance,
+        );
         let xml = super::super::xml::append_shape_with_limit(
             owner.blob(),
             fragment.as_bytes(),
             shape_limits.output_bytes(),
         )?;
-        let scene = crate::shape::Scene::read(&xml, shape_limits)?;
-        if !scene.iter().any(|shape| {
-            shape.id() == Some(shape_id) && matches!(shape, crate::shape::Shape::Diagram(_))
-        }) {
-            return Err(invalid(
-                "opened-presentation SmartArt frame did not round-trip semantically",
-            ));
-        }
+        super::inserted_location(&xml, shape_id, super::InsertedKind::Diagram, shape_limits)?;
         candidate.get_part_mut(&selected.part_name)?.set_blob(xml);
         crate::package::signature::settle_unsigned_change(&mut candidate)?;
         self.working = candidate;
@@ -365,18 +370,28 @@ fn free_diagram_number(package: &OpcPackage) -> Result<u32> {
 }
 
 /// The graphic frame of an authored SmartArt.
-fn frame(shape_id: u32, name: &str, bounds: (i64, i64, i64, i64), ids: [&str; 4]) -> String {
+fn frame(
+    shape_id: u32,
+    name: &str,
+    bounds: (i64, i64, i64, i64),
+    ids: [&str; 4],
+    conformance: crate::media_parts::Conformance,
+) -> String {
+    let (pml, dml, relationships) = super::conformance_namespaces(conformance);
     use litchi_core::xml::escape_xml;
     let (x, y, width, height) = bounds;
     format!(
         concat!(
-            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/>"#,
+            r#"<p:graphicFrame xmlns:p="{pml}" xmlns:a="{dml}" xmlns:r="{relationships}"><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/>"#,
             r#"<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"#,
             r#"<p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{width}" cy="{height}"/></p:xfrm>"#,
             r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">"#,
             r#"<dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="{dm}" r:lo="{lo}" r:qs="{qs}" r:cs="{cs}"/>"#,
             r#"</a:graphicData></a:graphic></p:graphicFrame>"#
         ),
+        pml = pml,
+        dml = dml,
+        relationships = relationships,
         id = shape_id,
         name = escape_xml(name),
         x = x,

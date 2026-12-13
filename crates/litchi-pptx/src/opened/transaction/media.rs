@@ -126,14 +126,11 @@ impl Edit {
             true,
             media_limits,
         )?;
-        let staged = crate::shape::Scene::read(
-            candidate.get_part(&selected.part_name)?.blob(),
-            shape_limits,
-        )?;
-        let added = staged
-            .iter()
-            .find(|shape| shape.id() == Some(shape_id))
-            .ok_or_else(|| invalid("the media picture did not round-trip"))?;
+        let xml = candidate.get_part(&selected.part_name)?.blob();
+        let (position, _) =
+            super::inserted_location(xml, shape_id, super::InsertedKind::Picture, shape_limits)?;
+        let staged = crate::shape::Scene::read(xml, shape_limits)?;
+        let added = staged.at(position.get())?;
         if crate::media_parts::summary(added)?.map(|summary| summary.kind) != Some(kind) {
             return Err(invalid("the media picture did not round-trip"));
         }

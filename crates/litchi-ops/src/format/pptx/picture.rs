@@ -220,7 +220,8 @@ impl Pptx {
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
         let id = edit.add_picture(slide, &name, &resource, bounds)?;
-        let (position, ordinal) = edit.inserted_shape_location(slide, id)?;
+        let (position, ordinal) =
+            edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Picture)?;
         set_drawing(&mut edit, slide, position.get(), drawing)?;
         if let Some(alt) = alt.as_deref() {
             edit.set_shape_description(slide, position.get(), Some(alt))?;
@@ -235,6 +236,7 @@ impl Pptx {
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("picture").with(Predicate::Index(ordinal)),
         ]);
+        after.verify_inserted_drawing(&path, Kind::Picture, id, 0)?;
         Ok((
             Commit::new(
                 after,

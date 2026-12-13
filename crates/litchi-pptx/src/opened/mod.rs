@@ -95,7 +95,9 @@ pub(crate) use text_format::{
     stage_text_structure_with_limits,
 };
 pub(crate) use transaction::inserted_location;
-pub use transaction::{Commit, Diagnostics, Edit, MediaFile, ModernCommentChange, SmartArtParts};
+pub use transaction::{
+    Commit, Diagnostics, Edit, InsertedKind, MediaFile, ModernCommentChange, SmartArtParts,
+};
 
 pub(crate) use chunks::{
     ChunkAdmission, admit_shape_property_chunks, admit_shape_text_chunks,

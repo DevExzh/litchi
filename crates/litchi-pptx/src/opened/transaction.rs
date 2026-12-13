@@ -1421,7 +1421,7 @@ impl Edit {
             fragment.as_bytes(),
             shape_limits.output_bytes(),
         )?;
-        ensure_shape_id(&xml, shape_id, "picture", shape_limits)?;
+        inserted_location(&xml, shape_id, InsertedKind::Picture, shape_limits)?;
         candidate.get_part_mut(&selected.part_name)?.set_blob(xml);
         self.working = candidate;
         Ok(shape_id)
@@ -2050,12 +2050,7 @@ impl Edit {
             fragment.as_bytes(),
             shape_limits.output_bytes(),
         )?;
-        let staged = crate::shape::Scene::read(&xml, shape_limits)?;
-        if !staged.iter().any(|shape| shape.id() == Some(shape_id)) {
-            return Err(invalid(
-                "opened-presentation table did not round-trip semantically",
-            ));
-        }
+        inserted_location(&xml, shape_id, InsertedKind::Table, shape_limits)?;
         self.working
             .get_part_mut(&selected.part_name)?
             .set_blob(xml);
@@ -2173,19 +2168,27 @@ impl Edit {
         let relationship_id = candidate
             .get_part_mut(&selected.part_name)?
             .relate_to(&chart_ref, relationship_type);
-        let fragment = chart_frame(shape_id, &relationship_id, name, bounds, extended);
         let owner = candidate.get_part(&selected.part_name)?;
+        let conformance = crate::media_parts::document_conformance_with_limits(
+            owner.blob(),
+            self.semantic_limits()
+                .media_parts()
+                .constrained_by_source(self.working.read_limits()),
+        )?;
+        let fragment = chart_frame(
+            shape_id,
+            &relationship_id,
+            name,
+            bounds,
+            extended,
+            conformance,
+        );
         let xml = super::xml::append_shape_with_limit(
             owner.blob(),
             fragment.as_bytes(),
             shape_limits.output_bytes(),
         )?;
-        let scene = crate::shape::Scene::read(&xml, shape_limits)?;
-        if !scene.iter().any(|shape| shape.id() == Some(shape_id)) {
-            return Err(invalid(
-                "opened-presentation chart frame did not round-trip semantically",
-            ));
-        }
+        inserted_location(&xml, shape_id, InsertedKind::Chart, shape_limits)?;
         candidate.get_part_mut(&selected.part_name)?.set_blob(xml);
         crate::package::signature::settle_unsigned_change(&mut candidate)?;
         self.working = candidate;
@@ -3038,10 +3041,11 @@ impl Edit {
         &mut self,
         slide: impl Into<crate::slide::Selector<'s>>,
         id: u32,
+        kind: InsertedKind,
     ) -> Result<(litchi_core::Position, litchi_core::Position)> {
         let selected = self.resolve_slide(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
-        inserted_location(xml, id, self.semantic_limits().shape())
+        inserted_location(xml, id, kind, self.semantic_limits().shape())
     }
 
     fn append_checked_shape(
@@ -3056,7 +3060,7 @@ impl Edit {
             fragment,
             shape_limits.output_bytes(),
         )?;
-        let (position, _) = inserted_location(&xml, shape_id, shape_limits)?;
+        let (position, _) = inserted_location(&xml, shape_id, InsertedKind::Shape, shape_limits)?;
         self.working.get_part_mut(&slide.part_name)?.set_blob(xml);
         Ok(position)
     }
@@ -3430,6 +3434,7 @@ fn chart_frame(
     name: &str,
     bounds: (i64, i64, i64, i64),
     extended: bool,
+    conformance: crate::media_parts::Conformance,
 ) -> String {
     use litchi_core::xml::escape_xml;
     let (x, y, width, height) = bounds;
@@ -3441,15 +3446,19 @@ fn chart_frame(
             "c",
         )
     };
+    let (pml, dml, relationships) = conformance_namespaces(conformance);
     format!(
         concat!(
-            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/>"#,
+            r#"<p:graphicFrame xmlns:p="{pml}" xmlns:a="{dml}" xmlns:r="{relationships}"><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/>"#,
             r#"<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>"#,
             r#"<p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{width}" cy="{height}"/></p:xfrm>"#,
             r#"<a:graphic><a:graphicData uri="{uri}">"#,
             r#"<{prefix}:chart xmlns:{prefix}="{uri}" r:id="{rel}"/>"#,
             r#"</a:graphicData></a:graphic></p:graphicFrame>"#
         ),
+        pml = pml,
+        dml = dml,
+        relationships = relationships,
         uri = uri,
         prefix = element,
         id = shape_id,
@@ -3717,27 +3726,66 @@ fn resolve_snapshot_slide(source: &Snapshot, key: crate::slide::Selector<'_>) ->
     source.resolve_slide(key)
 }
 
+/// The native drawing class required by a staged insertion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InsertedKind {
+    /// Auto shape or placeholder.
+    Shape,
+    /// Image or media poster.
+    Picture,
+    /// DrawingML table.
+    Table,
+    /// Chart or extended chart.
+    Chart,
+    /// SmartArt diagram.
+    Diagram,
+}
+
+impl InsertedKind {
+    fn matches(self, shape: crate::shape::Shape<'_>) -> bool {
+        use crate::shape::Shape;
+        matches!(
+            (self, shape),
+            (Self::Shape, Shape::Auto(_))
+                | (Self::Picture, Shape::Picture(_))
+                | (Self::Table, Shape::Table(_))
+                | (Self::Chart, Shape::Chart(_))
+                | (Self::Diagram, Shape::Diagram(_))
+        )
+    }
+}
+
 pub(crate) fn inserted_location(
     xml: &[u8],
     id: u32,
+    kind: InsertedKind,
     limits: crate::shape::Limits,
 ) -> Result<(litchi_core::Position, litchi_core::Position)> {
     let scene = crate::shape::Scene::read(xml, limits)?;
-    let mut roots = scene.roots().filter(|shape| shape.id() == Some(id));
-    let found = roots
-        .next()
-        .ok_or_else(|| invalid("the inserted drawing is missing"))?;
-    if roots.next().is_some() || scene.is_rewritten() {
-        return Err(invalid("the inserted drawing has an ambiguous identity"));
+    let ambiguous = || {
+        Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "add_drawing",
+            "the inserted drawing does not have a unique address of the requested kind",
+        )
+    };
+    let mut matches = scene.iter().filter(|shape| shape.id() == Some(id));
+    let found = matches.next().ok_or_else(ambiguous)?;
+    if matches.next().is_some()
+        || scene.is_rewritten()
+        || found.common().parent_index().is_some()
+        || !kind.matches(found)
+    {
+        return Err(ambiguous());
     }
-    let index = found.common().index();
     let ordinal = scene
         .roots()
-        .take_while(|s| s.common().index() != index)
-        .filter(|s| std::mem::discriminant(s) == std::mem::discriminant(&found))
-        .count();
+        .filter(|s| kind.matches(*s))
+        .position(|s| s.id() == Some(id))
+        .ok_or_else(ambiguous)?;
     Ok((
-        litchi_core::Position::new(index),
+        litchi_core::Position::new(found.common().index()),
         litchi_core::Position::new(ordinal),
     ))
 }

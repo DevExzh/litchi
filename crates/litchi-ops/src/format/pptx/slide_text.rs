@@ -151,7 +151,8 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let inserted = edit.add_placeholder(slide as usize, kind, text.as_deref().unwrap_or(""))?;
+        let (inserted, id) =
+            edit.add_placeholder_located(slide as usize, kind, text.as_deref().unwrap_or(""))?;
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
@@ -172,6 +173,7 @@ impl Pptx {
             Step::new("slide").with(Predicate::Index(Position::new(slide as usize))),
             Step::new("shape").with(Predicate::Index(Position::new(ordinal))),
         ]);
+        after.verify_inserted_drawing(&path, Kind::Shape, id, 0)?;
         Ok((
             Commit::new(
                 after,
