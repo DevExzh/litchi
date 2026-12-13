@@ -567,7 +567,7 @@ impl<'a> Catalog<'a> {
                     rec.degraded(Category::Fonts, Location::Document, Reason::NotYetSupported)?;
                     v
                 };
-                Ok(family.trim_matches(['\'', '"']).to_owned())
+                Ok(family.trim_matches('\'').to_owned())
             };
             let size = || parse_length(v)?.half_points()?.value.try_into().ok();
             let key = (a.namespace().unwrap_or(""), a.name());
@@ -620,7 +620,7 @@ impl<'a> Catalog<'a> {
                 (STYLENS, "font-name") => {
                     let name = named_font(rec)?;
                     if let Some(literal) = n.attribute((FONS, "font-family")) {
-                        if literal.trim_matches(['\'', '"']) != name {
+                        if literal.trim_matches('\'') != name {
                             rec.degraded(
                                 Category::Fonts,
                                 Location::Document,
@@ -633,7 +633,7 @@ impl<'a> Catalog<'a> {
                     }
                 },
                 (FONS, "font-family") => {
-                    let family = v.trim_matches(['\'', '"']).to_owned();
+                    let family = v.trim_matches('\'').to_owned();
                     p.fonts.ascii = Some(family.clone());
                     p.fonts.high_ansi = Some(family);
                 },
