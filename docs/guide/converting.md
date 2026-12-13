@@ -81,12 +81,15 @@ application.
   Letter page with a blank master. XLSX also supports A4. The checked grids
   use explicit column widths, row heights, fonts and alignment. They can
   contain text, numbers, dates, direct arithmetic on earlier numeric cells,
-  simple horizontal merges and hidden bands. XLS has narrower limits on
-  padding, font sizes, colours and print margins.
+  simple horizontal merges and hidden bands. Unused automatic styles and a
+  repeat count of one leave this decision unchanged. For XLS the converter
+  also checks the calculated result of supported integer arithmetic and
+  the available print width after padding and hidden columns.
 - Impress can export multiple solid-background slides to PPTX on supported
   standard and widescreen pages. Checked combinations include positioned PNG
-  pictures, painted rectangular custom shapes, title and body placeholders
-  with explicit leading, and speaker text that fits the default notes slot.
+  pictures and painted rectangular custom shapes. Visible title and body
+  text can move vertically on import, so strict export currently refuses
+  those layouts even with explicit line spacing.
 
 Support for each feature individually does not guarantee that a combination
 will pass. For example, inherited formats, sheet outlines, implicit drawing
