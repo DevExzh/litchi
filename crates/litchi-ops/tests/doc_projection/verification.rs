@@ -157,3 +157,39 @@ fn script_style_languages_survive_redundant_post_selection_operands() {
     }
     assert_eq!(checked, 17);
 }
+
+#[test]
+fn native_cell_edit_cannot_discard_single_strike_from_a_table_style() {
+    let row = include_str!("tab.cases")
+        .lines()
+        .find(|s| s.starts_with("tab-11-350801\t"))
+        .unwrap();
+    let (_, bytes) = case(&row.replace("350801", "370801"));
+    let file = open_bytes(bytes.clone()).unwrap();
+    let cell = file.get("/body/tbl[1]/tr[1]/tc[1]/p[1]/r[1]").unwrap();
+    assert!(
+        cell.view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "strike" && p.to_string() == "true")
+    );
+    let package = litchi_doc::Package::from_bytes(&bytes).unwrap();
+    let target = package.table_cells().unwrap()[0].target();
+    for value in [false, true] {
+        let edit = package.edit_with_formatting(
+            Default::default(),
+            &[Assignment::Run(target, RunValue::DoubleStrike(value))],
+        );
+        assert!(matches!(
+            edit,
+            Err(litchi_doc::package::edit::Error::Package(
+                litchi_doc::Error::UnsupportedStructure(
+                    litchi_doc::package::UnsupportedStructure::CharacterFormatting {
+                        property: "strike"
+                    }
+                )
+            ))
+        ));
+    }
+    assert!(package.to_bytes().unwrap() == bytes);
+}

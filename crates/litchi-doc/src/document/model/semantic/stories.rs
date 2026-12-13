@@ -647,6 +647,25 @@ impl Document {
         Ok(None)
     }
 
+    /// Table defaults are conditional on the row and cell. Resolve
+    /// them at the selected CP only when checking a formatting edit.
+    pub(crate) fn formatting_table_at(
+        &self,
+        cp: u32,
+        properties: &crate::parts::pap::ParagraphProperties,
+    ) -> Result<Vec<u8>> {
+        for story in Story::ALL {
+            if let Some(range) = self.story_range(story)?
+                && range.contains(cp)
+            {
+                return self
+                    .story_extractor(range)
+                    .table_character_sprms(cp, properties);
+            }
+        }
+        Ok(Vec::new())
+    }
+
     /// The memoized index of `story`.
     fn story_index(&self, story: Story) -> Result<Arc<StoryIndex>> {
         let index = self

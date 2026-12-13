@@ -1,6 +1,6 @@
 //! Compare the original and re-opened CHPX intervals, independently of
 //! the runs that the compatibility reader coalesces for addressing.
-use super::{FormatChecks as F, RunFormatting, RunValue, resolution::resolve};
+use super::{FormatChecks as F, RunFormatting, RunValue, resolution::resolve_with_table};
 use crate::body_text::CharacterValue;
 use crate::package::{Error, Result, UnsupportedStructure};
 use crate::parts::chp::{CharacterProperties, HighlightColor, UnderlineStyle};
@@ -105,8 +105,14 @@ impl Display {
         paragraph: Option<u16>,
         group: &[u8],
         span: &RunFormatting,
+        table: &[u8],
     ) -> Result<Self> {
         let mut direct = Self::default();
+        if !table.is_empty() {
+            for sp in Grpprl::parse(table)?.iter() {
+                direct.apply(&sp)?;
+            }
+        }
         direct.apply_style(styles, paragraph, StyleKind::Paragraph)?;
         let mut displayed = direct.clone();
         for sp in Grpprl::parse(group)?.iter() {
@@ -284,7 +290,12 @@ impl State {
         group: &[u8],
         settings: &[CharacterSetting<'_>],
     ) -> Result<Self> {
-        let mut paragraph = doc.formatting_paragraph_at(cp)?.and_then(|p| p.style_index);
+        let owner = doc.formatting_paragraph_at(cp)?;
+        let table = match owner {
+            Some(p) if p.in_table => doc.formatting_table_at(cp, p)?,
+            _ => Vec::new(),
+        };
+        let mut paragraph = owner.and_then(|p| p.style_index);
         let mut styled = None;
         for setting in settings {
             match setting {
@@ -299,7 +310,7 @@ impl State {
         }
         let group = styled.as_deref().unwrap_or(group);
         let styles = doc.stylesheet();
-        let span = resolve(styles, paragraph, group, true)?;
+        let span = resolve_with_table(styles, paragraph, group, true, &table)?;
         // An invalid toggle on the assigned key can be overwritten, but
         // every unassigned key must be understood on both sides.
         let mut unknown = span.toggles.unknown;
@@ -315,10 +326,28 @@ impl State {
             }
         }
         if !unknown.is_empty() {
-            return Err(unsupported("character formatting"));
+            let property = if span.properties.style_index.is_some() {
+                "rStyle"
+            } else {
+                [
+                    (F::BOLD, "bold"),
+                    (F::ITALIC, "italic"),
+                    (F::STRIKE, "strike"),
+                    (F::DOUBLE_STRIKE, "dstrike"),
+                    (F::HIDDEN, "hidden"),
+                    (F::SMALL_CAPS, "smallCaps"),
+                    (F::CAPS, "caps"),
+                    (F::BOLD_CS, "bold.cs"),
+                    (F::ITALIC_CS, "italic.cs"),
+                ]
+                .into_iter()
+                .find(|(flag, _)| unknown.contains(*flag))
+                .map_or("rStyle", |(_, key)| key)
+            };
+            return Err(unsupported(property));
         }
         Ok(Self {
-            office: Display::office(styles, paragraph, group, &span)?,
+            office: Display::office(styles, paragraph, group, &span, &table)?,
             native: Display::native(&span),
         })
     }

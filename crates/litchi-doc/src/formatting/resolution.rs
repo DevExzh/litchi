@@ -223,7 +223,11 @@ impl<'a> Layer<'a> {
         };
         // A character style inherits its relative references from its own
         // base style. Omitted display properties still inherit the paragraph.
-        let mut inherited = FormatChecks::empty();
+        let mut inherited = if kind == StyleKind::Paragraph {
+            toggle_values(&span.properties)
+        } else {
+            FormatChecks::empty()
+        };
         for style in styles.style_chain(style) {
             let Some(group) = style.character_properties() else {
                 continue;
@@ -447,8 +451,21 @@ pub(crate) fn resolve(
     group: &[u8],
     edit: bool,
 ) -> Result<RunFormatting> {
+    resolve_with_table(styles, paragraph, group, edit, &[])
+}
+
+pub(super) fn resolve_with_table(
+    styles: Option<&StyleSheet>,
+    paragraph: Option<u16>,
+    group: &[u8],
+    edit: bool,
+    table: &[u8],
+) -> Result<RunFormatting> {
     let mut base = RunFormatting::default();
     let mut inherited = Layer::style(edit);
+    if !table.is_empty() {
+        inherited.apply_group(&mut base, table)?;
+    }
     if let Some((styles, index)) = styles.zip(paragraph) {
         inherited.style_chain(&mut base, styles, index, StyleKind::Paragraph)?;
     }
@@ -489,7 +506,7 @@ pub(crate) fn resolve(
     }
     if let Some(office) = direct.office {
         current.toggles = office.resolve(toggle_values(&current.properties));
-        current.proofing = super::proofing::Proofing::resolve(styles, paragraph, group)?;
+        current.proofing = super::proofing::Proofing::resolve(styles, paragraph, group, table)?;
         current.check_operands(group)?;
     }
     Ok(current)

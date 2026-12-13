@@ -53,8 +53,18 @@ impl Proofing {
         styles: Option<&StyleSheet>,
         paragraph: Option<u16>,
         group: &[u8],
+        table: &[u8],
     ) -> Result<Self> {
         let mut direct = style_languages(styles, paragraph, StyleKind::Paragraph)?;
+        if !table.is_empty() {
+            let mut defaults = [None; 3];
+            for sp in Grpprl::parse(table)?.iter() {
+                if let Some(i) = script(sp.opcode) {
+                    defaults[i] = sp.operand_word();
+                }
+            }
+            direct = std::array::from_fn(|i| direct[i].or(defaults[i]));
+        }
         let mut state = Self {
             displayed: direct,
             ..Self::default()
