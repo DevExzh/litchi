@@ -557,11 +557,10 @@ const fn same_name(left: &str, right: &str) -> bool {
 }
 
 #[path = "../xlsx_print.rs"]
-pub(super) mod print;
+pub(crate) mod print;
 
 const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len()] {
-    let mut props =
-        [PropSpec::new("", ValueType::Text); print::SHEET.len()];
+    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len()];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];

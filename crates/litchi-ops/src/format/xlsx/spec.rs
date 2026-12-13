@@ -7,6 +7,9 @@ use crate::node::spec::{
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
+#[cfg(feature = "xlsb")]
+pub(super) use crate::format::xlsb::print;
+#[cfg(not(feature = "xlsb"))]
 #[path = "../xlsx_print.rs"]
 pub(super) mod print;
 pub(crate) use print::SHEET as SHEET_PROPS;

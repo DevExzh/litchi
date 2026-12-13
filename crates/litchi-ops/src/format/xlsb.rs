@@ -74,6 +74,8 @@ pub(crate) use features::FEATURE_ELEMENTS;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
+#[cfg(feature = "xlsx")]
+pub(crate) use spec::print;
 pub(crate) use spec::{CELL_WRITE_TABLE, SPEC};
 pub(crate) use views::{Json as ViewJson, view_json, view_to};
 
