@@ -142,7 +142,8 @@ impl Cells<'_> {
                 // ODF has no separate error cache type. The formula supplies
                 // the error semantics and the string supplies the displayed result.
                 let text = e.text();
-                if stored_formula
+                if super::super::extended_export(rec)
+                    && stored_formula
                     && !cell.formula.as_ref().is_some_and(
                         |f| matches!(&f.expr, litchi_sheet::formula::Expr::Error(v) if v == e),
                     )

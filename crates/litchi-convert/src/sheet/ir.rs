@@ -158,19 +158,21 @@ fn read(
             let workbook = xlsb::read::read(&package, target, recorder)?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                let policy = package
-                    .workbook()
-                    .map_err(|e| Error::read(source, e))?
-                    .calc();
-                if policy.mode() != litchi_xlsb::calc::Mode::Auto
-                    || policy.has(litchi_xlsb::calc::Opts::ITERATE)
-                    || !policy.has(litchi_xlsb::calc::Opts::FULL_PRECISION)
-                {
-                    recorder.degraded(
-                        crate::Category::Calculation,
-                        crate::Location::Document,
-                        crate::Reason::NotRepresentable,
-                    )?;
+                if super::ods::extended_export(recorder) {
+                    let policy = package
+                        .workbook()
+                        .map_err(|e| Error::read(source, e))?
+                        .calc();
+                    if policy.mode() != litchi_xlsb::calc::Mode::Auto
+                        || policy.has(litchi_xlsb::calc::Opts::ITERATE)
+                        || !policy.has(litchi_xlsb::calc::Opts::FULL_PRECISION)
+                    {
+                        recorder.degraded(
+                            crate::Category::Calculation,
+                            crate::Location::Document,
+                            crate::Reason::NotRepresentable,
+                        )?;
+                    }
                 }
                 super::ods::source::opc(package.opc_package(), source, &workbook, recorder)?;
             }

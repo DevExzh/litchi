@@ -135,7 +135,7 @@ pub(in crate::sheet) fn read_for_ods(
     recorder: &mut Recorder<'_>,
     record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
-    if recorder.options().on_loss != crate::OnLoss::Fail {
+    if crate::sheet::ods::extended_export(recorder) {
         let source = package.workbook();
         if source
             .workbook_protection_metadata()

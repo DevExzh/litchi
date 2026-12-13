@@ -62,8 +62,8 @@ impl Section {
         self.number_seen = true;
     }
 
-    fn finish(mut self) -> Self {
-        if self.incompatible || (self.scientific && self.kind != Kind::Number) {
+    fn finish(mut self, fallback: bool) -> Self {
+        if fallback && (self.incompatible || (self.scientific && self.kind != Kind::Number)) {
             self.kind = Kind::Number;
             self.parts = r#"<number:number number:min-integer-digits="1"/>"#.into();
             self.approximate = true;
@@ -223,7 +223,17 @@ fn section() -> Section {
 }
 
 /// Returns the cell's value kind and whether a display detail needed approximation.
+#[cfg(test)]
 pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, bool) {
+    export_style(code, name, out, true)
+}
+
+pub(super) fn export_style(
+    code: &str,
+    name: &str,
+    out: &mut String,
+    fallback: bool,
+) -> (Kind, bool) {
     if let Some(digits) = match code {
         "# ?/?" => Some(1),
         "# ??/??" => Some(2),
@@ -242,7 +252,7 @@ pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, boo
     let mut last_time = None;
     while let Some(c) = chars.next() {
         if c == ';' {
-            sections.push(current.finish());
+            sections.push(current.finish(fallback));
             current = section();
             last_time = None;
             continue;
@@ -348,7 +358,7 @@ pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, boo
             current.literal(&c.to_string());
         }
     }
-    sections.push(current.finish());
+    sections.push(current.finish(fallback));
     let default = &sections[0];
     let mut maps = String::new();
     for (index, other) in sections.iter().enumerate().skip(1).take(2) {

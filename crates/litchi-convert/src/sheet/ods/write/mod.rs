@@ -225,7 +225,9 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
             Category::Metadata,
         ),
         (
-            book.protection.windows || book.protection.password_hash.is_some(),
+            book.protection.windows
+                || book.protection.password_hash.is_some()
+                || (book.protection.structure && !super::extended_export(rec)),
             Category::Protection,
         ),
         (book.first_visible_sheet != 0, Category::SheetViews),

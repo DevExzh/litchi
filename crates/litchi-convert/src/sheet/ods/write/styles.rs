@@ -11,7 +11,7 @@ use crate::shared::odf::{
 use crate::sheet::{model::*, numfmt};
 use crate::{Category, Location, Reason, Result, report::Recorder};
 
-use super::numfmt::{Kind, data_style};
+use super::numfmt::{Kind, export_style};
 
 pub(super) struct Styles {
     pub xml: String,
@@ -77,8 +77,12 @@ impl Styles {
                             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                             std::collections::hash_map::Entry::Vacant(e) => {
                                 let name = names.automatic("N");
-                                let (kind, approximate) =
-                                    data_style(e.key(), &name, &mut result.data);
+                                let (kind, approximate) = export_style(
+                                    e.key(),
+                                    &name,
+                                    &mut result.data,
+                                    super::super::extended_export(rec),
+                                );
                                 if approximate {
                                     rec.degraded(
                                         Category::NumberFormats,

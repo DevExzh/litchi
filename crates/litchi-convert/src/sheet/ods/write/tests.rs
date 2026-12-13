@@ -1022,7 +1022,15 @@ fn workbook_structure_protection_round_trips_as_an_odf_document_flag() {
     book.sheets.push(Sheet::new("S"));
     book.protection.structure = true;
     let opts = Options::new().on_loss(OnLoss::Fail);
-    let ods = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
+    assert!(
+        matches!(write(&book,&Default::default(),&mut Recorder::new(&opts)),Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+    );
+    let ods = write(
+        &book,
+        &Default::default(),
+        &mut Recorder::new(&Options::new()),
+    )
+    .unwrap();
     assert!(part(&ods, "content.xml").contains(r#"table:structure-protected="true""#));
     assert!(
         matches!(crate::convert(&ods, FileFormat::Xlsx, &opts),Err(Error::LossRefused{finding}) if matches!(finding.reason,Reason::IndependentSourceVerificationUnavailable{..}))
