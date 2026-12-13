@@ -150,6 +150,12 @@ struct NotesPlan {
 #[derive(Debug, Clone)]
 enum Plan {
     Element(elements::Action),
+    Paragraphs {
+        target: NativeTarget,
+        body: String,
+        ranges: Vec<std::ops::Range<usize>>,
+        text: String,
+    },
     Ruler {
         target: NativeTarget,
         paragraph: Option<Position>,
@@ -422,6 +428,20 @@ fn admit_plans(
             }
         }
         let text = match plan {
+            Plan::Paragraphs {
+                body, ranges, text, ..
+            } => {
+                actions = actions.saturating_add(size_of_val(ranges.as_slice()));
+                // The native edit retains the successive text changes. Bound
+                // their before and after images before creating the edit.
+                let mut len = body.len();
+                for range in ranges.iter().rev() {
+                    payload = payload.saturating_add(len);
+                    len = len.saturating_sub(range.len()).saturating_add(text.len());
+                    payload = payload.saturating_add(len);
+                }
+                None
+            },
             Plan::Shape(shape) => shape.text.as_ref(),
             Plan::Notes(notes) => Some(&notes.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
@@ -1142,7 +1162,7 @@ fn append_node<'f>(
                 (node.native_shape_target(), node.paragraph_index())
             else {
                 return Err(unsupported_target(
-                    "nested PPT group shape writes are not integrated",
+                    "ungroup the shape before editing its paragraphs",
                 ));
             };
             TargetIdentity::Paragraph {
@@ -1636,10 +1656,9 @@ fn build_notes_plans(
     Ok(plans)
 }
 
-/// A single paragraph can use the whole-body writer's minimal edit. For
-/// multiple replacements, splice separate UTF-16 ranges in reverse order so
-/// that each later edit still uses its original offsets and no edit includes
-/// the intervening paragraphs or their style records.
+/// Select byte ranges in the original text atom, excluding each mark.
+/// Rebuild one paragraph at a time so the native minimal rewrite preserves
+/// the styles of intervening paragraphs, even when a selection crosses runs.
 fn build_paragraph_plans(
     nodes: &[Node<'_>],
     props: &Props<'_>,
@@ -1654,7 +1673,7 @@ fn build_paragraph_plans(
         let (Some(target), Some(index)) = (node.native_shape_target(), node.paragraph_index())
         else {
             return Err(unsupported_target(
-                "nested PPT group shape writes are not integrated",
+                "ungroup the shape before editing its paragraphs",
             ));
         };
         let key = (target.slide().get(), target.shape().get());
@@ -1668,9 +1687,9 @@ fn build_paragraph_plans(
     let mut staged = 0usize;
     for (target, node, mut indices) in by_shape.into_values() {
         let body = node.paragraph_source()?;
-        let current = body
-            .replacement_source()
-            .ok_or_else(|| unsupported_target("the paragraph has no unique native text body"))?;
+        let current = body.replacement_source().ok_or_else(|| {
+            unsupported_target("select a shape with a single text body to replace paragraphs")
+        })?;
         staged = staged
             .saturating_add(current.len())
             .saturating_add(text.len().saturating_mul(indices.len()));
@@ -1678,10 +1697,13 @@ fn build_paragraph_plans(
         indices.sort_unstable();
         let mut selected = indices.into_iter().peekable();
         let mut ranges = Vec::new();
-        for (index, (_, range)) in litchi_ppt::text_edit::paragraphs(current).enumerate() {
+        let mut start = 0;
+        for (index, part) in super::node::paragraphs(current).enumerate() {
+            let end = start + part.len();
             if selected.next_if_eq(&index).is_some() {
-                ranges.push((index, range.start..range.end - 1));
+                ranges.push(start..end);
             }
+            start = end + 1;
         }
         if selected.next().is_some() {
             return Err(
@@ -1689,30 +1711,23 @@ fn build_paragraph_plans(
                     .with_format(FileFormat::Ppt),
             );
         }
-        if ranges.len() > 1 {
-            if text.contains(['\r', '\n', '\u{b}']) || ranges.iter().any(|(_, r)| r.is_empty()) {
-                return Err(unsupported_target(
-                    "set blank or multiline paragraphs separately to preserve formatting",
-                ));
-            }
-            for (_, range) in ranges.into_iter().rev() {
-                plans.push(Plan::Element(elements::Action::Run(
-                    target,
-                    range,
-                    Default::default(),
-                    Some(text.clone()),
-                )));
-            }
-        } else if let Some((index, _)) = ranges.pop() {
-            let mut parts = super::node::paragraphs(current).collect::<Vec<_>>();
-            parts[index] = &text;
+        let mut body = current.to_owned();
+        if let [range] = ranges.as_slice() {
+            body.replace_range(range.clone(), &text);
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 drawing: Vec::new(),
-                text: Some(parts.join("\r")),
+                text: Some(body),
                 anchor: None,
                 flips: [None; 2],
             }));
+        } else {
+            plans.push(Plan::Paragraphs {
+                target,
+                body,
+                ranges,
+                text: text.clone(),
+            });
         }
     }
     Ok(plans)
@@ -2116,6 +2131,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
+            Plan::Paragraphs { ranges, .. } => ranges.len(),
             Plan::Notes(_)
             | Plan::Dimensions(_)
             | Plan::Preferences(_)
@@ -2186,6 +2202,27 @@ fn stage_plans(
     }
     for plan in plans {
         match plan {
+            Plan::Paragraphs {
+                target,
+                mut body,
+                ranges,
+                text,
+            } => {
+                // Later splices leave the byte offsets of earlier ones intact.
+                for range in ranges.into_iter().rev() {
+                    body.replace_range(range, &text);
+                    let replacement =
+                        litchi_ppt::slide_order::ShapeTextReplacement::new(target, body.clone());
+                    edit.set_shape_texts(&[replacement]).map_err(|error| {
+                        let error = native_edit_error(error);
+                        if error.code() == Code::UnsupportedCapability {
+                            error.with_suggestion("Edit the paragraphs separately and check for dependent fields or links.")
+                        } else {
+                            error
+                        }
+                    })?;
+                }
+            },
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
