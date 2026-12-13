@@ -41,14 +41,13 @@ impl<'a> Fields<'a> {
 
     fn had_theme<T>(&mut self, result: &litchi_ops::Result<T>) -> bool {
         let expected = self.themes.next().unwrap();
-        if let Some(error) = expected.as_str() {
-            if let Err(e) = result {
-                assert_eq!(e.code().as_str(), error);
-            }
-            return false;
-        }
-        assert!(result.is_ok(), "the fixture lost its theme");
-        true
+        let observed = result.as_ref().err().map(|e| e.code().as_str());
+        assert_eq!(
+            observed,
+            expected.as_str(),
+            "theme availability or error code changed"
+        );
+        result.is_ok()
     }
 
     fn project(&mut self, map: &mut BTreeMap<String, String>) {
@@ -94,6 +93,11 @@ impl Readings {
         self.record("shapes", scene.len());
         for handle in scene.iter() {
             let v = handle.view();
+            self.record(
+                "standalone",
+                v.self_contained_xml()
+                    .map(|xml| Sha256::digest(&xml).to_vec()),
+            );
             self.record(
                 "shapes",
                 (
@@ -237,7 +241,20 @@ impl Readings {
     }
     fn eager(&mut self, src: &[u8]) -> pptx::Result<()> {
         let p = pptx::Package::from_bytes(src)?;
+        self.record("theme", p.theme());
+        self.record("ink", p.ink_actions().map(|actions| actions.len()));
         let pres = p.presentation()?;
+        self.record("ink", pres.ink_actions().map(|actions| actions.len()));
+        self.record(
+            "overrides",
+            pres.slide_layouts().map(|layouts| {
+                layouts
+                    .iter()
+                    .map(|layout| layout.theme_override())
+                    .collect::<Vec<_>>()
+            }),
+        );
+
         self.record(
             "presentation",
             (pres.slide_size(), pres.slide_count(), pres.text()),
@@ -311,6 +328,7 @@ impl Readings {
     fn direct(&mut self, src: &[u8]) -> pptx::Result<()> {
         let p =
             pptx::SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(src.to_vec())))?;
+        self.record("sourceTheme", p.theme());
         self.record("direct", (p.slide_count(), p.slide_size()));
         for sl in p.slides() {
             self.record(
@@ -466,6 +484,14 @@ impl Readings {
     }
 }
 
+fn checked_read(bytes: &[u8], name: &str, golden: &Value) -> Value {
+    let mut readings = Readings::default();
+    let mut fields = Fields::new(&golden["fields"][name]);
+    readings.read(bytes, &mut fields);
+    fields.finish(name);
+    readings.finish()
+}
+
 fn collect(dir: &Path, root: &Path, golden: &Value, cases: &mut BTreeMap<String, Value>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
@@ -487,7 +513,6 @@ fn collect(dir: &Path, root: &Path, golden: &Value, cases: &mut BTreeMap<String,
                 .bytes()
                 .to_vec();
             }
-            let mut readings = Readings::default();
 
             let name = path
                 .strip_prefix(root)
@@ -495,10 +520,8 @@ fn collect(dir: &Path, root: &Path, golden: &Value, cases: &mut BTreeMap<String,
                 .to_str()
                 .unwrap()
                 .replace('\\', "/");
-            let mut fields = Fields::new(&golden["fields"][&name]);
-            readings.read(&bytes, &mut fields);
-            fields.finish(&name);
-            cases.insert(name, readings.finish());
+            let hashes = checked_read(&bytes, &name, golden);
+            cases.insert(name, hashes);
         }
     }
 }
@@ -521,4 +544,37 @@ fn existing_presentation_reads_match_the_frozen_fixture_values() {
     }
     assert!(differences.is_empty(), "{differences:#?}");
     assert!(actual == *expected, "fixture or API missing");
+}
+
+/// The external corpus contains all the decks whose namespace URIs were
+/// encoded and the original GovDocs1 decks with color or theme differences.
+/// The directory holding those two collections is supplied at test time.
+fn check_corpus(directory: &str, golden: &str, count: usize) {
+    let root = std::env::var_os("LITCHI_PPTX_READ_CORPUS")
+        .expect("set LITCHI_PPTX_READ_CORPUS to the corpus directory");
+    let root = Path::new(&root).join(directory);
+    let golden: Value = serde_json::from_str(golden).unwrap();
+    let decks = golden["decks"].as_object().unwrap();
+    assert_eq!(decks.len(), count);
+    for (name, expected) in decks {
+        let bytes = std::fs::read(root.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let observed = checked_read(&bytes, name, &golden);
+        assert_eq!(&observed, expected, "{name}");
+    }
+}
+
+#[test]
+#[ignore = "requires the encoded PowerPoint XML corpus"]
+fn encoded_declarations_match_the_lexical_readers() {
+    check_corpus(
+        "encoded",
+        include_str!("golden/pptx_encoded_read.json"),
+        425,
+    );
+}
+
+#[test]
+#[ignore = "requires the original GovDocs1 presentation corpus"]
+fn producer_paints_and_themes_match_the_document_readers() {
+    check_corpus("gov", include_str!("golden/pptx_govdocs_read.json"), 27);
 }
