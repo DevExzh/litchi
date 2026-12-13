@@ -191,11 +191,18 @@ impl ParagraphStyle {
         if shape.is_some_and(|s| !super::has_text_body(s)) {
             return Ok(Self::default());
         }
-        let Some(body) = file
+        let body = match file
             .reader()?
-            .shared_shape_text_runs(slide.slide_number() - 1, id)?
-        else {
-            return Ok(Self::default());
+            .shared_shape_text_runs(slide.slide_number() - 1, id)
+        {
+            Ok(Some(body)) => body,
+            Ok(None) => return Ok(Self::default()),
+            // A bad character run does not invalidate the shape's OfficeArt
+            // properties. Only omit the unavailable text style at shape scope.
+            Err(litchi_ppt::package::Error::Corrupted(_)) if shape.is_some() && index.is_none() => {
+                return Ok(Self::default());
+            },
+            Err(e) => return Err(e.into()),
         };
         let Some(range) = body.paragraph_range(index) else {
             return Ok(Self::default());

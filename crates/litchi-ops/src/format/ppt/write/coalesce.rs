@@ -460,7 +460,7 @@ pub(crate) fn shape_plan(
     Ok(Some(Plan {
         scene: None,
         target,
-        text_owner: (changed && super::super::node::has_text_body(shape)).then(|| shape.id()),
+        text_owner: (text_changed && super::super::node::has_text_body(shape)).then(|| shape.id()),
         text,
         anchor,
         changed,

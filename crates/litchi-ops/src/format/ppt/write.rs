@@ -371,7 +371,9 @@ fn check_shape_text(file: &Ppt, slide: usize, shape_id: u32) -> Result<()> {
 /// cannot be edited without loss.
 pub(super) fn text_edit_error(error: Error) -> Error {
     if error.code() == Code::CorruptFile {
-        unsupported_target("the native text style cannot be resolved for editing")
+        unsupported_target(
+            "repair the unresolved native text style in PowerPoint before editing text",
+        )
     } else {
         error
     }
@@ -1436,7 +1438,8 @@ fn build_plans(
             let target = node.native_shape_target().ok_or_else(|| {
                 unsupported_target("nested PPT group shape writes are not integrated")
             })?;
-            if let Some(shape) = node.shape()
+            if values.text.is_some()
+                && let Some(shape) = node.shape()
                 && super::node::has_text_body(shape)
             {
                 check_shape_text(node.file(), target.slide().get(), shape.id())?;
