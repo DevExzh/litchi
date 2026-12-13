@@ -393,7 +393,7 @@ fn frame(shape_id: u32, name: &str, bounds: (i64, i64, i64, i64), ids: [&str; 4]
 /// The relationship IDs a SmartArt frame's `dgm:relIds` names, in the order
 /// data, layout, quick style, colors.
 pub(crate) fn frame_relationships(fragment: &[u8]) -> Result<Option<[String; 4]>> {
-    let mut reader = NsReader::from_reader(fragment);
+    let mut reader = NsReader::strict(fragment);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
     loop {

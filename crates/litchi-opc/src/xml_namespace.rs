@@ -29,6 +29,30 @@ pub fn decoded_uri(value: &[u8], decoder: Decoder) -> Result<Cow<'_, str>> {
     .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
 }
 
+/// Resolve a namespace for display. A malformed reference retains its
+/// original bytes, so a producer's unknown binding stays opaque.
+pub fn read_uri(value: &[u8], decoder: Decoder) -> Cow<'_, [u8]> {
+    match decoded_uri(value, decoder) {
+        Ok(Cow::Owned(s)) => Cow::Owned(s.into_bytes()),
+        Ok(Cow::Borrowed(s)) => Cow::Borrowed(s.as_bytes()),
+        Err(_) => Cow::Borrowed(value),
+    }
+}
+
+/// Enter a document read scope. Invalid URI references use lexical
+/// matching. Attribute errors, reserved prefixes and limits still apply.
+///
+/// # Errors
+/// Rejects invalid bindings, excessive depth or namespace limits.
+#[inline]
+pub fn push_read_bindings(
+    resolver: &mut NamespaceResolver,
+    element: &BytesStart<'_>,
+    decoder: Decoder,
+) -> Result<()> {
+    enter(resolver, element, decoder, false)
+}
+
 /// Enter one element scope, resolving any XML references in the namespace declarations.
 ///
 /// # Errors
@@ -38,6 +62,16 @@ pub fn push_bindings(
     resolver: &mut NamespaceResolver,
     element: &BytesStart<'_>,
     decoder: Decoder,
+) -> Result<()> {
+    enter(resolver, element, decoder, true)
+}
+
+#[inline]
+fn enter(
+    resolver: &mut NamespaceResolver,
+    element: &BytesStart<'_>,
+    decoder: Decoder,
+    strict: bool,
 ) -> Result<()> {
     let depth = resolver.level().checked_add(1).ok_or_else(|| {
         std::io::Error::new(
@@ -57,7 +91,7 @@ pub fn push_bindings(
         return Ok(resolver.push(element)?);
     }
     resolver.set_level(depth);
-    declarations(resolver, element, decoder)
+    declarations(resolver, element, decoder, strict)
 }
 
 fn needs_decoding(bytes: &[u8]) -> bool {
@@ -70,6 +104,7 @@ fn declarations(
     resolver: &mut NamespaceResolver,
     element: &BytesStart<'_>,
     decoder: Decoder,
+    strict: bool,
 ) -> Result<()> {
     let maximum = resolver.max_declarations_per_element();
     let mut count = 0;
@@ -79,8 +114,13 @@ fn declarations(
             if count >= maximum {
                 return Err(NamespaceError::TooManyDeclarations(maximum).into());
             }
-            let value = decoded_uri(&attribute.value, decoder)?;
-            resolver.add(prefix, Namespace(value.as_bytes()))?;
+            if strict {
+                let uri = decoded_uri(&attribute.value, decoder)?;
+                resolver.add(prefix, Namespace(uri.as_bytes()))?;
+            } else {
+                let uri = read_uri(&attribute.value, decoder);
+                resolver.add(prefix, Namespace(&uri))?;
+            }
             count += 1;
         }
     }
@@ -94,6 +134,7 @@ pub struct NsReader<R> {
     reader: Reader<R>,
     resolver: NamespaceResolver,
     pending_pop: bool,
+    strict: bool,
 }
 
 impl<R> NsReader<R> {
@@ -102,11 +143,21 @@ impl<R> NsReader<R> {
         Self::new(Reader::from_reader(source))
     }
 
+    /// For edits and identity checks, reject any declaration whose URI
+    /// cannot be resolved. Ordinary document reads use [`Self::from_reader`].
+    pub fn strict(source: R) -> Self {
+        Self {
+            strict: true,
+            ..Self::from_reader(source)
+        }
+    }
+
     fn new(reader: Reader<R>) -> Self {
         Self {
             reader,
             resolver: NamespaceResolver::default(),
             pending_pop: false,
+            strict: false,
         }
     }
 
@@ -133,7 +184,12 @@ impl<R> NsReader<R> {
         }
         self.pending_pop = matches!(event, Event::End(_) | Event::Empty(_));
         if let Event::Start(element) | Event::Empty(element) = event {
-            push_bindings(&mut self.resolver, element, self.reader.decoder())?;
+            enter(
+                &mut self.resolver,
+                element,
+                self.reader.decoder(),
+                self.strict,
+            )?;
         }
         Ok(())
     }
@@ -275,13 +331,38 @@ mod tests {
     }
 
     #[test]
+    fn lexical_fallback_is_per_declaration_and_still_counts_toward_the_limit() {
+        for value in ["urn:&missing;", "urn:&#0;", "urn:&#x110000;", "urn:&open"] {
+            let xml = format!(r#"<q:x xmlns:q="urn:&#97;" xmlns="{value}"><y/></q:x>"#);
+            let mut read = NsReader::from_str(&xml);
+            assert_eq!(
+                read.read_resolved_event().unwrap().0,
+                ResolveResult::Bound(Namespace(b"urn:a"))
+            );
+            assert_eq!(
+                read.read_resolved_event().unwrap().0,
+                ResolveResult::Bound(Namespace(value.as_bytes()))
+            );
+            let mut bounded = NsReader::from_str(&xml);
+            bounded.resolver_mut().set_max_declarations_per_element(1);
+            assert!(matches!(
+                bounded.read_event(),
+                Err(quick_xml::Error::Namespace(
+                    NamespaceError::TooManyDeclarations(1)
+                ))
+            ));
+            assert!(NsReader::strict(xml.as_bytes()).read_event().is_err());
+        }
+    }
+
+    #[test]
     fn decoded_bindings_keep_reserved_prefix_and_count_checks() {
         for invalid in [
             r#"<r xmlns:p="urn:&missing;"/>"#,
             r#"<r xmlns:p="http://www.w3.org/XML/1998/namespac&#101;"/>"#,
             r#"<r xmlns:p="urn:&#x110000;"/>"#,
         ] {
-            assert!(NsReader::from_str(invalid).read_event().is_err());
+            assert!(NsReader::strict(invalid.as_bytes()).read_event().is_err());
         }
         let mut reader = NsReader::from_str(r#"<r xmlns="urn:a" xmlns:q="urn:&#98;"/>"#);
         reader.resolver_mut().set_max_declarations_per_element(1);

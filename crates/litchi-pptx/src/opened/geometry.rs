@@ -509,7 +509,7 @@ fn same_shape_identity(before: &crate::shape::Scene<'_>, after: &crate::shape::S
 }
 
 fn scan_geometry(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     let origin = ReaderOrigin::of(xml);
     let mut stack: Vec<ElementFrame> = Vec::new();

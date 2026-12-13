@@ -3377,7 +3377,7 @@ pub(crate) fn next_shape_id(scene: &crate::shape::Scene<'_>, label: &str) -> Res
 /// activate a dangling reference or retarget an existing animation.
 fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     let mut maximum = None;
     loop {
@@ -3804,7 +3804,7 @@ fn shape_relationship_ids(
     fragment: &[u8],
     owner_relationships: &litchi_opc::Relationships,
 ) -> Result<BTreeSet<String>> {
-    let mut reader = NsReader::from_reader(fragment);
+    let mut reader = NsReader::strict(fragment);
     reader.config_mut().trim_text(false);
     let mut relationships = BTreeSet::new();
     loop {

@@ -756,7 +756,7 @@ fn is_macro_relationship(value: &str) -> bool {
 }
 
 fn reject_mce(xml: &[u8], package: &SourceBackedPackage) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     loop {
         package.check_execution()?;

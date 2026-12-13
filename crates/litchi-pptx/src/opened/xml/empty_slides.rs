@@ -9,7 +9,7 @@ use quick_xml::name::{Namespace, ResolveResult};
 /// that it contains no entries. Scan that same immutable input for its lexical
 /// insertion boundary; never synthesize a missing list or rewrite its wrapper.
 pub(super) fn insert(xml: &[u8], id: u32, relationship_id: &str) -> Result<Vec<u8>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;

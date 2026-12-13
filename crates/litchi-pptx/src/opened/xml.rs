@@ -1364,7 +1364,7 @@ pub(crate) fn insert_run_into_empty_text(
     if elements.iter().any(|group| !group.slots.is_empty()) {
         return Ok(None);
     }
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
     // The open paragraph's name and depth, then the open `endParaRPr`'s
@@ -1963,7 +1963,7 @@ fn empty_text_open_end(raw: &[u8]) -> Result<usize> {
 /// that an admitted shape really was appended by that path, rather than merely
 /// appearing somewhere among the direct scene roots.
 fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
@@ -2193,7 +2193,7 @@ pub(crate) fn remap_shape_fragment(
     shape_ids: &HashMap<u32, u32>,
     relationships: &HashMap<String, String>,
 ) -> Result<Vec<u8>> {
-    let mut reader = NsReader::from_reader(source);
+    let mut reader = NsReader::strict(source);
     reader.config_mut().trim_text(false);
     let mut output = Vec::with_capacity(source.len());
     let mut depth = 0usize;
@@ -2480,7 +2480,7 @@ pub(crate) fn validate_shape_removal_dependencies(
 /// one owner. Unknown identity-bearing markup is an explicit removal boundary.
 pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
-    let mut reader = NsReader::from_reader(source);
+    let mut reader = NsReader::strict(source);
     reader.config_mut().trim_text(false);
     let decoder = reader.decoder();
     let mut references = BTreeSet::new();
@@ -3042,7 +3042,7 @@ fn drawing_text_elements_for_owners(
     xml: &[u8],
     owners: &[Range<usize>],
 ) -> Result<Vec<TextLayout>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
     let mut spans = Vec::new();

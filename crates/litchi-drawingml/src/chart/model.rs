@@ -41,7 +41,7 @@ enum RootPhase {
 }
 
 fn validate_chart_xml_fragment(xml: &[u8], expected_root: &[u8], description: &str) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut phase = RootPhase::Prolog;

@@ -1020,7 +1020,7 @@ impl OwnedRelationships {
                 resource: "OPC relationship removal updates",
                 source,
             })?;
-        let mut reader = NsReader::from_reader(self.bytes());
+        let mut reader = NsReader::strict(self.bytes());
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = true;
         let origin = ReaderOrigin::of(self.bytes());
@@ -1150,7 +1150,7 @@ impl OwnedRelationships {
                 return Err(invalid("relationship ID already exists"));
             }
         }
-        let mut reader = NsReader::from_reader(self.bytes());
+        let mut reader = NsReader::strict(self.bytes());
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = true;
         let origin = ReaderOrigin::of(self.bytes());

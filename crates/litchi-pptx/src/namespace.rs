@@ -2,7 +2,9 @@
 
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits};
 use litchi_ooxml_common::xml::unqualified_attribute_value;
-pub(crate) use litchi_opc::xml_namespace::{NsReader, push_bindings};
+pub(crate) use litchi_opc::xml_namespace::{
+    NsReader, push_bindings as push_edit_bindings, push_read_bindings as push_bindings,
+};
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
@@ -85,9 +87,9 @@ pub(crate) fn inherited(xml: &[u8], start: usize, limits: &Limits) -> Result<InS
     for (prefix, value) in scope.iter() {
         bindings.push((
             prefix.into(),
-            litchi_opc::xml_namespace::decoded_uri(value, decoder)?
-                .as_bytes()
-                .into(),
+            litchi_opc::xml_namespace::read_uri(value, decoder)
+                .into_owned()
+                .into_boxed_slice(),
         ));
     }
     Ok(InScopeNamespaces::from_declarations(bindings))

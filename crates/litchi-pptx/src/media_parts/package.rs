@@ -396,7 +396,7 @@ fn insert_pictures(
     conformance: Conformance,
     limits: Limits,
 ) -> Result<Vec<u8>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
     let mut sp_tree_depth = None;

@@ -1671,7 +1671,7 @@ fn validate_replacement_fragment(
             limits.max_xml_bytes,
         ));
     }
-    let mut reader = NsReader::from_reader(replacement);
+    let mut reader = NsReader::strict(replacement);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader.config_mut().check_comments = true;
@@ -2577,7 +2577,7 @@ fn direct_scheme_range(xml: &[u8], target: &[u8], limits: Limits) -> Result<Opti
     if !matches!(target, b"clrScheme" | b"fontScheme") {
         return Err(invalid("unsupported theme scheme for replacement"));
     }
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().check_end_names = true;
     reader

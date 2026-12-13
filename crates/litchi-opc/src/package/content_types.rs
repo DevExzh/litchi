@@ -417,7 +417,7 @@ fn without_part_overrides_inner(
 
     // Production callers hold an OwnedContentTypes token whose ContentTypeMap
     // already validated the namespace and attribute vocabulary.
-    let mut reader = NsReader::from_reader(source.bytes());
+    let mut reader = NsReader::strict(source.bytes());
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let origin = ReaderOrigin::of(source.bytes());
@@ -624,7 +624,7 @@ pub(crate) fn with_part_overrides(
         return Ok(source.clone());
     }
 
-    let mut reader = NsReader::from_reader(source.bytes());
+    let mut reader = NsReader::strict(source.bytes());
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let origin = ReaderOrigin::of(source.bytes());

@@ -27,7 +27,7 @@ fn source_refusal(error: Error) -> Error {
     }
 }
 fn strict(xml: &[u8]) -> Result<bool> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     loop {
         let (ns, event) = reader.read_resolved_event()?;
         match event {

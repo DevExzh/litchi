@@ -87,7 +87,7 @@ impl Outline {
     /// model, a model without a document point, or exceeded bounds.
     pub fn read(xml: &[u8], limits: &Limits) -> Result<Self> {
         limits.validate()?;
-        Ok(Parsed::read(xml, limits)?.outline)
+        Ok(Parsed::parse(xml, limits, NsReader::from_reader(xml))?.outline)
     }
 
     /// Read an outline for a layout change. An incomplete tree can still
@@ -634,6 +634,10 @@ enum RootPhase {
 
 impl Parsed {
     fn read(xml: &[u8], limits: &Limits) -> Result<Self> {
+        Self::parse(xml, limits, NsReader::strict(xml))
+    }
+
+    fn parse(xml: &[u8], limits: &Limits, mut reader: NsReader<&[u8]>) -> Result<Self> {
         let max_input = limits.input_bytes_value().min(MAX_PART_BYTES);
         if xml.len() > max_input {
             return Err(Error::limit(
@@ -642,7 +646,6 @@ impl Parsed {
                 max_input,
             ));
         }
-        let mut reader = NsReader::from_reader(xml);
         reader.config_mut().trim_text(false);
         let mut buffer = Vec::new();
         let mut depth = 0_usize;
@@ -1469,7 +1472,7 @@ fn read_drawing(xml: &[u8], limits: &Limits) -> Result<(Vec<DrawnShape>, bool)> 
             max_input,
         ));
     }
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
     let mut shapes = Vec::new();

@@ -724,7 +724,7 @@ const MCE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006
 /// namespace declaration (LibreOffice declares it on every root) carries no
 /// alternate content and is admitted, as on the source-backed path.
 fn reject_presentation_mce_use(xml: &[u8]) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     loop {
         let (namespace, event) = reader
@@ -771,7 +771,7 @@ fn reject_presentation_mce_use(xml: &[u8]) -> Result<()> {
 /// instruction. Edges out of the slide are admitted by
 /// [`removal_layout_edge`]; edges into it by the incoming-owner proof.
 pub(crate) fn validate_removal_slide_surface(xml: &[u8]) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     let mut root_seen = false;
     loop {
@@ -839,7 +839,7 @@ fn validate_presentation_bindings(
     expected_bindings: usize,
     sections: bool,
 ) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     let mut selected_bindings = 0_usize;
     // Depth inside a subtree that cannot name slides: the default text style

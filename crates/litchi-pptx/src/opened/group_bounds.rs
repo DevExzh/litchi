@@ -299,7 +299,7 @@ fn append_edits(
     groups: &BTreeMap<usize, Fit>,
     edits: &mut Vec<Replacement>,
 ) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     let mut stack = Vec::new();
     let mut edited = BTreeMap::<usize, u8>::new();

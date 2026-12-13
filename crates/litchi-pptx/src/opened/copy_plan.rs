@@ -964,7 +964,7 @@ impl XmlSurface {
 
 fn validate_xml_surface(xml: &[u8], surface: XmlSurface) -> Result<()> {
     reject_mce(xml, surface.label())?;
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     let mut root_seen = false;
     loop {
@@ -1100,7 +1100,7 @@ fn allowed_surface_attribute_namespace(surface: XmlSurface, value: &[u8]) -> boo
 }
 
 pub(super) fn reject_mce(xml: &[u8], context: &'static str) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     loop {
         let (namespace, event) = reader

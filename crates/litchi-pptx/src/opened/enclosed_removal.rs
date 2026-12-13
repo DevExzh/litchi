@@ -26,7 +26,7 @@ use crate::{Error, Result};
 /// document order. The tree's own properties and extension list are not
 /// shapes.
 fn shape_tree_children(xml: &[u8], nested: bool) -> Result<Vec<Range<usize>>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
     // Whether the open elements at depths 2 and 3 are `p:cSld` and its

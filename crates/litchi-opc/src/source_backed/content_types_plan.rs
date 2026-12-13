@@ -306,7 +306,7 @@ impl<'source> ContentTypesPlan<'source> {
             })?;
         matched_defaults.resize(default_removals.len(), false);
 
-        let mut reader = NsReader::from_reader(source);
+        let mut reader = NsReader::strict(source);
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = true;
         // Removal spans are byte offsets into `source`, whose leading

@@ -310,7 +310,7 @@ pub(super) fn parse_edges(
                 })
         })
         .transpose()?;
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let mut layout = false;
     let mut edges = Vec::new();
     loop {

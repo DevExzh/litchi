@@ -167,7 +167,7 @@ enum RootPhase {
 }
 
 fn insert_frame(xml: &[u8], fragment: &[u8]) -> Result<Vec<u8>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
     let mut phase = RootPhase::Prolog;
@@ -264,7 +264,7 @@ fn insert_frame(xml: &[u8], fragment: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn next_shape_id(xml: &[u8]) -> Result<u32> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let mut maximum = 1u32;
     loop {
         let decoder = reader.decoder();

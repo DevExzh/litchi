@@ -551,7 +551,7 @@ fn empty_container_after_removal(
     }
     // Namespace declarations and the selected extension's discriminator belong
     // to the wrapper. Other attributes are opaque metadata and retain it.
-    let mut reader = NsReader::from_reader(&xml[container.start..open_end]);
+    let mut reader = NsReader::strict(&xml[container.start..open_end]);
     let Event::Start(element) = reader.read_event().map_err(xml_error)? else {
         return Err(invalid("Theme container opening tag is missing"));
     };
@@ -1850,7 +1850,7 @@ fn family_root_open_range(bytes: &[u8]) -> Result<Range<usize>> {
     let bom_len = ReaderOrigin::of(bytes).skipped();
     let parse_bytes = &bytes[bom_len..];
     let origin = ReaderOrigin::of(parse_bytes);
-    let mut reader = NsReader::from_reader(parse_bytes);
+    let mut reader = NsReader::strict(parse_bytes);
     reader.config_mut().trim_text(false);
     loop {
         let start = position(&reader, origin, bom_len)?;

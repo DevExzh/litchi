@@ -1818,7 +1818,7 @@ fn validate_payload_root(
     limits: EditOptions,
     allow_inherited_namespace: bool,
 ) -> Result<()> {
-    let mut reader = NsReader::from_reader(payload);
+    let mut reader = NsReader::strict(payload);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader
@@ -1939,7 +1939,7 @@ fn validate_payload_namespace_grammar(
     limits: EditOptions,
     allow_inherited_namespace: bool,
 ) -> Result<()> {
-    let mut reader = NsReader::from_reader(payload);
+    let mut reader = NsReader::strict(payload);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader.config_mut().check_comments = true;

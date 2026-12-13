@@ -42,7 +42,7 @@ pub(super) fn same_property_element(
         return Ok(true);
     }
     let reader = |xml| {
-        let mut r = NsReader::from_reader(xml);
+        let mut r = NsReader::strict(xml);
         if let Some(scope) = scope {
             *r.resolver_mut() = scope.clone();
         }

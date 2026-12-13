@@ -461,7 +461,7 @@ fn add_workspace_bytes(total: &mut usize, relationships: &litchi_opc::Relationsh
 }
 
 fn strict_presentation(xml: &[u8]) -> Result<bool> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     loop {
         let (namespace, event) = reader
             .read_resolved_event()
@@ -644,7 +644,7 @@ fn reserve_relationship_targets(
     owner: &PackURI,
     used: &mut HashSet<usize>,
 ) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     loop {
         let (_namespace, event) = reader
@@ -823,7 +823,7 @@ fn next_relationship_id(package: &Package, root: &[u8]) -> Result<String> {
 
 fn root_relationship_ids(root: &[u8]) -> Result<HashSet<String>> {
     let mut output = HashSet::new();
-    let mut reader = NsReader::from_reader(root);
+    let mut reader = NsReader::strict(root);
     reader.config_mut().trim_text(false);
     loop {
         let (_namespace, event) = reader

@@ -1082,7 +1082,7 @@ fn validate_source_xml_with_policy(
     })?;
     consume_work_from_context(context, bytes.len())?;
     let _validation_memory = reserve_xml_validation_memory(context, bytes.len())?;
-    let mut reader = NsReader::from_reader(bytes);
+    let mut reader = NsReader::strict(bytes);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader.config_mut().check_comments = true;

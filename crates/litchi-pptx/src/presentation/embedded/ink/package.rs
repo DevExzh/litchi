@@ -196,7 +196,7 @@ fn insert_into_shape_tree(xml: &[u8], fragment: &[u8]) -> Result<Vec<u8>> {
             super::codec::MAX_SLIDE_BYTES,
         ));
     }
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
     let mut nodes = 0usize;

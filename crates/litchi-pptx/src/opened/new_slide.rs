@@ -118,7 +118,7 @@ const fn inheritance_kind(kind: PlaceholderKind) -> PlaceholderKind {
 
 /// The attributes of a shape fragment's `p:nv*Pr/p:nvPr/p:ph`.
 fn attributes(fragment: &[u8]) -> Result<Option<Planned>> {
-    let mut reader = NsReader::from_reader(fragment);
+    let mut reader = NsReader::strict(fragment);
     let mut open: Vec<Vec<u8>> = Vec::new();
     loop {
         let (namespace, event) = reader

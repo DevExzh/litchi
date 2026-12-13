@@ -426,7 +426,7 @@ impl CellIndex {
         let mut reader = quick_xml::Reader::from_reader(&frame[tag.clone()]);
         let mut scope = self.table_scope.clone();
         if let Event::Start(tag) = reader.read_event()? {
-            crate::namespace::push_bindings(&mut scope, &tag, tag.decoder())
+            crate::namespace::push_edit_bindings(&mut scope, &tag, tag.decoder())
                 .map_err(|e| Error::Xml(e.to_string()))?;
         }
         Ok(std::borrow::Cow::Owned(scope))
@@ -442,7 +442,7 @@ pub(crate) fn cell_index(xml: &[u8], frame: Range<usize>) -> Result<CellIndex> {
             .offset(position)
             .ok_or_else(|| invalid("table cell offset overflow"))
     };
-    let mut reader = NsReader::from_reader(fragment);
+    let mut reader = NsReader::strict(fragment);
     *reader.resolver_mut() = scope;
     let mut table_scope = None;
     let mut rows = Vec::new();
@@ -531,7 +531,7 @@ fn read_grid_with_fragment_fallback(
     allow_fragment_fallback: bool,
 ) -> Result<Grid> {
     let origin = ReaderOrigin::of(xml);
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().check_end_names = true;
     let mut stack: Vec<(GridNode, usize)> = Vec::new();
     let mut grid = Grid::default();
