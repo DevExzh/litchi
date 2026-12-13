@@ -1538,12 +1538,20 @@ pub(crate) fn shape_text_skeleton_with_limits(
     xml: &[u8],
     shape_limits: crate::shape::Limits,
 ) -> Result<[u8; 32]> {
+    try_shape_text_skeleton(xml, shape_limits)?
+        .ok_or_else(|| invalid("source patch text proof cannot select MCE branches"))
+}
+
+/// A rewritten scene can have valid text without direct source spans.
+/// Its shape slots cannot prove the XML pair for durable transport.
+pub(crate) fn try_shape_text_skeleton(
+    xml: &[u8],
+    shape_limits: crate::shape::Limits,
+) -> Result<Option<[u8; 32]>> {
     use sha2::{Digest, Sha256};
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     if scene.is_rewritten() {
-        return Err(invalid(
-            "source patch text proof cannot select MCE branches",
-        ));
+        return Ok(None);
     }
     let mut owners = Vec::new();
     owners
@@ -1592,7 +1600,7 @@ pub(crate) fn shape_text_skeleton_with_limits(
         }
     }
     hash.update(text_span_bytes(xml, cursor..xml.len())?);
-    Ok(hash.finalize().into())
+    Ok(Some(hash.finalize().into()))
 }
 
 /// Fold a trailing sequence of identical, ordinary paragraphs. The shape

@@ -1210,8 +1210,31 @@ fn published_shape_edits_and_transfers_replay_in_both_directions() {
                     continue;
                 }
                 let (after, patch) = edit.commit().unwrap().into_parts();
-                assert_published_source_patch(&source, &after, &patch);
-                published += 1;
+                if op == 1
+                    && source
+                        .presentation()
+                        .unwrap()
+                        .slide(0)
+                        .unwrap()
+                        .scene()
+                        .unwrap()
+                        .is_rewritten()
+                {
+                    for direction in [&patch, &patch.inverse()] {
+                        let error = direction.to_bytes().unwrap_err();
+                        let refusal = error.refusal().unwrap();
+                        assert_eq!(
+                            refusal.kind(),
+                            litchi_core::edit::RefusalKind::UnsupportedOperation
+                        );
+                        assert_eq!(refusal.operation(), "set_shape_texts");
+                    }
+                    let undo = after.apply(&patch.inverse()).unwrap().into_package();
+                    assert!(undo.to_bytes().unwrap() == bytes);
+                } else {
+                    assert_published_source_patch(&source, &after, &patch);
+                    published += 1;
+                }
             }
             let mut edit = destination.edit().unwrap();
             if edit.transfer_shape(&other, 0usize, index, 0usize).is_err() {

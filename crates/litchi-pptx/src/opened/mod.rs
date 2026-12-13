@@ -135,7 +135,7 @@ pub(crate) use transaction::{
 pub(crate) use xml::{
     SingleTextCache, insert_slide_binding, reorder_slide_bindings, shape_text_skeleton_with_limits,
     stage_shape_removal_from, stage_shape_texts_with_limits, strip_appended_text_boxes_with_limits,
-    validate_slide_bindings,
+    try_shape_text_skeleton, validate_slide_bindings,
 };
 pub(crate) use xml::{
     remove_slide_binding, slide_binding_removal_spans, validate_slide_catalog_delta,

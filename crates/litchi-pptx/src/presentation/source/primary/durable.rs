@@ -575,18 +575,7 @@ pub(super) fn prove_pair_with_limits(
     }
     // Old wire versions retain their original shape-only proof grammar.
     if !shape_removals {
-        let before_skeleton = crate::opened::shape_text_skeleton_with_limits(before, shape_limits)?;
-        let after_skeleton = crate::opened::shape_text_skeleton_with_limits(after, shape_limits)?;
-        return Ok(before_skeleton == after_skeleton
-            || validate_property_surface(
-                before,
-                after,
-                before_skeleton,
-                after_skeleton,
-                context,
-                false,
-                shape_limits,
-            )?);
+        return validate_property_surface(before, after, context, false, shape_limits);
     }
 
     // The expanded envelope admits managed slide attributes. A matching
@@ -599,15 +588,9 @@ pub(super) fn prove_pair_with_limits(
     }
     let normalized_before = crate::opened::normalize_slide_properties(before)?;
     let normalized_after = crate::opened::normalize_slide_properties(after)?;
-    let before_skeleton =
-        crate::opened::shape_text_skeleton_with_limits(&normalized_before, shape_limits)?;
-    let after_skeleton =
-        crate::opened::shape_text_skeleton_with_limits(&normalized_after, shape_limits)?;
     validate_property_surface(
         &normalized_before,
         &normalized_after,
-        before_skeleton,
-        after_skeleton,
         context,
         true,
         shape_limits,
@@ -620,12 +603,16 @@ pub(super) fn prove_pair_with_limits(
 fn validate_property_surface(
     before: &[u8],
     after: &[u8],
-    before_skeleton: [u8; 32],
-    after_skeleton: [u8; 32],
     context: Option<&litchi_core::ExecutionContext>,
     shape_removals: bool,
     shape_limits: crate::shape::Limits,
 ) -> Result<bool> {
+    let (Some(before_skeleton), Some(after_skeleton)) = (
+        crate::opened::try_shape_text_skeleton(before, shape_limits)?,
+        crate::opened::try_shape_text_skeleton(after, shape_limits)?,
+    ) else {
+        return Ok(false);
+    };
     if before_skeleton == after_skeleton {
         return Ok(true);
     }

@@ -502,3 +502,52 @@ fn formatting_and_appending_a_multiline_box_work_in_either_order() {
         );
     }
 }
+
+#[test]
+fn a_rewritten_text_scene_is_local_in_both_orders() {
+    for (input, slide) in [
+        (
+            include_bytes!(
+                "../../../test-data/libreoffice-core/sd/qa/unit/data/pptx/slide-section-test.pptx"
+            )
+            .as_slice(),
+            0usize,
+        ),
+        (
+            include_bytes!(
+                "../../../test-data/office-interop/libreoffice-resaved/shapes-litchi.pptx"
+            )
+            .as_slice(),
+            1usize,
+        ),
+    ] {
+        let source = Package::from_read_at(Arc::new(OwnedSource::new(input.to_vec()))).unwrap();
+        for local_first in [true, false] {
+            let mut edit = source.edit().unwrap();
+            if local_first {
+                stage(&mut edit, "set_slide_transition").unwrap();
+            }
+            edit.set_shape_text(slide, 0usize, "fresh").unwrap();
+            if !local_first {
+                stage(&mut edit, "set_slide_transition").unwrap();
+            }
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            assert!(after.to_bytes().unwrap() != input);
+            let operation = if slide == 0 && !local_first {
+                "set_shape_texts"
+            } else {
+                "set_slide_transition"
+            };
+            assert_refused(&patch, operation);
+            assert!(
+                after
+                    .apply(&patch.inverse())
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap()
+                    == input
+            );
+        }
+    }
+}
