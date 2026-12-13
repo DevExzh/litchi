@@ -66,6 +66,20 @@ class RenderingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected publication failure"):
                 gate.check(("input.rtf", "doc", "ok"), args)
 
+    def test_post_write_refusal_requires_the_exact_loss_reason(self):
+        normal = (0, {"findings_retained": 0, "findings_omitted": 0})
+        loss = "conversion refused a loss: Sections Degraded at Document: "
+        refused = (5, {"error": loss + "OutputNotEquivalent"})
+        args = SimpleNamespace(cli="unused")
+        for expected in ("readback", "valid"):
+            with patch.object(gate, "convert", side_effect=[normal, refused]):
+                self.assertEqual(gate.check(("input.rtf", "doc", expected), args), "readback")
+        wrong = (5, {"error": loss + "UnverifiedRendering"})
+        for expected, failure in (("required", refused), ("readback", wrong)):
+            with patch.object(gate, "convert", side_effect=[normal, failure]):
+                with self.assertRaisesRegex(ValueError, "unexpected strict failure"):
+                    gate.check(("input.rtf", "doc", expected), args)
+
     def test_local_ink_below_the_global_threshold(self):
         plain = Image.new("RGB", (512, 512), "white")
         plain.paste("black", (0, 0, 500, 45))

@@ -159,4 +159,22 @@ def contexts(directory: Path):
                 data = r"{\rtf1\ansi " + data + "}"
             path.write_text(data, encoding="utf-8")
             for target in ("docx", "doc"):
-                yield path, target, "refuse" if path.stem.endswith("-docx") and target == "doc" else expected
+                if path.stem.endswith("-docx") and target == "doc":
+                    yield path, target, "refuse"
+                elif expected == "required" and (
+                    # Missing widow control, font resources or mark formatting.
+                    name.endswith(".fodt") or name.startswith("font-") or name == "language"
+                    or (target == "docx" and name == "size")
+                    # Binary tab intervals, hanging geometry and section width.
+                    or (target == "doc" and name in {"tabs", "decimal", "table"})
+                ):
+                    yield path, target, "readback"
+                else:
+                    yield path, target, expected
+
+    # The same paragraph with explicit widow control agrees on both sides.
+    path = directory / "explicit-widows.fodt"
+    path.write_text(direct("paragraph", 'fo:widows="2" fo:orphans="2"',
+                           '<text:p text:style-name="Direct">Text</text:p>'), encoding="utf-8")
+    for target in ("docx", "doc"):
+        yield path, target, "required"
