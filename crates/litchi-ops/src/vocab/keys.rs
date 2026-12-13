@@ -87,16 +87,16 @@ pub const AXIS_COLOR: PropKey<Color> = PropKey::new("axisColor");
 /// `axisCount` (int, read only): chart in odc.
 pub const AXIS_COUNT: PropKey<i64> = PropKey::new("axisCount");
 
-/// `axisMax` (number): chart in docx, pptx, xlsx.
+/// `axisMax` (number): chart in docx, pptx, xlsb, xlsx.
 pub const AXIS_MAX: PropKey<f64> = PropKey::new("axisMax");
 
-/// `axisMin` (number): chart in docx, pptx, xlsx.
+/// `axisMin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const AXIS_MIN: PropKey<f64> = PropKey::new("axisMin");
 
 /// `axisPosition` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const AXIS_POSITION: PropKey<Text> = PropKey::new("axisPosition");
 
-/// `axisTitle` (string): chart in docx, pptx, xlsx.
+/// `axisTitle` (string): chart in docx, pptx, xlsb, xlsx.
 pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
 
 /// `background` (string, read only): slide in ppt, pptx.
@@ -2223,15 +2223,15 @@ pub mod chart {
     pub const AXIS_COUNT: PropKey<i64> = PropKey::new("axisCount");
 
     /// `axisMax` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const AXIS_MAX: PropKey<f64> = PropKey::new("axisMax");
 
     /// `axisMin` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const AXIS_MIN: PropKey<f64> = PropKey::new("axisMin");
 
     /// `axisTitle` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
 
     /// `binCount` (int), scoped to the `chart` element.
@@ -2335,7 +2335,7 @@ pub mod chart {
     pub const LINE_WIDTH: PropKey<f64> = PropKey::new("lineWidth");
 
     /// `majorUnit` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const MAJOR_UNIT: PropKey<f64> = PropKey::new("majorUnit");
 
     /// `marker` (string), scoped to the `chart` element.
