@@ -822,7 +822,7 @@ fn pad_member_payload(archive: &[u8], name: &str, padding: usize) -> Vec<u8> {
     splice_member_payload(archive, name, false, &vec![0; padding])
 }
 
-/// Insert `inserted` at the start or the end of a sized member's compressed
+/// Insert `inserted` at the start or the end of a member's compressed
 /// payload, growing its declared compressed size and moving every later
 /// offset.
 fn splice_member_payload(archive: &[u8], name: &str, at_start: bool, inserted: &[u8]) -> Vec<u8> {
@@ -834,16 +834,19 @@ fn splice_member_payload(archive: &[u8], name: &str, at_start: bool, inserted: &
     for entry in zip.entries() {
         let entry = entry.expect("central record");
         if entry.file_path().as_ref() == name.as_bytes() {
-            assert!(
-                !entry.has_data_descriptor(),
-                "the helper pads sized members"
-            );
             let (start, end) = zip
                 .get_entry(entry.wayfinder())
                 .expect("local entry")
                 .compressed_data_range();
+            let size_offset = if entry.has_data_descriptor() {
+                let descriptor = usize::try_from(end).expect("offset");
+                assert_eq!(u32_at(archive, descriptor), 0x0807_4b50);
+                descriptor + 8
+            } else {
+                usize::try_from(entry.local_header_offset()).expect("offset") + 18
+            };
             target = Some((
-                usize::try_from(entry.local_header_offset()).expect("offset"),
+                size_offset,
                 usize::try_from(entry.central_directory_offset()).expect("offset"),
                 usize::try_from(if at_start { start } else { end }).expect("offset"),
             ));
@@ -851,7 +854,7 @@ fn splice_member_payload(archive: &[u8], name: &str, at_start: bool, inserted: &
     }
     // Every offset at or after the insertion point moves; the member's own
     // local header precedes it.
-    let (local, central, payload_end) = target.expect("the member exists");
+    let (size_offset, central, payload_end) = target.expect("the member exists");
     let grow = |bytes: &mut [u8], offset: usize| {
         let value = u32_at(bytes, offset) + u32::try_from(padding).expect("padding");
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -859,7 +862,6 @@ fn splice_member_payload(archive: &[u8], name: &str, at_start: bool, inserted: &
     let mut output = archive[..payload_end].to_vec();
     output.extend_from_slice(inserted);
     output.extend_from_slice(&archive[payload_end..]);
-    grow(&mut output, local + 18);
     let shift = |offset: usize| {
         if offset >= payload_end {
             offset + padding
@@ -867,6 +869,7 @@ fn splice_member_payload(archive: &[u8], name: &str, at_start: bool, inserted: &
             offset
         }
     };
+    grow(&mut output, shift(size_offset));
     let central = shift(central);
     grow(&mut output, central + 20);
     // Every central record whose local header follows the payload moves.
@@ -1537,4 +1540,41 @@ fn with_legacy_producer(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     opc.write_to(&mut out)?;
     Ok(out)
+}
+
+#[test]
+fn slide_copy_rejects_irreversible_member_encoding_during_planning() -> Result<()> {
+    let source = Package::from_reader(std::io::Cursor::new(authored("source", 3)?))?;
+    let original = authored("destination", 2)?;
+    // Prepend one empty Deflate block without changing the member payload.
+    let reencode = |member| splice_member_payload(&original, member, true, &[0, 0, 0, 0xff, 0xff]);
+    for member in [
+        "ppt/presentation.xml",
+        "ppt/_rels/presentation.xml.rels",
+        "[Content_Types].xml",
+    ] {
+        let bytes = reencode(member);
+        let destination = Package::from_reader(std::io::Cursor::new(bytes.clone()))?;
+        assert_refused_kind!(
+            plan_copy(&source, &destination),
+            litchi_core::edit::RefusalKind::UnsupportedContent
+        );
+        assert_eq!(destination.to_bytes()?, bytes);
+    }
+    let bytes = reencode("ppt/theme/theme1.xml");
+    let destination = Package::from_reader(std::io::Cursor::new(bytes.clone()))?;
+    let plan = plan_copy(&source, &destination)?;
+    let patch = plan.patch();
+    let changed = destination
+        .apply_cross_slide_copy(&source, patch)?
+        .into_package();
+    let inverse = crate::cross_slide_copy::Patch::from_bytes(
+        &patch.inverse().to_bytes()?,
+        crate::opened::Limits::default(),
+    )?;
+    let restored = changed
+        .apply_cross_slide_copy(&source, &inverse)?
+        .into_package();
+    assert_eq!(restored.to_bytes()?, bytes);
+    Ok(())
 }

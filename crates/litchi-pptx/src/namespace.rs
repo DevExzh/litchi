@@ -1,5 +1,7 @@
 //! `PresentationML` namespace and relationship decoding helpers.
 
+pub(crate) mod reader;
+
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};

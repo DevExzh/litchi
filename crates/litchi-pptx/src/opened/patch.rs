@@ -1511,7 +1511,7 @@ fn apply_with_revision(
     Ok(snapshot)
 }
 
-fn applied_with_revision(
+pub(super) fn applied_with_revision(
     package: &OpcPackage,
     patch: &Patch,
     result_revision: Option<[u8; 32]>,

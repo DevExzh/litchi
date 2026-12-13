@@ -67,7 +67,20 @@ impl Patch {
     /// Encode a bounded exact source patch for replay after reopening its
     /// source.  The stable catalog keys are physical identities, so all wire
     /// positions continue to refer to the same slide after a reorder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Refused`] with the operation name for source-local
+    /// edits outside the durable grammar. The edited package can still be
+    /// saved, and the in-memory patch retains its original semantics.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        if let Some(operation) = self.local_only {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedOperation,
+                operation,
+                "this edit cannot be replayed from a durable patch. Save the edited presentation instead",
+            ));
+        }
         if !self.shape_removals {
             if let PatchData::Topology(data) = &self.data {
                 return data.to_bytes();
@@ -161,6 +174,7 @@ impl Patch {
             || bytes.starts_with(super::topology_wire::DEPENDENT_MAGIC)
         {
             return Ok(Self {
+                local_only: None,
                 shape_removals,
                 data: PatchData::Topology(Arc::new(super::topology::Patch::from_bytes(bytes)?)),
                 encoded_len_cache: Arc::new(OnceLock::new()),
@@ -269,6 +283,7 @@ impl Patch {
             });
         }
         Ok(Self {
+            local_only: None,
             shape_removals,
             data: PatchData::Durable(Data {
                 root,
@@ -363,7 +378,7 @@ pub(super) fn apply(package: &Package, data: &Data, shape_removals: bool) -> Res
     let changed = package.root.as_bytes() != data.after_root.as_slice()
         || package.order.as_ref() != data.after_order.as_ref()
         || !data.changes.is_empty();
-    if changed && package.owner.package.has_signature_infrastructure() {
+    if changed && package.owner.has_signature_infrastructure() {
         return Err(litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy.into());
     }
     let reservation = if changed {
@@ -445,6 +460,40 @@ pub(super) fn validate_pair_with_limits(
     shape_limits: crate::shape::Limits,
     transition_limits: crate::transition::Limits,
 ) -> Result<()> {
+    if prove_pair_with_limits(
+        before,
+        after,
+        limits,
+        context,
+        shape_removals,
+        shape_limits,
+        transition_limits,
+    )? {
+        Ok(())
+    } else {
+        Err(outside_surface(shape_removals))
+    }
+}
+
+pub(super) fn outside_surface(shape_removals: bool) -> Error {
+    invalid(if shape_removals {
+        "patch changes XML outside editable shape properties or shape removal"
+    } else {
+        "patch changes XML outside editable shape properties"
+    })
+}
+
+/// A false result distinguishes an unsupported XML change from invalid
+/// input, exhausted limits and other failures, which remain errors.
+pub(super) fn prove_pair_with_limits(
+    before: &[u8],
+    after: &[u8],
+    limits: Option<litchi_opc::SourceLimits>,
+    context: Option<&litchi_core::ExecutionContext>,
+    shape_removals: bool,
+    shape_limits: crate::shape::Limits,
+    transition_limits: crate::transition::Limits,
+) -> Result<bool> {
     let _proof_reservation = context
         .map(|context| {
             let maximum = crate::opened::Limits::default().max_patch_bytes();
@@ -484,6 +533,11 @@ pub(super) fn validate_pair_with_limits(
                 })
         })
         .transpose()?;
+    // A text or geometry proof can otherwise skip the identity scan entirely.
+    // Do not authorize replay against an undecodable declaration.
+    for xml in [before, after] {
+        crate::namespace::reader::referenced_declarations(xml)?;
+    }
     // Prove removals and the resulting group coordinates on the source XML.
     if shape_removals {
         if let Some(limits) = limits {
@@ -498,7 +552,7 @@ pub(super) fn validate_pair_with_limits(
             shape_limits,
             transition_limits,
         )? {
-            return Ok(());
+            return Ok(true);
         }
     }
     for xml in [before, after] {
@@ -521,24 +575,7 @@ pub(super) fn validate_pair_with_limits(
     }
     // Old wire versions retain their original shape-only proof grammar.
     if !shape_removals {
-        let before_skeleton = crate::opened::shape_text_skeleton_with_limits(before, shape_limits)?;
-        let after_skeleton = crate::opened::shape_text_skeleton_with_limits(after, shape_limits)?;
-        if before_skeleton == after_skeleton
-            || validate_property_surface(
-                before,
-                after,
-                before_skeleton,
-                after_skeleton,
-                context,
-                false,
-                shape_limits,
-            )?
-        {
-            return Ok(());
-        }
-        return Err(invalid(
-            "patch changes XML outside editable shape properties",
-        ));
+        return validate_property_surface(before, after, context, false, shape_limits);
     }
 
     // The expanded envelope admits managed slide attributes. A matching
@@ -547,28 +584,17 @@ pub(super) fn validate_pair_with_limits(
     if crate::opened::slide_properties_skeleton(before)?
         == crate::opened::slide_properties_skeleton(after)?
     {
-        return Ok(());
+        return Ok(true);
     }
     let normalized_before = crate::opened::normalize_slide_properties(before)?;
     let normalized_after = crate::opened::normalize_slide_properties(after)?;
-    let before_skeleton =
-        crate::opened::shape_text_skeleton_with_limits(&normalized_before, shape_limits)?;
-    let after_skeleton =
-        crate::opened::shape_text_skeleton_with_limits(&normalized_after, shape_limits)?;
-    if validate_property_surface(
+    validate_property_surface(
         &normalized_before,
         &normalized_after,
-        before_skeleton,
-        after_skeleton,
         context,
         true,
         shape_limits,
-    )? {
-        return Ok(());
-    }
-    Err(invalid(
-        "patch changes XML outside editable shape properties or shape removal",
-    ))
+    )
 }
 
 /// Apply the existing bounded text, geometry, append, and optional removal
@@ -577,12 +603,16 @@ pub(super) fn validate_pair_with_limits(
 fn validate_property_surface(
     before: &[u8],
     after: &[u8],
-    before_skeleton: [u8; 32],
-    after_skeleton: [u8; 32],
     context: Option<&litchi_core::ExecutionContext>,
     shape_removals: bool,
     shape_limits: crate::shape::Limits,
 ) -> Result<bool> {
+    let (Some(before_skeleton), Some(after_skeleton)) = (
+        crate::opened::try_shape_text_skeleton(before, shape_limits)?,
+        crate::opened::try_shape_text_skeleton(after, shape_limits)?,
+    ) else {
+        return Ok(false);
+    };
     if before_skeleton == after_skeleton {
         return Ok(true);
     }
