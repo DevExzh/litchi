@@ -145,7 +145,7 @@ impl ElementKind for Kind {
             "slidezoom" | "zoom" => Self::Zoom,
             "3dmodel" | "model3d" => Self::Model3d,
             "layout" | "slidelayout" => Self::SlideLayout,
-            "slidemaster" => Self::SlideMaster,
+            "slidemaster" | "slideMaster" => Self::SlideMaster,
             "theme" => Self::Theme,
             "modern-comment" | "moderncomment" | "thread" | "threadedcomment" => {
                 Self::ModernComment
@@ -157,7 +157,7 @@ impl ElementKind for Kind {
             "axis" => Self::Axis,
             "col" | "column" => Self::Col,
             "noteslide" => Self::NoteSlide,
-            "notesmaster" => Self::NotesMaster,
+            "notesmaster" | "notesMaster" => Self::NotesMaster,
             _ => return None,
         })
     }
@@ -925,11 +925,15 @@ static MODEL3D_GAP: GapSpec = element_gap(
     "wontfix: PPTX-only",
     "3D models are PowerPoint 2019 OOXML objects; the legacy binary format has no 3D-model record",
 );
-static MASTER_GAP: GapSpec = element_gap(
-    "slideMaster",
-    "PPT main and title masters as nodes",
-    "legacy PPT master records are not exposed as navigable nodes",
-);
+const MASTER_PROPS: &[PropSpec] = &[
+    PropSpec::new("masterId", ValueType::Int),
+    PropSpec::new("masterType", ValueType::Text),
+    PropSpec::new("parentMasterId", ValueType::Int),
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("persistId", ValueType::Int),
+    PropSpec::new("titleSizePt", ValueType::Int),
+    PropSpec::new("bodySizePt", ValueType::Int),
+];
 static LAYOUT_GAP: GapSpec = element_gap(
     "slideLayout",
     "PPT layouts as nodes",
@@ -965,11 +969,10 @@ static NOTE_SLIDE_GAP: GapSpec = element_gap(
     "not supported yet",
     "legacy PPT notes slides are not exposed as navigable nodes",
 );
-static NOTES_MASTER_GAP: GapSpec = element_gap(
-    "notesMaster",
-    "not supported yet",
-    "legacy PPT notes masters are not exposed as navigable nodes",
-);
+const NOTES_MASTER_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("persistId", ValueType::Int),
+];
 
 static PICTURE_MEDIA_GAP: GapSpec = property_gap(
     "picture",
@@ -1251,14 +1254,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/slide[N]/model3d[N]"],
             &MODEL3D_GAP,
         ),
-        gap(
+        element(
             Kind::SlideMaster,
             "slideMaster",
             &["slidemaster"],
             &[Kind::Presentation],
-            TREE,
-            &["/slidemaster[N]"],
-            &MASTER_GAP,
+            &[],
+            &[],
+            &["/slideMaster[N]"],
+            MASTER_PROPS,
         ),
         gap(
             Kind::SlideLayout,
@@ -1361,14 +1365,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/slide[N]/noteSlide"],
             &NOTE_SLIDE_GAP,
         ),
-        gap(
+        element(
             Kind::NotesMaster,
             "notesMaster",
             &["notesmaster"],
             &[Kind::Presentation],
             &[],
+            &[],
             &["/notesMaster"],
-            &NOTES_MASTER_GAP,
+            NOTES_MASTER_PROPS,
         ),
     ],
     gaps: &[

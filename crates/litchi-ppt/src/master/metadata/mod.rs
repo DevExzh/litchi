@@ -367,3 +367,28 @@ impl RecordCommit {
 }
 
 crate::scoped::family!("master-metadata");
+
+impl super::Master<'_> {
+    /// The optional name stored on a main or title master.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a duplicate or malformed name.
+    pub fn name(self) -> RecordResult<Option<Name>> {
+        match self {
+            Self::Main(main) => codec::read(Context::Main, main.record()),
+            Self::Title(title) => codec::read(Context::Title, title.record()),
+        }
+    }
+}
+
+impl super::Notes<'_> {
+    /// The optional name stored on the notes master.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a duplicate or malformed name.
+    pub fn name(&self) -> RecordResult<Option<Name>> {
+        codec::read(Context::Notes, self.record())
+    }
+}

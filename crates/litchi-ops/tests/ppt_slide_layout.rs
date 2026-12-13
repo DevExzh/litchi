@@ -136,3 +136,43 @@ fn missing_timing_is_inserted_once_with_effect_speed_and_automatic_advance() {
         assert!(source.to_bytes().unwrap() == SHAPES);
     }
 }
+
+#[test]
+fn master_nodes_resolve_the_slide_and_title_master_references() {
+    for file in owners(MASTERS) {
+        let masters = file
+            .query("slideMaster")
+            .unwrap()
+            .map(|result| {
+                let node = result.unwrap();
+                let direct = file.get(node.path().to_string().as_str()).unwrap();
+                direct
+                    .view()
+                    .format()
+                    .unwrap()
+                    .map(|p| (p.key().to_string(), p.value().to_string()))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(masters.len(), 3);
+        assert_eq!(masters[0]["masterId"], prop(&file, "masterId"));
+        assert_eq!(masters[0]["masterType"], "main");
+        assert!(masters[0]["bodySizePt"].parse::<u32>().unwrap() > 0);
+        assert_eq!(masters[2]["masterType"], "title");
+        assert_eq!(masters[2]["parentMasterId"], masters[1]["masterId"]);
+        assert_eq!(file.query("notesMaster").unwrap().count(), 0);
+    }
+    for file in owners(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/basic_test_ppt_file.ppt"
+    )) {
+        let notes = file.get("/notesMaster").unwrap();
+        assert!(
+            notes
+                .view()
+                .format()
+                .unwrap()
+                .any(|v| v.key() == "persistId")
+        );
+        assert_eq!(file.query("notesMaster").unwrap().count(), 1);
+    }
+}

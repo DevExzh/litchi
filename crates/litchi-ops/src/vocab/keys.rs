@@ -129,6 +129,9 @@ pub const BIN_SIZE: PropKey<f64> = PropKey::new("binSize");
 /// `bodyFont` (string): theme in ppt, pptx.
 pub const BODY_FONT: PropKey<Text> = PropKey::new("bodyFont");
 
+/// `bodySizePt` (int, read only): slideMaster in ppt.
+pub const BODY_SIZE_PT: PropKey<i64> = PropKey::new("bodySizePt");
+
 /// `bold` (bool): endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, shape, style, tc in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
@@ -684,7 +687,7 @@ pub const LAYER: PropKey<Text> = PropKey::new("layer");
 /// `layoutId` (string, read only): smartart in docx, pptx.
 pub const LAYOUT_ID: PropKey<Text> = PropKey::new("layoutId");
 
-/// `layoutType` (string, read only): slide in pptx.
+/// `layoutType` (string): slide in ppt, pptx.
 pub const LAYOUT_TYPE: PropKey<Text> = PropKey::new("layoutType");
 
 /// `leftChars` (int): paragraph, style in docx.
@@ -792,8 +795,14 @@ pub const MARKER_SIZE: PropKey<i64> = PropKey::new("markerSize");
 /// `master` (string, read only): page, slide in odg, odp.
 pub const MASTER: PropKey<Text> = PropKey::new("master");
 
+/// `masterId` (int): slide, slideMaster in ppt.
+pub const MASTER_ID: PropKey<i64> = PropKey::new("masterId");
+
 /// `masterPage` (string, read only): footer, header in odm, odt, oth.
 pub const MASTER_PAGE: PropKey<Text> = PropKey::new("masterPage");
+
+/// `masterType` (string, read only): slideMaster in ppt.
+pub const MASTER_TYPE: PropKey<Text> = PropKey::new("masterType");
 
 /// `mathvariant` (string): element in odf.
 pub const MATHVARIANT: PropKey<Text> = PropKey::new("mathvariant");
@@ -849,7 +858,7 @@ pub const MTEF: PropKey<Text> = PropKey::new("mtef");
 /// `mute` (bool, read only): audio, video in odp.
 pub const MUTE: PropKey<bool> = PropKey::new("mute");
 
-/// `name` (string): abstractNum, audio, axis, bookmark, chart, column, connector, equation, field, formfield, frame, group, layer, media, namedrange, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `name` (string): abstractNum, audio, axis, bookmark, chart, column, connector, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const NAME: PropKey<Text> = PropKey::new("name");
 
 /// `nameRef` (string, read only): series in odp.
@@ -963,11 +972,17 @@ pub const PARENT_ID: PropKey<i64> = PropKey::new("parentId");
 /// `parentLabelLayout` (string): chart in docx, pptx, xlsx.
 pub const PARENT_LABEL_LAYOUT: PropKey<Text> = PropKey::new("parentLabelLayout");
 
+/// `parentMasterId` (int, read only): slideMaster in ppt.
+pub const PARENT_MASTER_ID: PropKey<i64> = PropKey::new("parentMasterId");
+
 /// `percent` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PERCENT: PropKey<bool> = PropKey::new("percent");
 
 /// `period` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PERIOD: PropKey<Text> = PropKey::new("period");
+
+/// `persistId` (int, read only): notesMaster, slideMaster in ppt.
+pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
 
 /// `placeholderType` (string, read only): placeholder, shape in odp, ppt.
 pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
@@ -1361,6 +1376,9 @@ pub const TITLE: PropKey<Text> = PropKey::new("title");
 
 /// `titlePage` (bool): section in doc, rtf.
 pub const TITLE_PAGE: PropKey<bool> = PropKey::new("titlePage");
+
+/// `titleSizePt` (int, read only): slideMaster in ppt.
+pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
 
 /// `tooltip` (string): cell, group, hyperlink, picture, placeholder, run, shape in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
@@ -4707,6 +4725,19 @@ pub mod notes {
     pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
 }
 
+/// The `notesMaster.*` properties.
+pub mod notes_master {
+    use super::*;
+
+    /// `name` (string, read only), scoped to the `notesMaster` element.
+    /// Declared by ppt.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `persistId` (int, read only), scoped to the `notesMaster` element.
+    /// Declared by ppt.
+    pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
+}
+
 /// The `num.*` properties.
 pub mod num {
     use super::*;
@@ -7403,16 +7434,20 @@ pub mod slide {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `layout` (string), scoped to the `slide` element.
-    /// Declared by keynote, odp, pptx.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const LAYOUT: PropKey<Text> = PropKey::new("layout");
 
-    /// `layoutType` (string, read only), scoped to the `slide` element.
-    /// Declared by pptx.
+    /// `layoutType` (string), scoped to the `slide` element.
+    /// Declared by ppt, pptx.
     pub const LAYOUT_TYPE: PropKey<Text> = PropKey::new("layoutType");
 
     /// `master` (string, read only), scoped to the `slide` element.
     /// Declared by odp.
     pub const MASTER: PropKey<Text> = PropKey::new("master");
+
+    /// `masterId` (int), scoped to the `slide` element.
+    /// Declared by ppt.
+    pub const MASTER_ID: PropKey<i64> = PropKey::new("masterId");
 
     /// `name` (string), scoped to the `slide` element.
     /// Declared by keynote, odp, pptx.
@@ -7480,17 +7515,37 @@ pub mod slide_layout {
 pub mod slide_master {
     use super::*;
 
+    /// `bodySizePt` (int, read only), scoped to the `slideMaster` element.
+    /// Declared by ppt.
+    pub const BODY_SIZE_PT: PropKey<i64> = PropKey::new("bodySizePt");
+
     /// `displayName` (string, read only), scoped to the `slideMaster` element.
     /// Declared by odp.
     pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
 
+    /// `masterId` (int, read only), scoped to the `slideMaster` element.
+    /// Declared by ppt.
+    pub const MASTER_ID: PropKey<i64> = PropKey::new("masterId");
+
+    /// `masterType` (string, read only), scoped to the `slideMaster` element.
+    /// Declared by ppt.
+    pub const MASTER_TYPE: PropKey<Text> = PropKey::new("masterType");
+
     /// `name` (string), scoped to the `slideMaster` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `pageLayout` (string, read only), scoped to the `slideMaster` element.
     /// Declared by odp.
     pub const PAGE_LAYOUT: PropKey<Text> = PropKey::new("pageLayout");
+
+    /// `parentMasterId` (int, read only), scoped to the `slideMaster` element.
+    /// Declared by ppt.
+    pub const PARENT_MASTER_ID: PropKey<i64> = PropKey::new("parentMasterId");
+
+    /// `persistId` (int, read only), scoped to the `slideMaster` element.
+    /// Declared by ppt.
+    pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
 
     /// `preserved` (bool, read only), scoped to the `slideMaster` element.
     /// Declared by pptx.
@@ -7511,6 +7566,10 @@ pub mod slide_master {
     /// `showSlideNumber` (bool, read only), scoped to the `slideMaster` element.
     /// Declared by pptx.
     pub const SHOW_SLIDE_NUMBER: PropKey<bool> = PropKey::new("showSlideNumber");
+
+    /// `titleSizePt` (int, read only), scoped to the `slideMaster` element.
+    /// Declared by ppt.
+    pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
 }
 
 /// The `smartart.*` properties.

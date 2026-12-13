@@ -22,7 +22,10 @@ use crate::node::{Preview, Value};
 #[derive(Clone)]
 pub(crate) enum Element {
     /// A text-bearing object in a PowerPoint 95 or 4.0 slide.
-    LegacyShape { slide: usize, index: usize },
+    LegacyShape {
+        slide: usize,
+        index: usize,
+    },
     /// A slide comment: its slide, its zero-based position among the slide's
     /// comments, and the parsed comment.
     Comment {
@@ -31,7 +34,10 @@ pub(crate) enum Element {
         comment: Arc<ParsedComment>,
     },
     /// A table row: the table shape and the zero-based row.
-    Row { shape: ShapeItem, row: usize },
+    Row {
+        shape: ShapeItem,
+        row: usize,
+    },
     /// A table cell: the table shape, row and column.
     Cell {
         shape: ShapeItem,
@@ -39,7 +45,10 @@ pub(crate) enum Element {
         column: usize,
     },
     /// A table column: the table shape and the zero-based column.
-    Column { shape: ShapeItem, column: usize },
+    Column {
+        shape: ShapeItem,
+        column: usize,
+    },
     /// A click hyperlink of a shape (`run: None`) or of a text range (the
     /// UTF-16 range it covers).
     Hyperlink {
@@ -56,7 +65,10 @@ pub(crate) enum Element {
         piece: Piece,
     },
     /// A line break (`\u{b}`) of one paragraph.
-    LineBreak { shape: ShapeItem },
+    LineBreak {
+        shape: ShapeItem,
+    },
+    Master(super::layout::Master),
     /// The presentation theme.
     Theme(Arc<litchi_ppt::theme::Theme>),
     /// An embedded chart of a slide.
@@ -356,6 +368,7 @@ impl Element {
             Self::Hyperlink { .. } => Kind::Hyperlink,
             Self::Run { .. } => Kind::Run,
             Self::LineBreak { .. } => Kind::LineBreak,
+            Self::Master(m) => m.kind,
             Self::Theme(_) => Kind::Theme,
             Self::Chart { .. } => Kind::Chart,
             Self::Equation { .. } => Kind::Equation,
@@ -374,7 +387,7 @@ impl Element {
             | Self::LineBreak { shape, .. }
             | Self::Frame { shape, .. } => Some(shape.slide),
             Self::Chart { slide, .. } | Self::Equation { slide, .. } => Some(*slide),
-            Self::Theme(_) => None,
+            Self::Theme(_) | Self::Master(_) => None,
         }
     }
 
@@ -388,7 +401,7 @@ impl Element {
             | Self::Run { shape, .. }
             | Self::LineBreak { shape, .. }
             | Self::Frame { shape, .. } => Some(shape),
-            Self::Theme(_) | Self::Chart { .. } | Self::Equation { .. } => None,
+            Self::Theme(_) | Self::Master(_) | Self::Chart { .. } | Self::Equation { .. } => None,
         }
     }
 
@@ -412,7 +425,8 @@ impl Element {
             | Self::Hyperlink { .. }
             | Self::LineBreak { .. }
             | Self::Frame { .. }
-            | Self::Theme(_) => None,
+            | Self::Theme(_)
+            | Self::Master(_) => None,
             Self::Chart { chart, .. } => chart.title.as_deref().map(Cow::Borrowed),
             Self::Equation { equation, .. } => equation_latex(equation).map(Cow::Owned),
         })
@@ -432,6 +446,7 @@ impl Element {
             | Self::Hyperlink { .. }
             | Self::LineBreak { .. }
             | Self::Theme(_)
+            | Self::Master(_)
             | Self::Frame { .. }
             | Self::Chart { .. }
             | Self::Equation { .. } => 0,
@@ -565,6 +580,7 @@ impl Element {
                     _ => None,
                 })
                 .collect(),
+            Self::Master(master) => props.iter().map(|prop| master.value(prop.name)).collect(),
             Self::Theme(theme) => props
                 .iter()
                 .map(|prop| theme_value(theme, prop.name))

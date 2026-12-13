@@ -77,6 +77,14 @@ impl<'f> Nav<'f> {
 
         match (parent.item(), kind) {
             (Item::Presentation, Kind::Slide) => self.slide(step.select),
+            (Item::Presentation, Kind::SlideMaster | Kind::NotesMaster) => {
+                let mut nodes = super::layout::masters(parent, kind)?;
+                Ok(match ordinal(step.select, nodes.len()) {
+                    Some(Some(index)) => Lookup::Found(nodes.swap_remove(index)),
+                    Some(None) => Lookup::Missing,
+                    None => Lookup::NotApplicable,
+                })
+            },
             (Item::Presentation, Kind::Theme) => {
                 let theme = self.file.reader()?.theme()?;
                 Ok(match ordinal(step.select, usize::from(theme.is_some())) {

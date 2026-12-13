@@ -23,7 +23,7 @@
         },
         {
           "element": "slideMaster",
-          "pathSegment": "slidemaster"
+          "pathSegment": "slideMaster"
         },
         {
           "element": "theme",
@@ -409,6 +409,28 @@
         },
         "notes": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "layout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "layoutType": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "masterId": {
+          "type": "int",
+          "constraint": {
+            "min": 2147483648,
+            "max": 4294967295
+          },
           "add": false,
           "set": true,
           "get": true
@@ -3404,70 +3426,65 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
         "positional": [
-          "/slidemaster[N]"
+          "/slideMaster[N]"
         ]
       },
-      "children": [
-        {
-          "element": "shape",
-          "pathSegment": "shape"
+      "properties": {
+        "masterId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "placeholder",
-          "pathSegment": "placeholder"
+        "masterType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "picture",
-          "pathSegment": "picture"
+        "parentMasterId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "table",
-          "pathSegment": "table"
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "chart",
-          "pathSegment": "chart"
+        "persistId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "group",
-          "pathSegment": "group"
+        "titleSizePt": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "connector",
-          "pathSegment": "connector"
-        },
-        {
-          "element": "smartart",
-          "pathSegment": "smartart"
-        },
-        {
-          "element": "ole",
-          "pathSegment": "ole"
-        },
-        {
-          "element": "video",
-          "pathSegment": "video"
-        },
-        {
-          "element": "audio",
-          "pathSegment": "audio"
-        },
-        {
-          "element": "media",
-          "pathSegment": "media"
+        "bodySizePt": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         }
-      ],
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "PPT main and title masters as nodes",
-        "reason": "legacy PPT master records are not exposed as navigable nodes"
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3944,8 +3961,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3953,11 +3970,26 @@
           "/notesMaster"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy PPT notes masters are not exposed as navigable nodes"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "persistId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     }
   ],
@@ -3995,6 +4027,24 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "slide",
+      "context": "layout-inheritance",
+      "code": "unsupported_capability",
+      "followUp": "Use a compatible layout and a masterId from this presentation",
+      "reason": "Layout changes keep existing shapes in place. Positioned placeholders must fit the new layout and inherited shapes need matching master placeholders. Slides with a PowerPoint 2007 layout binding require editing in PowerPoint."
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "slide",
+      "context": "blank-layout",
+      "code": "unsupported_capability",
+      "followUp": "Add a blank slide, then set layout or layoutType",
+      "reason": "Slide insertion accepts only the blank layout."
     },
     {
       "subject": "operation",
@@ -4182,8 +4232,8 @@
       "element": "slide",
       "context": "native-visibility-record",
       "code": "unsupported_capability",
-      "followUp": "PPT timing record insertion",
-      "reason": "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom."
+      "followUp": "Use one valid timing record per slide",
+      "reason": "Missing slide timing is created when needed. Duplicate or malformed timing records cannot be edited. A speed requires a transition effect."
     },
     {
       "subject": "operation",

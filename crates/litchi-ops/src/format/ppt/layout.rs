@@ -44,3 +44,99 @@ pub(super) fn parse(value: &str) -> Option<Layout> {
         value.eq_ignore_ascii_case(name) || value.eq_ignore_ascii_case(kind)
     })
 }
+
+use super::{elements::Element, node::Node, spec::Kind};
+use crate::{
+    Result,
+    node::{PathStep, Value},
+};
+use litchi_core::Position;
+use std::borrow::Cow;
+
+/// Master facts are resolved only for an explicit master query.
+#[derive(Clone)]
+pub(crate) struct Master {
+    pub(super) kind: Kind,
+    name: Option<String>,
+    id: Option<u32>,
+    parent: Option<u32>,
+    persist: u32,
+    title_size: Option<i32>,
+    body_size: Option<i32>,
+}
+
+impl Master {
+    pub(super) fn value(&self, key: &str) -> Option<Value<'_>> {
+        Some(match key {
+            "name" => Value::Text(Cow::Borrowed(self.name.as_deref()?)),
+            "masterId" => Value::Int(i64::from(self.id?)),
+            "parentMasterId" => Value::Int(i64::from(self.parent?)),
+            "persistId" => Value::Int(i64::from(self.persist)),
+            "masterType" => Value::Text(Cow::Borrowed(if self.parent.is_some() {
+                "title"
+            } else {
+                "main"
+            })),
+            "titleSizePt" => Value::Int(i64::from(self.title_size?)),
+            "bodySizePt" => Value::Int(i64::from(self.body_size?)),
+            _ => return None,
+        })
+    }
+}
+
+pub(super) fn masters<'f>(parent: &Node<'f>, kind: Kind) -> Result<Vec<Node<'f>>> {
+    use litchi_ppt::master::Master as Source;
+    let inventory = parent.file().reader()?.masters()?;
+    let mut nodes = Vec::new();
+    if kind == Kind::NotesMaster {
+        if let Some(notes) = inventory.notes() {
+            nodes.push(Node::element_node(
+                parent.file(),
+                parent.steps(),
+                PathStep::new(kind.name()),
+                Element::Master(Master {
+                    kind,
+                    name: notes.name()?.map(|n| n.into_string()),
+                    id: None,
+                    parent: None,
+                    persist: notes.persist().id(),
+                    title_size: None,
+                    body_size: None,
+                }),
+            ));
+        }
+        return Ok(nodes);
+    }
+    for (i, master) in inventory.masters().enumerate() {
+        let (based_on, styles) = match master {
+            Source::Main(main) => (None, main.text_styles()?),
+            Source::Title(title) => (Some(title.based_on().master_id()), Vec::new()),
+        };
+        let size = |text_type| {
+            let mut matching = styles.iter().filter(|s| s.text_type == text_type);
+            let first = matching.next()?.levels.first()?;
+            if matching.next().is_some() {
+                return None;
+            }
+            first
+                .character
+                .get_value("font.size")
+                .filter(|value| *value > 0)
+        };
+        nodes.push(Node::element_node(
+            parent.file(),
+            parent.steps(),
+            PathStep::at(kind.name(), Position::new(i)),
+            Element::Master(Master {
+                kind,
+                name: master.name()?.map(|n| n.into_string()),
+                id: Some(master.identity().master_id()),
+                parent: based_on,
+                persist: master.identity().persist().id(),
+                title_size: size(0),
+                body_size: size(1),
+            }),
+        ));
+    }
+    Ok(nodes)
+}

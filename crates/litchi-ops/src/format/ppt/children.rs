@@ -200,6 +200,16 @@ impl<'f> Children<'f> {
         }
         let mut extra = Vec::new();
         let mut failed = None;
+        if let Item::Presentation = parent.item() {
+            for kind in [Kind::SlideMaster, Kind::NotesMaster] {
+                if kinds.contains(kind) {
+                    match super::layout::masters(parent, kind) {
+                        Ok(nodes) => extra.extend(nodes),
+                        Err(error) => failed = Some(error),
+                    }
+                }
+            }
+        }
         if let Item::Slide(slide) = parent.item()
             && kinds.contains(Kind::Comment)
         {
