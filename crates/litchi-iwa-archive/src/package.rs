@@ -1291,7 +1291,7 @@ impl OwnedExactArtifacts {
 #[derive(Debug)]
 pub struct Entry {
     name: Box<str>,
-    data: Vec<u8>,
+    decoded: Option<Vec<u8>>,
     raw_name: Box<[u8]>,
     metadata: EntryMetadata,
     raw_record: RawEntryRecord,
@@ -1301,7 +1301,7 @@ pub struct Entry {
 impl Entry {
     fn new(
         name: &str,
-        data: Vec<u8>,
+        decoded: Option<Vec<u8>>,
         raw_name: Box<[u8]>,
         metadata: EntryMetadata,
         raw_record: RawEntryRecord,
@@ -1309,7 +1309,7 @@ impl Entry {
     ) -> Self {
         Self {
             name: name.into(),
-            data,
+            decoded,
             raw_name,
             metadata,
             raw_record,
@@ -1330,7 +1330,9 @@ impl Entry {
     /// payload or opaque flag before interpreting it.
     #[must_use]
     pub fn data(&self) -> &[u8] {
-        &self.data
+        self.decoded
+            .as_deref()
+            .unwrap_or_else(|| self.raw_record.compressed_data())
     }
 
     /// Borrow the exact central-directory filename bytes.
@@ -1363,18 +1365,21 @@ impl Entry {
         if self.opaque {
             EntryPayload::Opaque(&self.raw_record)
         } else {
-            EntryPayload::Decoded(&self.data)
+            EntryPayload::Decoded(self.data())
         }
     }
 
-    /// Consume the entry without cloning its name or payload.
+    /// Consume the entry, copying the payload only when it borrows the ZIP source.
     ///
     /// For an opaque entry, the returned bytes are the raw compressed stream;
     /// callers must retain the raw record when they need preserve-mode
     /// serialization.
     #[must_use]
     pub fn into_parts(self) -> (String, Vec<u8>) {
-        (self.name.into(), self.data)
+        let data = self
+            .decoded
+            .unwrap_or_else(|| self.raw_record.compressed_data().to_vec());
+        (self.name.into(), data)
     }
 }
 
@@ -5448,11 +5453,7 @@ fn push_entry(
     })?;
     let raw_record = RawEntryRecord::new(source, physical);
     let metadata = EntryMetadata::new(physical);
-    let data = if physical.is_supported() {
-        archive.read_entry(physical)?
-    } else {
-        physical.compressed_data(archive.source()).to_vec()
-    };
+    let data = archive.retained_payload(physical)?;
     entries.push(Entry::new(
         normalized_name,
         data,
@@ -6764,6 +6765,27 @@ mod tests {
                 ..
             })
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn stored_entries_share_verified_source_ranges() -> Result<()> {
+        let mut bytes = zip(&[("Data/a", b"stored payload"), ("Data/b", b"")])?;
+        let catalog = Catalog::from_bytes(&bytes, Default::default())?;
+        for entry in catalog.iter() {
+            assert!(std::ptr::eq(
+                entry.data(),
+                entry.raw_record().compressed_data()
+            ));
+            assert!(matches!(entry.payload(), EntryPayload::Decoded(data) if data == entry.data()));
+        }
+        assert_eq!(catalog.to_bytes(Default::default())?, bytes);
+        let index = bytes
+            .windows(6)
+            .position(|window| window == b"stored")
+            .unwrap();
+        bytes[index] ^= 1;
+        assert!(Catalog::from_bytes(&bytes, Default::default()).is_err());
         Ok(())
     }
 

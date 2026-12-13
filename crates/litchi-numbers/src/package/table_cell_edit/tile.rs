@@ -509,6 +509,7 @@ pub(crate) struct PreparedTileRewrite<'source> {
     source: &'source [u8],
     columns: u32,
     changes: Vec<TileChange>,
+    unchanged_formulas: usize,
     rows: Vec<PreparedRow<'source>>,
     final_rows: Vec<RowCellCount>,
     mode: PreparedTileMode,
@@ -539,6 +540,11 @@ impl PreparedTileRewrite<'_> {
                 .checked_add(row.slots.len())
                 .ok_or(TileError::InvalidSource)
         })
+    }
+
+    /// Formula key and display cache both matched the source slot.
+    pub(crate) fn unchanged_formulas(&self) -> &[TileChange] {
+        &self.changes[..self.unchanged_formulas]
     }
 
     /// Sorted exact row counts retained by the output-free plan.
@@ -1533,6 +1539,7 @@ fn prepare_tile_internal<'source>(
             source: request.source,
             columns: request.columns,
             changes: Vec::new(),
+            unchanged_formulas: 0,
             rows: Vec::new(),
             final_rows: Vec::new(),
             mode: PreparedTileMode::Existing,
@@ -1681,6 +1688,7 @@ fn prepare_tile_internal<'source>(
     }
     counters.record_scratch_allocation(final_row_bytes)?;
 
+    let mut unchanged_formulas = 0usize;
     let mut start = 0usize;
     while start < changes.len() {
         counters.charge(1)?;
@@ -1724,6 +1732,25 @@ fn prepare_tile_internal<'source>(
                 Some(row)
             },
         };
+        // A borrowed formula slot survived the exact key and cache
+        // comparison in prepare_borrowed_row. Retain those proofs in
+        // the consumed prefix of the sorted changes, including for rows
+        // that need no physical rewrite.
+        if let Some(row) = &plan {
+            counters.charge(u64_from_usize(end - start)?)?;
+            for index in start..end {
+                let change = changes[index];
+                if matches!(change.change, BncChange::FormulaSet { .. })
+                    && matches!(
+                        row.slots.get(change.column as usize),
+                        Some(PreparedSlot::Borrowed(_))
+                    )
+                {
+                    changes[unchanged_formulas] = change;
+                    unchanged_formulas += 1;
+                }
+            }
+        }
         let cell_count = plan.as_ref().map_or(0, |row| row.cell_count);
         final_rows.push(RowCellCount {
             row: row_index,
@@ -1785,6 +1812,7 @@ fn prepare_tile_internal<'source>(
         source: request.source,
         columns: request.columns,
         changes,
+        unchanged_formulas,
         rows,
         final_rows,
         mode,

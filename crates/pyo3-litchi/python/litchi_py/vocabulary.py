@@ -1894,6 +1894,8 @@ ElementProps = TypedDict(
 EndnoteProps = TypedDict(
     "EndnoteProps",
     {
+        "mark": str,
+        "scope": str,
         "text": str,
     },
     total=False,
@@ -1960,6 +1962,7 @@ FooterProps = TypedDict(
 FootnoteProps = TypedDict(
     "FootnoteProps",
     {
+        "mark": str,
         "text": str,
     },
     total=False,

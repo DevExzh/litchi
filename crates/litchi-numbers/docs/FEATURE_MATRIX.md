@@ -13,7 +13,7 @@
 | Fresh `.numbers` package creation | 🟡 | N/A | 🟡 |
 | Global compatibility table projection | 🟡 | ✅ | ❌ |
 | Per-table CSV export | 🟡 | ✅ | N/A |
-| CSV import | ❌ | N/A | ❌ |
+| CSV import | 🟡 | N/A | 🟡 |
 
 ## Sheets, tables, and presentation settings
 

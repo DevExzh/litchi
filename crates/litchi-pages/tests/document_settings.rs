@@ -1722,3 +1722,52 @@ fn transactions_are_redacted_send_sync_and_concurrent_changes_are_independent() 
     assert_type_send_sync::<LimitKind>();
     Ok(())
 }
+
+#[test]
+fn endnotes_keep_the_document_formatter_and_anchored_graph_in_sync() -> TestResult {
+    for kind in [Kind::DocumentEndnotes, Kind::SectionEndnotes] {
+        let blank = Package::new()?;
+        let before = exact_bytes(&blank)?;
+        let placement = blank.prepare_body_notes(kind)?;
+        let package = placement.package();
+        assert_eq!(package.body_note_kind()?, kind);
+        assert_eq!(
+            exact_bytes(
+                package
+                    .apply_document_settings(&placement.patch().inverse())?
+                    .package()
+            )?,
+            before
+        );
+        let insert = package.insert_body_footnote(
+            footnote::body::Position::from_utf16_index(0)?,
+            "First",
+            None,
+        )?;
+        let source = exact_bytes(insert.package())?;
+        let reopened = Package::from_bytes(&source)?;
+        assert_eq!(reopened.body_note_kind()?, kind);
+        assert_eq!(reopened.body_footnotes()?[0].text.as_ref(), "First");
+        let unchanged = reopened.prepare_body_notes(kind)?;
+        assert!(unchanged.patch().is_noop());
+        assert_eq!(exact_bytes(unchanged.package())?, source);
+        assert!(matches!(
+            reopened.prepare_body_notes(Kind::Footnotes),
+            Err(SettingsError::Refused(
+                litchi_pages::document_settings::Refusal::MixedNoteKinds
+            ))
+        ));
+        let selector = footnote::body::Selector::index(0);
+        let mut edit = reopened.edit_body_footnote_text(selector)?;
+        edit.set("Edited 🚀")?;
+        let edited = edit.commit()?.into_package();
+        assert_eq!(edited.body_footnotes()?[0].text.as_ref(), "Edited 🚀");
+        let mut clear = edited.edit_body_footnote(selector)?;
+        clear.clear();
+        let removed = clear.commit()?;
+        assert!(removed.package().body_footnotes()?.is_empty());
+        assert_eq!(removed.package().body_note_kind()?, kind);
+        assert_eq!(exact_bytes(&reopened)?, source);
+    }
+    Ok(())
+}

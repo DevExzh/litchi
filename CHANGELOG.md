@@ -236,6 +236,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   `capabilities` and `tolerance_report`. Family views cover Pages documents,
   Keynote presentations, Numbers workbooks and ODS worksheets, including
   cached formula values.
+- The unified API imports CSV and TSV into existing Numbers tables, edits
+  document and section endnotes in Pages, and adds speaker notes to Keynote
+  slides that have none. Numbers imports reject inferred numbers and formula
+  literals whose shortest binary64 display would change the decimal value.
+  Disable inference to preserve numeric fields as text.
 - Bounded family text sinks through `File::text_to` and lazy paragraph, table,
   slide and worksheet iterators.
 - Bounded view options for documents, presentations and workbooks, with
@@ -317,6 +322,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
+- **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
+  for `ExecutionRequirements` now require `max_depth`. Exhaustive matches on
+  `LimitKind` must handle `Depth`.
+- iWork reads reuse stored package data. Pages stops scanning for section
+  boundaries at the last section start. Pages and Keynote stream text into
+  Markdown, and Numbers formats numeric cells directly into the text buffer.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
 - XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
@@ -929,6 +940,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   output limits while preserving path and in-memory text termination behavior.
 - Caller-imposed RTF builder source limits surface through unified errors as
   `limit_exceeded` with the native cause retained.
+- Numbers imports refresh dependents beside unchanged formulas and report
+  limits reached during calculation or reopening. Formula rewrites account
+  for new dependency tiles, range references and nesting, and preserve the
+  order of cell and range tile references.
+- Pages checks note placement before editing and counts intermediate note
+  snapshots toward the transaction byte limit.
 - Pages table queries report a corrupt table catalog consistently with the
   table view, while unrelated readable charts remain queryable.
 - Office XML readers preserve predefined and numeric character references in

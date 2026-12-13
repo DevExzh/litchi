@@ -28,6 +28,10 @@
         {
           "element": "footnotes",
           "pathSegment": "footnotes"
+        },
+        {
+          "element": "endnotes",
+          "pathSegment": "endnotes"
         }
       ],
       "properties": {
@@ -547,7 +551,89 @@
         },
         "mark": {
           "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "pages",
+      "element": "endnotes",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/endnotes"
+        ]
+      },
+      "children": [
+        {
+          "element": "endnote",
+          "pathSegment": "endnote"
+        }
+      ],
+      "properties": {
+        "count": {
+          "type": "int",
           "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "pages",
+      "element": "endnote",
+      "parent": "endnotes",
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/endnotes/endnote[N]"
+        ]
+      },
+      "properties": {
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "mark": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "scope": {
+          "type": "string",
+          "add": true,
           "set": false,
           "get": true
         }

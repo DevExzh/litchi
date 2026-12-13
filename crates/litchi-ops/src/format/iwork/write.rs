@@ -139,6 +139,13 @@ impl std::io::Write for Count {
     }
 }
 
+/// Measure an exact snapshot without allocating another package buffer.
+pub(crate) fn snapshot_size(owner: &Owner) -> Result<usize> {
+    let mut count = Count(0);
+    owner.write_to(&mut count)?;
+    Ok(count.0)
+}
+
 /// Adopt the last committed leaf package, charging the retained endpoint.
 pub(crate) fn finish(
     file: &Iwork,
@@ -157,9 +164,7 @@ pub(crate) fn finish(
             snapshot_bytes: 0,
         });
     }
-    let mut count = Count(0);
-    owner.write_to(&mut count)?;
-    let snapshot_bytes = count.0;
+    let snapshot_bytes = snapshot_size(&owner)?;
     bound(
         LimitKind::SnapshotBytes,
         snapshot_bytes,
@@ -187,6 +192,8 @@ pub(crate) fn resolve<'f, F: Flavor>(
         nodes.push(crate::path::resolve::get(&Nav::<F>::new(file), path)?);
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(Nav::<F>::new(file), query.clone())?;
+        #[cfg(feature = "pages")]
+        super::pages::check_note_query(file, walk.plan())?;
         if !walk.plan().diagnostics().is_empty() {
             return Err(refusal(
                 Code::InvalidSelector,
