@@ -490,16 +490,7 @@ fn formatting_and_appending_a_multiline_box_work_in_either_order() {
             stage(&mut edit, "set_text_properties").unwrap();
         }
         let (after, patch) = edit.commit().unwrap().into_parts();
-        // The first shape has no text run. Formatting its paragraph mark
-        // is itself a local edit and the earlier local operation wins.
-        assert_refused(
-            &patch,
-            if local_first {
-                "set_text_properties"
-            } else {
-                "set_shape_text"
-            },
-        );
+        assert_refused(&patch, "set_shape_text");
         assert!(
             source
                 .apply(&patch)
@@ -591,5 +582,84 @@ fn single_and_batch_text_refusals_name_the_called_operation() {
         };
         let (_, patch) = edit.commit().unwrap().into_parts();
         assert_refused(&patch, operation);
+    }
+}
+
+#[test]
+fn formatting_empty_paragraphs_preserves_durable_sequences() {
+    let decks: &[(&[u8], &[&str])] = &[
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/shape-glow-effect.pptx"),
+            &["ba", "bh", "ab", "hb"],
+        ),
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/curvedConnectors.pptx"),
+            &["ba", "bh", "ab", "hb"],
+        ),
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/elbowConnectors.pptx"),
+            &["ba", "bh", "ab", "hb"],
+        ),
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/connectorConnection.pptx"),
+            &["rb"],
+        ),
+        (
+            include_bytes!(
+                "../../../test-data/libreoffice-core/sd/qa/unit/data/pptx/slide-sections.pptx"
+            ),
+            &["rb"],
+        ),
+    ];
+    for &(bytes, sequences) in decks {
+        let open = || Package::from_read_at(Arc::new(OwnedSource::new(bytes.to_vec()))).unwrap();
+        let source = open();
+        for &sequence in sequences {
+            let mut edit = source.edit().unwrap();
+            for op in sequence.chars() {
+                match op {
+                    'a' => stage(&mut edit, "append").unwrap(),
+                    'h' => stage(&mut edit, "hide").unwrap(),
+                    'r' => {
+                        edit.remove_shape(0, 0usize).unwrap();
+                    },
+                    'b' => {
+                        let assignment = TextAssignment::new(
+                            TextTarget::Shape {
+                                shape: Position::new(0),
+                            },
+                            TextProperties::default().with_bold(Some(true)),
+                        );
+                        assert_eq!(
+                            edit.set_text_properties(0, &[assignment]).unwrap(),
+                            0,
+                            "{sequence}"
+                        );
+                    },
+                    _ => unreachable!(),
+                }
+            }
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            let forward = Patch::from_bytes(&patch.to_bytes().unwrap()).unwrap();
+            let inverse = Patch::from_bytes(&patch.inverse().to_bytes().unwrap()).unwrap();
+            assert!(
+                open()
+                    .apply(&forward)
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap()
+                    == after.to_bytes().unwrap()
+            );
+            assert!(
+                after
+                    .apply(&inverse)
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
     }
 }

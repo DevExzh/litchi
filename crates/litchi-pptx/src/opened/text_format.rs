@@ -2380,12 +2380,19 @@ fn rewrite_scoped_paragraph(
             .iter()
             .filter(|kid| is_run(kid.local(paragraph)))
             .collect();
-        if runs.is_empty() {
+        // Legacy run assignments have no target in an empty paragraph.
+        // Only the additional character properties can create a mark.
+        if runs.is_empty() && properties.character != CharacterFormat::default() {
+            let mark_properties = TextProperties {
+                strict: properties.strict,
+                character: properties.character,
+                ..TextProperties::default()
+            };
             let name = qualified(&prefix, "endParaRPr");
             let empty = [b"<", name.as_slice(), b"/>"].concat();
             let mark = child(paragraph, &kids, b"endParaRPr");
             let before = mark.map_or(empty.as_slice(), |m| &paragraph[m.span.clone()]);
-            let after = rewrite_scoped_rpr(before, properties, scope)?;
+            let after = rewrite_scoped_rpr(before, &mark_properties, scope)?;
             if before != after {
                 if let Some(mark) = mark {
                     splices.replace(mark.span.clone(), after);
