@@ -1424,6 +1424,15 @@ fn invalid_character_size_keeps_paragraph_addresses_but_blocks_writes() {
             assert_eq!(file.to_bytes().unwrap(), bytes);
         }
     }
+    let err = file
+        .edit(|edit| {
+            edit.set("/slide[1]/shape[2]", wire_entries(&["text=Earlier"][..]))?;
+            edit.set(RECT, wire_entries(&["text=Later"][..]))
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert_eq!(err.item(), Some(1));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
 }
 
 #[test]

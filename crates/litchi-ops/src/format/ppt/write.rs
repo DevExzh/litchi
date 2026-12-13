@@ -354,16 +354,10 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
 
 /// Direct shape and coalesced text writes must observe the same style
 /// ownership check as edits addressed through paragraph nodes.
-fn check_shape_text(
-    file: &Ppt,
-    slide: usize,
-    shape: &litchi_ppt::shapes::ShapeEnum<'static>,
-) -> Result<()> {
-    if super::node::has_text_body(shape) {
-        file.reader()?
-            .shared_shape_text_runs(slide, shape.id())
-            .map_err(|e| text_edit_error(e.into()))?;
-    }
+fn check_shape_text(file: &Ppt, slide: usize, shape_id: u32) -> Result<()> {
+    file.reader()?
+        .shared_shape_text_runs(slide, shape_id)
+        .map_err(|e| text_edit_error(e.into()))?;
     Ok(())
 }
 
@@ -1422,8 +1416,10 @@ fn build_plans(
             let target = node.native_shape_target().ok_or_else(|| {
                 unsupported_target("nested PPT group shape writes are not integrated")
             })?;
-            if let Some(shape) = node.shape() {
-                check_shape_text(node.file(), target.slide().get(), shape)?;
+            if let Some(shape) = node.shape()
+                && super::node::has_text_body(shape)
+            {
+                check_shape_text(node.file(), target.slide().get(), shape.id())?;
             }
             let anchor = if values.has_geometry() {
                 build_anchor(&node, &values.geometry)?

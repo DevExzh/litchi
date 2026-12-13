@@ -47,6 +47,7 @@ pub(crate) struct Plan {
     // A box keeps this one-time transfer small in subsequent retained plans.
     scene: Option<Box<SceneCache>>,
     target: NativeTarget,
+    text_owner: Option<u32>,
     text: Option<String>,
     anchor: Option<litchi_ppt::Anchor>,
     changed: bool,
@@ -251,6 +252,15 @@ impl Run {
         .then(|| base.original_package_for_noop())
         .transpose()?;
         base.check_source_for_write()?;
+        // Resolve style ownership for the whole batch before staging any
+        // changes. Queuing a plan only needs the ID, not a second copy of
+        // the source text. Failures still identify the original command.
+        for item in &items {
+            if let Some(id) = item.plan.text_owner {
+                super::check_shape_text(&base, item.plan.target.slide().get(), id)
+                    .map_err(|error| error.with_item(item.index))?;
+            }
+        }
         let result = (|| {
             stage_all(&mut edit, &items)?;
             let native = edit.commit().map_err(native_edit_error)?;
@@ -447,12 +457,10 @@ pub(crate) fn shape_plan(
         litchi_core::Position::new(position),
     );
     let changed = text_changed || anchor.is_some();
-    if changed {
-        super::check_shape_text(file, slide, shape)?;
-    }
     Ok(Some(Plan {
         scene: None,
         target,
+        text_owner: (changed && super::super::node::has_text_body(shape)).then(|| shape.id()),
         text,
         anchor,
         changed,
