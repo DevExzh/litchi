@@ -88,16 +88,14 @@ fn malformed_flat_ods_inputs_return_typed_errors() {
 }
 
 #[test]
-fn excessive_row_count_returns_the_logical_row_limit() {
+fn excessive_row_count_is_an_invalid_sheet() {
     let error = exercise(table(
         r#"<table:table-row table:number-rows-repeated="1048577"><table:table-cell/></table:table-row>"#,
     ))
     .expect("excess rows must be refused");
-    let litchi_core::Error::ResourceLimit(limit) = error else {
-        panic!("expected a logical row limit, got {error:?}");
-    };
-    assert_eq!(limit.resource, litchi_core::Resource::Objects);
-    assert_eq!((limit.observed, limit.limit), (1_048_577, 1_048_576));
+    assert!(
+        matches!(error, litchi_core::Error::InvalidFormat(reason) if reason.contains("logical-row safety limit"))
+    );
 }
 
 #[test]

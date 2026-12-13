@@ -96,13 +96,15 @@ pub(crate) fn validate_sheet(sheet: &Sheet) -> Result<()> {
     let mut logical_cells = 0usize;
     for row in &sheet.rows {
         validate_row(row)?;
-        logical_rows = logical_rows.saturating_add(row.repeat());
-        check_limit(
-            logical_rows,
-            MAX_LOGICAL_ROWS,
-            "ODS logical rows",
-            litchi_core::Resource::Objects,
-        )?;
+        logical_rows = logical_rows.checked_add(row.repeat()).ok_or_else(|| {
+            Error::InvalidFormat("ODS logical row count overflows address space".to_string())
+        })?;
+        if logical_rows > MAX_LOGICAL_ROWS {
+            return Err(Error::InvalidFormat(format!(
+                "sheet '{}' exceeds the {MAX_LOGICAL_ROWS} logical-row safety limit",
+                sheet.name
+            )));
+        }
         let columns = row.logical_cell_count();
         check_limit(
             columns,
