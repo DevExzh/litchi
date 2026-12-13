@@ -1,9 +1,6 @@
-//! Source constructs verified by paired LibreOffice renders.
-//!
-//! Consumption proves that a reader used a field. This independent, closed
-//! vocabulary also checks the owning part, parent, values and combinations.
-//! Extend it only with positive source/target controls in the native oracle.
-//! A rejected container covers its subtree. Other siblings still need a rule.
+//! Layout diagnostics and geometry adjustments for permissive conversion.
+//! These patterns cannot establish source fidelity. Strict routes that lack
+//! independent source verification are refused before this code runs.
 
 use super::consumption::{Document, category};
 use crate::{Category, FileFormat, Location, Reason, Result, report::Recorder};
@@ -406,14 +403,8 @@ impl Rendering {
         // spacing still moves the printed baseline on PowerPoint import, even
         // when a low-resolution raster rounds to the same pixels.
         #[cfg(feature = "odp")]
-        if self.source == FileFormat::Odp
-            && self.target == FileFormat::Pptx
-            && let Err(category) = super::equivalence::slide_defaults(
-                self.masters == 1 && self.layouts == 1 && self.pages > 0,
-                self.frames.visible_text,
-            )
-        {
-            self.uncertain.insert(category);
+        if self.frames.visible_text {
+            self.uncertain.insert(Category::ParagraphFormatting);
         }
         if self.source == FileFormat::Odp
             && (self.masters != 1 || self.layouts != 1 || self.pages == 0)

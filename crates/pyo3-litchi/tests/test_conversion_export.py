@@ -82,6 +82,17 @@ class ConversionExportTests(unittest.TestCase):
             self.assertEqual(exported.target, L.FileFormat.Doc)
             self.assertEqual(L.open(path).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
 
+    def test_unverified_source_refusal_is_independent_of_output_checks(self) -> None:
+        for name, target in [
+            ("odf/corpus/impress-basic.odp", L.FileFormat.Pptx),
+            ("odf/corpus/calc-two-sheets.ods", L.FileFormat.Xlsx),
+        ]:
+            for verify in (True, False):
+                with self.assertRaisesRegex(L.LitchiError, "independent source verification"):
+                    L.open(fixture(name)).convert_to(
+                        target, on_loss=L.OnLoss.Fail, verify_output=verify
+                    )
+
     def test_loss_fail_is_typed(self) -> None:
         source = L.create(L.FileFormat.Docx)
         with tempfile.TemporaryDirectory() as directory:

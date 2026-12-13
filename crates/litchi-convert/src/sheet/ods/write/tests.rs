@@ -1025,7 +1025,7 @@ fn workbook_structure_protection_round_trips_as_an_odf_document_flag() {
     let ods = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
     assert!(part(&ods, "content.xml").contains(r#"table:structure-protected="true""#));
     assert!(
-        matches!(crate::convert(&ods, FileFormat::Xlsx, &opts),Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+        matches!(crate::convert(&ods, FileFormat::Xlsx, &opts),Err(Error::LossRefused{finding}) if matches!(finding.reason,Reason::IndependentSourceVerificationUnavailable{..}))
     );
     let converted = crate::convert(&ods, FileFormat::Xlsx, &Options::new()).unwrap();
     assert!(

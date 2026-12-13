@@ -753,7 +753,12 @@ fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
     );
     let src = odp("", &page);
     assert!(
-        matches!(convert(&src, FileFormat::Ppt, &Options::new().on_loss(crate::OnLoss::Fail)),Err(crate::Error::LossRefused{finding}) if finding.category==crate::Category::Shapes)
+        convert(&src, FileFormat::Ppt, &Options::new())
+            .unwrap()
+            .report
+            .findings_in(crate::Category::Shapes)
+            .next()
+            .is_some()
     );
 }
 
@@ -1131,7 +1136,7 @@ fn mapped_text_frames_still_require_a_verified_rendering() {
 }
 
 #[test]
-fn strict_pages_bind_each_background_and_master_independently() {
+fn page_diagnostics_bind_each_background_and_master_independently() {
     use crate::shared::odf::package::{Kind, StylesXml, sample_with_styles};
     let styles = StylesXml {
         automatic_styles:r#"<style:page-layout style:name="L"><style:page-layout-properties fo:page-width="25cm" fo:page-height="18cm"/></style:page-layout>"#.into(),
@@ -1147,7 +1152,7 @@ fn strict_pages_bind_each_background_and_master_independently() {
         ("Blue", "Other", false),
     ] {
         let bytes = sample_with_styles(Kind::Presentation, auto, &pages.replace(from, to), &styles);
-        let result = convert(&bytes, FileFormat::Pptx, &options);
+        let result = super::read(&bytes, FileFormat::Pptx, &mut Recorder::new(&options));
         assert_eq!(result.is_ok(), success, "{:?}", result.err());
     }
 }
@@ -1167,7 +1172,9 @@ fn printed_canvas_binds_geometry_to_an_explicit_paint_style() {
         <draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape></draw:page>"#;
     let options = Options::new().on_loss(crate::OnLoss::Fail);
     let input = sample_with_styles(Kind::Presentation, auto, body, &styles);
-    convert(&input, FileFormat::Pptx, &options).unwrap();
+    assert!(
+        matches!(convert(&input,FileFormat::Pptx,&options),Err(crate::Error::LossRefused{finding}) if matches!(finding.reason,crate::Reason::IndependentSourceVerificationUnavailable{..}))
+    );
     let source = super::read(&input, FileFormat::Pptx, &mut Recorder::new(&options)).unwrap();
     let bounds = source.deck.slides[0].shapes[0].xfrm.unwrap();
     assert_eq!((bounds.cx, bounds.cy), (2_160_360, 1_080_360));
@@ -1175,7 +1182,7 @@ fn printed_canvas_binds_geometry_to_an_explicit_paint_style() {
         let changed =
             sample_with_styles(Kind::Presentation, auto, &body.replace(from, to), &styles);
         assert!(matches!(
-            convert(&changed, FileFormat::Pptx, &options),
+            super::read(&changed, FileFormat::Pptx, &mut Recorder::new(&options)),
             Err(crate::Error::LossRefused { .. })
         ));
     }

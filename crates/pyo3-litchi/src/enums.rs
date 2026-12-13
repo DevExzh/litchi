@@ -511,7 +511,7 @@ py_enum! {
         NotRepresentable => "not_representable",
         NotYetSupported => "not_yet_supported",
         Approximated => "approximated",
-        OutputNotEquivalent => "output_not_equivalent",
+        IndependentSourceVerificationUnavailable => "independent_source_verification_unavailable",
         PaletteMapped => "palette_mapped",
         Rounded => "rounded",
         ExceedsTargetLimit => "exceeds_target_limit",
@@ -546,7 +546,9 @@ impl ReasonKind {
             litchi_convert::Reason::NotRepresentable => Self::NotRepresentable,
             litchi_convert::Reason::NotYetSupported => Self::NotYetSupported,
             litchi_convert::Reason::Approximated => Self::Approximated,
-            litchi_convert::Reason::OutputNotEquivalent => Self::OutputNotEquivalent,
+            litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. } => {
+                Self::IndependentSourceVerificationUnavailable
+            },
             litchi_convert::Reason::PaletteMapped => Self::PaletteMapped,
             litchi_convert::Reason::Rounded => Self::Rounded,
             litchi_convert::Reason::ExceedsTargetLimit { .. } => Self::ExceedsTargetLimit,

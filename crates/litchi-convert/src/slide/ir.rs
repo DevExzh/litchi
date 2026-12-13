@@ -14,9 +14,6 @@ use crate::error::{Error, Result};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
-#[cfg(feature = "odp")]
-mod equivalence;
-
 /// Whether this build reads `format` into the deck model.
 pub(crate) const fn reads(format: FileFormat) -> bool {
     matches!(format, FileFormat::Ppt | FileFormat::Pptx)
@@ -47,18 +44,12 @@ pub(crate) fn convert(
         return Err(Error::not_implemented(source, target));
     }
     let mut recorder = Recorder::new(options);
-    let deck = read(source, target, input, &mut recorder)?;
-    let result = write(deck, source, target, recorder)?;
     #[cfg(feature = "odp")]
-    if options.on_loss == crate::OnLoss::Fail
-        && source == FileFormat::Odp
-        && target == FileFormat::Pptx
-    {
-        crate::shared::odf::equivalence::verify(options, |rec| {
-            equivalence::check(input, &result.output, rec)
-        })?;
+    if source == FileFormat::Odp || target == FileFormat::Odp {
+        crate::shared::odf::require_permissive(source, target, &mut recorder)?;
     }
-    Ok(result)
+    let deck = read(source, target, input, &mut recorder)?;
+    write(deck, source, target, recorder)
 }
 
 /// Reads `input` as `source` into the deck model, recording what the model
@@ -114,9 +105,6 @@ fn write(
     let options = recorder.options();
     #[cfg(feature = "odp")]
     let expected = (options.verify_output
-        && !(source == FileFormat::Odp
-            && target == FileFormat::Pptx
-            && options.on_loss == crate::OnLoss::Fail)
         && (source == FileFormat::Odp || target == FileFormat::Odp))
         .then(|| super::odp::SlideText::capture(&deck.deck));
     let output = match target {

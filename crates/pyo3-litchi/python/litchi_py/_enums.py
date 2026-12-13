@@ -283,7 +283,7 @@ class ReasonKind(enum.Enum):
     NotRepresentable = "not_representable"
     NotYetSupported = "not_yet_supported"
     Approximated = "approximated"
-    OutputNotEquivalent = "output_not_equivalent"
+    IndependentSourceVerificationUnavailable = "independent_source_verification_unavailable"
     PaletteMapped = "palette_mapped"
     Rounded = "rounded"
     ExceedsTargetLimit = "exceeds_target_limit"

@@ -3,6 +3,12 @@ use crate::shared::odf::package::sample;
 use crate::{Options, convert};
 use litchi_sheet::formula::BinaryOp;
 
+// Exercise the reader's individual findings separately from the
+// conversion-level refusal that precedes reading the grid.
+fn inspect(input: &[u8], target: FileFormat, options: &Options) -> Result<Workbook> {
+    read_for_target(input, target, None, &mut Recorder::new(options))
+}
+
 fn ods(body: &str) -> Vec<u8> {
     sample(Kind::Spreadsheet, "", body)
 }
@@ -565,7 +571,7 @@ fn inherited_unmapped_cell_properties_prevent_strict_export() {
     let body = r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="c" office:value-type="float" office:value="1"/></table:table-row></table:table>"#;
     let src = sample(Kind::Spreadsheet, styles, body);
     assert!(
-        matches!(convert(&src,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CellStyles)
+        matches!(inspect(&src,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CellStyles)
     );
 }
 
@@ -605,7 +611,7 @@ fn unknown_cell_attributes_are_reported_even_when_the_value_looks_like_a_default
     let input = ods(
         r#"<table:table table:name="S"><table:table-row><table:table-cell xmlns:ext="urn:test" ext:visibility="false" office:value-type="float" office:value="7"/></table:table-row></table:table>"#,
     );
-    let result = convert(
+    let result = inspect(
         &input,
         FileFormat::Xlsx,
         &Options::new().on_loss(crate::OnLoss::Fail),
@@ -631,7 +637,7 @@ fn hidden_protected_values_report_the_display_loss() {
     );
     for target in [FileFormat::Xls, FileFormat::Xlsx] {
         assert!(
-            matches!(convert(&input,target,&Options::new().on_loss(crate::OnLoss::Fail)), Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+            matches!(inspect(&input,target,&Options::new().on_loss(crate::OnLoss::Fail)), Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
         );
     }
 }
@@ -773,7 +779,7 @@ fn unconsumed_markup_is_reported_in_every_package_part_in_both_families() {
 fn binary_sheet_print_names_require_a_print_settings_finding() {
     let input = ods(r#"<table:table table:name="S" table:print-ranges="S.A1:S.A4"/>"#);
     assert!(
-        matches!(convert(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
+        matches!(inspect(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
     );
 }
 
@@ -876,7 +882,7 @@ fn odf_metadata_claims_follow_the_selected_workbook_writer() {
     let pkg = litchi_xlsx::Package::from_bytes(&data).unwrap();
     assert_eq!(pkg.metadata().unwrap().language.as_deref(), Some("fi"));
     assert!(
-        matches!(convert(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Metadata)
+        matches!(inspect(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Metadata)
     );
 }
 
@@ -946,7 +952,7 @@ fn dotted_underlining_alone_is_a_character_formatting_approximation() {
         r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="C" office:value-type="float" office:value="7"/></table:table-row></table:table>"#,
     );
     assert!(
-        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
+        matches!(inspect(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
     );
 }
 
@@ -958,7 +964,7 @@ fn oblique_alone_is_a_character_formatting_approximation() {
         r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="C" office:value-type="float" office:value="7"/></table:table-row></table:table>"#,
     );
     assert!(
-        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
+        matches!(inspect(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
     );
 }
 
@@ -968,7 +974,7 @@ fn sheet_print_exclusion_alone_refuses_strict_export() {
         r#"<table:table table:name="Included"/><table:table table:name="Excluded" table:print="false"/>"#,
     );
     assert!(
-        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
+        matches!(inspect(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
     );
 }
 
@@ -1049,7 +1055,7 @@ fn subtotal_reports_filtered_rows_even_without_a_database_range() {
     let opts = Options::new().on_loss(crate::OnLoss::Fail);
     for target in [FileFormat::Xls, FileFormat::Xlsb, FileFormat::Xlsx] {
         assert!(
-            matches!(convert(&ods(body),target,&opts),Err(Error::LossRefused{finding}) if finding.category==Category::AutoFilters)
+            matches!(inspect(&ods(body),target,&opts),Err(Error::LossRefused{finding}) if finding.category==Category::AutoFilters)
         );
     }
     let (_, report) = workbook(&body.replace("filter", "collapse"));
@@ -1161,7 +1167,7 @@ fn a_covered_unlocked_cell_on_a_protected_sheet_requires_a_finding() {
         r#"<table:table table:name="S" table:protected="true"><table:table-row><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell table:style-name="Open"/><table:table-cell table:style-name="Open" office:value-type="float" office:value="1"/></table:table-row></table:table>"#,
     );
     assert!(
-        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+        matches!(inspect(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
     );
 }
 
@@ -1237,7 +1243,7 @@ fn excel_sheet_name_restrictions_are_reported_and_references_follow_the_sheet() 
     );
     for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
         assert!(
-            matches!(convert(&ods(body),target,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::SheetViews)
+            matches!(inspect(&ods(body),target,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::SheetViews)
         );
         assert!(convert(&ods(body), target, &Options::new()).is_ok());
     }
@@ -1375,7 +1381,7 @@ fn conflicting_lock_defaults_require_a_protection_finding() {
             );
             for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
                 assert!(
-                    matches!(convert(&input,target,&Options::new().on_loss(crate::OnLoss::Fail)), Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+                    matches!(inspect(&input,target,&Options::new().on_loss(crate::OnLoss::Fail)), Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
                 );
             }
         }
@@ -1669,7 +1675,7 @@ fn repeating_a_formula_row_is_a_reported_expansion() {
     );
     let opts = Options::new().on_loss(crate::OnLoss::Fail);
     assert!(
-        matches!(convert(&src,FileFormat::Xlsx,&opts), Err(Error::LossRefused{finding}) if finding.category==Category::Formulas)
+        matches!(inspect(&src,FileFormat::Xlsx,&opts), Err(Error::LossRefused{finding}) if finding.category==Category::Formulas)
     );
 }
 
@@ -2059,15 +2065,10 @@ fn strict_hidden_grids_reset_declared_bands_between_sheets() {
     let strict = Options::new().on_loss(crate::OnLoss::Fail);
     for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
         let second = grid.replace("One", "Two");
-        // Both grids meet the band policy. Neither specifies its print
-        // settings, so even an empty grid cannot pass strict publication.
-        assert!(
-            matches!(convert(&ods(&format!("{grid}{second}")),target,&strict),
-            Err(Error::LossRefused{finding}) if finding.reason==Reason::OutputNotEquivalent && finding.category==Category::PrintSettings)
-        );
+        inspect(&ods(&format!("{grid}{second}")), target, &strict).unwrap();
         let visible = second.replacen("collapse", "visible", 1);
         assert!(matches!(
-            convert(&ods(&format!("{grid}{visible}")), target, &strict),
+            inspect(&ods(&format!("{grid}{visible}")), target, &strict),
             Err(Error::LossRefused { .. })
         ));
     }
@@ -2101,7 +2102,7 @@ fn calc_fixed_print_layout_preserves_physical_dimensions() {
 }
 
 #[test]
-fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
+fn fixed_grid_diagnostics_check_styles_direct_references_and_covered_cells() {
     use crate::shared::odf::package::{StylesXml, sample_with_styles};
     let styles = StylesXml {
         font_faces:String::new(),
@@ -2125,7 +2126,7 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
     missing.styles.clear();
     let application_default = sample_with_styles(Kind::Spreadsheet, auto, table, &missing);
     assert!(
-        matches!(convert(&application_default,FileFormat::Xlsx,&strict.clone().verify_output(false)),Err(Error::LossRefused{finding}) if finding.reason==Reason::OutputNotEquivalent && finding.category==Category::CellStyles)
+        matches!(convert(&application_default,FileFormat::Xlsx,&strict.clone().verify_output(false)),Err(Error::LossRefused{finding}) if matches!(finding.reason,Reason::IndependentSourceVerificationUnavailable{..}))
     );
     let mut extra = styles.clone();
     extra.automatic_styles.push_str(r#"<number:number-style style:name="Spare"><number:text>unused</number:text></number:number-style><style:style style:name="Extra" style:family="table-cell" style:data-style-name="Spare"/>"#);
@@ -2144,10 +2145,10 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
     let normalized = sample_with_styles(Kind::Spreadsheet, &shadow, &repeated, &extra);
     let original = sample_with_styles(Kind::Spreadsheet, auto, table, &styles);
     assert_eq!(
-        convert(&normalized, FileFormat::Xlsx, &strict)
+        convert(&normalized, FileFormat::Xlsx, &Options::new())
             .unwrap()
             .output,
-        convert(&original, FileFormat::Xlsx, &strict)
+        convert(&original, FileFormat::Xlsx, &Options::new())
             .unwrap()
             .output
     );
@@ -2169,7 +2170,7 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
         ),
     ] {
         let input = sample_with_styles(Kind::Spreadsheet, auto, &table.replace(a, b), &styles);
-        let result = convert(&input, FileFormat::Xlsx, &strict);
+        let result = inspect(&input, FileFormat::Xlsx, &strict);
         if ok {
             result.unwrap();
         } else {
