@@ -230,3 +230,20 @@ def explicit(folder):
     for path in inert(folder):
         yield cases.modify(path, lambda s: s.replace('decimal-places="2"', 'decimal-places="0"'),
                            common(default))
+
+
+def inactive_parents(folder, controls):
+    """Keep the stored Normal protection declaration but disable its applicability."""
+    for source in controls:
+        if not source.stem.startswith("normal"):
+            continue
+        path = folder / (source.stem + "-parent-inactive.xlsx")
+        with ZipFile(source) as old, ZipFile(path, "w", ZIP_DEFLATED) as out:
+            for part in old.namelist():
+                data = old.read(part)
+                if part == "xl/styles.xml":
+                    parent, local = data.split(b"<cellXfs", 1)
+                    assert b'applyProtection="1"' in parent
+                    data = parent.replace(b'applyProtection="1"', b'applyProtection="0"') + b"<cellXfs" + local
+                out.writestr(part, data)
+        yield path

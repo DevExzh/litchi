@@ -289,7 +289,7 @@ def render(doc, path, prop, uno):
         pdf.unlink(missing_ok=True)
 
 
-def snapshots(office, profile, jobs):
+def open_office(office, profile):
     import uno
     from com.sun.star.beans import PropertyValue
 
@@ -310,6 +310,11 @@ def snapshots(office, profile, jobs):
 
     options = (prop("Hidden", True), prop("ReadOnly", True), prop("MacroExecutionMode", 0),
                prop("UpdateDocMode", 0), prop("AsTemplate", False))
+    return desktop, options, prop, formatter, uno
+
+
+def snapshots(office, profile, jobs):
+    desktop, options, prop, formatter, uno = open_office(office, profile)
     for source, targets in jobs:
         grid = declared_grid(source) if source.suffix.lower() == ".ods" else None
         if source.suffix.lower() == ".xlsx":
@@ -375,27 +380,20 @@ def compare(cli, files, office, work, group, required=None):
             output.write_bytes(seed)
             call = subprocess.run([cli, "convert", "--fail-on-loss", source, output],
                                   capture_output=True, text=True, timeout=120)
-            if group == "layouts":
-                if source.stem in {"explicit0", "unused0", "repeat0-1", "commonMoneystart",
-                                   "commonDatestart", "negative-zero"}:
-                    # The grid uses the application's default style.
-                    assert call.returncode == 5, (source, fmt, call.stderr)
-                if call.returncode:
-                    reason = {
-                        ("multiply", "xls"): "Formulas", ("summary0", "xls"): "Dimensions",
-                        ("clip3", "xls"): "Dimensions", ("heading8", "pptx"): "ParagraphFormatting",
-                    }.get((source.stem, fmt))
-                    if reason:
-                        assert reason in call.stderr, (source, fmt, call.stderr)
-            if call.returncode:
-                assert output.read_bytes() == seed, (source, fmt, call.stderr)
-                if call.returncode == 5 and "conversion refused a loss" in call.stderr:
-                    counts["loss"] += 1
-                elif re.search(r"error\[(corrupt_file|document_protected|limit_exceeded)\]", call.stderr):
-                    counts["rejected"] += 1
-                else:
-                    raise AssertionError((source, fmt, call.stderr))
+            assert output.read_bytes() == seed, (source, fmt, call.stderr)
+            if call.returncode == 5 and "independent source verification is unavailable" in call.stderr:
+                counts["loss"] += 1
+            elif group == "corpus" and re.search(
+                    r"error\[(corrupt_file|document_protected|limit_exceeded)\]", call.stderr):
+                counts["rejected"] += 1
+            else:
+                raise AssertionError((source, fmt, call.stderr))
+            if group != "positive":
                 continue
+            # These controls exercise the permissive writer and both
+            # rendering oracles independently of the strict route policy.
+            subprocess.run([cli, "convert", source, output], capture_output=True,
+                           check=True, timeout=120)
             subprocess.run([cli, "get", output, "/", "--depth", "0"], stdout=subprocess.DEVNULL,
                            check=True, timeout=120)
             targets.append(output)
@@ -412,93 +410,54 @@ def compare(cli, files, office, work, group, required=None):
             counts["matched"] += 1
     print(json.dumps({"group": group, **counts}, sort_keys=True), flush=True)
     assert not counts["different"], counts
-    if group == "outside":
+    if group != "corpus":
         assert counts["loss"] == counts["requests"] > 0, counts
-    elif required is not None:
-        assert counts["matched"] == counts["requests"] > 0, counts
+    if group == "positive":
+        assert counts["matched"] == counts["requests"], counts
     if group == "layouts":
         assert counts["inputs"] == 416 and counts["requests"] == 916, counts
-        assert counts["loss"] + counts["matched"] == counts["requests"], counts
+        assert counts["loss"] == counts["requests"], counts
     if group == "defaults":
         assert counts["inputs"] == 117 and counts["requests"] == 319, counts
-        assert counts["loss"] + counts["matched"] == counts["requests"], counts
+        assert counts["loss"] == counts["requests"], counts
     if group == "regressions":
         # A malformed-input error must not count as a loss-policy refusal.
         assert counts["inputs"] == 104
-        assert counts["loss"] + counts["matched"] == counts["requests"], counts
+        assert counts["loss"] == counts["requests"], counts
 
 
-def ordinary_print_controls(cli, office, work, layouts, defaults):
+def ordinary_print_controls(cli, office, work, baseline):
     """Check the exported binary workbook even when other losses are reported."""
     def export(source, target):
         output = work / (source.name + "." + target)
         subprocess.run([cli, "convert", source, output], check=True, capture_output=True, timeout=120)
         return output
 
-    base = export(work / "layouts/explicit0.ods", "xlsx")
-    heights = list(layouts.height_inputs(base, work))
-    tracked = Path(__file__).resolve().parents[1] / "test-data"
-    validation = tracked / "poi/test-data/spreadsheet/dataValidationTableRange.xlsx"
-    protected = tracked / "microsoft-office/excel/excel-interaction-print.xlsx"
-    requests = [(src, [export(src, "xlsb")]) for src in [*heights, validation, protected]]
-    template = tracked / "poi/test-data/spreadsheet/workbookProtection-sheet_password-2013.xlsx"
-    locks = list(defaults.protection_inputs(work, base))
-    populated = list(defaults.populated_inputs(work, template))
-    assert len(locks) == 16 and len(populated) == 46
-    loss = set()
-    for src in locks + populated:
-        dst = export(src, "xlsb")
-        test = work / "strict.xlsb"
-        test.write_bytes(b"original")
-        proc = subprocess.run([cli, "convert", "--fail-on-loss", src, test],
-                              capture_output=True, text=True, timeout=120)
-        if proc.returncode:
-            assert proc.returncode == 5 and test.read_bytes() == b"original", src
-            assert ("Protection" if src in locks else "Dimensions") in proc.stderr, src
-            loss.add(src)
+    if baseline:
+        if __package__:
+            from . import test_odf_differential as differential
         else:
-            assert test.read_bytes() == dst.read_bytes(), src
-        requests.append((src, [dst]))
+            import test_odf_differential as differential
+        base = export(work / "layouts/explicit0.ods", "xlsx")
+        differential.compare_controls(cli, baseline, office, work, base)
+    requests = []
     exponent = work / "num-exponent.ods"
     requests.append((exponent, [export(exponent, fmt) for fmt in ("xls", "xlsx", "xlsb")]))
-    inherited = {}
     for name in ("normal-X-0", "normal-Money-2", "date-Default0"):
         src = work / "defaults" / (name + ".ods")
-        inherited[src] = [export(src, fmt) for fmt in ("xlsx", "xls")]
-        requests.append((src, inherited[src]))
+        requests.append((src, [export(src, fmt) for fmt in ("xlsx", "xls")]))
     checked = 0
     for src, dst, before, after in paired_digests(requests, office, work):
-        left, right = (doc["semantic"]["sheets"][0] for doc in (before, after))
-        if src in inherited:
-            assert not list(differences(before, after)), (src, dst, next(differences(before, after)))
-        elif src in populated:
-            if src.stem in ("filled-13-44", "filled-20-30"):
-                assert len(before["pages"]) == len(after["pages"]) == 2, src
-            if src not in loss:
-                assert left["heights"] == right["heights"], src
-                assert len(before["pages"]) == len(after["pages"]), src
-        elif src in locks:
-            assert left["protected"] and right["protected"]
-            if src.stem.startswith("normal") or src not in loss:
-                for address, cell in left["cells"].items():
-                    assert cell["lock"] == right["cells"][address]["lock"], (src, address)
-        elif src == protected:
-            assert not left["cells"]["1,1"]["lock"][0]
-            assert right["protected"] == left["protected"]
-            for address, cell in left["cells"].items():
-                assert cell["lock"] == right["cells"][address]["lock"], address
-        elif src == exponent:
+        if src == exponent:
             words = [w[0] for page in after["pages"] for w in page["words"]]
             assert words == ["1.20E+001", "1.23E+004", "0.00E+000"], (dst, words)
         else:
-            assert left["heights"] == right["heights"], (src, left["heights"], right["heights"])
-            if src != validation:
-                assert len(before["pages"]) == len(after["pages"]), src
+            assert not list(differences(before, after)), (src, dst, next(differences(before, after)))
         checked += 1
     print(json.dumps({"group": "ordinary", "checked": checked}))
 
 
-def controls(cli, office, work):
+def controls(cli, office, work, baseline=None):
     if __package__:
         from . import odf_default_cases as defaults
         from . import odf_render_samples as samples, odf_render_profiles as profiles, odf_print_cases as layouts
@@ -515,7 +474,7 @@ def controls(cli, office, work):
             a[dpi] != b[dpi] for a, b in zip(before["pages"], after["pages"])
             for dpi in ("90", "200"))
     print(json.dumps({"group": "controls", "distinguished": len(pairs), "raster_changes": changed}))
-    # Guard against a policy that just refuses all inputs.
+    # Render known good examples in ordinary mode after checking strict refusal.
     required = dict(samples.accepted(work))
     required.update(profiles.accepted(work))
     formerly = {p: required.pop(p) for p in list(required) if p.suffix == ".ods"}
@@ -540,17 +499,18 @@ def controls(cli, office, work):
                 call = subprocess.run([cli, "convert", "--fail-on-loss", "--no-verify-output", path, out],
                                       capture_output=True, text=True, timeout=120)
                 decisions.add((call.returncode, call.stderr, out.read_bytes()))
-            assert len(decisions) == 1 and call.returncode in (0, 5), (path, target, call.stderr)
+            assert len(decisions) == 1 and call.returncode == 5, (path, target, call.stderr)
     outside = dict(profiles.refused(work))
     compare(cli, list(outside), office, work, "outside", outside)
     compare(cli, list(samples.regression_inputs(work)), office, work, "regressions")
     compare(cli, layouts.generate(work / "layouts"), office, work, "layouts")
-    ordinary_print_controls(cli, office, work, layouts, defaults)
+    ordinary_print_controls(cli, office, work, baseline)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path)
+    parser.add_argument("--baseline", type=Path, help="Run the native Excel controls against this reference CLI")
     parser.add_argument("--office", required=True, type=Path)
     parser.add_argument("--snapshot", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("extra", nargs="*", type=Path)
@@ -565,7 +525,7 @@ def main():
     if not args.cli:
         parser.error("supply --cli")
     with tempfile.TemporaryDirectory() as work:
-        controls(args.cli, args.office, Path(work))
+        controls(args.cli, args.office, Path(work), args.baseline)
         compare(args.cli, inputs(args.extra), args.office, Path(work), "corpus")
 
 
