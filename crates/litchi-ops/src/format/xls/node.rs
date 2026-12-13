@@ -88,14 +88,11 @@ impl<'f> Sheet<'f> {
 pub(super) struct CellItem<'f> {
     pub(super) at: (u32, u32),
     pub(super) source: CellSource<'f>,
-    // Only the preview needs to borrow a persistent A1 string.
-    label: OnceLock<Box<Label>>,
 }
 
 impl CellItem<'_> {
-    pub(super) fn label(&self) -> &Label {
-        self.label
-            .get_or_init(|| Box::new(Label::cell(self.at.1, self.at.0)))
+    pub(super) fn label(&self) -> Label {
+        Label::cell(self.at.1, self.at.0)
     }
 }
 
@@ -131,14 +128,12 @@ pub(super) struct RangeItem {
 pub(super) struct RowItem {
     pub(super) grid: Grid,
     pub(super) index: u32,
-    pub(super) label: Label,
 }
 
 #[derive(Clone)]
 pub(super) struct ColumnItem {
     pub(super) grid: Grid,
     pub(super) index: u32,
-    pub(super) label: Label,
 }
 
 /// Inclusive zero-based rectangle used by the sparse grid bridge.
@@ -197,15 +192,7 @@ impl<'f> Node<'f> {
         at: (u32, u32),
         source: CellSource<'f>,
     ) -> Self {
-        Self::in_sheet(
-            file,
-            sheet,
-            Item::Cell(CellItem {
-                at,
-                source,
-                label: OnceLock::new(),
-            }),
-        )
+        Self::in_sheet(file, sheet, Item::Cell(CellItem { at, source }))
     }
 
     pub(super) fn new_range(file: &'f Xls, sheet: usize, grid: Grid, rect: Rect) -> Self {
@@ -247,27 +234,11 @@ impl<'f> Node<'f> {
     }
 
     pub(super) fn new_row(file: &'f Xls, sheet: usize, grid: Grid, index: u32) -> Self {
-        Self::in_sheet(
-            file,
-            sheet,
-            Item::Row(RowItem {
-                grid,
-                index,
-                label: Label::row(index),
-            }),
-        )
+        Self::in_sheet(file, sheet, Item::Row(RowItem { grid, index }))
     }
 
     pub(super) fn new_column(file: &'f Xls, sheet: usize, grid: Grid, index: u32) -> Self {
-        Self::in_sheet(
-            file,
-            sheet,
-            Item::Column(ColumnItem {
-                grid,
-                index,
-                label: Label::column(index),
-            }),
-        )
+        Self::in_sheet(file, sheet, Item::Column(ColumnItem { grid, index }))
     }
 
     pub(super) fn file(&self) -> &'f Xls {
@@ -897,10 +868,16 @@ impl<'f> Project<'f> for Node<'f> {
             Ok(match &self.item {
                 Item::Workbook => None,
                 Item::Sheet(sheet) => Some(Preview::Text(Cow::Borrowed(sheet.handle.name()))),
-                Item::Cell(cell) => Some(Preview::Text(Cow::Borrowed(cell.label().as_str()))),
+                Item::Cell(cell) => {
+                    Some(Preview::Text(Cow::Owned(cell.label().as_str().to_owned())))
+                },
                 Item::Range(range) => Some(Preview::Text(Cow::Borrowed(range.label.as_str()))),
-                Item::Row(row) => Some(Preview::Text(Cow::Borrowed(row.label.as_str()))),
-                Item::Column(column) => Some(Preview::Text(Cow::Borrowed(column.label.as_str()))),
+                Item::Row(row) => Some(Preview::Text(Cow::Owned(
+                    Label::row(row.index).as_str().to_owned(),
+                ))),
+                Item::Column(column) => Some(Preview::Text(Cow::Owned(
+                    Label::column(column.index).as_str().to_owned(),
+                ))),
                 Item::NamedRange(_) => self
                     .named_range_text()?
                     .map(|text| Preview::Text(Cow::Owned(text))),

@@ -47,7 +47,12 @@ struct FormulaParts {
 /// template independently of the workbook that supplied it.
 #[derive(Clone)]
 enum FormulaBytes {
-    Tokens(Box<[u8]>),
+    Tokens(Box<[u8]>, Option<Arc<FormulaContext>>),
+    Short {
+        bytes: [u8; 14],
+        length: u8,
+        context: Option<Arc<FormulaContext>>,
+    },
     Link {
         bytes: [u8; 5],
         template: Option<Arc<SharedRendering>>,
@@ -144,42 +149,36 @@ impl Cell {
     pub(crate) fn from_record_with_formula_context(
         record: &CellRecord,
         sst: Option<&[String]>,
-        formula_context: Option<&FormulaContext>,
+        formula_context: Option<&Arc<FormulaContext>>,
         formatting: Option<&Formatting>,
     ) -> Self {
-        let xf_index = record_xf_index(record);
-        let shared_string_index = match record {
+        Self::from_owned_record(record.clone(), sst, formula_context, formatting)
+    }
+
+    /// The worksheet transfers ownership of its decoded record. Retain
+    /// the original formula bytes and shared workbook context until a
+    /// caller actually requests rendered text.
+    pub(crate) fn from_owned_record(
+        mut record: CellRecord,
+        sst: Option<&[String]>,
+        formula_context: Option<&Arc<FormulaContext>>,
+        formatting: Option<&Formatting>,
+    ) -> Self {
+        let xf_index = record_xf_index(&record);
+        let shared_string_index = match &record {
             CellRecord::LabelSst { sst_index, .. } => Some(*sst_index),
             _ => None,
         };
         let row = u32::from(record.row());
         let col = u32::from(record.col());
-        let formula = match record {
-            CellRecord::Formula {
-                formula, metadata, ..
-            } => {
-                let (text, bytes) = match formula.as_slice().try_into() {
-                    Ok(bytes) if ptg_exp_anchor(formula).is_some() => (
-                        OnceLock::new(),
-                        FormulaBytes::Link {
-                            bytes,
-                            template: None,
-                        },
-                    ),
-                    _ => (
-                        OnceLock::from(render_formula(formula, formula_context).map(Arc::from)),
-                        FormulaBytes::Tokens(formula.as_slice().into()),
-                    ),
-                };
-                Some(Box::new(FormulaParts {
-                    text,
-                    bytes: Some(bytes),
-                    metadata: Some(metadata.clone()),
-                }))
-            },
-            _ => None,
-        };
-        let value = if let CellRecord::LabelSst { sst_index, .. } = record {
+        let value = if let CellRecord::Label { value, .. }
+        | CellRecord::Formula {
+            value: FormulaValue::String(value),
+            ..
+        } = &mut record
+        {
+            CellValue::String(std::mem::take(value))
+        } else if let CellRecord::LabelSst { sst_index, .. } = &record {
             if let Some(sst) = sst {
                 sst.get(*sst_index as usize)
                     .map(|value| CellValue::String(value.clone()))
@@ -194,7 +193,36 @@ impl Cell {
                 CellValue::Error("SST not available".to_owned())
             }
         } else {
-            value_from_record(record, formatting).expect("non-SST cell has a value")
+            value_from_record(&record, formatting).expect("non-SST cell has a value")
+        };
+
+        let formula = match record {
+            CellRecord::Formula {
+                formula, metadata, ..
+            } => {
+                let bytes = match formula.as_slice().try_into() {
+                    Ok(bytes) if ptg_exp_anchor(&formula).is_some() => FormulaBytes::Link {
+                        bytes,
+                        template: None,
+                    },
+                    _ if formula.len() <= 14 => {
+                        let mut bytes = [0; 14];
+                        bytes[..formula.len()].copy_from_slice(&formula);
+                        FormulaBytes::Short {
+                            bytes,
+                            length: formula.len() as u8,
+                            context: formula_context.cloned(),
+                        }
+                    },
+                    _ => FormulaBytes::Tokens(formula.into_boxed_slice(), formula_context.cloned()),
+                };
+                Some(Box::new(FormulaParts {
+                    text: OnceLock::new(),
+                    bytes: Some(bytes),
+                    metadata: Some(metadata),
+                }))
+            },
+            _ => None,
         };
 
         Cell {
@@ -232,7 +260,8 @@ impl Cell {
     #[must_use]
     pub fn formula_bytes(&self) -> Option<&[u8]> {
         Some(match self.formula.as_ref()?.bytes.as_ref()? {
-            FormulaBytes::Tokens(bytes) => bytes,
+            FormulaBytes::Tokens(bytes, _) => bytes,
+            FormulaBytes::Short { bytes, length, .. } => &bytes[..usize::from(*length)],
             FormulaBytes::Link { bytes, .. } => bytes,
         })
     }
@@ -257,15 +286,13 @@ impl Cell {
         let parts = self.formula.as_ref()?;
         parts
             .text
-            .get_or_init(|| {
-                let FormulaBytes::Link {
-                    template: Some(template),
-                    ..
-                } = parts.bytes.as_ref()?
-                else {
-                    return None;
-                };
-                template.render(u16::try_from(self.row).ok()?, u16::try_from(self.col).ok()?)
+            .get_or_init(|| match parts.bytes.as_ref()? {
+                FormulaBytes::Link { template, .. } => template
+                    .as_ref()?
+                    .render(u16::try_from(self.row).ok()?, u16::try_from(self.col).ok()?),
+                FormulaBytes::Tokens(_, context) | FormulaBytes::Short { context, .. } => {
+                    render_formula(self.formula_bytes()?, context.as_deref()).map(Arc::from)
+                },
             })
             .as_ref()
     }
@@ -772,7 +799,11 @@ mod tests {
             formula,
         };
 
+        let context = Arc::new(context);
         let cell = Cell::from_record_with_formula_context(&record, None, Some(&context), None);
+        drop(context);
+        assert!(cell.is_formula());
+        assert!(cell.formula.as_ref().unwrap().text.get().is_none());
         assert_eq!(cell.formula(), Some("='Data 2026'!C5"));
     }
 
