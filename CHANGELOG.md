@@ -613,7 +613,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX and XLSB edits verify chart links, preserve equivalent drawing text, colors and numeric values, enforce staging limits, and refuse shared parts and unsupported chart intervals. XLSX note moves preserve extension attributes. Conversion between the Excel formats reports alternate print content. XLSX to XLSB conversion also reports lost first-page numbering.
+- XLSX and XLSB edits recognize shared drawings, charts and notes even when relationship targets differ in case or use relative path aliases. Equivalent text, colors, numbers and XML booleans keep their original spelling.
+- XLSX and XLSB edits verify chart links, enforce staging limits and refuse unsupported chart intervals. XLSX note moves preserve extension attributes. Conversion between the Excel formats reports alternate print content. XLSX to XLSB conversion also reports lost first-page numbering.
 - XLSX name edits protect chart text links, consolidation sources including fallback content, and table names, and accept HTML line breaks in VML notes. XLSB to XLSX conversion reports dropped worksheet drawings.
 - XLSX to XLSB conversion preserves the scroll position of frozen panes and reports dropped split panes. XLSB named-range queries exclude internal formula bindings.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
