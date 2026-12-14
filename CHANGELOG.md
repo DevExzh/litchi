@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Binary PowerPoint supports replacing a slide title, setting a solid slide background and moving top-level drawing objects in the stacking order. The `zorder` property counts from one at the back.
 - Binary PowerPoint exposes slide layouts, master text styles, animation and build records, and embedded chart series. You can reassign compatible layouts and masters, duplicate self-contained slides, attach or detach notes pages, add transitions, insert or remove rows and columns in plain tables, and merge empty neighboring cells.
 - PPT-to-PPTX conversion recognizes blank layouts, keeps centered title and subtitle placeholders, and carries supported click-triggered entrance and exit effects into the timing tree. Conversion reports unsupported builds and approximate animation mappings.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
@@ -613,6 +614,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Binary PowerPoint wildcard queries skip animation extensions. Inserting a slide or notes page now checks all live drawing and shape identifiers and rejects conflicting ownership. Slide insertion includes the supplied property values in its staging limit. Strict PPT-to-PPTX conversion reports cover direction and three-slot layout substitutions.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
 - PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.
