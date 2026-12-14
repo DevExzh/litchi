@@ -21,7 +21,6 @@ chrono       = { workspace = true, features = ["now", "wasmbind"] }
 litchi-core  = { workspace = true }
 litchi-sheet = { workspace = true }
 num-complex  = { workspace = true }
-once_cell    = { workspace = true }
 parking_lot  = { workspace = true }
 phf          = { workspace = true }
 rand         = { workspace = true }

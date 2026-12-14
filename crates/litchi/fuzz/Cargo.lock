@@ -1592,7 +1592,6 @@ dependencies = [
  "litchi-core",
  "litchi-sheet",
  "num-complex",
- "once_cell",
  "parking_lot",
  "phf",
  "rand 0.10.4",
