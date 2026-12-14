@@ -99,7 +99,7 @@ pub const AXIS_POSITION: PropKey<Text> = PropKey::new("axisPosition");
 /// `axisTitle` (string): chart in docx, pptx, xlsx.
 pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
 
-/// `background` (string, read only): slide in ppt, pptx.
+/// `background` (string): slide in ppt, pptx.
 pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
 /// `bandedCols` (bool): table in docx, pptx, xls, xlsb, xlsx.
@@ -1476,7 +1476,7 @@ pub const Z_INDEX: PropKey<i64> = PropKey::new("zIndex");
 /// `zoom` (int): sheet in xlsb, xlsx.
 pub const ZOOM: PropKey<i64> = PropKey::new("zoom");
 
-/// `zorder` (int, read only): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, video in keynote, odp, pptx.
+/// `zorder` (int): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, video in keynote, odp, ppt, pptx.
 pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
 /// The `abstractNum.*` properties.
@@ -1711,8 +1711,8 @@ pub mod audio {
     /// Declared by keynote, odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `audio` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `audio` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
@@ -2531,8 +2531,8 @@ pub mod chart {
     /// Declared by keynote, odp, ppt, pptx, xlsb, xlsx.
     pub const Y: PropKey<AnyValue> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `chart` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `chart` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `font.size` (font-size), scoped to the `chart` element.
@@ -2972,8 +2972,8 @@ pub mod connector {
     /// Declared by keynote, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `connector` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `connector` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
@@ -3756,8 +3756,8 @@ pub mod group {
     /// Declared by keynote, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `group` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `group` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
@@ -4568,8 +4568,8 @@ pub mod media {
     /// Declared by odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `media` element.
-    /// Declared by odp, pptx.
+    /// `zorder` (int), scoped to the `media` element.
+    /// Declared by odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
@@ -4966,8 +4966,8 @@ pub mod ole {
     /// Declared by odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `ole` element.
-    /// Declared by odp, pptx.
+    /// `zorder` (int), scoped to the `ole` element.
+    /// Declared by odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
@@ -5564,8 +5564,8 @@ pub mod picture {
     /// Declared by keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `picture` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `picture` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
@@ -5786,8 +5786,8 @@ pub mod placeholder {
     /// Declared by keynote, odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `placeholder` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `placeholder` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `font.cs` (string, read only), scoped to the `placeholder` element.
@@ -7343,8 +7343,8 @@ pub mod shape {
     /// Declared by keynote, odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `shape` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `shape` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `font.cs` (string, read only), scoped to the `shape` element.
@@ -7467,7 +7467,7 @@ pub mod slide {
     /// Declared by ppt.
     pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
-    /// `background` (string, read only), scoped to the `slide` element.
+    /// `background` (string), scoped to the `slide` element.
     /// Declared by ppt, pptx.
     pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
@@ -7516,7 +7516,7 @@ pub mod slide {
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `title` (string), scoped to the `slide` element.
-    /// Declared by keynote, odp, pptx.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `transition` (string), scoped to the `slide` element.
@@ -8175,8 +8175,8 @@ pub mod table {
     /// Declared by keynote, odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `table` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `table` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `border.all` (string), scoped to the `table` element.
@@ -8649,8 +8649,8 @@ pub mod video {
     /// Declared by keynote, odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
-    /// `zorder` (int, read only), scoped to the `video` element.
-    /// Declared by keynote, odp, pptx.
+    /// `zorder` (int), scoped to the `video` element.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
