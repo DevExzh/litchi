@@ -629,7 +629,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX and XLSB edits recognize shared drawings, charts and notes even when relationship targets differ in case or use relative path aliases. Equivalent text, colors, numbers and XML booleans keep their original spelling.
+- XLSX and XLSB refuse appearance edits and note moves through shared parts or links Calc cannot display, including directory case mismatches, literal `./` segments and filename case changes in XLSB comment links. Existing XLSB chart title, legend and axis limit edits still accept single-owner path aliases.
+- XLSX checks shared drawing and VML references in every owning sheet before renaming a defined name. Editable XLSB files preserve malformed bold and italic flags during unrelated edits and refuse changes to the malformed flag itself. Equivalent text, colors, numbers and XML booleans keep their original spelling.
 - XLSX and XLSB edits verify chart links, enforce staging limits and refuse unsupported chart intervals. XLSX note moves preserve extension attributes. Conversion between the Excel formats reports alternate print content. XLSX to XLSB conversion also reports lost first-page numbering.
 - XLSX name edits protect chart text links, consolidation sources including fallback content, and table names, and accept HTML line breaks in VML notes. XLSB to XLSX conversion reports dropped worksheet drawings.
 - XLSX to XLSB conversion preserves the scroll position of frozen panes and reports dropped split panes. XLSB named-range queries exclude internal formula bindings.
