@@ -587,19 +587,6 @@ impl<'a> Common<'a> {
     /// its owner XML, and [`Error::Drawing`] when the transform does not
     /// follow `a:CT_Transform2D`.
     pub fn transform(self) -> Result<Option<Transform>> {
-        self.read_transform(false)
-    }
-
-    /// Local transform for property display, omitting unusable rotation and
-    /// flip values. Use [`Self::transform`] for strict parsing.
-    ///
-    /// # Errors
-    /// Returns an error for malformed XML, invalid dimensions or exceeded limits.
-    pub fn display_transform(self) -> Result<Option<Transform>> {
-        self.read_transform(true)
-    }
-
-    fn read_transform(self, display: bool) -> Result<Option<Transform>> {
         if self.record.transform_invalid {
             return Err(Error::Invalid(
                 "shape transform is ambiguous or has invalid namespaces".into(),
@@ -614,12 +601,10 @@ impl<'a> Common<'a> {
             .get(range)
             .ok_or_else(|| Error::Invalid("shape transform span became invalid".into()))?;
         let transform_limits = transform_limits_for(self.limits);
-        let read = if display {
-            litchi_drawingml::transform::codec::read_for_display
-        } else {
-            litchi_drawingml::transform::codec::read
-        };
-        Ok(Some(read(xml, &transform_limits)?))
+        Ok(Some(litchi_drawingml::transform::codec::read(
+            xml,
+            &transform_limits,
+        )?))
     }
 
     /// Span of the shape's direct `p:txBody` element in processed owner XML.
