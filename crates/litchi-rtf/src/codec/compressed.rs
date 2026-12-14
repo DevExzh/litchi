@@ -296,7 +296,7 @@ fn decompress_lzfu(
     header: &CompressedRtfHeader,
     raw_size: usize,
 ) -> crate::Result<Vec<u8>> {
-    let calculated_crc = crc32(data)?;
+    let calculated_crc = crc32(data);
     if calculated_crc != header.get_crc32() {
         return Err(crate::Error::InvalidStructure(format!(
             "compressed-RTF CRC32 mismatch: expected {:#010x}, got {calculated_crc:#010x}",
@@ -819,7 +819,7 @@ fn compress_lzfu(data: &[u8], limits: CompressionLimits) -> crate::Result<Vec<u8
         }
     }
 
-    let crc32 = crc32(&output)?;
+    let crc32 = crc32(&output);
     build_frame(data.len(), &output, *COMPRESSED_SIGNATURE, crc32, limits)
 }
 
@@ -887,19 +887,23 @@ fn build_frame(
     Ok(result)
 }
 
-fn crc32(data: &[u8]) -> crate::Result<u32> {
-    // [MS-OXRTFCP] uses the reflected ISO polynomial with an all-zero
-    // initial state and no final XOR. `crc-fast` supplies the accelerated
-    // polynomial implementation; remove its ISO-HDLC final XOR here.
-    let mut digest = crc_fast::Digest::new_with_init_state(crc_fast::CrcAlgorithm::Crc32IsoHdlc, 0);
-    digest.update(data);
-    u32::try_from(digest.finalize() ^ u64::from(u32::MAX))
-        .map_err(|_err| crate::Error::InvalidStructure("compressed-RTF CRC32 overflow".to_string()))
+fn crc32(data: &[u8]) -> u32 {
+    // [MS-OXRTFCP] starts the reflected register at zero and omits the
+    // final XOR. crc32fast complements both its seed and its result.
+    let mut hasher = crc32fast::Hasher::new_with_initial(u32::MAX);
+    hasher.update(data);
+    !hasher.finalize()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checksum_uses_zero_seed_and_no_final_xor() {
+        assert_eq!(crc32(b""), 0);
+        assert_eq!(crc32(b"123456789"), 0x2dfd_2d88);
+    }
 
     const SPEC_RAW: &[u8] = b"{\\rtf1\\ansi\\ansicpg1252\\pard hello world}\r\n";
     const SPEC_COMPRESSED: &[u8] = &[
@@ -1103,7 +1107,7 @@ mod tests {
             1,
             &[0x00, b'A'],
             *COMPRESSED_SIGNATURE,
-            crc32(&[0x00, b'A']).unwrap(),
+            crc32(&[0x00, b'A']),
             CompressionLimits::default(),
         )
         .unwrap();
@@ -1116,7 +1120,7 @@ mod tests {
             0,
             &[0x01, 0x0c],
             *COMPRESSED_SIGNATURE,
-            crc32(&[0x01, 0x0c]).unwrap(),
+            crc32(&[0x01, 0x0c]),
             CompressionLimits::default(),
         )
         .unwrap();
@@ -1129,7 +1133,7 @@ mod tests {
             2,
             &[0x01, 0x12, 0xc0],
             *COMPRESSED_SIGNATURE,
-            crc32(&[0x01, 0x12, 0xc0]).unwrap(),
+            crc32(&[0x01, 0x12, 0xc0]),
             CompressionLimits::default(),
         )
         .unwrap();
@@ -1142,7 +1146,7 @@ mod tests {
             0,
             &[0x02, b'A', 0x0d, 0x00],
             *COMPRESSED_SIGNATURE,
-            crc32(&[0x02, b'A', 0x0d, 0x00]).unwrap(),
+            crc32(&[0x02, b'A', 0x0d, 0x00]),
             CompressionLimits::default(),
         )
         .unwrap();
@@ -1156,7 +1160,7 @@ mod tests {
             0,
             &duplicate_artificial_literal_contents,
             *COMPRESSED_SIGNATURE,
-            crc32(&duplicate_artificial_literal_contents).unwrap(),
+            crc32(&duplicate_artificial_literal_contents),
             CompressionLimits::default(),
         )
         .unwrap();
@@ -1173,7 +1177,7 @@ mod tests {
             SPEC_RAW.len(),
             &contents,
             *COMPRESSED_SIGNATURE,
-            crc32(&contents).unwrap(),
+            crc32(&contents),
             CompressionLimits::default(),
         )
         .unwrap();
