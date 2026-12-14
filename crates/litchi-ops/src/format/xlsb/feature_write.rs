@@ -456,7 +456,10 @@ impl Xlsb {
         let mut max = None;
         let mut interval = None;
         let mut seen = [false; 5];
-        let mut charge = 0usize;
+        // majorUnit is admitted and charged by the axis edit below.
+        if !props.iter().any(|(key, _)| key.as_str() == "majorUnit") {
+            appearance::check_staged(props, size_of_val(&titles), limits, FileFormat::Xlsb)?;
+        }
         for (key, value) in props.iter() {
             let name = key.as_str();
             let Some(slot) = ["catTitle", "axisTitle", "axisMin", "axisMax", "majorUnit"]
@@ -474,15 +477,6 @@ impl Xlsb {
                     "duplicate chart axis property",
                 ));
             }
-            charge = charge.saturating_add(value.as_text().map_or(8, str::len));
-            if charge > limits.max_staged_bytes() {
-                return Err(Error::from(crate::transaction::Error::Limit {
-                    kind: crate::transaction::LimitKind::StagedBytes,
-                    observed: charge,
-                    maximum: limits.max_staged_bytes(),
-                })
-                .with_format(FileFormat::Xlsb));
-            }
             if slot < 2 {
                 let current = axis(if slot == 0 {
                     Role::Category
@@ -495,7 +489,12 @@ impl Xlsb {
                     Some(
                         value
                             .as_text()
-                            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+                            .filter(|s| {
+                                !s.is_empty()
+                                    && !s.chars().any(|c| {
+                                        c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}')
+                                    })
+                            })
                             .ok_or_else(|| invalid("axisTitle", "expected non-empty label text"))?,
                     )
                 };
@@ -1431,6 +1430,12 @@ impl Xlsb {
                 .ok_or_else(|| invalid(key, "use a cell path on this sheet such as /Sheet1/C5"))?;
             let from = litchi_sheet::Cell::from_a1(note.reference.as_str())
                 .map_err(|_| invalid(key, "invalid note cell"))?;
+            appearance::check_staged(
+                props,
+                size_of::<litchi_sheet::Cell>(),
+                limits,
+                FileFormat::Xlsb,
+            )?;
             let source = self.editor_for_write()?;
             let mut edit = source
                 .edit_comments_with_options(feature_edit_options!(
@@ -3173,6 +3178,12 @@ impl Xlsb {
                     Ok(())
                 })?;
             }
+            appearance::check_staged(
+                props,
+                size_of_val(&(priority, style)),
+                limits,
+                FileFormat::Xlsb,
+            )?;
             let editor = self.editor_for_write()?;
             let mut edit = editor
                 .edit_conditional_formats_with_options(feature_edit_options!(

@@ -31,6 +31,7 @@ pub(crate) struct SheetAssignments {
     pub(crate) name: Option<Name>,
     pub(crate) hidden: Option<bool>,
     very_hidden: bool,
+    visibility_bytes: usize,
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -396,7 +397,11 @@ fn per_target_charge(assignments: &SheetAssignments, limits: &SemanticLimits) ->
         .name
         .as_ref()
         .map_or(0, |name| name.as_str().len())
-        .saturating_add(usize::from(assignments.hidden.is_some()));
+        .saturating_add(
+            assignments
+                .visibility_bytes
+                .max(usize::from(assignments.hidden.is_some())),
+        );
     payload
         .checked_add(WRITE_ENTRY_OVERHEAD)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))
@@ -446,6 +451,7 @@ pub(crate) fn admit_sheet_properties(
                         };
                         assignments.hidden = Some(state != "visible");
                         assignments.very_hidden = state == "veryHidden";
+                        assignments.visibility_bytes = state.len();
                     },
                     SheetSetter::Hidden => {
                         if assignments.hidden.is_some() {

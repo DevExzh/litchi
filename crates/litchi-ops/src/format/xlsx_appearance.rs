@@ -8,6 +8,32 @@ use crate::value::{Base, Scalar};
 use litchi_core::FileFormat;
 use litchi_sheet::drawing::{Appearance, Outline};
 
+/// Count each assignment once, using the same canonical spelling as coercion.
+/// Text is already available without a formatting allocation.
+pub(crate) fn check_staged(
+    props: &Props<'_>,
+    overhead: usize,
+    limits: &SemanticLimits,
+    format: FileFormat,
+) -> Result<()> {
+    let observed = props.iter().fold(overhead, |sum, (_, value)| {
+        sum.saturating_add(
+            value
+                .as_text()
+                .map_or_else(|| value.to_string().len(), str::len),
+        )
+    });
+    if observed > limits.max_staged_bytes() {
+        return Err(Error::from(crate::transaction::Error::Limit {
+            kind: LimitKind::StagedBytes,
+            observed,
+            maximum: limits.max_staged_bytes(),
+        })
+        .with_format(format));
+    }
+    Ok(())
+}
+
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid worksheet drawing property")
 }
@@ -118,7 +144,6 @@ pub(crate) fn take<S: Copy, const N: usize, const A: usize>(
     let mut style = Appearance::default();
     let mut count = 0;
     let mut seen = [false; N];
-    let mut charge = size_of::<Appearance>();
     for (k, value) in props.iter() {
         let Some((i, entry)) = table.lookup(k.as_str()) else {
             continue;
@@ -153,16 +178,10 @@ pub(crate) fn take<S: Copy, const N: usize, const A: usize>(
                     .with_format(format),
             );
         }
-        count += 1;
-        charge = charge.saturating_add(value.as_text().map_or(0, str::len));
-        if charge > limits.max_staged_bytes() {
-            return Err(Error::from(crate::transaction::Error::Limit {
-                kind: LimitKind::StagedBytes,
-                observed: charge,
-                maximum: limits.max_staged_bytes(),
-            })
-            .with_format(format));
+        if count == 0 {
+            check_staged(props, size_of::<Appearance>(), limits, format)?;
         }
+        count += 1;
         entry
             .prepare(Operation::Set, value, |_, scalar| {
                 if let Some(raw) = value.as_text() {

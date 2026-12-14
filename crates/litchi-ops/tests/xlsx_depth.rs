@@ -755,3 +755,127 @@ fn binary_chart_axis_shortcuts_use_the_selected_chart_and_unique_roles() {
         );
     }
 }
+
+fn chart_book(format: FileFormat) -> File {
+    let bytes = if format == FileFormat::Xlsb {
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsb")
+            .as_slice()
+    } else {
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsx")
+            .as_slice()
+    };
+    litchi_ops::open_bytes(bytes.to_vec()).unwrap()
+}
+
+fn limited(file: &File, path: &str, assignments: litchi_ops::Props<'_>, cap: usize) {
+    use litchi_ops::{Code, EditOptions, transaction::SemanticLimits};
+    let options = EditOptions::new().semantic_limits(
+        SemanticLimits::builder()
+            .max_staged_bytes(cap)
+            .unwrap()
+            .build()
+            .unwrap(),
+    );
+    let before = file.to_bytes().unwrap();
+    let result = file.edit_with_options(options, |e| e.set(path, assignments));
+    assert_eq!(
+        result.err().expect("assignment over budget").code(),
+        Code::LimitExceeded
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn staged_size_includes_typed_values_and_the_entire_assignment() {
+    use litchi_sheet::drawing::{Appearance, plot::Change};
+    for format in EXCEL {
+        let file = cf_source(format)
+            .add(
+                "/Sheet1",
+                NewNode::wire("comment")
+                    .prop(Key::wire("ref"), "A1")
+                    .prop(Key::wire("text"), "Here"),
+            )
+            .unwrap()
+            .file
+            .add(
+                "/Sheet1",
+                NewNode::wire("shape")
+                    .prop(Key::wire("anchor"), "C3:E5")
+                    .prop(Key::wire("text"), "Here"),
+            )
+            .unwrap()
+            .file;
+        limited(
+            &file,
+            "/Sheet1/comment[1]",
+            props! {Key::wire("anchoredTo")=>"/Sheet1/B2"},
+            1,
+        );
+        limited(&file, "/Sheet1/cf[1]", props! {Key::wire("priority")=>2}, 1);
+        limited(&file, "/Sheet1/cf[1]", props! {Key::wire("dxfId")=>1}, 1);
+        for bold in [litchi_ops::PropValue::from(true), "true".into()] {
+            limited(
+                &file,
+                "/Sheet1/shape[1]",
+                props! {Key::wire("bold")=>bold},
+                size_of::<Appearance>() + 3,
+            );
+        }
+        limited(
+            &file,
+            "/Sheet1/shape[1]",
+            props! {Key::wire("italic")=>true,Key::wire("bold")=>true},
+            size_of::<Appearance>() + 7,
+        );
+        let chart = chart_book(format);
+        limited(
+            &chart,
+            LINE,
+            props! {Key::wire("smooth")=>true},
+            size_of::<Change>() + 3,
+        );
+        limited(
+            &chart,
+            LINE,
+            props! {Key::wire("marker")=>"diamond",Key::wire("markerSize")=>21},
+            size_of::<Change>() + 8,
+        );
+        limited(
+            &file,
+            "/Sheet1",
+            props! {Key::wire("orientation")=>"landscape"},
+            size_of::<litchi_sheet::print::Settings>() + 8,
+        );
+    }
+    let book = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsx")
+            .to_vec(),
+    )
+    .unwrap();
+    let path = book
+        .query("cf")
+        .unwrap()
+        .map(|v| v.unwrap().positional_path().to_string())
+        .find(|p| property(&book, p, "priority").as_deref() == Some("8"))
+        .unwrap();
+    limited(
+        &book,
+        &path,
+        props! {Key::wire("axisPosition")=>"middle"},
+        1,
+    );
+}
+
+#[test]
+fn illegal_axis_title_is_refused_before_publication() {
+    let book = chart_book(FileFormat::Xlsb);
+    let before = book.to_bytes().unwrap();
+    for field in ["catTitle", "axisTitle"] {
+        for value in ["bad\u{ffff}", "bad\u{fffe}", "bad\u{0}"] {
+            let result = book.set("/Line_013/chart[1]", props! {Key::wire(field)=>value});
+            assert_eq!(result.unwrap_err().code(), litchi_ops::Code::InvalidValue);
+            assert_eq!(book.to_bytes().unwrap(), before);
+        }
+    }
+}

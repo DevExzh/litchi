@@ -851,6 +851,12 @@ impl Xlsx {
                 .ok_or_else(|| invalid(key, "use a cell path on this sheet such as /Sheet1/C5"))?;
             let from = litchi_sheet::Cell::from_a1(note.reference.as_str())
                 .map_err(|_| invalid(key, "invalid note cell"))?;
+            appearance::check_staged(
+                props,
+                size_of::<litchi_sheet::Cell>(),
+                limits,
+                FileFormat::Xlsx,
+            )?;
             let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
             let mut edit = source.edit_comments_with_options(part_edit_options(
                 &source,
@@ -2737,6 +2743,12 @@ impl Xlsx {
                     },
                 }
             }
+            appearance::check_staged(
+                props,
+                size_of_val(&(negative, axis, position)),
+                limits,
+                FileFormat::Xlsx,
+            )?;
             let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
             let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
                 &source,
@@ -2810,6 +2822,12 @@ impl Xlsx {
                     Ok(())
                 })?;
             }
+            appearance::check_staged(
+                props,
+                size_of_val(&(priority, style)),
+                limits,
+                FileFormat::Xlsx,
+            )?;
             let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
             let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
                 &source,

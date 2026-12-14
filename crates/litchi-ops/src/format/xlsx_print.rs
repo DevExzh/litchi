@@ -180,7 +180,13 @@ pub(crate) fn check_limits(
     if print.is_empty() {
         return Ok(());
     }
+    let orientation = match print.landscape {
+        Some(true) => "landscape",
+        Some(false) => "portrait",
+        None => "",
+    };
     let bytes = size_of::<Print>()
+        .saturating_add(orientation.len())
         .saturating_add(print.header.as_ref().map_or(0, String::len))
         .saturating_add(print.footer.as_ref().map_or(0, String::len));
     let observed = count.saturating_mul(bytes);

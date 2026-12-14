@@ -175,7 +175,11 @@ impl Part {
                         .with_property_wire(e.spec.name),
                 );
             }
-            observed = observed.saturating_add(value.as_text().map_or(0, str::len));
+            observed = observed.saturating_add(
+                value
+                    .as_text()
+                    .map_or_else(|| value.to_string().len(), str::len),
+            );
             if observed > limits.max_staged_bytes() {
                 return Err(Error::from(crate::transaction::Error::Limit {
                     kind: LimitKind::StagedBytes,
