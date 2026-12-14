@@ -3578,7 +3578,7 @@ fn scan_shape_ids(
                 .map_err(|error| Error::Xml(error.to_string()))?;
             // ST_ShapeID also admits VML tokens such as _x0000_s1031.
             // Only a complete decimal value reserves a DrawingML identity.
-            let Ok(value) = litchi_drawingml::lexical::integer::<u32>(&value) else {
+            let Ok(value) = value.trim().parse::<u32>() else {
                 continue;
             };
             if local.as_ref() == b"cNvPr" {
@@ -3955,7 +3955,7 @@ fn shape_relationship_ids(
     fragment: &[u8],
     owner_relationships: &litchi_opc::Relationships,
 ) -> Result<BTreeSet<String>> {
-    let mut reader = NsReader::strict(fragment);
+    let mut reader = NsReader::from_reader(fragment);
     reader.config_mut().trim_text(false);
     let mut relationships = BTreeSet::new();
     loop {
@@ -3971,7 +3971,11 @@ fn shape_relationship_ids(
                     if key == b"xmlns" || key.starts_with(b"xmlns:") {
                         continue;
                     }
-                    let value = litchi_drawingml::lexical::string(&attribute, element.decoder())
+                    let value = attribute
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            reader.decoder(),
+                        )
                         .map_err(|_error| Error::Xml("invalid transferred shape XML".into()))?;
                     let (namespace, _) = reader.resolver().resolve_attribute(attribute.key);
                     let is_relationship_namespace = matches!(

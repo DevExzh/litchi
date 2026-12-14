@@ -88,8 +88,9 @@ impl Stroke {
     pub(crate) fn start(tag: &quick_xml::events::BytesStart<'_>) -> crate::Result<Self> {
         Ok(Self {
             width: super::decoded_attribute(tag, b"w", |s| {
-                litchi_drawingml::lexical::integer::<u32>(s)
+                s.parse::<i64>()
                     .ok()
+                    .and_then(|width| u32::try_from(width).ok())
                     .filter(|w| *w <= 20_116_800)
             })?
             .flatten(),

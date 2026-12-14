@@ -1645,11 +1645,10 @@ impl<'a> Cell<'a> {
             }
             let local = start.local_name().as_ref().to_vec();
             if path.len() == 1 && local == b"tcPr" {
-                properties.direction =
-                    litchi_drawingml::lexical::attribute(start, b"vert", start.decoder())
-                        .ok()
-                        .flatten()
-                        .and_then(|v| v.parse().ok());
+                properties.direction = unqualified_attribute_value(start, b"vert", start.decoder())
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.parse().ok());
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
                 if path.len() == 2 {
@@ -2302,7 +2301,9 @@ const SWITCH_NAMES: [&[u8]; 6] = [
 pub(super) fn switches(element: &quick_xml::events::BytesStart<'_>) -> Result<[Option<bool>; 6]> {
     let mut result = [None; 6];
     for (slot, key) in result.iter_mut().zip(SWITCH_NAMES) {
-        *slot = match super::decoded_attribute(element, key, litchi_drawingml::lexical::on_off)? {
+        *slot = match super::decoded_attribute(element, key, |v| {
+            litchi_drawingml::text::parse_on_off(v).ok()
+        })? {
             Some(value) => value,
             None => Some(false),
         };

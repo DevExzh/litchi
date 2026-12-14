@@ -327,17 +327,12 @@ fn vml_shapes(vml: &[u8], spids: &[&str]) -> Result<(Vec<Range<usize>>, usize)> 
                 let empty = matches!(event, Event::Empty(_));
                 if element.local_name().as_ref() == b"shape" {
                     shapes += 1;
-                    let mut matches = false;
-                    for attribute in element.checked_attributes() {
-                        let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
-                        if attribute.key.as_ref() == b"id"
-                            || attribute.key.local_name().as_ref() == b"spid"
-                        {
-                            let value =
-                                litchi_drawingml::lexical::string(&attribute, element.decoder())?;
-                            matches |= spids.contains(&value.as_ref());
-                        }
-                    }
+                    let matches = element.checked_attributes().flatten().any(|attribute| {
+                        let key = attribute.key.as_ref();
+                        (key == b"id" || attribute.key.local_name().as_ref() == b"spid")
+                            && std::str::from_utf8(&attribute.value)
+                                .is_ok_and(|value| spids.contains(&value.trim()))
+                    });
                     if matches && open.is_none() {
                         if empty {
                             found.push(start..end);
@@ -378,11 +373,11 @@ fn named_ids(xml: &[u8], ids: &BTreeSet<String>) -> Result<BTreeSet<String>> {
             .map_err(|error| Error::Xml(error.to_string()))?
         {
             Event::Start(ref element) | Event::Empty(ref element) => {
-                for attribute in element.checked_attributes() {
-                    let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
-                    let value = litchi_drawingml::lexical::string(&attribute, element.decoder())?;
-                    if ids.contains(value.as_ref()) {
-                        out.insert(value.into_owned());
+                for attribute in element.checked_attributes().flatten() {
+                    if let Ok(value) = std::str::from_utf8(&attribute.value)
+                        && ids.contains(value.trim())
+                    {
+                        out.insert(value.trim().to_owned());
                     }
                 }
             },
@@ -506,9 +501,16 @@ fn drop_unused_defaults(before: &OpcPackage, candidate: &mut OpcPackage) -> Resu
         let end = usize::try_from(reader.buffer_position()).map_err(|_e| invalid("size"))?;
         match event {
             Event::Empty(ref element) if element.local_name().as_ref() == b"Default" => {
-                let unused =
-                    litchi_drawingml::lexical::attribute(element, b"Extension", element.decoder())?
-                        .is_some_and(|ext| dropped.contains(&ext.to_ascii_lowercase()));
+                let unused = element
+                    .checked_attributes()
+                    .flatten()
+                    .find(|attribute| attribute.key.as_ref() == b"Extension")
+                    .and_then(|attribute| {
+                        std::str::from_utf8(&attribute.value)
+                            .ok()
+                            .map(str::to_ascii_lowercase)
+                    })
+                    .is_some_and(|extension| dropped.contains(&extension));
                 if unused {
                     splice.replace(start..end, String::new());
                     changed = true;

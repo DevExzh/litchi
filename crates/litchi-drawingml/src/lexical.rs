@@ -194,19 +194,6 @@ pub fn percentage_in(value: &str, min: i32, max: i32) -> Result<i32> {
     Ok(truncated + if next >= 5 { sign as i32 } else { 0 })
 }
 
-/// Older text producers can leave a decimal point and percent sign
-/// without any digits. Treat that as an absent optional measure. It is
-/// neither an explicit zero nor a reason to discard the surrounding run.
-pub(crate) fn text_percentage(value: &str, min: i32, max: i32) -> Result<Option<i32>> {
-    if let Some(amount) = scalar(value).strip_suffix('%') {
-        let amount = scalar(amount);
-        if amount.strip_prefix(['+', '-']).unwrap_or(amount) == "." {
-            return Ok(None);
-        }
-    }
-    percentage_in(value, min, max).map(Some)
-}
-
 /// Read a percentage in percent units, retaining fractional precision.
 pub fn percent_value(value: &str) -> Option<f64> {
     let v = scalar(value);
@@ -374,20 +361,22 @@ pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool 
         return true;
     }
     match kind {
-        Domain::Integer => integer::<i128>(left)
+        Domain::Integer => left
+            .parse::<i128>()
             .ok()
-            .zip(integer::<i128>(right).ok())
+            .zip(right.parse::<i128>().ok())
             .is_some_and(|(a, b)| a == b),
-        Domain::Boolean => boolean(left)
-            .zip(boolean(right))
+        Domain::Boolean => crate::text::parse_bool(left)
+            .ok()
+            .zip(crate::text::parse_bool(right).ok())
             .is_some_and(|(a, b)| a == b),
         Domain::Color => crate::color::Rgb::parse(left)
             .ok()
             .zip(crate::color::Rgb::parse(right).ok())
             .is_some_and(|(a, b)| a == b),
-        Domain::Percentage => percentage(left)
+        Domain::Percentage => crate::color::parse_scaled(left, "percentage")
             .ok()
-            .zip(percentage(right).ok())
+            .zip(crate::color::parse_scaled(right, "percentage").ok())
             .is_some_and(|(a, b)| a == b),
         Domain::Coordinate => crate::coordinate::Coordinate::parse_emu(left)
             .ok()

@@ -1413,7 +1413,7 @@ fn element_attribute(element: &[u8], key: &[u8]) -> Result<Option<String>> {
     let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event()? else {
         return Err(invalid("missing properties element"));
     };
-    Ok(litchi_drawingml::lexical::attribute(
+    Ok(litchi_ooxml_common::xml::unqualified_attribute_value(
         &tag,
         key,
         reader.decoder(),
@@ -1435,7 +1435,8 @@ fn changed_attributes<'a>(
         return Err(invalid("missing property element"));
     };
     for &(key, value) in changes {
-        let old = litchi_drawingml::lexical::attribute(&tag, key, reader.decoder())?;
+        let old =
+            litchi_ooxml_common::xml::unqualified_attribute_value(&tag, key, reader.decoder())?;
         let requested = value
             .map(litchi_drawingml::lexical::spanned_string)
             .transpose()?;

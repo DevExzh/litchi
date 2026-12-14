@@ -144,7 +144,9 @@ impl Dimension {
         start: usize,
         name: &[u8],
     ) -> Result<Option<Self>> {
-        let Some(decoded) = litchi_drawingml::lexical::attribute(tag, name, tag.decoder())? else {
+        let Some(decoded) =
+            litchi_ooxml_common::xml::unqualified_attribute_value(tag, name, tag.decoder())?
+        else {
             return Ok(None);
         };
         let value = crate::shape::transform_coordinate(name, &decoded).ok();

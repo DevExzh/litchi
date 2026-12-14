@@ -307,9 +307,9 @@ pub(super) fn crop(
     let mut current = [None; 4];
     let mut unchanged = existing.is_some();
     for (i, key) in keys.iter().enumerate() {
-        let text = litchi_drawingml::lexical::attribute(&tag, key, tag.decoder())?;
+        let text = litchi_ooxml_common::xml::unqualified_attribute_value(&tag, key, tag.decoder())?;
         current[i] = match text {
-            Some(v) => litchi_drawingml::lexical::percentage(&v).ok(),
+            Some(v) => litchi_drawingml::color::parse_scaled(&v, "picture crop").ok(),
             None => Some(0),
         };
         if sides[i].is_some() && sides[i] != current[i] {
@@ -338,7 +338,8 @@ pub(super) fn crop(
         if let Some(requested) = requested {
             if existing.is_some()
                 && *side == Some(0)
-                && litchi_drawingml::lexical::attribute(&tag, key, tag.decoder())?.is_none()
+                && litchi_ooxml_common::xml::unqualified_attribute_value(&tag, key, tag.decoder())?
+                    .is_none()
             {
                 continue;
             }

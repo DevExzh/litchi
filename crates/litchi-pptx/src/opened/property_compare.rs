@@ -17,12 +17,9 @@ fn attributes(
         if resolved && drawing && attr.key.as_namespace_binding().is_some() {
             continue;
         }
-        let value = if drawing && attr.key.prefix().is_none() {
-            litchi_drawingml::lexical::decode(tag.local_name().as_ref(), &attr, tag.decoder())?
-        } else {
-            attr.decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
-                .map_err(|e| Error::Xml(e.to_string()))?
-        };
+        let value = attr
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
+            .map_err(|e| Error::Xml(e.to_string()))?;
         values.push((attr.key.as_ref().to_vec(), value.into_owned()));
     }
     values.sort_unstable_by(|a, b| a.0.cmp(&b.0));

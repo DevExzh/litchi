@@ -2702,10 +2702,14 @@ fn direct_embedded_images(
                         }
                         if attribute.key.prefix().is_none() && key == b"uri" && !uri_seen {
                             uri_seen = true;
-                            chart_uri_matches =
-                                litchi_drawingml::lexical::string(&attribute, element.decoder())?
-                                    .as_bytes()
-                                    == expected_chart_namespace;
+                            chart_uri_matches = attribute
+                                .decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Explicit1_0,
+                                    element.decoder(),
+                                )
+                                .map_err(|e| Error::Xml(e.to_string()))?
+                                .as_bytes()
+                                == expected_chart_namespace;
                         } else {
                             return refusal(
                                 SlideCopyRefusal::UnknownSemanticSurface,
@@ -2773,8 +2777,12 @@ fn direct_embedded_images(
                                     "source slide chart host has an invalid relationship attribute",
                                 );
                             }
-                            let relationship_id =
-                                litchi_drawingml::lexical::string(&attribute, element.decoder())?;
+                            let relationship_id = attribute
+                                .decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Explicit1_0,
+                                    element.decoder(),
+                                )
+                                .map_err(|e| Error::Xml(e.to_string()))?;
                             chart_relationship_id = Some(clone_string(
                                 &relationship_id,
                                 "source-backed validated chart relationship ID",
@@ -2930,10 +2938,12 @@ fn direct_embedded_images(
                                             "source slide picture has multiple or empty image IDs",
                                         );
                                     }
-                                    let relationship_id = litchi_drawingml::lexical::string(
-                                        &attribute,
-                                        element.decoder(),
-                                    )?;
+                                    let relationship_id = attribute
+                                        .decoded_and_normalized_value(
+                                            quick_xml::XmlVersion::Explicit1_0,
+                                            element.decoder(),
+                                        )
+                                        .map_err(|e| Error::Xml(e.to_string()))?;
                                     blip_relationship_id = Some(clone_string(
                                         &relationship_id,
                                         "source-backed validated image relationship ID",
@@ -5311,10 +5321,12 @@ fn validate_xml_with_policy(
                         }
                         if key != b"val"
                             || value_seen
-                            || litchi_drawingml::lexical::integer::<u32>(
-                                &litchi_drawingml::lexical::string(&attribute, element.decoder())?,
-                            )
-                            .is_err()
+                            || attribute.value.is_empty()
+                            || !attribute.value.iter().all(u8::is_ascii_digit)
+                            || std::str::from_utf8(attribute.value.as_ref())
+                                .ok()
+                                .and_then(|value| value.parse::<u32>().ok())
+                                .is_none()
                         {
                             return refusal(
                                 SlideCopyRefusal::UnknownSemanticSurface,
@@ -5781,14 +5793,13 @@ fn slide_elements(
                     );
                 }
                 if list_depth == Some(depth) && pml && element.local_name().as_ref() == b"sldId" {
-                    let id = litchi_drawingml::lexical::integer::<u32>(
-                        &litchi_ooxml_common::xml::unqualified_attribute_value(
-                            &element,
-                            b"id",
-                            reader.decoder(),
-                        )?
-                        .ok_or_else(|| invalid("slide ID lacks id"))?,
-                    )
+                    let id = litchi_ooxml_common::xml::unqualified_attribute_value(
+                        &element,
+                        b"id",
+                        reader.decoder(),
+                    )?
+                    .ok_or_else(|| invalid("slide ID lacks id"))?
+                    .parse::<u32>()
                     .map_err(|_| invalid("slide ID is invalid"))?;
                     let relationship_id = crate::namespace::relationship_attribute_value(
                         &element,

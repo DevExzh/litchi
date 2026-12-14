@@ -408,7 +408,7 @@ fn frame(
 /// The relationship IDs a SmartArt frame's `dgm:relIds` names, in the order
 /// data, layout, quick style, colors.
 pub(crate) fn frame_relationships(fragment: &[u8]) -> Result<Option<[String; 4]>> {
-    let mut reader = NsReader::strict(fragment);
+    let mut reader = NsReader::from_reader(fragment);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
     loop {
@@ -446,10 +446,8 @@ pub(crate) fn frame_relationships(fragment: &[u8]) -> Result<Option<[String; 4]>
                         b"cs" => 3,
                         _ => continue,
                     };
-                    ids[slot] = Some(
-                        litchi_drawingml::lexical::string(&attribute, element.decoder())?
-                            .into_owned(),
-                    );
+                    ids[slot] =
+                        Some(String::from_utf8_lossy(attribute.value.as_ref()).into_owned());
                 }
                 let [Some(dm), Some(lo), Some(qs), Some(cs)] = ids else {
                     return Ok(None);
@@ -527,9 +525,8 @@ fn targets(
         "diagramColors",
         ct::DML_DIAGRAM_COLORS,
     )?;
-    let outline =
-        diagram_edit::Outline::for_edit(package.get_part(&data)?.blob(), &Limits::default())
-            .map_err(|error| drawing_error(error, "SmartArt data model"))?;
+    let outline = diagram_edit::Outline::read(package.get_part(&data)?.blob(), &Limits::default())
+        .map_err(|error| drawing_error(error, "SmartArt data model"))?;
     let drawing = match outline.drawing_relationship {
         Some(id) => match owner.rels().get(&id) {
             Some(found) if !found.is_external() && found.reltype() == MS_DIAGRAM_DRAWING_REL => {
@@ -563,7 +560,7 @@ pub(crate) fn drawing_relationship(
     }
     let name = found.target_partname().ok()?;
     let outline =
-        diagram_edit::Outline::for_edit(package.get_part(&name).ok()?.blob(), &Limits::default())
+        diagram_edit::Outline::read(package.get_part(&name).ok()?.blob(), &Limits::default())
             .ok()?;
     let id = outline.drawing_relationship?;
     let drawing = owner.rels().get(&id)?;

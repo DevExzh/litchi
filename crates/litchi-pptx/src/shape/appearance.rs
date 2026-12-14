@@ -85,8 +85,17 @@ fn malformed(message: impl std::fmt::Display) -> Error {
     Error::Xml(message.to_string())
 }
 
+fn percent(value: &str, minimum: i32, maximum: i32) -> Option<f64> {
+    let units = litchi_drawingml::color::parse_scaled(value, "drawing percentage").ok()?;
+    (minimum..=maximum)
+        .contains(&units)
+        .then_some(f64::from(units) / 1000.0)
+}
+
 fn read_attribute(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
-    litchi_drawingml::lexical::attribute(tag, key, tag.decoder()).map_err(malformed)
+    litchi_ooxml_common::xml::unqualified_attribute_value(tag, key, tag.decoder())
+        .map(|text| text.map(|s| s.trim().to_owned()))
+        .map_err(malformed)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -199,7 +208,7 @@ impl Appearance {
                         props.push(Attribute::Wrap(v));
                     }
                     if let Some(v) = attr(&tag, b"numCol")?
-                        .and_then(|s| litchi_drawingml::lexical::integer::<i64>(&s).ok())
+                        .and_then(|s| s.parse::<i64>().ok())
                         .filter(|n| (1..=16).contains(n))
                     {
                         props.push(Attribute::Columns(v));
@@ -236,9 +245,9 @@ impl Appearance {
                         } else {
                             (0, 13_200_000)
                         };
-                        if let Some(n) = attr(&tag, key)?.and_then(|v| {
-                            litchi_drawingml::lexical::percent_value_in(&v, bounds.0, bounds.1)
-                        }) {
+                        if let Some(n) =
+                            attr(&tag, key)?.and_then(|v| percent(&v, bounds.0, bounds.1))
+                        {
                             result.attributes.push(ctor(n));
                         }
                     }
@@ -268,7 +277,7 @@ impl Appearance {
                         }
                     }
                     result.line_width = attr(&tag, b"w")?
-                        .and_then(|value| litchi_drawingml::lexical::integer::<i64>(&value).ok())
+                        .and_then(|value| value.parse::<i64>().ok())
                         .filter(|width| (0..=20_116_800).contains(width));
                     Part::Line
                 },
@@ -280,7 +289,9 @@ impl Appearance {
                     }));
                     if join == b"miter"
                         && let Some(n) = attr(&tag, b"lim")?
-                            .and_then(|v| litchi_drawingml::lexical::percentage(&v).ok())
+                            .and_then(|v| {
+                                litchi_drawingml::color::parse_scaled(&v, "miter limit").ok()
+                            })
                             .filter(|n| *n >= 0)
                     {
                         result.attributes.push(Attribute::MiterLimit(i64::from(n)));
@@ -321,16 +332,14 @@ impl Appearance {
                 },
                 (Some(Part::Blip), local @ (b"alphaModFix" | b"lum")) if dml => {
                     if local == b"alphaModFix" {
-                        if let Some(v) = attr(&tag, b"amt")?.and_then(|v| {
-                            litchi_drawingml::lexical::percent_value_in(&v, 0, 100_000)
-                        }) {
+                        if let Some(v) = attr(&tag, b"amt")?.and_then(|v| percent(&v, 0, 100_000)) {
                             result.attributes.push(Attribute::Opacity(v / 100.0));
                         }
                     } else {
                         for (key, ctor) in LUMINANCE {
-                            if let Some(v) = attr(&tag, key)?.and_then(|v| {
-                                litchi_drawingml::lexical::percent_value_in(&v, -100_000, 100_000)
-                            }) {
+                            if let Some(v) =
+                                attr(&tag, key)?.and_then(|v| percent(&v, -100_000, 100_000))
+                            {
                                 result.attributes.push(ctor(v));
                             }
                         }
@@ -341,11 +350,7 @@ impl Appearance {
                     let mut edges = [Some(0.0); 4];
                     for (edge, key) in edges.iter_mut().zip([b"l", b"t", b"r", b"b"]) {
                         if let Some(value) = attr(&tag, key)? {
-                            *edge = litchi_drawingml::lexical::percent_value_in(
-                                &value,
-                                i32::MIN,
-                                i32::MAX,
-                            );
+                            *edge = percent(&value, i32::MIN, i32::MAX);
                         }
                     }
                     result.crop = Some(edges);

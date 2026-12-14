@@ -118,7 +118,7 @@ const fn inheritance_kind(kind: PlaceholderKind) -> PlaceholderKind {
 
 /// The attributes of a shape fragment's `p:nv*Pr/p:nvPr/p:ph`.
 fn attributes(fragment: &[u8]) -> Result<Option<Planned>> {
-    let mut reader = NsReader::strict(fragment);
+    let mut reader = NsReader::from_reader(fragment);
     let mut open: Vec<Vec<u8>> = Vec::new();
     loop {
         let (namespace, event) = reader
@@ -173,7 +173,8 @@ fn attributes(fragment: &[u8]) -> Result<Option<Planned>> {
             let index = match value(b"idx")? {
                 None => None,
                 Some(text) => Some(
-                    litchi_drawingml::lexical::integer::<u32>(&text)
+                    text.trim()
+                        .parse::<u32>()
                         .map_err(|_error| unsupported("invalid layout placeholder index"))?,
                 ),
             };

@@ -711,11 +711,13 @@ fn target_value(
 }
 
 fn parse_bool(value: &str, field: &str) -> Result<bool> {
-    litchi_drawingml::lexical::boolean(value).ok_or_else(|| {
-        invalid(format!(
+    match value {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(invalid(format!(
             "opened-presentation {field} must be 0, 1, true, or false"
-        ))
-    })
+        ))),
+    }
 }
 
 fn pml_namespace<'a>(namespace: &'a ResolveResult<'a>) -> Result<&'a [u8]> {

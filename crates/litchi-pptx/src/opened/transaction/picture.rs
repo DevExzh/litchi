@@ -192,8 +192,13 @@ impl Edit {
         let (value, _, _) = attribute_value(&fragment[tag.clone()], b"embed")
             .ok_or_else(|| invalid("the picture's image is not embedded"))?;
         let value = tag.start + value.start..tag.start + value.end;
-        let old_id =
-            litchi_drawingml::lexical::spanned_string(&fragment[value.clone()])?.into_owned();
+        let old_id = quick_xml::events::attributes::Attribute::from((
+            b"".as_slice(),
+            &fragment[value.clone()],
+        ))
+        .normalized_value(quick_xml::XmlVersion::Explicit1_0)
+        .map_err(|_| invalid("invalid picture relationship ID"))?
+        .into_owned();
         let old_target = owner
             .rels()
             .get(&old_id)

@@ -943,7 +943,7 @@ impl<'x> Builder<'x> {
                     // Decode even attributes whose values the host projects
                     // separately. Malformed references are structural errors.
                     for_each_attribute(element, |local, attribute| {
-                        let value = crate::lexical::decode(b"bodyPr", &attribute, decoder)?;
+                        let value = decode(&attribute, decoder)?;
                         if local == b"wrap" {
                             match value.parse() {
                                 Ok(wrap) => self.body.properties.wrap = wrap,
@@ -1511,16 +1511,8 @@ impl<'x> Builder<'x> {
                     properties.strike = self.optional_scalar(token::<Strike>(decoded, "strike"))?;
                 },
                 b"baseline" => {
-                    properties.baseline = if self.display {
-                        self.optional_scalar(crate::lexical::text_percentage(
-                            decoded,
-                            i32::MIN,
-                            i32::MAX,
-                        ))?
-                        .flatten()
-                    } else {
-                        self.checked(color::parse_scaled(decoded, "baseline"))?
-                    };
+                    properties.baseline =
+                        self.optional_scalar(color::parse_scaled(decoded, "baseline"))?;
                 },
                 b"spc" => {
                     properties.spacing = self

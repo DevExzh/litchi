@@ -264,7 +264,7 @@ fn insert_frame(xml: &[u8], fragment: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn next_shape_id(xml: &[u8]) -> Result<u32> {
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     let mut maximum = 1u32;
     loop {
         let decoder = reader.decoder();
@@ -277,10 +277,8 @@ fn next_shape_id(xml: &[u8]) -> Result<u32> {
                 if element.local_name().as_ref() == b"cNvPr" =>
             {
                 if let Some(value) = unqualified_attribute_value(&element, b"id", decoder)? {
-                    maximum = maximum.max(
-                        litchi_drawingml::lexical::integer(&value)
-                            .map_err(|_err| invalid("invalid shape ID"))?,
-                    );
+                    maximum =
+                        maximum.max(value.parse().map_err(|_err| invalid("invalid shape ID"))?);
                 }
             },
             Event::DocType(_) | Event::PI(_) => {

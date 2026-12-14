@@ -775,13 +775,10 @@ fn parse_coordinate(
                     "opened-presentation geometry coordinate attribute is duplicated".into(),
                 ));
             }
-            let value = litchi_drawingml::lexical::decode(
-                element.local_name().as_ref(),
-                &attribute,
-                decoder,
-            )
-            .map_err(|_| malformed_geometry_xml())?
-            .into_owned();
+            let value = attribute
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
+                .map_err(|_| malformed_geometry_xml())?
+                .into_owned();
             let parsed = crate::shape::transform_coordinate(name, &value).map_err(|_| {
                 Error::Invalid("invalid opened-presentation geometry coordinate".into())
             })?;

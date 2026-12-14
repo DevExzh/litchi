@@ -146,11 +146,6 @@ impl Coordinate {
     ///
     /// Returns a lexical or range error if the measure cannot be represented.
     pub fn parse_emu(value: &str) -> Result<i64, ParseError> {
-        if value.len() <= MAX_BYTES
-            && let Ok(n) = crate::lexical::integer::<i64>(value)
-        {
-            return Self::emu(n).map(|_| n);
-        }
         Self::parse(value)?.rounded_emu()
     }
 
@@ -197,7 +192,8 @@ impl Coordinate {
                 i64::MAX
             },
         };
-        let emu = crate::lexical::integer::<i64>(whole)
+        let emu = whole
+            .parse::<i64>()
             .ok()
             .and_then(|n| n.checked_mul(scale))
             .and_then(|n| n.checked_add(carry))

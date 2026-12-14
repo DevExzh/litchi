@@ -29,12 +29,12 @@ use std::{
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::escape_xml;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml_name::is_qualified_name;
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
     name::{Namespace, ResolveResult},
+    reader::NsReader,
 };
 
 use crate::{Error, LimitKind, Result};
@@ -551,7 +551,7 @@ fn empty_container_after_removal(
     }
     // Namespace declarations and the selected extension's discriminator belong
     // to the wrapper. Other attributes are opaque metadata and retain it.
-    let mut reader = NsReader::strict(&xml[container.start..open_end]);
+    let mut reader = NsReader::from_reader(&xml[container.start..open_end]);
     let Event::Start(element) = reader.read_event().map_err(xml_error)? else {
         return Err(invalid("Theme container opening tag is missing"));
     };
@@ -1562,7 +1562,10 @@ fn extension_uri(element: &BytesStart<'_>) -> Result<Option<String>> {
                 return Err(invalid("Theme extension has duplicate uri attributes"));
             }
             uri = Some(normalize_token(
-                &crate::lexical::string(&attribute, element.decoder()).map_err(xml_error)?,
+                &quick_xml::escape::unescape(
+                    std::str::from_utf8(attribute.value.as_ref()).map_err(xml_error)?,
+                )
+                .map_err(xml_error)?,
             ));
         }
     }
@@ -1850,7 +1853,7 @@ fn family_root_open_range(bytes: &[u8]) -> Result<Range<usize>> {
     let bom_len = ReaderOrigin::of(bytes).skipped();
     let parse_bytes = &bytes[bom_len..];
     let origin = ReaderOrigin::of(parse_bytes);
-    let mut reader = NsReader::strict(parse_bytes);
+    let mut reader = NsReader::from_reader(parse_bytes);
     reader.config_mut().trim_text(false);
     loop {
         let start = position(&reader, origin, bom_len)?;

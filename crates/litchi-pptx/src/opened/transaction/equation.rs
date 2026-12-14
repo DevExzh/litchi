@@ -23,6 +23,7 @@ use litchi_drawingml::math::{
     require_declared_prefixes, root_bindings, tag_name, vertical,
 };
 use litchi_equation::Justification;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::{BlobPart, PackURI};
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -96,14 +97,19 @@ fn master_text_size(xml: &[u8], style: &[u8]) -> Result<Option<f64>> {
                     && path[path.len() - 2] == style
                     && path[path.len() - 1] == b"lvl1pPr";
                 if inside && local == b"defRPr" {
-                    return Ok(litchi_drawingml::lexical::attribute(
-                        element,
-                        b"sz",
-                        element.decoder(),
-                    )?
-                    .and_then(|v| litchi_drawingml::lexical::integer::<u32>(&v).ok())
-                    .filter(|size| (100..=400_000).contains(size))
-                    .map(|size| f64::from(size) / 100.0));
+                    return Ok(element
+                        .checked_attributes()
+                        .flatten()
+                        .find(|attribute| attribute.key.as_ref() == b"sz")
+                        .and_then(|attribute| {
+                            std::str::from_utf8(&attribute.value)
+                                .ok()?
+                                .trim()
+                                .parse::<u32>()
+                                .ok()
+                        })
+                        .filter(|size| (100..=400_000).contains(size))
+                        .map(|size| f64::from(size) / 100.0));
                 }
                 if matches!(event, Event::Start(_)) {
                     path.push(local);
@@ -120,14 +126,9 @@ fn master_text_size(xml: &[u8], style: &[u8]) -> Result<Option<f64>> {
 
 /// The `cx` and `cy` of an `a:ext` start tag.
 fn extent(tag: &[u8]) -> Option<(i64, i64)> {
-    let mut reader = Reader::from_reader(tag);
-    let (Event::Start(element) | Event::Empty(element)) = reader.read_event().ok()? else {
-        return None;
-    };
     let value = |name: &[u8]| -> Option<i64> {
-        let text =
-            litchi_drawingml::lexical::attribute(&element, name, element.decoder()).ok()??;
-        litchi_drawingml::lexical::integer(&text).ok()
+        let (span, _, _) = attribute_value(tag, name)?;
+        std::str::from_utf8(&tag[span]).ok()?.trim().parse().ok()
     };
     Some((value(b"cx")?, value(b"cy")?)).filter(|(width, height)| *width > 0 && *height > 0)
 }

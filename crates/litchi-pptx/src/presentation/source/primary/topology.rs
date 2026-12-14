@@ -700,7 +700,12 @@ fn attribute_values(xml: &[u8], local: &[u8], attribute: &[u8]) -> Result<Vec<St
                     let candidate = candidate.map_err(|e| Error::Xml(e.to_string()))?;
                     if candidate.key.local_name().as_ref() == attribute {
                         values.push(
-                            litchi_drawingml::lexical::string(&candidate, element.decoder())?
+                            candidate
+                                .decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Explicit1_0,
+                                    element.decoder(),
+                                )
+                                .map_err(|e| Error::Xml(e.to_string()))?
                                 .into_owned(),
                         );
                     }
@@ -764,7 +769,12 @@ fn named_identifiers<'a>(xml: &[u8], ids: &HashSet<&'a str>) -> Result<HashSet<&
             Event::Start(element) | Event::Empty(element) => {
                 for attribute in element.unchecked_attributes() {
                     let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
-                    let value = litchi_drawingml::lexical::string(&attribute, element.decoder())?;
+                    let value = attribute
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Explicit1_0,
+                            element.decoder(),
+                        )
+                        .map_err(|e| Error::Xml(e.to_string()))?;
                     if let Some(id) = ids.get(value.as_ref()) {
                         found.insert(*id);
                     }
@@ -923,7 +933,12 @@ fn without_relationships(xml: &[u8], ids: &[String]) -> Result<Vec<u8>> {
             for attr in element.unchecked_attributes() {
                 let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
                 if attr.key.as_ref() == b"Id" {
-                    let value = litchi_drawingml::lexical::string(&attr, element.decoder())?;
+                    let value = attr
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Explicit1_0,
+                            element.decoder(),
+                        )
+                        .map_err(|e| Error::Xml(e.to_string()))?;
                     named = ids.iter().any(|id| id == value.as_ref());
                     break;
                 }
@@ -2886,7 +2901,12 @@ fn relationship_ids(xml: &[u8]) -> Result<Vec<String>> {
                     let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
                     if attribute.key.as_ref() == b"Id" {
                         ids.push(
-                            litchi_drawingml::lexical::string(&attribute, element.decoder())?
+                            attribute
+                                .decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Explicit1_0,
+                                    element.decoder(),
+                                )
+                                .map_err(|e| Error::Xml(e.to_string()))?
                                 .into_owned(),
                         );
                     }
@@ -2937,7 +2957,12 @@ fn parse_relationship_edges(slide: &PackURI, xml: &[u8]) -> Result<Vec<(String, 
                 let (mut id, mut target, mut external) = (None, None, false);
                 for attribute in element.unchecked_attributes() {
                     let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
-                    let value = litchi_drawingml::lexical::string(&attribute, element.decoder())?
+                    let value = attribute
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Explicit1_0,
+                            element.decoder(),
+                        )
+                        .map_err(|e| Error::Xml(e.to_string()))?
                         .into_owned();
                     match attribute.key.as_ref() {
                         b"Id" => id = Some(value),

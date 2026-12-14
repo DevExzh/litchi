@@ -1099,7 +1099,7 @@ fn open(
             // Only the native edit model accepts token whitespace. The
             // public document model keeps the original validation rules.
             Ok(if parsed.editing {
-                value.map(|v| crate::lexical::scalar(&v).to_owned())
+                value.map(|v| v.trim_matches([' ', '\t', '\n', '\r']).to_owned())
             } else {
                 value
             })
