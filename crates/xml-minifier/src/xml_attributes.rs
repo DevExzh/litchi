@@ -27,8 +27,8 @@
 //! OOXML and OLE2 XML, so a new call site has to choose one of the three.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::{AttrError, Attribute, Attributes};
@@ -346,6 +346,72 @@ impl Ord for Name<'_> {
         #[cfg(test)]
         tests::count_comparison();
         self.0.cmp(other.0)
+    }
+}
+
+/// A set of one tag's names, for a caller that checks names of its own
+/// making (for example expanded names) for duplicates as it reads them.
+///
+/// Membership costs a linear scan while the set holds at most 32 names and
+/// `O(log n)` comparisons after that, so checking every attribute of a tag
+/// costs `O(n log n)` rather than the `O(n²)` of scanning a list.
+#[derive(Clone, Debug)]
+pub struct SeenNames<K> {
+    linear: Vec<K>,
+    ordered: BTreeSet<K>,
+}
+
+impl<K> Default for SeenNames<K> {
+    fn default() -> Self {
+        Self {
+            linear: Vec::new(),
+            ordered: BTreeSet::new(),
+        }
+    }
+}
+
+impl<K: Ord> SeenNames<K> {
+    /// An empty set.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether `key` has been inserted.
+    #[must_use]
+    pub fn contains(&self, key: &K) -> bool {
+        if self.ordered.is_empty() {
+            self.linear.contains(key)
+        } else {
+            self.ordered.contains(key)
+        }
+    }
+
+    /// Insert `key`; `false` when it was already present.
+    pub fn insert(&mut self, key: K) -> bool {
+        if self.ordered.is_empty() {
+            if self.linear.contains(&key) {
+                return false;
+            }
+            if self.linear.len() < QUICK_XML_LINEAR_NAMES {
+                self.linear.push(key);
+                return true;
+            }
+            self.ordered.extend(self.linear.drain(..));
+        }
+        self.ordered.insert(key)
+    }
+
+    /// The number of names inserted.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.linear.len() + self.ordered.len()
+    }
+
+    /// Whether no name has been inserted.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::AttrError;
 
-use super::{BytesStartExt, QUICK_XML_LINEAR_NAMES};
+use super::{BytesStartExt, QUICK_XML_LINEAR_NAMES, SeenNames};
 
 thread_local! {
     static COMPARISONS: Cell<usize> = const { Cell::new(0) };
@@ -498,4 +498,30 @@ fn short_attribute_lists_stay_inline() {
         assert!(matches!(iter.phase, super::Phase::Inline { used: n, .. } if n == used));
     }
     assert!(iter.next().is_none());
+}
+
+#[test]
+fn names_are_kept_across_the_switch_to_an_ordered_index() {
+    let mut seen = SeenNames::default();
+    for index in 0..100u32 {
+        assert!(seen.insert(index), "{index}");
+        assert!(!seen.insert(index), "{index}");
+    }
+    for index in 0..100u32 {
+        assert!(!seen.insert(index), "{index}");
+    }
+    assert_eq!(seen.linear.len() + seen.ordered.len(), 100);
+    assert!(seen.linear.is_empty());
+    assert!(seen.insert(100));
+}
+
+#[test]
+fn a_small_set_stays_linear() {
+    let mut seen = SeenNames::default();
+    for index in 0..QUICK_XML_LINEAR_NAMES {
+        assert!(seen.insert(index));
+    }
+    assert!(!seen.insert(0));
+    assert_eq!(seen.linear.len(), QUICK_XML_LINEAR_NAMES);
+    assert!(seen.ordered.is_empty());
 }
