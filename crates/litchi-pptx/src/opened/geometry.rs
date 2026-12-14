@@ -205,6 +205,7 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
         if current_bounds == requested {
             continue;
         }
+        super::property_guard::bounds(xml, span)?;
         append_replacements(&mut edits, current, requested)?;
     }
 

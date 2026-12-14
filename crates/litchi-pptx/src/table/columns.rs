@@ -428,8 +428,7 @@ impl CellIndex {
         let mut reader = quick_xml::Reader::from_reader(&frame[tag.clone()]);
         let mut scope = self.table_scope.clone();
         if let Event::Start(tag) = reader.read_event()? {
-            crate::namespace::push_edit_bindings(&mut scope, &tag, tag.decoder())
-                .map_err(|e| Error::Xml(e.to_string()))?;
+            scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
         }
         Ok(std::borrow::Cow::Owned(scope))
     }
@@ -437,7 +436,8 @@ impl CellIndex {
 
 pub(crate) fn cell_index(xml: &[u8], frame: Range<usize>) -> Result<CellIndex> {
     super::shape::check_table_target(xml, frame.clone())?;
-    let scope = super::shape::inherited_scope(xml, frame.start)?;
+    crate::opened::property_guard::table(xml, frame.clone(), false)?;
+    let scope = super::shape::navigation_scope(xml, frame.start)?;
     let fragment = &xml[frame];
     let origin = ReaderOrigin::of(fragment);
     let offset = |position| {
@@ -445,7 +445,7 @@ pub(crate) fn cell_index(xml: &[u8], frame: Range<usize>) -> Result<CellIndex> {
             .offset(position)
             .ok_or_else(|| invalid("table cell offset overflow"))
     };
-    let mut reader = NsReader::strict(fragment);
+    let mut reader = quick_xml::reader::NsReader::from_reader(fragment);
     *reader.resolver_mut() = scope;
     let mut table_scope = None;
     let mut rows = Vec::new();
@@ -558,6 +558,14 @@ pub(crate) fn edit_grid(
             },
             "edit_table",
         )?;
+    }
+    if !staged && matches!(change, Change::UniformRowHeight(_) | Change::Widths(_)) {
+        crate::opened::property_guard::table(
+            xml,
+            frame.clone(),
+            matches!(change, Change::Widths(_)),
+        )?;
+        crate::opened::property_guard::bounds(xml, frame.clone())?;
     }
     let grid = read_grid(xml, frame.clone())?;
     if !staged

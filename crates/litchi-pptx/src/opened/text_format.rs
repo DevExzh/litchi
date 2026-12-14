@@ -27,6 +27,9 @@ use quick_xml::name::NamespaceResolver;
 use crate::table::{CellBorder, CellEdge};
 use crate::{Error, Result};
 
+#[path = "property_guard.rs"]
+pub(crate) mod guard;
+
 #[path = "property_compare.rs"]
 mod property_compare;
 use property_compare::same_property_element;
@@ -1229,17 +1232,6 @@ fn child_scope<'a>(
     Ok(Some(Cow::Owned(element_scope(xml, node, scope)?)))
 }
 
-// Navigation counts only direct children in the lexical DrawingML scope.
-// Resolve the tag's own declarations before accepting its physical range.
-fn drawing_member(xml: &[u8], child: &Node, inherited: &NamespaceResolver) -> Result<bool> {
-    use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
-    use quick_xml::name::{Namespace, QName, ResolveResult};
-    let scope = child_scope(xml, child, Some(inherited))?;
-    let scope = scope.as_deref().unwrap_or(inherited);
-    Ok(matches!(scope.resolve_element(QName(child.qname(xml))).0,
-        ResolveResult::Bound(Namespace(uri)) if uri == DRAWINGML_NAMESPACE || uri == STRICT_DRAWINGML_NAMESPACE))
-}
-
 fn ambiguous_text_target(properties: &TextProperties<'_>) -> Error {
     if properties.character != CharacterFormat::default() {
         return unsupported_property("character formatting requires an unambiguous DrawingML run");
@@ -1257,79 +1249,11 @@ fn drawing_children(
     parent: &Node,
     inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<Node>> {
-    use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
-    use quick_xml::name::{Namespace, ResolveResult};
-    // Addressable children use navigation's lexical scope. For an
-    // existing formatting value, veto foreign namesakes at its own tag
-    // so that an alias cannot lead to a second copy of the property.
-    children_in(xml, parent, inherited, |ns, local| {
-        let ResolveResult::Bound(Namespace(uri)) = ns else {
-            return false;
-        };
-        let drawing = |u: &[u8]| u == DRAWINGML_NAMESPACE || u == STRICT_DRAWINGML_NAMESPACE;
-        if drawing(uri) {
-            return true;
-        }
-        if matches!(
-            local,
-            b"txBody"
-                | b"p"
-                | b"r"
-                | b"br"
-                | b"fld"
-                | b"t"
-                | b"tab"
-                | b"extLst"
-                | b"tbl"
-                | b"tr"
-                | b"tc"
-                | b"tblGrid"
-                | b"gridCol"
-                | b"graphic"
-                | b"graphicData"
-        ) {
-            return false;
-        }
-        uri.contains(&b'&')
-            && litchi_opc::xml_namespace::decoded_uri(uri, Reader::from_reader(xml).decoder())
-                .is_ok_and(|uri| drawing(uri.as_bytes()))
-    })
+    guard::resolve(xml, parent, inherited, guard::Namespace::Drawing)
 }
 
 fn shape_children(xml: &[u8], parent: &Node, inherited: &NamespaceResolver) -> Result<Vec<Node>> {
-    children_in(xml, parent, Some(inherited), |ns, _| {
-        super::xml::is_presentation_namespace(ns)
-    })
-}
-
-fn children_in(
-    xml: &[u8],
-    parent: &Node,
-    inherited: Option<&NamespaceResolver>,
-    accept: impl Fn(&quick_xml::name::ResolveResult<'_>, &[u8]) -> bool,
-) -> Result<Vec<Node>> {
-    let kids = children(xml, parent)?;
-    let Some(inherited) = inherited else {
-        return Ok(kids);
-    };
-    let scope = element_scope(xml, parent, inherited)?;
-    let mut drawing = Vec::with_capacity(kids.len());
-    for kid in kids {
-        let name = quick_xml::name::QName(kid.qname(xml));
-        let declared;
-        let bindings =
-            if memchr::memmem::find(&xml[kid.span.start..kid.open_end], b"xmlns").is_some() {
-                declared = element_scope(xml, &kid, &scope)?;
-                &declared
-            } else {
-                &scope
-            };
-        let (ns, _) = bindings.resolve_element(name);
-        if accept(&ns, kid.local(xml)) {
-            drawing.push(kid);
-        }
-    }
-    Ok(drawing)
+    guard::resolve(xml, parent, Some(inherited), guard::Namespace::Presentation)
 }
 
 /// Parse the root element of `xml` (which must start at offset 0 after
@@ -1753,59 +1677,6 @@ fn tcpr_rank(local: &[u8]) -> u8 {
     }
 }
 
-/// A bullet or cell edge may carry vendor markup below the property itself.
-/// Only discard the simple DrawingML forms understood by these writers.
-/// The allowed child graph has bounded depth.
-fn check_property_removal(
-    xml: &[u8],
-    parent: &Node,
-    inherited: Option<&NamespaceResolver>,
-) -> Result<()> {
-    if parent.empty {
-        return Ok(());
-    }
-    let scope = child_scope(xml, parent, inherited)?;
-    for kid in children(xml, parent)? {
-        let name = kid.local(xml);
-        let color = |n: &[u8]| {
-            matches!(
-                n,
-                b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr" | b"scrgbClr" | b"hslClr"
-            )
-        };
-        let supported = match parent.local(xml) {
-            b"buBlip" => name == b"blip",
-            b"lnL" | b"lnR" | b"lnT" | b"lnB" => matches!(
-                name,
-                b"noFill"
-                    | b"solidFill"
-                    | b"prstDash"
-                    | b"round"
-                    | b"bevel"
-                    | b"miter"
-                    | b"headEnd"
-                    | b"tailEnd"
-            ),
-            b"solidFill" => color(name),
-            n if color(n) => litchi_drawingml::color::is_transform_name(name),
-            _ => false,
-        };
-        let member = match scope.as_deref() {
-            Some(scope) => drawing_member(xml, &kid, scope)?,
-            None => true,
-        };
-        if !supported || !member {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_text_properties",
-                "replacing the list or cell border would discard unrecognized content",
-            ));
-        }
-        check_property_removal(xml, &kid, scope.as_deref())?;
-    }
-    Ok(())
-}
-
 /// A requested change to the children of a properties element: replace
 /// every child of `rank` with `bytes` (or remove them for `None`).
 struct ChildChange {
@@ -1841,30 +1712,22 @@ fn rewrite_scoped_properties(
         let mut matching = kids
             .iter()
             .filter(|kid| rank(kid.local(element)) == change.rank);
-        let existing = matching.next().map(|kid| &element[kid.span.clone()]);
+        let existing = matching.next();
+        if matching.next().is_some() {
+            return Err(unsupported_property(
+                "multiple property elements occupy the same slot",
+            ));
+        }
         let same = match (existing, change.bytes.as_deref()) {
-            (Some(old), Some(new)) => same_property_element(old, new, child_scope.as_ref())?,
+            (Some(old), Some(new)) => {
+                same_property_element(&element[old.span.clone()], new, child_scope.as_ref())?
+            },
             (None, None) => true,
             _ => false,
         };
-        if !same || matching.next().is_some() {
-            // In-place line edits splice only the requested line properties.
-            // A clear removes the entire edge, including nested content.
-            for (index, kid) in kids
-                .iter()
-                .filter(|k| rank(k.local(element)) == change.rank)
-                .enumerate()
-            {
-                let removing = index > 0 || change.bytes.is_none();
-                if matches!(
-                    kid.local(element),
-                    b"buBlip" | b"buFont" | b"buFontTx" | b"buNone" | b"buChar" | b"buAutoNum"
-                ) || (removing
-                    && matches!(kid.local(element), b"lnL" | b"lnR" | b"lnT" | b"lnB"))
-                    || matches!(node.local(element), b"lnL" | b"lnR" | b"lnT" | b"lnB")
-                {
-                    check_property_removal(element, kid, child_scope.as_ref())?;
-                }
+        if !same {
+            if let Some(old) = existing {
+                guard::replacement(element, old, change.bytes.as_deref(), child_scope.as_ref())?;
             }
             pending.push(change);
         }
@@ -1915,8 +1778,7 @@ fn rewrite_scoped_properties(
         output.extend_from_slice(&element[cursor..kid.span.start]);
         cursor = kid.span.end;
         if let Some(change) = pending.iter().find(|change| change.rank == kid_rank) {
-            // The first matching kid takes the replacement; later ones of the
-            // same rank are dropped.
+            // Admission established a single physical child for the slot.
             if pending_index < pending.len() && pending[pending_index].rank == kid_rank {
                 if let Some(bytes) = &change.bytes {
                     output.extend_from_slice(bytes);
@@ -2133,7 +1995,9 @@ fn rewrite_scoped_run(
             "run text applies to a text run (a:r) or a field's cached result (a:fld)",
         ));
     }
-    let kids = if properties.character != CharacterFormat::default() {
+    let kids = if properties.has_run_properties() && text.is_none()
+        || properties.character != CharacterFormat::default()
+    {
         drawing_children(run, &node, inherited)?
     } else {
         children(run, &node)?
@@ -2394,7 +2258,9 @@ fn rewrite_scoped_paragraph(
                 .iter()
                 .take_while(|kid| kid.span.start <= target.span.start)
             {
-                if is_run(kid.local(paragraph)) && !drawing_member(paragraph, kid, scope)? {
+                if is_run(kid.local(paragraph))
+                    && !guard::member(paragraph, kid, scope, guard::Namespace::Drawing)?
+                {
                     return Err(ambiguous_text_target(properties));
                 }
             }
@@ -2881,15 +2747,15 @@ impl ShapeParagraphs {
         ))?;
         let shape_scope = element_scope(shape, &node, inherited)?;
         let scope = element_scope(shape, body, &shape_scope)?;
-        let (ns, _) = scope.resolve_element(quick_xml::name::QName(body.qname(shape)));
-        let mut agrees = super::xml::is_presentation_namespace(&ns);
+        let mut agrees = guard::member(shape, body, &shape_scope, guard::Namespace::Presentation)?
+            && kids.iter().filter(|n| n.local(shape) == b"txBody").count() == 1;
         let mut spans = Vec::new();
         let mut shared_prefix = 0;
         for kid in children(shape, body)?
             .into_iter()
             .filter(|kid| kid.local(shape) == b"p")
         {
-            agrees = agrees && drawing_member(shape, &kid, &scope)?;
+            agrees = agrees && guard::member(shape, &kid, &scope, guard::Namespace::Drawing)?;
             if agrees {
                 shared_prefix += 1;
             }

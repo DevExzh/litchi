@@ -1,0 +1,412 @@
+//! Admission of physical XML properties shared by the presentation writers.
+//!
+//! Navigation compares the lexical namespace bindings. A character reference
+//! in a binding must never make an additional edit target visible.
+
+use litchi_core::edit::RefusalKind;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::{NamespaceResolver, QName};
+use std::ops::Range;
+
+use super::{Node, child_scope, children, element_scope, invalid, root, unsupported_property};
+use crate::{Error, Result};
+
+#[derive(Clone, Copy)]
+pub(super) enum Namespace {
+    Drawing,
+    Presentation,
+}
+
+use Namespace::{Drawing, Presentation};
+
+/// Resolve each node under its own declarations, including default bindings
+/// and undeclarations, in the lexical scope inherited from the document.
+pub(super) fn member(
+    xml: &[u8],
+    node: &Node,
+    inherited: &NamespaceResolver,
+    ns: Namespace,
+) -> Result<bool> {
+    let bindings = child_scope(xml, node, Some(inherited))?;
+    let bindings = bindings.as_deref().unwrap_or(inherited);
+    let (resolved, _) = bindings.resolve_element(QName(node.qname(xml)));
+    Ok(match ns {
+        Drawing => super::super::geometry::is_dml(&resolved),
+        Presentation => super::super::xml::is_presentation_namespace(&resolved),
+    })
+}
+
+fn ambiguous() -> Error {
+    unsupported_property("the property has competing or non-navigable XML owners")
+}
+
+// One slot per singleton or schema choice. Positional children (paragraphs,
+// runs, rows and cells) are checked against their physical ordinals instead.
+fn slot<'a>(parent: &[u8], name: &'a [u8], ns: Namespace) -> Option<&'a [u8]> {
+    Some(match (parent, name) {
+        (b"graphicFrame", b"graphic") if matches!(ns, Drawing) => name,
+        (b"graphicFrame", b"xfrm" | b"nvGraphicFramePr") if matches!(ns, Presentation) => name,
+        (b"graphic", b"graphicData")
+        | (b"graphicData", b"tbl")
+        | (b"tbl", b"tblPr" | b"tblGrid")
+        | (b"sp", b"nvSpPr")
+        | (b"pic", b"nvPicPr")
+        | (b"grpSp", b"nvGrpSpPr")
+        | (b"cxnSp", b"nvCxnSpPr")
+        | (b"nvSpPr" | b"nvPicPr" | b"nvGrpSpPr" | b"nvCxnSpPr" | b"nvGraphicFramePr", b"cNvPr")
+        | (b"theme", b"themeElements")
+        | (b"themeElements", b"clrScheme" | b"fontScheme")
+        | (b"fontScheme", b"majorFont" | b"minorFont")
+        | (b"majorFont" | b"minorFont", b"latin" | b"ea" | b"cs") => name,
+        (b"clrScheme", key) if theme_color(key) => key,
+        (p, c) if theme_color(p) && color(c) => b"color",
+        (b"sp" | b"pic" | b"cxnSp" | b"grpSp", b"spPr" | b"grpSpPr") => b"spPr",
+        (b"sp" | b"tc" | b"cxnSp", b"txBody")
+        | (b"tc", b"tcPr")
+        | (b"txBody", b"bodyPr")
+        | (b"p", b"pPr" | b"endParaRPr")
+        | (b"r" | b"fld" | b"br", b"rPr")
+        | (b"pic", b"blipFill")
+        | (b"blipFill", b"blip" | b"srcRect")
+        | (b"blip", b"lum" | b"alphaModFix")
+        | (b"spPr" | b"grpSpPr", b"xfrm" | b"ln")
+        | (b"xfrm", b"off" | b"ext" | b"chOff" | b"chExt")
+        | (b"pPr", b"lnSpc" | b"spcBef" | b"spcAft")
+        | (b"rPr" | b"endParaRPr", b"latin" | b"ea" | b"cs" | b"highlight")
+        | (b"tcPr", b"lnL" | b"lnR" | b"lnT" | b"lnB")
+        | (b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB", b"headEnd" | b"tailEnd") => name,
+        (b"tblPr", b"tableStyle" | b"tableStyleId") => b"style",
+        (b"bodyPr", b"normAutofit" | b"noAutofit" | b"spAutoFit") => b"autofit",
+        (b"pPr", b"buFontTx" | b"buFont") => b"bullet-font",
+        (b"pPr", b"buBlip" | b"buChar" | b"buNone" | b"buAutoNum") => b"bullet",
+        (b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB", b"round" | b"bevel" | b"miter") => b"join",
+        (b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB", b"custDash" | b"prstDash") => b"dash",
+        (
+            b"spPr" | b"rPr" | b"endParaRPr" | b"tcPr" | b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB",
+            b"solidFill" | b"noFill" | b"gradFill" | b"blipFill" | b"pattFill" | b"grpFill",
+        ) => b"fill",
+        _ => return None,
+    })
+}
+
+/// All subsequent property reads and splices use these exact physical nodes.
+/// An invisible namesake cannot stand in for a missing property on insertion.
+pub(super) fn resolve(
+    xml: &[u8],
+    parent: &Node,
+    inherited: Option<&NamespaceResolver>,
+    ns: Namespace,
+) -> Result<Vec<Node>> {
+    let kids = children(xml, parent)?;
+    let scope = child_scope(xml, parent, inherited)?;
+    let mut seen = Vec::new();
+    let mut result = Vec::with_capacity(kids.len());
+    for kid in kids {
+        let visible = match scope.as_deref() {
+            Some(scope) => member(xml, &kid, scope, ns)?,
+            None => true, // A generated fragment has no document owner yet.
+        };
+        if !visible
+            && matches!(
+                (parent.local(xml), kid.local(xml)),
+                (b"tblGrid", b"gridCol") | (b"tbl", b"tr")
+            )
+        {
+            return Err(ambiguous());
+        }
+        if let Some(key) = slot(parent.local(xml), kid.local(xml), ns) {
+            if !visible || seen.contains(&key) {
+                return Err(ambiguous());
+            }
+            seen.push(key);
+        }
+        if visible {
+            result.push(kid);
+        }
+    }
+    Ok(result)
+}
+
+fn opaque() -> Error {
+    Error::refused(
+        RefusalKind::UnsupportedContent,
+        "set_properties",
+        "replacing this property would discard unrecognized XML content or a namespace declaration",
+    )
+}
+
+fn color(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr" | b"scrgbClr" | b"hslClr"
+    )
+}
+
+fn theme_color(name: &[u8]) -> bool {
+    std::str::from_utf8(name)
+        .ok()
+        .and_then(litchi_drawingml::theme::Slot::from_token)
+        .is_some()
+}
+
+// This is the grammar of values the writer can discard, not a list of
+// everything the reader accepts. An unknown child or attribute is opaque.
+fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
+    match parent {
+        b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB" => matches!(
+            name,
+            b"noFill"
+                | b"solidFill"
+                | b"prstDash"
+                | b"custDash"
+                | b"round"
+                | b"bevel"
+                | b"miter"
+                | b"headEnd"
+                | b"tailEnd"
+        ),
+        b"custDash" => name == b"ds",
+        b"buBlip" => name == b"blip",
+        b"solidFill" | b"highlight" => color(name),
+        b"lnSpc" | b"spcBef" | b"spcAft" => matches!(name, b"spcPct" | b"spcPts"),
+        b"prstGeom" => name == b"avLst",
+        b"avLst" => name == b"gd",
+        b"clrScheme" => theme_color(name),
+        b"fontScheme" => matches!(name, b"majorFont" | b"minorFont"),
+        b"majorFont" | b"minorFont" => matches!(name, b"latin" | b"ea" | b"cs" | b"font"),
+        n if theme_color(n) => matches!(name, b"srgbClr" | b"sysClr"),
+        n if color(n) => litchi_drawingml::color::is_transform_name(name),
+        _ => false,
+    }
+}
+
+fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
+    match name {
+        b"ln" | b"lnL" | b"lnR" | b"lnT" | b"lnB" => {
+            matches!(key, b"w" | b"cap" | b"cmpd" | b"algn")
+        },
+        b"latin" | b"ea" | b"cs" | b"buFont" => {
+            matches!(key, b"typeface" | b"panose" | b"pitchFamily" | b"charset")
+        },
+        b"buAutoNum" => matches!(key, b"type" | b"startAt"),
+        b"buChar" => key == b"char",
+        b"prstDash" | b"spcPts" | b"spcPct" | b"srgbClr" | b"schemeClr" | b"prstClr" => {
+            key == b"val"
+        },
+        b"scrgbClr" => matches!(key, b"r" | b"g" | b"b"),
+        b"hslClr" => matches!(key, b"hue" | b"sat" | b"lum"),
+        b"sysClr" => matches!(key, b"val" | b"lastClr"),
+        b"ds" => matches!(key, b"d" | b"sp"),
+        b"headEnd" | b"tailEnd" => matches!(key, b"type" | b"w" | b"len"),
+        b"miter" => key == b"lim",
+        b"normAutofit" => matches!(key, b"fontScale" | b"lnSpcReduction"),
+        b"xfrm" => matches!(key, b"rot" | b"flipH" | b"flipV"),
+        b"prstGeom" => key == b"prst",
+        b"gd" => matches!(key, b"name" | b"fmla"),
+        b"clrScheme" | b"fontScheme" => key == b"name",
+        b"font" => matches!(key, b"script" | b"typeface"),
+        b"comp" | b"gamma" | b"gray" | b"inv" | b"invGamma" => false,
+        n if litchi_drawingml::color::is_transform_name(n) => key == b"val",
+        _ => false,
+    }
+}
+
+fn tag<'a>(xml: &'a [u8], node: &Node) -> Result<BytesStart<'a>> {
+    let mut reader = Reader::from_reader(&xml[node.span.start..node.open_end]);
+    match reader.read_event()? {
+        Event::Start(t) | Event::Empty(t) => Ok(t),
+        _ => Err(invalid("missing property start tag")),
+    }
+}
+
+/// Validate the outgoing physical subtree before splicing its replacement.
+/// Unknown data may pass through only verbatim on its original owner. A
+/// namespace declaration is never a disposable formatting attribute.
+pub(super) fn replacement(
+    xml: &[u8],
+    old: &Node,
+    new: Option<&[u8]>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<()> {
+    let name = old.local(xml);
+    let retained = new
+        .map(|bytes| root(bytes).map(|n| (bytes, n)))
+        .transpose()?
+        .filter(|(bytes, n)| n.qname(bytes) == old.qname(xml));
+    let after = retained
+        .as_ref()
+        .map(|(bytes, n)| tag(bytes, n))
+        .transpose()?;
+    for attr in tag(xml, old)?.checked_attributes() {
+        let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+        if allowed_attribute(name, attr.key.as_ref()) {
+            continue;
+        }
+        if !after.as_ref().is_some_and(|t| {
+            t.checked_attributes()
+                .any(|a| a.is_ok_and(|a| a.key == attr.key && a.value == attr.value))
+        }) {
+            return Err(opaque());
+        }
+    }
+    if old.empty
+        || retained
+            .as_ref()
+            .is_some_and(|(bytes, n)| bytes[n.content()] == xml[old.content()])
+    {
+        return Ok(());
+    }
+
+    // The style ID is the value being assigned. Only its typed scalar may
+    // be consumed. A mixed-content reference is never a style ID.
+    if name == b"tableStyleId" {
+        let raw = std::str::from_utf8(&xml[old.content()]).map_err(|_| opaque())?;
+        let id = quick_xml::escape::unescape(raw).map_err(|_| opaque())?;
+        if crate::table::style::Id::parse(id.trim()).is_ok() {
+            return Ok(());
+        }
+    }
+    let scope = child_scope(xml, old, inherited)?;
+    let preserved = match retained {
+        Some((bytes, ref parent)) => children(bytes, parent)?
+            .into_iter()
+            .map(|c| &bytes[c.span])
+            .collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    let mut remaining = preserved.as_slice();
+    let mut cursor = old.open_end;
+    for kid in children(xml, old)? {
+        whitespace(&xml[cursor..kid.span.start])?;
+        cursor = kid.span.end;
+        let raw = &xml[kid.span.clone()];
+        if let Some(index) = remaining.iter().position(|element| *element == raw) {
+            remaining = &remaining[index + 1..];
+            continue;
+        }
+        if !allowed_child(name, kid.local(xml)) {
+            return Err(opaque());
+        }
+        if let Some(scope) = scope.as_deref()
+            && !member(xml, &kid, scope, Drawing)?
+        {
+            return Err(opaque());
+        }
+        // Only edges of the bounded grammar above can reach this recursion.
+        replacement(xml, &kid, None, scope.as_deref())?;
+    }
+    whitespace(&xml[cursor..old.close_start])
+}
+
+fn whitespace(bytes: &[u8]) -> Result<()> {
+    if bytes
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+    {
+        Ok(())
+    } else {
+        Err(opaque())
+    }
+}
+
+/// The attribute-only writers also validate the path that supplied their
+/// byte spans. Resolve direct children only, never descendants of extensions.
+struct Path<'a> {
+    xml: &'a [u8],
+    node: Node,
+    inherited: NamespaceResolver,
+}
+
+impl<'a> Path<'a> {
+    fn new(xml: &'a [u8], span: Range<usize>) -> Result<Self> {
+        let inherited = crate::table::shape::navigation_scope(xml, span.start)?;
+        let xml = &xml[span];
+        Ok(Self {
+            xml,
+            node: root(xml)?,
+            inherited,
+        })
+    }
+
+    fn descend(mut self, ns: Namespace, name: &[u8]) -> Result<Self> {
+        let nodes = resolve(self.xml, &self.node, Some(&self.inherited), ns)?;
+        let next = nodes
+            .into_iter()
+            .find(|kid| kid.local(self.xml) == name)
+            .ok_or_else(ambiguous)?;
+        self.inherited = element_scope(self.xml, &self.node, &self.inherited)?;
+        self.node = next;
+        Ok(self)
+    }
+
+    fn properties(&self) -> Result<Vec<Node>> {
+        resolve(self.xml, &self.node, Some(&self.inherited), Drawing)
+    }
+}
+
+pub(crate) fn identity(xml: &[u8], span: Range<usize>, tag: Range<usize>) -> Result<()> {
+    let start = span.start;
+    let owner = Path::new(xml, span)?;
+    let nv = match owner.node.local(owner.xml) {
+        b"sp" => b"nvSpPr".as_slice(),
+        b"pic" => b"nvPicPr",
+        b"grpSp" => b"nvGrpSpPr",
+        b"cxnSp" => b"nvCxnSpPr",
+        b"graphicFrame" => b"nvGraphicFramePr",
+        _ => return Err(ambiguous()),
+    };
+    let selected = owner
+        .descend(Presentation, nv)?
+        .descend(Presentation, b"cNvPr")?;
+    if start + selected.node.span.start != tag.start {
+        return Err(ambiguous());
+    }
+    Ok(())
+}
+
+pub(crate) fn bounds(xml: &[u8], span: Range<usize>) -> Result<()> {
+    let owner = Path::new(xml, span)?;
+    let transform = match owner.node.local(owner.xml) {
+        b"graphicFrame" => owner.descend(Presentation, b"xfrm")?,
+        b"grpSp" => owner
+            .descend(Presentation, b"grpSpPr")?
+            .descend(Drawing, b"xfrm")?,
+        _ => owner
+            .descend(Presentation, b"spPr")?
+            .descend(Drawing, b"xfrm")?,
+    };
+    transform.properties()?;
+    Ok(())
+}
+
+pub(crate) fn table(xml: &[u8], span: Range<usize>, grid: bool) -> Result<()> {
+    let owner = Path::new(xml, span)?;
+    let table = owner
+        .descend(Drawing, b"graphic")?
+        .descend(Drawing, b"graphicData")?
+        .descend(Drawing, b"tbl")?;
+    table.properties()?;
+    if grid {
+        table.descend(Drawing, b"tblGrid")?.properties()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn theme(xml: &[u8], local: &[u8], fragment: &[u8]) -> Result<()> {
+    let owner = Path::new(xml, 0..xml.len())?;
+    if !member(xml, &owner.node, &owner.inherited, Drawing)? {
+        return Err(ambiguous());
+    }
+    let scheme = owner
+        .descend(Drawing, b"themeElements")?
+        .descend(Drawing, local)?;
+    // The theme codec validates the contents against its typed schema too.
+    // Require a lexical owner for every slot and script before re-encoding.
+    let scope = element_scope(xml, &scheme.node, &scheme.inherited)?;
+    for child in scheme.properties()? {
+        resolve(xml, &child, Some(&scope), Drawing)?;
+    }
+    replacement(xml, &scheme.node, Some(fragment), Some(&scheme.inherited))
+}

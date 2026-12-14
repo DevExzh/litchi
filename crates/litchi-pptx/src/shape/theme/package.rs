@@ -146,12 +146,10 @@ pub(crate) fn put_colors(
     let uri = uri(theme_name, "theme part")?;
     require_type(package, &uri, ct::OFC_THEME)?;
     let original = package.get_part(&uri)?.blob().to_vec();
-    let patched = codec::replace_scheme(
-        &original,
-        b"clrScheme",
-        &codec::encode_palette_fragment(colors, codec::Limits::DEFAULT)?,
-        codec::Limits::DEFAULT,
-    )?;
+    let fragment = codec::encode_palette_fragment(colors, codec::Limits::DEFAULT)?;
+    crate::opened::property_guard::theme(&original, b"clrScheme", &fragment)?;
+    let patched =
+        codec::replace_scheme(&original, b"clrScheme", &fragment, codec::Limits::DEFAULT)?;
     if codec::read_for_edit(&patched, codec::Limits::DEFAULT)?.colors != *colors {
         return Err(invalid("color palette did not survive theme read-back"));
     }
@@ -182,12 +180,10 @@ pub(crate) fn put_fonts(package: &mut OpcPackage, theme_name: &str, fonts: &Font
     let uri = uri(theme_name, "theme part")?;
     require_type(package, &uri, ct::OFC_THEME)?;
     let original = package.get_part(&uri)?.blob().to_vec();
-    let patched = codec::replace_scheme(
-        &original,
-        b"fontScheme",
-        &codec::encode_fonts_fragment(fonts, codec::Limits::DEFAULT)?,
-        codec::Limits::DEFAULT,
-    )?;
+    let fragment = codec::encode_fonts_fragment(fonts, codec::Limits::DEFAULT)?;
+    crate::opened::property_guard::theme(&original, b"fontScheme", &fragment)?;
+    let patched =
+        codec::replace_scheme(&original, b"fontScheme", &fragment, codec::Limits::DEFAULT)?;
     if codec::read_for_edit(&patched, codec::Limits::DEFAULT)?.fonts != *fonts {
         return Err(invalid("font set did not survive theme read-back"));
     }

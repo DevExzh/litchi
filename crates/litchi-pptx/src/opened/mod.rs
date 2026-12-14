@@ -85,6 +85,7 @@ impl EditOptions {
     }
 }
 pub(crate) use append::TextBoxCache;
+pub(crate) use text_format::guard as property_guard;
 pub use text_format::{
     CellFill, CellMargin, CharacterFormat, DrawingFormat, ListStyle, MAX_FONT_SIZE,
     MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, ParagraphFormat, Rgb, ShapeFill, TextAssignment, TextBody,

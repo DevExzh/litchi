@@ -1227,7 +1227,23 @@ impl Pptx {
         };
         let nav = Nav::new(self);
         if let Some(path) = target.path() {
-            append(crate::path::resolve::get(&nav, path)?)?;
+            let node = crate::path::resolve::get(&nav, path).map_err(|err| {
+                // Duplicate literal run properties can prevent navigation
+                // itself. Preserve the admission error for an extended key
+                // whose physical owner cannot be established.
+                if kind == TextKind::Run
+                    && values.has_extended_format()
+                    && err.code() == Code::InvalidValue
+                {
+                    error(
+                        Code::UnsupportedProperty,
+                        "character formatting requires an unambiguous DrawingML run",
+                    )
+                } else {
+                    err
+                }
+            })?;
+            append(node)?;
         } else if let Some(query) = target.query() {
             let walk = crate::query::run(nav, query)?;
             if !walk.plan().diagnostics().is_empty() {

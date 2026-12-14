@@ -369,6 +369,9 @@ impl Edit {
             requested.clone_from(old);
         }
         let style_changed = target.style_id != base.style_id;
+        if style_changed {
+            crate::opened::property_guard::table(xml, span.clone(), false)?;
+        }
         if style_changed
             && let Some(id) = &target.style_id
             && crate::table::style::Id::parse(id).is_err()
@@ -437,7 +440,7 @@ impl Edit {
             let replacement = super::super::text_format::table_style(
                 &next[range.clone()],
                 target.style_id.as_deref(),
-                &crate::table::shape::inherited_scope(&next, range.start)?,
+                &crate::table::shape::navigation_scope(&next, range.start)?,
             )?;
             next.splice(range, replacement);
         }
@@ -739,6 +742,23 @@ fn frame_names_and_style_guids_preserve_foreign_and_equivalent_source() -> Resul
     let part = slide.part_name();
     let source = String::from_utf8(edit.working.get_part(part)?.blob().to_vec()).unwrap();
     let foreign = r#"<v:cNvPr xmlns:v="urn:vendor" id="77" name="vendor"/>"#;
+    let xml = source.replacen(
+        "<p:nvGraphicFramePr>",
+        &format!("<p:nvGraphicFramePr>{foreign}"),
+        1,
+    );
+    edit.working.get_part_mut(part)?.set_blob(xml.into_bytes());
+    let before = edit.working.get_part(part)?.blob_arc();
+    assert!(matches!(
+        edit.set_shape_name(0usize, 0usize, "Updated grid"),
+        Err(crate::Error::Refused(_))
+    ));
+    assert!(matches!(
+        edit.set_shape_description(0usize, 0usize, Some("Description")),
+        Err(crate::Error::Refused(_))
+    ));
+    assert_eq!(edit.working.get_part(part)?.blob(), before.as_slice());
+    let foreign = r#"<v:other xmlns:v="urn:vendor" id="77" name="vendor"/>"#;
     let xml = source.replacen(
         "<p:nvGraphicFramePr>",
         &format!("<p:nvGraphicFramePr>{foreign}"),

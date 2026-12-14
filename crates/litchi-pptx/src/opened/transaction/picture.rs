@@ -315,6 +315,11 @@ impl Edit {
             .non_visual_span()
             .ok_or_else(|| invalid("the shape has no p:cNvPr"))?
             .range(xml.len())?;
+        crate::opened::property_guard::identity(
+            xml,
+            target.common().span()?.range(xml.len())?,
+            tag.clone(),
+        )?;
         let raw = &xml[tag.clone()];
         let current = unqualified_attribute(raw, b"descr");
         let rewritten = match (current, description) {
@@ -412,6 +417,11 @@ impl Edit {
             .non_visual_span()
             .ok_or_else(|| invalid("the shape has no p:cNvPr"))?
             .range(xml.len())?;
+        crate::opened::property_guard::identity(
+            xml,
+            target.common().span()?.range(xml.len())?,
+            tag.clone(),
+        )?;
         let raw = &xml[tag.clone()];
         let escaped = escape_attribute(name);
         let rewritten = match unqualified_attribute(raw, b"name") {
