@@ -808,6 +808,11 @@ fn stage_admitted_text_edits(
                         let Some(located) = bodies.get_mut(&slot) else {
                             unreachable!("the shape's paragraphs were just located")
                         };
+                        if (run.is_some() || edit.properties.text.is_none())
+                            && paragraph >= located.shared_prefix
+                        {
+                            return Err(ambiguous_text_target(&edit.properties));
+                        }
                         let (physical, current) = located.paragraph(element, paragraph)?;
                         let rewritten = rewrite_scoped_paragraph(
                             current,
@@ -1221,6 +1226,28 @@ fn child_scope<'a>(
         return Ok(Some(Cow::Borrowed(scope)));
     }
     Ok(Some(Cow::Owned(element_scope(xml, node, scope)?)))
+}
+
+// Navigation counts only direct children in the lexical DrawingML scope.
+// Resolve the tag's own declarations before accepting its physical range.
+fn drawing_member(xml: &[u8], child: &Node, inherited: &NamespaceResolver) -> Result<bool> {
+    use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
+    use quick_xml::name::{Namespace, QName, ResolveResult};
+    let scope = child_scope(xml, child, Some(inherited))?;
+    let scope = scope.as_deref().unwrap_or(inherited);
+    Ok(matches!(scope.resolve_element(QName(child.qname(xml))).0,
+        ResolveResult::Bound(Namespace(uri)) if uri == DRAWINGML_NAMESPACE || uri == STRICT_DRAWINGML_NAMESPACE))
+}
+
+fn ambiguous_text_target(properties: &TextProperties<'_>) -> Error {
+    if properties.character != CharacterFormat::default() {
+        return unsupported_property("character formatting requires an unambiguous DrawingML run");
+    }
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "the text position includes a foreign sibling",
+    )
 }
 
 /// Keep foreign children in the gaps between the DrawingML nodes we splice.
@@ -2034,7 +2061,11 @@ fn rewrite_scoped_run(
             "run text applies to a text run (a:r) or a field's cached result (a:fld)",
         ));
     }
-    let kids = children(run, &node)?;
+    let kids = if properties.character != CharacterFormat::default() {
+        drawing_children(run, &node, inherited)?
+    } else {
+        children(run, &node)?
+    };
     let scope = child_scope(run, &node, inherited)?;
     let mut splices = Splices::new();
     let mut body = run.to_vec();
@@ -2263,7 +2294,14 @@ fn rewrite_scoped_paragraph(
 ) -> Result<Vec<u8>> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
-    let kids = children(paragraph, &node)?;
+    let kids = if run.is_none()
+        && (properties.character != CharacterFormat::default()
+            || properties.paragraph != ParagraphFormat::default())
+    {
+        drawing_children(paragraph, &node, inherited)?
+    } else {
+        children(paragraph, &node)?
+    };
     let scope = child_scope(paragraph, &node, inherited)?;
     let scope = scope.as_deref();
     let mut splices = Splices::new();
@@ -2279,6 +2317,16 @@ fn rewrite_scoped_paragraph(
                     .filter(|kid| is_run(kid.local(paragraph)))
                     .count(),
             })?;
+        if let Some(scope) = scope {
+            for kid in kids
+                .iter()
+                .take_while(|kid| kid.span.start <= target.span.start)
+            {
+                if is_run(kid.local(paragraph)) && !drawing_member(paragraph, kid, scope)? {
+                    return Err(ambiguous_text_target(properties));
+                }
+            }
+        }
         let element = &paragraph[target.span.clone()];
         let replaced = match span {
             Some(span) => split_run(element, span, properties, scope)?,
@@ -2742,6 +2790,8 @@ fn rewrite_shape(
 /// rewritten so far.
 struct ShapeParagraphs {
     scope: NamespaceResolver,
+    /// Number of leading paragraph positions that agree with navigation.
+    shared_prefix: usize,
     /// The paragraph spans in the shape element.
     spans: Vec<Range<usize>>,
     /// Use the admitted ranges until the final splice.
@@ -2759,13 +2809,23 @@ impl ShapeParagraphs {
         ))?;
         let shape_scope = element_scope(shape, &node, inherited)?;
         let scope = element_scope(shape, body, &shape_scope)?;
-        let spans = children(shape, body)?
+        let (ns, _) = scope.resolve_element(quick_xml::name::QName(body.qname(shape)));
+        let mut agrees = super::xml::is_presentation_namespace(&ns);
+        let mut spans = Vec::new();
+        let mut shared_prefix = 0;
+        for kid in children(shape, body)?
             .into_iter()
             .filter(|kid| kid.local(shape) == b"p")
-            .map(|paragraph| paragraph.span)
-            .collect();
+        {
+            agrees = agrees && drawing_member(shape, &kid, &scope)?;
+            if agrees {
+                shared_prefix += 1;
+            }
+            spans.push(kid.span);
+        }
         Ok(Self {
             scope,
+            shared_prefix,
             spans,
             rewritten: std::collections::HashMap::new(),
         })

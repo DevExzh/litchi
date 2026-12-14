@@ -2036,3 +2036,64 @@ fn competing_text_siblings_keep_the_original_owner_specific_result() {
         }
     }
 }
+
+#[test]
+fn run_formatting_refuses_foreign_text_path_components() {
+    let pristine = fixture("ooxml/pptx/shapes.pptx");
+    for (tag, prefix) in [("txBody", "p"), ("p", "a"), ("r", "a")] {
+        for alias in ["v", prefix, "q"] {
+            let bytes = rewrite(&pristine, |part, xml| {
+                if part != "ppt/slides/slide1.xml" {
+                    return None;
+                }
+                let start = format!("<{prefix}:{tag}>");
+                let end = format!("</{prefix}:{tag}>");
+                let node = xml
+                    .split_once(&start)
+                    .unwrap()
+                    .1
+                    .split_once(&end)
+                    .unwrap()
+                    .0;
+                let decoy = node.replace("Learning PPTX", "DECOY");
+                let binding = format!(r#"xmlns:{alias}="urn:vendor""#);
+                let mut result = xml.replacen(
+                    &start,
+                    &format!("<{alias}:{tag} {binding}>{decoy}</{alias}:{tag}>{start}"),
+                    1,
+                );
+                if alias == "q" {
+                    result = result
+                        .replace(&binding, "")
+                        .replace("<p:sld ", &format!("<p:sld {binding} "));
+                }
+                Some(result)
+            });
+            for file in owners(&bytes) {
+                assert_eq!(
+                    file.get(RUN).unwrap().view().text().unwrap().as_deref(),
+                    Some("Learning PPTX")
+                );
+                for (key, value) in [("font.ea", "NewFace"), ("highlight", "A82131")] {
+                    let props = Props::new().with(Key::wire(key), value);
+                    let before = file.to_bytes().unwrap();
+                    let mut item = BatchItem::new("set");
+                    item.path = Some(RUN.into());
+                    item.props = Some(props.clone());
+                    for error in [
+                        file.set(RUN, props.clone()).err(),
+                        file.batch([item], BatchMode::Atomic).err(),
+                        file.edit(|tx| tx.set(RUN, props.clone())).err(),
+                    ] {
+                        assert_eq!(
+                            error.map(|e| e.code()),
+                            Some(Code::UnsupportedProperty),
+                            "{tag} {alias} {key}"
+                        );
+                    }
+                    assert!(before == file.to_bytes().unwrap());
+                }
+            }
+        }
+    }
+}
