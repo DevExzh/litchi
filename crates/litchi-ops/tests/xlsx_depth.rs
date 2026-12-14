@@ -1819,10 +1819,9 @@ fn run_flags_compare_decoded_xml_booleans_before_editing() {
                             Some((!flag).to_string())
                         );
                     } else {
-                        // The binary reader can already reject the malformed
-                        // attribute during eager loading.
                         let error = opened
-                            .and_then(|f| f.set(path, props! {Key::wire(key)=>true}))
+                            .unwrap()
+                            .set(path, props! {Key::wire(key)=>true})
                             .unwrap_err();
                         assert!(
                             matches!(
@@ -1977,4 +1976,73 @@ fn existing_binary_chart_edits_follow_single_owner_opc_aliases() {
             );
         }
     }
+}
+
+#[test]
+fn an_invalid_stored_flag_does_not_block_other_run_edits() {
+    let path = "/Sheet1/shape[1]";
+    for format in EXCEL {
+        let shape = plain_shape(format);
+        for (attr, key, other) in [("b", "bold", "italic"), ("i", "italic", "bold")] {
+            for spelling in ["01", "+1", "TRUE", "00", "-0", "2", ""] {
+                let raw = format!(r#"{attr}="{spelling}""#);
+                let bytes = replace_blob(&shape, DRAWING, |xml| {
+                    std::str::from_utf8(xml)
+                        .unwrap()
+                        .replacen("<a:rPr ", &format!("<a:rPr {raw} "), 1)
+                        .into_bytes()
+                });
+                if format == FileFormat::Xlsb {
+                    assert!(litchi_xlsb::Package::from_bytes(&bytes).is_err());
+                }
+                for mode in [SourceMode::Auto, SourceMode::Eager] {
+                    let book = litchi_ops::open_bytes_with(
+                        bytes.clone(),
+                        &OpenOptions::new().source_mode(mode),
+                    )
+                    .unwrap();
+                    assert!(book.set(path, props! {Key::wire(key)=>true}).is_err());
+                    let tx = book
+                        .edit(|e| {
+                            e.set(
+                                path,
+                                props! {Key::wire(other)=>true, Key::wire("text")=>"New"},
+                            )
+                        })
+                        .unwrap();
+                    let read = reopen(tx.file(), mode);
+                    assert_eq!(property(&read, path, "text").as_deref(), Some("New"));
+                    assert_eq!(property(&read, path, other).as_deref(), Some("true"));
+                    let stored = String::from_utf8(part_bytes(&read, DRAWING)).unwrap();
+                    assert!(stored.contains(&raw), "{raw}");
+                    assert!(read.set(path, props! {Key::wire(key)=>false}).is_err());
+                    assert_eq!(
+                        tx.patch()
+                            .inverse()
+                            .apply(tx.file())
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        bytes
+                    );
+                    assert_eq!(book.to_bytes().unwrap(), bytes);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ignoring_an_invalid_run_flag_keeps_other_drawing_checks() {
+    let shape = plain_shape(FileFormat::Xlsb);
+    let bytes = replace_blob(&shape, DRAWING, |xml| {
+        std::str::from_utf8(xml)
+            .unwrap()
+            .replacen("<a:rPr ", r#"<a:rPr b="01" sz="bad" "#, 1)
+            .into_bytes()
+    });
+    assert!(
+        litchi_ops::open_bytes_with(bytes, &OpenOptions::new().source_mode(SourceMode::Eager))
+            .is_err()
+    );
 }

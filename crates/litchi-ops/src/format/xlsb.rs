@@ -497,7 +497,8 @@ impl Xlsb {
                 .map_err(metadata_error)?
                 .unwrap_or_default();
         let metadata = super::metadata::with_app_props(metadata, &package);
-        let owner = eager_package(xlsb::Package::from_opc(package)?)?;
+        let native = xlsb::OpenOptions::new().preserve_invalid_run_flags(options.retain_source);
+        let owner = eager_package(xlsb::Package::from_opc_with_options(package, native)?)?;
         Ok(Self::with_owner(
             owner,
             metadata,
@@ -535,7 +536,12 @@ impl Xlsb {
         options: &OpenOptions,
     ) -> Result<XlsbOwner> {
         Ok(if options.source_mode == SourceMode::Eager {
-            eager_package(workbook.to_workbook()?.into_package())?
+            let eager = if options.retain_source {
+                workbook.to_editable_workbook()?
+            } else {
+                workbook.to_workbook()?
+            };
+            eager_package(eager.into_package())?
         } else {
             XlsbOwner::Source(SourceWorkbook::new(workbook)?)
         })
@@ -774,7 +780,9 @@ impl Xlsb {
                 let bytes = signature::exact_source(workbook.workbook().source_backed_package())?;
                 Ok(xlsb::Package::from_bytes_with_options(
                     &bytes,
-                    litchi_xlsb::OpenOptions::new().source_limits(self.0.ooxml_limits),
+                    litchi_xlsb::OpenOptions::new()
+                        .source_limits(self.0.ooxml_limits)
+                        .preserve_invalid_run_flags(true),
                 )?)
             },
             XlsbOwner::Eager(package) => Ok((**package).clone()),
@@ -805,7 +813,7 @@ impl Xlsb {
         }
         match &self.0.owner {
             XlsbOwner::Source(workbook) => Ok(XlsbEditor::Materialized(Box::new(
-                workbook.workbook().to_workbook()?.into_package(),
+                workbook.workbook().to_editable_workbook()?.into_package(),
             ))),
             XlsbOwner::Eager(package) => Ok(XlsbEditor::Eager(package)),
         }
@@ -819,7 +827,9 @@ impl Xlsb {
                 let bytes = signature::exact_source(workbook.workbook().source_backed_package())?;
                 xlsb::Package::from_bytes_with_options(
                     &bytes,
-                    litchi_xlsb::OpenOptions::new().source_limits(self.0.ooxml_limits),
+                    litchi_xlsb::OpenOptions::new()
+                        .source_limits(self.0.ooxml_limits)
+                        .preserve_invalid_run_flags(true),
                 )?
                 .unsign()
             },
