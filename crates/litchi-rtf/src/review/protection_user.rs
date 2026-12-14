@@ -33,11 +33,9 @@ impl<'a> ProtectionUser<'a> {
                 "RTF protection username cannot be empty".to_string(),
             ));
         }
-        if self.name.len() > MAX_PROTECTION_USER_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF protection username exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF protection user bytes", MAX_PROTECTION_USER_BYTES)
+            .check(self.name.len())?;
+
         if self.name.contains(['\0', '\r', '\n']) {
             return Err(crate::Error::MalformedDocument(
                 "RTF protection username contains a forbidden control character".to_string(),
@@ -82,26 +80,27 @@ impl<'a> ProtectionUserTable<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push(&mut self, user: ProtectionUser<'a>) -> crate::Result<()> {
         user.validate()?;
-        if self.users.len() >= MAX_PROTECTION_USERS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF protection-user count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF protection users", MAX_PROTECTION_USERS)
+            .check(self.users.len().saturating_add(1))?;
+
         let total = self
             .users
             .iter()
             .try_fold(user.name.len(), |total, existing| {
                 total.checked_add(existing.name.len()).ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF protection-user aggregate size overflow".to_string(),
+                    crate::error::Ceiling::new(
+                        "RTF protection-user aggregate size",
+                        MAX_PROTECTION_USER_TOTAL_BYTES,
                     )
+                    .exceeded(usize::MAX)
                 })
             })?;
-        if total > MAX_PROTECTION_USER_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF protection-user aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF protection user total bytes",
+            MAX_PROTECTION_USER_TOTAL_BYTES,
+        )
+        .check(total)?;
+
         self.users.push(user);
         Ok(())
     }
@@ -112,24 +111,24 @@ impl<'a> ProtectionUserTable<'a> {
                 "RTF protection-user table cannot be empty".to_string(),
             ));
         }
-        if self.users.len() > MAX_PROTECTION_USERS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF protection-user count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF protection users", MAX_PROTECTION_USERS)
+            .check(self.users.len())?;
+
         let mut total = 0usize;
         for user in &self.users {
             user.validate()?;
             total = total.checked_add(user.name.len()).ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF protection-user aggregate size overflow".to_string(),
+                crate::error::Ceiling::new(
+                    "RTF protection-user aggregate size",
+                    MAX_PROTECTION_USER_TOTAL_BYTES,
                 )
+                .exceeded(usize::MAX)
             })?;
-            if total > MAX_PROTECTION_USER_TOTAL_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF protection-user aggregate text exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new(
+                "RTF protection user total bytes",
+                MAX_PROTECTION_USER_TOTAL_BYTES,
+            )
+            .check(total)?;
         }
         Ok(())
     }

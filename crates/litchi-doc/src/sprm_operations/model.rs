@@ -206,7 +206,7 @@ pub const SPRM_C_F_ITALIC_BI: u16 = 0x085D;
 pub const SPRM_C_FTC_BI: u16 = 0x4A5E;
 
 /// sprmCLidBi - Bi-directional language ID (operation 0x5F)
-pub const SPRM_C_LID_BI: u16 = 0x4A5F;
+pub const SPRM_C_LID_BI: u16 = 0x485F;
 
 /// sprmCIcoBi - Bi-directional text color (operation 0x60)
 pub const SPRM_C_ICO_BI: u16 = 0x4A60;
@@ -907,7 +907,6 @@ pub const SPRM_S_PGB_PROP: u16 = 0x522F;
 /// sprmSTextFlow - Section-wide MSOTXFL value.
 pub const SPRM_S_TEXT_FLOW: u16 = 0x5033;
 
-/// sprmSGprfIhdt - Header/Footer presence mask in section (ispmd=0x0E, sgc=4(section), spra=1(1-byte))
+/// Legacy sprmSGrpfIhdt header/footer presence mask (section operation 0x14).
 /// Bits: 0x01=EvenHdr, 0x02=OddHdr, 0x04=EvenFtr, 0x08=OddFtr, 0x10=FirstHdr, 0x20=FirstFtr
-/// Encodes to: `001_100_0_000001110` = 0x300E
-pub const SPRM_S_GPRF_IHDT: u16 = 0x300E;
+pub const SPRM_S_GPRF_IHDT: u16 = 0x3014;

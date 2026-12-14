@@ -117,25 +117,28 @@ impl DocumentRepairBookmarks {
 
     /// Parse the three parallel repair-bookmark tables addressed by the FIB,
     /// or `None` when the document carries none of them.
+    #[inline]
     pub fn parse(
         fib: &FileInformationBlock,
         table_stream: &[u8],
     ) -> Result<Option<DocumentRepairBookmarks>> {
-        let lengths = [
-            STTBF_BKMK_BP_REPAIRS,
-            PLCF_BKF_BP_REPAIRS,
-            PLCF_BKL_BP_REPAIRS,
-        ]
-        .map(|index| fib.get_table_pointer(index).map_or(0, |(_, length)| length));
-        if lengths.iter().all(|&length| length == 0) {
+        if !fib.has_bookmark_tables(
+            [
+                STTBF_BKMK_BP_REPAIRS,
+                PLCF_BKF_BP_REPAIRS,
+                PLCF_BKL_BP_REPAIRS,
+            ],
+            "the three parallel repair-bookmark tables must be present together",
+        )? {
             return Ok(None);
         }
-        if lengths.contains(&0) {
-            return Err(corrupted(
-                "the three parallel repair-bookmark tables must be present together",
-            ));
-        }
+        Self::parse_present(fib, table_stream)
+    }
 
+    fn parse_present(
+        fib: &FileInformationBlock,
+        table_stream: &[u8],
+    ) -> Result<Option<DocumentRepairBookmarks>> {
         let descriptions = parse_descriptions(required_slice(
             fib,
             table_stream,

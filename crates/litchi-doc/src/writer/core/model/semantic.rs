@@ -19,6 +19,20 @@ use super::{
 /// CP of each text box and the total story length (a ccp value).
 
 impl Builder {
+    /// Register a font definition for the FFN table. Returns false if its
+    /// strings cannot fit in an FFN or the table is full.
+    pub fn define_font(&mut self, font: crate::writer::font_table::FontDefinition<'_>) -> bool {
+        if self.font_definitions.len() >= crate::parts::fonts::MAX_FONTS
+            && !self.font_definitions.contains_key(font.name)
+        {
+            return false;
+        }
+        let Some(bytes) = font.encode() else {
+            return false;
+        };
+        self.font_definitions.insert(font.name.to_owned(), bytes);
+        true
+    }
     /// Start a typed path at a top-level table.
     #[must_use]
     pub const fn table_path(table_idx: usize) -> TablePath {
@@ -33,6 +47,7 @@ impl Builder {
     pub fn new() -> Self {
         Self {
             paragraphs: Vec::new(),
+            font_definitions: Default::default(),
             tables: Vec::new(),
             flow_tables: Vec::new(),
             header_even: None,
@@ -41,6 +56,7 @@ impl Builder {
             footer_even: None,
             footer_odd: None,
             footer_first: None,
+            facing_pages: None,
             section_header_footers: Vec::new(),
             footnotes: Vec::new(),
             endnotes: Vec::new(),
@@ -833,6 +849,12 @@ impl Builder {
         }
 
         self.add_paragraph_runs(runs, para_fmt)
+    }
+
+    /// Choose whether even pages use their own header and footer stories.
+    /// By default, supplying an even header or footer enables facing pages.
+    pub fn set_facing_pages(&mut self, enabled: bool) {
+        self.facing_pages = Some(enabled);
     }
 
     /// Set the odd-page header text (`HeaderStories` index 7)

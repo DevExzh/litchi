@@ -165,11 +165,9 @@ impl FormField<'_> {
                 self.result_text.len()
             )));
         }
-        if self.data.len() > MAX_FORM_FIELD_DATA_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF datafield exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF form field data bytes", MAX_FORM_FIELD_DATA_BYTES)
+            .check(self.data.len())?;
+
         for value in [
             self.name.as_deref(),
             self.format.as_deref(),
@@ -184,17 +182,12 @@ impl FormField<'_> {
         .flatten()
         .chain(self.list_entries.iter().map(Cow::as_ref))
         {
-            if value.len() > MAX_FORM_FIELD_STRING_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF form-field string exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new("RTF form field string bytes", MAX_FORM_FIELD_STRING_BYTES)
+                .check(value.len())?;
         }
-        if self.list_entries.len() > MAX_FORM_FIELD_LIST_ENTRIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF form-field list exceeds 25 entries".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF form field list entries", MAX_FORM_FIELD_LIST_ENTRIES)
+            .check(self.list_entries.len())?;
+
         if self
             .half_point_size
             .is_some_and(|value| !(1..=32767).contains(&value))

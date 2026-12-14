@@ -218,8 +218,9 @@ const SPECS: &[Spec] = &[
             "ole/xls/WithConditionalFormatting.xls",
             "ole/xls/WithHyperlink.xls",
             "ole/xls/SimpleWithPageBreaks.xls",
-            // Read-only worksheet features: a table, a chart with its
-            // series and axes, and merged cells; and a PivotTable.
+            // The embedded chart has a plain, editable title.
+            "poi/test-data/spreadsheet/50939.xls",
+            // Tables, chart series and axes, merged cells and a PivotTable.
             "microsoft-office/excel/excel-values-formulas-chart.xls",
             "libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls",
         ],

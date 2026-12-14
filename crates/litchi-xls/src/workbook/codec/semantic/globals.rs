@@ -305,11 +305,11 @@ impl<R: Read + Seek> Reader<R> {
                 0x01AE => {
                     // SUPBOOK: retain its position and whether it references
                     // this workbook so EXTERNSHEET indices remain stable.
-                    self.formula_context.add_sup_book(record.payload());
+                    Arc::make_mut(&mut self.formula_context).add_sup_book(record.payload());
                 },
                 0x0017 => {
                     // EXTERNSHEET: XTI entries used by PtgRef3d/PtgArea3d.
-                    self.formula_context
+                    Arc::make_mut(&mut self.formula_context)
                         .add_extern_sheet(record.payload())
                         .map_err(|message| Error::InvalidRecord {
                             record_type: 0x0017,

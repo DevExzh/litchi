@@ -35,7 +35,7 @@ use crate::parts::saved_selection::{
     Edit as SavedSelectionEdit, Patch as SavedSelectionPatch, SavedSelection,
 };
 use crate::tracked_revision::{
-    Limits, ParagraphCopy, Revision, RevisionEditor, RevisionKind, RevisionMetadata,
+    Limits, ParagraphCopy, Revision, RevisionEditor, RevisionKind, RevisionMetadata, SectionBounds,
 };
 use litchi_cfb::OleFile;
 use litchi_core::Position;
@@ -1014,6 +1014,7 @@ pub(crate) struct Snapshot {
     /// Whether the retained source carries any signature marker recognized by
     /// the strict DOC owner or by the CFB signature editor.
     signed: bool,
+    pub(crate) section_bounds: SectionBounds,
     fingerprint_cache: OnceLock<u64>,
     limits: Limits,
     source_limits: crate::package::SourceLimits,
@@ -1033,6 +1034,7 @@ impl Clone for Snapshot {
             source: Arc::clone(&self.source),
             candidate_source: self.candidate_source.as_ref().map(Arc::clone),
             signed: self.signed,
+            section_bounds: self.section_bounds,
             fingerprint_cache,
             limits: self.limits,
             source_limits: self.source_limits,
@@ -1174,6 +1176,7 @@ impl Snapshot {
                 source: Arc::from(bytes.into_boxed_slice()),
                 candidate_source,
                 signed,
+                section_bounds: SectionBounds::Unchecked,
                 fingerprint_cache: OnceLock::new(),
                 limits: options.revision_limits,
                 source_limits: options.source_limits,
@@ -1312,6 +1315,7 @@ impl Snapshot {
             source,
             candidate_source,
             signed,
+            section_bounds: SectionBounds::Unchecked,
             fingerprint_cache: OnceLock::new(),
             limits,
             source_limits,
@@ -2041,7 +2045,9 @@ impl Edit {
         Ok(Self::with_editor(source, editor))
     }
 
-    fn with_editor(source: Snapshot, editor: RevisionEditor) -> Self {
+    fn with_editor(mut source: Snapshot, mut editor: RevisionEditor) -> Self {
+        editor.begin_section_scope(source.section_bounds);
+        source.section_bounds = editor.section_bounds;
         let signed = source.signed;
         Self {
             source,
@@ -2067,6 +2073,7 @@ impl Edit {
             |ole| crate::package::preflight_declared_streams(ole, source_limits).map(|_| ()),
         )
         .map_err(editor_open_error)?;
+        editor.section_bounds = self.editor.section_bounds;
         editor.advisory_adjustments = self.editor.advisory_adjustments.clone();
         editor
             .set_retained_render_limit(self.source.transaction_limits.max_retained_render_bytes());
@@ -3348,7 +3355,7 @@ impl Edit {
     )]
     pub(crate) fn commit(mut self) -> Result<Commit> {
         let bytes = self.take_candidate()?;
-        let snapshot = if bytes == self.source.bytes() {
+        let mut snapshot = if bytes == self.source.bytes() {
             self.source.clone()
         } else {
             self.editor
@@ -3363,6 +3370,7 @@ impl Edit {
                     .protection_policy(self.source.protection_policy.clone()),
             )?
         };
+        snapshot.section_bounds = self.editor.section_bounds;
         let patch = Patch::new(
             self.source,
             snapshot.clone(),
@@ -3428,6 +3436,7 @@ impl Edit {
                 source: Arc::from(bytes.into_boxed_slice()),
                 candidate_source: None,
                 signed: false,
+                section_bounds: self.editor.section_bounds,
                 fingerprint_cache: OnceLock::new(),
                 limits: self.source.limits,
                 source_limits: self.source.source_limits,
@@ -3492,7 +3501,7 @@ impl Edit {
                 .authorize_rendered(&bytes)
                 .map_err(map_protection_error)?;
         }
-        let snapshot = if bytes == self.source.bytes() {
+        let mut snapshot = if bytes == self.source.bytes() {
             observe_phase(&mut observer, DiagnosticPhase::ExactNoOp, || {
                 Ok(self.source.clone())
             })?
@@ -3511,6 +3520,7 @@ impl Edit {
                 snapshot
             })?
         };
+        snapshot.section_bounds = self.editor.section_bounds;
         let patch = observe_phase(&mut observer, DiagnosticPhase::Patch, || {
             Ok(Patch::new(
                 self.source,

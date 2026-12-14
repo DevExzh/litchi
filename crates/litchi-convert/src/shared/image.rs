@@ -79,6 +79,15 @@ pub(crate) const fn target_holds(target: FileFormat, kind: ImageKind) -> bool {
                 | ImageKind::Wmf
                 | ImageKind::Svg
         ),
+        FileFormat::Rtf => matches!(
+            kind,
+            ImageKind::Png
+                | ImageKind::Jpeg
+                | ImageKind::Emf
+                | ImageKind::Wmf
+                | ImageKind::Pict
+                | ImageKind::Bmp
+        ),
         FileFormat::Doc | FileFormat::Xls | FileFormat::Ppt => matches!(
             kind,
             ImageKind::Png

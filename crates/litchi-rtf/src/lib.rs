@@ -122,7 +122,7 @@ use text::{
 
 /// Concise document-opening facade.
 pub mod read {
-    pub use crate::api::{Document, Package};
+    pub use crate::api::{Document, Package, SourceToken};
     pub use crate::codec::limits::{
         OpenOptions, SourceLimitKind, SourceLimits, SourceLimitsBuilder,
     };

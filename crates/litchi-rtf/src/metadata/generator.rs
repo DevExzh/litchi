@@ -25,11 +25,9 @@ impl<'a> DocumentGenerator<'a> {
                 "RTF generator value cannot be empty".to_string(),
             ));
         }
-        if self.value.len() > MAX_GENERATOR_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF generator value exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF generator bytes", MAX_GENERATOR_BYTES)
+            .check(self.value.len())?;
+
         if self.value.contains(['\0', '\r', '\n']) {
             return Err(crate::Error::MalformedDocument(
                 "RTF generator value contains a forbidden control character".to_string(),

@@ -158,7 +158,6 @@ pub(crate) fn parse_short_text(data: &[u8]) -> Result<String> {
     }
     parse_biff8_string(&data[2..])
 }
-#[cfg(test)]
 pub(crate) fn short_text(value: &str) -> Result<Vec<u8>> {
     let mut d = 0u16.to_le_bytes().to_vec();
     d.extend(biff8_string(value)?);
@@ -246,7 +245,6 @@ pub(crate) fn xl_unicode_string(value: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-#[cfg(test)]
 pub(crate) fn biff8_string(value: &str) -> Result<Vec<u8>> {
     let units = value.encode_utf16().collect::<Vec<_>>();
     if units.len() > 255 {

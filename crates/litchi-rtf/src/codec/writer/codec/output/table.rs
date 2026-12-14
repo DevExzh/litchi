@@ -468,6 +468,26 @@ impl<W: Write> Writer<W> {
                 ));
             }
             if !*paragraph_started && cursor == paragraph.text_range().start {
+                let alignment = paragraph.alignment();
+                if alignment != crate::Alignment::Left
+                    || cell
+                        .paragraphs()
+                        .iter()
+                        .take(*paragraph_index)
+                        .next_back()
+                        .is_some_and(|prev| prev.alignment() != alignment)
+                {
+                    self.write_control_word(
+                        match alignment {
+                            crate::Alignment::Left => "ql",
+                            crate::Alignment::Right => "qr",
+                            crate::Alignment::Center => "qc",
+                            crate::Alignment::Justify => "qj",
+                        },
+                        None,
+                    )?;
+                    self.write_str(" ")?;
+                }
                 if let Some(frame) = paragraph.frame() {
                     self.write_paragraph_frame(frame, None)?;
                     self.write_str(" ")?;

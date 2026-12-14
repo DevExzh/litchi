@@ -225,11 +225,12 @@ impl<'a> MathProperty<'a> {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.value.len() > MAX_MATH_PROPERTY_VALUE_BYTES {
-            return Err(malformed(
-                "RTF math property value exceeds the safety limit",
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF math property value bytes",
+            MAX_MATH_PROPERTY_VALUE_BYTES,
+        )
+        .check(self.value.len())?;
+
         if self.value.contains(['\0', '\r', '\n']) {
             return Err(malformed(
                 "RTF math property value contains a forbidden control character",
@@ -323,11 +324,12 @@ impl<'a> MathProperties<'a> {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.properties.len() > MAX_MATH_PROPERTIES_PER_DESTINATION {
-            return Err(malformed(
-                "RTF math property count exceeds the safety limit",
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF math properties per destination",
+            MAX_MATH_PROPERTIES_PER_DESTINATION,
+        )
+        .check(self.properties.len())?;
+
         let mut names = HashSet::new();
         crate::error::try_reserve_set(&mut names, self.properties.len(), "math property names")?;
         for property in &self.properties {
@@ -360,11 +362,12 @@ impl<'a> MathProperties<'a> {
                     "RTF math matrix columns may occur only inside matrix properties",
                 ));
             }
-            if self.matrix_columns.len() > MAX_MATH_OBJECTS_PER_CONTAINER {
-                return Err(malformed(
-                    "RTF math matrix column count exceeds the safety limit",
-                ));
-            }
+            crate::error::Ceiling::new(
+                "RTF math objects per container",
+                MAX_MATH_OBJECTS_PER_CONTAINER,
+            )
+            .check(self.matrix_columns.len())?;
+
             for column in &self.matrix_columns {
                 column.validate()?;
             }
@@ -546,19 +549,21 @@ impl MathStructureKind {
 }
 
 fn validate_objects(objects: &[MathObject<'_>], depth: usize) -> crate::Result<()> {
-    if depth > MAX_MATH_DEPTH {
-        return Err(malformed("RTF math nesting depth exceeds the safety limit"));
-    }
-    if objects.len() > MAX_MATH_OBJECTS_PER_CONTAINER {
-        return Err(malformed("RTF math object count exceeds the safety limit"));
-    }
+    crate::error::Ceiling::new("RTF math depth", MAX_MATH_DEPTH).check(depth)?;
+
+    crate::error::Ceiling::new(
+        "RTF math objects per container",
+        MAX_MATH_OBJECTS_PER_CONTAINER,
+    )
+    .check(objects.len())?;
+
     for object in objects {
         match object {
             MathObject::Structure(structure) => structure.validate_at(depth)?,
             MathObject::Run(run) => {
-                if run.text.len() > MAX_MATH_RUN_TEXT_BYTES {
-                    return Err(malformed("RTF math run text exceeds the safety limit"));
-                }
+                crate::error::Ceiling::new("RTF math run text bytes", MAX_MATH_RUN_TEXT_BYTES)
+                    .check(run.text.len())?;
+
                 if let Some(properties) = &run.properties {
                     if properties.kind != MathPropertiesKind::Run {
                         return Err(malformed(
@@ -644,19 +649,26 @@ impl<'a> MathStructure<'a> {
                 }
             },
             None if self.kind == MathStructureKind::Matrix => {
-                if self.children.is_empty() || self.children.len() > MAX_MATH_OBJECTS_PER_CONTAINER
-                {
-                    return Err(malformed(
-                        "RTF math matrix must contain at least one row within the safety limit",
-                    ));
+                crate::error::Ceiling::new(
+                    "RTF math objects per container",
+                    MAX_MATH_OBJECTS_PER_CONTAINER,
+                )
+                .check(self.children.len())?;
+                if self.children.is_empty() {
+                    return Err(malformed("RTF math matrix must contain at least one row"));
                 }
                 for child in &self.children {
                     let MathStructureChild::MatrixRow(row) = child else {
                         return Err(malformed("RTF math matrix may contain only matrix rows"));
                     };
-                    if row.cells.is_empty() || row.cells.len() > MAX_MATH_OBJECTS_PER_CONTAINER {
+                    crate::error::Ceiling::new(
+                        "RTF math objects per container",
+                        MAX_MATH_OBJECTS_PER_CONTAINER,
+                    )
+                    .check(row.cells.len())?;
+                    if row.cells.is_empty() {
                         return Err(malformed(
-                            "RTF math matrix row must contain at least one cell within the safety limit",
+                            "RTF math matrix row must contain at least one cell",
                         ));
                     }
                     for cell in &row.cells {
@@ -671,10 +683,14 @@ impl<'a> MathStructure<'a> {
             },
             None => {
                 // Delimiter and equation array: one or more \me arguments.
-                if self.children.is_empty() || self.children.len() > MAX_MATH_OBJECTS_PER_CONTAINER
-                {
+                crate::error::Ceiling::new(
+                    "RTF math objects per container",
+                    MAX_MATH_OBJECTS_PER_CONTAINER,
+                )
+                .check(self.children.len())?;
+                if self.children.is_empty() {
                     return Err(malformed(
-                        "RTF math structure must contain at least one argument within the safety limit",
+                        "RTF math structure must contain at least one argument",
                     ));
                 }
                 for child in &self.children {

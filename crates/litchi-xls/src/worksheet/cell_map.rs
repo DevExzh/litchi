@@ -26,6 +26,9 @@ pub(super) enum Chunk {
         first: u16,
         formats: Box<[[u8; 2]]>,
         cells: OnceLock<Box<[Cell]>>,
+        // A shared lookup may have filled the cache. Only a mutable
+        // lookup can make a stored XF or value differ from the packed run.
+        modified: bool,
     },
 }
 
@@ -75,6 +78,7 @@ impl Chunk {
                 first,
                 formats,
                 cells,
+                ..
             } if include_blanks => cells.get_or_init(|| Self::expand(*row, *first, formats)),
             Self::Blanks { cells, .. } => cells.get().map_or(&[], AsRef::as_ref),
         }
@@ -88,7 +92,9 @@ impl Chunk {
                 first,
                 formats,
                 cells,
+                modified,
             } => {
+                *modified = true;
                 cells.get_or_init(|| Self::expand(*row, *first, formats));
                 cells.get_mut().expect("blank cells were initialized")
             },
@@ -103,6 +109,7 @@ impl Chunk {
                 first,
                 formats,
                 cells,
+                ..
             } => cells
                 .into_inner()
                 .unwrap_or_else(|| Self::expand(row, first, &formats))
@@ -184,7 +191,10 @@ impl CellMap {
     /// Keep a long, strictly ascending blank range in its two-byte-per-cell wire form.
     /// Short runs stay in the ordinary vector, avoiding a chunk per border or empty cell pair.
     pub(super) fn append_blanks(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
-        if formats.len() < 16 {
+        // Splitting a small cell vector for a short run can leave more
+        // allocator pages resident than the blank cells themselves. Once
+        // the sheet is large, avoid repeatedly growing that vector.
+        if formats.len() < 8 || (formats.len() < 16 && self.len() < 4096) {
             return false;
         }
         let start = (u32::from(row), u32::from(first));
@@ -219,6 +229,7 @@ impl CellMap {
                 first,
                 formats: formats.into(),
                 cells: OnceLock::new(),
+                modified: false,
             });
             *len += formats.len();
         }
@@ -320,6 +331,15 @@ impl CellMap {
         self.iter(true)
     }
 
+    pub(super) fn views(&self) -> StoredCellViews<'_> {
+        StoredCellViews {
+            cells: self.values(),
+            blanks: &[],
+            row: 0,
+            column: 0,
+        }
+    }
+
     /// Omits untouched compact blank ranges, which contribute no text.
     pub(super) fn text_cells(&self) -> Values<'_> {
         self.iter(false)
@@ -389,6 +409,77 @@ impl<'a> Iterator for Values<'a> {
     }
 }
 
+/// One stored position, borrowing a decoded cell or carrying the coordinates
+/// and format of an empty cell directly from a packed blank range.
+#[derive(Clone, Copy, Debug)]
+pub enum StoredCellView<'a> {
+    /// A decoded cell, including any replacement inside a packed range.
+    Cell(&'a Cell),
+    /// An empty cell with a stored format.
+    Blank {
+        /// Zero-based row.
+        row: u16,
+        /// Zero-based column.
+        column: u16,
+        /// The stored XF index.
+        xf_index: u16,
+    },
+}
+
+/// The iterator returned by [`super::Worksheet::stored_cell_views`].
+pub struct StoredCellViews<'a> {
+    cells: Values<'a>,
+    blanks: &'a [[u8; 2]],
+    row: u16,
+    column: u16,
+}
+
+impl<'a> Iterator for StoredCellViews<'a> {
+    type Item = StoredCellView<'a>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let Values::Packed {
+            chunks, current, ..
+        } = &mut self.cells
+        else {
+            return self.cells.next().map(StoredCellView::Cell);
+        };
+        loop {
+            if let Some((&xf, rest)) = self.blanks.split_first() {
+                let column = self.column;
+                self.column = column.saturating_add(1);
+                self.blanks = rest;
+                return Some(StoredCellView::Blank {
+                    row: self.row,
+                    column,
+                    xf_index: u16::from_le_bytes(xf),
+                });
+            }
+            if let Some(cell) = current.next() {
+                return Some(StoredCellView::Cell(cell));
+            }
+            let chunk = chunks.next()?;
+            // A duplicate can have replaced a blank. An ordinary read of
+            // the same range must not change the form of later views.
+            match chunk {
+                Chunk::Blanks {
+                    row,
+                    first,
+                    formats,
+                    modified: false,
+                    ..
+                } => {
+                    self.blanks = formats;
+                    self.row = *row;
+                    self.column = *first;
+                },
+                _ => *current = chunk.cells(true).iter(),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,6 +494,36 @@ mod tests {
         map.values()
             .map(|cell| (position(cell), format!("{:?}", cell.value())))
             .collect()
+    }
+
+    #[test]
+    fn views_preserve_packed_formats_and_duplicate_cells_without_expansion() {
+        let mut map = CellMap::default();
+        map.insert(cell(0, 0, 1.0));
+        let formats: Vec<_> = (16_u16..48).map(u16::to_le_bytes).collect();
+        assert!(map.append_blanks(1, 10, &formats));
+        assert!(map.append_blanks(2, 0, &formats));
+        map.insert(cell(3, 0, 2.0));
+        map.insert(cell(2, 11, 9.0));
+        let views: Vec<_> = map
+            .views()
+            .map(|view| match view {
+                StoredCellView::Cell(c) => (position(c), c.xf_index(), c.value().clone()),
+                StoredCellView::Blank {
+                    row,
+                    column,
+                    xf_index,
+                } => ((row.into(), column.into()), xf_index, CellValue::Empty),
+            })
+            .collect();
+        assert_eq!(views.len(), 66);
+        assert_eq!(views[44].2, CellValue::Float(9.0));
+        assert_eq!(map.text_cells().count(), 34);
+        assert!(
+            map.values()
+                .map(|c| (position(c), c.xf_index(), c.value().clone()))
+                .eq(views)
+        );
     }
 
     #[test]
@@ -423,6 +544,14 @@ mod tests {
             assert_eq!(blank.xf_index(), (col + 6) as u16);
             assert_eq!(blank.value(), CellValue::EMPTY);
         }
+        assert!(matches!(
+            map.views().nth(2),
+            Some(StoredCellView::Blank {
+                row: 1,
+                column: 11,
+                xf_index: 17,
+            })
+        ));
         let mut copy = map.clone();
         assert!(
             copy.insert_with(

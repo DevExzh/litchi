@@ -12,7 +12,7 @@ use crate::section::columns::{Layout, WireView};
 /// Generate SEPX (Section Properties) structure with optional first/odd-even header/footer flags
 ///
 /// - When `first_page_header` is true, emits `sprmSFTitlePage` to enable different first page.
-/// - When `grpf_ihdt` != 0, emits `sprmSGprfIhdt` to declare which headers/footers exist in this section.
+/// - When `grpf_ihdt` != 0, emits `sprmSGrpfIhdt` to declare which headers/footers exist in this section.
 ///   Bits follow `LibreOffice` nsHdFtFlags/Word semantics:
 ///   0x01=HeaderEven, 0x02=HeaderOdd, 0x04=FooterEven, 0x08=FooterOdd, 0x10=HeaderFirst, 0x20=FooterFirst
 #[must_use]
@@ -55,7 +55,7 @@ pub(crate) fn generate_sepx_with_properties(
         grpprl.push(1u8);
     }
     if grpf_ihdt != 0 {
-        // sprmSGprfIhdt (u16 opcode) + 1-byte operand (bitfield)
+        // sprmSGrpfIhdt (u16 opcode) + 1-byte operand (bitfield)
         grpprl.extend_from_slice(&crate::sprm_operations::SPRM_S_GPRF_IHDT.to_le_bytes());
         grpprl.push(grpf_ihdt);
     }
@@ -247,6 +247,11 @@ pub fn generate_section_table_with_sepx(
 #[cfg(test)]
 mod tests {
     use super::generate_sepx_with_properties;
+
+    #[test]
+    fn header_mask_does_not_select_a_page_number_format() {
+        assert_eq!(super::generate_sepx(false, 0x02), [3, 0, 0x14, 0x30, 2]);
+    }
 
     #[test]
     fn page_border_default_is_omitted_and_nondefault_is_canonical() {

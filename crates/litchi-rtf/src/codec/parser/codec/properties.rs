@@ -1,9 +1,9 @@
+use super::ceiling;
 use super::{
     ControlWord, Cow, DocumentVariable, HeaderItem, MAX_DOCUMENT_VARIABLE_NAME_BYTES,
-    MAX_DOCUMENT_VARIABLE_TEXT_BYTES, MAX_DOCUMENT_VARIABLE_VALUE_BYTES, MAX_DOCUMENT_VARIABLES,
-    MAX_USER_PROPERTIES, MAX_USER_PROPERTY_NAME_BYTES, MAX_USER_PROPERTY_TEXT_BYTES,
-    MAX_USER_PROPERTY_VALUE_BYTES, Mbcs, Parser, RtfEncoding, SmallVec, Token, UserProperty,
-    UserPropertyValue, append_transport_bytes, control_symbol_text,
+    MAX_DOCUMENT_VARIABLE_VALUE_BYTES, MAX_USER_PROPERTY_NAME_BYTES, MAX_USER_PROPERTY_VALUE_BYTES,
+    Mbcs, Parser, RtfEncoding, SmallVec, Token, UserProperty, UserPropertyValue,
+    append_transport_bytes, control_symbol_text,
 };
 
 impl<'a> Parser<'a> {
@@ -16,11 +16,7 @@ impl<'a> Parser<'a> {
                 "RTF docvar destination must occur in the root document header".to_string(),
             ));
         }
-        if self.document_variables.len() >= MAX_DOCUMENT_VARIABLES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF document exceeds {MAX_DOCUMENT_VARIABLES} document variables"
-            )));
-        }
+        ceiling::DOCUMENT_VARIABLE_COUNT.check(self.document_variables.len().saturating_add(1))?;
         self.pos += 2; // \* and \docvar
         let name = self.parse_document_variable_text_group(MAX_DOCUMENT_VARIABLE_NAME_BYTES)?;
         let value = self.parse_document_variable_text_group(MAX_DOCUMENT_VARIABLE_VALUE_BYTES)?;
@@ -35,20 +31,12 @@ impl<'a> Parser<'a> {
             .name
             .len()
             .checked_add(variable.value.len())
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument("document-variable size overflow".to_string())
-            })?;
+            .ok_or_else(|| ceiling::AGGREGATE_DOCUMENT_VARIABLE_TEXT_BYTES.exceeded(usize::MAX))?;
         self.document_variable_text_bytes = self
             .document_variable_text_bytes
             .checked_add(added)
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument("document-variable size overflow".to_string())
-            })?;
-        if self.document_variable_text_bytes > MAX_DOCUMENT_VARIABLE_TEXT_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF document-variable text exceeds {MAX_DOCUMENT_VARIABLE_TEXT_BYTES} bytes"
-            )));
-        }
+            .ok_or_else(|| ceiling::AGGREGATE_DOCUMENT_VARIABLE_TEXT_BYTES.exceeded(usize::MAX))?;
+        ceiling::AGGREGATE_DOCUMENT_VARIABLE_TEXT_BYTES.check(self.document_variable_text_bytes)?;
         self.document_variables.push(variable);
         Ok(())
     }
@@ -59,11 +47,21 @@ impl<'a> Parser<'a> {
                 "RTF document contains multiple userprops destinations".to_string(),
             ));
         }
+        // Check uniqueness once after parsing, borrowing the retained names.
         self.pos += 2; // \* and \userprops
         loop {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
+                    let mut names = std::collections::HashSet::new();
+                    for property in &self.user_properties {
+                        if !names.insert(property.name.as_ref()) {
+                            return Err(crate::Error::MalformedDocument(format!(
+                                "duplicate RTF user-property name: {}",
+                                property.name
+                            )));
+                        }
+                    }
                     return Ok(());
                 },
                 Some(Token::OpenBrace) => self.parse_user_property()?,
@@ -85,11 +83,7 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn parse_user_property(&mut self) -> crate::Result<()> {
-        if self.user_properties.len() >= MAX_USER_PROPERTIES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF document exceeds {MAX_USER_PROPERTIES} user properties"
-            )));
-        }
+        ceiling::USER_PROPERTY_COUNT.check(self.user_properties.len().saturating_add(1))?;
         let name = self.parse_user_property_text_group(
             ControlWord::PropertyName,
             MAX_USER_PROPERTY_NAME_BYTES,
@@ -121,33 +115,18 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        if self
-            .user_properties
-            .iter()
-            .any(|property| property.name == name)
-        {
-            return Err(crate::Error::MalformedDocument(format!(
-                "duplicate RTF user-property name: {name}"
-            )));
-        }
         let property = UserProperty::new(
             Cow::Owned(name),
             UserPropertyValue::from_lexical(type_code, Cow::Owned(lexical))?,
             link_value.map(Cow::Owned),
         )?;
-        self.user_property_text_bytes = self
-            .user_property_text_bytes
-            .checked_add(property.text_bytes().ok_or_else(|| {
-                crate::Error::MalformedDocument("user-property size overflow".to_string())
-            })?)
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument("user-property size overflow".to_string())
-            })?;
-        if self.user_property_text_bytes > MAX_USER_PROPERTY_TEXT_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF user-property text exceeds {MAX_USER_PROPERTY_TEXT_BYTES} bytes"
-            )));
-        }
+        self.user_property_text_bytes =
+            self.user_property_text_bytes
+                .checked_add(property.text_bytes().ok_or_else(|| {
+                    ceiling::AGGREGATE_USER_PROPERTY_TEXT_BYTES.exceeded(usize::MAX)
+                })?)
+                .ok_or_else(|| ceiling::AGGREGATE_USER_PROPERTY_TEXT_BYTES.exceeded(usize::MAX))?;
+        ceiling::AGGREGATE_USER_PROPERTY_TEXT_BYTES.check(self.user_property_text_bytes)?;
         self.user_properties.push(property);
         Ok(())
     }
@@ -229,7 +208,7 @@ impl<'a> Parser<'a> {
                             .map_or(RtfEncoding::Standard(Mbcs::WINDOWS_1252), |state| {
                                 state.encoding
                             })
-                            .decode(&bytes);
+                            .decode(&bytes)?;
                         output.push_str(&decoded);
                         bytes.clear();
                     }
@@ -262,7 +241,7 @@ impl<'a> Parser<'a> {
                                 .map_or(RtfEncoding::Standard(Mbcs::WINDOWS_1252), |state| {
                                     state.encoding
                                 })
-                                .decode(&bytes);
+                                .decode(&bytes)?;
                             output.push_str(&decoded);
                             bytes.clear();
                         }
@@ -275,11 +254,8 @@ impl<'a> Parser<'a> {
                     }
                 },
             }
-            if output.len().saturating_add(bytes.len()) > limit {
-                return Err(crate::Error::MalformedDocument(format!(
-                    "RTF {kind} text group exceeds {limit} bytes"
-                )));
-            }
+            ceiling::Ceiling::new("property text bytes", limit)
+                .check(output.len().saturating_add(bytes.len()))?;
         }
         if !bytes.is_empty() {
             let decoded = self
@@ -288,17 +264,13 @@ impl<'a> Parser<'a> {
                 .map_or(RtfEncoding::Standard(Mbcs::WINDOWS_1252), |state| {
                     state.encoding
                 })
-                .decode(&bytes);
+                .decode(&bytes)?;
             output.push_str(&decoded);
         }
         if let Some((_, token)) = pending_high_surrogate {
             self.substitute_unpaired_surrogate(&mut output, token);
         }
-        if output.len() > limit {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF {kind} text group exceeds {limit} bytes"
-            )));
-        }
+        ceiling::Ceiling::new("property text bytes", limit).check(output.len())?;
         Ok(output)
     }
 }

@@ -198,6 +198,7 @@ mod name_write;
 /// An admitted property value, detached from the request.
 #[derive(Debug, Clone)]
 enum Arg {
+    List(Vec<String>),
     Null,
     Text(String),
     Bool(bool),
@@ -218,7 +219,7 @@ impl Arg {
             Some(Scalar::Number(value)) => Self::Number(value),
             Some(Scalar::Length(value)) => Self::Length(value),
             Some(Scalar::Color(value)) => Self::Color(value),
-            Some(Scalar::List(items)) => Self::Text(items.join(", ")),
+            Some(Scalar::List(items)) => Self::List(items.to_vec()),
         }
     }
 
@@ -226,6 +227,7 @@ impl Arg {
     fn text(&self) -> Option<String> {
         match self {
             Self::Null => None,
+            Self::List(items) => Some(items.join(", ")),
             Self::Text(value) => Some(value.clone()),
             Self::Bool(value) => Some(value.to_string()),
             Self::Int(value) => Some(value.to_string()),
@@ -358,7 +360,7 @@ fn parent(node: &Node<'_>) -> Result<Parent> {
         }),
         Item::Cell(cell) => Ok(Parent {
             sheet,
-            reference: Some(cell.label.as_str().to_owned()),
+            reference: Some(cell.label().as_str().to_owned()),
         }),
         Item::Range(range) => Ok(Parent {
             sheet,
@@ -461,7 +463,7 @@ impl Xls {
         else {
             return Ok(None);
         };
-        if !features::is_feature(kind) {
+        if !features::is_feature(kind) && kind != Kind::Axis {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
@@ -483,6 +485,47 @@ impl Xls {
         };
         let sheet = node.sheet_position();
         Ok(Some(match feature.kind {
+            Kind::Axis => {
+                use features::AxisKey;
+                let Data::Summary(summary) = &feature.data else {
+                    return Err(error(Code::InternalError, "the axis has no summary"));
+                };
+                let location = summary
+                    .chart_location
+                    .as_ref()
+                    .ok_or_else(|| error(Code::UnsupportedType, "select a linear value axis"))?;
+                let mut change = litchi_xls::chart::ValueAxisChange::default();
+                for (key, name, arg) in admit(&features::AXIS_TABLE, Operation::Set, props)? {
+                    let value = Some(arg.number(name)?);
+                    match key {
+                        AxisKey::Minimum => change.minimum = value,
+                        AxisKey::Maximum => change.maximum = value,
+                        AxisKey::Major => change.major_unit = value,
+                        AxisKey::Minor => change.minor_unit = value,
+                    }
+                }
+                let (commit, ()) = publish!(self, limits, |edit| {
+                    edit.set_chart_value_axis(location, change)
+                        .map_err(native)?;
+                });
+                commit
+            },
+            Kind::Chart => {
+                let Data::Summary(summary) = &feature.data else {
+                    return Err(error(Code::InternalError, "the chart has no summary"));
+                };
+                let location = summary.chart_location.as_ref().ok_or_else(|| {
+                    error(Code::InternalError, "the chart has no workbook location")
+                })?;
+                let admitted = admit(&features::CHART_TABLE, Operation::Set, props)?;
+                let [((), _, Arg::Text(title))] = admitted.as_slice() else {
+                    return Err(invalid("title", "a chart needs a text title"));
+                };
+                let (commit, ()) = publish!(self, limits, |edit| {
+                    edit.set_chart_title(location, title).map_err(native)?;
+                });
+                commit
+            },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
@@ -543,7 +586,7 @@ impl Xls {
                     .remove_format(sheet, index)
                     .map_err(native)?)
             },
-            Data::Validation(_) => {
+            Data::Validation(..) => {
                 publish!(self, limits, |edit| edit
                     .remove_validation(sheet, index)
                     .map_err(native)?)
@@ -607,7 +650,7 @@ impl Xls {
                 },
                 CommentKey::Author => author = arg.text(),
                 CommentKey::Text => text = arg.text(),
-                CommentKey::AnchoredTo => {},
+                CommentKey::AnchoredTo | CommentKey::Visible => {},
             }
         }
         let (row, col) = match (reference, &parent.reference) {
@@ -643,12 +686,55 @@ impl Xls {
         let mut target = cell;
         let mut author = note.author.clone();
         let mut text = note.text.clone();
-        for (key, name, arg) in admit(&features::COMMENT_TABLE, Operation::Set, props)? {
+        let admitted = admit(&features::COMMENT_TABLE, Operation::Set, props)?;
+        if let Some((_, name, arg)) = admitted
+            .iter()
+            .find(|(key, _, _)| *key == CommentKey::Visible)
+        {
+            if admitted.len() != 1 {
+                return Err(invalid(name, "change note visibility separately"));
+            }
+            let (commit, ()) = publish!(self, limits, |edit| edit
+                .set_note_visible(sheet, note.object_id, cell, arg.flag())
+                .map_err(native)?);
+            return Ok(commit);
+        }
+        if let Some((_, name, arg)) = admitted
+            .iter()
+            .find(|(key, _, _)| *key == CommentKey::AnchoredTo)
+        {
+            if admitted.len() != 1 {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set anchoredTo separately from other note properties",
+                ));
+            }
+            let handle = super::owner::SheetHandle::at(self, sheet)?
+                .ok_or_else(|| error(Code::PathNotFound, "the worksheet is missing"))?;
+            let text = arg.text().unwrap_or_default();
+            let address = text
+                .strip_prefix('/')
+                .and_then(|s| s.strip_prefix(handle.name()))
+                .and_then(|s| s.strip_prefix('/'))
+                .ok_or_else(|| invalid(name, "use a cell path on this sheet such as /Sheet1/C5"))?;
+            let target = check_cell(name, address)?;
+            if crate::format::workbook::Label::cell(target.1.into(), target.0.into()).as_str()
+                != address
+            {
+                return Err(invalid(name, "the note target needs an A1 cell address"));
+            }
+            let (commit, ()) = publish!(self, limits, |edit| {
+                edit.set_note_anchor(sheet, note.object_id, cell, target)
+                    .map_err(native)?;
+            });
+            return Ok(commit);
+        }
+        for (key, name, arg) in admitted {
             match key {
                 CommentKey::Ref => target = check_cell(name, &arg.text().unwrap_or_default())?,
                 CommentKey::Author => author = Some(arg.text().unwrap_or_default()),
                 CommentKey::Text => text = arg.text().unwrap_or_default(),
-                CommentKey::AnchoredTo => {},
+                CommentKey::AnchoredTo | CommentKey::Visible => {},
             }
         }
         let author = author.ok_or_else(|| {
@@ -724,6 +810,46 @@ fn hyperlink(
 }
 
 impl Xls {
+    pub(super) fn set_cell_link(
+        &self,
+        sheet: usize,
+        at: litchi_xls::cell_values::Reference,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        use super::spec::{CellKey, LINK_TABLE};
+        let mut target = None;
+        let mut tooltip = None;
+        let mut staged = 0usize;
+        for (key, _, arg) in admit(&LINK_TABLE, Operation::Set, props)? {
+            let text = arg.text().unwrap_or_default();
+            staged = staged
+                .saturating_add(text.len())
+                .saturating_add(size_of::<String>());
+            if staged > limits.max_staged_bytes() {
+                return Err(super::write::staged_limit(
+                    staged,
+                    limits.max_staged_bytes(),
+                ));
+            }
+            match key {
+                CellKey::Link => target = Some(text),
+                CellKey::Tooltip => tooltip = Some(text),
+                _ => {
+                    return Err(error(
+                        Code::InvalidArgument,
+                        "set hyperlink properties separately",
+                    ));
+                },
+            }
+        }
+        let (commit, ()) = publish!(self, limits, |edit| {
+            edit.set_cell_link(sheet, at, target.as_deref(), tooltip.as_deref())
+                .map_err(native)?;
+        });
+        Ok(commit)
+    }
+
     fn add_hyperlink(
         &self,
         parent: &Parent,
@@ -903,7 +1029,9 @@ impl Geometry {
     ) -> Result<Anchor> {
         let behavior = match self.mode.as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("onecell") => litchi_xls::AnchorBehavior::MoveWithoutResize,
-            Some("absolute") => litchi_xls::AnchorBehavior::Absolute,
+            Some(mode) if mode.eq_ignore_ascii_case("absolute") => {
+                litchi_xls::AnchorBehavior::Absolute
+            },
             Some("twocell") => litchi_xls::AnchorBehavior::MoveAndResize,
             Some(_) => {
                 return Err(invalid(
@@ -1255,8 +1383,54 @@ impl Xls {
         let mut flipped = false;
         let picture = feature.kind == Kind::Picture;
         let admitted: Vec<(&'static str, &'static str, Arg)> = if picture {
-            admit(&features::PICTURE_TABLE, Operation::Set, props)?
-                .into_iter()
+            let args = admit(&features::PICTURE_TABLE, Operation::Set, props)?;
+            if let Some((_, name, arg)) = args.iter().find(|(key, _, _)| *key == PictureKey::Src) {
+                if args.len() != 1 {
+                    return Err(invalid(
+                        name,
+                        "replace the embedded picture in a separate request",
+                    ));
+                }
+                let data = read_source(&arg.text().unwrap_or_default())?;
+                let (commit, ()) = publish!(self, limits, |edit| edit
+                    .set_picture_source(sheet, drawing.shape_id, drawing.object_id, &data)
+                    .map_err(native)?);
+                return Ok(commit);
+            }
+            if let Some((_, name, arg)) = args
+                .iter()
+                .find(|(key, _, _)| *key == PictureKey::AnchorMode)
+            {
+                if args.len() != 1 {
+                    return Err(error(
+                        Code::UnsupportedCapability,
+                        "set XLS picture anchorMode separately to preserve sub-cell offsets",
+                    ));
+                }
+                let behavior = match arg.text().as_deref() {
+                    Some(mode) if mode.eq_ignore_ascii_case("oneCell") => {
+                        litchi_xls::AnchorBehavior::MoveWithoutResize
+                    },
+                    Some(mode) if mode.eq_ignore_ascii_case("absolute") => {
+                        litchi_xls::AnchorBehavior::Absolute
+                    },
+                    Some(mode) if mode.eq_ignore_ascii_case("twoCell") => {
+                        litchi_xls::AnchorBehavior::MoveAndResize
+                    },
+                    _ => return Err(invalid(name, "anchorMode is oneCell, twoCell or absolute")),
+                };
+                let (commit, ()) = publish!(self, limits, |edit| {
+                    edit.set_picture_anchor_behavior(
+                        sheet,
+                        drawing.shape_id,
+                        drawing.object_id,
+                        behavior,
+                    )
+                    .map_err(native)?;
+                });
+                return Ok(commit);
+            }
+            args.into_iter()
                 .map(|(key, name, arg)| {
                     let field = match key {
                         PictureKey::Name => "name",
@@ -2353,6 +2527,36 @@ impl Xls {
                 "a conditional-format node holds no format",
             ));
         };
+        if props
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("priority"))
+        {
+            let request = admit(&features::CF_TABLE, Operation::Set, props)?;
+            let [(CfKey::Priority, name, arg)] = request.as_slice() else {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set conditional format priority separately",
+                ));
+            };
+            let priority = u16::try_from(arg.int(name)?)
+                .map_err(|_| invalid(name, "priority is outside the BIFF8 range"))?;
+            let current = cf
+                .rule
+                .as_ref()
+                .filter(|_| cf.rule_count == 1)
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedCapability,
+                        "only a single rule can be reordered",
+                    )
+                })?
+                .priority;
+            let (commit, ()) = publish!(self, limits, |edit| {
+                edit.set_format_priority(sheet, current, priority)
+                    .map_err(native)?;
+            });
+            return Ok(commit);
+        }
         let request = cf_request(Operation::Set, props)?;
         let index = feature.index as usize;
         // Ranges alone: the rules keep their bytes.
@@ -2454,6 +2658,7 @@ fn validation_formula(
 /// The state of a validation as the adapter edits it.
 #[derive(Debug, Clone)]
 struct DvState {
+    choices: Option<Vec<String>>,
     ranges: Vec<sf::Area>,
     kind: u8,
     operator: u8,
@@ -2475,6 +2680,7 @@ impl DvState {
     fn of(validation: &sf::Validation) -> Self {
         Self {
             ranges: validation.ranges.clone(),
+            choices: None,
             kind: validation.kind,
             operator: validation.operator,
             error_style: validation.error_style,
@@ -2496,6 +2702,15 @@ impl DvState {
         for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
             let text = || arg.text().unwrap_or_default();
             match key {
+                ValidationKey::Choices => {
+                    let Arg::List(items) = arg else {
+                        return Err(invalid(name, "supply a list of text items"));
+                    };
+                    if props.len() != 1 {
+                        return Err(invalid(name, "replace list choices in a separate request"));
+                    }
+                    self.choices = Some(items);
+                },
                 ValidationKey::Type => {
                     let value = text();
                     let value = match value.to_ascii_lowercase().as_str() {
@@ -2655,6 +2870,7 @@ impl Xls {
             (None, false) => return Err(missing("ref", "a data validation needs a ref")),
         };
         let mut state = DvState {
+            choices: None,
             ranges: parse_ranges("ref", &fallback)?,
             kind: 0,
             operator: 0,
@@ -2674,7 +2890,7 @@ impl Xls {
         state.apply(props, Operation::Add)?;
         let existing = self.features_of(parent.sheet, Kind::DataValidation)?;
         if existing.iter().any(|feature| match &feature.data {
-            Data::Validation(held) => overlaps(&held.ranges, &state.ranges),
+            Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
             _ => false,
         }) {
             return Err(error(
@@ -2700,7 +2916,7 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        let Data::Validation(current) = &feature.data else {
+        let Data::Validation(current, _) = &feature.data else {
             return Err(error(
                 Code::InternalError,
                 "a validation node holds no validation",
@@ -2708,12 +2924,18 @@ impl Xls {
         };
         let mut state = DvState::of(current);
         state.apply(props, Operation::Set)?;
+        if let Some(items) = state.choices {
+            let (commit, ()) = publish!(self, limits, |edit| edit
+                .set_validation_choices(sheet, &current.ranges, &items)
+                .map_err(native)?);
+            return Ok(commit);
+        }
         let index = feature.index as usize;
         let existing = self.features_of(sheet, Kind::DataValidation)?;
         if existing.iter().any(|other| {
             other.index as usize != index
                 && match &other.data {
-                    Data::Validation(held) => overlaps(&held.ranges, &state.ranges),
+                    Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
                     _ => false,
                 }
         }) {

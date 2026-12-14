@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 ///
 /// Provides methods to create and modify DOC files.
 pub struct Builder {
+    pub(in crate::writer::core) font_definitions: std::collections::BTreeMap<String, Vec<u8>>,
     /// Paragraphs in the document
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
     /// Tables in the document
@@ -29,6 +30,8 @@ pub struct Builder {
     pub(in crate::writer::core) footer_even: Option<Vec<HeaderFooterBlockData>>,
     pub(in crate::writer::core) footer_odd: Option<Vec<HeaderFooterBlockData>>,
     pub(in crate::writer::core) footer_first: Option<Vec<HeaderFooterBlockData>>,
+    /// An explicit document setting can keep even slots inactive or empty.
+    pub(in crate::writer::core) facing_pages: Option<bool>,
     /// Section-specific header/footer stories.
     pub(in crate::writer::core) section_header_footers: Vec<SectionHeaderFooter>,
     /// Footnote entries

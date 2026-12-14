@@ -171,6 +171,7 @@ rayon         = "1.12.0"
 rc4           = { version = "0.2.0", features = ["zeroize"] }
 resvg         = { version = "0.50.0", default-features = false, features = ["raster-images", "system-fonts", "text"] }
 roaring       = "0.12.0"
+roxmltree     = "0.21.2"
 rsa           = { version = "0.10.0", features = ["pkcs1v15", "sha1"] }
 ryu           = "1.0.23"
 same-file     = "1.0.6"

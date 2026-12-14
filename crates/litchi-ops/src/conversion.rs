@@ -185,12 +185,11 @@ impl File {
         {
             handle.refuse_read_only("converting to Xls")?;
         }
-        // A Word 6.0/95 source converts to DOCX only: any other target would
-        // re-serialize it as a DOC or another format the refusal does not
-        // cover.
+        // The legacy readers can supply the Word model for a new document.
+        // Publishing back into the read-only source format stays refused.
         #[cfg(feature = "doc")]
         if let Self::Doc(handle) = self
-            && target != FileFormat::Docx
+            && !matches!(target, FileFormat::Docx | FileFormat::Odt | FileFormat::Rtf)
         {
             handle.refuse_word6(&format!("converting to {target:?}"))?;
         }

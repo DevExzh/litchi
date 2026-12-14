@@ -13,6 +13,7 @@ use crate::compose::model::{
     SectionVerticalAlign, Shading, TabAlignment, TabLeader, TabStop, TableAlignment, TableBorders,
     TableProps, VerticalAlign, VerticalMerge, Width,
 };
+use crate::compose::notice::{Aspect, Cause, Place, Recorder};
 use crate::compose::parse_hex;
 use crate::compose::vocab;
 
@@ -23,7 +24,7 @@ pub(super) struct Ids {
 }
 
 /// An on/off property: present without `w:val`, or with a true value.
-fn toggle(node: &Node, name: &str) -> Option<bool> {
+pub(super) fn toggle(node: &Node, name: &str) -> Option<bool> {
     let element = node.child(name)?;
     Some(!matches!(element.attr("val"), Some("0" | "false" | "off")))
 }
@@ -402,7 +403,11 @@ fn text_direction(value: &str) -> Option<CellTextDirection> {
 }
 
 /// A `w:sectPr`, without its header and footer references.
-pub(super) fn section(node: &Node) -> SectionProps {
+pub(super) fn section(
+    node: &Node,
+    index: usize,
+    recorder: &mut Recorder,
+) -> crate::Result<SectionProps> {
     let mut props = SectionProps::default();
     if let Some(kind) = node.child_val("type") {
         props.start = match kind {
@@ -457,8 +462,26 @@ pub(super) fn section(node: &Node) -> SectionProps {
         _ => SectionVerticalAlign::Top,
     };
     if let Some(numbering) = node.child("pgNumType") {
-        props.page_number_start = number(numbering.attr("start"));
-        props.page_number_format = numbering.attr("fmt").and_then(vocab::parse_number_format);
+        let start = numbering.attr("start");
+        let format = numbering.attr("fmt");
+        props.page_number_start = number(start);
+        props.page_number_format = format.and_then(vocab::parse_number_format);
+        // Only omission requests the default. Surface every explicit value
+        // the model cannot carry before the writer applies that default.
+        if start.is_some() && props.page_number_start.is_none() {
+            recorder.dropped(
+                Aspect::Sections,
+                Place::Section { index },
+                Cause::NotRepresentable,
+            )?;
+        }
+        if format.is_some() && props.page_number_format.is_none() {
+            recorder.dropped(
+                Aspect::Sections,
+                Place::Section { index },
+                Cause::NotRepresentable,
+            )?;
+        }
     }
     if let Some(numbering) = node.child("lnNumType") {
         props.line_numbering = Some(LineNumbering {
@@ -481,5 +504,5 @@ pub(super) fn section(node: &Node) -> SectionProps {
         Some("snapToChars") => DocumentGrid::SnapToCharacters,
         _ => DocumentGrid::None,
     };
-    props
+    Ok(props)
 }

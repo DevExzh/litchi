@@ -117,8 +117,7 @@ fn rejects_malformed_or_active_latent_style_grammar() {
     oversized_unicode.push_str(";}}}");
     assert!(matches!(
         Tree::parse(&oversized_unicode, litchi_rtf::read::OpenOptions::default()),
-        Err(Error::MalformedDocument(message))
-            if message == "RTF latent-style exception name exceeds the safety limit"
+        Err(Error::LimitExceeded{observed,limit,..}) if observed>limit && limit==65_536
     ));
 }
 

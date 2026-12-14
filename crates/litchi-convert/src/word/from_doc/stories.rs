@@ -142,6 +142,16 @@ impl Reader<'_, '_, '_> {
                 Element::Table(_) => {},
             }
         }
+        if story == DocStory::Main
+            && range.is_none()
+            && let Some(all) = story_paragraphs
+        {
+            // Audit the complete native story, including source paragraphs
+            // whose converted blocks may have been dropped.
+            let mut text = String::new();
+            crate::word::append_doc_paragraphs(&all, &mut text);
+            self.main_source_text = Some(text);
+        }
         Ok(out)
     }
 
@@ -311,27 +321,52 @@ impl Reader<'_, '_, '_> {
                 props.numbering = numbering;
             }
         }
-        let runs = paragraph.runs().map_err(read_error)?;
         let mut inlines = Vec::new();
         let mut fields = FieldState::default();
         let mut mark = RunProps::default();
-        for run in runs {
-            let base = self.run_base(style_index, run.properties().style_index);
-            let mut run_props = super::props::run_props(run.properties(), &*self).minus(&base);
-            run_props.style = run
-                .properties()
-                .style_index
-                .and_then(|index| self.styles.get(&index).copied());
-            run_props.revision = revision(&run);
-            mark.clone_from(&run_props);
-            self.run_inlines(
-                &run,
-                run_props,
-                context,
-                &mut fields,
-                location,
-                &mut inlines,
-            )?;
+        let runs = paragraph.iter_runs();
+        let run_count = runs.len();
+        for (index, run) in runs.enumerate() {
+            let inherited = !self.adjusted_styles.is_empty()
+                && (self.adjusted_styles.contains(&style_index)
+                    || run
+                        .properties()
+                        .style_index
+                        .is_some_and(|id| self.adjusted_styles.contains(&id)));
+            let converted = self
+                .document
+                .conversion_spans(run, pap.style_index, inherited)
+                .map_err(read_error)?;
+            let original = converted.is_empty().then_some((run, false));
+            for (run, formatting_loss) in original
+                .into_iter()
+                .chain(converted.iter().map(|(run, loss)| (run, *loss)))
+            {
+                if formatting_loss {
+                    self.recorder.degraded(
+                        Category::CharacterFormatting,
+                        location,
+                        Reason::NotRepresentable,
+                    )?;
+                }
+                let character_style = run.properties().style_index;
+                let own = super::props::run_props(run.properties(), &*self);
+                let mut run_props = match self.run_bases.get(&(style_index, character_style)) {
+                    Some(base) => own.minus(base),
+                    None => own.minus(&self.run_base(style_index, character_style)),
+                };
+                run_props.style = run
+                    .properties()
+                    .style_index
+                    .and_then(|index| self.styles.get(&index).copied());
+                // The last run supplies formatting for the paragraph
+                // mark. Its revision only applies to the run itself.
+                if index + 1 == run_count {
+                    mark.clone_from(&run_props);
+                }
+                run_props.revision = revision(run);
+                self.run_inlines(run, run_props, context, &mut fields, location, &mut inlines)?;
+            }
         }
         for inline in &inlines {
             if let Inline::FieldCode { code, .. } = inline {
@@ -411,6 +446,32 @@ impl Reader<'_, '_, '_> {
     ) -> Result<()> {
         let text = run.text().map_err(read_error)?;
         let start_cp = run.cp_range().map(|range| range.start());
+        // A UTF-8 byte length bounds the number of UTF-16 character positions.
+        // If the next bookmark or comment is farther away, this entire run is clear.
+        let may_have_mark = start_cp.is_some_and(|start| {
+            self.marks
+                .range(start..)
+                .next()
+                .is_some_and(|(&next, _)| u64::from(next - start) < text.len() as u64)
+        });
+        let may_have_custom_note = context == Context::Main
+            && !fields.in_code()
+            && !(self.footnote_refs.is_empty() && self.endnote_refs.is_empty());
+        if !may_have_mark
+            && !may_have_custom_note
+            && !run.properties().is_spec
+            && !text.is_empty()
+            && text.bytes().all(|byte| byte >= 0x20)
+        {
+            let text = text.to_owned();
+            inlines.push(if fields.in_code() {
+                Inline::FieldCode { code: text, props }
+            } else {
+                Inline::Text { text, props }
+            });
+            self.recorder.converted(Category::CharacterFormatting, 1);
+            return Ok(());
+        }
         let mut cp = start_cp;
         let mut pending = String::new();
         let flush = |pending: &mut String, inlines: &mut Vec<Inline>, code: bool| {
@@ -432,8 +493,9 @@ impl Reader<'_, '_, '_> {
         };
         let special = run.properties().is_spec;
         for character in text.chars() {
-            if let Some(here) = cp
-                && self.marks.range(here..=here).next().is_some()
+            if may_have_mark
+                && let Some(here) = cp
+                && self.marks.contains_key(&here)
             {
                 flush(&mut pending, inlines, fields.in_code());
                 self.flush_marks(here, here + 1, context, inlines);
@@ -704,7 +766,7 @@ impl Reader<'_, '_, '_> {
         let mut bytes = data.into_owned();
         let mut kind = crate::word::bridge::model_kind(image::sniff(&bytes));
         if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Dib {
-            bytes = bitmap_file(&bytes);
+            bytes = crate::word::bridge::bitmap_file(&bytes);
             kind = ImageKind::Bmp;
         } else if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Pict {
             kind = ImageKind::Pict;
@@ -1059,38 +1121,6 @@ pub(crate) fn intrinsic_size(image: &ImageData) -> Option<(i64, i64)> {
     Some((emu(width), emu(height)))
 }
 
-/// A device-independent bitmap with the `BITMAPFILEHEADER` it lacks.
-fn bitmap_file(dib: &[u8]) -> Vec<u8> {
-    let header_size = dib.get(..4).map_or(40, |bytes| {
-        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-    });
-    let bit_count = dib
-        .get(14..16)
-        .map_or(0, |bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
-    let colors_used = dib.get(32..36).map_or(0, |bytes| {
-        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-    });
-    let palette = if bit_count <= 8 {
-        let entries = if colors_used == 0 {
-            1u32 << bit_count
-        } else {
-            colors_used
-        };
-        entries.saturating_mul(4)
-    } else {
-        0
-    };
-    let total = u32::try_from(dib.len() + 14).unwrap_or(u32::MAX);
-    let offset = 14u32.saturating_add(header_size).saturating_add(palette);
-    let mut bytes = Vec::with_capacity(dib.len() + 14);
-    bytes.extend_from_slice(b"BM");
-    bytes.extend_from_slice(&total.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&offset.to_le_bytes());
-    bytes.extend_from_slice(dib);
-    bytes
-}
-
 /// Drops trailing empty paragraphs (a story's guard paragraph mark).
 fn trim_trailing_empty(blocks: &mut Vec<Block>) {
     while let Some(Block::Paragraph(paragraph)) = blocks.last() {
@@ -1149,7 +1179,74 @@ fn merge_text(inlines: &mut Vec<Inline>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{FlattenedTextBox, flatten_text_box};
+    use super::{
+        Context, DocParagraph, DocStory, FieldState, FlattenedTextBox, Inline, Mark, NoteKind,
+        Reader, RunProps, flatten_text_box,
+    };
+    use crate::report::{Location, Recorder};
+
+    #[test]
+    fn plain_runs_preserve_field_codes_and_interior_anchors() {
+        let bytes = include_bytes!("../../../../../test-data/ole/doc/HeaderFooterUnicode.doc");
+        let package = litchi_doc::Package::from_bytes(bytes).unwrap();
+        let document = package.document();
+        let paragraphs = document.story_paragraphs(DocStory::Main).unwrap();
+        let run = paragraphs
+            .iter()
+            .flat_map(DocParagraph::iter_runs)
+            .find(|run| {
+                !run.properties().is_spec
+                    && run.cp_range().is_some()
+                    && run.text().is_ok_and(|text| {
+                        text.len() >= 6 && text.bytes().all(|byte| (0x20..0x7f).contains(&byte))
+                    })
+            })
+            .unwrap();
+        let text = run.text().unwrap();
+        let start = run.cp_range().unwrap().start();
+        let options = crate::Options::new();
+        let mut recorder = Recorder::new(&options);
+        let mut reader = Reader::new(&document, &mut recorder);
+        let mut inlines = Vec::new();
+        let mut field = FieldState { open: vec![true] };
+        reader
+            .run_inlines(
+                run,
+                RunProps::default(),
+                Context::Main,
+                &mut field,
+                Location::Document,
+                &mut inlines,
+            )
+            .unwrap();
+        assert!(matches!(inlines.as_slice(), [Inline::FieldCode { code, .. }] if code == text));
+
+        inlines.clear();
+        reader
+            .marks
+            .entry(start + 2)
+            .or_default()
+            .push(Mark::BookmarkStart {
+                id: 7,
+                name: "inside".into(),
+            });
+        reader.footnote_refs.insert(start + 4, 0);
+        reader
+            .run_inlines(
+                run,
+                RunProps::default(),
+                Context::Main,
+                &mut FieldState::default(),
+                Location::Document,
+                &mut inlines,
+            )
+            .unwrap();
+        assert!(matches!(inlines.as_slice(), [
+            Inline::Text { text: head, .. }, Inline::BookmarkStart { id: 7, .. },
+            Inline::Text { text: middle, .. }, Inline::NoteReference { kind: NoteKind::Footnote, index: 0, .. },
+            Inline::Text { text: rest, .. }
+        ] if head == &text[..2] && middle == &text[2..4] && rest == &text[4..]));
+    }
 
     #[test]
     fn text_box_fields_keep_only_their_results() {
