@@ -123,9 +123,13 @@ pub(super) fn changed(
                 }
                 let attr = |name: &[u8]| unqualified_attribute_value(&e, name, decoder);
                 match tag {
-                    b"worksheetSource" | b"rangeSet" | b"dataRef"
-                        if tag != b"dataRef" || (depth == 3 && refs) =>
-                    {
+                    // A compatibility branch can wrap any of the three
+                    // consolidation elements. Never skip a possible consumer
+                    // merely because its physical depth differs.
+                    b"dataRef" if depth != 3 || !refs => {
+                        return Err(refused("cannot resolve an alternate consolidation source"));
+                    },
+                    b"worksheetSource" | b"rangeSet" | b"dataRef" => {
                         if let Some(name) = attr(b"name")? {
                             let source = match attr(b"sheet")? {
                                 Some(tab) => NameScope::Sheet(sheet(&tab).ok_or_else(|| {

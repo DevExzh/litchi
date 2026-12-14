@@ -148,3 +148,45 @@ fn consolidation_uses_the_explicit_sheet_scope_even_for_non_formula_names() {
         );
     });
 }
+
+#[test]
+fn a_fallback_consolidation_still_depends_on_its_source_name() {
+    let source = include_bytes!("../../../test-data/ooxml/defined-names/consolidate.xlsx");
+    let part = "/xl/worksheets/sheet1.xml";
+    for (prefix, uri) in [
+        (
+            "mc",
+            "http://schemas.openxmlformats.org/markup-compatibility/2006",
+        ),
+        (
+            "compat",
+            "http://schemas.openxmlformats.org/markup-compatibility/200&#54;",
+        ),
+    ] {
+        let start = format!(
+            r#"<{prefix}:AlternateContent xmlns:{prefix}="{uri}" xmlns:future="urn:example:future"><{prefix}:Choice Requires="future"/><{prefix}:Fallback><dataConsolidate "#
+        );
+        let end = format!("</dataConsolidate></{prefix}:Fallback></{prefix}:AlternateContent>");
+        let bytes = patch(
+            &patch(source, part, "<dataConsolidate ", &start),
+            part,
+            "</dataConsolidate>",
+            &end,
+        );
+        exercise(&bytes, |file| {
+            for err in [
+                file.set("/namedrange[1]", props! {Key::wire("name")=>"Renamed"})
+                    .unwrap_err(),
+                file.remove("/namedrange[1]").unwrap_err(),
+            ] {
+                assert!(
+                    matches!(
+                        err.code(),
+                        Code::InvalidArgument | Code::UnsupportedCapability
+                    ),
+                    "{err}"
+                );
+            }
+        });
+    }
+}
