@@ -169,8 +169,7 @@ impl StoryIndex {
                 );
                 let depth = pap
                     .and(extractor.paragraph_run(start, end))
-                    .map(|run| &run.properties)
-                    .map_or(0, |properties| properties.table_depth());
+                    .map_or(0, |run| run.properties.table_depth());
                 let (Ok(first), Ok(next)) =
                     (u32::try_from(paragraph), u32::try_from(paragraph + 1))
                 else {

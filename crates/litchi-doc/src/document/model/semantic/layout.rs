@@ -6,7 +6,7 @@ pub struct Paragraphs<'a> {
     ranges: Vec<(u32, u32)>,
     next_range: usize,
     text: Arc<String>,
-    text_ranges: Arc<Vec<usize>>,
+    text_ranges: Arc<crate::parts::text::CpOffsets>,
     pap_bin_table: Option<&'a crate::parts::pap_bin_table::PapBinTable>,
     chp_bin_table: Option<&'a crate::parts::chp_bin_table::ChpBinTable>,
     stylesheet: Option<&'a StyleSheet>,

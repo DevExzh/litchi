@@ -1,0 +1,192 @@
+HeaderFooterUnicode-absent-badstart	HeaderFooterUnicode	702=26 710=0c 15641=02
+HeaderFooterUnicode-absent-beyond	HeaderFooterUnicode	702=26000000f0ffff000c
+HeaderFooterUnicode-absent-bothmissing	HeaderFooterUnicode	-
+HeaderFooterUnicode-absent-cp2	HeaderFooterUnicode	702=26 710=08
+HeaderFooterUnicode-absent-cp4	HeaderFooterUnicode	702=26 710=10
+HeaderFooterUnicode-absent-extraref	HeaderFooterUnicode	702=48 710=0c
+HeaderFooterUnicode-absent-intact	HeaderFooterUnicode	-
+HeaderFooterUnicode-absent-missingref	HeaderFooterUnicode	710=0c
+HeaderFooterUnicode-absent-missingtxt	HeaderFooterUnicode	702=26
+HeaderFooterUnicode-absent-noauthor	HeaderFooterUnicode	702=26 710=0c
+HeaderFooterUnicode-absent-noref	HeaderFooterUnicode	702=04 710=0c
+HeaderFooterUnicode-absent-overlap	HeaderFooterUnicode	702=26 710=0c 15645=0000
+HeaderFooterUnicode-absent-range	HeaderFooterUnicode	698=2b1d000026 710=0c
+HeaderFooterUnicode-absent-shortref	HeaderFooterUnicode	702=25 710=0c
+HeaderFooterUnicode-absent-shorttxt	HeaderFooterUnicode	702=26 710=0b
+HeaderFooterUnicode-absent-wrongend	HeaderFooterUnicode	702=26 710=0c 15645=0000
+HeaderFooterUnicode-empty-badstart	HeaderFooterUnicode	604=01 702=26 710=0c 15641=03
+HeaderFooterUnicode-empty-beyond	HeaderFooterUnicode	604=01 702=26000000f0ffff000c
+HeaderFooterUnicode-empty-bothmissing	HeaderFooterUnicode	604=01
+HeaderFooterUnicode-empty-cp2	HeaderFooterUnicode	604=01 702=26 710=08
+HeaderFooterUnicode-empty-cp4	HeaderFooterUnicode	604=01 702=26 710=10
+HeaderFooterUnicode-empty-extraref	HeaderFooterUnicode	604=01 702=48 710=0c
+HeaderFooterUnicode-empty-intact	HeaderFooterUnicode	604=01
+HeaderFooterUnicode-empty-missingref	HeaderFooterUnicode	604=01 710=0c
+HeaderFooterUnicode-empty-missingtxt	HeaderFooterUnicode	604=01 702=26
+HeaderFooterUnicode-empty-noauthor	HeaderFooterUnicode	604=01 702=26 710=0c
+HeaderFooterUnicode-empty-noref	HeaderFooterUnicode	604=01 702=04 710=0c
+HeaderFooterUnicode-empty-overlap	HeaderFooterUnicode	604=01 702=26 710=0c 15645=0000
+HeaderFooterUnicode-empty-range	HeaderFooterUnicode	604=01 698=2b1d000026 710=0c
+HeaderFooterUnicode-empty-shortref	HeaderFooterUnicode	604=01 702=25 710=0c
+HeaderFooterUnicode-empty-shorttxt	HeaderFooterUnicode	604=01 702=26 710=0b
+HeaderFooterUnicode-empty-wrongend	HeaderFooterUnicode	604=01 702=26 710=0c 15645=0100
+HeaderFooterUnicode-minimal-badstart	HeaderFooterUnicode	604=03 702=26 710=0c 15641=05
+HeaderFooterUnicode-minimal-beyond	HeaderFooterUnicode	604=03 702=26000000f0ffff000c
+HeaderFooterUnicode-minimal-bothmissing	HeaderFooterUnicode	604=03
+HeaderFooterUnicode-minimal-cp2	HeaderFooterUnicode	604=03 702=26 710=08
+HeaderFooterUnicode-minimal-cp4	HeaderFooterUnicode	604=03 702=26 710=10
+HeaderFooterUnicode-minimal-extraref	HeaderFooterUnicode	604=03 702=48 710=0c
+HeaderFooterUnicode-minimal-intact	HeaderFooterUnicode	604=03
+HeaderFooterUnicode-minimal-missingref	HeaderFooterUnicode	604=03 710=0c
+HeaderFooterUnicode-minimal-missingtxt	HeaderFooterUnicode	604=03 702=26
+HeaderFooterUnicode-minimal-noauthor	HeaderFooterUnicode	604=03 702=26 710=0c
+HeaderFooterUnicode-minimal-noref	HeaderFooterUnicode	604=03 702=04 710=0c
+HeaderFooterUnicode-minimal-overlap	HeaderFooterUnicode	604=03 702=26 710=0c 15645=0000
+HeaderFooterUnicode-minimal-range	HeaderFooterUnicode	604=03 698=2b1d000026 710=0c
+HeaderFooterUnicode-minimal-shortref	HeaderFooterUnicode	604=03 702=25 710=0c
+HeaderFooterUnicode-minimal-shorttxt	HeaderFooterUnicode	604=03 702=26 710=0b
+HeaderFooterUnicode-minimal-wrongend	HeaderFooterUnicode	604=03 702=26 710=0c 15645=0300
+HeaderFooterUnicode-present-badstart	HeaderFooterUnicode	604=05 702=26 710=0c 15641=07
+HeaderFooterUnicode-present-beyond	HeaderFooterUnicode	604=05 702=26000000f0ffff000c
+HeaderFooterUnicode-present-bothmissing	HeaderFooterUnicode	604=05
+HeaderFooterUnicode-present-cp2	HeaderFooterUnicode	604=05 702=26 710=08
+HeaderFooterUnicode-present-cp4	HeaderFooterUnicode	604=05 702=26 710=10
+HeaderFooterUnicode-present-extraref	HeaderFooterUnicode	604=05 702=48 710=0c
+HeaderFooterUnicode-present-intact	HeaderFooterUnicode	604=05
+HeaderFooterUnicode-present-missingref	HeaderFooterUnicode	604=05 710=0c
+HeaderFooterUnicode-present-missingtxt	HeaderFooterUnicode	604=05 702=26
+HeaderFooterUnicode-present-noauthor	HeaderFooterUnicode	604=05 702=26 710=0c
+HeaderFooterUnicode-present-noref	HeaderFooterUnicode	604=05 702=04 710=0c
+HeaderFooterUnicode-present-overlap	HeaderFooterUnicode	604=05 702=26 710=0c 15645=0000
+HeaderFooterUnicode-present-range	HeaderFooterUnicode	604=05 698=2b1d000026 710=0c
+HeaderFooterUnicode-present-shortref	HeaderFooterUnicode	604=05 702=25 710=0c
+HeaderFooterUnicode-present-shorttxt	HeaderFooterUnicode	604=05 702=26 710=0b
+HeaderFooterUnicode-present-wrongend	HeaderFooterUnicode	604=05 702=26 710=0c 15645=0500
+commented-table-absent-badstart	commented-table	1628=00 15268=02
+commented-table-absent-beyond	commented-table	1628=00 1730=f0ffff
+commented-table-absent-bothmissing	commented-table	1628=00 1726=00 1734=00
+commented-table-absent-cp2	commented-table	1628=00 1734=08
+commented-table-absent-cp4	commented-table	1628=00 1734=10
+commented-table-absent-extraref	commented-table	1628=00 1726=48
+commented-table-absent-intact	commented-table	1628=00
+commented-table-absent-missingref	commented-table	1628=00 1726=00
+commented-table-absent-missingtxt	commented-table	1628=00 1734=00
+commented-table-absent-noauthor	commented-table	1628=00 1982=00
+commented-table-absent-noref	commented-table	1628=00 1726=04
+commented-table-absent-overlap	commented-table	1628=00 15272=00
+commented-table-absent-range	commented-table	1628=00 1722=461c
+commented-table-absent-shortref	commented-table	1628=00 1726=25
+commented-table-absent-shorttxt	commented-table	1628=00 1734=0b
+commented-table-absent-wrongend	commented-table	1628=00 15272=00
+commented-table-empty-badstart	commented-table	1628=01 15268=03
+commented-table-empty-beyond	commented-table	1628=01 1730=f0ffff
+commented-table-empty-bothmissing	commented-table	1628=01 1726=00 1734=00
+commented-table-empty-cp2	commented-table	1628=01 1734=08
+commented-table-empty-cp4	commented-table	1628=01 1734=10
+commented-table-empty-extraref	commented-table	1628=01 1726=48
+commented-table-empty-intact	commented-table	1628=01
+commented-table-empty-missingref	commented-table	1628=01 1726=00
+commented-table-empty-missingtxt	commented-table	1628=01 1734=00
+commented-table-empty-noauthor	commented-table	1628=01 1982=00
+commented-table-empty-noref	commented-table	1628=01 1726=04
+commented-table-empty-overlap	commented-table	1628=01 15272=00
+commented-table-empty-range	commented-table	1628=01 1722=461c
+commented-table-empty-shortref	commented-table	1628=01 1726=25
+commented-table-empty-shorttxt	commented-table	1628=01 1734=0b
+commented-table-empty-wrongend	commented-table	1628=01 15272=01
+commented-table-minimal-badstart	commented-table	1628=03 15268=05
+commented-table-minimal-beyond	commented-table	1628=03 1730=f0ffff
+commented-table-minimal-bothmissing	commented-table	1628=03 1726=00 1734=00
+commented-table-minimal-cp2	commented-table	1628=03 1734=08
+commented-table-minimal-cp4	commented-table	1628=03 1734=10
+commented-table-minimal-extraref	commented-table	1628=03 1726=48
+commented-table-minimal-intact	commented-table	1628=03
+commented-table-minimal-missingref	commented-table	1628=03 1726=00
+commented-table-minimal-missingtxt	commented-table	1628=03 1734=00
+commented-table-minimal-noauthor	commented-table	1628=03 1982=00
+commented-table-minimal-noref	commented-table	1628=03 1726=04
+commented-table-minimal-overlap	commented-table	1628=03 15272=00
+commented-table-minimal-range	commented-table	1628=03 1722=461c
+commented-table-minimal-shortref	commented-table	1628=03 1726=25
+commented-table-minimal-shorttxt	commented-table	1628=03 1734=0b
+commented-table-minimal-wrongend	commented-table	1628=03 15272=03
+commented-table-present-badstart	commented-table	15268=0a
+commented-table-present-beyond	commented-table	1730=f0ffff
+commented-table-present-bothmissing	commented-table	1726=00 1734=00
+commented-table-present-cp2	commented-table	1734=08
+commented-table-present-cp4	commented-table	1734=10
+commented-table-present-extraref	commented-table	1726=48
+commented-table-present-intact	commented-table	-
+commented-table-present-missingref	commented-table	1726=00
+commented-table-present-missingtxt	commented-table	1734=00
+commented-table-present-noauthor	commented-table	1982=00
+commented-table-present-noref	commented-table	1726=04
+commented-table-present-overlap	commented-table	15272=00
+commented-table-present-range	commented-table	1722=461c
+commented-table-present-shortref	commented-table	1726=25
+commented-table-present-shorttxt	commented-table	1734=0b
+commented-table-present-wrongend	commented-table	15272=08
+image-comment-at-char-absent-badstart	image-comment-at-char	1628=00 11754=02
+image-comment-at-char-absent-beyond	image-comment-at-char	1628=00 1730=f0ffff
+image-comment-at-char-absent-bothmissing	image-comment-at-char	1628=00 1726=00 1734=00
+image-comment-at-char-absent-cp2	image-comment-at-char	1628=00 1734=08
+image-comment-at-char-absent-cp4	image-comment-at-char	1628=00 1734=10
+image-comment-at-char-absent-extraref	image-comment-at-char	1628=00 1726=48
+image-comment-at-char-absent-intact	image-comment-at-char	1628=00
+image-comment-at-char-absent-missingref	image-comment-at-char	1628=00 1726=00
+image-comment-at-char-absent-missingtxt	image-comment-at-char	1628=00 1734=00
+image-comment-at-char-absent-noauthor	image-comment-at-char	1628=00 1982=00
+image-comment-at-char-absent-noref	image-comment-at-char	1628=00 1726=04
+image-comment-at-char-absent-overlap	image-comment-at-char	1628=00 11758=00
+image-comment-at-char-absent-range	image-comment-at-char	1628=00 1722=f81e
+image-comment-at-char-absent-shortref	image-comment-at-char	1628=00 1726=25
+image-comment-at-char-absent-shorttxt	image-comment-at-char	1628=00 1734=0b
+image-comment-at-char-absent-wrongend	image-comment-at-char	1628=00 11758=00
+image-comment-at-char-empty-badstart	image-comment-at-char	1628=01 11754=03
+image-comment-at-char-empty-beyond	image-comment-at-char	1628=01 1730=f0ffff
+image-comment-at-char-empty-bothmissing	image-comment-at-char	1628=01 1726=00 1734=00
+image-comment-at-char-empty-cp2	image-comment-at-char	1628=01 1734=08
+image-comment-at-char-empty-cp4	image-comment-at-char	1628=01 1734=10
+image-comment-at-char-empty-extraref	image-comment-at-char	1628=01 1726=48
+image-comment-at-char-empty-intact	image-comment-at-char	1628=01
+image-comment-at-char-empty-missingref	image-comment-at-char	1628=01 1726=00
+image-comment-at-char-empty-missingtxt	image-comment-at-char	1628=01 1734=00
+image-comment-at-char-empty-noauthor	image-comment-at-char	1628=01 1982=00
+image-comment-at-char-empty-noref	image-comment-at-char	1628=01 1726=04
+image-comment-at-char-empty-overlap	image-comment-at-char	1628=01 11758=00
+image-comment-at-char-empty-range	image-comment-at-char	1628=01 1722=f81e
+image-comment-at-char-empty-shortref	image-comment-at-char	1628=01 1726=25
+image-comment-at-char-empty-shorttxt	image-comment-at-char	1628=01 1734=0b
+image-comment-at-char-empty-wrongend	image-comment-at-char	1628=01 11758=01
+image-comment-at-char-minimal-badstart	image-comment-at-char	1628=03 11754=05
+image-comment-at-char-minimal-beyond	image-comment-at-char	1628=03 1730=f0ffff
+image-comment-at-char-minimal-bothmissing	image-comment-at-char	1628=03 1726=00 1734=00
+image-comment-at-char-minimal-cp2	image-comment-at-char	1628=03 1734=08
+image-comment-at-char-minimal-cp4	image-comment-at-char	1628=03 1734=10
+image-comment-at-char-minimal-extraref	image-comment-at-char	1628=03 1726=48
+image-comment-at-char-minimal-intact	image-comment-at-char	1628=03
+image-comment-at-char-minimal-missingref	image-comment-at-char	1628=03 1726=00
+image-comment-at-char-minimal-missingtxt	image-comment-at-char	1628=03 1734=00
+image-comment-at-char-minimal-noauthor	image-comment-at-char	1628=03 1982=00
+image-comment-at-char-minimal-noref	image-comment-at-char	1628=03 1726=04
+image-comment-at-char-minimal-overlap	image-comment-at-char	1628=03 11758=00
+image-comment-at-char-minimal-range	image-comment-at-char	1628=03 1722=f81e
+image-comment-at-char-minimal-shortref	image-comment-at-char	1628=03 1726=25
+image-comment-at-char-minimal-shorttxt	image-comment-at-char	1628=03 1734=0b
+image-comment-at-char-minimal-wrongend	image-comment-at-char	1628=03 11758=03
+image-comment-at-char-present-badstart	image-comment-at-char	11754=07
+image-comment-at-char-present-beyond	image-comment-at-char	1730=f0ffff
+image-comment-at-char-present-bothmissing	image-comment-at-char	1726=00 1734=00
+image-comment-at-char-present-cp2	image-comment-at-char	1734=08
+image-comment-at-char-present-cp4	image-comment-at-char	1734=10
+image-comment-at-char-present-extraref	image-comment-at-char	1726=48
+image-comment-at-char-present-intact	image-comment-at-char	-
+image-comment-at-char-present-missingref	image-comment-at-char	1726=00
+image-comment-at-char-present-missingtxt	image-comment-at-char	1734=00
+image-comment-at-char-present-noauthor	image-comment-at-char	1982=00
+image-comment-at-char-present-noref	image-comment-at-char	1726=04
+image-comment-at-char-present-overlap	image-comment-at-char	11758=00
+image-comment-at-char-present-range	image-comment-at-char	1722=f81e
+image-comment-at-char-present-shortref	image-comment-at-char	1726=25
+image-comment-at-char-present-shorttxt	image-comment-at-char	1734=0b
+image-comment-at-char-present-wrongend	image-comment-at-char	11758=05

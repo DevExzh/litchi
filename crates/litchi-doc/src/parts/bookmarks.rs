@@ -28,22 +28,25 @@ impl BookmarksTable {
     /// Table framing — the three tables' presence, sizes, counts, and CP
     /// ordering — stays a hard error; only one bookmark's own descriptor
     /// defects are repaired, and only on that bookmark.
+    #[inline]
     pub(crate) fn parse_recording(
         fib: &FileInformationBlock,
         table_stream: &[u8],
     ) -> Result<(Self, ToleranceReport)> {
-        let mut tolerance = ToleranceReport::default();
-        let lengths = [21usize, 22, 23]
-            .map(|index| fib.get_table_pointer(index).map_or(0, |(_, length)| length));
-        if lengths.iter().all(|&length| length == 0) {
-            return Ok((Self::default(), tolerance));
+        if !fib.has_bookmark_tables(
+            [21usize, 22, 23],
+            "standard bookmark tables must be present together",
+        )? {
+            return Ok((Self::default(), ToleranceReport::default()));
         }
-        if lengths.contains(&0) {
-            return Err(PackageError::Corrupted(
-                "standard bookmark tables must be present together".to_string(),
-            ));
-        }
+        Self::parse_present(fib, table_stream)
+    }
 
+    fn parse_present(
+        fib: &FileInformationBlock,
+        table_stream: &[u8],
+    ) -> Result<(Self, ToleranceReport)> {
+        let mut tolerance = ToleranceReport::default();
         let names = parse_names(required_slice(fib, table_stream, 21, "SttbfBkmk")?)?;
         let starts_data = required_slice(fib, table_stream, 22, "PlcfBkf")?;
         if starts_data.len() < 4 || (starts_data.len() - 4) % 8 != 0 {

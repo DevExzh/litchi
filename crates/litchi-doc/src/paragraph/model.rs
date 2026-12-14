@@ -172,6 +172,11 @@ impl Paragraph {
         Ok(self.runs.clone())
     }
 
+    /// Borrow the paragraph's runs in document order.
+    pub fn iter_runs(&self) -> std::slice::Iter<'_, Run> {
+        self.runs.iter()
+    }
+
     /// Set the runs for this paragraph (internal use).
     pub(crate) fn set_runs(&mut self, runs: Vec<Run>) {
         self.text.clear();
@@ -772,5 +777,27 @@ impl Run {
     #[must_use]
     pub fn image(&self) -> Option<&crate::image::Image> {
         self.image.as_ref()
+    }
+}
+
+impl Run {
+    /// A conversion fragment retains the source run's revisions and objects.
+    pub(crate) fn export_part(
+        &self,
+        text: &str,
+        range: CpRange,
+        properties: CharacterProperties,
+    ) -> Self {
+        Self {
+            text: text.to_owned(),
+            properties: Arc::new(properties),
+            cp_range: Some(range),
+            mtef_equation_latex: self.mtef_equation_latex.clone(),
+            image: self.image,
+            insertion_revision: self.insertion_revision.clone(),
+            deletion_revision: self.deletion_revision.clone(),
+            formatting_revision: self.formatting_revision.clone(),
+            display_field_revision: self.display_field_revision.clone(),
+        }
     }
 }

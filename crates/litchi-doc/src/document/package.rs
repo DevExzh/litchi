@@ -718,7 +718,7 @@ fn record_unresolved_revision_authors(
             indexes.push(revision.author_index);
         }
     }
-    for run in paragraphs.map(PapBinTable::stored_runs).unwrap_or_default() {
+    for run in paragraphs.into_iter().flat_map(PapBinTable::stored_runs) {
         let properties = &run.properties;
         if properties.has_formatting_revision == Some(true) {
             indexes.push(properties.formatting_revision_author_index.unwrap_or(0));

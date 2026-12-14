@@ -9,7 +9,7 @@
 //! - org.apache.poi.hwpf.model.PAPFormattedDiskPage
 //! - [MS-DOC] 2.4.3 `PnFkp`* (Page Number FKP)
 
-use litchi_core::binary::{read_i32_le, read_u16_le, read_u32_le};
+use litchi_core::binary::{read_i32_le, read_u16_le};
 
 /// Size of an FKP page in bytes (always 512)
 const FKP_PAGE_SIZE: usize = 512;
@@ -146,25 +146,14 @@ impl ChpxFkp {
 
         let mut entries = Vec::with_capacity(crun);
 
-        // Parse FC array (4 bytes each, crun+1 entries)
-        // FCs define boundaries: [fc0..fc1), [fc1..fc2), etc.
-        let mut fcs = Vec::with_capacity(crun + 1);
-        for i in 0..=crun {
-            let offset = i * 4;
-            if offset + 4 > page_data.len() {
-                return None;
-            }
-            let fc = read_u32_le(page_data, offset).unwrap_or(0);
-            fcs.push(fc);
-        }
-
         // Parse BX array (1 byte each, crun entries)
         // Each BX is offset*2 from start of page to grpprl
         let bx_offset = (crun + 1) * 4;
+        let (fcs, _) = page_data.get(..bx_offset)?.as_chunks::<FC_SIZE>();
         let property_area_start = bx_offset.checked_add(crun)?;
         for (i, fc_window) in fcs.windows(2).enumerate() {
-            let fc_start = fc_window[0];
-            let end_fc = fc_window[1];
+            let fc_start = u32::from_le_bytes(fc_window[0]);
+            let end_fc = u32::from_le_bytes(fc_window[1]);
             if fc_start >= end_fc {
                 return None;
             }
@@ -301,25 +290,14 @@ impl PapxFkp {
 
         let mut entries = Vec::with_capacity(cpara);
 
-        // Parse FC array (4 bytes each, cpara+1 entries)
-        // FCs define boundaries: [fc0..fc1), [fc1..fc2), etc.
-        let mut fcs = Vec::with_capacity(cpara + 1);
-        for i in 0..=cpara {
-            let offset = i * FC_SIZE;
-            if offset + FC_SIZE > page_data.len() {
-                return None;
-            }
-            let fc = read_u32_le(page_data, offset).unwrap_or(0);
-            fcs.push(fc);
-        }
-
         // Parse BX array (13 bytes each for PAPX)
         // Structure: [offset byte][12-byte ParagraphHeight]
         let bx_offset = (cpara + 1) * FC_SIZE;
+        let (fcs, _) = page_data.get(..bx_offset)?.as_chunks::<FC_SIZE>();
         let property_area_start = bx_offset.checked_add(cpara.checked_mul(PAPX_BX_SIZE)?)?;
         for (i, fc_window) in fcs.windows(2).enumerate() {
-            let fc_start = fc_window[0];
-            let end_fc = fc_window[1];
+            let fc_start = u32::from_le_bytes(fc_window[0]);
+            let end_fc = u32::from_le_bytes(fc_window[1]);
             if fc_start >= end_fc {
                 return None;
             }

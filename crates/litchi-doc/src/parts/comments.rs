@@ -186,14 +186,23 @@ impl CommentsTable {
 
     /// Parse all comment references, returning the repairs [`CommentDefect`]
     /// lists alongside the table.
+    #[inline]
     pub(crate) fn parse_recording(
         fib: &FileInformationBlock,
         table_stream: &[u8],
     ) -> Result<(Self, ToleranceReport)> {
-        let mut tolerance = ToleranceReport::default();
-        let Some((subdoc_start, subdoc_end)) = fib.get_comment_range() else {
-            return Ok((Self::default(), tolerance));
+        let Some(range) = fib.get_comment_range() else {
+            return Ok((Self::default(), ToleranceReport::default()));
         };
+        Self::parse_present(fib, table_stream, range)
+    }
+
+    fn parse_present(
+        fib: &FileInformationBlock,
+        table_stream: &[u8],
+        (subdoc_start, subdoc_end): (u32, u32),
+    ) -> Result<(Self, ToleranceReport)> {
+        let mut tolerance = ToleranceReport::default();
         let main_end = fib.get_main_doc_range().1;
         let owners = parse_owners(required_table_slice(
             fib,

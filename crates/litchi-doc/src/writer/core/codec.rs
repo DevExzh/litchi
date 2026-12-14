@@ -182,7 +182,7 @@ fn append_extended_character_sprms(
         grp.push(value);
     }
     if let Some(style) = fmt.underline_style {
-        byte(grp, SPRM_C_KUL, underline_code(style));
+        byte(grp, SPRM_C_KUL, style.wire_code());
     }
     if let Some(highlight) = fmt.highlight {
         byte(grp, op::SPRM_C_ICO_HIGHLIGHT, highlight_code(highlight));
@@ -247,23 +247,6 @@ fn append_extended_character_sprms(
         grp.extend_from_slice(&op::SPRM_C_SYMBOL.to_le_bytes());
         grp.extend_from_slice(&index.to_le_bytes());
         grp.extend_from_slice(&character.to_le_bytes());
-    }
-}
-
-/// The `kul` code of an underline kind ([MS-DOC] 2.9.133).
-const fn underline_code(style: crate::parts::chp::UnderlineStyle) -> u8 {
-    use crate::parts::chp::UnderlineStyle as U;
-    match style {
-        U::None => 0,
-        U::Single => 1,
-        U::WordsOnly => 2,
-        U::Double => 3,
-        U::Dotted => 4,
-        U::Thick => 6,
-        U::Dashed => 7,
-        U::DashDot => 9,
-        U::DashDotDot => 10,
-        U::Wavy => 11,
     }
 }
 

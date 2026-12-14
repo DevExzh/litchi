@@ -143,23 +143,44 @@ fn prepare(
     }
     writer.styles()?;
     writer.lists()?;
-    writer.custom_properties()?;
     writer.section_columns()?;
     writer.body()?;
     writer.headers_footers()?;
     writer.settings()?;
     // The converted document is authored by litchi, not the source
     // application.
-    let metadata = litchi_core::Metadata {
+    let mut metadata = litchi_core::Metadata {
         application: Some(litchi_core::producer::NAME.to_owned()),
         ..model.metadata.clone()
     };
+    let link_base = metadata.hyperlink_base.take();
     if writer.builder.set_metadata(metadata).is_err() {
         writer.recorder.degraded(
             Category::Metadata,
             Location::Document,
             Reason::NotRepresentable,
         )?;
+    }
+    // Installing the standard metadata replaces the builder's property sets.
+    // Add the typed custom properties to that final set.
+    writer.custom_properties()?;
+    if let Some(base) = link_base {
+        use litchi_ole_common::property_set::user_defined::{Edit, LinkBase};
+        let result = writer
+            .builder
+            .summary_properties_mut()
+            .edit_user_defined_properties(|section| {
+                Edit::new(section, Default::default())
+                    .and_then(|mut edit| edit.set_link_base(LinkBase::new(base)?))
+                    .map_err(|error| litchi_cfb::OleError::InvalidFormat(error.to_string()))
+            });
+        if result.is_err() {
+            writer.recorder.dropped(
+                Category::Metadata,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
     }
     let Writer {
         builder,
@@ -230,7 +251,32 @@ fn apply_sections(
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::builder::Finalizer> {
     for (index, section) in sections.iter().enumerate() {
-        let values = section_values(section);
+        let mut values = section_values(section);
+        let mut page_format = section.page_number_format;
+        if let Some(start) = section.page_number_start {
+            if start <= SectionValue::MAX_PAGE_START {
+                values.push(SectionValue::PageNumberStart(Some(start)));
+                // A w:pgNumType restart with omitted w:fmt uses decimal numbers.
+                page_format.get_or_insert(crate::word::model::NumberFormat::DECIMAL);
+            } else {
+                recorder.dropped(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
+        if let Some(format) = page_format {
+            if let Ok(format) = litchi_doc::parts::numbering::NumberFormat::try_from(format.0) {
+                values.push(SectionValue::PageNumberFormat(format));
+            } else {
+                recorder.dropped(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
         edit = match edit.set_section_values(Position::new(index), &values) {
             Ok(edit) => edit,
             Err(error) => {
@@ -272,6 +318,7 @@ fn section_values(props: &SectionProps) -> Vec<SectionValue> {
         SectionValue::FooterDistance(clamp(props.footer_distance)),
         SectionValue::Gutter(clamp(props.gutter)),
         SectionValue::TitlePage(props.title_page),
+        SectionValue::RightToLeft(props.right_to_left),
         SectionValue::VerticalAlignment(match props.vertical_align {
             SectionVerticalAlign::Top => litchi_doc::section::VerticalJustification::Top,
             SectionVerticalAlign::Center => litchi_doc::section::VerticalJustification::Center,
@@ -392,6 +439,14 @@ impl Writer<'_, '_, '_> {
             return Ok(());
         };
         for (name, value) in properties.iter() {
+            if super::reserved_custom_name(name) {
+                self.recorder.dropped(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+                continue;
+            }
             let Some(value) = custom_property_value(value) else {
                 self.loss_once(
                     Category::Metadata,
@@ -581,6 +636,8 @@ impl Writer<'_, '_, '_> {
     }
 
     fn settings(&mut self) -> Result<()> {
+        self.builder
+            .set_facing_pages(self.model.settings.even_and_odd_headers);
         if let Some(protection) = self.model.settings.protection {
             let settings = match protection {
                 litchi_docx::compose::Protection::ReadOnly
@@ -1878,23 +1935,8 @@ impl Writer<'_, '_, '_> {
     }
 
     fn headers_footers(&mut self) -> Result<()> {
-        // The binary writer infers facing pages from occupied even slots.
-        // Native DOCX conversion retains the stored stories and reports
-        // any resulting change in visibility.
-        let alternating = self.model.settings.even_and_odd_headers;
-        if alternating
-            && !self
-                .model
-                .sections
-                .iter()
-                .any(|s| s.headers.even.is_some() || s.footers.even.is_some())
-        {
-            self.loss_once(
-                Category::Settings,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-        }
+        // Keep occupied slots independently of the document's facing-pages
+        // flag, which settings() publishes in the DOP.
         let model = self.model;
         let story_for = |header: bool| if header { Story::Header } else { Story::Footer };
         for (section_index, section) in model.sections.iter().enumerate() {
@@ -1904,13 +1946,6 @@ impl Writer<'_, '_, '_> {
                     let location = Location::Section {
                         index: section_index,
                     };
-                    if kind == 2 && !alternating {
-                        self.loss_once(
-                            Category::HeadersFooters,
-                            location,
-                            Reason::NotRepresentable,
-                        )?;
-                    }
                     let blocks = self.header_blocks(blocks, story_for(header), location)?;
                     let count = header_paragraphs(&blocks);
                     if count > u16::MAX as u64 {
@@ -2143,7 +2178,12 @@ fn custom_property_value(
         Value::F32(value) => Some(OleValue::R8(f64::from(*value))),
         Value::F64(value) => Some(OleValue::R8(*value)),
         Value::Bool(value) => Some(OleValue::Bool(*value)),
-        Value::I64(_) | Value::Time(_) | Value::Empty => None,
+        Value::Time(value) => {
+            litchi_ole_common::property_set::summary_information::FileTime::from_date_time(*value)
+                .ok()
+                .map(|time| OleValue::Filetime(time.raw()))
+        },
+        Value::I64(_) | Value::Empty => None,
     }
 }
 

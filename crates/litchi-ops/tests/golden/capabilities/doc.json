@@ -2222,7 +2222,7 @@
         "columns.separator": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "titlePage": {
@@ -2234,13 +2234,13 @@
         "pageNumFmt": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "pageStart": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineNumbers": {
@@ -2273,13 +2273,13 @@
             "rtl"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rtlGutter": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vAlign": {

@@ -503,6 +503,11 @@ fn sections_read_and_set_page_setup() {
                     litchi_ops::Key::wire("marginLeft") => "2cm",
                     litchi_ops::Key::wire("columns") => 2,
                     litchi_ops::Key::wire("titlePage") => true,
+                    litchi_ops::Key::wire("pageStart") => 17,
+                    litchi_ops::Key::wire("pageNumFmt") => "upperRoman",
+                    litchi_ops::Key::wire("direction") => "rtl",
+                    litchi_ops::Key::wire("rtlGutter") => true,
+                    litchi_ops::Key::wire("columns.separator") => true,
                 },
             )
             .unwrap(),
@@ -515,6 +520,11 @@ fn sections_read_and_set_page_setup() {
         ("marginLeft", "56.7pt"),
         ("columns", "2"),
         ("titlePage", "true"),
+        ("pageStart", "17"),
+        ("pageNumFmt", "upperRoman"),
+        ("direction", "rtl"),
+        ("rtlGutter", "true"),
+        ("columns.separator", "true"),
     ] {
         assert_eq!(
             prop(&set, "/section[1]", key).as_deref(),
@@ -534,13 +544,67 @@ fn sections_read_and_set_page_setup() {
         )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let same = set
+        .set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("pageStart") => 17 },
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), set.to_bytes().unwrap());
+    let high = reopen(
+        &set.set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("pageStart") => 32766 },
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        prop(&high, "/section[1]", "pageStart").as_deref(),
+        Some("32766")
+    );
+    for rejected in [32_767, 70_000, 2_147_483_646] {
+        assert_eq!(
+            code(set.set(
+                "/section[1]",
+                props! {
+                    litchi_ops::Key::wire("pageStart") => rejected,
+                    litchi_ops::Key::wire("rtlGutter") => false,
+                }
+            )),
+            Code::InvalidValue
+        );
+    }
+    let cleared = reopen(
+        &high
+            .set(
+                "/section[1]",
+                props! { litchi_ops::Key::wire("pageStart") => "off" },
+            )
+            .unwrap(),
+    );
+    assert!(prop(&cleared, "/section[1]", "pageStart").is_none());
+    assert_eq!(
+        prop(&cleared, "/section[1]", "pageNumFmt").as_deref(),
+        Some("upperRoman")
+    );
     assert_eq!(
         code(file.set(
             "/section[1]",
-            props! { litchi_ops::Key::wire("pageNumFmt") => "upperRoman" }
+            props! { litchi_ops::Key::wire("pageNumFmt") => "bogus" }
         )),
-        Code::UnsupportedCapability
+        Code::InvalidValue
     );
+    assert_eq!(
+        code(file.set(
+            "/section[1]",
+            props! {
+                litchi_ops::Key::wire("rtlGutter") => true,
+                litchi_ops::Key::wire("pageStart") => -1,
+            }
+        )),
+        Code::InvalidValue
+    );
+    assert!(prop(&file, "/section[1]", "rtlGutter").is_none());
     assert_eq!(
         code(file.set(
             "/section[1]",
@@ -548,6 +612,60 @@ fn sections_read_and_set_page_setup() {
         )),
         Code::InvalidValue
     );
+}
+
+#[test]
+fn section_pagination_is_atomic_in_batches_and_transactions() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+
+    let file = open("poi/test-data/document/Bug53453Section.doc");
+    let path = "/section[1]";
+    let pagination = Props::new()
+        .with(Key::wire("pageStart"), 23)
+        .with(Key::wire("pageNumFmt"), "lowerRoman");
+    let item = |props| {
+        let mut command = BatchItem::new("set");
+        command.path = Some(path.into());
+        command.props = Some(props);
+        command
+    };
+    let batch = file
+        .batch(&[item(pagination.clone())], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let transaction = file
+        .edit(|tx| {
+            tx.set(path, pagination.clone())?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap()
+        .into_file();
+    for edited in [batch, transaction] {
+        let edited = reopen(&edited);
+        assert_eq!(prop(&edited, path, "pageStart").as_deref(), Some("23"));
+        assert_eq!(
+            prop(&edited, path, "pageNumFmt").as_deref(),
+            Some("lowerRoman")
+        );
+    }
+    let before = file.to_bytes().unwrap();
+    let invalid = Props::new().with(Key::wire("pageStart"), -1);
+    assert!(
+        file.batch(
+            &[item(pagination.clone()), item(invalid.clone())],
+            BatchMode::Atomic
+        )
+        .is_err()
+    );
+    assert!(
+        file.edit(|tx| {
+            tx.set(path, pagination)?;
+            tx.set(path, invalid)?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
 }
 
 #[test]
@@ -841,4 +959,96 @@ fn libreoffice_probe_files() {
         )
         .unwrap();
     write("lists-edited", &edited);
+}
+
+#[test]
+fn section_and_character_edits_in_either_order_keep_the_final_pages_in_bounds() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    for name in [
+        "ole/doc/NoHeadFoot.doc",
+        "ole/doc/HeaderFooterUnicode.doc",
+        "microsoft-office/word/word-glossary.dot",
+    ] {
+        let source = open(name);
+        for path in ["/body/p[1]", "/body/p[1]/r[1]"] {
+            for section_first in [false, true] {
+                let mut title = BatchItem::new("set");
+                title.path = Some("/section[1]".into());
+                title.props = Some(Props::new().with(Key::wire("titlePage"), true));
+                let mut bold = BatchItem::new("set");
+                bold.path = Some(path.into());
+                bold.props = Some(Props::new().with(Key::wire("bold"), true));
+                let mut edits = [title, bold];
+                if !section_first {
+                    edits.reverse();
+                }
+                let file = source.batch(&edits, BatchMode::Atomic).unwrap().into_file();
+                let bytes = file.to_bytes().unwrap();
+                let doc = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+                assert_eq!(
+                    doc.fib().word_document_size().unwrap() as usize,
+                    doc.word_document().len(),
+                    "{name} {path}"
+                );
+                let visible = reopen(&file);
+                assert_eq!(
+                    prop(&visible, "/body/p[1]/r[1]", "bold").as_deref(),
+                    Some("true")
+                );
+                assert_eq!(
+                    prop(&visible, "/section[1]", "titlePage").as_deref(),
+                    Some("true")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_earlier_character_edit_cannot_admit_excluded_section_or_paragraph_bytes() {
+    use litchi_core::Position;
+    use litchi_doc::body_text::{CharacterProperty, SectionValue, TextTarget};
+    use litchi_ops::Key;
+    // The first file excludes its PAPX page. Its SEPX pointer is absent.
+    let mut pap = fixture("ole/doc/NoHeadFoot.doc");
+    pap[576..580].copy_from_slice(&3072u32.to_le_bytes());
+    pap[13733..13737].copy_from_slice(&u32::MAX.to_le_bytes());
+    // The second file's unselected SEPX starts at cbMac, after the
+    // selected section's still-valid page setup.
+    let mut sepx = fixture("poi/test-data/document/Bug53453Section.doc");
+    sepx[576..580].copy_from_slice(&3636u32.to_le_bytes());
+    sepx[4148..4167].copy_from_slice(&[
+        17, 0, 0x1c, 0x50, 27, 0, 0x11, 0x30, 1, 0x0e, 0x30, 2, 0x19, 0x30, 1, 0x0b, 0x50, 1, 0,
+    ]);
+    for input in [pap, sepx] {
+        let package = litchi_doc::Package::from_bytes(&input).unwrap();
+        let source = open_bytes(input.clone()).unwrap();
+        for first in [false, true] {
+            let mut edit = package.edit().unwrap();
+            let index = Position::new(0);
+            if first {
+                edit.set_character_property(
+                    TextTarget::body_paragraph(index),
+                    CharacterProperty::Bold,
+                    true,
+                )
+                .unwrap();
+            }
+            assert!(
+                edit.set_section_values(index, &[SectionValue::RightToLeft(true)])
+                    .is_err()
+            );
+            let err = source
+                .edit(|tx| {
+                    if first {
+                        tx.set("/body/p[1]", props! {Key::wire("bold")=>true})?;
+                    }
+                    tx.set("/section[1]", props! {Key::wire("direction")=>"rtl"})?;
+                    Ok::<_, litchi_ops::Error>(())
+                })
+                .unwrap_err();
+            assert_eq!(err.code(), Code::CorruptFile);
+            assert!(source.to_bytes().unwrap() == input);
+        }
+    }
 }

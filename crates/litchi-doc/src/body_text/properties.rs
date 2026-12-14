@@ -13,6 +13,7 @@ use super::{
     text_revision_intersects,
 };
 use crate::package::Error as PackageError;
+use crate::parts::numbering::NumberFormat;
 use crate::parts::pap::{ParagraphProperties, TabAlignment, TabLeader, TabStop};
 use crate::parts::styles::StyleKind;
 use crate::section::{BreakKind, VerticalJustification};
@@ -20,7 +21,8 @@ use crate::sprm_operations::{
     SPRM_C_CV, SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL, SPRM_C_F_SPEC,
     SPRM_C_ICO, SPRM_C_ISTD, SPRM_C_KUL, SPRM_C_PIC_LOCATION, SPRM_P_CHG_TABS,
     SPRM_P_CHG_TABS_PAPX, SPRM_P_PROP_RMARK, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90,
-    SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_EVENLY_SPACED,
+    SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_BIDI,
+    SPRM_S_F_EVENLY_SPACED, SPRM_S_L_BETWEEN,
 };
 use crate::tracked_revision::BookmarkRange;
 
@@ -72,12 +74,27 @@ pub enum SectionValue {
     Columns(u16),
     /// `sprmSDxaColumns`: the space between even columns in twips.
     ColumnSpace(u16),
+    /// Draw a vertical separator between section columns.
+    ColumnSeparator(bool),
+    /// Lay out the section from right to left.
+    RightToLeft(bool),
+    /// Place the binding gutter on the right.
+    RightToLeftGutter(bool),
+    /// Number format of the section's page numbers.
+    PageNumberFormat(NumberFormat),
+    /// Restart page numbering at this value, or continue from the preceding section.
+    PageNumberStart(Option<u32>),
     /// `sprmSFTitlePage`: a distinct first-page header and footer.
     TitlePage(bool),
     /// `sprmSVjc`: vertical alignment of the page content.
     VerticalAlignment(VerticalJustification),
 }
 
+const SPRM_S_NFC_PGN: u16 = 0x300E;
+const SPRM_S_F_PGN_RESTART: u16 = 0x3011;
+const SPRM_S_PGN_START97: u16 = 0x501C;
+const SPRM_S_PGN_START: u16 = 0x7044;
+const SPRM_S_F_RTL_GUTTER: u16 = 0x322A;
 const SPRM_S_BKC: u16 = 0x3009;
 const SPRM_S_F_TITLE_PAGE: u16 = 0x300A;
 const SPRM_S_CCOLUMNS: u16 = 0x500B;
@@ -98,10 +115,16 @@ const SPRM_S_DZA_GUTTER: u16 = 0xB025;
 const FLT_HYPERLINK: u8 = 0x58;
 
 impl SectionValue {
-    /// The SPRM that stores the value, and its encoded operand.
-    fn sprm(self) -> Result<(u16, Vec<u8>)> {
+    /// Largest interoperable page restart for a Word 97–2003 section.
+    /// [MS-DOC] 2.6.4 specifies a 16-bit sprmSPgnStart97 operand and
+    /// recommends values through 32766. The later 32-bit sprmSPgnStart
+    /// alone is insufficient for readers that use the Word 97 operand.
+    pub const MAX_PAGE_START: u32 = 32_766;
+
+    /// Append the SEPX properties required by this assignment.
+    fn encode(self, encoded: &mut Vec<(u16, Vec<u8>)>) -> Result<()> {
         let word = |value: u16| value.to_le_bytes().to_vec();
-        Ok(match self {
+        let property = match self {
             Self::Break(kind) => (
                 SPRM_S_BKC,
                 vec![match kind {
@@ -134,6 +157,21 @@ impl SectionValue {
                 }
                 (SPRM_S_DXA_COLUMNS, word(value))
             },
+            Self::ColumnSeparator(value) => (SPRM_S_L_BETWEEN, vec![u8::from(value)]),
+            Self::RightToLeft(value) => (SPRM_S_F_BIDI, vec![u8::from(value)]),
+            Self::RightToLeftGutter(value) => (SPRM_S_F_RTL_GUTTER, vec![u8::from(value)]),
+            Self::PageNumberFormat(format) => (SPRM_S_NFC_PGN, vec![format as u8]),
+            Self::PageNumberStart(start) => {
+                match start {
+                    // Word 97 readers use the two-byte operand.
+                    Some(value @ 0..=Self::MAX_PAGE_START) => {
+                        encoded.push((SPRM_S_PGN_START97, value.to_le_bytes()[..2].to_vec()))
+                    },
+                    Some(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
+                    None => {},
+                }
+                (SPRM_S_F_PGN_RESTART, vec![u8::from(start.is_some())])
+            },
             Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, vec![u8::from(value)]),
             Self::VerticalAlignment(value) => (
                 SPRM_S_VJC,
@@ -144,7 +182,9 @@ impl SectionValue {
                     VerticalJustification::Bottom => 3,
                 }],
             ),
-        })
+        };
+        encoded.push(property);
+        Ok(())
     }
 }
 
@@ -1062,12 +1102,54 @@ impl Edit {
 }
 
 fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Option<Vec<u8>>> {
-    let mut encoded = Vec::with_capacity(values.len());
-    for value in values {
-        encoded.push(value.sprm()?);
+    let stored =
+        crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
+    // Section revision history, including the individual column geometry,
+    // has to be accepted or rejected before editing its current settings.
+    if stored.iter().any(|s| {
+        (s.opcode == 0x3239 && s.operand_byte() != Some(0))
+            || (s.opcode == 0xd243 && s.operand_bytes().first() != Some(&0))
+    }) {
+        return Err(Error::Refused(Refusal::TrackedText));
     }
+    // Choose the last occurrence of each setting before inspecting defaults
+    // or comparing against the stored value. Page starts encode as a pair
+    // of modifiers, so deduplicate the setting, not the encoded opcodes.
+    let mut selected = Vec::new();
+    for value in values.iter().rev() {
+        if !selected
+            .iter()
+            .any(|prior| std::mem::discriminant(prior) == std::mem::discriminant(value))
+        {
+            selected.push(*value);
+        }
+    }
+    let mut encoded = Vec::with_capacity(selected.len());
+    let mut replace_start = false;
+    for value in selected.into_iter().rev() {
+        if let SectionValue::PageNumberStart(start) = value {
+            if start.is_some_and(|n| n > SectionValue::MAX_PAGE_START) {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            if section_page_starts(before)? == (start, start) {
+                continue;
+            }
+            replace_start = true;
+        }
+        value.encode(&mut encoded)?;
+    }
+    // Omitted flags and the page-number format all have a zero default.
+    // Keep the original representation when assigning that default.
+    encoded.retain(|(op, operand)| {
+        !matches!(
+            *op,
+            SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN
+        ) || operand != &[0]
+            || stored.iter().any(|sprm| sprm.opcode == *op)
+    });
     let requested_columns = encoded
         .iter()
+        .rev()
         .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
         .and_then(|(_, operand)| {
             (operand.len() == 2)
@@ -1080,6 +1162,11 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
         .iter()
         .map(|(opcode, _)| *opcode)
         .collect::<Vec<_>>();
+    if replace_start {
+        // The short and long operands set the same property. Remove both so
+        // a producer's existing operand cannot override the new start.
+        opcodes.extend([SPRM_S_PGN_START97, SPRM_S_PGN_START]);
+    }
     if requested_columns.is_some() && !columns_changed {
         // Keep the producer's original column records, including an
         // implicit one-column default and unequal geometry. This makes a
@@ -1095,17 +1182,49 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
         opcodes.push(SPRM_S_F_EVENLY_SPACED);
         encoded.push((SPRM_S_F_EVENLY_SPACED, vec![1]));
     }
+    if !replace_start
+        && !columns_changed
+        && encoded.iter().all(|(opcode, operand)| {
+            stored
+                .iter()
+                .filter(|s| s.opcode == *opcode)
+                .last()
+                .is_some_and(|s| s.operand_bytes() == operand.as_slice())
+        })
+    {
+        return Ok(None);
+    }
     let mut after = grpprl_without(before, &opcodes)?;
     for (opcode, operand) in &encoded {
         after.extend_from_slice(&opcode.to_le_bytes());
         after.extend_from_slice(operand);
     }
-    // Equal properties with the same encoding are an exact no-op, even
-    // when the stored order differs.
-    if same_sprms(before, &after)? {
+    if before == after {
         return Ok(None);
     }
     Ok(Some(after))
+}
+
+/// The active page restart, applying either width of the start operand in source order.
+fn section_page_starts(grpprl: &[u8]) -> Result<(Option<u32>, Option<u32>)> {
+    let mut short = 0;
+    let mut restart = false;
+    let mut start = 0;
+    for sprm in crate::sprm::Grpprl::parse(grpprl)
+        .map_err(|_framing| invalid("malformed SEPX"))?
+        .iter()
+    {
+        match sprm.opcode {
+            SPRM_S_F_PGN_RESTART => restart = sprm.operand_byte().is_some_and(|value| value != 0),
+            SPRM_S_PGN_START97 => {
+                short = u32::from(sprm.operand_word().unwrap_or_default());
+                start = short;
+            },
+            SPRM_S_PGN_START => start = sprm.operand_dword().unwrap_or_default(),
+            _ => {},
+        }
+    }
+    Ok((restart.then_some(start), restart.then_some(short)))
 }
 
 /// The effective column count in one stored SEPX, where an omitted
@@ -1114,24 +1233,11 @@ fn section_column_count(grpprl: &[u8]) -> Result<Option<u16>> {
     let count = crate::sprm::parse_sprms(grpprl)
         .map_err(|_error| invalid("malformed grpprl"))?
         .into_iter()
+        .rev()
         .find(|sprm| sprm.opcode == SPRM_S_C_COLUMNS)
         .and_then(|sprm| sprm.operand_word())
         .map(|count_minus_one| count_minus_one.saturating_add(1));
     Ok(count)
-}
-
-/// Whether two grpprls hold the same SPRMs, in any order.
-fn same_sprms(left: &[u8], right: &[u8]) -> Result<bool> {
-    let collect = |grpprl: &[u8]| -> Result<Vec<Vec<u8>>> {
-        let mut sprms = crate::sprm::parse_sprms(grpprl)
-            .map_err(|_error| invalid("malformed grpprl"))?
-            .into_iter()
-            .map(|sprm| grpprl[sprm.offset..sprm.offset + sprm.size].to_vec())
-            .collect::<Vec<_>>();
-        sprms.sort();
-        Ok(sprms)
-    };
-    Ok(collect(left)? == collect(right)?)
 }
 
 /// The span of one part of the main-story field beginning at `start_cp`.
@@ -1203,4 +1309,20 @@ pub(super) fn field_span(
         cp = cp.checked_add(width).ok_or_else(cp_overflow)?;
     }
     Err(Error::Refused(Refusal::FieldNotFound))
+}
+
+#[cfg(test)]
+mod section_order_tests {
+    use super::*;
+
+    #[test]
+    fn section_edits_refuse_saved_history_and_use_the_last_column_count() {
+        let mut properties = vec![0x0b, 0x50, 1, 0, 0x0b, 0x50, 2, 0];
+        assert!(matches!(section_column_count(&properties), Ok(Some(3))));
+        properties.extend_from_slice(&[0x39, 0x32, 1]);
+        assert!(matches!(
+            encoded_section_values(&properties, &[SectionValue::Columns(1)]),
+            Err(Error::Refused(Refusal::TrackedText))
+        ));
+    }
 }

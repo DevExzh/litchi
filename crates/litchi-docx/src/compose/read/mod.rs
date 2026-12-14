@@ -33,9 +33,7 @@ use crate::compose::vocab;
 /// Never fails for a readable package: unreadable parts and constructs the
 /// model cannot hold are listed as notices.
 pub fn read(package: &crate::Package) -> Result<(Document, Vec<Notice>)> {
-    let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder, default_equation_limits(), None)?;
-    Ok((document, recorder.notices))
+    read_document(package, default_equation_limits(), Images::Owned, None)
 }
 
 /// Reads a DOCX package with explicit equation conversion bounds.
@@ -44,9 +42,32 @@ pub fn read_with_limits(
     package: &crate::Package,
     equation_limits: &litchi_equation::Limits,
 ) -> Result<(Document, Vec<Notice>)> {
-    let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder, *equation_limits, None)?;
-    Ok((document, recorder.notices))
+    read_document(package, *equation_limits, Images::Owned, None)
+}
+
+/// Reads the written stories for conversion verification. Picture indices,
+/// kinds and notices come from the actual package parts. The returned model
+/// omits image payloads, so use [`read_with_limits`] for further conversion.
+#[cfg(feature = "equation")]
+pub fn read_for_verification(
+    package: &crate::Package,
+    equation_limits: &litchi_equation::Limits,
+) -> Result<(Document, Vec<Notice>)> {
+    // Check shared-image titles as in read_with_resources, even though
+    // verification does not need to keep the resources or media bytes.
+    let mut resources = CompositionResources::default();
+    read_document(
+        package,
+        *equation_limits,
+        Images::Inspect,
+        Some(&mut resources),
+    )
+}
+
+enum Images {
+    Owned,
+    #[cfg(feature = "equation")]
+    Inspect,
 }
 
 /// Reads a document and collects accessible picture titles by image index.
@@ -61,14 +82,13 @@ pub fn read_with_resources(
     equation_limits: &litchi_equation::Limits,
 ) -> Result<(Document, CompositionResources, Vec<Notice>)> {
     let mut resources = CompositionResources::default();
-    let mut recorder = Recorder::default();
-    let document = read_document(
+    let (document, notices) = read_document(
         package,
-        &mut recorder,
         *equation_limits,
+        Images::Owned,
         Some(&mut resources),
     )?;
-    Ok((document, resources, recorder.notices))
+    Ok((document, resources, notices))
 }
 
 #[cfg(feature = "equation")]
@@ -89,10 +109,10 @@ const fn default_equation_limits() -> EquationLimits {
 
 fn read_document(
     package: &crate::Package,
-    recorder: &mut Recorder,
     equation_limits: EquationLimits,
+    image_mode: Images,
     resources: Option<&mut CompositionResources>,
-) -> Result<Document> {
+) -> Result<(Document, Vec<Notice>)> {
     #[cfg(not(feature = "equation"))]
     let _equation_limits = equation_limits;
     let opc = package.opc_package();
@@ -100,9 +120,10 @@ fn read_document(
         .main_document_part()
         .map(|part| part.partname().to_string())
         .unwrap_or_else(|_| "/word/document.xml".to_owned());
+    let mut recorder = Recorder::default();
     let mut reader = Reader {
         opc,
-        recorder,
+        recorder: &mut recorder,
         model: Document::default(),
         resources,
         ids: Ids {
@@ -110,6 +131,7 @@ fn read_document(
             lists: HashMap::new(),
         },
         images: HashMap::new(),
+        image_mode,
         footnotes: HashMap::new(),
         endnotes: HashMap::new(),
         comments: HashMap::new(),
@@ -155,7 +177,7 @@ fn read_document(
             .recorder
             .dropped(Aspect::Macros, Place::Document, Cause::NotSupported)?;
     }
-    Ok(reader.model)
+    Ok((reader.model, recorder.notices))
 }
 
 struct Reader<'p, 'r> {
@@ -166,6 +188,7 @@ struct Reader<'p, 'r> {
     ids: Ids,
     /// Image part name to model image index (`None` when unreadable).
     images: HashMap<String, Option<usize>>,
+    image_mode: Images,
     footnotes: HashMap<i64, usize>,
     endnotes: HashMap<i64, usize>,
     comments: HashMap<i64, usize>,
@@ -184,7 +207,7 @@ struct Context<'a> {
     revision: Option<&'a Revision>,
 }
 
-impl Reader<'_, '_> {
+impl<'p> Reader<'p, '_> {
     /// The parts `part` relates to, by relationship type suffix
     /// (`styles`, `numbering`, ...).
     fn related_parts(&self, part: &str) -> HashMap<String, String> {
@@ -224,14 +247,14 @@ impl Reader<'_, '_> {
         Some((relationship.target_partname().ok()?.to_string(), false))
     }
 
-    fn part_bytes(&self, name: &str) -> Option<Vec<u8>> {
+    fn part_bytes(&self, name: &str) -> Option<&'p [u8]> {
         let uri = PackURI::new(name).ok()?;
         let part = self.opc.get_part(&uri).ok()?;
-        Some(part.blob().to_vec())
+        Some(part.blob())
     }
 
     fn part_tree(&mut self, name: &str) -> Option<Node> {
-        self.part_bytes(name).and_then(|bytes| dom::parse(&bytes))
+        self.part_bytes(name).and_then(dom::parse)
     }
 
     fn location(&mut self, story: StoryKind) -> Place {
@@ -462,7 +485,7 @@ impl Reader<'_, '_> {
             return;
         };
         let mut settings = Settings {
-            even_and_odd_headers: root.child("evenAndOddHeaders").is_some(),
+            even_and_odd_headers: props::toggle(&root, "evenAndOddHeaders").unwrap_or(false),
             default_tab_stop: root
                 .child_val("defaultTabStop")
                 .and_then(|value| value.parse().ok()),
@@ -566,7 +589,7 @@ impl Reader<'_, '_> {
         let mut sections = Vec::new();
         self.body_blocks(body, context, &mut blocks, &mut sections)?;
         let final_section = match body.child("sectPr") {
-            Some(properties) => self.section(properties, part, blocks.len())?,
+            Some(properties) => self.section(properties, part, blocks.len(), sections.len())?,
             None => default_section(blocks.len()),
         };
         sections.push(final_section);
@@ -591,7 +614,12 @@ impl Reader<'_, '_> {
                     blocks.push(Block::Paragraph(paragraph));
                     if let Some(properties) = node.child("pPr").and_then(|ppr| ppr.child("sectPr"))
                     {
-                        sections.push(self.section(properties, context.part, blocks.len())?);
+                        sections.push(self.section(
+                            properties,
+                            context.part,
+                            blocks.len(),
+                            sections.len(),
+                        )?);
                     }
                 },
                 "tbl" => blocks.push(Block::Table(self.table(node, context)?)),
@@ -635,7 +663,7 @@ impl Reader<'_, '_> {
         Ok(blocks)
     }
 
-    fn section(&mut self, node: &Node, part: &str, end: usize) -> Result<Section> {
+    fn section(&mut self, node: &Node, part: &str, end: usize, index: usize) -> Result<Section> {
         let mut headers = HeaderFooterSet::default();
         let mut footers = HeaderFooterSet::default();
         for reference in node.elements() {
@@ -668,7 +696,7 @@ impl Reader<'_, '_> {
         }
         Ok(Section {
             end,
-            props: props::section(node),
+            props: props::section(node, index, self.recorder)?,
             headers,
             footers,
         })
@@ -1005,10 +1033,15 @@ impl Reader<'_, '_> {
             return *index;
         }
         let index = self.part_bytes(&target).map(|bytes| {
-            let mut kind = sniff(&bytes);
+            let mut kind = sniff(bytes);
             if kind == ImageKind::Other && target.to_ascii_lowercase().ends_with(".pict") {
                 kind = ImageKind::Pict;
             }
+            let bytes = match self.image_mode {
+                Images::Owned => bytes.to_vec(),
+                #[cfg(feature = "equation")]
+                Images::Inspect => Vec::new(),
+            };
             self.model.images.push(ImageData { bytes, kind });
             self.model.images.len() - 1
         });

@@ -12,7 +12,6 @@ use std::io::Cursor;
 
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::Story as DocStory;
-use litchi_doc::parts::chp::CharacterProperties;
 use litchi_doc::parts::pap::ParagraphProperties;
 
 use crate::error::{Error, Result};
@@ -24,7 +23,12 @@ use crate::word::model::{
 };
 
 /// Reads `package` into the model, recording what the model cannot hold.
-pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<Document> {
+/// Returns the source main-story text for the fidelity check when a table
+/// required decoding every paragraph in that story.
+pub(super) fn read(
+    package: &litchi_doc::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<(Document, Option<String>)> {
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
     // An unreadable property-set stream costs only the properties it
@@ -39,39 +43,9 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
             .map_err(|error| Error::read(FileFormat::Doc, error))?
             .clone();
     }
-    if unreadable != Some("\u{5}DocumentSummaryInformation")
-        && let Ok(snapshot) = package.property_sets()
-        && let Ok(Some(section)) = snapshot.user_defined_properties()
-    {
-        let mut custom = litchi_ooxml_common::custom::Props::new();
-        for (name, value) in section.named_properties() {
-            let value = match value {
-                litchi_ole_common::property_set::Value::Lpstr(value)
-                | litchi_ole_common::property_set::Value::Lpwstr(value) => {
-                    litchi_ooxml_common::custom::Value::Text(value.clone())
-                },
-                litchi_ole_common::property_set::Value::I4(value) => {
-                    litchi_ooxml_common::custom::Value::I32(*value)
-                },
-                litchi_ole_common::property_set::Value::I8(value) => {
-                    litchi_ooxml_common::custom::Value::I64(*value)
-                },
-                litchi_ole_common::property_set::Value::R4(value) => {
-                    litchi_ooxml_common::custom::Value::F32(*value)
-                },
-                litchi_ole_common::property_set::Value::R8(value) => {
-                    litchi_ooxml_common::custom::Value::F64(*value)
-                },
-                litchi_ole_common::property_set::Value::Bool(value) => {
-                    litchi_ooxml_common::custom::Value::Bool(*value)
-                },
-                _ => continue,
-            };
-            let _ = custom.insert(name, value);
-        }
-        if !custom.is_empty() {
-            reader.model.custom_props = Some(custom);
-        }
+    if unreadable != Some("\u{5}DocumentSummaryInformation") {
+        reader.model.custom_props =
+            custom_properties(package, &mut reader.model.metadata, reader.recorder)?;
     }
     reader.read_numbering()?;
     reader.read_styles()?;
@@ -83,7 +57,7 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
         reader.model.vba_project = Some(vba);
     }
     reader.report_unsupported(package)?;
-    Ok(reader.model)
+    Ok((reader.model, reader.main_source_text))
 }
 
 /// Extract the inert `Macros` CFB subtree as a standalone `vbaProject.bin`
@@ -91,6 +65,12 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
 fn vba_payload(package: &litchi_doc::Package) -> Result<Option<Vec<u8>>> {
     // A file stored without a compound file has no `Macros` storage.
     if package.is_flat_file() {
+        return Ok(None);
+    }
+    package.source_version().map_err(read_error)?;
+    // DOC project discovery requires a direct child of Macros/VBA. The
+    // retained directory can rule out that storage before copying the file.
+    if !package.shared_source().exists(&["Macros", "VBA"]) {
         return Ok(None);
     }
     let bytes = package.to_bytes().map_err(read_error)?;
@@ -131,6 +111,103 @@ fn vba_payload(package: &litchi_doc::Package) -> Result<Option<Vec<u8>>> {
     Ok(Some(output.into_inner()))
 }
 
+/// Read only the property stream from the retained container. Creating an
+/// editable property-set snapshot would copy the file and reopen its Word streams.
+fn custom_properties(
+    package: &litchi_doc::Package,
+    metadata: &mut litchi_core::Metadata,
+    recorder: &mut Recorder<'_>,
+) -> Result<Option<litchi_ooxml_common::custom::Props>> {
+    use litchi_ole_common::property_set::{
+        Binding, SharedPropertySetReader, USER_DEFINED_PROPERTIES_FMTID, user_defined,
+    };
+    if package.is_flat_file() {
+        return Ok(None);
+    }
+    let source = package.shared_source();
+    let stream = match source.property_set(Binding::DocumentSummaryInformation) {
+        Ok(stream) => stream,
+        Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::StreamNotFound)) => {
+            return Ok(None);
+        },
+        Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
+            recorder.dropped(
+                Category::Metadata,
+                Location::Document,
+                Reason::UnreadableSource,
+            )?;
+            return Ok(None);
+        },
+        Err(error) => return Err(read_error(error.into())),
+    };
+    let Some(section) = stream.section(USER_DEFINED_PROPERTIES_FMTID) else {
+        return Ok(None);
+    };
+    let mut custom = litchi_ooxml_common::custom::Props::new();
+    for (name, value) in section.named_properties() {
+        // [MS-OSHARED] 2.3.3.2.3.2 requires readers to ignore this legacy GUID.
+        if name.eq_ignore_ascii_case("_PID_GUID") {
+            continue;
+        }
+        if name.eq_ignore_ascii_case(user_defined::LINK_BASE) {
+            match user_defined::Properties::new(section, Default::default())
+                .and_then(|p| p.link_base())
+            {
+                Ok(Some(base)) => metadata.hyperlink_base = Some(base.value().to_owned()),
+                Err(error @ litchi_ole_common::Error::Limit { .. }) => {
+                    return Err(read_error(error.into()));
+                },
+                _ => recorder.dropped(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::UnreadableSource,
+                )?,
+            }
+            continue;
+        }
+        if !super::reserved_custom_name(name)
+            && let Some(value) = custom_value(value)
+            && !custom.contains(name)
+            && custom.insert(name, value).is_ok()
+        {
+            continue;
+        }
+        let reason = if name.eq_ignore_ascii_case(user_defined::HYPERLINKS) {
+            // The binary hyperlink directory belongs in the extended HLinks
+            // vector. A scalar custom property cannot represent it.
+            Reason::NotYetSupported
+        } else {
+            Reason::NotRepresentable
+        };
+        recorder.dropped(Category::Metadata, Location::Document, reason)?;
+    }
+    Ok((!custom.is_empty()).then_some(custom))
+}
+
+fn custom_value(
+    value: &litchi_ole_common::property_set::Value,
+) -> Option<litchi_ooxml_common::custom::Value> {
+    use litchi_ole_common::property_set::{Value, summary_information::FileTime};
+    use litchi_ooxml_common::custom::Value as Custom;
+    Some(match value {
+        Value::Empty => Custom::Empty,
+        Value::Lpstr(v) | Value::Lpwstr(v) | Value::Bstr(v) => Custom::Text(v.clone()),
+        Value::I1(v) => Custom::I32(i32::from(*v)),
+        Value::UI1(v) => Custom::I32(i32::from(*v)),
+        Value::I2(v) => Custom::I32(i32::from(*v)),
+        Value::UI2(v) => Custom::I32(i32::from(*v)),
+        Value::I4(v) | Value::Int(v) => Custom::I32(*v),
+        Value::UI4(v) | Value::UInt(v) => Custom::I64(i64::from(*v)),
+        Value::I8(v) => Custom::I64(*v),
+        Value::UI8(v) => Custom::I64(i64::try_from(*v).ok()?),
+        Value::R4(v) => Custom::F32(*v),
+        Value::R8(v) => Custom::F64(*v),
+        Value::Bool(v) => Custom::Bool(*v),
+        Value::Filetime(v) => Custom::Time(FileTime::from_raw(*v).date_time()?),
+        _ => return None,
+    })
+}
+
 /// Converts a `litchi_doc` read error.
 fn read_error(error: litchi_doc::Error) -> Error {
     Error::read(FileFormat::Doc, error)
@@ -159,11 +236,15 @@ struct Reader<'d, 'r, 'o> {
     document: &'d litchi_doc::Document,
     recorder: &'r mut Recorder<'o>,
     model: Document,
+    /// Complete source text when reading a table already decoded all main-story paragraphs.
+    main_source_text: Option<String>,
     fonts: HashMap<u16, Option<String>>,
     /// Stylesheet index to model style index.
     styles: HashMap<u16, usize>,
     /// Resolved run formatting of a (paragraph style, character style) pair.
     run_bases: HashMap<(u16, Option<u16>), RunProps>,
+    // Styles with formatting whose transfer differs from the inline view.
+    adjusted_styles: std::collections::HashSet<u16>,
     /// Resolved paragraph formatting of a paragraph style.
     para_bases: HashMap<u16, (ParaProps, ParagraphProperties)>,
     /// One-based `ilfo` to list instance index.
@@ -203,9 +284,11 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             document,
             recorder,
             model: Document::default(),
+            main_source_text: None,
             fonts: HashMap::new(),
             styles: HashMap::new(),
             run_bases: HashMap::new(),
+            adjusted_styles: std::collections::HashSet::new(),
             para_bases: HashMap::new(),
             lists: HashMap::new(),
             footnote_refs: HashMap::new(),
@@ -242,18 +325,13 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
         if let Some(base) = self.run_bases.get(&(paragraph, character)) {
             return base.clone();
         }
-        let mut sprms = Vec::new();
-        if let Some(stylesheet) = self.document.stylesheet() {
-            if let Ok((_, _, chpx)) = stylesheet.resolve_paragraph_style_sprms(paragraph) {
-                sprms.extend_from_slice(&chpx);
-            }
-            if let Some(character) = character
-                && let Ok((_, chpx)) = stylesheet.resolve_character_style_sprms(character)
-            {
-                sprms.extend_from_slice(&chpx);
-            }
+        let (chp, adjusted) = self
+            .document
+            .conversion_style(Some(paragraph), character)
+            .unwrap_or_default();
+        if adjusted && character.is_none() {
+            self.adjusted_styles.insert(paragraph);
         }
-        let chp = CharacterProperties::from_sprm(&sprms).unwrap_or_default();
         let base = props::run_props(&chp, &*self);
         self.run_bases.insert((paragraph, character), base.clone());
         base
@@ -478,8 +556,8 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
     }
 
     fn read_sections(&mut self) -> Result<()> {
-        let sections = self.document.sections().to_vec();
-        let ends = if sections.is_empty() {
+        let sections = self.document.sections();
+        let ends = if sections.len() <= 1 {
             Vec::new()
         } else {
             self.body_block_ends()?
@@ -489,9 +567,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             let end = if index + 1 == count {
                 self.model.body.len()
             } else {
-                ends.iter()
-                    .take_while(|end| **end <= section.end_cp)
-                    .count()
+                ends.partition_point(|&end| end <= section.end_cp)
             };
             let header_section = if index + 1 == count {
                 self.document
@@ -501,6 +577,13 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             } else {
                 index
             };
+            if section.behavior.right_to_left_gutter {
+                self.recorder.dropped(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::NotRepresentable,
+                )?;
+            }
             let (headers, footers) = self.read_headers_footers(header_section)?;
             self.model.sections.push(Section {
                 end,
