@@ -489,3 +489,51 @@ fn local_rebindings_and_undeclarations_do_not_select_foreign_namesakes() {
         assert_eq!(value(&after, CELL, "padding.left").as_deref(), Some("4pt"));
     }
 }
+
+#[test]
+fn crop_and_run_properties_keep_one_physical_owner_with_referenced_bindings() {
+    for (prefix, decl) in [("q:", "xmlns:q"), ("", "xmlns")] {
+        for inherited in [false, true] {
+            let binding =
+                format!(r#" {decl}="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n""#);
+            let local = if inherited { "" } else { binding.as_str() };
+            let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+                let xml = if inherited {
+                    replace(xml, "<p:sld ", &format!("<p:sld{binding} "))
+                } else {
+                    xml.to_owned()
+                };
+                let xml = replace(
+                    &xml,
+                    r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+                    &format!(r#"<{prefix}rPr{local} lang="en-US" b="1"/>"#),
+                );
+                replace(
+                    &xml,
+                    "<a:stretch>",
+                    &format!(r#"<{prefix}srcRect{local} l="-20000"/><a:stretch>"#),
+                )
+            });
+            for file in owners(&bytes) {
+                let formatted = file
+                    .set(SHAPE, props! {Key::wire("bold")=>"false"})
+                    .unwrap();
+                let cropped = formatted
+                    .set(PICTURE, props! {Key::wire("cropLeft")=>"11"})
+                    .unwrap();
+                let xml = slide_xml(&cropped);
+                let run = xml
+                    .split_once("<a:r>")
+                    .unwrap()
+                    .1
+                    .split_once("</a:r>")
+                    .unwrap()
+                    .0;
+                assert_eq!(run.matches("rPr").count(), 1, "{run}");
+                assert!(run.contains(&format!(r#"<{prefix}rPr{local} lang="en-US" b="0"/>"#)));
+                assert_eq!(xml.matches("srcRect").count(), 1);
+                assert!(xml.contains(&format!(r#"<{prefix}srcRect{local} l="11000"/>"#)));
+            }
+        }
+    }
+}

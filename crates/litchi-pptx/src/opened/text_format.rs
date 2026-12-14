@@ -1241,13 +1241,9 @@ fn drawing_children(
 ) -> Result<Vec<Node>> {
     use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
     use quick_xml::name::{Namespace, ResolveResult};
-    // The owner has already been selected. Inside a property bag, keep
-    // the producer's existing property in place and veto foreign namesakes.
-    // Never use a normalized binding to locate a body, paragraph, run or t.
-    let properties = matches!(
-        parent.local(xml),
-        b"spPr" | b"grpSpPr" | b"bodyPr" | b"rPr" | b"pPr" | b"endParaRPr" | b"tcPr" | b"ln"
-    );
+    // Addressable children use navigation's lexical scope. For an
+    // existing formatting value, veto foreign namesakes at its own tag
+    // so that an alias cannot lead to a second copy of the property.
     children_in(xml, parent, inherited, |ns, local| {
         let ResolveResult::Bound(Namespace(uri)) = ns else {
             return false;
@@ -1256,8 +1252,27 @@ fn drawing_children(
         if drawing(uri) {
             return true;
         }
-        (properties || local == b"tcPr")
-            && uri.contains(&b'&')
+        if matches!(
+            local,
+            b"txBody"
+                | b"p"
+                | b"r"
+                | b"br"
+                | b"fld"
+                | b"t"
+                | b"tab"
+                | b"extLst"
+                | b"tbl"
+                | b"tr"
+                | b"tc"
+                | b"tblGrid"
+                | b"gridCol"
+                | b"graphic"
+                | b"graphicData"
+        ) {
+            return false;
+        }
+        uri.contains(&b'&')
             && litchi_opc::xml_namespace::decoded_uri(uri, Reader::from_reader(xml).decoder())
                 .is_ok_and(|uri| drawing(uri.as_bytes()))
     })
