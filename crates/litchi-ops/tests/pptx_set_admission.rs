@@ -2097,3 +2097,46 @@ fn run_formatting_refuses_foreign_text_path_components() {
         }
     }
 }
+
+#[test]
+fn warning_mode_never_retries_a_group_hyperlink_without_its_geometry_or_name() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let warn = Options::new()
+        .unsupported(Unsupported::Warn)
+        .mode(BatchMode::Atomic);
+    let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+        (part == "ppt/slides/slide3.xml").then(|| xml.replacen(
+            r#"name="Group 4"/>"#,
+            r#"name="Group 4"><a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"><a:extLst><a:ext uri="urn:audit"><v:content xmlns:v="urn:vendor">KEEPME</v:content></a:ext></a:extLst></a:hlinkClick></p:cNvPr>"#,
+            1))
+    });
+    for file in owners(&bytes) {
+        let original = file.to_bytes().unwrap();
+        for field in [
+            ("name", "GroupName"),
+            ("x", "1in"),
+            ("y", "1in"),
+            ("width", "2in"),
+            ("height", "2in"),
+        ] {
+            for action in [("link", "https://example.org/link"), ("tooltip", "Changed")] {
+                for reverse in [false, true] {
+                    let mut item = BatchItem::new("set");
+                    item.path = Some("/slide[3]/group[1]".into());
+                    item.props = Some(pair([field, action], reverse));
+                    for error in [
+                        file.apply_with(&item, &warn).err(),
+                        file.batch_with([&item], &warn).err(),
+                    ] {
+                        assert_eq!(
+                            error.map(|e| e.code()),
+                            Some(Code::UnsupportedCapability),
+                            "{field:?} {action:?}"
+                        );
+                    }
+                    assert!(file.to_bytes().unwrap() == original);
+                }
+            }
+        }
+    }
+}

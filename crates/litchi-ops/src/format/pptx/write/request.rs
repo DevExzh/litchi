@@ -51,6 +51,18 @@ struct Rules {
 const TEXT_OR_CLICK: &[&str] = &["text", "link", "tooltip"];
 const CLICK: &[&str] = &["link", "tooltip"];
 const REPLACEMENT_RULES: &[Rules] = &[
+    // A group click is a separate operation. Warning mode must never retry
+    // it on its own after dropping a requested group frame assignment.
+    Rules {
+        kinds: &[Kind::Group],
+        rules: &[
+            Rule::Covers("name", CLICK, Code::UnsupportedCapability),
+            Rule::Covers("height", CLICK, Code::UnsupportedCapability),
+            Rule::Covers("width", CLICK, Code::UnsupportedCapability),
+            Rule::Covers("x", CLICK, Code::UnsupportedCapability),
+            Rule::Covers("y", CLICK, Code::UnsupportedCapability),
+        ],
+    },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder, Kind::Group],
         rules: &[Rule::Covers(
@@ -60,7 +72,7 @@ const REPLACEMENT_RULES: &[Rules] = &[
         )],
     },
     Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Group, Kind::Picture],
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Picture],
         rules: &[Rule::Covers(
             "name",
             TEXT_OR_CLICK,
@@ -154,15 +166,6 @@ const REPLACEMENT_RULES: &[Rules] = &[
             Rule::Covers("flipH", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("flipV", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("rotation", TEXT_OR_CLICK, Code::UnsupportedProperty),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Group],
-        rules: &[
-            Rule::Covers("height", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("width", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("x", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("y", CLICK, Code::UnsupportedProperty),
         ],
     },
 ];
