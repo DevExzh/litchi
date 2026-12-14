@@ -4286,6 +4286,96 @@
     },
     {
       "subject": "operation",
+      "verb": "set",
+      "element": "placeholder",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "picture",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "table",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "chart",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "group",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "connector",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "ole",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "video",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "audio",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "media",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
       "verb": "add",
       "element": "notes",
       "context": "notes-page",

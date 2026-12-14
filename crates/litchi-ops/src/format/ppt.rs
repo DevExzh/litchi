@@ -133,6 +133,19 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     })
 }
 
+const fn stacking_gap(element: &'static str) -> GapSpec {
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element,
+            context: "stacking-order",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set zorder separately on one top-level drawing object",
+        reason: "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning.",
+    }
+}
+
 /// Operation gaps of the PPT write surface, listed in `capabilities()`.
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
@@ -155,16 +168,17 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         follow_up: "Use an opaque RGB color on a slide with a solid background",
         reason: "The slide needs one local background shape with a solid, opaque fill. Changing the color overrides the master background on this slide.",
     },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "set",
-            element: "shape",
-            context: "stacking-order",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "Set zorder separately on one top-level drawing object",
-        reason: "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning.",
-    },
+    stacking_gap("shape"),
+    stacking_gap("placeholder"),
+    stacking_gap("picture"),
+    stacking_gap("table"),
+    stacking_gap("chart"),
+    stacking_gap("group"),
+    stacking_gap("connector"),
+    stacking_gap("ole"),
+    stacking_gap("video"),
+    stacking_gap("audio"),
+    stacking_gap("media"),
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",

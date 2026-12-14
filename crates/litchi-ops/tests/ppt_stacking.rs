@@ -141,3 +141,29 @@ fn grouped_shapes_do_not_claim_a_slide_stacking_position() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn each_writable_stacking_position_exposes_its_restrictions() {
+    use litchi_ops::capabilities::{Capabilities, Subject};
+    let report = Capabilities::of(litchi_core::FileFormat::Ppt);
+    let mut count = 0;
+    for kind in report.elements() {
+        let writable = kind
+            .property(litchi_ops::Key::wire("zorder"))
+            .is_some_and(|p| p.set());
+        let gaps = report
+            .gaps()
+            .filter(|gap| {
+                gap.subject()
+                    == Subject::OperationWire {
+                        verb: "set",
+                        element: kind.name(),
+                        context: "stacking-order",
+                    }
+            })
+            .count();
+        assert_eq!(gaps, usize::from(writable), "{}", kind.name());
+        count += gaps;
+    }
+    assert_eq!(count, 11);
+}
