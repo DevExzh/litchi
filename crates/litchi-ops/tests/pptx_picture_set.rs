@@ -94,10 +94,13 @@ fn picture_frames_are_set() {
                 .code(),
             Code::InvalidValue
         );
-        let named = file
-            .set(PICTURE, props! { litchi_ops::Key::wire("name") => "Logo" })
-            .unwrap();
-        assert_eq!(prop(&named, PICTURE, "name").as_deref(), Some("Logo"));
+        // A picture is named at creation only.
+        assert_eq!(
+            file.set(PICTURE, props! { litchi_ops::Key::wire("name") => "Logo" })
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedProperty
+        );
     }
 }
 
@@ -189,7 +192,6 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
                         "contrast=-10",
                         "opacity=0.75",
                         "compressionState=print",
-                        "name=Portrait",
                     ][..],
                 ),
             )
@@ -206,7 +208,6 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
             ("contrast", "-10"),
             ("opacity", "0.75"),
             ("compressionState", "print"),
-            ("name", "Portrait"),
         ] {
             assert_eq!(
                 prop(&reopen(&changed, eager), PICTURE, key).as_deref(),

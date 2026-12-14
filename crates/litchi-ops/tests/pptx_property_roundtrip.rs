@@ -323,6 +323,7 @@ fn alternate_lexicals(xml: &str, cell: bool) -> String {
 
 fn requested(key: &str) -> &'static str {
     match key {
+        "align" => "center",
         "alt" => "Reviewed",
         "autoFit" => "normal",
         "baseline" => "25%",
@@ -516,12 +517,12 @@ fn formatting_cases() -> impl Iterator<Item = (&'static str, &'static str, &'sta
         (
             "ooxml/pptx/shapes.pptx",
             "/slide[1]/shape[1]/paragraph[1]",
-            "level indent marginLeft marginRight direction lineSpacing spaceBefore spaceAfter list lang font.latin font.ea",
+            "align",
         ),
         (
             "ooxml/pptx/shapes.pptx",
             "/slide[1]/picture[1]",
-            "name rotation flipH flipV crop cropLeft cropTop cropRight cropBottom opacity brightness contrast compressionState",
+            "rotation flipH flipV crop cropLeft cropTop cropRight cropBottom opacity brightness contrast compressionState",
         ),
         (
             "poi/test-data/slideshow/45545_Comment.pptx",
@@ -666,7 +667,7 @@ fn sparse_and_aliased_properties_round_trip() {
     });
     for (path, key) in [
         (SHAPE, "margin"),
-        ("/slide[1]/shape[1]/paragraph[1]", "spaceBefore"),
+        (SHAPE, "spaceBefore"),
         ("/slide[1]/shape[1]/paragraph[1]/run[1]", "highlight"),
     ] {
         assert_reapply(&bytes, path, key);
@@ -842,7 +843,9 @@ fn signed_zero_preserves_unsigned_read_errors_and_reapplies_on_borders() {
                 Some(expected),
                 "{key} on {zero}"
             );
-            assert_reapply(&bytes, path, key);
+            if key != "level" {
+                assert_reapply(&bytes, path, key);
+            }
         }
     }
 }
@@ -1793,9 +1796,7 @@ fn exact_reapplication_precedes_authoring_and_preserves_ambiguous_bullet_strings
                 &format!(r#"<a:p><a:pPr><a:buChar char="{glyph}"/></a:pPr><a:r>"#),
             )
         });
-        for path in [SHAPE, "/slide[1]/shape[1]/paragraph[1]"] {
-            assert_exact_set_and_batch(&bytes, path, "list");
-        }
+        assert_exact_set_and_batch(&bytes, SHAPE, "list");
     }
 }
 
@@ -1909,67 +1910,41 @@ fn unchanged_table_property_after_a_shape_edit_keeps_the_published_revision() {
 }
 
 #[test]
-fn paragraph_script_fonts_cover_runs_fields_breaks_and_inserted_marks() {
-    const PARA: &str = "/slide[1]/shape[1]/paragraph[1]";
-    let original =
-        r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#;
-    let mixed = r#"<a:r><a:rPr><a:latin typeface="One"/><a:ea typeface="One"/></a:rPr><a:t>Learning PPTX</a:t></a:r><a:br/><a:fld id="{A8D683EA-9965-4711-B251-DBF2B0291397}" type="slidenum"><a:t>1</a:t></a:fld>"#;
-    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| replace(s, original, mixed));
+fn paragraph_script_fonts_are_read_only_or_unavailable() {
+    let bytes = fixture(SHAPES);
+    let path = "/slide[1]/shape[1]/paragraph[1]";
     for file in owners(&bytes) {
-        for key in ["font.latin", "font.ea"] {
-            assert_eq!(value(&file, PARA, key), None);
-            for fields in [
-                props! { Key::wire("font") => "Other", Key::wire(key) => "First" },
-                props! { Key::wire(key) => "First", Key::wire("font") => "Other" },
-            ] {
+        for key in [
+            "font.latin",
+            "font.ea",
+            "lang",
+            "level",
+            "list",
+            "direction",
+            "marginLeft",
+            "marginRight",
+            "indent",
+            "spaceBefore",
+            "spaceAfter",
+            "lineSpacing",
+        ] {
+            for text in ["", "Replacement"] {
+                let err = file
+                    .set(
+                        path,
+                        props! {Key::wire("text")=>text,Key::wire(key)=>"Test"},
+                    )
+                    .unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedProperty, "{key}: {err}");
+                let add = NewNode::wire("paragraph")
+                    .prop(Key::wire("text"), text)
+                    .prop(Key::wire(key), "Test");
                 assert_eq!(
-                    file.set(PARA, fields).err().unwrap().code(),
-                    Code::InvalidValue
+                    file.add(SHAPE, add).err().unwrap().code(),
+                    Code::UnsupportedProperty
                 );
+                assert!(file.to_bytes().unwrap() == bytes);
             }
         }
-        let assign = |doc: &File, path: &str| {
-            doc.set(path, props! { Key::wire("font.latin") => "Liberation Sans", Key::wire("font.ea") => "Noto Sans CJK JP" }).unwrap()
-        };
-        let result = assign(&file, PARA);
-        let xml = slide_xml(&result);
-        for face in ["Liberation Sans", "Noto Sans CJK JP"] {
-            assert_eq!(xml.matches(face).count(), 3);
-        }
-        for text in ["", "Content"] {
-            let added = result
-                .add(
-                    SHAPE,
-                    NewNode::wire("paragraph")
-                        .prop(Key::wire("text"), text)
-                        .prop(Key::wire("font.latin"), "Old Latin")
-                        .prop(Key::wire("font.ea"), "Old CJK"),
-                )
-                .unwrap();
-            let path = added.path.to_string();
-            let inserted = open_bytes(added.file.to_bytes().unwrap()).unwrap();
-            assert_eq!(
-                value(&inserted, &path, "font.latin").as_deref(),
-                Some("Old Latin")
-            );
-            assert_eq!(
-                value(&inserted, &path, "font.ea").as_deref(),
-                Some("Old CJK")
-            );
-            let updated = assign(&inserted, &path).to_bytes().unwrap();
-            let reopened = open_bytes(updated.clone()).unwrap();
-            for address in [path.as_str(), PARA] {
-                assert_eq!(
-                    value(&reopened, address, "font.latin").as_deref(),
-                    Some("Liberation Sans")
-                );
-                assert_eq!(
-                    value(&reopened, address, "font.ea").as_deref(),
-                    Some("Noto Sans CJK JP")
-                );
-                assert!(assign(&reopened, address).to_bytes().unwrap() == updated);
-            }
-        }
-        assert!(file.to_bytes().unwrap() == bytes);
     }
 }

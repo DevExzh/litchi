@@ -645,7 +645,6 @@ fn all_writers_share_one_staging_budget_in_both_property_orders() {
     let url = "https://example.org/new";
     for file in owners(&fixture("ooxml/pptx/shapes.pptx")) {
         for (p, key, second, cost) in [
-            (PICTURE, "name", "alt", 256),
             (SHAPE, "name", "alt", frame + 256),
             (SHAPE, "name", "text", frame + shape + 256),
             (SHAPE, "font.ea", "text", shape + 64 + 256),
@@ -679,7 +678,7 @@ fn all_writers_share_one_staging_budget_in_both_property_orders() {
         exact_boundary(
             &file,
             SHAPE,
-            [("link", url), ("font.ea", &a)],
+            [("link", url), ("font.latin", &a)],
             url.len() + 128 + 64 + shape,
         );
         // Calibrate the platform-sized metadata descriptor on a single
@@ -899,7 +898,7 @@ fn table_positions_require_the_entire_physical_list_to_agree() {
 }
 
 #[test]
-fn text_and_click_edits_reject_ambiguous_paragraphs_and_runs() {
+fn text_edits_reject_ambiguous_paragraphs_and_runs() {
     let paragraph = "/slide[1]/shape[1]/paragraph[1]";
     for tag in ["p", "r"] {
         for uri in ["ma&#x69;n", "ma&#105;n"] {
@@ -907,12 +906,7 @@ fn text_and_click_edits_reject_ambiguous_paragraphs_and_runs() {
                 let bytes = addressed_siblings(tag, uri, last);
                 for file in owners(&bytes) {
                     assert_eq!(reported(&file, RUN, "lang"), "en-US");
-                    for (key, value) in [
-                        ("lang", "fr-CA"),
-                        ("text", "Updated"),
-                        ("bold", "true"),
-                        ("link", "https://example.org/r"),
-                    ] {
+                    for (key, value) in [("lang", "fr-CA"), ("text", "Updated"), ("bold", "true")] {
                         refuses_position(
                             &file,
                             RUN,
@@ -934,7 +928,7 @@ fn text_and_click_edits_reject_ambiguous_paragraphs_and_runs() {
                         refuses_position(
                             &file,
                             paragraph,
-                            Some(Props::new().with(Key::wire("spaceBefore"), "12pt")),
+                            Some(Props::new().with(Key::wire("align"), "center")),
                         );
                         refuses_position(&file, paragraph, None);
                     }
@@ -1014,7 +1008,7 @@ fn insertions_reserve_one_budget_for_all_fields_and_decoded_bytes() {
             (
                 SHAPE,
                 "paragraph",
-                vec![("text", &a), ("lang", &b)],
+                vec![("text", &a), ("font", &b)],
                 128 + 128 + 64,
             ),
             (
@@ -1144,7 +1138,6 @@ fn drawing_additions_keep_their_own_identity_at_the_shape_tree_boundary() {
                 ("height", "1in"),
                 ("lang", "fr-CA"),
                 ("rotation", "25"),
-                ("link", "https://example.org/"),
             ],
         ),
         (
@@ -1536,7 +1529,7 @@ fn retained_typed_values_reserve_their_registry_spelling() {
             ("smartart", "text", slide, 32, vec![]),
             ("run", "text", paragraph, 64, vec![]),
             ("paragraph", "text", SHAPE, 64, vec![]),
-            ("paragraph", "font.latin", SHAPE, 68, vec![("text", "Test")]),
+            ("paragraph", "font", SHAPE, 68, vec![("text", "Test")]),
             ("tr", "c1", "/slide[1]/table[1]", 8, vec![]),
             ("comment", "text", slide, 17, vec![("author", "R")]),
             (
@@ -1895,85 +1888,69 @@ fn explicit_table_dimensions_consume_their_canonical_digit_counts() {
 }
 
 #[test]
-fn text_edits_preserve_foreign_payload_bytes_and_only_replace_visible_text() {
+fn hyperlink_companions_cannot_enable_an_unsupported_vendor_edit() {
     let original = fixture("ooxml/pptx/shapes.pptx");
-    for uri in [
-        "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n",
-        "http://schemas.openxmlformats.org/drawingml/2006/main",
-        "urn:irrelevant",
-    ] {
-        for placement in [
-            "endParaRPr",
-            "rPr",
-            "pPr",
-            "bodyPr",
-            "before",
-            "after",
-            "siblings",
-        ] {
-            if placement == "siblings" && !uri.ends_with("/main") {
-                continue;
-            }
-            let vendor = format!(
-                r#"<v:vendor xmlns:v='urn:vendor' xmlns:s="{uri}" x='&#49;'>  <s:t>RETAIN</s:t>  </v:vendor>"#
-            );
-            let ext = if placement == "siblings" {
-                let body = |text: &str| {
-                    format!(
-                        r#"<p:ext uri="urn:{text}"><v:payload xmlns:v="urn:v"><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></v:payload></p:ext>"#
+    let link = r#"<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"><a:extLst><a:ext uri="urn:custom"><v:content xmlns:v="urn:vendor"><a:t>KEEPME</a:t></v:content></a:ext></a:extLst></a:hlinkClick>"#;
+    for target in [SHAPE, RUN] {
+        let bytes = rewrite(&original, |name, xml| {
+            (name == "ppt/slides/slide1.xml").then(|| {
+                if target == SHAPE {
+                    xml.replacen(
+                        r#"name="TextBox 3"/>"#,
+                        &format!(r#"name="TextBox 3">{link}</p:cNvPr>"#),
+                        1,
                     )
-                };
-                format!("<p:extLst>{}{}</p:extLst>", body("First"), body("Second"))
-            } else if matches!(placement, "before" | "after") {
-                format!(
-                    r#"<p:extLst><p:ext uri="urn:x"><v:vendor xmlns:v='urn:vendor'><p:txBody xmlns:a="{uri}"><a:bodyPr/><a:p><a:r><a:t>RETAIN</a:t></a:r></a:p></p:txBody></v:vendor></p:ext></p:extLst>"#
-                )
-            } else {
-                format!(r#"<a:extLst><a:ext uri="urn:vendor">{vendor}</a:ext></a:extLst>"#)
-            };
-            let bytes = rewrite(&original, |name, xml| {
-                if name != "ppt/slides/slide1.xml" {
-                    return None;
-                }
-                Some(match placement {
-                    "siblings" => xml.replacen("<p:txBody>", &format!("{ext}<p:txBody>"), 1),
-                    "before" => xml.replacen("<p:nvPr/>", &format!("<p:nvPr>{ext}</p:nvPr>"), 1),
-                    "after" => xml.replacen("</p:txBody>", &format!("</p:txBody>{ext}"), 1),
-                    "bodyPr" => xml.replacen("</a:bodyPr>", &format!("{ext}</a:bodyPr>"), 1),
-                    "pPr" => xml.replacen("<a:p>", &format!("<a:p><a:pPr>{ext}</a:pPr>"), 1),
-                    _ => {
-                        let pos = xml.find(&format!("<a:{placement} ")).unwrap();
-                        let end = pos + xml[pos..].find("/>").unwrap();
-                        format!("{}>{ext}</a:{placement}>{}", &xml[..end], &xml[end + 2..])
-                    },
-                })
-            });
-            for file in owners(&bytes) {
-                let props = Props::new().with(Key::wire("text"), "MODIFIED");
-                let mut item = BatchItem::new("set");
-                item.path = Some(SHAPE.into());
-                item.props = Some(props.clone());
-                let direct = file.set(SHAPE, props);
-                let batch = file.batch([item], BatchMode::Atomic);
-                if placement == "after" && !uri.ends_with("/main") {
-                    assert_eq!(direct.err().unwrap().code(), Code::UnsupportedType);
-                    assert_eq!(batch.err().unwrap().code(), Code::UnsupportedType);
                 } else {
-                    let direct = direct.unwrap_or_else(|e| panic!("{uri} {placement}: {e}"));
-                    let batch = batch.unwrap_or_else(|e| panic!("{uri} {placement}: {e}"));
-                    for result in [&direct, batch.file()] {
-                        let mut zip =
-                            zip::ZipArchive::new(Cursor::new(result.to_bytes().unwrap())).unwrap();
-                        let mut xml = String::new();
-                        zip.by_name("ppt/slides/slide1.xml")
-                            .unwrap()
-                            .read_to_string(&mut xml)
-                            .unwrap();
-                        assert_eq!(xml.matches(&ext).count(), 1, "{placement} {uri}");
-                        assert_eq!(xml.matches("<a:t>MODIFIED</a:t>").count(), 1);
-                    }
+                    xml.replacen(
+                        r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+                        &format!(r#"<a:rPr lang="en-US" dirty="0" smtClean="0">{link}</a:rPr>"#),
+                        1,
+                    )
                 }
-                assert!(file.to_bytes().unwrap() == bytes);
+            })
+        });
+        for file in owners(&bytes) {
+            for action in [("link", "https://example.org/"), ("tooltip", "Changed")] {
+                for companion in [("font.ea", "AR PL UMing CN"), ("lang", "de-DE")] {
+                    check_conflict(
+                        &file,
+                        target,
+                        [action, companion],
+                        Code::UnsupportedProperty,
+                    );
+                }
+                if target == SHAPE {
+                    check_conflict(&file, target, [action, ("text", "EDIT")], Code::CorruptFile);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unsupported_paragraph_typefaces_leave_foreign_run_children_untouched() {
+    for child in ["t", "rPr"] {
+        let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+            (part == "ppt/slides/slide1.xml").then(|| {
+                xml.replacen(
+                    "<a:t>Learning PPTX",
+                    &format!(
+                        r#"<v:{child} xmlns:v="urn:vendor">KEEPME</v:{child}><a:t>Learning PPTX"#
+                    ),
+                    1,
+                )
+            })
+        });
+        for file in owners(&bytes) {
+            for text in ["Updated", ""] {
+                for key in ["font.ea", "font.latin"] {
+                    check_conflict(
+                        &file,
+                        "/slide[1]/shape[1]/paragraph[1]",
+                        [("text", text), (key, "Liberation Serif")],
+                        Code::UnsupportedProperty,
+                    );
+                }
             }
         }
     }

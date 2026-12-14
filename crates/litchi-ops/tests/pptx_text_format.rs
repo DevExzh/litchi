@@ -303,9 +303,6 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
             )
             .unwrap();
         let updated = updated
-            .set(PARAGRAPH, wire_entries(&["level=4"][..]))
-            .unwrap();
-        let updated = updated
             .set(RUN, wire_entries(&["baseline=-12.345%"][..]))
             .unwrap();
         let updated = updated
@@ -326,7 +323,6 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
                 assert_eq!(prop(f, RUN, key).as_deref(), Some(expected), "{key}");
             }
             for (key, expected) in [
-                ("level", "4"),
                 ("indent", "-3pt"),
                 ("marginLeft", "12pt"),
                 ("marginRight", "4pt"),
@@ -372,7 +368,6 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
             &["autoFit=shape", "fontScale=70%"][..],
             &["fontScale=101%"],
             &["fontScale=0.9%"],
-            &["level=9"],
             &["list=unknown"],
             &["margin=1pt,2pt,3pt"],
             &["columns=17"],
@@ -382,11 +377,7 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
             &["lineSpacing=133x"],
             &["font=Arial", "font.ea=Calibri"],
         ] {
-            let target = if bad == ["level=9"] {
-                PARAGRAPH
-            } else {
-                "/slide[1]/shape[1]"
-            };
+            let target = "/slide[1]/shape[1]";
             let error = file
                 .set(target, wire_entries(bad))
                 .expect_err("invalid assignment");
@@ -473,7 +464,7 @@ fn drawing_names_and_text_properties_commit_together() {
                     wire_entries(&["name=Title box", "alt=A heading"][..]),
                 )?;
                 tx.set(
-                    PARAGRAPH,
+                    "/slide[1]/shape[1]",
                     wire_entries(&["spaceBefore=8pt", "direction=rtl"][..]),
                 )?;
                 tx.set(RUN, wire_entries(&["highlight=33AAFF"][..]))?;
@@ -593,7 +584,7 @@ fn list_categories_preserve_numbering_punctuation_and_character_glyphs_on_reappl
         let source = open(&fixture(), false);
         let edited = source
             .set(
-                PARAGRAPH,
+                "/slide[1]/shape[1]",
                 props! { litchi_ops::Key::wire("list") => scheme },
             )
             .unwrap();
@@ -609,7 +600,7 @@ fn list_categories_preserve_numbering_punctuation_and_character_glyphs_on_reappl
         assert!(std::str::from_utf8(xml).unwrap().contains(scheme));
         let again = reopened
             .set(
-                PARAGRAPH,
+                "/slide[1]/shape[1]",
                 props! {litchi_ops::Key::wire("list") => category},
             )
             .unwrap();

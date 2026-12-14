@@ -155,13 +155,7 @@ const RULES: &[Rules] = &[
         rules: &[Rule::Retain("link", "tooltip")],
     },
     Rules {
-        kinds: &[
-            Kind::Shape,
-            Kind::Placeholder,
-            Kind::Run,
-            Kind::Paragraph,
-            Kind::Cell,
-        ],
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Run, Kind::Cell],
         rules: &[Rule::Same("font", &["font.latin", "font.ea", "font.cs"])],
     },
     Rules {

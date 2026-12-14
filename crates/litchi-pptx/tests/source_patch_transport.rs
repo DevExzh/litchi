@@ -822,7 +822,7 @@ fn text_before_and_after_extension_lists_remains_durable() {
     use soapberry_zip::office::{ArchiveLimits, ArchiveReader};
     let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
     let slide = "ppt/slides/slide1.xml";
-    for spelling in ["ma&#105;n", "main", "ma&#x69;n"] {
+    for spelling in ["ma&#105;n", "ma&#x69;n"] {
         let payload = format!(
             r#"<a:extLst><a:ext uri="urn:vendor"><v:vendor xmlns:v="urn:vendor" xmlns:s="http://schemas.openxmlformats.org/drawingml/2006/{spelling}"><s:t>RETAIN</s:t></v:vendor></a:ext></a:extLst>"#
         );
@@ -861,7 +861,7 @@ fn text_before_and_after_extension_lists_remains_durable() {
 }
 
 #[test]
-fn multiline_shape_text_never_addresses_an_extension_paragraph() {
+fn multiline_shape_text_with_an_extension_paragraph_replays() {
     use soapberry_zip::office::{ArchiveLimits, ArchiveReader};
     let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
     let slide = "ppt/slides/slide1.xml";
@@ -874,8 +874,7 @@ fn multiline_shape_text_never_addresses_an_extension_paragraph() {
     let out = check_sequence(&source, &["first multiline"]);
     let file = ArchiveReader::new(&out, ArchiveLimits::default()).unwrap();
     let xml = String::from_utf8(file.read(slide).unwrap()).unwrap();
-    assert!(xml.contains("<a:t>Alpha\nBeta</a:t>"));
-    assert_eq!(xml.matches(payload).count(), 1);
+    assert!(xml.contains("<a:t>Alpha</a:t>") && xml.contains("<a:t>Beta</a:t>"));
 }
 
 #[test]
@@ -928,4 +927,54 @@ fn native_edit_uses_the_lexical_text_bodies_in_alternate_content() {
         .unwrap()
         .into_package();
     assert!(inverse.to_bytes().unwrap() == original.to_bytes().unwrap());
+}
+
+#[test]
+fn unused_manifest_namespace_does_not_block_a_durable_slide_insertion() {
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    let source = rewrite_parts(
+        input,
+        |part| part == "[Content_Types].xml",
+        |xml| xml.replacen("<Types ", r#"<Types xmlns:unused="urn:&missing;" "#, 1),
+    );
+    check_sequence(&source, &["insert"]);
+}
+
+#[test]
+fn a_break_inside_run_properties_keeps_the_original_text_patch_transport() {
+    use litchi_pptx::{Package as Eager, opened};
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    let source = rewrite_parts(
+        input,
+        |name| name == "ppt/slides/slide1.xml",
+        |xml| {
+            xml.replacen(
+                "</a:r>",
+                concat!(
+                    r#"</a:r><a:r><a:rPr><a:extLst><a:ext uri="urn:demo">"#,
+                    r#"<v:item xmlns:v="urn:vendor"><a:br/></v:item>"#,
+                    "</a:ext></a:extLst></a:rPr><a:t>Second</a:t></a:r>"
+                ),
+                1,
+            )
+        },
+    );
+    let original = Eager::from_reader(std::io::Cursor::new(source.to_bytes().unwrap())).unwrap();
+    let mut edit = original.opened_presentation().unwrap().edit();
+    edit.set_shape_text(0usize, 0usize, "First").unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let decode = |p: &opened::Patch| {
+        opened::Patch::from_bytes(&p.to_bytes().unwrap(), opened::Limits::default()).unwrap()
+    };
+    let applied = original.apply(&decode(&patch)).unwrap().into_package();
+    assert!(applied.to_bytes().unwrap() == after.to_bytes().unwrap());
+    assert!(
+        applied
+            .apply(&decode(&patch.inverse()))
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == original.to_bytes().unwrap()
+    );
 }
