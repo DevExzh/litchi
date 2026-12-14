@@ -302,6 +302,9 @@ fn inserted_drawing(record: &[u8]) -> Result<Option<InsertedDrawing>> {
     let Some(dg_container) = find_nested(record, &[PP_DRAWING, DG_CONTAINER])? else {
         return Ok(None);
     };
+    if dg_container[0] & 0x0f != 0x0f {
+        return Err(inventory::conflict());
+    }
     let mut drawing_id = None;
     let mut shape_ids = Vec::new();
     collect_drawing(dg_container, 0, &mut drawing_id, &mut shape_ids)?;
@@ -325,17 +328,20 @@ fn collect_drawing(
         let child = child?;
         match record_type(child)? {
             FDG => {
-                if depth != 0 || drawing_id.is_some() || child.len() != 16 {
+                if depth != 0 || drawing_id.is_some() || child.len() != 16 || child[0] & 0x0f != 0 {
                     return Err(inventory::conflict());
                 }
                 *drawing_id = Some(u32::from(u16::from_le_bytes([child[0], child[1]]) >> 4));
             },
             FSP => {
-                if child.len() != 16 {
+                if child.len() != 16 || child[0] & 0x0f != 2 {
                     return Err(inventory::conflict());
                 }
                 shape_ids.push(super::read_payload_u32(payload(child)?, 0)?);
             },
+            // A damaged group or shape container could otherwise hide live
+            // IDs from the recursive walk.
+            0xf003 | 0xf004 if child[0] & 0x0f != 0x0f => return Err(inventory::conflict()),
             _ if child[0] & 0x0F == 0x0F => {
                 collect_drawing(child, depth + 1, drawing_id, shape_ids)?;
             },

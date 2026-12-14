@@ -28,7 +28,10 @@ struct Inventory {
 impl Inventory {
     fn new(group: DrawingGroup, remaining: usize) -> Result<Self> {
         if group.spid_max > MAX_SPID
-            || group.clusters.iter().any(|&(id, _)| id > MAX_DRAWING_ID)
+            || group
+                .clusters
+                .iter()
+                .any(|&(id, used)| id > MAX_DRAWING_ID || used > CLUSTER_SIZE)
             || group.next_cluster() > MAX_SPID / CLUSTER_SIZE + 1
         {
             return Err(conflict());
@@ -73,7 +76,7 @@ impl Inventory {
                 .get(slot as usize)
                 .ok_or_else(conflict)?;
             if owner != id
-                || shape % CLUSTER_SIZE > used
+                || shape % CLUSTER_SIZE >= used
                 || shape > self.group.spid_max
                 || !self.shapes.insert(shape)
             {
@@ -278,6 +281,17 @@ mod tests {
             )
             .unwrap()
         };
+        let mut short = inventory.group.clone();
+        short.clusters[0].1 = 1;
+        // The background is the second shape. Its slot cannot still be free.
+        assert!(matches!(
+            Inventory::new(short.clone(), 100)
+                .unwrap()
+                .claim(1, &slide(1, 1024), &[T::Slide]),
+            Err(Error::Refused(_))
+        ));
+        short.clusters[0].1 = CLUSTER_SIZE + 1;
+        assert!(matches!(Inventory::new(short, 100), Err(Error::Refused(_))));
         inventory.claim(1, &slide(1, 1024), &[T::Slide]).unwrap();
         assert!(matches!(
             inventory.claim(2, &slide(1, 3072), &[T::Slide]),
