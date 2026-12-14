@@ -73,15 +73,16 @@ fn title_requires_matching_layout_master_and_text_roles() {
         &[(9247, 0xef000d, 0xef000e), (9369, 0xef000e, 0xef000d)],
     ));
     for field in [
-        (9243, 0, 1),           // title assigned to the body slot
-        (9365, 1, 0),           // another shape claims the title slot
-        (9243, 0, u32::MAX),    // no layout position
-        (9041, 0x0e0d, 0x0d0e), // conflicting SlideAtom hints
-        (9207, 8194, 8195),     // inherits the body shape
-        (9207, 8194, 14338),    // title shape of a different master
-        (3724, 0, 1),           // master title in the wrong slot
-        (9169, 0x220, 0x228),   // deleted shape
-        (1339, 0, 1),           // TextHeaderAtom declares body text
+        (9243, 0, 1),                   // title assigned to the body slot
+        (9365, 1, 0),                   // another shape claims the title slot
+        (9243, 0, u32::MAX),            // no layout position
+        (9041, 0x0e0d, 0x0d0e),         // conflicting SlideAtom hints
+        (9207, 8194, 8195),             // inherits the body shape
+        (9207, 8194, 14338),            // title shape of a different master
+        (3724, 0, 1),                   // master title in the wrong slot
+        (9157, 0xf00a0012, 0xf00a04b2), // a picture frame
+        (9169, 0x220, 0x228),           // deleted shape
+        (1339, 0, 1),                   // TextHeaderAtom declares body text
     ] {
         rejected(patched(MASTERS, &[field]));
     }
@@ -310,25 +311,15 @@ fn master_reassignment_uses_the_new_master_for_color_and_title() {
 }
 
 #[test]
-fn inline_titles_must_agree_with_an_unassigned_blank_layout() {
+fn an_inline_heading_has_no_outline_to_edit() {
     const TEXT: &[u8] =
         include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    rejected(TEXT.to_vec());
     let package = Package::from_bytes(TEXT).unwrap();
     let mut edit = package.edit().unwrap();
-    edit.set_slide_title(Position::new(0), TITLE).unwrap();
-    let after = edit.commit().unwrap().into_package();
-    let reader = after.presentation().unwrap();
-    let slide = reader.slide_at(0).unwrap().unwrap();
-    assert_eq!(
-        slide
-            .title_placeholder()
-            .unwrap()
-            .unwrap()
-            .1
-            .text()
-            .unwrap(),
-        TITLE
-    );
+    edit.set_slide_title(Position::new(0), "Native PowerPoint feature fixture")
+        .unwrap();
+    assert!(edit.commit().unwrap().patch().is_noop());
     // A body header inside the title textbox, or an assigned slot in a
     // layout with no slots, invalidates the binding.
     rejected(patched(TEXT, &[(57204, 6, 1)]));
@@ -416,4 +407,68 @@ fn a_missing_title_master_background_follows_the_main_master_only_when_enabled()
     );
     assert_eq!(edit.operation_count(), 0);
     assert!(edit.commit().unwrap().patch().is_noop());
+}
+
+#[test]
+fn distinct_but_permuted_outline_references_cannot_target_the_subtitle() {
+    // Both shapes have unique references. Swapping the two header
+    // instances as well makes the second physical body look like a title.
+    let mut fields = vec![
+        (5256, 0, 1),
+        (5378, 1, 0),
+        (9605, 0x0f9f0000, 0x0f9f0010),
+        (9645, 0x0f9f0010, 0x0f9f0000),
+        (9653, 5, 6),
+    ];
+    let conflicting = patched(BASIC, &fields);
+    let source = Package::from_bytes(&conflicting).unwrap();
+    let reader = source.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    // The read projection still follows the original outline reference.
+    assert_eq!(
+        slide
+            .title_placeholder()
+            .unwrap()
+            .unwrap()
+            .1
+            .text()
+            .unwrap(),
+        slide.outline_text_bodies()[1].text().unwrap()
+    );
+    rejected(conflicting);
+
+    // Retype the sibling's placeholder atom as a CString. An ordinary
+    // text shape with the other reference cannot resolve the ambiguity.
+    fields.push((5348, 0x00080bc3, 0x00080fba));
+    rejected(patched(BASIC, &fields));
+    // Even giving the first physical body a subtitle role does not fix
+    // the disagreement between the physical ordinal and instance.
+    fields.push((9613, 6, 5));
+    rejected(patched(BASIC, &fields));
+}
+
+#[test]
+fn a_title_requires_a_unique_complete_outline_directory() {
+    for field in [
+        (9645, 0x0f9f0010, 0x0f9f0000), // duplicate header instance
+        (9645, 0x0f9f0010, 0x0f9f0020), // noncontiguous header instance
+        (9653, 5, 6),                   // another title body
+        (9593, 2, 3),                   // declared text count disagrees
+        (5378, 1, 9),                   // sibling points outside the slide list
+    ] {
+        rejected(patched(BASIC, &[field]));
+    }
+    // The other shape claims the heading's master placeholder or text ID.
+    rejected(patched(MASTERS, &[(9329, 8195, 8194)]));
+    rejected(patched(MASTERS, &[(9311, 0x00ef79b8, 0x00ef78e0)]));
+}
+#[test]
+fn a_malformed_anchor_cannot_publish_a_title_change() {
+    let bytes = patched(MASTERS, &[(9169, 0x220, 0x20)]);
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let error = file
+        .set(PATH, wire_entries(&["title=One title only"][..]))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::CorruptFile);
+    assert!(file.to_bytes().unwrap() == bytes);
 }

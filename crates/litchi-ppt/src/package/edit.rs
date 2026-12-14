@@ -636,8 +636,9 @@ impl Edit {
 
     /// Replace the single title of an existing slide.
     ///
-    /// The physical placeholder, its layout slot, the master and the
-    /// text body must agree. The title cannot share an outline body.
+    /// A change requires the unique title placeholder in slot zero to
+    /// reference the first outline body. The layout, master, text roles
+    /// and header instances must agree. Inline titles are read-only.
     ///
     /// # Errors
     ///

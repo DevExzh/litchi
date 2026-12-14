@@ -156,7 +156,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Set title separately using one nonempty line without outer whitespace",
-        reason: "The title placeholder must match its layout slot, master and text role. Its text body must belong to that shape alone.",
+        reason: "Changing the title requires a unique placeholder in the first layout slot, a matching master and an exclusive first outline body. Outline references, header positions and text roles must agree. Inline titles are read-only.",
     },
     GapSpec {
         subject: Subject::OperationWire {

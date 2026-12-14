@@ -160,9 +160,13 @@ impl Placeholders {
     }
 }
 
-/// Locate the physical scalar, even when unrelated secondary tables exist.
-/// A second hspMaster or an opaque representation is not a safe rewrite.
 fn master_field(shape: &[u8]) -> Result<Option<(usize, u32)>> {
+    scalar_field(shape, 0x0301)
+}
+
+/// Locate one scalar across all property tables. Refuse duplicate,
+/// complex or picture-backed owners.
+fn scalar_field(shape: &[u8], property: u16) -> Result<Option<(usize, u32)>> {
     let mut at = wire::HEADER_LEN;
     let mut field = None;
     for child in wire::children(shape)? {
@@ -174,8 +178,8 @@ fn master_field(shape: &[u8]) -> Result<Option<(usize, u32)>> {
                 .ok_or_else(ambiguous)?;
             for (i, entry) in entries.chunks_exact(6).enumerate() {
                 let opid = u16::from_le_bytes([entry[0], entry[1]]);
-                if opid & 0x3fff == 0x0301 {
-                    if field.is_some() || opid != 0x0301 {
+                if opid & 0x3fff == property {
+                    if field.is_some() || opid != property {
                         return Err(ambiguous());
                     }
                     field = Some((at + 10 + i * 6, super::read_payload_u32(entry, 2)?));
