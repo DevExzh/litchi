@@ -8,21 +8,9 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-[features]
-default = ["macros"]
-macros = ["dep:xml-minifier-macros"]
-
 [dependencies]
 quick-xml = { workspace = true }
-xml-minifier-macros = { workspace = true, optional = true }
-
-[[example]]
-name = "minify_file"
-required-features = ["macros"]
-
-[[test]]
-name = "ooxml_assets"
-required-features = ["macros"]
+xml-minifier-macros = { workspace = true }
 
 [lints]
 workspace = true

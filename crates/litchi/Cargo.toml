@@ -134,7 +134,7 @@ ole = ["dep:litchi-ole-common"]
 opc = ["dep:litchi-opc", "litchi-ops?/opc"]
 ooxml-common = ["dep:litchi-ooxml-common"]
 drawingml = ["dep:litchi-drawingml"]
-odf-common = ["dep:litchi-odf-common", "litchi-odf-common/sign"]
+odf-common = ["dep:litchi-odf-common"]
 sheet = ["dep:litchi-sheet"]
 # Delimited (CSV/TSV/PRN), SYLK, DIF and fixed-width text workbooks.
 sheet-text = ["sheet", "dep:litchi-sheet-text"]

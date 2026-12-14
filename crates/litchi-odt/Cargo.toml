@@ -14,7 +14,7 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 fast-float2 = { workspace = true }
 litchi-core = { workspace = true }
-litchi-odf-common = { workspace = true, features = ["sign"] }
+litchi-odf-common = { workspace = true, default-features = false }
 memchr = { workspace = true }
 phf = { workspace = true }
 quick-xml = { workspace = true }
@@ -22,7 +22,7 @@ same-file = { workspace = true }
 serde_json = { workspace = true }
 soapberry-zip = { workspace = true }
 tempfile = { workspace = true }
-xml-minifier = { workspace = true, features = ["macros"] }
+xml-minifier = { workspace = true, default-features = false }
 zeroize = { workspace = true }
 
 [dev-dependencies]

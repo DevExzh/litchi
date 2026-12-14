@@ -95,15 +95,6 @@ use its module on its own.
 | `all-formats` | `office` |
 | `all` | every format and every capability above |
 
-## XML support crates
-
-- `litchi-odf-common` enables `sign` by default for document signing and
-  verification. Disabling default features keeps signature metadata readable
-  without compiling XML canonicalization. The `litchi` facade enables this
-  support with `odf-common`.
-- `xml-minifier` enables `macros` by default for compile-time XML templates.
-  Consumers that only audit XML can disable default features.
-
 ## System requirements
 
 - **iWork formats** (`pages`, `keynote`, `numbers`, `iwork`) compile Protocol

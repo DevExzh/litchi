@@ -3,7 +3,6 @@ use litchi_odf_common::core::{
     OwnedPackage, PackageCompression, PackageWriter, PackageWriterError, StreamingArchiveLimits,
     Structure,
 };
-#[cfg(feature = "sign")]
 use litchi_odf_common::signature::{DocumentSigner, SignatureAlgorithm};
 use sha2::{Digest, Sha256};
 use soapberry_zip::office::ArchiveReader;
@@ -12,9 +11,7 @@ use std::io::{self, Cursor, Read, Write};
 use std::rc::Rc;
 
 const MIME: &str = "application/vnd.oasis.opendocument.text";
-#[cfg(feature = "sign")]
 const RSA_KEY: &[u8] = include_bytes!("fixtures/signatures/rsa-key.pk8");
-#[cfg(feature = "sign")]
 const RSA_CERT: &[u8] = include_bytes!("fixtures/signatures/rsa-cert.der");
 
 fn payload() -> Vec<u8> {
@@ -171,7 +168,6 @@ impl Write for NestedFailingSink {
     }
 }
 
-#[cfg(feature = "sign")]
 fn signer() -> DocumentSigner {
     DocumentSigner::from_pkcs8_der(
         SignatureAlgorithm::RsaSha256,
@@ -528,7 +524,7 @@ fn duplicate_and_xml_refusals_do_not_emit_new_member_headers() {
 }
 
 #[test]
-fn encryption_is_refused_before_streamed_member_output() {
+fn encryption_and_signing_are_refused_before_streamed_member_output() {
     let encrypted_bytes = Rc::new(RefCell::new(Vec::new()));
     let mut encrypted = PackageWriter::with_writer(
         ShortSink {
@@ -551,11 +547,7 @@ fn encryption_is_refused_before_streamed_member_output() {
         .unwrap_err();
     assert!(matches!(encrypted_error, PackageWriterError::Core(_)));
     assert_eq!(encrypted_bytes.borrow().len(), encrypted_before);
-}
 
-#[cfg(feature = "sign")]
-#[test]
-fn signing_is_refused_before_streamed_member_output() {
     let signed_bytes = Rc::new(RefCell::new(Vec::new()));
     let mut signed = PackageWriter::with_writer(
         ShortSink {

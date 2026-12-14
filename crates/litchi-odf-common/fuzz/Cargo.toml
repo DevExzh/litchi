@@ -10,7 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4.13"
-litchi-odf-common = { path = "..", default-features = false }
+litchi-odf-common = { path = ".." }
 
 [[bin]]
 name = "scan_xml"

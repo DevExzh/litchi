@@ -19,7 +19,6 @@ smallvec = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-litchi-odf-common = { workspace = true, features = ["sign"] }
 tempfile = { workspace = true }
 zip = { workspace = true }
 
