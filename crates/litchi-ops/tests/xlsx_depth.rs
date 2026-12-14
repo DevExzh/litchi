@@ -829,7 +829,7 @@ fn limited<'a, const N: usize>(
     let before = file.to_bytes().unwrap();
     let result = file.edit_with_options(options, |e| e.set(path, assignments));
     assert_eq!(
-        result.err().expect("assignment over budget").code(),
+        result.expect_err("assignment over budget").code(),
         Code::LimitExceeded
     );
     assert_eq!(file.to_bytes().unwrap(), before);
@@ -1020,8 +1020,8 @@ fn moving_a_note_requires_exclusive_comments_and_vml_parts() {
         for (comments, vml) in [(true, true), (false, true), (true, false)] {
             let mut package =
                 OpcPackage::from_bytes(&source.to_bytes().unwrap(), Default::default()).unwrap();
-            let first = PackURI::new(&format!("/xl/worksheets/sheet1.{suffix}")).unwrap();
-            let second = PackURI::new(&format!("/xl/worksheets/sheet2.{suffix}")).unwrap();
+            let first = PackURI::new(format!("/xl/worksheets/sheet1.{suffix}")).unwrap();
+            let second = PackURI::new(format!("/xl/worksheets/sheet2.{suffix}")).unwrap();
             let owner = package.get_part(&first).unwrap();
             let blob = owner.blob().to_vec();
             let links = owner
@@ -1205,6 +1205,7 @@ fn drawing_aliases_never_produce_a_second_text_or_marker() {
         assert_eq!(chart.to_bytes().unwrap(), before);
         for update in [
             r#"<a:t xmlns:a="urn:misbound">Test &amp; 1</a:t>"#,
+            r#"<alien:t xmlns:alien="urn:foreign">Test &amp; 1</alien:t>"#,
             r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/200&#54;"><m:Choice xmlns:f="urn:future" Requires="f"><a:t>Other</a:t></m:Choice><m:Fallback><a:t>Test &amp; 1</a:t></m:Fallback></m:AlternateContent>"#,
         ] {
             let unsafe_shape = change_xml(&shape, DRAWING, |xml| {

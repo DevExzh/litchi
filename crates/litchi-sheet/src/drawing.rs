@@ -164,7 +164,7 @@ impl Layout {
             return Err(Unsupported);
         }
         let root = self.root.as_mut().ok_or(Unsupported)?;
-        root.resolve(&mut Vec::new(), None)
+        root.resolve(&mut Vec::new(), None, false)
     }
 
     /// Index the end tag paired by the host reader.
@@ -280,6 +280,7 @@ impl Node {
         &'a mut self,
         bindings: &mut Vec<(&'a str, &'a str)>,
         parent: Option<&str>,
+        in_extension: bool,
     ) -> Result<()> {
         let outer = bindings.len();
         for (key, value) in &self.attrs {
@@ -319,8 +320,21 @@ impl Node {
                 }
                 None
             },
-            None if !prefix.is_empty() => return Err(Unsupported),
-            _ => None,
+            Some("http://schemas.openxmlformats.org/markup-compatibility/2006")
+                if matches!(local, "Choice" | "Fallback")
+                    && parent.is_some_and(|p| p.rsplit(':').next() == Some("AlternateContent")) =>
+            {
+                None
+            },
+            Some("http://schemas.microsoft.com/office/drawing/2007/8/2/chart")
+                if local == "style" =>
+            {
+                None
+            },
+            // Unknown extension payloads are copied intact. Outside an
+            // extension, a foreign name may shadow a projected local name.
+            Some(_) if in_extension => None,
+            _ => return Err(Unsupported),
         };
         if let Some(key) = canonical {
             if prefix != key {
@@ -335,8 +349,9 @@ impl Node {
         } else if matches!(prefix, "a" | "c" | "xdr") {
             return Err(Unsupported);
         }
+        let extension = in_extension || matches!(self.name.as_str(), "a:ext" | "c:ext" | "xdr:ext");
         for child in &mut self.children {
-            child.resolve(bindings, Some(&self.name))?;
+            child.resolve(bindings, Some(&self.name), extension)?;
         }
         bindings.truncate(outer);
         Ok(())
