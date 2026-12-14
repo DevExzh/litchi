@@ -1026,3 +1026,40 @@ fn moving_a_note_requires_exclusive_comments_and_vml_parts() {
         }
     }
 }
+
+#[test]
+fn chart_intervals_require_whole_subdivisions_including_stored_values() {
+    for format in EXCEL {
+        let book = chart_book(format);
+        let original = book.to_bytes().unwrap();
+        let pair = |minor| {
+            book.set(VALUE_AXIS,props!{Key::wire("majorUnit")=>10,Key::wire("minorUnit")=>minor,Key::wire("minorGridlines")=>true})
+        };
+        for minor in [3, 4, 11] {
+            assert!(pair(minor).is_err());
+        }
+        let changed = pair(2).unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let read = reopen(&changed, mode);
+            assert_eq!(
+                property(&read, VALUE_AXIS, "minorUnit").as_deref(),
+                Some("2")
+            );
+            assert!(
+                read.set(VALUE_AXIS, props! {Key::wire("minorUnit")=>4})
+                    .is_err()
+            );
+            assert!(
+                read.set(VALUE_AXIS, props! {Key::wire("majorUnit")=>7})
+                    .is_err()
+            );
+            if format == FileFormat::Xlsb {
+                assert!(
+                    read.set("/Line_013/chart[1]", props! {Key::wire("majorUnit")=>7})
+                        .is_err()
+                );
+            }
+        }
+        assert_eq!(book.to_bytes().unwrap(), original);
+    }
+}

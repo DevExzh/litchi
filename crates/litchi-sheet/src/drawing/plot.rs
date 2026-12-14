@@ -231,15 +231,41 @@ impl Axis {
             if n.name != "c:valAx" || n.required("c:scaling")?.child("c:logBase")?.is_some() {
                 return Err(Unsupported);
             }
+            // Calc stores the minor spacing as a whole number of equal
+            // subdivisions. Check the effective pair, including an unchanged
+            // interval, before changing either XML element.
+            let interval = |name, supplied: Option<f64>| -> Result<Option<f64>> {
+                let value = match (supplied, n.child(name)?) {
+                    (Some(v), _) => v,
+                    (None, Some(tag)) => tag
+                        .attr("val")
+                        .ok_or(Unsupported)?
+                        .parse::<f64>()
+                        .map_err(|_| Unsupported)?,
+                    (None, None) => return Ok(None),
+                };
+                if !(1e-12..=1e12).contains(&value) {
+                    return Err(Unsupported);
+                }
+                Ok(Some(value))
+            };
+            let major = interval(ORDER[15], self.major_unit)?;
+            if let Some(minor) = interval(ORDER[16], self.minor_unit)? {
+                let divisions = major.ok_or(Unsupported)? / minor;
+                let whole = divisions.round();
+                if !(2.0..=10.0).contains(&whole)
+                    || (whole - divisions).abs() > f64::EPSILON * whole
+                {
+                    return Err(Unsupported);
+                }
+            }
             for (pos, value) in [(15, self.major_unit), (16, self.minor_unit)] {
                 if let Some(v) = value {
-                    if !(1e-12..=1e12).contains(&v) {
-                        return Err(Unsupported);
+                    if n.value(ORDER[pos])?.and_then(|s| s.parse::<f64>().ok()) == Some(v) {
+                        continue;
                     }
-                    if n.value(ORDER[pos])?.and_then(|s| s.parse::<f64>().ok()) != Some(v) {
-                        n.ensure(ORDER[pos], &ORDER[pos + 1..])?
-                            .set("val", v.to_string());
-                    }
+                    n.ensure(ORDER[pos], &ORDER[pos + 1..])?
+                        .set("val", v.to_string());
                 }
             }
         }
