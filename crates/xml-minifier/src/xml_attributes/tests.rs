@@ -534,3 +534,18 @@ fn a_small_set_stays_linear() {
     assert_eq!(seen.linear.len(), QUICK_XML_LINEAR_NAMES);
     assert!(seen.ordered.is_empty());
 }
+
+#[test]
+fn long_tags_start_with_the_bounded_linear_check() {
+    for length in [super::INLINE_TAG_BYTES, super::INLINE_TAG_BYTES + 1] {
+        let content = format!("e a='{}'", "x".repeat(length - 6));
+        let tag = tag(&content);
+        assert_eq!(tag.len(), length);
+        assert_eq!(
+            matches!(tag.checked_attributes().phase, super::Phase::Inline { .. }),
+            length <= super::INLINE_TAG_BYTES
+        );
+        assert_same(&format!("{content} a=bad"));
+        assert_same(&format!("{content} {} n4='again'", names(40).join(" ")));
+    }
+}

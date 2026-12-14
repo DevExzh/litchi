@@ -42,6 +42,11 @@ const QUICK_XML_LINEAR_NAMES: usize = 32;
 // Keep Phase within two machine words, including on 32-bit targets.
 const INLINE_NAMES: usize = 2 * size_of::<usize>() - 2;
 
+// Long tags often carry more names than fit inline. Start them with the
+// bounded linear check so they never need to replay the prefix. This also
+// keeps every inline offset representable as a byte.
+const INLINE_TAG_BYTES: usize = 128;
+
 /// Bounded attribute iteration for quick-xml start tags.
 pub trait BytesStartExt {
     /// Iterate the tag's attributes as `BytesStart::attributes` does, up to
@@ -110,14 +115,22 @@ struct OwnCheck<'a> {
 
 impl<'a> CheckedAttributes<'a> {
     #[inline]
+    #[allow(clippy::disallowed_methods)]
     fn new(tag: &'a BytesStart<'a>) -> Self {
-        Self {
-            tag,
-            attributes: tag.unchecked_attributes(),
-            phase: Phase::Inline {
+        let mut attributes = tag.attributes();
+        let phase = if tag.len() <= INLINE_TAG_BYTES {
+            attributes.with_checks(false);
+            Phase::Inline {
                 used: 0,
                 names: [0; INLINE_NAMES],
-            },
+            }
+        } else {
+            Phase::QuickXml(0)
+        };
+        Self {
+            tag,
+            attributes,
+            phase,
         }
     }
 
