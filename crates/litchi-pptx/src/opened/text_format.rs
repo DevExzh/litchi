@@ -2027,43 +2027,6 @@ pub(super) fn rewrite_run(
     rewrite_scoped_run(run, properties, text, None)
 }
 
-/// Apply the other assignments to the same physical run as the click.
-/// The click splice can change the run's length but never its start.
-pub(super) fn rewrite_linked_run(
-    xml: &mut Vec<u8>,
-    span: Range<usize>,
-    assignment: &TextAssignment<'_>,
-    max_text_bytes: usize,
-    max_output_bytes: usize,
-) -> Result<()> {
-    validate(assignment)?;
-    let mut properties = assignment.properties;
-    let size = properties.text.map_or(0, str::len);
-    if size > max_text_bytes {
-        return Err(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextBytes),
-            observed: size,
-            maximum: max_text_bytes,
-        });
-    }
-    properties.strict = strict_part(xml)?;
-    let scope = crate::table::shape::navigation_scope(xml, span.start)?;
-    let run = xml
-        .get(span.clone())
-        .ok_or_else(|| invalid("invalid hyperlink run range"))?;
-    let replaced = rewrite_scoped_run(run, &properties, properties.text, Some(&scope))?;
-    let size = (xml.len() - run.len()).saturating_add(replaced.len());
-    if size > max_output_bytes {
-        return Err(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-            observed: size,
-            maximum: max_output_bytes,
-        });
-    }
-    xml.splice(span, replaced);
-    Ok(())
-}
-
 fn rewrite_scoped_run(
     run: &[u8],
     properties: &TextProperties<'_>,

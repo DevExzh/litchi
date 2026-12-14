@@ -46,6 +46,8 @@ struct Rules {
     rules: &'static [Rule],
 }
 
+const CLICK: &[&str] = &["link", "tooltip"];
+
 const RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Slide],
@@ -54,6 +56,92 @@ const RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Equation],
         rules: &[Rule::Exclusive(&["latex", "omml", "mtef"])],
+    },
+    // Click assignments use only the original companion properties.
+    Rules {
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Group],
+        rules: &[
+            Rule::Covers("alt", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("name", CLICK, Code::UnsupportedProperty),
+        ],
+    },
+    Rules {
+        kinds: &[Kind::Shape, Kind::Placeholder],
+        rules: &[
+            Rule::Covers("autoFit", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("cmpd", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("columns", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("direction", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("fontScale", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("headEnd", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("indent", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("line", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineAlign", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineCap", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineDash", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineJoin", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineSpacing", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineWidth", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("list", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lnSpcReduction", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("margin", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("marginLeft", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("marginRight", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("miterLimit", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("spaceAfter", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("spaceBefore", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("tailEnd", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("textDirection", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("valign", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("wrap", CLICK, Code::UnsupportedProperty),
+        ],
+    },
+    Rules {
+        kinds: &[Kind::Run],
+        rules: &[Rule::Covers("baseline", CLICK, Code::UnsupportedProperty)],
+    },
+    Rules {
+        kinds: &[Kind::Picture],
+        rules: &[
+            Rule::Covers("brightness", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("compressionState", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("contrast", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("crop", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("cropBottom", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("cropLeft", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("cropRight", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("cropTop", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("opacity", CLICK, Code::UnsupportedProperty),
+        ],
+    },
+    Rules {
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Run],
+        rules: &[
+            Rule::Covers("cap", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("font.cs", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("font.ea", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("highlight", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("kern", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lang", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("spacing", CLICK, Code::UnsupportedProperty),
+        ],
+    },
+    Rules {
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Picture, Kind::Group],
+        rules: &[
+            Rule::Covers("flipH", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("flipV", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("rotation", CLICK, Code::UnsupportedProperty),
+        ],
+    },
+    Rules {
+        kinds: &[Kind::Group],
+        rules: &[
+            Rule::Covers("height", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("width", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("x", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("y", CLICK, Code::UnsupportedProperty),
+        ],
     },
     Rules {
         kinds: &[

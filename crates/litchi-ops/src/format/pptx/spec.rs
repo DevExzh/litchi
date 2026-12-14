@@ -2914,7 +2914,13 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             match setter {
                 Some(setter) => Entry {
                     spec,
-                    access: Access::SetAndAdd(setter),
+                    // Pictures are named at creation only, as in OfficeCLI;
+                    // their frame, alternative text and image are also set.
+                    access: if matches!(setter, PictureSetter::Name) {
+                        Access::Add(setter)
+                    } else {
+                        Access::SetAndAdd(setter)
+                    },
                     constraint: match setter {
                         PictureSetter::Drawing(key) => drawing_constraint(key),
                         _ => bounds_constraint(spec.name, 1),

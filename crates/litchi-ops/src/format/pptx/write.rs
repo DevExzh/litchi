@@ -432,7 +432,7 @@ impl Pptx {
         {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_click(&target, &props, total, request)? {
+        if let Some(commit) = self.try_set_click(&target, &props, total)? {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_picture(
