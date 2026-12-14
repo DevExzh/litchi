@@ -345,6 +345,16 @@ pub(crate) fn apply_durable(
 /// edit. Client data and text boxes contain nested PPT records even when
 /// their OfficeArt headers describe atoms.
 pub(super) fn check_drawing(drawing: &[u8], limits: crate::SourceLimits) -> Result<usize> {
+    inspect_shape_atoms(drawing, limits, |_| Ok(()))
+}
+
+/// Visit every physical FSP, including group headers and the background,
+/// under the same record and depth budget as structural admission.
+pub(super) fn inspect_shape_atoms(
+    drawing: &[u8],
+    limits: crate::SourceLimits,
+    mut visit: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<usize> {
     use crate::record_wire as wire;
     let mut stack = vec![(drawing, false)];
     let mut remaining = limits.max_events();
@@ -360,6 +370,7 @@ pub(super) fn check_drawing(drawing: &[u8], limits: crate::SourceLimits) -> Resu
             .checked_sub(1)
             .ok_or_else(|| PackageError::ResourceLimit("PPT structural drawing records".into()))?;
         if !host && ty == 0xf00a {
+            visit(&bytes[..wire::HEADER_LEN + payload.len()])?;
             shapes += 1;
         }
         stack.push((rest, host));

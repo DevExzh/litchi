@@ -911,9 +911,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         else {
             return Ok(u128::MAX);
         };
-        // The title projection is descriptive. Only the native editor can
-        // prove that it names a unique, editable title body, even for no-ops.
-        if kind == Kind::Slide && spec.name == "title" {
+        // The projected fill can be dormant under a master. The title
+        // projection does not prove exclusive text ownership. The native
+        // editors check both cases before deciding whether a set is a no-op.
+        if kind == Kind::Slide && matches!(spec.name, "title" | "background") {
             mask |= 1 << i;
             continue;
         }

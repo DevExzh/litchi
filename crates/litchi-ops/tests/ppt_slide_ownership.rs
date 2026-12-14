@@ -152,3 +152,107 @@ fn a_readable_title_is_not_proof_of_exclusive_ownership() {
     assert!(result.is_err());
     assert!(file.to_bytes().unwrap() == bytes);
 }
+
+fn projected(file: &litchi_ops::File) -> String {
+    file.get(PATH)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "background")
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+fn background(input: &[u8], rgb: [u8; 3], changes: bool) {
+    let first = Position::new(0);
+    let package = Package::from_bytes(input).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.set_slide_background(first, rgb).unwrap();
+    let result = edit.commit().unwrap();
+    assert_eq!(result.patch().is_noop(), !changes);
+    let bytes = result.into_package().to_bytes().unwrap();
+    assert_eq!(bytes != input, changes);
+    let after = Package::from_bytes(&bytes).unwrap();
+    let reader = after.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    if changes {
+        assert!(!slide.layout().unwrap().master_background);
+    }
+    let [r, g, b] = rgb;
+    let hex = format!("#{r:02X}{g:02X}{b:02X}");
+    let original = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    if changes {
+        assert_eq!(projected(&reopened), hex);
+    }
+    for spelling in [&hex, &hex.to_ascii_lowercase()] {
+        let set = format!("background={spelling}");
+        for file in [&original, &reopened] {
+            let result = file
+                .edit(|edit| edit.set(PATH, wire_entries(&[set.as_str()][..])))
+                .unwrap();
+            assert!(result.file().to_bytes().unwrap() == bytes);
+        }
+    }
+    assert!(original.to_bytes().unwrap() == input);
+}
+
+#[test]
+fn master_fill_decides_whether_a_local_rgb_assignment_is_a_noop() {
+    let file = litchi_ops::open_bytes(MASTERS.to_vec()).unwrap();
+    // The established getter exposes the dormant local color.
+    assert_eq!(projected(&file), "#FFFFFF");
+    background(MASTERS, [0xff; 3], true);
+    background(MASTERS, [0xcc, 0xff, 0xcc], false);
+    background(MASTERS, [0x12, 0x34, 0x56], true);
+    // The local OfficeArt color is already a direct RGB value. Updating
+    // the SlideAtom alone must be sufficient to change the rendered fill.
+    let direct = patched(MASTERS, &[(9427, 0x08000000, 0x00ffffcc)]);
+    background(&direct, [0xcc, 0xff, 0xff], true);
+    background(&direct, [0xcc, 0xff, 0xcc], false);
+}
+
+#[test]
+fn background_and_scheme_inheritance_are_independent() {
+    // Both shapes refer to slot zero. It is blue in the master's scheme
+    // and red in the slide's. Check each combination of inheritance flags.
+    for flags in [1, 3, 5, 7] {
+        let bytes = patched(
+            MASTERS,
+            &[
+                (4772, 0x00ccffcc, 0x08000000),
+                (4826, 0x00ffffff, 0x00ff0000),
+                (9481, 0x00ffffff, 0x000000ff),
+                (9057, 0x300c0007, 0x300c0000 | flags),
+            ],
+        );
+        background(&bytes, [255, 0, 0], flags & 2 != 0);
+        background(&bytes, [0, 0, 255], flags & 2 == 0);
+    }
+}
+
+#[test]
+#[ignore = "requires GovDocs1 presentation 209556.ppt in LITCHI_PPT_CORPUS"]
+fn an_inherited_color_can_hide_an_already_matching_direct_rgb() {
+    let root = std::path::PathBuf::from(std::env::var_os("LITCHI_PPT_CORPUS").unwrap());
+    let bytes = std::fs::read(root.join("209556.ppt")).unwrap();
+    background(&bytes, [0xcc, 0xff, 0xff], true);
+    background(&bytes, [0xcc, 0xff, 0xcc], false);
+}
+
+#[test]
+fn background_refuses_a_shared_shape_id_or_a_second_background_owner() {
+    for patch in [(9409, 7169, 7170), (9169, 0x220, 0x620)] {
+        let bytes = patched(MASTERS, &[patch]);
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(
+            file.set(PATH, wire_entries(&["background=#123456"][..]))
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}
