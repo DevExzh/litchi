@@ -426,9 +426,16 @@ fn table_style_and_root_theme_use_named_properties() {
             Some("Georgia")
         );
         assert_eq!(prop(&f, "/", "title").as_deref(), Some("Deck"));
-        assert_eq!(
-            prop(&f, "/slide[1]/table[1]", "style").as_deref(),
-            Some("medium2-accent1")
+        assert_eq!(prop(&f, "/slide[1]/table[1]", "style"), None);
+        let pkg =
+            litchi_opc::OpcPackage::from_bytes(&f.to_bytes().unwrap(), Default::default()).unwrap();
+        let slide = pkg
+            .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+            .unwrap();
+        assert!(
+            std::str::from_utf8(slide.blob())
+                .unwrap()
+                .contains("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}")
         );
         assert_eq!(
             prop(&f, "/slide[1]/table[1]", "x").as_deref(),

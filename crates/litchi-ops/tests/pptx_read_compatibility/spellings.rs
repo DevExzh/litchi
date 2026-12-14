@@ -669,3 +669,40 @@ fn a_second_interpretation_of_the_smartart_parent_cannot_retarget_nodes() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn native_table_style_ids_do_not_enter_the_getter_or_selector_domain() {
+    let src = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(SHAPES),
+    )
+    .unwrap();
+    let table = "/slide[1]/table[1]";
+    for file in owners(&src) {
+        let updated = file
+            .set(
+                table,
+                litchi_ops::props! {litchi_ops::Key::wire("style")=>"medium2-accent2"},
+            )
+            .unwrap();
+        for f in [&file, &updated] {
+            assert_eq!(display(f, table, "style"), None);
+            for selector in [
+                "table[style]",
+                "table[style=medium2-accent1]",
+                "table[style=medium2-accent2]",
+            ] {
+                assert_eq!(f.query(selector).unwrap().count(), 0, "{selector}");
+            }
+        }
+        let bytes = updated.to_bytes().unwrap();
+        let repeated = updated
+            .set(
+                table,
+                litchi_ops::props! {litchi_ops::Key::wire("style")=>"medium2-accent2"},
+            )
+            .unwrap();
+        assert!(repeated.to_bytes().unwrap() == bytes);
+    }
+}

@@ -134,13 +134,6 @@ const TABLE_STYLES: &[(&str, &str)] = &[
     ("dark2-accent5", "{46F890A9-2807-4EBB-B81D-B2AA78EC7F39}"),
 ];
 
-pub(super) fn style_name(id: &str) -> Option<&'static str> {
-    TABLE_STYLES
-        .iter()
-        .find(|(_, guid)| guid.eq_ignore_ascii_case(id))
-        .map(|(name, _)| *name)
-}
-
 fn style_id(name: &str) -> Result<String> {
     if let Some((_, guid)) = TABLE_STYLES
         .iter()

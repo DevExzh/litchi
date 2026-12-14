@@ -417,6 +417,11 @@ fn expected_wire(key: &str) -> &'static str {
 }
 
 fn check_readback(file: &File, path: &str, key: &str) {
+    if key == "style" {
+        assert_eq!(value(file, path, key), None);
+        assert!(slide_xml(file).contains("{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}"));
+        return;
+    }
     let expected = expected_wire(key);
     let check = |name: &str, wire: &str| {
         assert_eq!(

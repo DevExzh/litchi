@@ -2229,8 +2229,9 @@ impl<'a> TableProps<'a> {
             TableKey::Id => None,
             TableKey::Rows => Some(count(self.rows)),
             TableKey::Cols => Some(count(self.cols)),
-            TableKey::Style => super::rows::style_name(properties?.style_id.as_deref()?)
-                .map(|name| Value::Text(Cow::Borrowed(name))),
+            // The style GUID is native metadata. It is not a public
+            // table style name, even when the writer recognizes the GUID.
+            TableKey::Style => None,
             // OfficeCLI always reports the header-row and banded-row switches
             // of a table with properties, and the others when they are on.
             TableKey::FirstRow => properties.map(|properties| Value::Bool(properties.first_row)),
