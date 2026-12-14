@@ -6,38 +6,40 @@ use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::{OpcPackage, constants::content_type};
 use quick_xml::{Reader, events::Event};
 
+#[cold]
 pub(super) fn check_worksheets(pkg: &OpcPackage, expected: usize) -> Result<()> {
     let refuse = |category| crate::route::unverified(FileFormat::Xlsx, FileFormat::Ods, category);
+    // Part iteration order is unspecified. Check every worksheet before
+    // evaluating the font table so a workbook with both problems has one
+    // stable first finding, regardless of the output verification setting.
     let mut checked = 0;
-    let mut default_font = false;
-    for part in pkg.iter_parts() {
-        match part.content_type() {
-            content_type::SML_WORKSHEET => {
-                if !pkg
-                    .get_part(part.partname())
-                    .is_ok_and(|raw| plain_values(raw.blob()))
-                {
-                    return Err(refuse(Category::Cells));
-                }
-                checked += 1;
-            },
-            content_type::SML_STYLES => {
-                if default_font
-                    || !pkg
-                        .get_part(part.partname())
-                        .is_ok_and(|raw| plain_font(raw.blob()))
-                {
-                    return Err(refuse(Category::Fonts));
-                }
-                default_font = true;
-            },
-            _ => {},
+    for part in pkg
+        .iter_parts()
+        .filter(|p| p.content_type() == content_type::SML_WORKSHEET)
+    {
+        if !pkg
+            .get_part(part.partname())
+            .is_ok_and(|raw| plain_values(raw.blob()))
+        {
+            return Err(refuse(Category::Cells));
         }
+        checked += 1;
     }
     if checked != expected {
         return Err(refuse(Category::Cells));
     }
-    if !default_font {
+
+    let mut styles = pkg
+        .iter_parts()
+        .filter(|p| p.content_type() == content_type::SML_STYLES);
+    let Some(part) = styles.next() else {
+        return Err(refuse(Category::Fonts));
+    };
+    if styles.next().is_some()
+        || !pkg
+            .get_part(part.partname())
+            .is_ok_and(|raw| plain_font(raw.blob()))
+    {
         return Err(refuse(Category::Fonts));
     }
     Ok(())

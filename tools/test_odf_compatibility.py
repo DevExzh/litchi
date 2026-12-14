@@ -79,7 +79,8 @@ def cases(extra, manifest, tracked):
                         yield source.resolve(), target
     if manifest:
         for path, target in json.loads(manifest.read_text()):
-            yield Path(path).resolve(), target
+            # Explicit manifests can include different paths to the same file.
+            yield Path(path).absolute(), target
 
 
 def convert(cli, source, output, *options):

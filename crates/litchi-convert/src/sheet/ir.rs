@@ -87,6 +87,7 @@ pub(crate) fn convert(
 /// numeric cells. A cached result cannot verify a formula after Calc
 /// recalculates it, and an Excel format is not a portable display string.
 #[cfg(feature = "ods")]
+#[cold]
 fn check_display(book: &Workbook, source: FileFormat) -> Result<()> {
     use super::model::{Alignment, Color, Script, Underline, Value};
     use crate::Category;

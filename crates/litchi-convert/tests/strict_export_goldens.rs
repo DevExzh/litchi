@@ -192,6 +192,12 @@ fn assert_unverified(input: &[u8], category: litchi_convert::Category) {
 }
 
 #[test]
+fn strict_ods_reports_ambiguous_values_before_unverified_font_metrics() {
+    let input = workbook("size", "\n1e9", "32");
+    assert_unverified(&input, litchi_convert::Category::Cells);
+}
+
+#[test]
 fn strict_general_numbers_require_verified_print_widths() {
     use litchi_convert::Category;
     for size in ["7", "12", "16", "18", "22", "24", "30", "32", "44"] {
