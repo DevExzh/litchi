@@ -81,10 +81,10 @@ pub struct CheckedAttributes<'a> {
     phase: Phase<'a>,
 }
 
-// Two bytes per span, plus the count, next offset and enum discriminant.
-// This keeps the iterator state within two machine words on 32- and 64-bit
-// platforms. Both key offsets fit whenever the end of the value fits.
-const INLINE_NAMES: usize = size_of::<usize>() - 2;
+// One word of key spans, leaving room for the count, next offset and
+// discriminant in a second word. A name's start and length both fit in
+// one byte whenever the end of its value does.
+const INLINE_NAMES: usize = size_of::<usize>() / 2;
 const INLINE_TAG_BYTES: usize = u8::MAX as usize;
 
 #[derive(Clone, Debug)]
@@ -150,8 +150,8 @@ impl<'a> CheckedAttributes<'a> {
         if let Phase::Inline { names, used, .. } = &self.phase {
             let tag = self.tag;
             let mut index = Box::<NameIndex<'_>>::default();
-            // Leave room for the rest of a typical wide tag.
-            index.linear.reserve(QUICK_XML_LINEAR_NAMES / 2);
+            // Allow the list to double without a second allocation.
+            index.linear.reserve(2 * INLINE_NAMES);
             for &(offset, length) in &names[..usize::from(*used)] {
                 let pos = usize::from(offset);
                 index.linear.push(&tag[pos..pos + usize::from(length)]);
