@@ -371,6 +371,14 @@ impl Writer<'_, '_, '_> {
             return Ok(());
         };
         for (name, value) in properties.iter() {
+            if super::reserved_custom_name(name) {
+                self.recorder.dropped(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+                continue;
+            }
             let Some(value) = custom_property_value(value) else {
                 self.loss_once(
                     Category::Metadata,

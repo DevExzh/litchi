@@ -1590,3 +1590,81 @@ fn export_only_splits_inline_text_for_a_real_format_difference() {
         }
     }
 }
+
+#[test]
+fn reserved_custom_names_cannot_overwrite_the_binary_hyperlink_base() {
+    use litchi_docx::compose::{self, Block, Inline, Paragraph};
+    use litchi_ole_common::property_set::{Value, user_defined};
+    use litchi_ooxml_common::custom;
+
+    for base in [None, Some("https://example.invalid/base/")] {
+        for name in [
+            "_PID_LINKBASE",
+            "_pid_linkbase",
+            "_PID_HLINKS",
+            "_PID_GUID",
+            "_MarkAsFinal",
+            "Solution URL",
+            "_SharedFileIndex1",
+            "_AssemblyFile10",
+            "_EmailEntryID0",
+            "_PreviousAdHocReviewCycleID",
+        ] {
+            let mut model = compose::Document::default();
+            model.metadata.hyperlink_base = base.map(str::to_owned);
+            model.body.push(Block::Paragraph(Paragraph {
+                inlines: vec![Inline::Text {
+                    text: "Document".into(),
+                    props: Default::default(),
+                }],
+                ..Default::default()
+            }));
+            let mut props = custom::Props::new();
+            props
+                .insert(name, custom::Value::Text("custom value".into()))
+                .unwrap();
+            props
+                .insert("_PID_GUID_", custom::Value::Text("ordinary".into()))
+                .unwrap();
+            model.custom_props = Some(props);
+            let source = compose::write(&model).unwrap().package.to_bytes().unwrap();
+            let strict = Options::new().on_loss(OnLoss::Fail);
+            assert!(
+                matches!(convert(&source, FileFormat::Doc, &strict),
+                Err(Error::LossRefused {finding}) if finding.category==Category::Metadata),
+                "{name}"
+            );
+            let output = convert(&source, FileFormat::Doc, &Options::new()).unwrap();
+            assert!(
+                output
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == Category::Metadata)
+            );
+            let doc = litchi_doc::Package::from_bytes(&output.output).unwrap();
+            let section = doc
+                .property_sets()
+                .unwrap()
+                .user_defined_properties()
+                .unwrap()
+                .unwrap();
+            assert!(
+                section
+                    .named_properties()
+                    .any(|(key, _)| key == "_PID_GUID_")
+            );
+            assert!(
+                section
+                    .named_properties()
+                    .all(|(key, value)| !key.eq_ignore_ascii_case(name)
+                        || (key == user_defined::LINK_BASE && matches!(value, Value::Blob(_))))
+            );
+            let stored = user_defined::Properties::new(&section, Default::default())
+                .unwrap()
+                .link_base()
+                .unwrap();
+            assert_eq!(stored.as_ref().map(|v| v.value()), base, "{name}");
+        }
+    }
+}

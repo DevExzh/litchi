@@ -22,6 +22,57 @@ use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
 use crate::report::{Category, Converted, Location, Reason, Recorder, Story};
 
+/// [MS-OSHARED] 2.3.3.2.3.2 gives these dictionary names specific
+/// representations or semantics. A scalar custom property cannot claim
+/// them, even when it happens to have the same storage type.
+fn reserved_custom_name(name: &str) -> bool {
+    use litchi_ole_common::property_set::user_defined::{HYPERLINKS, LINK_BASE};
+    const NAMES: &[&str] = &[
+        "_PID_GUID",
+        LINK_BASE,
+        HYPERLINKS,
+        "_MarkAsFinal",
+        "Microsoft Theme",
+        "Presentation",
+        "SlideDescription",
+        "_AllowSignedDocumentWithoutReadOnly",
+        "_TemplateID",
+        "_SourceUrl",
+        "_CheckOutSrcUrl",
+        "_LiveCopyIndex",
+        "Solution ID",
+        "Solution URL",
+        "Solution Template ID",
+        "Other Solution ID",
+        "_ReviewCycleID",
+        "_TentativeReviewCycleID",
+        "_ReviewingToolsShownOnce",
+        "_NewReviewCycle",
+        "_AuthorEmail",
+        "_AuthorEmailDisplayName",
+        "_EmailSubject",
+        "_AdHocReviewCycleID",
+        "_PreviousAdHocReviewCycleID",
+    ];
+    const SEGMENTED: &[&str] = &[
+        "_SharedFileIndex",
+        "_AssemblyLocation",
+        "_AssemblyFile",
+        "_EmailStoreID",
+        "_EmailEntryID",
+    ];
+    NAMES
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+        || SEGMENTED.iter().any(|root| {
+            name.split_at_checked(root.len())
+                .is_some_and(|(prefix, suffix)| {
+                    prefix.eq_ignore_ascii_case(root)
+                        && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+}
+
 fn bounded_usize(value: u64) -> Result<usize> {
     usize::try_from(value).map_err(|_| {
         Error::read(

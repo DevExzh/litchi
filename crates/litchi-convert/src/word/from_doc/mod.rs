@@ -146,10 +146,10 @@ fn custom_properties(
     let mut custom = litchi_ooxml_common::custom::Props::new();
     for (name, value) in section.named_properties() {
         // [MS-OSHARED] 2.3.3.2.3.2 requires readers to ignore this legacy GUID.
-        if name == "_PID_GUID" {
+        if name.eq_ignore_ascii_case("_PID_GUID") {
             continue;
         }
-        if name == user_defined::LINK_BASE {
+        if name.eq_ignore_ascii_case(user_defined::LINK_BASE) {
             match user_defined::Properties::new(section, Default::default())
                 .and_then(|p| p.link_base())
             {
@@ -165,13 +165,14 @@ fn custom_properties(
             }
             continue;
         }
-        if let Some(value) = custom_value(value)
+        if !super::reserved_custom_name(name)
+            && let Some(value) = custom_value(value)
             && !custom.contains(name)
             && custom.insert(name, value).is_ok()
         {
             continue;
         }
-        let reason = if name == user_defined::HYPERLINKS {
+        let reason = if name.eq_ignore_ascii_case(user_defined::HYPERLINKS) {
             // The binary hyperlink directory belongs in the extended HLinks
             // vector. A scalar custom property cannot represent it.
             Reason::NotYetSupported
