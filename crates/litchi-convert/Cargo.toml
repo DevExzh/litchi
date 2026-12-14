@@ -41,7 +41,13 @@ odt = [
 ]
 rtf = ["word", "dep:litchi-rtf"]
 # OpenDocument Spreadsheet within the sheet family.
-ods = ["sheet", "dep:litchi-ods", "dep:litchi-odf-common"]
+ods = [
+    "sheet",
+    "dep:litchi-ods",
+    "dep:litchi-odf-common",
+    "dep:quick-xml",
+    "dep:soapberry-zip",
+]
 # OpenDocument Presentation within the slide family.
 odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 
@@ -69,8 +75,10 @@ litchi-slide    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
+quick-xml       = { workspace = true, optional = true }
 roxmltree       = { workspace = true, optional = true }
 serde           = { workspace = true }
+soapberry-zip   = { workspace = true, optional = true }
 thiserror       = { workspace = true }
 xml-minifier    = { workspace = true }
 

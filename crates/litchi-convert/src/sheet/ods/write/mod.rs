@@ -26,6 +26,15 @@ pub(in crate::sheet) fn write(
     iso_dates: &std::collections::HashSet<u32>,
     rec: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
+    write_with_page(book, iso_dates, rec, StylesXml::default())
+}
+
+pub(in crate::sheet) fn write_with_page(
+    book: &Workbook,
+    iso_dates: &std::collections::HashSet<u32>,
+    rec: &mut Recorder<'_>,
+    page: StylesXml,
+) -> Result<Vec<u8>> {
     let options = rec.options();
     let err = |e| Error::write(FileFormat::Ods, e);
     let styles = styles::Styles::new(book, rec)?;
@@ -52,7 +61,7 @@ pub(in crate::sheet) fn write(
             "styles.xml",
             StylesXml {
                 styles: styles.data.clone(),
-                ..StylesXml::default()
+                ..page
             }
             .to_xml()
             .as_bytes(),

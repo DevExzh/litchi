@@ -511,6 +511,7 @@ py_enum! {
         NotRepresentable => "not_representable",
         NotYetSupported => "not_yet_supported",
         Approximated => "approximated",
+        IndependentSourceVerificationUnavailable => "independent_source_verification_unavailable",
         UnverifiedRendering => "unverified_rendering",
         OutputNotEquivalent => "output_not_equivalent",
         ImplicitPageSize => "implicit_page_size",
@@ -561,6 +562,9 @@ impl ReasonKind {
             litchi_convert::Reason::NotYetSupported => Self::NotYetSupported,
             litchi_convert::Reason::AssumedImageDpi { .. } => Self::AssumedImageDpi,
             litchi_convert::Reason::Approximated => Self::Approximated,
+            litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. } => {
+                Self::IndependentSourceVerificationUnavailable
+            },
             litchi_convert::Reason::UnverifiedRendering => Self::UnverifiedRendering,
             litchi_convert::Reason::OutputNotEquivalent => Self::OutputNotEquivalent,
             litchi_convert::Reason::ImplicitPageSize => Self::ImplicitPageSize,

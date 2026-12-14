@@ -1572,8 +1572,10 @@ dependencies = [
  "litchi-xls",
  "litchi-xlsb",
  "litchi-xlsx",
+ "quick-xml 0.41.0",
  "roxmltree 0.21.2",
  "serde",
+ "soapberry-zip",
  "thiserror",
  "xml-minifier",
 ]

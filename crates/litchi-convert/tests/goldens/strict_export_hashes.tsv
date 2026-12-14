@@ -1,0 +1,192 @@
+case	value	parameter	odf	xls	xlsb
+error	#REF!		2449:1ba64bcc9368914f	3584:fd3f242e07fb4e68	5153:f41cd2dd6a53f8ab
+error	#DIV/0!		2450:ef76f9367fa188d0	3584:95dd9106be1a0038	5153:788344d9e2fcf317
+error	#VALUE!		2450:487589e65b3f7b50	3584:c07a3a03f8018aa0	5153:0c2cab704e4fed47
+error	#N/A		2444:dc9ec85b493c917b	3584:74f7f52753a38dcf	5153:8393d767691576c9
+error	#NAME?		2449:987e2b721c732545	3584:94c7ca73230636ba	5153:daa9298186ae7388
+error	#NUM!		2447:ed0d65d5529c3ee2	3584:4e534f1656282735	5153:f48f87670855ae6e
+error	#NULL!		2449:42cbb0ff7aead29f	3584:3e7d45dc3a610c69	5152:f02ea25894b981c3
+format	12.25	0.00" kg"	loss:Dimensions	3584:593147351a1c9502	5205:f167c519614443b9
+format	12.25	0.00 "kg"	loss:Dimensions	3584:197e7acc3313f9ca	5205:4a670c76578deed6
+format	0.125	0.0%%	loss:Dimensions	3584:0618e95325cda2cf	5189:e27817d907622325
+format	0.125	0.00% "net"	loss:Dimensions	3584:76d76f70dd030f17	5207:cac5a99e637b878c
+format	0.125	0.00"%"","	loss:Dimensions	3584:ccb2ecffbf7371bc	5205:9fba3fb869cd1a28
+format	12.25	0.0"X" "Y"	loss:Dimensions	3584:c8813e4ca8dbd5ad	5208:722796d4af3ad56b
+format	12.25	0.00" EUR"	loss:Dimensions	3584:6886ccfc2c56694e	5207:60c3a117705c256f
+format	12.25	[$$-409]0.00	loss:NumberFormats	3584:1ccd85bb2176b0b0	5204:e0bb53dd3edfc5ad
+format	0.125	0.00E+00%	loss:Dimensions	3584:c4f630a9a6b8e5d2	5195:bb0850cde82df233
+format	0.125	0.00E+00"%"	loss:Dimensions	3584:6710252cad04219c	5206:f4174e8af765cc9f
+format	12.25	"$"0.00E+00	loss:Dimensions	3584:5ca80e7c23f02d20	5207:3ab0e8d3faae4e3c
+format	12.25	"USD"0.00E+00	loss:Dimensions	3584:fca0f1b02ffb94cd	5210:6dc8c0a9c7829312
+format	12.25	0.00E+00"€"	loss:Dimensions	3584:a09b4502b1655545	5206:2f8e8ea76d168f42
+format	12.25	0.000E+00"USD"	loss:Dimensions	3584:e6c12af0d627e4d3	5210:bab426dee5aacfd8
+format	0.125	0.00% "USD"	loss:Dimensions	3584:d2db0767b75416fa	5208:9aad54396d3166ab
+format	0.125	"$"0.0%	loss:Dimensions	3584:504f3063844a6e32	5201:7b03ab26018d41e1
+format	0.125	"€"0.00%	loss:Dimensions	3584:bab33255905c2c3e	5201:4e7ebcdcfeeeda81
+format	12.25	000-00-0000	loss:Dimensions	3584:bfdd44c1d63570b8	5201:a7fb409d433ea13e
+format	12.25	0" "000	loss:Dimensions	3584:ea67352010d0e3ce	5201:8fc8ee03729ac6e7
+format	12.25	0.0" to "0	loss:Dimensions	3584:3adec9606629269b	5205:09eefd955e33a188
+format	12.25	0"+"0	loss:Dimensions	3584:934de9f93ad7a127	5190:6a0deed9a896a5dd
+format	12.25	0.00 "per "0	loss:Dimensions	3584:e74b834e4393486d	5208:2fb7da700b997a60
+format	12.25	0 0/0	loss:Dimensions	3584:c13d01a5a81aeb79	5190:b1d4e9f02c89a79b
+format	12.25	0 ?/?	loss:NumberFormats	3584:b67b1a20d3b7fc45	5191:fae08dda5fb0e17a
+format	12.25	0 #/#	loss:Dimensions	3584:ef8e3d18757bcbe5	5191:a53a4ab45e4a60b0
+format	12.25	0.00\ 	loss:Dimensions	3584:40c9a79a9d7ac892	5199:b5a7900ea1a94378
+format	12.25	0.00\ \x	loss:Dimensions	3584:2b9c73ef2a23c486	5202:6e51fb368883c465
+format	12.25	00000"-"0000	loss:Dimensions	3584:c36983f09f9cc42b	5194:4bd1ee6b6b589e34
+format	12.25	0.00 "€"	loss:Dimensions	3584:dd3b2e3b595402a6	5203:f0c42a0a73678c90
+format	12.25	"USD"0.00"USD"	loss:Dimensions	3584:a328a77c01ed5b87	5205:432c13740fae08bf
+format	12.25	0.00" kg" "net"	loss:Dimensions	3584:dab8106279f91f52	5211:8475f3134257264e
+format	12.25	0.00"USD"/"USD"	loss:Dimensions	3584:fa72af80551c46fa	5207:7de79b89c3ceca9b
+format	0.125	0.0\ \%	loss:Dimensions	3584:92495841b0295e86	5201:b5533764db9f4fca
+format	0.125	0.0\%\,	loss:Dimensions	3584:20e8691a8ded2d2a	5200:26054d15d5828671
+format	12.25	0.00" " "kg"	loss:Dimensions	3584:33787e1dd3ce4d9c	5210:82f9d3570e5cfc34
+format	12.25	0.0"kg" "m"	loss:Dimensions	3584:f5217b71c2460087	5208:ca135c4aa305298a
+format	12.25	"Total: "0.00 "lb"	loss:Dimensions	3584:b4540c5e2946a9cd	5214:98de7902c905a0a7
+format	12.25	0.0 "L"/"h"	loss:Dimensions	3584:469db85122815a33	5208:da145e17acc3bd36
+format	12.25	[Red]0.0" " "k"	loss:Dimensions	3584:80ab0c3c0c6a8a19	5213:d031493840105d27
+format	45658.5	dd-mmm-yyyy "at "hh:mm	loss:Dimensions	3584:fba7051475340500	5216:ebc4c553d9af4a83
+format	45658.5	yyyy-mm-dd  hh:mm:ss	loss:Dimensions	3584:7b2d702e091cdeea	5216:c86377a2ed7a5f17
+format	12.25	h:mm AM/PM	loss:Dimensions	3584:71aa3271612a0d88	5180:9dd82f55cbf84a82
+format	45658.5	mm/dd/yyyy " "hh:mm	loss:Dimensions	3584:277b9abe561e9ec2	5215:934ca1ccd0f71692
+format	0.125	0% "of "0	loss:Dimensions	3584:ed70d7bc34fe9e55	5204:78a5c6a104ec6f3d
+format	12.25	0.00E+00 "USD"	loss:Dimensions	3584:707722402431631f	5210:c80190a5fe11f342
+format	0.125	0.0"%" "off"	loss:Dimensions	3584:23c28252c3e4c493	5208:a623a5af7ad5af81
+format	0.125	0.0% "margin";[RED](0.0%)	loss:Dimensions	3584:1136a09349e1986b	5223:ca4bb6a0fb13f6f7
+format	12.25	[Blue]0.0 "in"	loss:Dimensions	3584:a092ad09d4524984	5212:017b4964a9f0bb04
+format	12.25	"£"0.00"£"	loss:Dimensions	3584:e06caaa6ad6e22f0	5204:682de2dbb95cb673
+format	0.125	"JPY"0.00%	loss:Dimensions	3584:c806fec10466567f	5206:54698a66572fc710
+format	12.25	0.0E+00"CHF"	loss:Dimensions	3584:8a5d038781c11369	5210:6c2d548e070469c0
+format	12.25	"$"0.0" USD"	loss:Dimensions	3584:d37eda8cf48e1b0a	5209:2855bd5509eb1dbc
+format	0.125	0.00% "paid"	loss:Dimensions	3584:c43112a23325043c	5209:d671b669bedf082a
+format	12.25	0.00\-\-	loss:Dimensions	3584:c0f79aa87e5fb6f6	5195:81506bed12e2644b
+format	12.25	0.0\ \-	loss:Dimensions	3584:0ec38133a8ee8cdf	5200:45f7a47654f51470
+format	12.25	0.0" per " "kg"	loss:Dimensions	3584:474d152a4b8cbb9a	5207:3e6d98121d226984
+error	#REF!	#REF!	2449:1ba64bcc9368914f	3584:3bf6c5675ea62925	5163:1ccef4c641df46ba
+error	#DIV/0!	#DIV/0!	2450:ef76f9367fa188d0	3584:781f756d34763805	5163:0ef85dab78ab02ba
+error	#VALUE!	#VALUE!	2450:487589e65b3f7b50	3584:87818ebcc9c35575	5163:6035baaf125ad216
+error	#N/A	#N/A	2444:dc9ec85b493c917b	3584:61c64581256be943	5163:1753a98dd7b8f5a6
+error	#NAME?	#NAME?	2449:987e2b721c732545	3584:459020d446bbf355	5163:c2a2d9bc4c625a2a
+error	#NUM!	#NUM!	2447:ed0d65d5529c3ee2	3584:80200f9f6327b49f	5163:26cce657db8d82ae
+error	#NULL!	#NULL!	2449:42cbb0ff7aead29f	3584:111528d9ddc74f87	5159:2de4cbb134dcad4d
+hidden		<row r="1"><c r="A1"><v>100</v></c></row><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:21c685d9e10d62ba	5171:5eda08641a6fba20
+hidden		<row r="1"><c r="A1"><v>100</v></c></row><row r="3"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:21c685d9e10d62ba	5171:5eda08641a6fba20
+hidden		<row r="1" hidden="0" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="3"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2481e8f058d6cb36	5176:2605ac295408b179
+hidden		<row r="1" hidden="0" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="3" hidden="0"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2481e8f058d6cb36	5176:2605ac295408b179
+hidden		<row r="1" hidden="1"><c r="A1"><v>100</v></c></row><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:092a7aa81dcd21da	5176:77e5f0e4a4087884
+hidden		<row r="1" hidden="1"><c r="A1"><v>100</v></c></row><row r="3"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:092a7aa81dcd21da	5176:77e5f0e4a4087884
+hidden		<row r="1" hidden="1"><c r="A1"><v>100</v></c></row><row r="3" hidden="0"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:092a7aa81dcd21da	5176:77e5f0e4a4087884
+hidden		<row r="1" hidden="1" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2dd6759c50278016	5176:72bc9d61f040945d
+hidden		<row r="1" hidden="1" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="3"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2dd6759c50278016	5176:72bc9d61f040945d
+hidden		<row r="1" hidden="1" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="3" hidden="0"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2dd6759c50278016	5176:72bc9d61f040945d
+hidden		<row r="1"><c r="A1"><v>100</v></c></row><row r="3" hidden="0"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:21c685d9e10d62ba	5171:5eda08641a6fba20
+hidden		<row r="1" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2481e8f058d6cb36	5176:2605ac295408b179
+hidden		<row r="1" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="3"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2481e8f058d6cb36	5176:2605ac295408b179
+hidden		<row r="1" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="3" hidden="0"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2481e8f058d6cb36	5176:2605ac295408b179
+hidden		<row r="1" hidden="0"><c r="A1"><v>100</v></c></row><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:21c685d9e10d62ba	5171:5eda08641a6fba20
+hidden		<row r="1" hidden="0"><c r="A1"><v>100</v></c></row><row r="3"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:21c685d9e10d62ba	5171:5eda08641a6fba20
+hidden		<row r="1" hidden="0"><c r="A1"><v>100</v></c></row><row r="3" hidden="0"/><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:21c685d9e10d62ba	5171:5eda08641a6fba20
+hidden		<row r="1" hidden="0" ht="22" customHeight="1"><c r="A1"><v>100</v></c></row><row r="5"><c r="A5"><v>200</v></c></row>	loss:Dimensions	3584:2481e8f058d6cb36	5176:2605ac295408b179
+language	12.25		2423:75177f894a428140	3584:6664218e90a0ac13	5155:1888a94bfb960460
+language	12.25	  	2435:f147b71b35366129	3584:673b590363aafdbd	5155:1888a94bfb960460
+language	12.25	 en-GB 	2432:3108de6f7cd6ea65	3584:b9f1af1a2059411d	5155:1888a94bfb960460
+language	12.25	de-DE	2430:71ab74c53ab8f24f	3584:f6fd1c834dbe97eb	5155:1888a94bfb960460
+name	12.25	$A$1	2459:8a6d63d7cd792d39	3584:f4c6d27cc34a659d	5187:73f5efe89d61909d
+local_name	12.25	$A$1	2457:a7daf27293e12075	3584:76fb23b9ef142576	5184:af279a42f52e1c2b
+name	12.25	A1	2462:f3ad72b2bd43eebb	3584:3611247221398edd	5189:6769252c39ec186b
+local_name	12.25	A1	2460:9fbe8722f114a169	3584:5ebaaf851cbce2b6	5187:9f09f5bd4b0c72ea
+name	12.25	A$1	2460:d0cc8b5d44cdc3d3	3584:ef9670e0e5c2db5d	5189:3c1d067057fcfed4
+local_name	12.25	A$1	2458:1a7434fb50b469ac	3584:b2a2d3e6fc4d7836	5185:6f37bf6d3c56e1c1
+name	12.25	$A1	2461:97456e4a7728086b	3584:4fd5511dc679291d	5179:0b1361dcd6675a80
+local_name	12.25	$A1	2458:6fccb5fd4b8dbce9	3584:f96a0da9b749fbf6	5187:d89a4991abd3405b
+name	12.25	$A$1:$B$2	2465:1caa65f96a5ea956	3584:053baaa8a5f0ab9e	5177:eab7853057146ca3
+local_name	12.25	$A$1:$B$2	2462:3b1d6fb07fa01640	3584:3eada0c07ba635e5	5175:e0db641b4a40fcbf
+name	12.25	April!$A$1	2459:8a6d63d7cd792d39	3584:a85492ca54d82776	5183:c68a70ac491a7db8
+local_name	12.25	April!$A$1	2457:a7daf27293e12075	3584:10013da3ee895d09	5184:5f35af88f827b6c3
+zero	-0		2409:fab2176a3338f1d4	3584:24f566c015623ad3	UnsupportedContent
+zero	-0	0-0	2420:4bf208e466b166ab	3584:4a312b0445d9bfd0	UnsupportedContent
+zero	-0	-0	2420:812efcd2213348c7	3584:09b10b9f76b2d540	UnsupportedContent
+zero	-0	0*(-1)	2428:f12baec94a856b2b	3584:8f6beb23e2b90be2	UnsupportedContent
+number	12.25		2413:5f7d512456c0ace3	3584:666b906c79ff3a8b	5155:1888a94bfb960460
+error	#DIV/0!	1/0	2450:faf62ea0f2107668	3584:5fac102f0fbd859a	5164:967d6f43d2df9c86
+identifier	12345678	00000"-"0000	loss:Dimensions	3584:e76295c78dd8d967	5196:d64148e673c91bfa
+identifier	12345	00000"-"0000	loss:Dimensions	3584:bc90cc5d035a7587	5195:678ebd18ebf81836
+identifier	101	00000"-"0000	loss:Dimensions	3584:a13b5d6369ae0ed4	5194:0a6ede81289f77b4
+identifier	0	00000"-"0000	loss:Dimensions	3584:357e61beaaf8ee53	5191:20858a1189c1a766
+identifier	12345678	00000-0000	loss:Dimensions	3584:d35733877425d801	5193:c6dfae4d6579c7b1
+identifier	12345	00000-0000	loss:Dimensions	3584:adb71e01d70aaab1	5192:18b60c2d21afff11
+identifier	101	00000-0000	loss:Dimensions	3584:260f8594b0fe371a	5191:ae6d75d2ae7bad63
+identifier	0	00000-0000	loss:Dimensions	3584:a3e01edb0974230d	5188:01a09acf52804871
+identifier	12345678	0.00 "x"	loss:Dimensions	3584:13644a567d62bb5a	5206:932a39d16c84bee2
+identifier	12345	0.00 "x"	loss:Dimensions	3584:4c3de17fd47a6092	5205:4917d21f6fdd1b18
+identifier	101	0.00 "x"	loss:Dimensions	3584:55301872f59770dd	5204:f94a0cfc2b2e164c
+identifier	0	0.00 "x"	loss:Dimensions	3584:44ed1d60666f302e	5201:96b7cdf24daeaf50
+identifier	12345678	0.00" " "kg"	loss:Dimensions	3584:24ea8120b167ef88	5212:265daf09b08ec1ca
+identifier	12345	0.00" " "kg"	loss:Dimensions	3584:870746bcd0da85fc	5211:da61fa1dbb69dd00
+identifier	101	0.00" " "kg"	loss:Dimensions	3584:474a772fcc4d1eef	5210:6af7b02e5f2e2760
+identifier	0	0.00" " "kg"	loss:Dimensions	3584:05aa4e4d86943ce0	5207:1ea38aaa38e391e4
+identifier	12345678	0.0% "margin"	loss:Dimensions	3584:7c40f84bff111c32	5212:7f458dbdaaadb9fe
+identifier	12345	0.0% "margin"	loss:Dimensions	3584:edc520b742c0c996	5211:0c03a5f595a80d6e
+identifier	101	0.0% "margin"	loss:Dimensions	3584:c4fe69df47a1d473	5210:5ff4a01a82717730
+identifier	0	0.0% "margin"	loss:Dimensions	3584:704acecb1fc0aa82	5207:7f1c07906ff6c3c2
+identifier	12345678	0.00"USD"	loss:Dimensions	3584:547a5fd4b2dccaac	5197:8ff8dd0a2f1175d2
+identifier	12345	0.00"USD"	loss:Dimensions	3584:3ece4c8e3fa65c28	5196:61f5d07fb52ebd32
+identifier	101	0.00"USD"	loss:Dimensions	3584:f14c544a2d3f0c55	5195:cfe3a76767034b50
+identifier	0	0.00"USD"	loss:Dimensions	3584:941a37948d9780dc	5192:00307511ff1bac2e
+identifier	12345678	"USD"0.00"USD"	loss:Dimensions	3584:aba4ba80ffac2ceb	5207:8161e63017801761
+identifier	12345	"USD"0.00"USD"	loss:Dimensions	3584:5f379d8d8b939d47	5206:b208d1a23a80694b
+identifier	101	"USD"0.00"USD"	loss:Dimensions	3584:7fd190efe39890ec	5205:4c1c9c3f8ed2ec2b
+identifier	0	"USD"0.00"USD"	loss:Dimensions	3584:84f13a915ca7f18b	5202:258e3cdc4a52efcf
+identifier	12345678	"£"0.00"£"	loss:Dimensions	3584:aa594b76e3c470a4	5206:00568d707c12a5ad
+identifier	12345	"£"0.00"£"	loss:Dimensions	3584:a7e302904eb339bc	5205:9eeeab8327e1090f
+identifier	101	"£"0.00"£"	loss:Dimensions	3584:6b74eb2d25cd9663	5204:124ef9495b48dd9f
+identifier	0	"£"0.00"£"	loss:Dimensions	3584:3c2389620c4110b8	5201:237f5d819f7e01c7
+identifier	12345678	000-00-0000	loss:Dimensions	3584:3c6ea366a32ce4b4	5203:a4aec6b3054dd3fc
+identifier	12345	000-00-0000	loss:Dimensions	3584:60fc692044dbaaa4	5202:6de35d7f672ff524
+identifier	101	000-00-0000	loss:Dimensions	3584:51930e271024a591	5201:858725de4eea31ce
+identifier	0	000-00-0000	loss:Dimensions	3584:f8f47b62563737a0	5198:6190ee2890d5aa84
+identifier	12345678	000" "000" "000	loss:Dimensions	3584:badea875f6c79d03	5195:654add48d29fa097
+identifier	12345	000" "000" "000	loss:Dimensions	3584:069d395b8cc5276f	5194:42dad8c3a5f8a1a9
+identifier	101	000" "000" "000	loss:Dimensions	3584:82a9438de71cb772	5193:c327df97d5d7667d
+identifier	0	000" "000" "000	loss:Dimensions	3584:0c802ddbe569598b	5190:6d1a23df28b20c35
+identifier	12345678	000"-"000"-"0000	loss:Dimensions	3584:eaaff39163b376a9	5204:98e4a69f671ad54b
+identifier	12345	000"-"000"-"0000	loss:Dimensions	3584:b321a0b6e0c768bd	5203:45626f61db91c719
+identifier	101	000"-"000"-"0000	loss:Dimensions	3584:8332c04716d9f82e	5202:da866a966ea16959
+identifier	0	000"-"000"-"0000	loss:Dimensions	3584:ee085544f0a6b5d9	5199:5a415a060866664d
+identifier	12345678	"("000") "000"-"0000	loss:Dimensions	3584:9ebb791d65564d43	5212:5863e16c77cee3a4
+identifier	12345	"("000") "000"-"0000	loss:Dimensions	3584:167b55da6d9bf08b	5211:0ae5f4926c5808ec
+identifier	101	"("000") "000"-"0000	loss:Dimensions	3584:6df4f34ba6f89224	5210:5766260e4e6de176
+identifier	0	"("000") "000"-"0000	loss:Dimensions	3584:5295d273f153379f	5207:e7cb49a9d5b3f7c0
+identifier	12345678	00"-"0000000	loss:Dimensions	3584:e5d2471cea7d6611	5205:46110527f431ed6f
+identifier	12345	00"-"0000000	loss:Dimensions	3584:fd2fa1f2ac1f1bdd	5204:31f2038b5fb5ef59
+identifier	101	00"-"0000000	loss:Dimensions	3584:c2d4a232d0015f4a	5203:31c7e0acc4c2d251
+identifier	0	00"-"0000000	loss:Dimensions	3584:456282e72c45e139	5200:18b02b5934d3920d
+identifier	12345678	0000" "0000" "0000" "0000	loss:Dimensions	3584:89061000cdab6da7	5207:7d647ddb9a94e0c5
+identifier	12345	0000" "0000" "0000" "0000	loss:Dimensions	3584:bf030aed63ab53c7	5206:7daa539aca50b1f1
+identifier	101	0000" "0000" "0000" "0000	loss:Dimensions	3584:0feb3e25fb236f5a	5205:e8a1f7064e4f1393
+identifier	0	0000" "0000" "0000" "0000	loss:Dimensions	3584:a235ba50fd91b5d3	5202:e6ddc2b7de4640ad
+identifier	12345678	0000\-0000	loss:Dimensions	3584:8813543b2cb7460d	5200:55cf49a2101663e1
+identifier	12345	0000\-0000	loss:Dimensions	3584:6109192ae992c91d	5199:7dfb97edd8898dc3
+identifier	101	0000\-0000	loss:Dimensions	3584:874eaa415c326b06	5198:8d520866b1f407ff
+identifier	0	0000\-0000	loss:Dimensions	3584:eca848c2f3c75581	5195:82927a4c3c87d073
+identifier	12345678	00" / "0000	loss:Dimensions	3584:a6ab4c751762c19f	5208:537ba600a248dd52
+identifier	12345	00" / "0000	loss:Dimensions	3584:642568efc2f45867	5207:bea9d698cbbfb6c2
+identifier	101	00" / "0000	loss:Dimensions	3584:f89b0eb638d6a58a	5206:1465462ba2314f2c
+identifier	0	00" / "0000	loss:Dimensions	3584:64ef83fa6e2640a3	5203:cbcf9646299e37da
+simple	12345	0.0 "kg"	2522:bfc997dec184de47	3584:dafdd058fb8e6c1c	5187:e736249d728b900d
+simple	12345	0.0% "net"	2536:75e1644da6d815ff	3584:a29925a1177d4a68	5193:27b95ff0ccf03baf
+simple	12345	0.00\.\.	2517:581d3f44caa13d6c	3584:aa630abc422a6e5a	5181:36ad49d5df40028f
+simple	12345	0.0" " "a"	2523:6208f93c993aee66	3584:13eb4ad8e17bd279	5192:2db47b3048e693fa
+simple	12345	000-00-0000	2528:67bf8294d269a4dc	3584:676fec98a11a20dc	5187:69496df8645331d7
+simple	12345	00000"-"0000	2524:feda1c0e3691a3b4	3584:01eac7798bb769af	5180:7b1fa43d0626cbf5
+simple	12345	"USD"0.00"USD"	2543:f8c2dd4fb3f03ff6	3584:32716d5f7fae242e	5191:16d46bc384868606
+simple	12345	0.0"%" "off"	2527:28fddfefdf5697c5	3584:f3248b3d25569dc8	5195:0b55ccd7db9db210
+simple	12345	AM/PM	2475:f84c2b056819e644	3584:bcca5b1ccc87bda6	5176:75131c611beb8bae
+simple	12345	0.00E+00"USD"	2569:33e4a38b6143b11e	3584:5969651d8d735edc	5196:a818b4d02ec07b28
+default_height	123	<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/>	loss:Dimensions	3584:b07d75f1bc23dba2	5155:693fc38d5fd9d920
+default_height	123	<sheetFormatPr defaultRowHeight="15" defaultColWidth="8" zeroHeight="1"/>	loss:Dimensions	3584:b07d75f1bc23dba2	5155:693fc38d5fd9d920
+default_height	123	<sheetFormatPr defaultRowHeight="15" zeroHeight="1" baseColWidth="8"/>	loss:Dimensions	3584:b07d75f1bc23dba2	5155:693fc38d5fd9d920
+document		en	2083:aa08998fd93a8cd9	-	-
+document		 en 	2084:1a1c4b0f798a37b2	-	-
+document			2080:9711310b11ab224b	-	-
+document		  	2092:ab381c96395a5d45	-	-

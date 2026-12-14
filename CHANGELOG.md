@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- With the corresponding OpenDocument features enabled, `litchi-convert` reports `Reason::IndependentSourceVerificationUnavailable` for strict ODS imports and strict conversions to or from ODP.
+- Strict Excel to ODS export preserves existing loss findings and checks the original XLSX package and XML before publication. It rejects conflicting Unicode paths and malformed or unverified extra fields in either ZIP header. It accepts a [limited single-sheet subset](docs/guide/converting.md) with default column widths and disables printed headers and footers for those exports. Strict XLS and XLSB exports to ODS are refused. These checks also apply when output verification is disabled.
 - `litchi_xls::SourceBackedWorksheet::visit_cell_hyperlinks` visits readable links without loading the entire Workbook stream. XLS cell queries index links on demand and skip malformed links.
 - XLS supports editing single-cell links and tooltips, PNG picture replacement, note visibility, linear chart scales, inline validation choices and the order of single-rule classic conditional formats. Pivot tables expose source and cache details.
 - XLS to XLSB conversion can retain drawings, images, charts, note visibility and conditional formatting styles. XLS reads render formula text on demand.
