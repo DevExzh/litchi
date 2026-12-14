@@ -728,3 +728,91 @@ fn relationship_members_must_have_canonical_owners_and_names() {
         require_item(&writer.finish().unwrap(), extra);
     }
 }
+
+#[test]
+fn strict_ods_checks_alternate_names_in_each_zip_header() {
+    use soapberry_zip::{Header, ZipArchiveWriter, extra_fields::ExtraFieldId};
+    use std::io::{Cursor, Write};
+
+    const REL: &str = "xl/_rels/workbook.xml.rels";
+    const PATH: ExtraFieldId = ExtraFieldId::INFO_ZIP_UNICODE_PATH;
+    let bytes = workbook("number", "42", "");
+    let original = PhysPkgReader::new(&bytes, Default::default()).unwrap();
+    let package = |fields: &[(Header, ExtraFieldId, &[u8])]| {
+        let mut out = Cursor::new(Vec::new());
+        let mut zip = ZipArchiveWriter::new(&mut out);
+        for name in original.member_names().unwrap() {
+            let mut file = zip.new_file(&name);
+            if name == REL {
+                for &(header, id, data) in fields {
+                    file = file.extra_field(id, data, header).unwrap();
+                }
+            }
+            let (mut entry, config) = file.start().unwrap();
+            let mut writer = config.wrap(&mut entry);
+            writer
+                .write_all(&original.read_member(&name).unwrap())
+                .unwrap();
+            let (_, descriptor) = writer.finish().unwrap();
+            entry.finish(descriptor).unwrap();
+        }
+        zip.finish().unwrap();
+        out.into_inner()
+    };
+    let path = |name: &str| {
+        let mut field = vec![1];
+        field.extend(soapberry_zip::crc32(REL.as_bytes()).to_le_bytes());
+        field.extend(name.as_bytes());
+        field
+    };
+    let canonical = path(REL);
+    let alias = path("xl/worksheets/_rels/sheet1.xml.rels");
+    let ordinary = convert(&bytes, FileFormat::Ods, &Options::new()).unwrap();
+    for header in [Header::CENTRAL, Header::LOCAL, Header::default()] {
+        let matching = package(&[(header, PATH, &canonical)]);
+        for verify in [true, false] {
+            let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+            let exported = convert(&matching, FileFormat::Ods, &options).unwrap();
+            assert_only_master_page_changes(&ordinary.output, &exported.output);
+        }
+        for alternate in [
+            &alias,
+            &path("XL/_rels/workbook.xml.rels"),
+            &path(&format!("./{REL}")),
+        ] {
+            let input = package(&[(header, PATH, alternate)]);
+            require_item(&input, "0x7075");
+            let exported = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+            assert_eq!(exported.output, ordinary.output);
+        }
+    }
+    let mut version = canonical.clone();
+    version[0] = 2;
+    let mut crc = canonical.clone();
+    crc[1] ^= 1;
+    for invalid in [version.as_slice(), &crc, &canonical[..4], &canonical[..5]] {
+        require_item(&package(&[(Header::CENTRAL, PATH, invalid)]), "0x7075");
+    }
+    require_item(
+        &package(&[
+            (Header::LOCAL, PATH, &canonical),
+            (Header::CENTRAL, PATH, &alias),
+        ]),
+        REL,
+    );
+    require_item(
+        &package(&[
+            (Header::LOCAL, PATH, &canonical),
+            (Header::LOCAL, PATH, &canonical),
+        ]),
+        "0x7075",
+    );
+    require_item(
+        &package(&[(
+            Header::CENTRAL,
+            ExtraFieldId::EXTENDED_LANGUAGE_ENCODING,
+            b"UTF-8",
+        )]),
+        "0x0008",
+    );
+}

@@ -10,6 +10,7 @@ use litchi_opc::{
     constants::{content_type as ct, relationship_type as rt},
     phys_pkg::PhysPkgReader,
 };
+use soapberry_zip::extra_fields::{ExtraFieldId, ExtraFields};
 use std::collections::BTreeSet;
 
 const CORE: &str = "/docProps/core.xml";
@@ -180,6 +181,57 @@ fn metadata(root: &Element, path: &str) -> Check<()> {
     root.leaf(&fields)
 }
 
+// A ZIP consumer can prefer an alternate name from either header. Admit
+// only the Info-ZIP path format with a verified, identical name and the
+// simple modification-time field. Unknown extensions may affect naming.
+fn check_extra_fields(name: &str, central: ExtraFields<'_>, local: ExtraFields<'_>) -> Check<()> {
+    let mut unknown = None;
+    for (header, mut fields) in [("central", central), ("local", local)] {
+        let mut path = false;
+        let mut timestamp = false;
+        for (id, data) in fields.by_ref() {
+            match id {
+                ExtraFieldId::INFO_ZIP_UNICODE_PATH => {
+                    // Version 1, CRC-32 of the header name, UTF-8 path. The
+                    // canonical names admitted by inspect are all ASCII.
+                    if path
+                        || data.len() != 5 + name.len()
+                        || data[0] != 1
+                        || data[1..5] != soapberry_zip::crc32(name.as_bytes()).to_le_bytes()
+                        || &data[5..] != name.as_bytes()
+                    {
+                        return Err(Item::new(format!(
+                            "{name} {header} ZIP Unicode Path (0x7075)"
+                        )));
+                    }
+                    path = true;
+                },
+                ExtraFieldId::EXTENDED_TIMESTAMP
+                    if !timestamp && matches!(data, [1, _, _, _, _]) =>
+                {
+                    timestamp = true;
+                },
+                // Check both headers for a conflicting path before reporting
+                // a less specific unsupported field.
+                _ => unknown = Some((header, id)),
+            }
+        }
+        // The iterator stops on a short field header or payload.
+        if !fields.remaining_bytes().is_empty() {
+            return Err(Item::new(format!(
+                "{name} {header} malformed ZIP extra fields"
+            )));
+        }
+    }
+    if let Some((header, id)) = unknown {
+        return Err(Item::new(format!(
+            "{name} {header} ZIP extra field 0x{:04x}",
+            id.as_u16()
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn inspect(pkg: &PhysPkgReader<'_>, input: &[u8]) -> Check<()> {
     // Only canonical ASCII names are admitted. Match OPC identities
     // case-insensitively, then require their exact physical spelling. This
@@ -214,6 +266,7 @@ pub(super) fn inspect(pkg: &PhysPkgReader<'_>, input: &[u8]) -> Check<()> {
         if &path[1..] != name || local.file_path().as_bytes() != raw || !parts.insert(path) {
             return Err(Item::new(format!("alias or duplicate {name}")));
         }
+        check_extra_fields(name, entry.extra_fields(), local.extra_fields())?;
     }
     if parts.len() != pkg.len() {
         return Err(Item::new("inconsistent ZIP inventory"));
@@ -246,4 +299,26 @@ pub(super) fn inspect(pkg: &PhysPkgReader<'_>, input: &[u8]) -> Check<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExtraFields, check_extra_fields};
+
+    #[test]
+    fn malformed_extra_fields_cannot_end_an_inventory_early() {
+        let timestamp = [0x55, 0x54, 5, 0, 1, 0, 0, 0, 0];
+        let check = |bytes: &[u8]| {
+            check_extra_fields(
+                "xl/styles.xml",
+                ExtraFields::new(&[]),
+                ExtraFields::new(bytes),
+            )
+        };
+        assert!(check(&timestamp).is_ok());
+        assert!(check(&timestamp.repeat(2)).is_err());
+        for suffix in [&[0x75][..], &[0x75, 0x70, 1], &[0x75, 0x70, 4, 0, 1]] {
+            assert!(check(&[timestamp.as_slice(), suffix].concat()).is_err());
+        }
+    }
 }
