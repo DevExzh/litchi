@@ -39,16 +39,18 @@ impl<'a> DocumentVariable<'a> {
                 "RTF document-variable name cannot be empty".to_string(),
             ));
         }
-        if self.name.len() > MAX_DOCUMENT_VARIABLE_NAME_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF document-variable name exceeds {MAX_DOCUMENT_VARIABLE_NAME_BYTES} bytes"
-            )));
-        }
-        if self.value.len() > MAX_DOCUMENT_VARIABLE_VALUE_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF document-variable value exceeds {MAX_DOCUMENT_VARIABLE_VALUE_BYTES} bytes"
-            )));
-        }
+        crate::error::Ceiling::new(
+            "RTF document variable name bytes",
+            MAX_DOCUMENT_VARIABLE_NAME_BYTES,
+        )
+        .check(self.name.len())?;
+
+        crate::error::Ceiling::new(
+            "RTF document variable value bytes",
+            MAX_DOCUMENT_VARIABLE_VALUE_BYTES,
+        )
+        .check(self.value.len())?;
+
         Ok(())
     }
 

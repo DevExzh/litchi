@@ -6,6 +6,7 @@ pub(crate) mod object;
 pub(crate) mod page_border;
 pub mod picture;
 pub(crate) mod picture_compatibility;
+pub(crate) mod retained;
 pub mod shape;
 
 pub(crate) use crate::{border, types};

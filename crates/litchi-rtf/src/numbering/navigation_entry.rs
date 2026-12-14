@@ -211,10 +211,11 @@ fn validate_text(kind: &str, text: &str, allow_empty: bool) -> crate::Result<()>
             "RTF {kind} text cannot be empty"
         )));
     }
-    if text.len() > MAX_NAVIGATION_ENTRY_TEXT_BYTES {
-        return Err(crate::Error::MalformedDocument(format!(
-            "RTF {kind} text exceeds {MAX_NAVIGATION_ENTRY_TEXT_BYTES} bytes"
-        )));
-    }
+    crate::error::Ceiling::new(
+        "RTF navigation entry text bytes",
+        MAX_NAVIGATION_ENTRY_TEXT_BYTES,
+    )
+    .check(text.len())?;
+
     Ok(())
 }

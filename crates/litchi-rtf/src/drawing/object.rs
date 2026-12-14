@@ -218,20 +218,18 @@ impl EmbeddedObject<'_> {
             })
             .and_then(|size| size.checked_add(self.result_text.len()))
             .ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF embedded object metadata size overflow".to_string(),
+                crate::error::Ceiling::new(
+                    "RTF embedded object metadata size",
+                    MAX_OBJECT_METADATA_BYTES,
                 )
+                .exceeded(usize::MAX)
             })?;
-        if metadata_bytes > MAX_OBJECT_METADATA_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF embedded object metadata exceeds the safety limit".to_string(),
-            ));
-        }
-        if self.data.len() > MAX_OBJECT_DATA_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF embedded object data exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF object metadata bytes", MAX_OBJECT_METADATA_BYTES)
+            .check(metadata_bytes)?;
+
+        crate::error::Ceiling::new("RTF object data bytes", MAX_OBJECT_DATA_BYTES)
+            .check(self.data.len())?;
+
         if self
             .result_picture_indices
             .iter()

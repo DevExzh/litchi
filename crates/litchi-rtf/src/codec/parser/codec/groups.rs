@@ -1,6 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Destination, DrawingStoryCapture, MAX_GROUP_NESTING_DEPTH, Parser, State,
-    Token, control_symbol_text, require_parameterless,
+    ControlWord, Cow, Destination, DrawingStoryCapture, Parser, State, Token, control_symbol_text,
+    require_parameterless,
 };
 
 impl<'a> Parser<'a> {
@@ -129,11 +130,9 @@ impl<'a> Parser<'a> {
         // Group parsing recurses, so refuse pathological nesting before it can
         // exhaust the call stack. Reporting a typed error keeps a hostile file
         // recoverable instead of aborting the process.
-        if self.states.len() >= MAX_GROUP_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF group nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        // The initial state precedes the root, so the current stack length
+        // already includes the group about to be entered.
+        ceiling::GROUP_NESTING_DEPTH.check(self.states.len())?;
 
         if self.at_root_group() {
             self.end_root_section_format_run();
@@ -243,6 +242,22 @@ impl<'a> Parser<'a> {
                 ))
             )
         {
+            if matches!(
+                self.tokens.get(self.pos),
+                Some(Token::Control(
+                    ControlWord::Field
+                        | ControlWord::Picture
+                        | ControlWord::Footnote
+                        | ControlWord::Endnote
+                        | ControlWord::Shape(_)
+                        | ControlWord::ShapeGroup(_)
+                        | ControlWord::Object
+                ))
+            ) {
+                return Err(crate::Error::UnsupportedContent(
+                    "field, note or drawing in tracked revision text",
+                ));
+            }
             return Err(crate::Error::MalformedDocument(
                 "RTF revision text cannot contain active or external destinations".to_string(),
             ));
@@ -312,15 +327,11 @@ impl<'a> Parser<'a> {
             ));
         }
         self.pos += 3;
-        self.unicode_alternate_depth =
-            self.unicode_alternate_depth.checked_add(1).ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF upr nesting overflow".to_string())
-            })?;
-        if self.unicode_alternate_depth > 8 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF upr nesting exceeds the safety limit".to_string(),
-            ));
-        }
+        self.unicode_alternate_depth = self
+            .unicode_alternate_depth
+            .checked_add(1)
+            .ok_or_else(|| ceiling::UPR_NESTING.exceeded(usize::MAX))?;
+        ceiling::UPR_NESTING.check(self.unicode_alternate_depth)?;
         let parsed = self.parse_content();
         self.unicode_alternate_depth -= 1;
         parsed?;
@@ -360,11 +371,7 @@ impl<'a> Parser<'a> {
         unicode_skip: &mut i32,
         depth: usize,
     ) -> crate::Result<()> {
-        if depth > 16 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note-separator nesting exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::NOTE_SEPARATOR_NESTING.check(depth)?;
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
@@ -454,13 +461,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if self.current_note_separator_elements.len()
-                > crate::note_separator::MAX_NOTE_SEPARATOR_ELEMENTS
-            {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF note separator contains too many elements".to_string(),
-                ));
-            }
+            ceiling::NOTE_SEPARATOR_ELEMENTS.check(self.current_note_separator_elements.len())?;
             let text_bytes = self
                 .current_note_separator_elements
                 .iter()
@@ -473,11 +474,7 @@ impl<'a> Parser<'a> {
                     | crate::NoteSeparatorElement::Drawing(_) => 0,
                 })
                 .sum::<usize>();
-            if text_bytes > crate::note_separator::MAX_NOTE_SEPARATOR_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF note-separator text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::NOTE_SEPARATOR_TEXT.check(text_bytes)?;
         }
         Err(crate::Error::UnexpectedEof)
     }

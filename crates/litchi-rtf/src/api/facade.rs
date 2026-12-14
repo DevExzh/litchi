@@ -21,6 +21,28 @@ fn visible_text_fragment<'a>(inline: crate::text::Inline<'a>) -> Option<&'a str>
     }
 }
 
+/// A token observed by a source-fidelity consumer after successful native parsing.
+/// Word arguments retain their original signed decimal spelling. Binary payloads
+/// and hexadecimal escapes are each consumed by the native lexer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceToken<'a> {
+    /// Enter a group and inherit its parent's state.
+    GroupStart,
+    /// Leave the current group.
+    GroupEnd,
+    /// A control word or destination.
+    Word {
+        /// ASCII control name, without the backslash.
+        name: &'a str,
+        /// Optional signed numeric parameter.
+        argument: Option<&'a str>,
+    },
+    /// Single-byte RTF control symbol.
+    Symbol(u8),
+    /// A text-bearing source token.
+    Text,
+}
+
 /// Immutable, cheap-to-share RTF document snapshot.
 ///
 /// Parsing always detaches the retained model from the input. Cloning a
@@ -129,6 +151,21 @@ impl Package {
     /// leniency repairs, or a configured limit is exceeded.
     pub fn from_bytes_with_options(input: &[u8], options: OpenOptions) -> crate::Result<Self> {
         Tree::parse_bytes(input, options).map(|model| Self::from_model(model, options))
+    }
+
+    /// Parse a transport and visit its checked native token stream in source order.
+    /// The visitor sees decompressed controls and group boundaries, with binary
+    /// data skipped as one lexical item.
+    ///
+    /// # Errors
+    /// Returns the same native parsing or resource errors as [`Self::from_bytes_with_options`].
+    pub fn from_bytes_with_control_visitor(
+        input: &[u8],
+        options: OpenOptions,
+        mut visit: impl FnMut(SourceToken<'_>),
+    ) -> crate::Result<Self> {
+        Tree::parse_observing(input, options, Some(&mut visit))
+            .map(|model| Self::from_model(model, options))
     }
 
     /// Parse an owned RTF transport allocation and retain it without copying.
@@ -281,6 +318,101 @@ impl Package {
     #[must_use]
     pub fn tables(&self) -> &[crate::table::Table<'_>] {
         self.inner.model.tables()
+    }
+
+    /// Character-format changes at UTF-8 offsets in a deleted revision's text.
+    /// Text before the first change uses the default character format.
+    pub fn deleted_character_formats(
+        &self,
+        revision: usize,
+    ) -> impl Iterator<Item = (usize, &crate::raw::Formatting)> {
+        self.inner
+            .model
+            .text_provenance()
+            .deletion_formats(revision)
+    }
+
+    /// Whether the parsed table text includes character formatting outside the cell text projection.
+    #[must_use]
+    pub fn has_formatted_cell_text(&self) -> bool {
+        self.inner.model.text_provenance().formatted_cell_text
+    }
+
+    /// Whether the body character at a UTF-8 byte offset explicitly selects
+    /// the first color-table entry with \cf0. A reset or a group boundary
+    /// can restore automatic text color without changing the numeric index.
+    #[must_use]
+    pub fn body_selects_color_zero(&self, offset: usize) -> bool {
+        let changes = &self.inner.model.text_provenance().zero_color_transitions;
+        !changes.is_empty()
+            && offset < self.body().len()
+            && changes.partition_point(|&at| at <= offset) % 2 != 0
+    }
+
+    /// Whether a Unicode fallback in a text story consumed a control.
+    /// Some readers apply formatting controls such as visibility even
+    /// though they count as a skipped character under "\ucN".
+    #[must_use]
+    pub fn has_unicode_fallback_control(&self) -> bool {
+        self.inner.model.text_provenance().unicode_fallback_control
+    }
+
+    /// Whether a header, footer or note contained multiple character formats
+    /// within text represented by a single format in the read model.
+    #[must_use]
+    pub fn has_mixed_story_formatting(&self) -> bool {
+        self.inner.model.text_provenance().mixed_story_formatting
+    }
+
+    /// Whether a parsed note lost paragraph properties or a header, footer or annotation
+    /// represents a manual line break as a paragraph boundary.
+    #[must_use]
+    pub fn has_flattened_story_paragraphs(&self) -> bool {
+        self.inner
+            .model
+            .text_provenance()
+            .flattened_story_paragraphs
+    }
+
+    /// Whether a cached field result contained controls outside its text and event model.
+    #[must_use]
+    pub fn has_discarded_field_result_controls(&self) -> bool {
+        self.inner
+            .model
+            .text_provenance()
+            .discarded_field_result_controls
+    }
+
+    /// Source order of a body table relative to the semantic body events.
+    /// The pair gives the number of preceding events and the original ordinal
+    /// for objects between the same two events.
+    #[must_use]
+    pub fn table_body_order(&self, index: usize) -> Option<(usize, usize)> {
+        self.inner
+            .model
+            .text_provenance()
+            .table_order
+            .get(&index)
+            .copied()
+    }
+
+    /// Source order of a direct picture, with the same coordinates as
+    /// [`Self::table_body_order`].
+    #[must_use]
+    pub fn picture_body_order(&self, index: usize) -> Option<(usize, usize)> {
+        self.inner
+            .model
+            .text_provenance()
+            .picture_order
+            .get(&index)
+            .copied()
+    }
+
+    /// UTF-8 offset in the main text story where the parsed top-level table begins.
+    #[must_use]
+    pub fn table_body_offset(&self, index: usize) -> Option<usize> {
+        self.tables().get(index)?;
+        self.inner.model.text_provenance().table_start(index)
     }
 
     /// Borrow pictures in source order.
@@ -736,6 +868,12 @@ impl Document {
     #[must_use]
     pub fn tables(&self) -> &[crate::table::Table<'_>] {
         self.owner.tables()
+    }
+
+    /// UTF-8 offset in the main text story where the parsed top-level table begins.
+    #[must_use]
+    pub fn table_body_offset(&self, index: usize) -> Option<usize> {
+        self.owner.table_body_offset(index)
     }
 
     /// Borrow pictures in source order.

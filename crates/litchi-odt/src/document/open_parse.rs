@@ -174,7 +174,16 @@ impl OpenParse {
             // the per-event buffer copy of the `_into` API.  ResolvedReader
             // applies the retained byte, token, depth, event and namespace
             // policy before returning each event.
-            let (resolved, event) = reader.read_resolved_event().map_err(map_odt_reader_error)?;
+            let event = reader.read_event().map_err(map_odt_reader_error)?;
+            let office = match &event {
+                Event::Start(element) | Event::Empty(element)
+                    if validate.needs_office_namespace() =>
+                {
+                    matches!(reader.resolver().resolve_element(element.name()).0,
+                        ResolveResult::Bound(Namespace(uri)) if uri == OFFICE_NAMESPACE)
+                },
+                _ => false,
+            };
             match &event {
                 Event::Start(element) => {
                     depth += 1;
@@ -184,9 +193,10 @@ impl OpenParse {
                         if body_depth == 3 {
                             units += 1;
                         }
-                    } else if depth == 2 && element.local_name().as_ref() == b"body" {
+                    } else if depth == 2 && office && element.local_name().as_ref() == b"body" {
                         body_depth = 2;
                     } else if depth == 3
+                        && office
                         && body_depth == 2
                         && element.local_name().as_ref() == b"text"
                     {
@@ -202,18 +212,6 @@ impl OpenParse {
                 },
                 _ => {},
             }
-            // The ContentDocumentValidator consumes the resolved namespace
-            // only in its Start/Empty arms at depth <= 2; the StyleHandler
-            // matches raw qualified names and never resolves.
-            let office = match &event {
-                Event::Start(element) | Event::Empty(element)
-                    if validate.needs_office_namespace() =>
-                {
-                    let _ = element;
-                    matches!(resolved, ResolveResult::Bound(Namespace(uri)) if uri == OFFICE_NAMESPACE)
-                },
-                _ => false,
-            };
             let is_eof = matches!(event, Event::Eof);
             // Validation errors early-returned historically, discarding any
             // style state; abort the scan at the same event.
@@ -334,6 +332,12 @@ mod tests {
             ));
         }
         projected
+    }
+
+    #[test]
+    fn open_counts_only_units_in_the_office_body_namespace() {
+        let xml = r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:x="urn:example"><x:body><x:text><x:p/></x:text></x:body><o:body><o:text><x:p/></o:text></o:body></o:document-content>"#;
+        assert_eq!(OpenParse::run(xml).unwrap().units(), 1);
     }
 
     /// The historical sequential passes with their exact error precedence:

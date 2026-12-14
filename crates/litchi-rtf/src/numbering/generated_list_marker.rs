@@ -25,9 +25,14 @@ impl GeneratedListMarker<'_> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.text.is_empty() || self.text.len() > MAX_GENERATED_LIST_MARKER_BYTES {
+        crate::error::Ceiling::new(
+            "RTF generated list marker bytes",
+            MAX_GENERATED_LIST_MARKER_BYTES,
+        )
+        .check(self.text.len())?;
+        if self.text.is_empty() {
             return Err(crate::Error::MalformedDocument(
-                "RTF generated list marker is empty or exceeds the safety limit".to_string(),
+                "RTF generated list marker is empty".to_string(),
             ));
         }
         if self

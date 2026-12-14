@@ -27,6 +27,7 @@ pub(crate) struct Lexer<'a> {
     pub(super) limits: SourceLimits,
     /// Aggregate bytes claimed by accepted `binN` payloads.
     pub(super) total_binary_bytes: usize,
+    root_cell_bytes: usize,
     /// Destination markers for open groups.  Keeping this small and bounded
     /// lets the lexer reject a destination payload before copying it into the
     /// arena while preserving the ordinary generic binary ceiling elsewhere.
@@ -57,6 +58,7 @@ impl<'a> Lexer<'a> {
             arena,
             limits,
             total_binary_bytes: 0,
+            root_cell_bytes: 0,
             binary_destinations: Vec::with_capacity(crate::codec::parser::MAX_GROUP_NESTING_DEPTH),
             tolerance: crate::leniency::ToleranceReport::default(),
             leniency: crate::leniency::Leniency::Strict,
@@ -119,16 +121,20 @@ impl<'a> Lexer<'a> {
     pub(super) fn observe_group_token(&mut self, token: &Token<'a>) -> crate::Result<()> {
         match token {
             Token::OpenBrace => {
-                if self.binary_destinations.len() >= crate::codec::parser::MAX_GROUP_NESTING_DEPTH {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF group nesting depth exceeds the safety limit".to_string(),
-                    ));
+                // Check before growing the destination stack. Editing
+                // fragments keep the existing malformed-source diagnostic.
+                // Whole documents report the measured resource limit.
+                if let Err(limit) =
+                    crate::codec::parser::check_group_depth(self.binary_destinations.len() + 1)
+                {
+                    return Err(if self.document {
+                        limit
+                    } else {
+                        crate::Error::MalformedDocument(
+                            "RTF group nesting depth exceeds the safety limit".to_owned(),
+                        )
+                    });
                 }
-                // The parser owns the format's 32-level structural-depth
-                // diagnostic as well as the destination-aware `binN` ceilings.
-                // Rejecting the next open brace here prevents malformed input
-                // from growing the destination stack and token stream far
-                // beyond the depth the recursive parser can safely consume.
                 self.binary_destinations.try_reserve(1).map_err(|_err| {
                     crate::Error::AllocationFailed {
                         resource: "lexer destination stack",
@@ -139,6 +145,17 @@ impl<'a> Lexer<'a> {
             },
             Token::CloseBrace => {
                 self.binary_destinations.pop();
+            },
+            // Root-level cell terminators belong to the body. Check these
+            // before collecting the token stream; the parser accounts for
+            // grouped, nested and implicit cells when they are materialized.
+            Token::Control(crate::codec::lexer::ControlWord::TableCell)
+                if self.document && self.binary_destinations.len() == 1 =>
+            {
+                self.root_cell_bytes = crate::table::charge_table_bytes(
+                    self.root_cell_bytes,
+                    size_of::<crate::Cell<'_>>() + size_of::<crate::CellParagraph>(),
+                )?;
             },
             Token::Control(crate::codec::lexer::ControlWord::Picture) => {
                 if let Some(destination) = self.binary_destinations.last_mut() {

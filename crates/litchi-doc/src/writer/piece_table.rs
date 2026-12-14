@@ -73,6 +73,38 @@ impl PieceTableBuilder {
     ///
     /// Based on Apache POI's `ComplexFileTable.writeTo()` (line 96-106)
     pub fn generate(&self) -> Result<Vec<u8>, IoError> {
+        // Preserve the original piece boundaries in smaller documents; edits
+        // may use them as anchors. Large authored tables can have a piece per
+        // cell even when all of their characters are physically contiguous.
+        const MAX_PIECES: usize = 65_536;
+        let mut compact: Vec<Piece> = Vec::new();
+        let pieces = if self.pieces.len() > MAX_PIECES {
+            for piece in &self.pieces {
+                if let Some(last) = compact.last_mut()
+                    && last.cp_end == piece.cp_start
+                    && last.is_unicode == piece.is_unicode
+                    && last
+                        .cp_end
+                        .checked_sub(last.cp_start)
+                        .and_then(|len| len.checked_mul(if last.is_unicode { 2 } else { 1 }))
+                        .and_then(|bytes| last.fc.checked_add(bytes))
+                        == Some(piece.fc)
+                {
+                    last.cp_end = piece.cp_end;
+                } else {
+                    if compact.len() == MAX_PIECES {
+                        return Err(IoError::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "DOC text exceeds the piece-table limit",
+                        ));
+                    }
+                    compact.push(piece.clone());
+                }
+            }
+            compact.as_slice()
+        } else {
+            self.pieces.as_slice()
+        };
         let mut clx = Vec::new();
 
         // Prc (piece table header) - POI line 98
@@ -80,7 +112,7 @@ impl PieceTableBuilder {
         clx.push(0x02); // TEXT_PIECE_TABLE_TYPE
 
         // Calculate size
-        let piece_count = self.pieces.len();
+        let piece_count = pieces.len();
         let piece_table_size = (piece_count + 1) * 4 + piece_count * 8;
 
         // CRITICAL FIX: POI writes size as 4-byte INT (line 102-104), not 2-byte short!
@@ -88,11 +120,11 @@ impl PieceTableBuilder {
 
         // PlcPcd (piece table)
         // First, write CP positions
-        for piece in &self.pieces {
+        for piece in pieces {
             clx.extend_from_slice(&piece.cp_start.to_le_bytes());
         }
         // Write final CP
-        if let Some(last) = self.pieces.last() {
+        if let Some(last) = pieces.last() {
             clx.extend_from_slice(&last.cp_end.to_le_bytes());
         } else {
             clx.extend_from_slice(&0u32.to_le_bytes());
@@ -100,7 +132,7 @@ impl PieceTableBuilder {
 
         // Write piece descriptors (PCD)
         // Based on Apache POI's PieceDescriptor.toByteArray() lines 118-133
-        for piece in &self.pieces {
+        for piece in pieces {
             // Encode FC position according to POI logic
             let mut fc_encoded = piece.fc;
             if !piece.is_unicode {

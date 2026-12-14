@@ -34,11 +34,9 @@ impl RevisionSaveMetadata {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push_id(&mut self, id: u32) -> crate::Result<()> {
         validate_id(id)?;
-        if self.ids.len() >= MAX_REVISION_SAVE_IDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision-save ID count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF revision save ids", MAX_REVISION_SAVE_IDS)
+            .check(self.ids.len().saturating_add(1))?;
+
         if self.ids.contains(&id) {
             return Err(crate::Error::MalformedDocument(
                 "RTF revision-save IDs must be unique".to_string(),
@@ -61,11 +59,9 @@ impl RevisionSaveMetadata {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.ids.len() > MAX_REVISION_SAVE_IDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision-save ID count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF revision save ids", MAX_REVISION_SAVE_IDS)
+            .check(self.ids.len())?;
+
         let mut seen = HashSet::with_capacity(self.ids.len());
         for &id in &self.ids {
             validate_id(id)?;

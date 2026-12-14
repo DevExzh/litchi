@@ -451,7 +451,11 @@ impl<'a> Tree<'a> {
     /// phase source-free is important for compressed RTF: the retained source
     /// must remain the original LZFu/MELA frame while the decompressed bytes
     /// remain a temporary parser input.
-    fn parse_transport(bytes: &[u8], options: OpenOptions) -> crate::Result<Tree<'static>> {
+    fn parse_transport(
+        bytes: &[u8],
+        options: OpenOptions,
+        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+    ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         if bytes.len() > limits.max_input_bytes() {
             return Err(crate::Error::Limit {
@@ -482,7 +486,8 @@ impl<'a> Tree<'a> {
         // 3. We can recover original bytes and decode them with correct encoding later
         //
         // The parser will detect \ansicpg and use the proper encoding for text.
-        let input_str = if input_bytes.is_ascii() {
+        let ascii = input_bytes.is_ascii();
+        let input_str = if ascii {
             Cow::Borrowed(std::str::from_utf8(input_bytes.as_ref()).map_err(|error| {
                 crate::Error::InvalidUnicode(format!(
                     "ASCII RTF transport conversion failed: {error}"
@@ -492,11 +497,12 @@ impl<'a> Tree<'a> {
             Cow::Owned(Self::decode_latin1_transport(input_bytes.as_ref())?)
         };
 
-        let retain_ordinary_body_source_span = !is_compressed && bytes.is_ascii();
+        let retain_ordinary_body_source_span = !is_compressed && ascii;
         let mut document = Self::parse_string(
             input_str.as_ref(),
             options,
             retain_ordinary_body_source_span,
+            visitor,
         )?;
         if matches!(input_str, Cow::Owned(_)) {
             // The lexer saw the one-scalar-per-byte view; report offsets into
@@ -511,7 +517,15 @@ impl<'a> Tree<'a> {
     /// Parse borrowed transport bytes and retain an independent copy for
     /// exact-source writing.
     fn parse_internal(bytes: &[u8], options: OpenOptions) -> crate::Result<Tree<'static>> {
-        let mut document = Self::parse_transport(bytes, options)?;
+        Self::parse_observing(bytes, options, None)
+    }
+
+    pub(crate) fn parse_observing(
+        bytes: &[u8],
+        options: OpenOptions,
+        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+    ) -> crate::Result<Tree<'static>> {
+        let mut document = Self::parse_transport(bytes, options, visitor)?;
         let mut source = Vec::new();
         source
             .try_reserve(bytes.len())
@@ -527,7 +541,7 @@ impl<'a> Tree<'a> {
     /// Parse an owned transport allocation and move that exact allocation into
     /// the retained source after the detached model has been built.
     fn parse_internal_owned(bytes: Vec<u8>, options: OpenOptions) -> crate::Result<Tree<'static>> {
-        let mut document = Self::parse_transport(&bytes, options)?;
+        let mut document = Self::parse_transport(&bytes, options, None)?;
         document.preserved_source = Some(bytes);
         Ok(document)
     }
@@ -568,6 +582,7 @@ impl<'a> Tree<'a> {
         input: &str,
         options: OpenOptions,
         retain_ordinary_body_source_span: bool,
+        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         // Create arena for temporary allocations during parsing
@@ -584,7 +599,7 @@ impl<'a> Tree<'a> {
         // opaque syntax, the reading RTF 1.9.1 ("Destinations", the `\*`
         // control symbol) prescribes for a `{\*\dest ...}` group a reader
         // does not support; see `DestinationDefect::UninterpretableDestination`.
-        Self::parse_tokens_retaining(
+        let document = Self::parse_tokens_retaining(
             &tokens,
             &token_spans,
             input,
@@ -592,7 +607,48 @@ impl<'a> Tree<'a> {
             &lexer_report,
             retain_ordinary_body_source_span,
             &mut |_| {},
-        )
+        )?;
+        if let Some(visit) = visitor {
+            use crate::lexer::Token;
+            use crate::read::SourceToken;
+            for (token, span) in tokens.iter().zip(&token_spans) {
+                let raw = input.get(span.clone()).unwrap_or_default();
+                // Line wrapping in the transport contributes no story
+                // characters. Escaped newlines are still control symbols.
+                if matches!(token, Token::Text(_))
+                    && raw.bytes().all(|c| matches!(c, b'\r' | b'\n'))
+                {
+                    continue;
+                }
+                let item = match token {
+                    Token::OpenBrace => SourceToken::GroupStart,
+                    Token::CloseBrace => SourceToken::GroupEnd,
+                    _ if let Some(control) = raw.strip_prefix('\\') => {
+                        let end = control.bytes().take_while(u8::is_ascii_alphabetic).count();
+                        if end == 0 {
+                            control
+                                .as_bytes()
+                                .first()
+                                .copied()
+                                .map_or(SourceToken::Text, SourceToken::Symbol)
+                        } else {
+                            let (name, rest) = control.split_at(end);
+                            let length = rest
+                                .bytes()
+                                .take_while(|b| b.is_ascii_digit() || *b == b'-')
+                                .count();
+                            SourceToken::Word {
+                                name,
+                                argument: rest.get(..length).filter(|s| !s.is_empty()),
+                            }
+                        }
+                    },
+                    _ => SourceToken::Text,
+                };
+                visit(item);
+            }
+        }
+        Ok(document)
     }
 
     /// Parse the lexed tokens, retrying with each retainable destination
@@ -1113,6 +1169,37 @@ impl<'a> Tree<'a> {
             .collect()
     }
 
+    /// Whether a parsed section inherited an explicit document margin or
+    /// specified its own left and right margins, respectively.
+    #[must_use]
+    pub fn explicit_horizontal_margins(&self, section: usize) -> (bool, bool) {
+        let source = &self.text_provenance;
+        let mask = source.document_margins
+            | source
+                .section_geometry
+                .get(section)
+                .copied()
+                .unwrap_or_default();
+        (mask & 4 != 0, mask & 8 != 0)
+    }
+
+    /// Deleted manual page and column breaks in source order.
+    ///
+    /// Each tuple gives the main-story event index, revision index and
+    /// UTF-8 offset in the deleted text. The corresponding body event
+    /// supplies the break kind, including at an otherwise empty offset.
+    #[must_use]
+    pub fn deleted_breaks(&self) -> &[(usize, usize, usize)] {
+        &self.text_provenance.deleted_breaks
+    }
+
+    /// Inherited character formatting at the opening of a parsed field.
+    /// The index refers to the field collection, including nested results.
+    #[must_use]
+    pub fn field_character_format(&self, index: usize) -> Option<&Formatting> {
+        self.text_provenance.field_formats.get(&index)
+    }
+
     /// Source provenance of destination text stories.
     pub(crate) fn text_provenance(&self) -> &crate::model::provenance::TextProvenance {
         &self.text_provenance
@@ -1445,11 +1532,12 @@ impl<'a> Tree<'a> {
     ) -> crate::Result<()> {
         let body = self.text();
         record.validate(&body, self.pictures.len())?;
-        if self.picture_compatibility_records.len() >= crate::MAX_PICTURE_COMPATIBILITY_RECORDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility record count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF picture compatibility records",
+            crate::MAX_PICTURE_COMPATIBILITY_RECORDS,
+        )
+        .check(self.picture_compatibility_records.len().saturating_add(1))?;
+
         if self
             .picture_compatibility_records
             .last()
@@ -2566,11 +2654,9 @@ impl<'a> Tree<'a> {
                 "document-level generic fields must be owned by the body story".to_string(),
             ));
         }
-        if self.fields.len() >= crate::field::MAX_GENERIC_FIELDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF generic field count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF generic fields", crate::field::MAX_GENERIC_FIELDS)
+            .check(self.fields.len().saturating_add(1))?;
+
         field.validate()?;
         let field_safety = crate::validation::classify_field(&field);
         let body = self.text();
@@ -2606,11 +2692,9 @@ impl<'a> Tree<'a> {
                 "nested-story field metadata requires a retained story owner".to_string(),
             ));
         }
-        if self.fields.len() >= crate::field::MAX_GENERIC_FIELDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF generic field count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF generic fields", crate::field::MAX_GENERIC_FIELDS)
+            .check(self.fields.len().saturating_add(1))?;
+
         field.validate()?;
         let field_safety = crate::validation::classify_field(&field);
         let index = self.fields.len();
@@ -3703,11 +3787,12 @@ impl<'a> Tree<'a> {
     }
 
     fn validate_xml_namespaces(namespaces: &[crate::XmlNamespace<'_>]) -> crate::Result<()> {
-        if namespaces.len() > crate::xml_namespace::MAX_XML_NAMESPACES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF XML namespace count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF xml namespaces",
+            crate::xml_namespace::MAX_XML_NAMESPACES,
+        )
+        .check(namespaces.len())?;
+
         let mut ids = HashSet::new();
         ids.try_reserve(namespaces.len())
             .map_err(|_err| crate::Error::AllocationFailed {
@@ -3725,15 +3810,17 @@ impl<'a> Tree<'a> {
             total = total
                 .checked_add(namespace.namespace.len())
                 .ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF XML namespace aggregate size overflow".to_string(),
+                    crate::error::Ceiling::new(
+                        "RTF XML namespace aggregate size",
+                        crate::xml_namespace::MAX_XML_NAMESPACE_TOTAL_BYTES,
                     )
+                    .exceeded(usize::MAX)
                 })?;
-            if total > crate::xml_namespace::MAX_XML_NAMESPACE_TOTAL_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF XML namespace aggregate text exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new(
+                "RTF xml namespace total bytes",
+                crate::xml_namespace::MAX_XML_NAMESPACE_TOTAL_BYTES,
+            )
+            .check(total)?;
         }
         Ok(())
     }
@@ -3747,11 +3834,9 @@ impl<'a> Tree<'a> {
         field: super::super::form_field::FormField<'a>,
     ) -> crate::Result<()> {
         field.validate()?;
-        if self.form_fields.len() >= super::super::form_field::MAX_FORM_FIELDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF form-field count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF form fields", super::super::form_field::MAX_FORM_FIELDS)
+            .check(self.form_fields.len().saturating_add(1))?;
+
         let body = self.text();
         let result = body.get(field.position..field.range_end).ok_or_else(|| {
             crate::Error::MalformedDocument(
@@ -3782,15 +3867,18 @@ impl<'a> Tree<'a> {
                 |total, existing| total.checked_add(existing.text_bytes()?),
             )
             .ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF form-field aggregate size overflow".to_string(),
+                crate::error::Ceiling::new(
+                    "RTF form-field aggregate size",
+                    crate::form_field::MAX_FORM_FIELD_TOTAL_BYTES,
                 )
+                .exceeded(usize::MAX)
             })?;
-        if total > super::super::form_field::MAX_FORM_FIELD_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF form-field aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF form field total bytes",
+            super::super::form_field::MAX_FORM_FIELD_TOTAL_BYTES,
+        )
+        .check(total)?;
+
         let index = self.form_fields.len();
         self.form_fields.push(field);
         self.form_field_statuses.push(crate::FieldStatus::default());
@@ -3845,11 +3933,12 @@ impl<'a> Tree<'a> {
         &mut self,
         object: super::super::object::EmbeddedObject<'a>,
     ) -> crate::Result<()> {
-        if self.objects.len() >= super::super::object::MAX_EMBEDDED_OBJECTS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF embedded object count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF embedded objects",
+            super::super::object::MAX_EMBEDDED_OBJECTS,
+        )
+        .check(self.objects.len().saturating_add(1))?;
+
         let body = self.text();
         object.validate(&body, self.pictures.len())?;
         if self
@@ -3889,12 +3978,12 @@ impl<'a> Tree<'a> {
         variable: super::super::document_variable::DocumentVariable<'a>,
     ) -> crate::Result<()> {
         variable.validate()?;
-        if self.document_variables.len() >= super::super::document_variable::MAX_DOCUMENT_VARIABLES
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF document-variable count limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF document variables",
+            super::super::document_variable::MAX_DOCUMENT_VARIABLES,
+        )
+        .check(self.document_variables.len().saturating_add(1))?;
+
         let aggregate = self.document_variables.iter().try_fold(
             variable.name.len() + variable.value.len(),
             |size, existing| {
@@ -3902,13 +3991,11 @@ impl<'a> Tree<'a> {
                     .and_then(|size| size.checked_add(existing.value.len()))
             },
         );
-        if aggregate.is_none_or(|size| {
-            size > super::super::document_variable::MAX_DOCUMENT_VARIABLE_TEXT_BYTES
-        }) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF document-variable aggregate text limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF document-variable aggregate text",
+            super::super::document_variable::MAX_DOCUMENT_VARIABLE_TEXT_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
         self.document_variables.push(variable);
         Ok(())
     }
@@ -3933,11 +4020,12 @@ impl<'a> Tree<'a> {
         property: super::super::user_property::UserProperty<'a>,
     ) -> crate::Result<()> {
         property.validate()?;
-        if self.user_properties.len() >= super::super::user_property::MAX_USER_PROPERTIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF user-property count limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF user properties",
+            super::super::user_property::MAX_USER_PROPERTIES,
+        )
+        .check(self.user_properties.len().saturating_add(1))?;
+
         if self
             .user_properties
             .iter()
@@ -3955,13 +4043,12 @@ impl<'a> Tree<'a> {
                     size.checked_add(existing.text_bytes()?)
                 })
         });
-        if aggregate
-            .is_none_or(|size| size > super::super::user_property::MAX_USER_PROPERTY_TEXT_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF user-property aggregate text limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF user property text bytes",
+            super::super::user_property::MAX_USER_PROPERTY_TEXT_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
+
         self.user_properties.push(property);
         Ok(())
     }
@@ -3992,13 +4079,12 @@ impl<'a> Tree<'a> {
         marker: crate::GeneratedListMarker<'a>,
     ) -> crate::Result<()> {
         marker.validate()?;
-        if self.generated_list_markers.len()
-            >= crate::generated_list_marker::MAX_GENERATED_LIST_MARKERS
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF generated list-marker count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF generated list markers",
+            crate::generated_list_marker::MAX_GENERATED_LIST_MARKERS,
+        )
+        .check(self.generated_list_markers.len().saturating_add(1))?;
+
         let body = self.text();
         if body.get(marker.position..marker.position).is_none() {
             return Err(crate::Error::MalformedDocument(
@@ -4020,15 +4106,18 @@ impl<'a> Tree<'a> {
                 total.checked_add(entry.text.len())
             })
             .ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF generated list-marker text size overflow".to_string(),
+                crate::error::Ceiling::new(
+                    "RTF generated list-marker text size",
+                    crate::generated_list_marker::MAX_GENERATED_LIST_MARKER_TOTAL_BYTES,
                 )
+                .exceeded(usize::MAX)
             })?;
-        if total > crate::generated_list_marker::MAX_GENERATED_LIST_MARKER_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF generated list-marker text exceeds the aggregate safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF generated list marker total bytes",
+            crate::generated_list_marker::MAX_GENERATED_LIST_MARKER_TOTAL_BYTES,
+        )
+        .check(total)?;
+
         let index = self.generated_list_markers.len();
         self.generated_list_markers.push(marker);
         self.insert_body_story_event(crate::BodyStoryEvent::GeneratedListMarker(index))?;
@@ -4057,11 +4146,12 @@ impl<'a> Tree<'a> {
                     .to_string(),
             ));
         }
-        if self.navigation_entries.len() >= super::super::navigation_entry::MAX_NAVIGATION_ENTRIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF navigation-entry count limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF navigation entries",
+            super::super::navigation_entry::MAX_NAVIGATION_ENTRIES,
+        )
+        .check(self.navigation_entries.len().saturating_add(1))?;
+
         let aggregate = entry.text_bytes().and_then(|initial| {
             self.navigation_entries
                 .iter()
@@ -4069,13 +4159,11 @@ impl<'a> Tree<'a> {
                     size.checked_add(existing.text_bytes()?)
                 })
         });
-        if aggregate.is_none_or(|size| {
-            size > super::super::navigation_entry::MAX_NAVIGATION_ENTRY_TEXT_TOTAL_BYTES
-        }) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF navigation-entry aggregate text limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF navigation-entry aggregate text",
+            super::super::navigation_entry::MAX_NAVIGATION_ENTRY_TEXT_TOTAL_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
         let index = self.navigation_entries.len();
         self.navigation_entries.push(entry);
         self.insert_body_story_event(crate::BodyStoryEvent::NavigationEntry(index))?;
@@ -4091,11 +4179,12 @@ impl<'a> Tree<'a> {
         entry: super::super::navigation_entry::NavigationEntry<'a>,
     ) -> crate::Result<usize> {
         entry.validate()?;
-        if self.navigation_entries.len() >= super::super::navigation_entry::MAX_NAVIGATION_ENTRIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF navigation-entry count limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF navigation entries",
+            super::super::navigation_entry::MAX_NAVIGATION_ENTRIES,
+        )
+        .check(self.navigation_entries.len().saturating_add(1))?;
+
         let aggregate = entry.text_bytes().and_then(|initial| {
             self.navigation_entries
                 .iter()
@@ -4103,13 +4192,11 @@ impl<'a> Tree<'a> {
                     size.checked_add(existing.text_bytes()?)
                 })
         });
-        if aggregate.is_none_or(|size| {
-            size > super::super::navigation_entry::MAX_NAVIGATION_ENTRY_TEXT_TOTAL_BYTES
-        }) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF navigation-entry aggregate text limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF navigation-entry aggregate text",
+            super::super::navigation_entry::MAX_NAVIGATION_ENTRY_TEXT_TOTAL_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
         let index = self.navigation_entries.len();
         self.navigation_entries.push(entry);
         Ok(index)
@@ -4577,11 +4664,9 @@ impl<'a> Tree<'a> {
                 "RTF background shapes must use set_background_shape".to_string(),
             ));
         }
-        if self.shapes.len() >= MAX_ROOT_SHAPES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF root shapes", MAX_ROOT_SHAPES)
+            .check(self.shapes.len().saturating_add(1))?;
+
         shape.validate()?;
         let body = self.text();
         if body.get(shape.position..shape.position).is_none() {
@@ -4757,11 +4842,9 @@ impl<'a> Tree<'a> {
             })?;
             *current = shape;
         } else {
-            if self.shapes.len() >= MAX_ROOT_SHAPES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF shape count exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new("RTF root shapes", MAX_ROOT_SHAPES)
+                .check(self.shapes.len().saturating_add(1))?;
+
             try_reserve_one(&mut self.shapes, "root shapes")?;
             let index = self.shapes.len();
             self.shapes.push(shape);
@@ -4793,23 +4876,15 @@ impl<'a> Tree<'a> {
     }
 
     fn validate_background_shape(shape: &super::super::shape::Shape<'_>) -> crate::Result<()> {
-        if shape.properties.len() > 65_536 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF background shape property count exceeds the safety limit".to_string(),
-            ));
-        }
-        if shape.text.len() > 16 * 1_048_576 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF background shape text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shape properties", 65_536).check(shape.properties.len())?;
+
+        crate::error::Ceiling::new("RTF shape text bytes", 16 * 1_048_576)
+            .check(shape.text.len())?;
+
         for property in &shape.properties {
             property.validate()?;
-            if property.name.len().saturating_add(property.value.len()) > 1_048_576 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF background shape property exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new("RTF shape property bytes", 1_048_576)
+                .check(property.name.len().saturating_add(property.value.len()))?;
         }
         if let Some(result) = &shape.result {
             result.validate()?;
@@ -4848,11 +4923,12 @@ impl<'a> Tree<'a> {
         text_box: crate::LegacyTextBox<'a>,
     ) -> crate::Result<()> {
         text_box.validate()?;
-        if self.legacy_text_boxes.len() >= crate::legacy_text_box::MAX_LEGACY_TEXT_BOXES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF legacy text-box count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF legacy text boxes",
+            crate::legacy_text_box::MAX_LEGACY_TEXT_BOXES,
+        )
+        .check(self.legacy_text_boxes.len().saturating_add(1))?;
+
         let body = self.text();
         if body.get(text_box.position..text_box.position).is_none() {
             return Err(crate::Error::MalformedDocument(
@@ -4875,13 +4951,18 @@ impl<'a> Tree<'a> {
                 total.checked_add(entry.text.len())
             })
             .ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF legacy text-box size overflow".to_string())
+                crate::error::Ceiling::new(
+                    "RTF legacy text-box size",
+                    crate::legacy_text_box::MAX_LEGACY_TEXT_BOX_TOTAL_BYTES,
+                )
+                .exceeded(usize::MAX)
             })?;
-        if total > crate::legacy_text_box::MAX_LEGACY_TEXT_BOX_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF legacy text-box text exceeds the aggregate safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF legacy text box total bytes",
+            crate::legacy_text_box::MAX_LEGACY_TEXT_BOX_TOTAL_BYTES,
+        )
+        .check(total)?;
+
         let index = self.legacy_text_boxes.len();
         self.legacy_text_boxes.push(text_box);
         self.insert_body_story_event(crate::BodyStoryEvent::LegacyTextBox(index))?;
@@ -4904,11 +4985,9 @@ impl<'a> Tree<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push_legacy_drawing(&mut self, drawing: crate::LegacyDrawing<'a>) -> crate::Result<()> {
         drawing.validate()?;
-        if self.legacy_drawings.len() >= crate::MAX_LEGACY_DRAWINGS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF legacy drawing count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF legacy drawings", crate::MAX_LEGACY_DRAWINGS)
+            .check(self.legacy_drawings.len().saturating_add(1))?;
+
         let body = self.text();
         if body.get(drawing.position..drawing.position).is_none() {
             return Err(crate::Error::MalformedDocument(
@@ -4952,11 +5031,9 @@ impl<'a> Tree<'a> {
         &mut self,
         group: super::super::shape::ShapeGroup<'a>,
     ) -> crate::Result<()> {
-        if self.shape_groups.len() >= MAX_ROOT_SHAPE_GROUPS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape group count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF root shape groups", MAX_ROOT_SHAPE_GROUPS)
+            .check(self.shape_groups.len().saturating_add(1))?;
+
         group.validate()?;
         let body = self.text();
         if body.get(group.position..group.position).is_none()
@@ -5400,13 +5477,12 @@ impl<'a> Tree<'a> {
                         annotation.text_bytes()?
                     })
                 });
-        if aggregate
-            .is_none_or(|size| size > super::super::annotation::MAX_ANNOTATION_TEXT_TOTAL_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation aggregate text limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF annotation text total bytes",
+            super::super::annotation::MAX_ANNOTATION_TEXT_TOTAL_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
+
         *self.annotations.get_mut(index).ok_or_else(|| {
             crate::Error::MalformedDocument("RTF annotation index is outside the store".to_string())
         })? = candidate;
@@ -5431,11 +5507,9 @@ impl<'a> Tree<'a> {
                 "RTF annotation range is outside body text or splits a character".to_string(),
             ));
         }
-        if self.annotations.len() >= super::super::annotation::MAX_ANNOTATIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation count limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF annotations", super::super::annotation::MAX_ANNOTATIONS)
+            .check(self.annotations.len().saturating_add(1))?;
+
         if annotation.has_reference
             && self
                 .annotations
@@ -5451,13 +5525,12 @@ impl<'a> Tree<'a> {
                 size.checked_add(existing.text_bytes()?)
             })
         });
-        if aggregate
-            .is_none_or(|size| size > super::super::annotation::MAX_ANNOTATION_TEXT_TOTAL_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation aggregate text limit exceeded".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF annotation text total bytes",
+            super::super::annotation::MAX_ANNOTATION_TEXT_TOTAL_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
+
         let index = self.annotations.len();
         self.annotations.push(annotation);
         self.insert_body_story_event(crate::BodyStoryEvent::AnnotationStart(index))?;
@@ -5854,11 +5927,12 @@ impl<'a> Tree<'a> {
                     note.text_bytes()?
                 })
             });
-        if aggregate.is_none_or(|size| size > super::super::section::MAX_NOTE_TEXT_TOTAL_BYTES) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF note text total bytes",
+            super::super::section::MAX_NOTE_TEXT_TOTAL_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
+
         *self.notes.get_mut(index).ok_or_else(|| {
             crate::Error::MalformedDocument("RTF note index is outside the store".to_string())
         })? = candidate;
@@ -5882,21 +5956,20 @@ impl<'a> Tree<'a> {
                 "RTF notes are outside or out of main-story order".to_string(),
             ));
         }
-        if self.notes.len() >= super::super::section::MAX_NOTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF notes", super::super::section::MAX_NOTES)
+            .check(self.notes.len().saturating_add(1))?;
+
         let aggregate = note.text_bytes().and_then(|initial| {
             self.notes.iter().try_fold(initial, |size, existing| {
                 size.checked_add(existing.text_bytes()?)
             })
         });
-        if aggregate.is_none_or(|size| size > super::super::section::MAX_NOTE_TEXT_TOTAL_BYTES) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF note text total bytes",
+            super::super::section::MAX_NOTE_TEXT_TOTAL_BYTES,
+        )
+        .check(aggregate.unwrap_or(usize::MAX))?;
+
         let index = self.notes.len();
         self.notes.push(note);
         self.note_in_body_text.push(true);
@@ -6017,11 +6090,12 @@ impl<'a> Tree<'a> {
         author: super::super::annotation::RevisionAuthor<'a>,
     ) -> crate::Result<()> {
         author.validate()?;
-        if self.revision_authors.len() >= super::super::annotation::MAX_REVISION_AUTHORS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision author count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF revision authors",
+            super::super::annotation::MAX_REVISION_AUTHORS,
+        )
+        .check(self.revision_authors.len().saturating_add(1))?;
+
         let total = self
             .revision_authors
             .iter()
@@ -6029,15 +6103,18 @@ impl<'a> Tree<'a> {
                 total.checked_add(existing.name.len())
             })
             .ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF aggregate revision-author size overflow".to_string(),
+                crate::error::Ceiling::new(
+                    "RTF aggregate revision-author size",
+                    crate::annotation::MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES,
                 )
+                .exceeded(usize::MAX)
             })?;
-        if total > super::super::annotation::MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF aggregate revision-author text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF revision author text total bytes",
+            super::super::annotation::MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES,
+        )
+        .check(total)?;
+
         self.revision_authors.push(author);
         Ok(())
     }
@@ -6066,11 +6143,9 @@ impl<'a> Tree<'a> {
         revision: super::super::annotation::Revision<'a>,
     ) -> crate::Result<()> {
         revision.validate()?;
-        if self.revisions.len() >= super::super::annotation::MAX_REVISIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF revisions", super::super::annotation::MAX_REVISIONS)
+            .check(self.revisions.len().saturating_add(1))?;
+
         let author_index = usize::try_from(revision.id).map_err(|_err| {
             crate::Error::MalformedDocument(
                 "RTF revision author index cannot be negative".to_string(),
@@ -6136,13 +6211,18 @@ impl<'a> Tree<'a> {
                 total.checked_add(existing.content.len())
             })
             .ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF aggregate revision size overflow".to_string())
+                crate::error::Ceiling::new(
+                    "RTF aggregate revision size",
+                    crate::annotation::MAX_REVISION_TEXT_TOTAL_BYTES,
+                )
+                .exceeded(usize::MAX)
             })?;
-        if total > super::super::annotation::MAX_REVISION_TEXT_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF aggregate revision text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF revision text total bytes",
+            super::super::annotation::MAX_REVISION_TEXT_TOTAL_BYTES,
+        )
+        .check(total)?;
+
         let index = self.revisions.len();
         let kind = revision.revision_type;
         self.revisions.push(revision);
@@ -6175,11 +6255,9 @@ impl<'a> Tree<'a> {
         revision: super::super::annotation::Revision<'a>,
     ) -> crate::Result<usize> {
         revision.validate()?;
-        if self.revisions.len() >= super::super::annotation::MAX_REVISIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF revisions", super::super::annotation::MAX_REVISIONS)
+            .check(self.revisions.len().saturating_add(1))?;
+
         let author_index = usize::try_from(revision.id).map_err(|_err| {
             crate::Error::MalformedDocument(
                 "RTF revision author index cannot be negative".to_string(),
@@ -6200,12 +6278,12 @@ impl<'a> Tree<'a> {
             .try_fold(revision.content.len(), |total, existing| {
                 total.checked_add(existing.content.len())
             });
-        if total.is_none_or(|total| total > super::super::annotation::MAX_REVISION_TEXT_TOTAL_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF aggregate revision text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF revision text total bytes",
+            super::super::annotation::MAX_REVISION_TEXT_TOTAL_BYTES,
+        )
+        .check(total.unwrap_or(usize::MAX))?;
+
         let index = self.revisions.len();
         self.revisions.push(revision);
         Ok(index)
