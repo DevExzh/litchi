@@ -175,7 +175,7 @@ rsa           = { version = "0.10.0", features = ["pkcs1v15", "sha1"] }
 ryu           = "1.0.23"
 same-file     = "1.0.6"
 serde         = { version = "1.0.229", features = ["derive"] }
-serde-saphyr  = "2.2.0"
+serde-saphyr  = { version = "2.2.0", default-features = false, features = ["serialize"] }
 # `float_roundtrip`: correctly rounded decimal-to-f64 parsing, so a JSON number
 # (batch payloads, property values) round-trips exactly.
 serde_json    = { version = "1.0.154", features = ["float_roundtrip"] }
