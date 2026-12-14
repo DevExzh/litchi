@@ -8,6 +8,7 @@ use quick_xml::events::Event;
 use std::ops::Range;
 
 pub(crate) mod print;
+pub use print::PrintAlternatives;
 
 family!("worksheet settings");
 

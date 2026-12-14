@@ -33,7 +33,95 @@ pub(crate) fn read(xml: &[u8]) -> Result<Settings> {
     Ok(result)
 }
 
+/// Print features whose effective values depend on a consumer's choice of
+/// markup compatibility branch.
+#[derive(Debug, Default, Clone, Copy)]
+#[non_exhaustive]
+pub struct PrintAlternatives {
+    /// Header or footer text or layout can depend on the selected branch.
+    pub headers_footers: bool,
+    /// Page setup or print options can depend on the selected branch.
+    pub settings: bool,
+}
+
+fn alternatives(xml: &[u8]) -> Result<PrintAlternatives> {
+    use quick_xml::{NsReader, name::ResolveResult};
+    const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
+    const SML: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const STRICT: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
+    let mut result = PrintAlternatives::default();
+    if memchr::memmem::find(xml, b"AlternateContent").is_none() {
+        return Ok(result);
+    }
+    // Inspect the original XML, before a consumer-specific branch selection
+    // erases the alternatives. A choice can enclose or occur within a section.
+    #[derive(Clone, Copy, Default)]
+    struct Context {
+        alternate: bool,
+        section: bool,
+        settings: bool,
+    }
+    let mut stack = Vec::<Context>::new();
+    let mut reader = NsReader::from_reader(xml);
+    loop {
+        let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
+        let opened = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let mut context = stack.last().copied().unwrap_or_default();
+                let name = tag.local_name();
+                if let ResolveResult::Bound(uri) = ns {
+                    let raw = uri.as_ref();
+                    let decoded = if raw.contains(&b'&') {
+                        Some(
+                            quick_xml::escape::unescape(
+                                std::str::from_utf8(raw).map_err(malformed)?,
+                            )
+                            .map_err(malformed)?,
+                        )
+                    } else {
+                        None
+                    };
+                    match decoded.as_deref().map_or(raw, str::as_bytes) {
+                        MC if name.as_ref() == b"AlternateContent" => context.alternate = true,
+                        SML | STRICT => match name.as_ref() {
+                            b"headerFooter" | b"oddHeader" | b"oddFooter" | b"evenHeader"
+                            | b"evenFooter" | b"firstHeader" | b"firstFooter" => {
+                                context.section = true
+                            },
+                            b"pageSetup" | b"pageSetUpPr" | b"printOptions" | b"pageMargins"
+                            | b"rowBreaks" | b"colBreaks" => context.settings = true,
+                            _ => {},
+                        },
+                        _ => {},
+                    }
+                }
+                result.headers_footers |= context.section && context.alternate;
+                result.settings |= context.settings && context.alternate;
+                if opened {
+                    if stack.len() >= crate::raw::worksheet::MAX_XML_DEPTH {
+                        return Err(invalid(
+                            "worksheet print alternatives exceed the nesting limit",
+                        ));
+                    }
+                    stack.push(context);
+                }
+            },
+            Event::End(_) => {
+                stack.pop();
+            },
+            Event::Eof => return Ok(result),
+            _ => {},
+        }
+    }
+}
+
 impl crate::Worksheet {
+    /// Inspect the unselected worksheet for alternate print content before export.
+    pub fn print_alternatives(&self) -> Result<PrintAlternatives> {
+        alternatives(crate::workbook::worksheet::xml(self)?)
+    }
+
     /// Printed page orientation and raw odd-page text on this worksheet.
     pub fn print_settings(&self) -> Result<Settings> {
         read(crate::workbook::worksheet::xml(self)?)

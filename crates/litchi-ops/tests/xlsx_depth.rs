@@ -1506,3 +1506,78 @@ fn part_bytes(book: &File, uri: &str) -> Vec<u8> {
         .blob()
         .to_vec()
 }
+
+#[cfg(feature = "conversion")]
+#[test]
+fn strict_binary_export_checks_print_branches_and_first_page_numbers() {
+    use litchi_convert::{Category, OnLoss, Options};
+    let base = litchi_ops::create(FileFormat::Xlsx).unwrap();
+    let input = |body: &str| {
+        change_xml(&base, "/xl/worksheets/sheet1.xml", |xml| {
+            xml.replace(
+                "<sheetData/>",
+                &format!(
+                    r#"<sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData>{body}"#
+                ),
+            )
+        })
+    };
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let check = |body: &str, category| {
+        let bytes = input(body).to_bytes().unwrap();
+        assert!(
+            matches!(litchi_convert::convert(&bytes,FileFormat::Xlsb,&strict),
+            Err(litchi_convert::Error::LossRefused{finding,..}) if finding.category==category)
+        );
+        let result = litchi_convert::convert(&bytes, FileFormat::Xlsb, &Options::new()).unwrap();
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == category)
+        );
+        litchi_ops::open_bytes(result.output).unwrap();
+    };
+    let header = "<headerFooter><oddHeader>&amp;CInvoice &amp;P</oddHeader><oddFooter>&amp;CSigned</oddFooter></headerFooter>";
+    check(
+        &format!(
+            r#"<pageSetup firstPageNumber="12" useFirstPageNumber="1" orientation="portrait"/>{header}"#
+        ),
+        Category::PrintSettings,
+    );
+    let alternate = |choice: &str, fallback: &str| {
+        format!(
+            r#"<compat:AlternateContent xmlns:compat="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><compat:Choice Requires="x">{choice}</compat:Choice><compat:Fallback>{fallback}</compat:Fallback></compat:AlternateContent>"#
+        )
+    };
+    check(
+        &alternate(
+            "<headerFooter><oddHeader>&amp;CChoice</oddHeader></headerFooter>",
+            "<headerFooter><oddHeader>&amp;CFallback</oddHeader></headerFooter>",
+        ),
+        Category::HeadersFooters,
+    );
+    check(
+        &alternate(
+            "<headerFooter><oddFooter>Choice</oddFooter></headerFooter>",
+            "<headerFooter><oddFooter>Fallback</oddFooter></headerFooter>",
+        ),
+        Category::HeadersFooters,
+    );
+    check(
+        &alternate(
+            r#"<pageSetup orientation="portrait"/>"#,
+            r#"<pageSetup orientation="landscape"/>"#,
+        ),
+        Category::PrintSettings,
+    );
+    let control = input(header);
+    let out =
+        litchi_convert::convert(&control.to_bytes().unwrap(), FileFormat::Xlsb, &strict).unwrap();
+    let read = litchi_ops::open_bytes(out.output).unwrap();
+    assert_eq!(
+        property(&read, "/Sheet1", "header").as_deref(),
+        Some("&CInvoice &P")
+    );
+}
