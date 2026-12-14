@@ -9,9 +9,10 @@
 //! with pair-specific steps (the DOC text audits, the XLS pivot caches, the
 //! XLSB name rules), so their output never depends on this routing. Every
 //! other pair of a family reads the source into the family IR and writes
-//! the target out of it; a pair whose reader or writer has not landed yet
-//! is refused with [`Unsupported::NotImplemented`](crate::Unsupported)
-//! before the source is read.
+//! the target out of it. Ordinary conversion without an adapter returns
+//! [`Unsupported::NotImplemented`](crate::Unsupported). Strict ODS imports and
+//! conversions to or from ODP return [`crate::Error::LossRefused`] before the
+//! source is read.
 
 use litchi_core::FileFormat;
 
