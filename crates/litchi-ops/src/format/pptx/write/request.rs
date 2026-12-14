@@ -119,22 +119,6 @@ const REPLACEMENT_RULES: &[Rules] = &[
         )],
     },
     Rules {
-        kinds: &[Kind::Cell],
-        rules: &[
-            Rule::Covers("direction", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("lineSpacing", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("spaceBefore", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("spaceAfter", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("textDirection", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("baseline", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("border.all", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("border.left", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("border.right", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("border.top", &["text"], Code::UnsupportedProperty),
-            Rule::Covers("border.bottom", &["text"], Code::UnsupportedProperty),
-        ],
-    },
-    Rules {
         kinds: &[Kind::Picture],
         rules: &[
             Rule::Covers("brightness", CLICK, Code::UnsupportedProperty),
@@ -369,6 +353,38 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            if kind == Kind::Cell
+                && matches!(operation, Operation::Set)
+                && fields.iter().any(|f| f.key == "text")
+            {
+                // Warning mode removes one key and retries. Follow the cell
+                // registry in input order and report the caller's spelling.
+                for (key, _) in props.iter() {
+                    let name = key.as_str();
+                    let (_, entry) = CELL_WRITE_TABLE.resolve(name).map_err(|err| {
+                        err.with_format(FileFormat::Pptx)
+                            .with_property_wire(name.to_owned())
+                    })?;
+                    if matches!(
+                        entry.access,
+                        Access::Set(
+                            TextSetter::Direction
+                                | TextSetter::LineSpacing
+                                | TextSetter::SpaceBefore
+                                | TextSetter::SpaceAfter
+                                | TextSetter::BodyDirection
+                                | TextSetter::Baseline
+                                | TextSetter::Border(_)
+                        )
+                    ) {
+                        return Err(error(
+                            Code::UnsupportedProperty,
+                            "the element has no such property",
+                        )
+                        .with_property_wire(name.to_owned()));
+                    }
+                }
+            }
             let replacements = match operation {
                 Operation::Set => REPLACEMENT_RULES,
                 _ => &[],

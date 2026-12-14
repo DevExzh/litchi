@@ -4039,7 +4039,7 @@
 134	set	pptx	-	ok	-	tc
 135	set	pptx	-	warned	wrap	tc
 140	set	pptx	-	ok	-	tc
-142	set	pptx	-	warned	lineSpacing,spaceBefore,spaceAfter	tc
+142	set	pptx	-	warned	linespacing,spacebefore,spaceafter	tc
 148	add	pptx	slide	ok	translated:D4	-
 149	add	pptx	shape	ok	-	-
 154	add	pptx	table	warned	border.all	-
@@ -4054,11 +4054,11 @@
 202	set	pptx	-	ok	-	tc
 203	set	pptx	-	warned	image	tc
 208	set	pptx	-	ok	-	tc
-209	set	pptx	-	warned	textDirection	tc
+209	set	pptx	-	warned	textdirection	tc
 213	set	pptx	-	ok	-	tc
 214	set	pptx	-	warned	direction	tc
 218	set	pptx	-	ok	-	tc
-221	set	pptx	-	warned	border.right,bevel	tc
+221	set	pptx	-	warned	bevel,border.right	tc
 226	close	pptx	-	skip	-	-
 227	validate	pptx	-	ok	-	-
 0	view	pptx	-	ok	-	-
@@ -4315,7 +4315,7 @@
 115	set	pptx	-	ok	-	tc
 116	set	pptx	-	ok	-	tc
 118	set	pptx	-	warned	wrap	tc
-119	set	pptx	-	warned	textDirection	tc
+119	set	pptx	-	warned	textdirection	tc
 120	set	pptx	-	warned	direction	tc
 121	set	pptx	-	warned	merge.down	tc
 123	set	pptx	-	warned	merge.right	tc
@@ -4331,9 +4331,9 @@
 136	set	pptx	-	ok	-	tc
 137	set	pptx	-	ok	-	tc
 138	set	pptx	-	ok	-	tc
-139	set	pptx	-	warned	lineSpacing	tc
-140	set	pptx	-	warned	spaceBefore	tc
-141	set	pptx	-	warned	spaceAfter	tc
+139	set	pptx	-	warned	linespacing	tc
+140	set	pptx	-	warned	spacebefore	tc
+141	set	pptx	-	warned	spaceafter	tc
 143	set	pptx	-	ok	-	tr
 146	close	pptx	-	skip	-	-
 147	validate	pptx	-	ok	-	-

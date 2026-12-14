@@ -2238,3 +2238,40 @@ fn later_encoded_text_siblings_leave_the_first_run_editable() {
         }
     }
 }
+
+#[test]
+fn cell_text_warnings_keep_the_callers_spelling_and_order() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for file in owners(&fixture("ooxml/pptx/shapes.pptx")) {
+        let mut item = BatchItem::new("set");
+        item.path = Some(CELL.into());
+        item.props = Some(Props::from_wire([
+            ("text", "Changed"),
+            ("bevel", "circle"),
+            ("border.right", "2pt solid E63946"),
+            ("linespacing", "1.5x"),
+            ("spacebefore", "4pt"),
+            ("spaceafter", "4pt"),
+            ("textdirection", "vertical270"),
+        ]));
+        let saved = file.apply_with(&item, &warn).unwrap();
+        let keys: Vec<_> = saved
+            .value()
+            .warnings
+            .iter()
+            .map(|w| w.property_wire().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "bevel",
+                "border.right",
+                "linespacing",
+                "spacebefore",
+                "spaceafter",
+                "textdirection"
+            ]
+        );
+    }
+}
