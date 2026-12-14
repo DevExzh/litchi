@@ -46,59 +46,81 @@ struct Rules {
     rules: &'static [Rule],
 }
 
+// Existing text and click replacements retain the original companion
+// keys. New shapes and runs have no producer markup to replace.
+const TEXT_OR_CLICK: &[&str] = &["text", "link", "tooltip"];
 const CLICK: &[&str] = &["link", "tooltip"];
-
-const RULES: &[Rules] = &[
-    Rules {
-        kinds: &[Kind::Slide],
-        rules: &[Rule::Alone("notes")],
-    },
-    Rules {
-        kinds: &[Kind::Equation],
-        rules: &[Rule::Exclusive(&["latex", "omml", "mtef"])],
-    },
-    // Click assignments use only the original companion properties.
+const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder, Kind::Group],
-        rules: &[
-            Rule::Covers("alt", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("name", CLICK, Code::UnsupportedProperty),
-        ],
+        rules: &[Rule::Covers(
+            "alt",
+            TEXT_OR_CLICK,
+            Code::UnsupportedProperty,
+        )],
+    },
+    Rules {
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Group, Kind::Picture],
+        rules: &[Rule::Covers(
+            "name",
+            TEXT_OR_CLICK,
+            Code::UnsupportedProperty,
+        )],
     },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
         rules: &[
-            Rule::Covers("autoFit", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("cmpd", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("columns", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("direction", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("fontScale", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("headEnd", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("indent", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("line", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineAlign", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineCap", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineDash", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineJoin", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineSpacing", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineWidth", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("list", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lnSpcReduction", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("margin", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("marginLeft", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("marginRight", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("miterLimit", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("spaceAfter", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("spaceBefore", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("tailEnd", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("textDirection", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("valign", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("wrap", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("autoFit", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("cmpd", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("columns", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("direction", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("fontScale", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("headEnd", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("indent", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("line", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineAlign", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineCap", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineDash", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineJoin", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineSpacing", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lineWidth", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("list", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lnSpcReduction", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("margin", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("marginLeft", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("marginRight", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("miterLimit", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("spaceAfter", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("spaceBefore", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("tailEnd", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("textDirection", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("valign", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("wrap", TEXT_OR_CLICK, Code::UnsupportedProperty),
         ],
     },
     Rules {
         kinds: &[Kind::Run],
-        rules: &[Rule::Covers("baseline", CLICK, Code::UnsupportedProperty)],
+        rules: &[Rule::Covers(
+            "baseline",
+            TEXT_OR_CLICK,
+            Code::UnsupportedProperty,
+        )],
+    },
+    Rules {
+        kinds: &[Kind::Cell],
+        rules: &[
+            Rule::Covers("direction", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("lineSpacing", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("spaceBefore", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("spaceAfter", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("textDirection", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("baseline", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("border.all", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("border.left", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("border.right", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("border.top", &["text"], Code::UnsupportedProperty),
+            Rule::Covers("border.bottom", &["text"], Code::UnsupportedProperty),
+        ],
     },
     Rules {
         kinds: &[Kind::Picture],
@@ -117,21 +139,21 @@ const RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder, Kind::Run],
         rules: &[
-            Rule::Covers("cap", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("font.cs", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("font.ea", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("highlight", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("kern", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lang", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("spacing", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("cap", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("font.cs", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("font.ea", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("highlight", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("kern", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lang", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("spacing", TEXT_OR_CLICK, Code::UnsupportedProperty),
         ],
     },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder, Kind::Picture, Kind::Group],
         rules: &[
-            Rule::Covers("flipH", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("flipV", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("rotation", CLICK, Code::UnsupportedProperty),
+            Rule::Covers("flipH", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("flipV", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("rotation", TEXT_OR_CLICK, Code::UnsupportedProperty),
         ],
     },
     Rules {
@@ -142,6 +164,17 @@ const RULES: &[Rules] = &[
             Rule::Covers("x", CLICK, Code::UnsupportedProperty),
             Rule::Covers("y", CLICK, Code::UnsupportedProperty),
         ],
+    },
+];
+
+const RULES: &[Rules] = &[
+    Rules {
+        kinds: &[Kind::Slide],
+        rules: &[Rule::Alone("notes")],
+    },
+    Rules {
+        kinds: &[Kind::Equation],
+        rules: &[Rule::Exclusive(&["latex", "omml", "mtef"])],
     },
     Rules {
         kinds: &[
@@ -333,7 +366,15 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
-            for owner in RULES.iter().filter(|o| o.kinds.contains(&kind)) {
+            let replacements = match operation {
+                Operation::Set => REPLACEMENT_RULES,
+                _ => &[],
+            };
+            for owner in replacements
+                .iter()
+                .chain(RULES)
+                .filter(|o| o.kinds.contains(&kind))
+            {
                 for rule in owner.rules {
                     request.check(rule, &fields)?;
                 }

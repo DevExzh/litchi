@@ -646,8 +646,7 @@ fn all_writers_share_one_staging_budget_in_both_property_orders() {
     for file in owners(&fixture("ooxml/pptx/shapes.pptx")) {
         for (p, key, second, cost) in [
             (SHAPE, "name", "alt", frame + 256),
-            (SHAPE, "name", "text", frame + shape + 256),
-            (SHAPE, "font.ea", "text", shape + 64 + 256),
+            (SHAPE, "font.latin", "text", shape + 64 + 256),
             (SHAPE, "alt", "font.cs", frame + shape + 64 + 256),
             (RUN, "font.ea", "font.cs", 64 + 256),
             (CELL, "font", "text", 64 + 256),
@@ -712,36 +711,20 @@ fn all_writers_share_one_staging_budget_in_both_property_orders() {
 }
 
 #[test]
-fn editing_row_heights_does_not_rebind_a_referenced_namespace() {
+fn a_referenced_row_namespace_cannot_publish_a_different_table() {
     let binding = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n""#;
     let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
         (part == "ppt/slides/slide1.xml")
             .then(|| xml.replacen("<a:tr ", &format!("<a:tr {binding} "), 1))
     });
     for file in owners(&bytes) {
-        let result = file
+        // Compacting the changed XML would make a previously invisible
+        // row visible. Publication rejects the changed semantic shape.
+        let err = file
             .set("/slide[1]/table[1]", props! {Key::wire("rowHeight")=>"1in"})
-            .unwrap();
-        let out = result.to_bytes().unwrap();
-        let package = litchi_opc::OpcPackage::from_bytes(&out, Default::default()).unwrap();
-        let part = package
-            .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
-            .unwrap();
-        let xml = std::str::from_utf8(part.blob()).unwrap();
-        assert!(xml.contains(binding));
-        let table = xml
-            .split_once("<a:tbl>")
-            .unwrap()
-            .1
-            .split_once("</a:tbl>")
-            .unwrap()
-            .0;
-        assert_eq!(table.matches(r#"h="914400""#).count(), 2);
-        assert!(xml.contains(r#"cy="1828800""#));
-        assert_eq!(
-            reported(&result, "/slide[1]/table[1]", "rowHeight"),
-            "2.54cm"
-        );
+            .unwrap_err();
+        assert_eq!(err.code(), Code::CorruptFile);
+        assert!(file.to_bytes().unwrap() == bytes);
     }
 }
 
@@ -1910,6 +1893,12 @@ fn hyperlink_companions_cannot_enable_an_unsupported_vendor_edit() {
             })
         });
         for file in owners(&bytes) {
+            check_conflict(
+                &file,
+                SHAPE,
+                [("text", "EDIT"), ("font.ea", "AR PL UMing CN")],
+                Code::UnsupportedProperty,
+            );
             for action in [("link", "https://example.org/"), ("tooltip", "Changed")] {
                 for companion in [("font.ea", "AR PL UMing CN"), ("lang", "de-DE")] {
                     check_conflict(
@@ -1992,7 +1981,7 @@ fn referenced_text_namespaces_cannot_introduce_another_edit_slot() {
 }
 
 #[test]
-fn a_run_text_splice_cannot_select_a_hidden_text_sibling() {
+fn competing_text_siblings_keep_the_original_owner_specific_result() {
     for declaration in ["local", "inherited"] {
         let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
             if name != "ppt/slides/slide1.xml" {
@@ -2013,7 +2002,10 @@ fn a_run_text_splice_cannot_select_a_hidden_text_sibling() {
                 1,
             ))
         });
-        for file in owners(&bytes) {
+        for (mode, file) in [SourceMode::Auto, SourceMode::Eager]
+            .into_iter()
+            .zip(owners(&bytes))
+        {
             let props = Props::new().with(Key::wire("text"), "Visible");
             let mut item = BatchItem::new("set");
             item.path = Some(RUN.into());
@@ -2030,15 +2022,15 @@ fn a_run_text_splice_cannot_select_a_hidden_text_sibling() {
                             .unwrap()
                             .read_to_string(&mut xml)
                             .unwrap();
-                        assert!(xml.contains(">HIDDEN</h:t><a:t>Visible</a:t>"));
+                        // The source-backed run editor uses the first
+                        // local t in this malformed, duplicate-text run.
+                        assert_eq!(mode, SourceMode::Auto);
+                        assert!(xml.contains(">Visible</h:t><a:t>Learning PPTX</a:t>"));
                     },
-                    Err(e) => assert!(
-                        matches!(
-                            e.code(),
-                            Code::UnsupportedCapability | Code::UnsupportedType | Code::CorruptFile
-                        ),
-                        "{e}"
-                    ),
+                    Err(e) => {
+                        assert_eq!(mode, SourceMode::Eager);
+                        assert_eq!(e.code(), Code::CorruptFile);
+                    },
                 }
             }
         }

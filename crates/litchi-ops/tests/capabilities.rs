@@ -1035,7 +1035,6 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
             true
         },
         "run" if character || property == "baseline" => true,
-        "paragraph" if paragraph || matches!(property, "lang" | "font.latin" | "font.ea") => true,
         "tc" if (property.starts_with("border.")
             && !matches!(property, "border.tr2bl" | "border.tl2br"))
             || matches!(
@@ -1074,8 +1073,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
             if transform
                 || matches!(
                     property,
-                    "name"
-                        | "crop"
+                    "crop"
                         | "cropLeft"
                         | "cropRight"
                         | "cropTop"
@@ -1334,8 +1332,8 @@ fn pptx_reports_selection_and_structural_writes() {
             let placeholder_add =
                 element.name() == "placeholder" && matches!(property.name(), "phType" | "text");
             let shape_add = element.name() == "shape" && pptx_shape_add(property.name());
-            let picture_add =
-                element.name() == "picture" && pptx_text_format_set("picture", property.name());
+            let picture_add = element.name() == "picture"
+                && (property.name() == "name" || pptx_text_format_set("picture", property.name()));
             let comment_add = element.name() == "comment"
                 && matches!(
                     property.name(),

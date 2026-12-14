@@ -171,7 +171,7 @@ fn new_paragraph(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u
         let mut end = b"<".to_vec();
         end.extend_from_slice(&qualified(prefix, "endParaRPr"));
         end.extend_from_slice(b"/>");
-        let end = rewrite_rpr(&end, properties)?;
+        let end = rewrite_rpr(&end, prefix, properties)?;
         let close = paragraph.len() - (p.len() + 3);
         paragraph.splice(close..close, end);
     }

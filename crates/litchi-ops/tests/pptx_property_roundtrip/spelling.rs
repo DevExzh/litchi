@@ -529,6 +529,7 @@ fn crop_and_run_properties_keep_one_physical_owner_with_referenced_bindings() {
                     .split_once("</a:r>")
                     .unwrap()
                     .0;
+                let local = local.replace("&#x69;", "i");
                 assert_eq!(run.matches("rPr").count(), 1, "{run}");
                 assert!(run.contains(&format!(r#"<{prefix}rPr{local} lang="en-US" b="0"/>"#)));
                 assert_eq!(xml.matches("srcRect").count(), 1);

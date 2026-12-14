@@ -652,6 +652,7 @@ fn stage_admitted_text_edits(
         let shape = original.at(shape_position(edit.target).get())?;
         edit.properties.validate_drawing_target(shape)?;
         if may_have_references
+            && !matches!(edit.target, TextTarget::Paragraph { .. } if edit.properties.text.is_some())
             && edit.properties.has_body_properties()
             && checked.insert(shape_position(edit.target))
         {
@@ -1850,15 +1851,15 @@ fn bool_value(value: bool) -> &'static [u8] {
 }
 
 /// Rewrite an `a:rPr` (or `a:endParaRPr`) element's bytes.
-fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
-    rewrite_scoped_rpr(element, properties, None)
+fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+    rewrite_scoped_rpr(element, prefix, properties, None)
 }
 fn rewrite_scoped_rpr(
     element: &[u8],
+    prefix: &[u8],
     properties: &TextProperties<'_>,
     scope: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
-    let prefix = root(element)?.prefix(element);
     let size;
     let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
     if let Some(bold) = properties.bold {
@@ -2033,7 +2034,7 @@ fn rewrite_scoped_run(
             "run text applies to a text run (a:r) or a field's cached result (a:fld)",
         ));
     }
-    let kids = drawing_children(run, &node, inherited)?;
+    let kids = children(run, &node)?;
     let scope = child_scope(run, &node, inherited)?;
     let mut splices = Splices::new();
     let mut body = run.to_vec();
@@ -2064,15 +2065,19 @@ fn rewrite_scoped_run(
     if properties.has_run_properties() {
         match child(&body, &kids, b"rPr") {
             Some(rpr) if !kids.is_empty() => {
-                let replaced =
-                    rewrite_scoped_rpr(&body[rpr.span.clone()], properties, scope.as_deref())?;
+                let replaced = rewrite_scoped_rpr(
+                    &body[rpr.span.clone()],
+                    &prefix,
+                    properties,
+                    scope.as_deref(),
+                )?;
                 splices.replace(rpr.span.clone(), replaced);
             },
             _ => {
                 let mut empty = b"<".to_vec();
                 empty.extend_from_slice(&qualified(&prefix, "rPr"));
                 empty.extend_from_slice(b"/>");
-                let created = rewrite_scoped_rpr(&empty, properties, scope.as_deref())?;
+                let created = rewrite_scoped_rpr(&empty, &prefix, properties, scope.as_deref())?;
                 if created != empty {
                     splices.insert(node.open_end, created);
                 } else if originally_empty && text.is_none() {
@@ -2258,16 +2263,9 @@ fn rewrite_scoped_paragraph(
 ) -> Result<Vec<u8>> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
-    let kids = drawing_children(paragraph, &node, inherited)?;
+    let kids = children(paragraph, &node)?;
     let scope = child_scope(paragraph, &node, inherited)?;
     let scope = scope.as_deref();
-    if properties.text.is_some()
-        && run.is_none()
-        && inherited.is_some()
-        && children(paragraph, &node)?.len() != kids.len()
-    {
-        return Err(dropped_content());
-    }
     let mut splices = Splices::new();
     if let Some(run) = run {
         let target = kids
@@ -2321,7 +2319,7 @@ fn rewrite_scoped_paragraph(
             } else {
                 template.to_vec()
             };
-            rewrite_rpr(&base, properties)?
+            rewrite_rpr(&base, &prefix, properties)?
         } else {
             template.to_vec()
         };
@@ -2380,7 +2378,7 @@ fn rewrite_scoped_paragraph(
             let empty = [b"<", name.as_slice(), b"/>"].concat();
             let mark = child(paragraph, &kids, b"endParaRPr");
             let before = mark.map_or(empty.as_slice(), |m| &paragraph[m.span.clone()]);
-            let after = rewrite_scoped_rpr(before, &mark_properties, scope)?;
+            let after = rewrite_scoped_rpr(before, &prefix, &mark_properties, scope)?;
             if before != after {
                 if let Some(mark) = mark {
                     splices.replace(mark.span.clone(), after);
@@ -3363,7 +3361,7 @@ mod property_rewrite_tests {
     fn reapplying_a_typeface_preserves_its_metadata_and_spelling() {
         let rpr = br#"<d:rPr><d:latin charset='0' typeface="Arial"/></d:rPr>"#;
         let props = TextProperties::default().with_latin(Some("Arial"));
-        assert_eq!(super::rewrite_rpr(rpr, &props).unwrap(), rpr);
+        assert_eq!(super::rewrite_rpr(rpr, b"d", &props).unwrap(), rpr);
     }
 
     #[test]
@@ -3375,7 +3373,7 @@ mod property_rewrite_tests {
                 east_asian: Some(Some("Noto Sans CJK JP")),
                 ..CharacterFormat::default()
             });
-        let rewritten = super::rewrite_rpr(rpr, &properties).unwrap();
+        let rewritten = super::rewrite_rpr(rpr, b"a", &properties).unwrap();
         let text = std::str::from_utf8(&rewritten).unwrap();
         assert!(text.contains(r#"<a:latin typeface="Arial"/>"#), "{text}");
         assert!(
