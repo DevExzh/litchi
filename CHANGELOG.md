@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Binary Word sections support editing page-number starts and formats, reading direction, right-side gutters and column separators. DOCX-to-DOC conversion stores restarts from 0 through 32766 and defaults an omitted format to decimal. LibreOffice can render some stored page formats differently on DOC import, including `decimalZero` (`07` in DOCX, `7` in DOC). Word conversion preserves hyperlink bases and custom timestamps and reports unsupported custom properties.
-- Binary Word paragraphs support outline levels. Tables support default borders on each side and between rows and columns.
+- When a DOC section setting appears more than once in a request, the last value wins. The editor checks the text pieces and formatting pages against the declared WordDocument stream length before publishing section changes.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
   In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
@@ -617,7 +617,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - DOCX-to-DOC conversion preserves the even-page setting and checks each section’s header and footer slots individually. It reports unsupported page-number formats and invalid starts. Strict conversion refuses these settings.
 - Binary Word stores header and footer flags separately from the section’s page-number format.
-- DOC-to-DOCX conversion preserves distinct underline patterns within a single DOC run. When a legacy font-size change cannot be resolved, conversion reports a finding and retains the last known size until a later absolute size overrides it.
+- Word conversion reports reserved custom property names that cannot be transferred as ordinary values. The application hyperlink base takes precedence over a conflicting custom property. Strict conversion refuses the conflict.
+- DOC-to-DOCX conversion can preserve different underline patterns within a single run. When a reset makes underline formatting ambiguous, conversion keeps the inline formatting and reports a finding. It also reports unresolved legacy font-size changes and retains the last known size until a later absolute size overrides it.
 - DOC-to-DOCX conversion verifies embedded pictures directly in the output package, avoiding a second copy of their image data.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
