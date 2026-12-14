@@ -86,11 +86,19 @@ fn renderable_link(
     stored.partname().base_uri() == target.base_uri()
 }
 
-/// An in-place edit requires one renderable link per part. Count incoming
-/// links from every owner, including worksheets that have not been loaded.
+/// Existing chart edits operate on the uniquely resolved OPC member. The
+/// additional appearance setters also require a link Calc can render.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkPolicy {
+    Exclusive,
+    Renderable,
+}
+
+/// Count incoming links from every owner, even for unloaded worksheets.
 pub(crate) fn exclusively_owned<const N: usize>(
     package: &OpcPackage,
     targets: [&PackURI; N],
+    policy: LinkPolicy,
 ) -> Result<bool> {
     let mut seen = [false; N];
     for link in internal_links(package) {
@@ -98,7 +106,8 @@ pub(crate) fn exclusively_owned<const N: usize>(
         for (index, expected) in targets.iter().enumerate() {
             if target.is_equivalent_to(expected)
                 && (std::mem::replace(&mut seen[index], true)
-                    || !renderable_link(package, link, &target))
+                    || (policy == LinkPolicy::Renderable
+                        && !renderable_link(package, link, &target)))
             {
                 return Ok(false);
             }

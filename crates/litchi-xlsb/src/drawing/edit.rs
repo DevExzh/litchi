@@ -49,7 +49,9 @@ use litchi_spreadsheet_drawing::objects;
 
 use crate::package::Package;
 use crate::package::error::{Error as PackageError, Result};
-use crate::part_edit::{Rank, SheetLayout, Staged, family, invalid, snapshot_options, splice};
+use crate::part_edit::{
+    LinkPolicy, Rank, SheetLayout, Staged, family, invalid, snapshot_options, splice,
+};
 use crate::raw::{Encoder, kind};
 
 family!("drawing");
@@ -72,8 +74,8 @@ fn unsupported_drawing() -> PackageError {
     )
 }
 
-fn ensure_unshared(package: &OpcPackage, target: &PackURI) -> Result<()> {
-    if !crate::part_edit::exclusively_owned(package, [target])? {
+fn ensure_unshared(package: &OpcPackage, target: &PackURI, policy: LinkPolicy) -> Result<()> {
+    if !crate::part_edit::exclusively_owned(package, [target], policy)? {
         return Err(unsupported_drawing());
     }
     Ok(())
@@ -435,7 +437,7 @@ impl Edit {
 
     // A drawing relationship alone does not prove that the worksheet
     // actually selects that drawing in the branch a reader will render.
-    fn checked_drawing(&self, sheet: usize) -> Result<PackURI> {
+    fn checked_drawing(&self, sheet: usize, policy: LinkPolicy) -> Result<PackURI> {
         let worksheet = self.staged.worksheet(sheet)?;
         let package = self.staged.opc();
         let bytes = self.staged.blob(&worksheet)?;
@@ -462,7 +464,7 @@ impl Edit {
             .ok_or_else(unsupported_drawing)?;
         let drawing = link.target_partname()?;
         if objects::drawing_of(rels)?.is_none_or(|uri| !uri.is_equivalent_to(&drawing))
-            || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing])?
+            || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing], policy)?
         {
             return Err(unsupported_drawing());
         }
@@ -471,8 +473,8 @@ impl Edit {
 
     // The public projection is intentionally unchanged. Require it to
     // agree with the chart elements before using a chart path for writing.
-    fn checked_charts(&self, sheet: usize) -> Result<Vec<PackURI>> {
-        let drawing = self.checked_drawing(sheet)?;
+    fn checked_charts(&self, sheet: usize, policy: LinkPolicy) -> Result<Vec<PackURI>> {
+        let drawing = self.checked_drawing(sheet, policy)?;
         let part = self.staged.opc().get_part(&drawing)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let ids = drawing_layout(part.blob(), &limits, false)?
@@ -507,7 +509,7 @@ impl Edit {
         id: u32,
         change: &litchi_sheet::drawing::Appearance,
     ) -> Result<bool> {
-        let drawing = self.checked_drawing(sheet)?;
+        let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let xml = self.staged.blob(&drawing)?;
         let layout = drawing_layout(xml, &limits, true)?;
@@ -524,7 +526,7 @@ impl Edit {
     fn matching_chart(&self, sheet: usize, digest: [u8; 32]) -> Result<PackURI> {
         use sha2::{Digest, Sha256};
         let mut matched = None;
-        for target in self.checked_charts(sheet)? {
+        for target in self.checked_charts(sheet, LinkPolicy::Renderable)? {
             let xml = self.staged.blob(&target)?;
             let hash: [u8; 32] = Sha256::digest(xml).into();
             if hash == digest && matched.replace(target).is_some() {
@@ -532,7 +534,7 @@ impl Edit {
             }
         }
         let chart = matched.ok_or_else(unsupported_drawing)?;
-        ensure_unshared(self.staged.opc(), &chart)?;
+        ensure_unshared(self.staged.opc(), &chart, LinkPolicy::Renderable)?;
         Ok(chart)
     }
 
@@ -644,11 +646,11 @@ impl Edit {
         change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
     ) -> Result<bool> {
         let target = self
-            .checked_charts(sheet)?
+            .checked_charts(sheet, LinkPolicy::Exclusive)?
             .into_iter()
             .nth(index)
             .ok_or_else(|| invalid("chart index outside the worksheet drawing"))?;
-        ensure_unshared(self.staged.opc(), &target)?;
+        ensure_unshared(self.staged.opc(), &target, LinkPolicy::Exclusive)?;
         self.update_chart_part(target, change)
     }
 

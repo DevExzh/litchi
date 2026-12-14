@@ -1904,3 +1904,77 @@ fn an_edit_cannot_rely_on_an_object_link_that_calc_does_not_render() {
         .is_err()
     );
 }
+
+#[test]
+fn existing_binary_chart_edits_follow_single_owner_opc_aliases() {
+    use litchi_opc::{OpcPackage, PackURI};
+    let chart = "/Line_013/chart[1]";
+    let xml = "/xl/charts/chart1.xml";
+    let original = chart_book(FileFormat::Xlsb);
+    let reference = original
+        .set(chart, props! {Key::wire("legend")=>"none"})
+        .unwrap();
+    let without_legend = part_bytes(&reference, xml);
+    assert_ne!(part_bytes(&original, xml), without_legend);
+    for target in [
+        "../Charts/chart1.xml",
+        "../charts/./chart1.xml",
+        "/XL/CHARTS/chart1.xml",
+    ] {
+        let mut package =
+            OpcPackage::from_bytes(&original.to_bytes().unwrap(), Default::default()).unwrap();
+        package
+            .get_part_mut(&PackURI::new(DRAWING).unwrap())
+            .unwrap()
+            .rels_mut()
+            .retarget("rId1", target.to_owned())
+            .unwrap();
+        let mut bytes = Vec::new();
+        package.write_to(&mut bytes).unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let book =
+                litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            let tx = book
+                .edit(|e| e.set(chart, props! {Key::wire("legend")=>"none"}))
+                .unwrap();
+            let read = reopen(tx.file(), mode);
+            assert_eq!(part_bytes(&read, xml), without_legend);
+            assert_eq!(part_bytes(&read, DRAWING), part_bytes(&book, DRAWING));
+            let repeat = read
+                .set(chart, props! {Key::wire("legend")=>"none"})
+                .unwrap();
+            assert_eq!(repeat.to_bytes().unwrap(), read.to_bytes().unwrap());
+            assert_eq!(
+                tx.patch()
+                    .inverse()
+                    .apply(tx.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+            let titled = book
+                .set(chart, props! {Key::wire("title")=>"Forecast"})
+                .unwrap();
+            assert_eq!(
+                property(&reopen(&titled, mode), chart, "title").as_deref(),
+                Some("Forecast")
+            );
+            let ranged = book
+                .set(
+                    VALUE_AXIS,
+                    props! {Key::wire("min")=>0,Key::wire("max")=>100},
+                )
+                .unwrap();
+            assert_eq!(
+                property(&reopen(&ranged, mode), VALUE_AXIS, "max").as_deref(),
+                Some("100")
+            );
+            assert!(
+                book.set(LINE, props! {Key::wire("marker")=>"diamond"})
+                    .is_err()
+            );
+        }
+    }
+}

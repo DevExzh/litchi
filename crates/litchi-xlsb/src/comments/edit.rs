@@ -552,7 +552,11 @@ impl Edit {
         }
         let (_, name) = self.part(&worksheet)?.ok_or_else(unsupported)?;
         let (_, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
-        if !crate::part_edit::exclusively_owned(self.staged.opc(), [&worksheet, &name, &vml_uri])? {
+        if !crate::part_edit::exclusively_owned(
+            self.staged.opc(),
+            [&worksheet, &name, &vml_uri],
+            crate::part_edit::LinkPolicy::Renderable,
+        )? {
             return Err(unsupported());
         }
         let bytes = self.staged.blob(&name)?;
