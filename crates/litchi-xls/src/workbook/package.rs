@@ -45,7 +45,7 @@ impl<R: Read + Seek> Reader<R> {
             fonts: Vec::new(),
             biff_version: BiffVersion::Biff8,
             is_1904_date_system: false,
-            formula_context: crate::formula::FormulaContext::default(),
+            formula_context: Arc::default(),
             external_links: crate::Links::default(),
             pivot_caches: Vec::new(),
             pivot_cache_stream_ids: Vec::new(),
@@ -258,15 +258,15 @@ impl<R: Read + Seek> Reader<R> {
                 .collect::<Vec<_>>(),
         );
         self.worksheet_names.clear();
-        self.formula_context.set_sheet_names(all_sheet_names);
-        self.formula_context.set_scoped_defined_names(
+        let context = Arc::make_mut(&mut self.formula_context);
+        context.set_sheet_names(all_sheet_names);
+        context.set_scoped_defined_names(
             defined_name_slots
                 .iter()
                 .map(DefinedNameSlot::formula_symbol)
                 .collect(),
         );
-        self.formula_context
-            .set_external_links(&self.external_links);
+        context.set_external_links(&self.external_links);
         self.defined_name_records = defined_name_slots
             .into_iter()
             .map(|slot| slot.into_public(bound_sheets.len(), &self.formula_context))

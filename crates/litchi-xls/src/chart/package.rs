@@ -1,5 +1,11 @@
 //! Workbook/container hosting and transactional chart edits.
 
+mod scale;
+pub use scale::ValueAxisChange;
+pub(crate) use scale::scale_replacement;
+mod title;
+pub(crate) use title::title_replacement;
+
 use litchi_core::edit::RefusalKind;
 #[cfg(test)]
 use std::collections::HashMap;
@@ -1477,6 +1483,34 @@ pub(crate) fn bound_sheet_name(data: &[u8]) -> Result<String> {
         record_type: BOUNDSHEET,
         message: "invalid BoundSheet name".into(),
     })
+}
+
+fn selected_chart(stream: &[u8], location: &Location, limits: Limits) -> Result<StoredChart> {
+    if stream.len() > limits.max_workbook_bytes {
+        return Err(Error::Limit {
+            kind: crate::LimitKind::StreamBytes,
+            observed: stream.len() as u64,
+            maximum: limits.max_workbook_bytes as u64,
+        });
+    }
+    let mut matches = parse_workbook_charts(stream, limits, Some(location.sheet_index()), false)?
+        .into_iter()
+        .filter(|chart| chart.entry.location == *location);
+    let chart = matches.next().ok_or_else(|| {
+        Error::refused(
+            RefusalKind::NotFound,
+            "edit chart",
+            "the chart location is absent from this workbook",
+        )
+    })?;
+    if matches.next().is_some() {
+        return Err(Error::refused(
+            RefusalKind::UnsupportedTarget,
+            "edit chart",
+            "the worksheet has more than one chart with this object identifier",
+        ));
+    }
+    Ok(chart)
 }
 
 fn parse_workbook_charts(

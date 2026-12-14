@@ -68,7 +68,10 @@ pub(crate) fn find_replace(
                     return Ok(());
                 },
                 Item::Sheet(_) => ALL,
-                Item::Cell(cell) => (cell.at.0, cell.at.1, cell.at.0, cell.at.1),
+                Item::Cell(cell) => {
+                    let (r, c) = cell.at();
+                    (r, c, r, c)
+                },
                 Item::Range(range) => range.rect,
                 Item::Row(row) => (row.index, 0, row.index, LAST_COLUMN),
                 Item::Column(column) => (0, column.index, LAST_ROW, column.index),

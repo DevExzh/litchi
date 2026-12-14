@@ -92,8 +92,8 @@ impl FormulaLink {
 fn add_cell<S: CellStore>(
     store: &mut S,
     worksheet: &mut Worksheet,
-    record: &CellRecord,
-    decode: impl FnOnce() -> Cell,
+    record: CellRecord,
+    decode: impl FnOnce(CellRecord) -> Cell,
     duplicate_cells: &mut HashSet<(u16, u16)>,
     maximum: usize,
 ) -> Result<()> {
@@ -116,7 +116,7 @@ fn add_cell<S: CellStore>(
         position,
         matches!(record, CellRecord::Formula { .. }),
         occupied,
-        decode,
+        || decode(record),
     )
 }
 
@@ -125,27 +125,23 @@ fn add_cell<S: CellStore>(
 /// shared-formula template that owns it when that template has already been
 /// read.
 fn decode_cell(
-    record: &CellRecord,
+    record: CellRecord,
     shared_strings: &[String],
-    formula_context: Option<&FormulaContext>,
+    formula_context: Option<&Arc<FormulaContext>>,
     formatting: &Formatting,
-    shared_formulas: &mut HashMap<(u16, u16), SharedFormulaTemplate>,
+    shared_formulas: &HashMap<(u16, u16), SharedFormulaTemplate>,
 ) -> Cell {
-    let mut cell = Cell::from_record_with_formula_context(
+    let mut cell = Cell::from_owned_record(
         record,
         Some(shared_strings),
         formula_context,
         Some(formatting),
     );
-    if let CellRecord::Formula {
-        row, col, formula, ..
-    } = record
-        && let Some(anchor) = ptg_exp_anchor(formula)
-        && let Some(rendered) = shared_formulas
-            .get_mut(&anchor)
-            .and_then(|template| template.render(formula_context, *row, *col))
+    if let Some(anchor) = cell.formula_bytes().and_then(ptg_exp_anchor)
+        && let Some(template) = shared_formulas.get(&anchor)
+        && template.contains(cell.row() as u16, cell.column() as u16)
     {
-        cell.set_rendered_formula(Some(rendered));
+        cell.set_shared_formula(&template.rendering);
     }
     cell
 }
@@ -322,7 +318,7 @@ impl<R: Read + Seek> Reader<R> {
         name: &str,
         shared_strings: Arc<Vec<String>>,
         shared_string_properties: Arc<Vec<Option<Box<SharedStringProperties>>>>,
-        formula_context: Option<&FormulaContext>,
+        context: Option<&Arc<FormulaContext>>,
         formatting: Arc<Formatting>,
     ) -> Result<Worksheet> {
         let mut tolerance = ToleranceReport::default();
@@ -337,7 +333,7 @@ impl<R: Read + Seek> Reader<R> {
             name,
             shared_strings,
             shared_string_properties,
-            formula_context,
+            context,
             formatting,
             SourceLimits::default(),
             CompatibilityProfile::Strict,
@@ -353,7 +349,7 @@ impl<R: Read + Seek> Reader<R> {
         name: &str,
         shared_strings: Arc<Vec<String>>,
         shared_string_properties: Arc<Vec<Option<Box<SharedStringProperties>>>>,
-        formula_context: Option<&FormulaContext>,
+        context: Option<&Arc<FormulaContext>>,
         formatting: Arc<Formatting>,
         source_limits: SourceLimits,
         compatibility_profile: CompatibilityProfile,
@@ -363,6 +359,7 @@ impl<R: Read + Seek> Reader<R> {
         // The decoded cells read the same shared-string table the worksheet
         // holds; the handle is kept here so decoding never borrows the
         // worksheet the store is writing to.
+        let formula_context = context.map(Arc::as_ref);
         let decode_strings = Arc::clone(&shared_strings);
         let mut worksheet = Worksheet::with_shared_string_properties(
             name.to_string(),
@@ -412,6 +409,7 @@ impl<R: Read + Seek> Reader<R> {
         let mut dimensions: Option<DimensionsRecord> = None;
         let mut remaining_data_validations: Option<usize> = None;
 
+        let mut previous_cell = false;
         while let Some(record_result) = records_iter.next() {
             let record = record_result?;
             if record.kind().get() == 0x0809 {
@@ -425,64 +423,74 @@ impl<R: Read + Seek> Reader<R> {
                 continue;
             }
             let record_position = region.base_position + record.offset() as u64;
-            sheet_layout_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                &mut RecordRepairs::new(tolerance, record_position),
-            )?;
-            comment_collector.feed_record_with(
-                record.kind().get(),
-                record.payload(),
-                &mut RecordRepairs::new(tolerance, record_position),
-            )?;
-            hyperlink_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                &mut RecordRepairs::new(tolerance, record_position),
-            )?;
-            layout_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                &formatting,
-                tolerance,
-            )?;
-            view_collector.feed_record_at(
-                record.kind().get(),
-                record.payload(),
-                u32::try_from(record_position).unwrap_or(u32::MAX),
-            )?;
-            for defect in view_collector.take_defects() {
-                tolerance.record(defect.defect, defect.offset, defect.raw);
+            // A cell may end a feature sequence. Let every collector see
+            // the first one, including on malformed input. After that
+            // boundary none of these collectors accepts another cell or
+            // changes state until a non-cell record. Row-block offsets,
+            // formula companions and the grid still see every record.
+            let cell = crate::row_block_index::is_cell_record(record.kind().get());
+            let repeated = previous_cell && cell;
+            previous_cell = cell;
+            if !repeated {
+                sheet_layout_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    &mut RecordRepairs::new(tolerance, record_position),
+                )?;
+                comment_collector.feed_record_with(
+                    record.kind().get(),
+                    record.payload(),
+                    &mut RecordRepairs::new(tolerance, record_position),
+                )?;
+                hyperlink_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    &mut RecordRepairs::new(tolerance, record_position),
+                )?;
+                layout_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    &formatting,
+                    tolerance,
+                )?;
+                view_collector.feed_record_at(
+                    record.kind().get(),
+                    record.payload(),
+                    u32::try_from(record_position).unwrap_or(u32::MAX),
+                )?;
+                for defect in view_collector.take_defects() {
+                    tolerance.record(defect.defect, defect.offset, defect.raw);
+                }
+                page_setup_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    &mut RecordRepairs::new(tolerance, record_position),
+                )?;
+                protection_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    u32::try_from(record_position).unwrap_or(u32::MAX),
+                )?;
+                conditional_format_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    formula_context,
+                )?;
+                calculation_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    &mut RecordRepairs::new(tolerance, record_position),
+                )?;
+                scenario_collector.feed_record(
+                    record.kind().get(),
+                    record.payload(),
+                    &mut RecordRepairs::new(tolerance, record_position),
+                )?;
+                vba_collector.feed_record(record.kind().get(), record.payload())?;
+                consolidation_collector.feed_record(record.kind().get(), record.payload())?;
+                formula_error_collector.feed_record(record.kind().get(), record.payload())?;
+                list_object_collector.feed_record(record.kind().get(), record.payload())?;
             }
-            page_setup_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                &mut RecordRepairs::new(tolerance, record_position),
-            )?;
-            protection_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                u32::try_from(record_position).unwrap_or(u32::MAX),
-            )?;
-            conditional_format_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                formula_context,
-            )?;
-            calculation_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                &mut RecordRepairs::new(tolerance, record_position),
-            )?;
-            scenario_collector.feed_record(
-                record.kind().get(),
-                record.payload(),
-                &mut RecordRepairs::new(tolerance, record_position),
-            )?;
-            vba_collector.feed_record(record.kind().get(), record.payload())?;
-            consolidation_collector.feed_record(record.kind().get(), record.payload())?;
-            formula_error_collector.feed_record(record.kind().get(), record.payload())?;
-            list_object_collector.feed_record(record.kind().get(), record.payload())?;
             let query_table_consumed =
                 query_table_collector.feed_record(record.kind().get(), record.payload());
             if !query_table_consumed
@@ -546,14 +554,14 @@ impl<R: Read + Seek> Reader<R> {
                     add_cell(
                         store,
                         &mut worksheet,
-                        &formula,
-                        || {
+                        formula,
+                        |record| {
                             decode_cell(
-                                &formula,
+                                record,
                                 &decode_strings,
-                                formula_context,
+                                context,
                                 &formatting,
-                                &mut shared_formulas,
+                                &shared_formulas,
                             )
                         },
                         &mut duplicate_cells,
@@ -891,14 +899,14 @@ impl<R: Read + Seek> Reader<R> {
                         add_cell(
                             store,
                             &mut worksheet,
-                            &cell_record,
-                            || {
+                            cell_record,
+                            |record| {
                                 decode_cell(
-                                    &cell_record,
+                                    record,
                                     &decode_strings,
-                                    formula_context,
+                                    context,
                                     &formatting,
-                                    &mut shared_formulas,
+                                    &shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -915,9 +923,10 @@ impl<R: Read + Seek> Reader<R> {
                         &mut companion_claims,
                         tracking_limit,
                     )?;
-                    let mut template = parse_shared_formula_template(
+                    let template = parse_shared_formula_template(
                         record.kind().get(),
                         record.payload(),
+                        context,
                     )?;
                     // MS-XLS 2.4.260: the predecessor is the first cell using
                     // this formula, not necessarily the range's top-left.
@@ -950,15 +959,12 @@ impl<R: Read + Seek> Reader<R> {
                     shared_formulas
                         .try_reserve(1)
                         .map_err(|_error| Error::Allocation("tracking ShrFmla owners"))?;
-                    // The anchor cell, when one is kept, takes the template's
-                    // rendering at its own position. Rendering is pure, so a
-                    // store that keeps no cell there skips it unobservably.
+                    // Bind the predecessor to this exact template. Like its
+                    // followers it renders only when formula text is needed.
                     if let CellSlot::Occupied { cell: Some(cell), .. } =
                         store.slot(&mut worksheet, anchor)
                     {
-                        cell.set_rendered_formula(
-                            template.render(formula_context, anchor.0, anchor.1),
-                        );
+                        cell.set_shared_formula(&template.rendering);
                     }
                     shared_formulas.insert(anchor, template);
                 }
@@ -1032,14 +1038,14 @@ impl<R: Read + Seek> Reader<R> {
                         add_cell(
                             store,
                             &mut worksheet,
-                            &cell_record,
-                            || {
+                            cell_record,
+                            |record| {
                                 decode_cell(
-                                    &cell_record,
+                                    record,
                                     &decode_strings,
-                                    formula_context,
+                                    context,
                                     &formatting,
-                                    &mut shared_formulas,
+                                    &shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -1065,14 +1071,14 @@ impl<R: Read + Seek> Reader<R> {
                         add_cell(
                             store,
                             &mut worksheet,
-                            &cell_record,
-                            || {
+                            cell_record,
+                            |record| {
                                 decode_cell(
-                                    &cell_record,
+                                    record,
                                     &decode_strings,
-                                    formula_context,
+                                    context,
                                     &formatting,
-                                    &mut shared_formulas,
+                                    &shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,

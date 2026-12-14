@@ -307,6 +307,19 @@ pub(super) fn add(
     }
     for content in features.drawings.drain(..) {
         let d = content.drawing;
+        let object_location = Location::SheetObject {
+            sheet: index,
+            index: content.order,
+        };
+        if content.ole_preview {
+            // A BLIP is the displayed preview. Exporting it as a picture
+            // does not transfer the underlying linked or embedded object.
+            rec.dropped(
+                Category::EmbeddedObjects,
+                object_location,
+                Reason::NotYetSupported,
+            )?;
+        }
         let category = if d.kind == src::DrawingKind::Picture {
             Category::Images
         } else {
@@ -316,6 +329,15 @@ pub(super) fn add(
             rec.dropped(category, location, Reason::UnreadableSource)?;
             continue;
         };
+        let (from, to, _) = source_anchor;
+        if d.shape_type == 202
+            && ((from.column(), from.x()) == (to.column(), to.x())
+                || (from.row(), from.y()) == (to.row(), to.y()))
+        {
+            // A zero-size text box can become visible when a consumer
+            // imports the SpreadsheetDrawing markers.
+            rec.degraded(category, object_location, Reason::Approximated)?;
+        }
         let object = match d.kind {
             src::DrawingKind::Picture => {
                 let Some(id) = content.picture_id else {

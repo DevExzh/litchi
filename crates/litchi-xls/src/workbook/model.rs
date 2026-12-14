@@ -44,7 +44,7 @@ pub struct Reader<R: Read + Seek> {
     pub(super) fonts: Vec<crate::font::Font>,
     pub(super) biff_version: BiffVersion,
     pub(super) is_1904_date_system: bool,
-    pub(super) formula_context: FormulaContext,
+    pub(super) formula_context: Arc<FormulaContext>,
     pub(super) defined_names: Vec<DefinedName>,
     pub(super) defined_name_records: Vec<DefinedName>,
     pub(super) formatting: Arc<Formatting>,

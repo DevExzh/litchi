@@ -275,6 +275,7 @@ pub(crate) struct RowBlockIndexCollector {
     default_column_width_positions: Vec<u32>,
     pending_rows: Vec<ObservedRow>,
     pending_first_cells: BTreeMap<u16, u32>,
+    last_cell_row: Option<u16>,
     blocks: Vec<RowBlock>,
     error: Option<Error>,
 }
@@ -290,6 +291,7 @@ impl RowBlockIndexCollector {
             default_column_width_positions: Vec::new(),
             pending_rows: Vec::new(),
             pending_first_cells: BTreeMap::new(),
+            last_cell_row: None,
             blocks: Vec::new(),
             error: start.is_none().then(|| {
                 invalid(
@@ -374,7 +376,12 @@ impl RowBlockIndexCollector {
                     ));
                 }
                 let row = read_u16(data, 0, record_type, "cell row")?;
-                self.pending_first_cells.entry(row).or_insert(position);
+                // Only the first position of a row enters the index. Keep
+                // validating each record, including a truncated repeated cell.
+                if self.last_cell_row != Some(row) {
+                    self.pending_first_cells.entry(row).or_insert(position);
+                    self.last_cell_row = Some(row);
+                }
             },
             _ => {},
         }
@@ -528,6 +535,7 @@ impl RowBlockIndexCollector {
         });
         self.pending_rows.clear();
         self.pending_first_cells.clear();
+        self.last_cell_row = None;
         Ok(())
     }
 
@@ -620,7 +628,7 @@ impl RowBlockIndexCollector {
     }
 }
 
-fn is_cell_record(record_type: u16) -> bool {
+pub(crate) fn is_cell_record(record_type: u16) -> bool {
     matches!(
         record_type,
         0x0006 // Formula

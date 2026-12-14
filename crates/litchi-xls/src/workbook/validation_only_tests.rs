@@ -301,7 +301,7 @@ struct WorksheetInputs<'w> {
     encoding: Encoding,
     shared_strings: std::sync::Arc<Vec<String>>,
     properties: std::sync::Arc<Vec<Option<Box<crate::records::SharedStringProperties>>>>,
-    formula_context: &'w crate::formula::FormulaContext,
+    formula_context: &'w std::sync::Arc<crate::formula::FormulaContext>,
     formatting: std::sync::Arc<crate::number_format::Formatting>,
 }
 

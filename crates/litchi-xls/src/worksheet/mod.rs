@@ -1,6 +1,7 @@
 //! Worksheet implementation for XLS files
 
 mod cell_map;
+pub use cell_map::{StoredCellView, StoredCellViews};
 pub mod layout;
 
 use crate::autofilter::{AutoFilterColumn, AutoFilterInfo, SortInfo};
@@ -386,6 +387,12 @@ impl Worksheet {
         StoredCells {
             cells: self.cells.values(),
         }
+    }
+
+    /// Walk all stored positions in row-major order without expanding packed
+    /// blanks. The positions and format indexes match [`Self::stored_cells`].
+    pub fn stored_cell_views(&self) -> StoredCellViews<'_> {
+        self.cells.views()
     }
 
     pub(crate) fn get_cell_mut(&mut self, row: u32, col: u32) -> Option<&mut Cell> {

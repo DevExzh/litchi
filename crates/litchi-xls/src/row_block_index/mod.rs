@@ -23,6 +23,6 @@ const MAX_ROWS_PER_BLOCK: usize = 32;
 const MAX_INDEX_PAYLOAD_LEN: usize = INDEX_FIXED_LEN + MAX_ROW_BLOCKS * 4;
 const MAX_DBCELL_PAYLOAD_LEN: usize = 4 + MAX_ROWS_PER_BLOCK * 2;
 
-pub(crate) use codec::RowBlockIndexCollector;
+pub(crate) use codec::{RowBlockIndexCollector, is_cell_record};
 
 pub use model::{DbCellRecord, IndexedRow, RowBlock, RowBlockIndex, WorksheetIndexRecord};
