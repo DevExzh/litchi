@@ -844,3 +844,30 @@ fn a_local_background_survives_the_pptx_master_assignment() {
     let other = xml(package.opc().unwrap(), "/ppt/slides/slide2.xml");
     assert!(!other.contains("123456"));
 }
+
+#[test]
+fn title_edit_converts_as_a_title_placeholder() {
+    use litchi_ppt::{slide_order::Position, text_edit::Target};
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/ole/ppt/text_shapes.ppt"
+    ))
+    .unwrap();
+    let reader = source.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let (title, _) = slide.title_placeholder().unwrap().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_shape_text(
+        Target::new(Position::new(0), Position::new(title)),
+        "Annual review",
+    )
+    .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let slide = xml(package.opc().unwrap(), "/ppt/slides/slide1.xml");
+    let title = slide
+        .split("</p:sp>")
+        .find(|shape| shape.contains("Annual review"))
+        .unwrap();
+    assert!(title.contains("type=\"title\""), "{title}");
+}

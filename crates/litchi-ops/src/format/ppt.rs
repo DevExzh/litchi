@@ -139,6 +139,16 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         subject: Subject::OperationWire {
             verb: "set",
             element: "slide",
+            context: "title-placeholder",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set title separately using one nonempty line without outer whitespace",
+        reason: "A slide title requires a single, unambiguous top-level title placeholder with editable text. Subtitles are separate.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "slide",
             context: "background-fill",
         },
         code: Code::UnsupportedCapability,

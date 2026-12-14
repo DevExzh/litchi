@@ -367,6 +367,7 @@ const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("layout", ValueType::Text),
     PropSpec::new("layoutType", ValueType::Text),
     PropSpec::new("masterId", ValueType::Int),
+    PropSpec::new("title", ValueType::Text),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -1432,6 +1433,7 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Title,
     Background,
     DuplicateFrom,
     Layout,
@@ -1735,6 +1737,8 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         entries[index] = Entry::read(SLIDE_PROPS[index]);
         if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+        } else if same_name(SLIDE_PROPS[index].name, "title") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Title);
         } else if same_name(SLIDE_PROPS[index].name, "background") {
             entries[index].access = WriteAccess::Set(SlideSetter::Background);
         } else if same_name(SLIDE_PROPS[index].name, "layout") {

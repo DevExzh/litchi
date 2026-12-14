@@ -117,3 +117,27 @@ fn ambiguous_or_invalid_moves_are_atomic() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn grouped_shapes_do_not_claim_a_slide_stacking_position() {
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-visual-objects.ppt"
+    );
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let path = "/slide[5]/group[1]/shape[1]";
+    assert!(
+        file.get(path)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .all(|p| p.key() != "zorder")
+    );
+    for set in ["zorder=1", "zorder=2"] {
+        assert!(
+            file.edit(|tx| tx.set(path, wire_entries(&[set][..])))
+                .is_err()
+        );
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}

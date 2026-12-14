@@ -266,3 +266,78 @@ fn solid_background_and_timing_share_the_selected_slide() {
         assert_eq!(prop(&edited, "transition"), "wipe");
     }
 }
+
+#[test]
+fn title_writes_follow_the_title_placeholder_after_a_stacking_change() {
+    for file in owners(SHAPES) {
+        assert_eq!(prop(&file, "title"), "Title Placeholder");
+        let moved = file
+            .set("/slide[1]/placeholder[1]", wire_entries(&["zorder=3"][..]))
+            .unwrap();
+        let old = moved.to_bytes().unwrap();
+        let change = moved
+            .edit(|tx| tx.set(SLIDE, wire_entries(&["title=Résumé 2026"][..])))
+            .unwrap();
+        let bytes = change.file().to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(prop(&reopened, "title"), "Résumé 2026");
+        let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        let presentation = package.presentation().unwrap();
+        let slide = presentation.slide_at(0).unwrap().unwrap();
+        let (index, shape) = slide.title_placeholder().unwrap().unwrap();
+        assert_eq!(index, 2);
+        assert_eq!(shape.text().unwrap(), "Résumé 2026");
+        assert_eq!(
+            reopened.text().unwrap(),
+            moved
+                .text()
+                .unwrap()
+                .replace("Title Placeholder", "Résumé 2026")
+        );
+        assert!(
+            reopened
+                .set(SLIDE, wire_entries(&["title=Résumé 2026"][..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+        assert!(
+            change
+                .patch()
+                .inverse()
+                .apply(change.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == old
+        );
+        assert!(file.to_bytes().unwrap() == SHAPES);
+    }
+}
+
+#[test]
+fn a_title_requires_a_real_placeholder_and_a_valid_assignment() {
+    for file in owners(MASTERS) {
+        let updated = change(&file, &["title=Annual review"]);
+        assert_eq!(prop(&updated, "title"), "Annual review");
+        for set in [
+            &["title=Heading", "hidden=true"][..],
+            &["title="],
+            &["title=Two\nlines"],
+        ] {
+            assert!(file.set(SLIDE, wire_entries(set)).is_err());
+            assert!(file.to_bytes().unwrap() == MASTERS);
+        }
+    }
+    let no_title = include_bytes!("../../../test-data/ole/ppt/ppt_with_png.ppt");
+    for file in owners(no_title) {
+        assert_eq!(
+            file.set(SLIDE, wire_entries(&["title=New title"][..]))
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+        assert!(file.to_bytes().unwrap() == no_title);
+    }
+}

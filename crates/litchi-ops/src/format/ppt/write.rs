@@ -118,6 +118,7 @@ impl ShapeValues {
 
 #[derive(Debug, Clone, Default)]
 struct SlideValues {
+    title: Option<String>,
     background: Option<[u8; 3]>,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
     master_id: Option<u32>,
@@ -1592,10 +1593,16 @@ fn build_plans(
             return Ok(Vec::new());
         }
         let values = admit_slide_props(props, limits)?;
+        if values.title.is_some() && props.len() != 1 {
+            return Err(unsupported_target(
+                "set the slide title separately from slide settings",
+            ));
+        }
         let per_target = values
             .notes
             .as_ref()
             .map_or(0, String::len)
+            .saturating_add(values.title.as_ref().map_or(0, String::len))
             .saturating_add(size_of::<SlideValues>() + 2 * size_of::<usize>());
         let staged = nodes
             .len()
@@ -1613,6 +1620,36 @@ fn build_plans(
                 node.slide_position()
                     .ok_or_else(|| unsupported_target("slide target has no position"))?,
             );
+            if let Some(title) = &values.title {
+                let slide = node
+                    .file()
+                    .reader()?
+                    .slide_at(position.get())?
+                    .ok_or_else(|| unsupported_target("slide not found"))?;
+                let missing =
+                    || unsupported_target("the slide needs one identifiable title placeholder");
+                let (index, shape) = slide.title_placeholder()?.ok_or_else(missing)?;
+                if !slide.tolerance_report()?.is_clean()
+                    || shape.source_index() != Some(index)
+                    || slide
+                        .shapes()?
+                        .iter()
+                        .filter(|s| s.id() == shape.id())
+                        .count()
+                        != 1
+                {
+                    return Err(missing());
+                }
+                check_shape_text(node.file(), position.get(), shape.id())?;
+                plans.push(Plan::Shape(ShapePlan {
+                    target: NativeTarget::new(position, Position::new(index)),
+                    text: Some(title.clone()),
+                    drawing: Vec::new(),
+                    flips: [None; 2],
+                    anchor: None,
+                }));
+                continue;
+            }
             let mut advance = None;
             let mut visual = None;
             let mut insert_timing = false;
@@ -1999,6 +2036,19 @@ fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<Slide
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::Title => {
+                    let Some(Scalar::Text(text)) = value else {
+                        return Err(invalid_geometry("expected a slide title"));
+                    };
+                    if text.trim() != text || text.is_empty() || text.chars().any(char::is_control)
+                    {
+                        return Err(invalid_geometry(
+                            "use a single nonempty title line without outer whitespace",
+                        ));
+                    }
+                    values.title = Some(text.to_owned());
+                    Ok(())
+                },
                 SlideSetter::Background => {
                     let Some(Scalar::Text(name)) = value else {
                         return Err(invalid_geometry(
