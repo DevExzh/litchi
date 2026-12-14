@@ -329,6 +329,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- XML readers share bounded duplicate checks and avoid heap storage for short attribute lists. Reading OOXML application properties now skips the editing layout.
+- `xml-minifier` and `litchi-odf-common` let direct consumers omit template macros and document signing by disabling default features. Enable `macros` or `sign`, respectively, to retain those APIs in such builds. ODF signature metadata stays available without signing.
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
