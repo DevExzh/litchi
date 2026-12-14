@@ -72,9 +72,8 @@ pub(super) fn changed(
     catalog: &super::CatalogChange<'_>,
     surface: Surface,
     xml: &[u8],
-    scope: NameScope,
     sheet: impl Fn(&str) -> Option<usize>,
-    used: impl Fn(NameScope, &str) -> bool,
+    used: impl Fn(&str) -> bool,
 ) -> Result<bool> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let vml = surface == Surface::Vml;
@@ -184,7 +183,7 @@ pub(super) fn changed(
                     _ => &[],
                 };
                 for key in attrs {
-                    if attr(key)?.is_some_and(|name| used(scope, &name)) {
+                    if attr(key)?.is_some_and(|name| used(&name)) {
                         return Ok(true);
                     }
                 }
@@ -214,7 +213,7 @@ pub(super) fn changed(
                     .checked_sub(1)
                     .ok_or_else(|| invalid("unexpected XML closing tag"))?;
                 if body == Some(depth) {
-                    if used(scope, &text) {
+                    if used(&text) {
                         return Ok(true);
                     }
                     body = None;

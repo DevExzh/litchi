@@ -176,9 +176,12 @@ impl<'a> CatalogChange<'a> {
             let uri = rel.target_partname()?;
             for link in related(&uri)?.iter().filter(|link| !link.is_external()) {
                 let target = link.target_partname()?;
-                let owner = owners.entry(part_key(&target)).or_insert(Some(i));
-                if *owner != Some(i) {
-                    *owner = None;
+                // A shared drawing can resolve the same operand differently
+                // for each worksheet. Gather each scope once in tab order.
+                let scopes = owners.entry(part_key(&target)).or_insert_with(Vec::new);
+                let scope = NameScope::Sheet(i);
+                if scopes.last() != Some(&scope) {
+                    scopes.push(scope);
                 }
             }
             if !matches!(
@@ -225,9 +228,7 @@ impl<'a> CatalogChange<'a> {
             }
             // Sparkline, control and internal hyperlink operands can live
             // outside the grid and the ordinary CF/DV collections.
-            if parts::changed(self, Surface::Xml, xml, scope, index, |s, f| {
-                changed(s, s, f)
-            })? {
+            if parts::changed(self, Surface::Xml, xml, index, used)? {
                 return Ok(Some(format!("/sheet[{}]", i + 1)));
             }
         }
@@ -250,14 +251,9 @@ impl<'a> CatalogChange<'a> {
                 continue;
             }
             if let Some(payload) = read(&uri, false)?
-                && parts::changed(
-                    self,
-                    Surface::Cache,
-                    payload.as_bytes(),
-                    NameScope::Workbook,
-                    index,
-                    |s, f| changed(s, s, f),
-                )?
+                && parts::changed(self, Surface::Cache, payload.as_bytes(), index, |f| {
+                    changed(NameScope::Workbook, NameScope::Workbook, f)
+                })?
             {
                 return Ok(Some(format!("/pivotcache[{}]", visited.len())));
             }
@@ -290,23 +286,14 @@ impl<'a> CatalogChange<'a> {
                     return Ok(Some(uri.to_string()));
                 }
             }
+            let scopes = owners
+                .get(&key)
+                .map_or(&[NameScope::Workbook][..], Vec::as_slice);
+            let used = |formula: &str| scopes.iter().any(|&scope| changed(scope, scope, formula));
             let found = if surface == Surface::Chart {
-                any_formula(payload.as_bytes(), |f| {
-                    changed(NameScope::Workbook, NameScope::Workbook, f)
-                })?
+                any_formula(payload.as_bytes(), used)?
             } else {
-                let scope = match owners.get(&key) {
-                    Some(Some(index)) => NameScope::Sheet(*index),
-                    Some(None) => {
-                        return Err(refused(
-                            "cannot resolve a shared part's worksheet name scope",
-                        ));
-                    },
-                    None => NameScope::Workbook,
-                };
-                parts::changed(self, surface, payload.as_bytes(), scope, index, |s, f| {
-                    changed(s, s, f)
-                })?
+                parts::changed(self, surface, payload.as_bytes(), index, used)?
             };
             if found {
                 return Ok(Some(uri.to_string()));

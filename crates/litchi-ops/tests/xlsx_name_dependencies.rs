@@ -211,3 +211,124 @@ fn vml_relationship_aliases_keep_the_owning_sheets_name_scope() {
         assert_eq!(error.code(), Code::InvalidArgument, "{error}");
     });
 }
+
+fn shared_drawing(with_note: bool, alias: bool) -> Vec<u8> {
+    use litchi_opc::{OpcPackage, PackURI};
+    use litchi_ops::NewNode;
+    let mut file = litchi_ops::create(litchi_core::FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape").prop(Key::wire("text"), "Label"),
+        )
+        .unwrap()
+        .file;
+    if with_note {
+        file = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("comment")
+                    .prop(Key::wire("ref"), "A1")
+                    .prop(Key::wire("text"), "Keep"),
+            )
+            .unwrap()
+            .file;
+    }
+    let file = file
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Tab"))
+        .unwrap()
+        .file;
+    let mut package =
+        OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let first = package
+        .get_part(&PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap();
+    let body = first.blob().to_vec();
+    let links: Vec<_> = first.rels().iter().cloned().collect();
+    let second = package
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet2.xml").unwrap())
+        .unwrap();
+    second.set_blob(body);
+    for link in links {
+        let mut target = link.target_ref().to_owned();
+        if alias {
+            target = target
+                .replace("drawing1.xml", "DRAWING1.xml")
+                .replace("vmlDrawing1.vml", "VMLDRAWING1.vml");
+        }
+        second
+            .rels_mut()
+            .try_add_relationship(
+                link.reltype().to_owned(),
+                target,
+                link.r_id().to_owned(),
+                link.target_mode(),
+            )
+            .unwrap();
+    }
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    patch(
+        &bytes,
+        "/xl/workbook.xml",
+        "</sheets>",
+        r#"</sheets><definedNames><definedName name="Foo">Sheet1!$A$1</definedName></definedNames>"#,
+    )
+}
+
+#[test]
+fn shared_drawings_do_not_block_unrelated_name_changes() {
+    for (with_note, alias) in [(true, false), (false, false), (true, true)] {
+        exercise(&shared_drawing(with_note, alias), |file| {
+            let tx = file
+                .edit(|e| e.set("/namedrange[1]", props! {Key::wire("name")=>"Bar"}))
+                .unwrap();
+            let read = litchi_ops::open_bytes(tx.file().to_bytes().unwrap()).unwrap();
+            assert!(
+                read.get("/namedrange[1]")
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == "name" && p.value().to_string() == "Bar")
+            );
+            let repeat = read
+                .set("/namedrange[1]", props! {Key::wire("name")=>"Bar"})
+                .unwrap();
+            assert_eq!(read.to_bytes().unwrap(), repeat.to_bytes().unwrap());
+            assert_eq!(
+                tx.patch()
+                    .inverse()
+                    .apply(tx.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        });
+    }
+}
+
+#[test]
+fn a_name_used_only_in_the_second_owners_scope_is_protected() {
+    let local = patch(
+        &shared_drawing(true, true),
+        "/xl/workbook.xml",
+        r#"name="Foo""#,
+        r#"name="Foo" localSheetId="1""#,
+    );
+    let shape = patch(
+        &local,
+        "/xl/drawings/drawing1.xml",
+        r#"textlink="""#,
+        r#"textlink="Foo""#,
+    );
+    exercise(&shape, referenced);
+    let vml = patch(
+        &local,
+        "/xl/drawings/vmlDrawing1.vml",
+        "</x:ClientData>",
+        "<x:FmlaLink>Foo</x:FmlaLink></x:ClientData>",
+    );
+    exercise(&vml, referenced);
+}
