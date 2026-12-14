@@ -309,9 +309,13 @@ fn rejects_excessively_nested_shape_groups() {
     let Err(error) = Tree::parse(&rtf, OpenOptions::default()) else {
         panic!("excessive shape-group nesting should fail")
     };
-    assert!(
-        matches!(error, crate::Error::MalformedDocument(message) if message.contains("group nesting"))
-    );
+    assert!(matches!(
+        error,
+        crate::Error::LimitExceeded {
+            resource: "group nesting depth",
+            ..
+        }
+    ));
 }
 
 #[test]

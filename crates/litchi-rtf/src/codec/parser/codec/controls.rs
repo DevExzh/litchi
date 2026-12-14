@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     Alignment, CharacterType, ColorRef, ControlWord, Destination, FontRef, Formatting, HeaderItem,
     Paragraph, ParagraphFontAlignment, ParagraphFrame, ParagraphFrameHorizontalPosition,
@@ -31,7 +32,9 @@ fn frame_nonnegative(value: Option<i32>, name: &str) -> crate::Result<u32> {
     (value <= crate::MAX_PARAGRAPH_FRAME_TWIPS as u32)
         .then_some(value)
         .ok_or_else(|| {
-            crate::Error::MalformedDocument(format!("RTF {name} exceeds the safety limit"))
+            crate::Error::MalformedDocument(format!(
+                "RTF {name} is outside the supported coordinate range"
+            ))
         })
 }
 
@@ -42,7 +45,9 @@ fn frame_offset(value: Option<i32>, name: &str) -> crate::Result<i32> {
     (value.unsigned_abs() <= crate::MAX_PARAGRAPH_FRAME_TWIPS as u32)
         .then_some(value)
         .ok_or_else(|| {
-            crate::Error::MalformedDocument(format!("RTF {name} exceeds the safety limit"))
+            crate::Error::MalformedDocument(format!(
+                "RTF {name} is outside the supported coordinate range"
+            ))
         })
 }
 
@@ -1659,14 +1664,12 @@ impl Parser<'_> {
             let value = parameter.ok_or_else(|| {
                 crate::Error::MalformedDocument("RTF itap requires a numeric parameter".to_string())
             })?;
+            if let Ok(level) = usize::try_from(value) {
+                ceiling::TABLE_NESTING_DEPTH.check(level)?;
+            }
             let level = u8::try_from(value).map_err(|_err| {
                 crate::Error::MalformedDocument("RTF itap is outside 0..=32".to_string())
             })?;
-            if usize::from(level) > crate::MAX_TABLE_NESTING_DEPTH {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF itap is outside 0..=32".to_string(),
-                ));
-            }
             let previous = self.current_state()?.table_nesting_level;
             self.current_state_mut()?.table_nesting_level = level;
             let previous = if previous >= 2 { previous } else { 1 };
@@ -2137,6 +2140,7 @@ impl Parser<'_> {
             },
             ControlWord::ColorForeground(c) => {
                 state.formatting.color_ref = *c as ColorRef;
+                state.explicit_zero = *c == 0;
             },
             ControlWord::ColorBackground(value) => {
                 state.formatting.background_color =
@@ -2268,6 +2272,7 @@ impl Parser<'_> {
             ControlWord::Plain => {
                 // Reset to default formatting
                 state.formatting = Formatting::default();
+                state.explicit_zero = false;
                 state.formatting.language = language_defaults.primary;
                 state.formatting.east_asian_language = language_defaults.east_asian;
                 state.formatting.language_no_proof = language_defaults.primary;
@@ -2392,7 +2397,7 @@ impl Parser<'_> {
             ControlWord::KeepTogether => state.paragraph.keep_together = true,
             ControlWord::KeepNext => state.paragraph.keep_next = true,
             ControlWord::SideBySide(value) => state.paragraph.side_by_side = *value,
-            ControlWord::PageBreakBefore => state.paragraph.page_break_before = true,
+            ControlWord::PageBreakBefore(value) => state.paragraph.page_break_before = *value,
             ControlWord::WidowControl => state.paragraph.widow_control = true,
             ControlWord::ParagraphNoLineNumbering(param) => {
                 require_parameterless(*param, "noline")?;
@@ -2488,7 +2493,7 @@ impl Parser<'_> {
                     ParagraphFrameHorizontalPosition::Offset(
                         i32::try_from(frame_nonnegative(*value, "posx")?).map_err(|_err| {
                             crate::Error::MalformedDocument(
-                                "RTF posx exceeds the safety limit".to_string(),
+                                "RTF posx is outside the supported coordinate range".to_string(),
                             )
                         })?,
                     );
@@ -2540,7 +2545,7 @@ impl Parser<'_> {
                 paragraph_frame(state).vertical_position = ParagraphFrameVerticalPosition::Offset(
                     i32::try_from(frame_nonnegative(*value, "posy")?).map_err(|_err| {
                         crate::Error::MalformedDocument(
-                            "RTF posy exceeds the safety limit".to_string(),
+                            "RTF posy is outside the supported coordinate range".to_string(),
                         )
                     })?,
                 );
@@ -3124,11 +3129,8 @@ impl Parser<'_> {
             ControlWord::CellX(boundary) => {
                 // Cell boundary definition
                 state.cell_boundaries.push(*boundary);
-                if state.cell_distances.len() >= crate::MAX_TABLE_CELLS_PER_ROW {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF row exceeds 4096 cell definitions".to_string(),
-                    ));
-                }
+                ceiling::TABLE_CELL_DEFINITION_COUNT
+                    .check(state.cell_distances.len().saturating_add(1))?;
                 let mut repaired = false;
                 let width = resolve_preferred_width(
                     state.pending_cell_width_unit.take(),

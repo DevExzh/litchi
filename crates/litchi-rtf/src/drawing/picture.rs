@@ -34,7 +34,9 @@ impl PictureShapeProperties<'_> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.properties.is_empty() || self.properties.len() > MAX_PICTURE_SHAPE_PROPERTIES {
+        crate::error::Ceiling::new("RTF picture shape properties", MAX_PICTURE_SHAPE_PROPERTIES)
+            .check(self.properties.len())?;
+        if self.properties.is_empty() {
             return Err(crate::Error::MalformedDocument(
                 "RTF picprop must contain a bounded nonempty property list".to_string(),
             ));
@@ -54,9 +56,11 @@ impl PictureShapeProperties<'_> {
                     )
                 })
                 .ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF picture shape-property size overflow".to_string(),
+                    crate::error::Ceiling::new(
+                        "RTF picture shape-property size",
+                        MAX_PICTURE_SHAPE_PROPERTY_BYTES,
                     )
+                    .exceeded(usize::MAX)
                 })?;
             if bytes > MAX_PICTURE_SHAPE_PROPERTY_BYTES {
                 return Err(crate::Error::LimitExceeded {
@@ -284,9 +288,11 @@ impl<'a> Picture<'a> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.data.is_empty() || self.data.len() > MAX_PICTURE_WRITE_BYTES {
+        crate::error::Ceiling::new("RTF picture write bytes", MAX_PICTURE_WRITE_BYTES)
+            .check(self.data.len())?;
+        if self.data.is_empty() {
             return Err(crate::Error::MalformedDocument(
-                "RTF picture payload is empty or exceeds the writing limit".to_string(),
+                "RTF picture payload is empty".to_string(),
             ));
         }
         if let Some(identity) = &self.identity {

@@ -13,6 +13,61 @@ from _support import fixture
 
 
 class ConversionExportTests(unittest.TestCase):
+    def test_rtf_and_odt_conversion_preserves_unicode(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi from RTF \u937?}")
+        odt = source.convert_to(L.FileFormat.Odt)
+        self.assertIs(odt.target, L.FileFormat.Odt)
+        document = L.open_bytes(odt.output)
+        rtf = document.convert_to("rtf")
+        self.assertIs(rtf.target, L.FileFormat.Rtf)
+        self.assertEqual(document.convert_to(".RTF").output, rtf.output)
+        self.assertIn("from RTF Ω", L.open_bytes(rtf.output).text())
+        with self.assertRaises(L.PropertyError) as caught:
+            document.convert_to("unknown-format")
+        self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "result.rtf")
+            document.export(path)
+            self.assertIn("from RTF Ω", L.open(path).text())
+
+    def test_word_rendering_uncertainty_is_typed(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi \pagebb0 One\par Two}")
+        for target in (L.FileFormat.Doc, L.FileFormat.Docx):
+            findings = source.convert_to(target).report.findings
+            self.assertIn(L.ReasonKind.UnverifiedRendering, [f.reason.kind for f in findings])
+            with self.assertRaises(L.LitchiError):
+                source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
+
+    def test_strict_word_readback_checks_section_defaults(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi \gutter720\sectd Invoice}")
+        for target in (L.FileFormat.Doc, L.FileFormat.Docx):
+            self.assertFalse(source.convert_to(target).report.findings)
+            with self.assertRaisesRegex(L.LitchiError, "OutputNotEquivalent"):
+                source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
+
+    def test_strict_word_source_default_names_the_unresolved_property(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset128 Arial Unicode MS;}}"
+                              br"{\f0\lang1033 \u26085?\u26412?}\par}")
+        self.assertFalse(source.convert_to("docx").report.findings)
+        with self.assertRaisesRegex(L.LitchiError, "ImplicitEastAsianSize"):
+            source.convert_to("docx", on_loss=L.OnLoss.Fail, verify_output=False)
+
+    def test_strict_word_unterminated_colour_entry(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi {\colortbl;\red255\green0\blue0}Alpha {\cf1 beta} gamma}")
+        for target in ("docx", "doc"):
+            self.assertFalse(source.convert_to(target).report.findings)
+            with self.assertRaisesRegex(L.LitchiError, "UnterminatedColorEntry"):
+                source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
+
+    def test_rtf_unicode_fallback_visibility(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi {\uc1 A\u233\v HiddenText}Visible}")
+        for target in (L.FileFormat.Doc, L.FileFormat.Docx):
+            result = source.convert_to(target)
+            self.assertIn(L.ReasonKind.AmbiguousUnicodeFallback,
+                          [f.reason.kind for f in result.report.findings])
+            with self.assertRaises(L.LitchiError):
+                source.convert_to(target, on_loss=L.OnLoss.Fail)
+
     def test_spreadsheet_finding_vocabulary(self) -> None:
         def findings(path: str, target: L.FileFormat) -> list[L.ConversionFinding]:
             return L.open(fixture(path)).convert_to(target).report.findings

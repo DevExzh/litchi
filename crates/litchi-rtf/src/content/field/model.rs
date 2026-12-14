@@ -5922,11 +5922,9 @@ impl<'a> Field<'a> {
         } else {
             format!("EQ {expression_text}")
         };
-        if instruction.len() > MAX_INSTRUCTION_LEN {
-            return Err(crate::Error::MalformedDocument(
-                "RTF EQ field instruction exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF instruction len", MAX_INSTRUCTION_LEN)
+            .check(instruction.len())?;
+
         Ok(Field::new(
             FieldType::Equation,
             Cow::Owned(instruction),

@@ -318,7 +318,9 @@ pub struct ValidationLimits {
 }
 
 impl ValidationLimits {
-    /// Hard maximum recursive RTF group depth.
+    /// Group depth includes the document root. Up to 31 additional
+    /// groups can be nested inside it. The parser checks the stack before
+    /// pushing each group, counting its initial state for the incoming group.
     pub const MAX_GROUP_DEPTH: usize = crate::codec::parser::MAX_GROUP_NESTING_DEPTH;
     /// Hard maximum retained object records.
     pub const MAX_OBJECTS: usize = crate::codec::parser::MAX_OBJECTS;
@@ -387,7 +389,7 @@ impl ValidationLimits {
         self.parse.max_aggregate_opaque_bytes()
     }
 
-    /// Hard maximum recursive RTF group depth.
+    /// Depth including the root, allowing 31 nested groups inside it.
     #[must_use]
     pub const fn max_group_depth(self) -> usize {
         Self::MAX_GROUP_DEPTH

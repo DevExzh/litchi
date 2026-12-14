@@ -58,9 +58,11 @@ impl LegacyTextBox<'_> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.text.is_empty() || self.text.len() > MAX_LEGACY_TEXT_BOX_BYTES {
+        crate::error::Ceiling::new("RTF legacy text box bytes", MAX_LEGACY_TEXT_BOX_BYTES)
+            .check(self.text.len())?;
+        if self.text.is_empty() {
             return Err(crate::Error::MalformedDocument(
-                "RTF legacy text-box text is empty or exceeds the safety limit".to_string(),
+                "RTF legacy text-box text is empty".to_string(),
             ));
         }
         if self.text.contains('\0') {

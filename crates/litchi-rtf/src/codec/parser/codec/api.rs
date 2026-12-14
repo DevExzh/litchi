@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     Bump, ColorTable, ControlWord, Cow, DrawingStoryCapture, FontTable, HashMap, HashSet,
     HeaderItem, HeaderItems, MIN_BODY_BLOCK_RESERVE_SOURCE_BYTES, ParsedDocument, Parser, Range,
@@ -75,6 +76,7 @@ impl<'a> Parser<'a> {
             flushed_body_text: false,
             body_block_capacity_hint: 0,
             arena,
+            table_bytes: 0,
             tables: Vec::new(),
             current_table: None,
             current_row: None,
@@ -257,6 +259,7 @@ impl<'a> Parser<'a> {
             revision_authors: Vec::new(),
             revision_author_text_bytes: 0,
             revision_text_bytes: 0,
+            note_text_bytes: 0,
             current_header_footer: None,
             current_note_buffer: SmallVec::new(),
             current_note_shapes: Vec::new(),
@@ -626,11 +629,11 @@ impl<'a> Parser<'a> {
             .checked_add(usize::from(
                 self.body_text_len > self.body_after_last_paragraph_break,
             ))
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF body paragraph count overflow".to_string())
-            })?;
+            .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
         let body_story_events = self.finalize_body_story_events()?;
         self.resolve_document_page_defaults();
+        self.text_provenance.section_geometry =
+            std::mem::take(&mut self.section_geometry_overrides);
 
         let revision_save = if self.header_items.has(HeaderItem::RevisionSaveTable)
             || self.header_items.has(HeaderItem::RevisionSaveRoot)

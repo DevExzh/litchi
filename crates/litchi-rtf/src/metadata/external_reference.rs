@@ -49,27 +49,31 @@ impl DocumentExternalReferences<'_> {
                     "RTF {kind} name cannot be empty"
                 )));
             }
-            if value.len() > MAX_DOCUMENT_EXTERNAL_REFERENCE_BYTES {
-                return Err(crate::Error::MalformedDocument(format!(
-                    "RTF {kind} name exceeds the safety limit"
-                )));
-            }
+            crate::error::Ceiling::new(
+                "RTF document external reference bytes",
+                MAX_DOCUMENT_EXTERNAL_REFERENCE_BYTES,
+            )
+            .check(value.len())?;
+
             if value.contains(['\0', '\r', '\n']) {
                 return Err(crate::Error::MalformedDocument(format!(
                     "RTF {kind} name contains a forbidden control character"
                 )));
             }
             total = total.checked_add(value.len()).ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF external-reference aggregate size overflow".to_string(),
+                crate::error::Ceiling::new(
+                    "RTF external-reference aggregate size",
+                    MAX_DOCUMENT_EXTERNAL_REFERENCE_TOTAL_BYTES,
                 )
+                .exceeded(usize::MAX)
             })?;
         }
-        if total > MAX_DOCUMENT_EXTERNAL_REFERENCE_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF external-reference aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF document external reference total bytes",
+            MAX_DOCUMENT_EXTERNAL_REFERENCE_TOTAL_BYTES,
+        )
+        .check(total)?;
+
         Ok(())
     }
 

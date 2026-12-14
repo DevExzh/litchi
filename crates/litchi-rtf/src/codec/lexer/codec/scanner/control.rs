@@ -128,8 +128,8 @@ impl<'a> Lexer<'a> {
         };
 
         // Skip optional space delimiter after control word
-        if self.pos < self.input.len() && self.current_char()? == ' ' {
-            self.advance()?;
+        if self.input.as_bytes().get(self.pos) == Some(&b' ') {
+            self.pos += 1;
         }
 
         // Match control word to enum variant, applying the Word-compatible
@@ -182,24 +182,16 @@ impl<'a> Lexer<'a> {
     fn parse_numeric_parameter(
         &mut self,
     ) -> crate::Result<(Option<i32>, Option<crate::leniency::ParameterDefect>)> {
-        if self.pos >= self.input.len() {
-            return Ok((None, None));
-        }
-
-        let ch = self.current_char()?;
-        if !ch.is_ascii_digit() && ch != '-' {
+        let remaining = self.remaining()?;
+        let digits = remaining.strip_prefix('-').unwrap_or(remaining);
+        let digit_count = digits.bytes().take_while(u8::is_ascii_digit).count();
+        let parameter_len = remaining.len() - digits.len() + digit_count;
+        if parameter_len == 0 {
             return Ok((None, None));
         }
 
         let start = self.pos;
-        if ch == '-' {
-            self.advance()?;
-        }
-
-        while self.pos < self.input.len() && self.current_char()?.is_ascii_digit() {
-            self.advance()?;
-        }
-
+        self.pos += parameter_len;
         let num_str = self.source_range(start, self.pos)?;
         let overflowing = match num_str.parse::<i32>() {
             Ok(num) => return Ok((Some(num), None)),

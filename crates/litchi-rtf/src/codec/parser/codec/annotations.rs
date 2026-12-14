@@ -1,7 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, HashMap, MAX_ANNOTATION_TEXT_BYTES, MAX_ANNOTATIONS, MAX_BOOKMARK_NAME_BYTES,
-    ParsedBodyStoryEvent, Parser, Token, control_symbol_text, parser_classification_error,
-    require_parameterless,
+    ControlWord, Cow, HashMap, MAX_ANNOTATIONS, ParsedBodyStoryEvent, Parser, Token,
+    control_symbol_text, parser_classification_error, require_parameterless,
 };
 
 impl Parser<'_> {
@@ -15,9 +15,7 @@ impl Parser<'_> {
         if !self.annotation_ranges.contains_key(&reference)
             && self.annotation_ranges.len() >= MAX_ANNOTATIONS
         {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation range count exceeds the safety limit".to_string(),
-            ));
+            return Err(ceiling::ANNOTATION_RANGE_COUNT.exceeded(self.annotation_ranges.len() + 1));
         }
         if is_start {
             if self.annotation_ranges.contains_key(&reference) {
@@ -48,11 +46,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_annotation_destination(&mut self) -> crate::Result<()> {
-        if self.annotations.len() >= MAX_ANNOTATIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::ANNOTATION_COUNT.check(self.annotations.len() + 1)?;
         if !self.pending_annotation.mark {
             return Err(crate::Error::MalformedDocument(
                 "RTF annotation destination requires a preceding chatn marker".to_string(),
@@ -182,11 +176,7 @@ impl Parser<'_> {
                         .clone()
                         .map(char::len_utf8)
                         .try_fold(0usize, |total, length| total.checked_add(length))
-                        .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF annotation text size overflow".to_string(),
-                            )
-                        })?;
+                        .ok_or_else(|| ceiling::ANNOTATION_TEXT.exceeded(usize::MAX))?;
                     let mut remainder = String::new();
                     remainder
                         .try_reserve_exact(remainder_bytes)
@@ -196,18 +186,11 @@ impl Parser<'_> {
                         })?;
                     remainder.extend(tail);
                     let decoded = self.decode_transport_text(&remainder)?;
-                    let observed = text.len().checked_add(decoded.len()).ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF annotation text size overflow".to_string(),
-                        )
-                    })?;
-                    if observed > MAX_ANNOTATION_TEXT_BYTES {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "RTF annotation text",
-                            observed,
-                            limit: MAX_ANNOTATION_TEXT_BYTES,
-                        });
-                    }
+                    let observed = text
+                        .len()
+                        .checked_add(decoded.len())
+                        .ok_or_else(|| ceiling::ANNOTATION_TEXT.exceeded(usize::MAX))?;
+                    ceiling::ANNOTATION_TEXT.check(observed)?;
                     text.try_reserve_exact(decoded.len()).map_err(|_error| {
                         crate::Error::AllocationFailed {
                             resource: "RTF annotation text",
@@ -228,7 +211,11 @@ impl Parser<'_> {
                 Some(Token::Control(ControlWord::UnicodeSkip(count))) => {
                     self.current_state_mut()?.unicode_skip = (*count).max(0);
                 },
-                Some(Token::Control(ControlWord::Par | ControlWord::Line)) => text.push('\n'),
+                Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
+                    self.text_provenance.flattened_story_paragraphs |=
+                        matches!(control, ControlWord::Line);
+                    text.push('\n');
+                },
                 Some(Token::Control(ControlWord::Page(param))) => {
                     require_parameterless(*param, "page")?;
                     story_events.push(crate::StoryEvent::PageBreak(crate::PageBreak::new(
@@ -253,9 +240,8 @@ impl Parser<'_> {
                     | ControlWord::AssociatedBaselineUp(_)
                     | ControlWord::AssociatedBaselineDown(_),
                 )) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF annotation character baseline formatting cannot be represented losslessly"
-                            .to_string(),
+                    return Err(crate::Error::UnsupportedContent(
+                        "character baseline formatting in annotation text",
                     ));
                 },
                 Some(Token::Control(_)) => {
@@ -269,11 +255,7 @@ impl Parser<'_> {
                 _ => {},
             }
             self.pos += 1;
-            if text.len() > MAX_ANNOTATION_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF annotation text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::ANNOTATION_TEXT.check(text.len())?;
         }
         if depth != 0 {
             return Err(crate::Error::UnexpectedEof);
@@ -374,11 +356,7 @@ impl Parser<'_> {
                 None => break,
             }
             self.pos += 1;
-            if value.len() > MAX_BOOKMARK_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF annotation metadata exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::ANNOTATION_METADATA.check(value.len())?;
         }
         if depth != 0 {
             return Err(crate::Error::UnexpectedEof);
@@ -430,8 +408,20 @@ impl Parser<'_> {
             .map(|(index, annotation)| (annotation.id, index))
             .collect();
         let mut output = Vec::with_capacity(self.body_story_events.len());
-        for event in self.body_story_events.drain(..) {
+        for (ordinal, event) in self.body_story_events.drain(..).enumerate() {
             let resolved = match event {
+                ParsedBodyStoryEvent::TableStart(index) => {
+                    self.text_provenance
+                        .table_order
+                        .insert(index, (output.len(), ordinal));
+                    continue;
+                },
+                ParsedBodyStoryEvent::DirectPicture(index) => {
+                    self.text_provenance
+                        .picture_order
+                        .insert(index, (output.len(), ordinal));
+                    continue;
+                },
                 ParsedBodyStoryEvent::Resolved(resolved_event) => resolved_event,
                 ParsedBodyStoryEvent::AnnotationStart(reference) => {
                     crate::BodyStoryEvent::AnnotationStart(
@@ -466,6 +456,14 @@ impl Parser<'_> {
                         continue;
                     };
                     crate::BodyStoryEvent::RevisionEnd(index)
+                },
+                ParsedBodyStoryEvent::DeletedBreak { owner, offset } => {
+                    if let Some(index) = self.revision_event_indices.get(owner).copied().flatten() {
+                        let breaks = &mut self.text_provenance.deleted_breaks;
+                        crate::error::try_reserve_one(breaks, "deleted break positions")?;
+                        breaks.push((output.len(), index, offset));
+                    }
+                    continue;
                 },
                 ParsedBodyStoryEvent::RevisionDeletion(id) => {
                     let Some(index) = self.revision_event_indices.get(id).copied().flatten() else {

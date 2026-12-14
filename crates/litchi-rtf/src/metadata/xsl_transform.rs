@@ -48,11 +48,12 @@ impl<'a> DocumentXslTransform<'a> {
                 "RTF XSL transform location must not be empty".to_string(),
             ));
         }
-        if self.location.len() > MAX_DOCUMENT_XSL_TRANSFORM_LOCATION_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF XSL transform location exceeds the resource limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF document xsl transform location bytes",
+            MAX_DOCUMENT_XSL_TRANSFORM_LOCATION_BYTES,
+        )
+        .check(self.location.len())?;
+
         if self
             .location
             .chars()

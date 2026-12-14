@@ -30,11 +30,9 @@ impl<'a> DocumentWindowCaption<'a> {
                 "RTF window caption must not be empty".to_string(),
             ));
         }
-        if self.text.len() > MAX_WINDOW_CAPTION_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF window caption exceeds the resource limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF window caption bytes", MAX_WINDOW_CAPTION_BYTES)
+            .check(self.text.len())?;
+
         if self
             .text
             .chars()

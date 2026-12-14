@@ -71,3 +71,17 @@ fn corrupt_binary_input_does_not_exhaust_the_stack() {
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
     assert!(Tree::from_bytes(&bytes, litchi_rtf::read::OpenOptions::default()).is_err());
 }
+
+#[test]
+fn root_is_the_first_group_in_the_depth_limit() {
+    let nested = |n| format!(r"{{\rtf1 {}X{}}}", "{".repeat(n), "}".repeat(n));
+    litchi_rtf::Package::from_bytes(nested(31).as_bytes()).unwrap();
+    assert!(matches!(
+        litchi_rtf::Package::from_bytes(nested(32).as_bytes()),
+        Err(litchi_rtf::Error::LimitExceeded {
+            resource: "group nesting depth",
+            observed: 33,
+            limit: 32
+        })
+    ));
+}

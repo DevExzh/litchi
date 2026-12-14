@@ -104,6 +104,13 @@ impl Parser<'_> {
 
     /// Record that note body text came from `origin..pos`.
     pub(super) fn observe_note_text(&mut self, origin: usize) {
+        if !self.text_provenance.flattened_story_paragraphs
+            && self
+                .current_state()
+                .is_ok_and(|s| s.paragraph != Default::default())
+        {
+            self.text_provenance.flattened_story_paragraphs = true;
+        }
         extend(&mut self.current_note_text_tokens, origin, self.pos);
     }
 

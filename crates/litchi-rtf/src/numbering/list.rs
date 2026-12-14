@@ -308,29 +308,23 @@ impl<'a> ListTable<'a> {
         &mut self,
         indices: Vec<Option<usize>>,
     ) -> crate::Result<()> {
-        if indices.len() > 65_536 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF list-picture record count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF list picture count", 65_536).check(indices.len())?;
+
         self.picture_bullet_count = u32::try_from(indices.len()).map_err(|_err| {
-            crate::Error::MalformedDocument("RTF list-picture count overflow".to_string())
+            crate::error::Ceiling::new("RTF list-picture count", 65_536).exceeded(usize::MAX)
         })?;
         self.picture_bullet_picture_indices = indices;
         Ok(())
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.lists.len() > MAX_LISTS {
+        crate::error::Ceiling::new("RTF list count", MAX_LISTS).check(self.lists.len())?;
+
+        crate::error::Ceiling::new("RTF list picture count", 65_536)
+            .check(self.picture_bullet_count as usize)?;
+        if self.picture_bullet_picture_indices.len() > self.picture_bullet_count as usize {
             return Err(crate::Error::MalformedDocument(
-                "RTF list count exceeds the safety limit".to_string(),
-            ));
-        }
-        if self.picture_bullet_count > 65_536
-            || self.picture_bullet_picture_indices.len() > self.picture_bullet_count as usize
-        {
-            return Err(crate::Error::MalformedDocument(
-                "invalid or oversized RTF list-picture table".to_string(),
+                "invalid RTF list-picture table".to_string(),
             ));
         }
         let mut ids = HashSet::with_capacity(self.lists.len());
@@ -340,32 +334,38 @@ impl<'a> ListTable<'a> {
                     "duplicate RTF list ID".to_string(),
                 ));
             }
+            crate::error::Ceiling::new("RTF list levels", MAX_LIST_LEVELS)
+                .check(list.levels.len())?;
+            crate::error::Ceiling::new("RTF list text bytes", MAX_LIST_TEXT_BYTES)
+                .check(list.name.len())?;
+            crate::error::Ceiling::new("RTF list text bytes", MAX_LIST_TEXT_BYTES)
+                .check(list.style_name.len())?;
             if list.levels.is_empty()
-                || list.levels.len() > MAX_LIST_LEVELS
                 || (list.simple && (list.hybrid || list.levels.len() > 1))
-                || list.name.len() > MAX_LIST_TEXT_BYTES
-                || list.style_name.len() > MAX_LIST_TEXT_BYTES
                 || list
                     .style_priority
                     .is_some_and(|value| !(0..=99).contains(&value))
             {
                 return Err(crate::Error::MalformedDocument(
-                    "invalid or oversized RTF list definition".to_string(),
+                    "invalid RTF list definition".to_string(),
                 ));
             }
             let mut levels = HashSet::new();
             for level in &list.levels {
+                crate::error::Ceiling::new("RTF list text bytes", MAX_LIST_TEXT_BYTES)
+                    .check(level.number_text.len())?;
+                crate::error::Ceiling::new("RTF list text bytes", MAX_LIST_TEXT_BYTES)
+                    .check(level.number_positions.len())?;
+                crate::error::Ceiling::new("RTF list tabs", MAX_LIST_TABS)
+                    .check(level.tabs.len())?;
                 if level.level > 8
                     || !levels.insert(level.level)
-                    || level.number_text.len() > MAX_LIST_TEXT_BYTES
-                    || level.number_positions.len() > MAX_LIST_TEXT_BYTES
-                    || level.tabs.len() > MAX_LIST_TABS
                     || level
                         .picture_index
                         .is_some_and(|index| index >= self.picture_bullet_count)
                 {
                     return Err(crate::Error::MalformedDocument(
-                        "invalid or oversized RTF list level".to_string(),
+                        "invalid RTF list level".to_string(),
                     ));
                 }
             }
@@ -422,11 +422,8 @@ impl ListOverrideTable {
     }
 
     pub(crate) fn validate(&self, lists: &ListTable<'_>) -> crate::Result<()> {
-        if self.overrides.len() > MAX_LISTS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF list override count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF list overrides", MAX_LISTS).check(self.overrides.len())?;
+
         // Partial documents can retain the complete override table while
         // retaining only a contiguous suffix of the corresponding definitions.
         // Accept precisely that shape; isolated and interleaved dangling IDs
@@ -456,9 +453,10 @@ impl ListOverrideTable {
         let mut indices = HashSet::new();
         crate::error::try_reserve_set(&mut indices, self.overrides.len(), "list override indices")?;
         for entry in &self.overrides {
+            crate::error::Ceiling::new("RTF list levels", MAX_LIST_LEVELS)
+                .check(entry.levels.len())?;
             if !indices.insert(entry.index)
                 || (lists.get(entry.list_id).is_none() && !partial_definition_suffix)
-                || entry.levels.len() > MAX_LIST_LEVELS
                 || entry
                     .level_count_override
                     .is_some_and(|count| usize::from(count) != entry.levels.len())
