@@ -4,15 +4,15 @@ Supply --baseline and --cli pointing to two independent litchi builds with
 the same features. Enable litchi-convert/ods and litchi-convert/odp in both.
 Use PyUNO and --office pointing to LibreOffice's program folder. The three
 UTF-8 locales must be available to Python through the system or LOCPATH.
-Printed text comparisons require Poppler's pdftotext.
+Printed comparisons require Poppler's pdfinfo and pdftotext.
 By default the test enumerates the tracked sheet and slide corpus. Additional
 files and directories are accepted. --pairs adds a JSON list of [path, target]
 pairs, for example when testing a private corpus or generated cases.
 
 Both verification settings are tested on strict ODF routes. Every successful
 strict spreadsheet export must retain the main package bytes and produce
-the same cell values, errors, displayed strings and printed text in three
-separate Calc processes.
+the same cell values, errors, displayed strings, effective backgrounds,
+page count and per-page printed text in three separate Calc processes.
 """
 
 import argparse
@@ -190,7 +190,7 @@ def start_calc(office, profile, language):
 
 
 def printed_cells(doc, prop, pdf):
-    """Read what Calc printed, including clipping markers and rounded numbers."""
+    """Keep the page boundaries, including empty pages and clipped numbers."""
     # Suppress page furniture on the in-memory copies. In particular, Calc
     # adds a sheet name and localized page numbers when loading an ODS.
     # Leave the fonts, column widths, print areas and scaling untouched.
@@ -202,9 +202,16 @@ def printed_cells(doc, prop, pdf):
     try:
         doc.storeToURL(pdf.as_uri(), (prop("FilterName", "calc_pdf_Export"),
                                      prop("Overwrite", True)))
+        info = subprocess.check_output(["pdfinfo", pdf], timeout=30,
+                                       env=dict(os.environ, LC_ALL="C"))
+        count = int(re.search(rb"(?m)^Pages:\s+(\d+)", info)[1])
         text = subprocess.check_output(
             ["pdftotext", "-enc", "UTF-8", "-layout", pdf, "-"], timeout=30)
-        return text.decode("utf-8").split()
+        pages = text.decode("utf-8").split("\f")
+        if pages[-1] == "":
+            pages.pop()
+        assert len(pages) == count, (pdf, count, len(pages))
+        return [page.split() for page in pages]
     finally:
         pdf.unlink(missing_ok=True)
 
@@ -218,7 +225,7 @@ def cell_display(calc, path, language, pdf):
         formatter.attachNumberFormatsSupplier(doc)
         decimal = "," if language == "de_DE" else "."
         assert decimal in formatter.convertNumberToString(0, 1.5), language
-        result = {}
+        result, backgrounds = {}, {}
         for sheet in doc.Sheets:
             cells = {}
             for area in sheet.queryContentCells(1 | 2 | 4 | 16).getRangeAddresses():
@@ -227,8 +234,15 @@ def cell_display(calc, path, language, pdf):
                         cell = sheet.getCellByPosition(column, row)
                         cells[row, column] = (cell.String, cell.Value, cell.Error)
             result[sheet.Name] = cells
+            if pdf:
+                # Include the blank space within the admitted table. A fill
+                # can come from a row, column or named parent style.
+                addresses = set(cells) | {(y, x) for y in range(16) for x in range(3)}
+                for row, column in addresses:
+                    cell = sheet.getCellByPosition(column, row)
+                    backgrounds[sheet.Name, row, column] = cell.CellBackColor
         printed = printed_cells(doc, prop, pdf) if pdf else None
-        return result, printed
+        return result, printed, backgrounds
     finally:
         doc.close(True)
 
@@ -238,11 +252,18 @@ def display_batch(office, manifest, language):
     counts = Counter()
     for source, output, strict in json.loads(manifest.read_text()):
         pdf = manifest.parent / "print.pdf" if strict else None
-        original, before = cell_display(calc, source, language, pdf)
-        converted, after = cell_display(calc, output, language, pdf)
+        original, before, fills = cell_display(calc, source, language, pdf)
+        converted, after, exported_fills = cell_display(calc, output, language, pdf)
         if strict:
             assert list(original) == list(converted), (source, language, list(original), list(converted))
-            assert before == after, (source, language, "printed cells", before, after)
+            assert len(before) == len(after), (source, language, "page count", len(before), len(after))
+            for page, (left, right) in enumerate(zip(before, after, strict=True), 1):
+                assert left == right, (source, language, "printed cells", page, left, right)
+            for address in fills.keys() | exported_fills.keys():
+                assert fills.get(address) == exported_fills.get(address), (
+                    source, language, "background", address, fills.get(address), exported_fills.get(address))
+            counts["pages"] += len(before)
+            counts["backgrounds"] += len(fills)
             counts["printed"] += 1
             counts["published"] += 1
         counts["files"] += 1
