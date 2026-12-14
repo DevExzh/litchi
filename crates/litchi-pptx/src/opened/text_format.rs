@@ -809,12 +809,12 @@ fn stage_admitted_text_edits(
                         let Some(located) = bodies.get_mut(&slot) else {
                             unreachable!("the shape's paragraphs were just located")
                         };
+                        let (physical, current) = located.paragraph(element, paragraph)?;
                         if (run.is_some() || edit.properties.text.is_none())
                             && paragraph >= located.shared_prefix
                         {
                             return Err(ambiguous_text_target(&edit.properties));
                         }
-                        let (physical, current) = located.paragraph(element, paragraph)?;
                         let rewritten = rewrite_scoped_paragraph(
                             current,
                             run,
