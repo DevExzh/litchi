@@ -3,8 +3,8 @@
 #[test]
 fn formatting_imports_leave_local_decoder_names_unambiguous() {
     mod local {
-        pub struct InvalidHex;
-        pub fn decode_pairs() -> InvalidHex {
+        pub(super) struct InvalidHex;
+        pub(super) fn decode_pairs() -> InvalidHex {
             InvalidHex
         }
     }
