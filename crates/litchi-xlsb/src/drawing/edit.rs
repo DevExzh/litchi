@@ -491,9 +491,12 @@ impl Edit {
         let drawing = self.checked_drawing(sheet, policy)?;
         let part = self.staged.opc().get_part(&drawing)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
-        let ids = drawing_layout(part.blob(), &limits, false)?
-            .chart_relationships()
-            .map_err(|_error| unsupported_drawing())?;
+        let layout = drawing_layout(part.blob(), &limits, false)?;
+        let ids = match policy {
+            LinkPolicy::Exclusive => layout.top_level_chart_relationships(),
+            LinkPolicy::Renderable => layout.chart_relationships(),
+        }
+        .map_err(|_error| unsupported_drawing())?;
         let projected = objects::chart_frames(part.blob(), part.rels(), &limits)?;
         if ids.len() != projected.len() {
             return Err(unsupported_drawing());

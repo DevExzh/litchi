@@ -86,6 +86,7 @@ struct Node {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Purpose {
+    TopLevelChartLinks,
     ChartLinks,
     Splice,
 }
@@ -307,7 +308,7 @@ impl Node {
                 Some("xdr")
             },
             Some("http://schemas.openxmlformats.org/markup-compatibility/2006")
-                if purpose == Purpose::ChartLinks
+                if purpose != Purpose::Splice
                     && matches!(local, "AlternateContent" | "Choice" | "Fallback") =>
             {
                 Some("mc")
@@ -351,7 +352,7 @@ impl Node {
                 // Link lookup never rewrites the drawing, and a text edit
                 // keeps its original start/end tag pair. In either case an
                 // alias can use the same lookup key as the standard prefix.
-                if purpose == Purpose::ChartLinks
+                if purpose != Purpose::Splice
                     || (key == "a" && local == "t" && parent == Some("a:r"))
                 {
                     self.name = format!("{key}:{local}");
@@ -361,6 +362,24 @@ impl Node {
             }
         } else if matches!(prefix, "a" | "c" | "xdr") {
             return Err(Unsupported);
+        }
+        // The worksheet index excludes groups and compatibility-wrapped
+        // anchors. Their contents may use unrelated drawing vocabularies.
+        // Once inside a direct frame, resolve every branch as usual.
+        if purpose == Purpose::TopLevelChartLinks {
+            let projected = match parent {
+                Some("xdr:wsDr") => matches!(
+                    self.name.as_str(),
+                    "xdr:oneCellAnchor" | "xdr:twoCellAnchor" | "xdr:absoluteAnchor"
+                ),
+                Some("xdr:oneCellAnchor" | "xdr:twoCellAnchor" | "xdr:absoluteAnchor") => {
+                    self.name == "xdr:graphicFrame"
+                },
+                _ => true,
+            };
+            if !projected {
+                self.children.clear();
+            }
         }
         let extension = in_extension || matches!(self.name.as_str(), "a:ext" | "c:ext" | "xdr:ext");
         for child in &mut self.children {

@@ -2147,3 +2147,69 @@ fn a_single_chart_target_inside_compatibility_markup_still_supports_legend_edits
         }
     }
 }
+
+#[test]
+fn existing_binary_chart_edits_index_only_direct_frames() {
+    let base = chart_with_extra_relationship(FileFormat::Xlsb);
+    let path = "/Line_013/chart[1]";
+    let target = "/xl/charts/chart1.xml";
+    let hidden = "/xl/charts/hidden.xml";
+    let hide = |book: &File| {
+        book.set(path, props! {Key::wire("legend")=>"none"})
+            .unwrap()
+    };
+    let expected = part_bytes(&hide(&base), target);
+    let original = String::from_utf8(part_bytes(&base, DRAWING)).unwrap();
+    let anchor = &original
+        [original.find("<xdr:twoCellAnchor>").unwrap()..original.find("</xdr:wsDr>").unwrap()];
+    let second = anchor
+        .replace(r#"r:id="rId1""#, r#"r:id="rId2""#)
+        .replace(r#"id="2" name="Chart 1""#, r#"id="21" name="Other""#);
+    let grouped = second
+        .replace("<xdr:graphicFrame ", r#"<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="20" name="Group"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr/><xdr:graphicFrame "#)
+        .replace("</xdr:graphicFrame>", "</xdr:graphicFrame></xdr:grpSp>");
+    let wrapped = format!(
+        r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">{second}</m:Choice><m:Fallback/></m:AlternateContent>"#
+    );
+    for extra in [grouped, wrapped] {
+        // Put the nested frame first so counting it would select the wrong chart.
+        let input = change_xml(&base, DRAWING, |xml| {
+            xml.replace(anchor, &format!("{extra}{anchor}"))
+        });
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let book = reopen(&input, mode);
+            let tx = book
+                .edit(|e| e.set(path, props! {Key::wire("legend")=>"none"}))
+                .unwrap();
+            let result = reopen(tx.file(), mode);
+            assert_eq!(part_bytes(&result, target), expected);
+            assert_eq!(part_bytes(&result, DRAWING), part_bytes(&book, DRAWING));
+            assert_eq!(part_bytes(&result, hidden), part_bytes(&book, hidden));
+            assert_eq!(
+                hide(&result).to_bytes().unwrap(),
+                result.to_bytes().unwrap()
+            );
+            assert_eq!(
+                tx.patch()
+                    .inverse()
+                    .apply(tx.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                book.to_bytes().unwrap()
+            );
+            let ranged = book
+                .set(VALUE_AXIS, props! {Key::wire("max")=>100})
+                .unwrap();
+            assert_eq!(
+                property(&reopen(&ranged, mode), VALUE_AXIS, "max").as_deref(),
+                Some("100")
+            );
+            assert_eq!(part_bytes(&ranged, hidden), part_bytes(&book, hidden));
+            assert!(
+                book.set(LINE, props! {Key::wire("marker")=>"diamond"})
+                    .is_err()
+            );
+        }
+    }
+}

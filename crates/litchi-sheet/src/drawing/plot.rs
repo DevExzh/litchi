@@ -485,10 +485,21 @@ impl Layout {
         root.required("c:chart")?.required("c:plotArea")
     }
 
-    /// Resolve the relationship on each top-level chart frame, in drawing order.
-    /// Extension attributes and IDs on other descendants never identify a chart.
-    pub fn chart_relationships(mut self) -> Result<Vec<String>> {
-        self.resolve(super::Purpose::ChartLinks)?;
+    /// Resolve only frames directly under top-level anchors, in the order
+    /// exposed by the worksheet chart index. Choices inside a selected frame
+    /// must still agree on its relationship.
+    pub fn top_level_chart_relationships(self) -> Result<Vec<String>> {
+        self.chart_links(super::Purpose::TopLevelChartLinks)
+    }
+
+    /// Check all chart links in the drawing, including compatibility branches,
+    /// before matching a chart by its content.
+    pub fn chart_relationships(self) -> Result<Vec<String>> {
+        self.chart_links(super::Purpose::ChartLinks)
+    }
+
+    fn chart_links(mut self, purpose: super::Purpose) -> Result<Vec<String>> {
+        self.resolve(purpose)?;
         let root = self.root.as_ref().ok_or(Unsupported)?;
         if root.name != "xdr:wsDr" {
             return Err(Unsupported);
