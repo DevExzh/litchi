@@ -35,7 +35,7 @@ fn include_resolution() {
         let _ = fonts.merge_config(Path::new(&std::env::var_os("FONTCONFIG_FILE").unwrap()));
         let mut result = Vec::new();
         for dir in fonts.dirs {
-            result.extend_from_slice(dir.path.as_bytes());
+            result.extend_from_slice(dir.path.as_os_str().as_encoded_bytes());
             result.push(0);
         }
         for format in [OutputFormat::Png, OutputFormat::Jpeg] {
