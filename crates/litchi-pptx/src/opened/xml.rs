@@ -67,6 +67,7 @@ pub(crate) fn compact_changed_slide_xml(source: &[u8]) -> Result<CompactedSlide>
     // Whether the innermost open element has no child so far, so that its
     // whitespace-only content is its text, not formatting.
     let mut leaf_open = false;
+    let mut extension = None;
     loop {
         let source_event_start = origin.offset(reader.buffer_position());
         let event = reader
@@ -85,6 +86,9 @@ pub(crate) fn compact_changed_slide_xml(source: &[u8]) -> Result<CompactedSlide>
                     output_root_start = Some(output.len());
                 }
                 let inherited = preserve_space.last().copied().unwrap_or(false);
+                if extension.is_none() && element.local_name().as_ref() == b"extLst" {
+                    extension = Some((preserve_space.len(), source_event_start, output.len()));
+                }
                 preserve_space.push(element_preserves_space(
                     &element,
                     reader.decoder(),
@@ -106,7 +110,17 @@ pub(crate) fn compact_changed_slide_xml(source: &[u8]) -> Result<CompactedSlide>
                 }
                 let inherited = preserve_space.last().copied().unwrap_or(false);
                 let _preserve = element_preserves_space(&element, reader.decoder(), inherited)?;
+                let offset = output.len();
                 write_compact_start(&mut output, &element, reader.decoder(), true)?;
+                if element.local_name().as_ref() == b"extLst" {
+                    restore_extension(
+                        source,
+                        &mut output,
+                        offset,
+                        source_event_start,
+                        source_event_end,
+                    )?;
+                }
                 if is_root {
                     source_root_end = origin.offset(reader.buffer_position());
                     output_root_end = Some(output.len());
@@ -124,6 +138,12 @@ pub(crate) fn compact_changed_slide_xml(source: &[u8]) -> Result<CompactedSlide>
                 output.extend_from_slice(b"</");
                 output.extend_from_slice(element.name().as_ref());
                 output.push(b'>');
+                if let Some((depth, start, offset)) = extension
+                    && preserve_space.len() == depth
+                {
+                    restore_extension(source, &mut output, offset, start, source_event_end)?;
+                    extension = None;
+                }
                 if is_root {
                     source_root_end = origin.offset(reader.buffer_position());
                     output_root_end = Some(output.len());
@@ -265,6 +285,24 @@ pub(crate) fn compact_changed_slide_xml(source: &[u8]) -> Result<CompactedSlide>
         xml: output,
         root_unchanged: root_unchanged && outside_non_text_exact,
     })
+}
+
+// Keep vendor markup byte-for-byte, including significant whitespace,
+// quotation and entity spelling. Still validate every event above.
+fn restore_extension(
+    source: &[u8],
+    output: &mut Vec<u8>,
+    offset: usize,
+    start: Option<usize>,
+    end: Option<usize>,
+) -> Result<()> {
+    let bytes = start
+        .zip(end)
+        .and_then(|(i, j)| source.get(i..j))
+        .ok_or_else(|| invalid("invalid slide extension range"))?;
+    output.truncate(offset);
+    output.extend_from_slice(bytes);
+    Ok(())
 }
 
 fn exact_event_bytes(
@@ -1289,13 +1327,31 @@ impl TextRefusals {
 /// flattened scene text uses LF for both kinds of break and elides leading
 /// empty paragraphs, while the text body retains the distinction.
 pub(super) fn matches_shape_text(shape: crate::shape::Shape<'_>, text: &str) -> Result<bool> {
-    if !text.starts_with('\n') && !text.contains('\u{b}') {
-        return Ok(shape.text() == Some(text));
+    let flat = !text.starts_with('\n') && !text.contains('\u{b}');
+    if flat {
+        if shape.text() == Some(text) {
+            return Ok(true);
+        }
+        // The public flat projection can include text in a vendor payload.
+        // Verify the actual paragraphs when that projection differs.
+        if shape.text().is_none_or(|actual| actual.len() <= text.len())
+            || memchr::memmem::find(shape.xml()?, b"extLst").is_none()
+        {
+            return Ok(false);
+        }
     }
-    let Some(body) = shape.text_body()? else {
-        return Ok(false);
+    let body = match shape.text_body() {
+        Ok(Some(body)) => body,
+        Ok(None) => return Ok(false),
+        // A competing body may already have a valid flat projection.
+        // An optional cross-check must not pre-empt the original edit.
+        Err(_) if flat => return Ok(false),
+        Err(e) => return Err(e),
     };
-    let mut lines = text.split('\n');
+    // A line feed kept inside one run is part of that run's text.
+    let single =
+        matches!(body.paragraphs.as_slice(), [p] if p.runs.iter().any(|r| r.text.contains('\n')));
+    let mut lines = text.splitn(if single { 1 } else { usize::MAX }, '\n');
     for paragraph in &body.paragraphs {
         let Some(mut line) = lines.next() else {
             return Ok(false);
@@ -1378,7 +1434,7 @@ pub(crate) fn insert_run_into_empty_text(
     if owner.start >= owner.end || owner.end > xml.len() {
         return Err(invalid("opened-presentation shape range is invalid"));
     }
-    let elements = drawing_text_elements_for_owners(xml, std::slice::from_ref(&owner))?;
+    let elements = scan_text_elements::<true>(xml, std::slice::from_ref(&owner))?;
     if elements.iter().any(|group| !group.slots.is_empty()) {
         return Ok(None);
     }
@@ -1399,7 +1455,10 @@ pub(crate) fn insert_run_into_empty_text(
         let drawing = is_drawing(&namespace);
         drop(namespace);
         let end = position(&reader, origin)?;
-        let inside = owner.contains(&start);
+        let inside = elements[0]
+            .paragraphs
+            .first()
+            .is_some_and(|p| p.start == start);
         let empty = matches!(event, Event::Empty(_));
         match &event {
             Event::Start(element) | Event::Empty(element) => {
@@ -1924,12 +1983,13 @@ fn rewrite_shape_texts(
             source,
         })?;
     owners.extend(edits.iter().map(|edit| edit.shape.clone()));
-    let layouts = drawing_text_elements_for_owners(xml, &owners)?;
+    let layouts = scan_text_elements::<true>(xml, &owners)?;
     if !edits.iter().any(|edit| edit.changed) {
         return Ok(None);
     }
     let mut output = paragraphs::Output::new(max_output_bytes);
     let mut cursor = 0;
+    let mut rebuilt = false;
     for (edit, layout) in edits.iter().zip(&layouts).filter(|(edit, _)| edit.changed) {
         if layout.has_field {
             return Err(Error::refused(
@@ -1952,7 +2012,10 @@ fn rewrite_shape_texts(
         if layout.paragraphs.len() == 1
             && !layout.has_separator
             && !layout.slots.is_empty()
-            && !edit.text.contains(['\n', '\u{b}'])
+            && !edit.text.contains('\u{b}')
+            // Preserve a single visible paragraph when cloning its
+            // template would duplicate or address a vendor payload.
+            && (layout.protected_paragraph || !edit.text.contains('\n'))
         {
             if let (Some(found), [slot]) = (single_slot.take(), layout.slots.as_slice())
                 && slot.empty_name.is_none()
@@ -1980,15 +2043,62 @@ fn rewrite_shape_texts(
                 cursor = slot.span.end;
             }
         } else {
+            rebuilt = true;
             paragraphs::rewrite(xml, &layout.paragraphs, edit.text, &mut cursor, &mut output)?;
         }
     }
     output.append(text_span_bytes(xml, cursor..xml.len())?)?;
-    Ok(Some(output.into_inner()))
+    let output = output.into_inner();
+    if rebuilt {
+        preserve_text_extensions(xml, &output)?;
+    }
+    Ok(Some(output))
 }
 
 /// The bytes of one planned text span, or a typed refusal for a range that is
 /// reversed or out of bounds, so no span can turn into a slicing panic.
+/// Paragraph rewrites may remove or repeat a formatting template. An opaque
+/// extension may neither disappear with a run nor be cloned with its style.
+pub(super) fn preserve_text_extensions(before: &[u8], after: &[u8]) -> Result<()> {
+    if memchr::memmem::find(before, b"extLst").is_none() {
+        return Ok(());
+    }
+    fn next<'a>(reader: &mut Reader<&'a [u8]>, xml: &'a [u8]) -> Result<Option<&'a [u8]>> {
+        let origin = ReaderOrigin::of(xml);
+        loop {
+            let start = origin.offset(reader.buffer_position());
+            match reader.read_event()? {
+                Event::Start(tag) if tag.local_name().as_ref() == b"extLst" => {
+                    reader.read_to_end(tag.name())?;
+                },
+                Event::Empty(tag) if tag.local_name().as_ref() == b"extLst" => {},
+                Event::Eof => return Ok(None),
+                _ => continue,
+            }
+            return start
+                .zip(origin.offset(reader.buffer_position()))
+                .and_then(|(start, end)| xml.get(start..end))
+                .map(Some)
+                .ok_or_else(|| invalid("invalid text extension span"));
+        }
+    }
+    let mut left = Reader::from_reader(before);
+    let mut right = Reader::from_reader(after);
+    loop {
+        match (next(&mut left, before)?, next(&mut right, after)?) {
+            (Some(a), Some(b)) if a == b => {},
+            (None, None) => return Ok(()),
+            _ => {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "set_shape_text",
+                    "the text replacement would remove or duplicate extension data",
+                ));
+            },
+        }
+    }
+}
+
 fn text_span_bytes(xml: &[u8], range: Range<usize>) -> Result<&[u8]> {
     xml.get(range)
         .ok_or_else(|| invalid("opened-presentation shape text spans are out of order"))
@@ -3178,12 +3288,23 @@ struct TextLayout {
     has_field: bool,
     has_separator: bool,
     opaque_body: bool,
+    protected_paragraph: bool,
 }
 
 fn drawing_text_elements_for_owners(
     xml: &[u8],
     owners: &[Range<usize>],
 ) -> Result<Vec<TextLayout>> {
+    // The transport grammar must also recognize patches made by older
+    // writers. Only a new edit narrows its slots to ordinary run text.
+    scan_text_elements::<false>(xml, owners)
+}
+
+fn scan_text_elements<const EDIT: bool>(
+    xml: &[u8],
+    owners: &[Range<usize>],
+) -> Result<Vec<TextLayout>> {
+    let mut payload_depth = None;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
@@ -3213,6 +3334,12 @@ fn drawing_text_elements_for_owners(
         // namespace holds the reader, so ending that borrow needs no copy of
         // the event.
         let presentation = is_presentation_namespace(&namespace);
+        let compatibility = matches!(
+            namespace,
+            ResolveResult::Bound(Namespace(
+                b"http://schemas.openxmlformats.org/markup-compatibility/2006"
+            ))
+        );
         drop(namespace);
         let end = position(&reader, origin)?;
         if let Event::Start(element) | Event::Empty(element) = &event {
@@ -3229,13 +3356,30 @@ fn drawing_text_elements_for_owners(
                 let layout = &mut spans[owner_position];
                 let local = element.local_name();
                 let open = matches!(event, Event::Start(_));
+                // An extension can contain a complete second txBody. Keep
+                // walking for XML and resource checks, but never enter it.
+                if EDIT
+                    && open
+                    && payload_depth.is_none()
+                    && (local.as_ref() == b"extLst"
+                        || (!drawing_namespace && !presentation && !compatibility))
+                {
+                    payload_depth = Some(depth + 1);
+                    // A paragraph template would duplicate an extension on
+                    // its run or end mark for each additional line.
+                    layout.protected_paragraph |= paragraph_depth.is_some();
+                }
                 if presentation && local.as_ref() == b"txBody" && open {
                     body_depth = Some(depth + 1);
                 } else if body_depth.is_some() {
                     if drawing_namespace {
                         match local.as_ref() {
                             b"p" if body_depth == Some(depth) => {
-                                layout.paragraphs.push(start..end);
+                                if payload_depth.is_some() {
+                                    layout.protected_paragraph = true;
+                                } else {
+                                    layout.paragraphs.push(start..end);
+                                }
                                 if open {
                                     paragraph_depth = Some(depth + 1);
                                 }
@@ -3276,6 +3420,7 @@ fn drawing_text_elements_for_owners(
                     .filter(|owner| owner.contains(&start));
                 if owner.is_some()
                     && body_depth.is_some()
+                    && (!EDIT || (payload_depth.is_none() && run_depth == Some(depth - 1)))
                     && drawing_namespace
                     && element.local_name().as_ref() == b"t"
                 {
@@ -3297,6 +3442,7 @@ fn drawing_text_elements_for_owners(
                     .filter(|owner| owner.contains(&start));
                 let text_element = owner.is_some()
                     && body_depth.is_some()
+                    && (!EDIT || (payload_depth.is_none() && run_depth == Some(depth)))
                     && drawing_namespace
                     && element.local_name().as_ref() == b"t";
                 // Nothing may sit inside an open text element, an empty `a:t`
@@ -3348,10 +3494,14 @@ fn drawing_text_elements_for_owners(
                     });
                     active = None;
                 }
+                if payload_depth == Some(depth) {
+                    payload_depth = None;
+                }
                 if paragraph_depth == Some(depth) {
-                    if let Some(paragraph) = spans
-                        .get_mut(owner_position)
-                        .and_then(|layout| layout.paragraphs.last_mut())
+                    if payload_depth.is_none()
+                        && let Some(paragraph) = spans
+                            .get_mut(owner_position)
+                            .and_then(|layout| layout.paragraphs.last_mut())
                     {
                         paragraph.end = end;
                     }

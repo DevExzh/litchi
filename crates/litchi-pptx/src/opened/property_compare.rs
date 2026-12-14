@@ -33,13 +33,13 @@ pub(super) fn same_property_element(
     new: &[u8],
     scope: Option<&NamespaceResolver>,
 ) -> Result<bool> {
-    use crate::namespace::NsReader;
     use quick_xml::name::ResolveResult;
+    use quick_xml::reader::NsReader;
     if old == new {
         return Ok(true);
     }
     let reader = |xml| {
-        let mut r = NsReader::strict(xml);
+        let mut r = NsReader::from_reader(xml);
         if let Some(scope) = scope {
             *r.resolver_mut() = scope.clone();
         }

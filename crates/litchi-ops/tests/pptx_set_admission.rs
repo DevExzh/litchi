@@ -1890,3 +1890,104 @@ fn explicit_table_dimensions_consume_their_canonical_digit_counts() {
         insertion_boundary("table", &fields, cost);
     }
 }
+
+#[test]
+fn text_edits_preserve_foreign_payload_bytes_and_only_replace_visible_text() {
+    let original = fixture("ooxml/pptx/shapes.pptx");
+    for uri in [
+        "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n",
+        "http://schemas.openxmlformats.org/drawingml/2006/main",
+        "urn:irrelevant",
+    ] {
+        for placement in ["endParaRPr", "rPr", "pPr", "bodyPr", "before", "after"] {
+            let vendor = format!(
+                r#"<v:vendor xmlns:v='urn:vendor' xmlns:s="{uri}" x='&#49;'>  <s:t>RETAIN</s:t>  </v:vendor>"#
+            );
+            let ext = if matches!(placement, "before" | "after") {
+                format!(
+                    r#"<p:extLst><p:ext uri="urn:x"><v:vendor xmlns:v='urn:vendor'><p:txBody xmlns:a="{uri}"><a:bodyPr/><a:p><a:r><a:t>RETAIN</a:t></a:r></a:p></p:txBody></v:vendor></p:ext></p:extLst>"#
+                )
+            } else {
+                format!(r#"<a:extLst><a:ext uri="urn:vendor">{vendor}</a:ext></a:extLst>"#)
+            };
+            let bytes = rewrite(&original, |name, xml| {
+                if name != "ppt/slides/slide1.xml" {
+                    return None;
+                }
+                Some(match placement {
+                    "before" => xml.replacen("<p:nvPr/>", &format!("<p:nvPr>{ext}</p:nvPr>"), 1),
+                    "after" => xml.replacen("</p:txBody>", &format!("</p:txBody>{ext}"), 1),
+                    "bodyPr" => xml.replacen("</a:bodyPr>", &format!("{ext}</a:bodyPr>"), 1),
+                    "pPr" => xml.replacen("<a:p>", &format!("<a:p><a:pPr>{ext}</a:pPr>"), 1),
+                    _ => {
+                        let pos = xml.find(&format!("<a:{placement} ")).unwrap();
+                        let end = pos + xml[pos..].find("/>").unwrap();
+                        format!("{}>{ext}</a:{placement}>{}", &xml[..end], &xml[end + 2..])
+                    },
+                })
+            });
+            for file in owners(&bytes) {
+                let props = props! {Key::wire("text") => "MODIFIED"};
+                let mut item = BatchItem::new("set");
+                item.path = Some(SHAPE.into());
+                item.props = Some(props.clone());
+                let direct = file.set(SHAPE, props);
+                let batch = file.batch([item], BatchMode::Atomic);
+                if placement == "after" && !uri.ends_with("/main") {
+                    assert_eq!(direct.err().unwrap().code(), Code::UnsupportedType);
+                    assert_eq!(batch.err().unwrap().code(), Code::UnsupportedType);
+                } else {
+                    let direct = direct.unwrap_or_else(|e| panic!("{uri} {placement}: {e}"));
+                    let batch = batch.unwrap_or_else(|e| panic!("{uri} {placement}: {e}"));
+                    for result in [&direct, batch.file()] {
+                        let mut zip =
+                            zip::ZipArchive::new(Cursor::new(result.to_bytes().unwrap())).unwrap();
+                        let mut xml = String::new();
+                        zip.by_name("ppt/slides/slide1.xml")
+                            .unwrap()
+                            .read_to_string(&mut xml)
+                            .unwrap();
+                        assert_eq!(xml.matches(&ext).count(), 1, "{placement} {uri}");
+                        assert_eq!(xml.matches("<a:t>MODIFIED</a:t>").count(), 1);
+                    }
+                }
+                assert!(file.to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn referenced_text_namespaces_cannot_introduce_another_edit_slot() {
+    for uri in [
+        "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n",
+        "urn:irrelevant",
+    ] {
+        for placement in ["run", "direct", "text"] {
+            let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
+                if name != "ppt/slides/slide1.xml" {
+                    return None;
+                }
+                let text = format!(r#"<s:t xmlns:s="{uri}">RETAIN</s:t>"#);
+                Some(match placement {
+                    "run" => xml.replacen(
+                        "</a:p>",
+                        &format!(r#"<a:r xmlns:a="{uri}"><a:t>RETAIN</a:t></a:r></a:p>"#),
+                        1,
+                    ),
+                    "direct" => xml.replacen("</a:r>", &format!("{text}</a:r>"), 1),
+                    _ => xml.replacen("</a:r>", &format!("</a:r><a:r>{text}</a:r>"), 1),
+                })
+            });
+            for file in owners(&bytes) {
+                let props = props! {Key::wire("text") => "MODIFIED"};
+                let mut item = BatchItem::new("set");
+                item.path = Some(SHAPE.into());
+                item.props = Some(props.clone());
+                assert!(file.set(SHAPE, props).is_err(), "{placement} {uri}");
+                assert!(file.batch([item], BatchMode::Atomic).is_err());
+                assert!(file.to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+}

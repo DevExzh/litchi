@@ -915,6 +915,7 @@ fn stage_admitted_text_edits(
         })?;
     let mut cursor = 0;
     for (_, span, bytes) in &elements {
+        super::xml::preserve_text_extensions(&xml[span.clone()], bytes)?;
         candidate.extend_from_slice(&xml[cursor..span.start]);
         candidate.extend_from_slice(bytes);
         cursor = span.end;
@@ -1157,7 +1158,7 @@ fn percent_lexical(n: i64, strict: bool) -> String {
 
 fn strict_part(xml: &[u8]) -> Result<bool> {
     use quick_xml::name::{Namespace, ResolveResult};
-    let mut reader = crate::namespace::NsReader::strict(xml);
+    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
     loop {
         let (ns, event) = reader
             .read_resolved_event()
