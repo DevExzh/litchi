@@ -8,4 +8,8 @@
 //! `litchi_ooxml_common::xml::attributes::first_wins`. Readers that need no
 //! duplicate check can use [`BytesStartExt::unchecked_attributes`].
 
-pub use xml_minifier::xml_attributes::{BytesStartExt, CheckedAttributes, SeenNames};
+pub use xml_minifier::xml_attributes::{BytesStartExt, CheckedAttributes};
+
+// The OOXML reader exposes its own public wrapper around the shared set.
+#[doc(hidden)]
+pub use xml_minifier::xml_attributes::SeenNames;

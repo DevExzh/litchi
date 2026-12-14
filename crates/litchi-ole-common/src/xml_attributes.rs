@@ -21,7 +21,9 @@ pub trait BytesStartExt {
 impl BytesStartExt for BytesStart<'_> {
     #[inline]
     fn checked_attributes(&self) -> CheckedAttributes<'_> {
-        CheckedAttributes(shared::BytesStartExt::checked_attributes(self))
+        CheckedAttributes {
+            inner: shared::BytesStartExt::checked_attributes(self),
+        }
     }
 
     #[inline]
@@ -32,14 +34,16 @@ impl BytesStartExt for BytesStart<'_> {
 
 /// The iterator returned by [`BytesStartExt::checked_attributes`].
 #[derive(Clone, Debug)]
-pub struct CheckedAttributes<'a>(shared::CheckedAttributes<'a>);
+pub struct CheckedAttributes<'a> {
+    inner: shared::CheckedAttributes<'a>,
+}
 
 impl<'a> Iterator for CheckedAttributes<'a> {
     type Item = Result<Attribute<'a>, AttrError>;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        self.0.next()
+        self.inner.next()
     }
 }
 

@@ -29,7 +29,8 @@
 
 use std::collections::BTreeMap;
 
-pub use litchi_opc::xml_attributes::{BytesStartExt, CheckedAttributes, SeenNames};
+use litchi_opc::xml_attributes::SeenNames as SharedNames;
+pub use litchi_opc::xml_attributes::{BytesStartExt, CheckedAttributes};
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::{AttrError, Attribute, Attributes};
 
@@ -158,6 +159,62 @@ impl<'a> FirstSeen<'a> {
                 },
             },
         }
+    }
+}
+
+/// A set of one tag's names, for a caller that checks names of its own
+/// making (for example expanded names) for duplicates as it reads them.
+///
+/// Membership costs a linear scan while the set holds at most 32 names and
+/// `O(log n)` comparisons after that, so checking every attribute of a tag
+/// costs `O(n log n)` overall.
+#[derive(Clone)]
+pub struct SeenNames<K> {
+    inner: SharedNames<K>,
+}
+
+impl<K: std::fmt::Debug> std::fmt::Debug for SeenNames<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inner.fmt(f)
+    }
+}
+
+impl<K> Default for SeenNames<K> {
+    fn default() -> Self {
+        Self {
+            inner: SharedNames::default(),
+        }
+    }
+}
+
+impl<K: Ord> SeenNames<K> {
+    /// An empty set.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether `key` has been inserted.
+    #[must_use]
+    pub fn contains(&self, key: &K) -> bool {
+        self.inner.contains(key)
+    }
+
+    /// Insert `key`, returning false if it was already present.
+    pub fn insert(&mut self, key: K) -> bool {
+        self.inner.insert(key)
+    }
+
+    /// The number of names inserted.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Whether no name has been inserted.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
     }
 }
 
