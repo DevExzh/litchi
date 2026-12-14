@@ -678,7 +678,7 @@ impl TabStops {
     /// Remove all custom tab stops.
     #[inline]
     pub fn clear(&mut self) {
-        self.len = 0;
+        *self = Self::new();
     }
 }
 
@@ -759,6 +759,27 @@ impl TabStop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleared_tab_stops_compare_equal_to_an_empty_list() {
+        let mut stops = TabStops::new();
+        stops
+            .push(TabStop {
+                position: 720,
+                alignment: TabAlignment::Right,
+                leader: TabLeader::Dot,
+            })
+            .unwrap();
+        stops.clear();
+        const EMPTY: TabStops = TabStops::new();
+        assert_eq!(stops, EMPTY);
+        assert!(matches!(stops, EMPTY));
+
+        stops.push(TabStop::new(360)).unwrap();
+        let mut fresh = TabStops::new();
+        fresh.push(TabStop::new(360)).unwrap();
+        assert_eq!(stops, fresh);
+    }
 
     #[test]
     fn tab_stops_reject_overflow_without_mutating_contents() {

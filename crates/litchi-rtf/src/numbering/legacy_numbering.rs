@@ -135,11 +135,9 @@ impl<'a> LegacySectionNumbering<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn add(&mut self, level: LegacySectionNumberingLevel<'a>) -> crate::Result<()> {
         level.validate()?;
-        if self.levels.len() >= MAX_LEGACY_NUMBERING_LEVELS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF contains too many pnseclvl destinations".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF legacy numbering levels", MAX_LEGACY_NUMBERING_LEVELS)
+            .check(self.levels.len().saturating_add(1))?;
+
         if self
             .levels
             .last()
@@ -156,11 +154,9 @@ impl<'a> LegacySectionNumbering<'a> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.levels.len() > MAX_LEGACY_NUMBERING_LEVELS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF contains too many pnseclvl destinations".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF legacy numbering levels", MAX_LEGACY_NUMBERING_LEVELS)
+            .check(self.levels.len())?;
+
         let mut seen = HashSet::with_capacity(self.levels.len());
         let mut previous = 0;
         for level in &self.levels {

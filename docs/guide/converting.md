@@ -1,8 +1,12 @@
 # Converting within Office families
 
-The `conversion` feature adds typed DOC/DOCX, XLS/XLSX/XLSB and PPT/PPTX
+The `conversion` feature adds typed DOC/DOCX/ODT/RTF, XLS/XLSX/XLSB and PPT/PPTX
 conversion. Conversion is a family operation, so the source and target must
-belong to the same family.
+belong to the same family. Word documents can be converted between any two of
+DOC, DOCX, packaged ODT and RTF. Flat OpenDocument text (`.fodt`) and text
+templates (`.ott`) can also be opened as sources. Use `.odt` for OpenDocument
+output. Inspect the report for features that the target could only approximate
+or drop, or select `ConversionOnLoss::Fail` to refuse that conversion.
 
 ```rust
 #[cfg(feature = "conversion")]
@@ -36,6 +40,80 @@ The default policy records constructs the target cannot preserve exactly.
 Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradation.
 Unsupported family pairs, disabled conversion features, protected inputs and
 resource-limit failures return typed errors before publication.
+
+For ODT and RTF imports into DOC or DOCX, strict mode checks the effective
+formatting of the paragraph, its mark and each run together. It supports
+multiple paragraphs of ordinary text, including Latin, Greek and Cyrillic.
+Supported formatting depends on its context and the destination. For
+example, indenting a paragraph with tabs can change where the text starts.
+List labels must use plain formatting and one numbering instance. Styled
+table cells, unverified inline image sizes and visible local hyperlink
+results in binary DOC require findings. Strict mode also checks nonvisual
+content such as comments and document properties.
+
+After writing the DOC or DOCX in memory, strict mode reopens it and compares
+the effective properties against the source. An unknown or different value
+refuses publication with `OutputNotEquivalent`. For example, omitted widow
+control in ODT can change where Word breaks a page. This comparison still
+runs when `verify_output` is disabled. The default policy skips the comparison,
+so an empty report alone cannot predict strict publication.
+
+Strict mode also checks which properties the source declares. For ODT,
+including flat XML, the first paragraph's style selects the master page
+through `style:master-page-name`. Otherwise the body uses `Standard`.
+An unrelated master cannot establish the page size. The selected layout
+must specify both dimensions, the margins and the writing direction.
+Missing values can produce `ImplicitPageSize`, `ImplicitPageMargins`
+or `ImplicitWritingDirection`. Specify either `fo:margin` alone or all four
+individual side margins. Mixing these forms can change the page layout
+in different readers and produces `ImplicitPageMargins`.
+
+For both ODT and RTF, leave at least one inch (2.54 cm) of body text
+space in each direction after margins and any gutter. Smaller areas can
+change pagination or hide text and produce `InsufficientTextArea`.
+Keep ODT style names unique within each family and part to avoid
+`DuplicateStyleName`. Different families can share a name.
+
+Use lower-case units such as `1in`, `2.54cm`, `25.4mm` or `72pt` for
+ODT page dimensions and margins. Strict export checks the original
+spelling. A leading plus sign, surrounding whitespace or exponent notation
+can cause another reader to ignore a length. For shorthand, top and bottom
+margins, write zero without a sign, such as `0in`. Use whole points for font
+sizes, six hexadecimal digits after `#` for colours and explicit language
+and country codes.
+
+Declare paragraph direction and alignment separately because a reader's
+locale can override the page direction. An omitted alignment produces
+`ImplicitParagraphAlignment` in an otherwise supported paragraph.
+Supported ODT paragraph styles must also specify uniform pair kerning,
+a font family, a size, and a language with its country. Missing declarations
+can produce `ImplicitKerning`,
+`ImplicitFontFamily`, `ImplicitFontSize` or `ImplicitLanguage`.
+Remove trailing whitespace from centred or right-aligned text before
+exporting. A collapsed space can shift the visible line.
+
+For RTF, `ImplicitEastAsianSize` means an East Asian run lacks an explicit
+font size. Set the size again after a plain formatting reset.
+End each colour table entry with a semicolon. Strict export reports
+`UnterminatedColorEntry` when a reader could discard the last colour.
+
+For both ODT and RTF, the verified text profile requires a visible Latin,
+Greek or Cyrillic letter in each paragraph, including each table-cell
+paragraph. A paragraph containing only punctuation, numbers or symbols
+can use the reader's Asian or complex-script defaults. Even a Western
+language declaration may leave that choice open. Strict mode reports
+`ImplicitLanguage` when it cannot establish the paragraph's script.
+
+The RTF profile uses left-to-right text by default. Applications configured
+for a right-to-left locale may override the alignment of both ODT and RTF
+paragraphs. When exchanging documents across locales, check the result in
+the receiving application's locale.
+
+The default policy returns an `UnverifiedRendering` finding for combinations
+outside the verified contexts. Check for `AmbiguousUnicodeFallback` before
+sharing an RTF conversion. Litchi counts a control in the Unicode fallback
+as a skipped character. Readers that apply its formatting may hide text
+that remains visible in the converted file.
 
 For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 `litchi::ConversionLimits::max_xml_attributes` to choose the XML publication

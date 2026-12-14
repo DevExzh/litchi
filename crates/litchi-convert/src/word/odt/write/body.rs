@@ -5,6 +5,7 @@ use super::lists::Lists;
 use super::sections::Transition;
 use super::*;
 use crate::shared::odf::units::emu_to_cm;
+use crate::word::inline_props;
 
 #[derive(Default)]
 pub(super) struct Flow {
@@ -30,33 +31,14 @@ impl Flow {
     }
 }
 
-fn inline_props(inline: &Inline) -> Option<&RunProps> {
-    match inline {
-        Inline::Text { props, .. }
-        | Inline::Break { props, .. }
-        | Inline::Symbol { props, .. }
-        | Inline::FieldCode { props, .. }
-        | Inline::NoteReference { props, .. }
-        | Inline::NoteMark { props, .. }
-        | Inline::CommentReference { props, .. }
-        | Inline::Equation { props, .. }
-        | Inline::TextBox { props, .. } => Some(props),
-        Inline::Tab(p)
-        | Inline::NoBreakHyphen(p)
-        | Inline::SoftHyphen(p)
-        | Inline::FieldBegin(p)
-        | Inline::FieldSeparator(p)
-        | Inline::FieldEnd(p) => Some(p),
-        Inline::Picture(p) => Some(&p.props),
-        _ => None,
-    }
-}
-
-fn timestamp(d: CommentDate) -> String {
-    format!(
+fn timestamp(d: CommentDate) -> Option<String> {
+    let value = format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:00",
         d.year, d.month, d.day, d.hour, d.minute
-    )
+    );
+    litchi_core::metadata::Timestamp::parse(&value)
+        .ok()
+        .map(|_| value)
 }
 
 /// XML whitespace at an inline boundary can be collapsed by a consumer.
@@ -391,6 +373,9 @@ impl Writer<'_, '_, '_> {
                         ),
                         "",
                     );
+                    if let Some(title) = self.extra.picture_titles.get(&p.image) {
+                        drawing.push_str(&element("svg:title", "", &escaped(title)));
+                    }
                     if let Some(desc) = &p.description {
                         drawing.push_str(&element("svg:desc", "", &escaped(desc)));
                     }
@@ -562,8 +547,8 @@ impl Writer<'_, '_, '_> {
         self.changes
             .push_str(&element("dc:creator", "", &escaped(&r.author)));
         // ODF requires a date on every change; Word may omit it.
-        let date = match r.date {
-            Some(date) => timestamp(date),
+        let date = match r.date.and_then(timestamp) {
+            Some(date) => date,
             None => {
                 self.loss(Category::TrackedChanges, loc)?;
                 self.doc
@@ -649,7 +634,11 @@ impl Writer<'_, '_, '_> {
         let _ = write!(out, "<office:annotation office:name=\"comment{index}\">");
         out.push_str(&element("dc:creator", "", &escaped(&c.author)));
         if let Some(d) = c.date {
-            out.push_str(&element("dc:date", "", &timestamp(d)));
+            if let Some(value) = timestamp(d) {
+                out.push_str(&element("dc:date", "", &value));
+            } else {
+                self.loss(Category::Comments, loc)?;
+            }
         }
         if !c.initials.is_empty() {
             out.push_str(&element("meta:creator-initials", "", &escaped(&c.initials)));

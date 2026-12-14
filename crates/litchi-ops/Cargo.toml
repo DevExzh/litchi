@@ -47,6 +47,8 @@ default = []
 conversion = [
     "doc",
     "docx",
+    "odt",
+    "rtf",
     "ppt",
     "pptx",
     "xls",
@@ -54,6 +56,8 @@ conversion = [
     "xlsb",
     "dep:litchi-convert",
     "litchi-convert/word",
+    "litchi-convert/odt",
+    "litchi-convert/rtf",
     "litchi-convert/sheet",
     "litchi-convert/slide",
 ]

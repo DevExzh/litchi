@@ -27,11 +27,8 @@ fn validate_name(kind: &str, name: &str, max_bytes: usize) -> crate::Result<()> 
             "RTF custom XML {kind} cannot be empty"
         )));
     }
-    if name.len() > max_bytes {
-        return Err(crate::Error::MalformedDocument(format!(
-            "RTF custom XML {kind} exceeds the safety limit"
-        )));
-    }
+    crate::error::Ceiling::new("RTF custom XML name bytes", max_bytes).check(name.len())?;
+
     if name.contains(['\0', '\r', '\n']) {
         return Err(crate::Error::MalformedDocument(format!(
             "RTF custom XML {kind} contains a forbidden control character"
@@ -66,11 +63,12 @@ impl<'a> CustomXmlAttribute<'a> {
             self.name.as_ref(),
             MAX_CUSTOM_XML_ATTRIBUTE_NAME_BYTES,
         )?;
-        if self.value.len() > MAX_CUSTOM_XML_ATTRIBUTE_VALUE_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF custom XML attribute value exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF custom xml attribute value bytes",
+            MAX_CUSTOM_XML_ATTRIBUTE_VALUE_BYTES,
+        )
+        .check(self.value.len())?;
+
         if self.value.contains(['\0', '\r', '\n']) {
             return Err(crate::Error::MalformedDocument(
                 "RTF custom XML attribute value contains a forbidden control character".to_string(),
@@ -140,11 +138,12 @@ impl<'a> CustomXmlTag<'a> {
                 "RTF custom XML namespace references must be in 1..=2147483647".to_string(),
             ));
         }
-        if self.attributes.len() > MAX_CUSTOM_XML_ATTRIBUTES_PER_TAG {
-            return Err(crate::Error::MalformedDocument(
-                "RTF custom XML attribute count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF custom xml attributes per tag",
+            MAX_CUSTOM_XML_ATTRIBUTES_PER_TAG,
+        )
+        .check(self.attributes.len())?;
+
         let mut names = HashSet::new();
         crate::error::try_reserve_set(
             &mut names,

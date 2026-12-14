@@ -147,12 +147,11 @@ fn unknown_object_result_destinations_remain_inert_and_block_lossy_writing() {
 #[test]
 fn malformed_or_deep_object_result_wrappers_are_rejected() {
     for result in [
-        r"{\shppict{\pict\pngblip 00}}".to_owned(),
-        r"{\*\nonshppict{\pict\pngblip 00}}".to_owned(),
-        r"{\*\shppict1{\pict\pngblip 00}}".to_owned(),
-        r"{\*\shppict{\pict\pngblip 00}{\pict\pngblip 00}}".to_owned(),
-        r"{\*\shppict{\pict\pngblip}}".to_owned(),
-        format!("{}text{}", r"{\b ".repeat(40), "}".repeat(40)),
+        r"{\shppict{\pict\pngblip 00}}",
+        r"{\*\nonshppict{\pict\pngblip 00}}",
+        r"{\*\shppict1{\pict\pngblip 00}}",
+        r"{\*\shppict{\pict\pngblip 00}{\pict\pngblip 00}}",
+        r"{\*\shppict{\pict\pngblip}}",
     ] {
         let source = format!(r"{{\rtf1{{\object\objemb{{\*\objdata 00}}{{\result {result}}}}}}}");
         assert!(
@@ -163,6 +162,14 @@ fn malformed_or_deep_object_result_wrappers_are_rejected() {
             "accepted {result}"
         );
     }
+
+    let groups = format!("{}text{}", r"{\b ".repeat(40), "}".repeat(40));
+    let source = format!(r"{{\rtf1{{\object\objemb{{\*\objdata 00}}{{\result {groups}}}}}}}");
+    assert!(matches!(
+        litchi_rtf::Package::from_bytes(source.as_bytes()),
+        Err(litchi_rtf::Error::LimitExceeded {resource: "group nesting depth", observed, limit})
+            if observed == limit + 1
+    ));
 }
 
 #[test]

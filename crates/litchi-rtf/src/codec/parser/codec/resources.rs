@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     Color, ControlWord, Cow, DeferredText, EmbeddedFont, EmbeddedFontFormat, Font, FontCharset,
     FontFamily, FontPage, FontPitch, FontRef, FontTheme, HeaderItem, InfoTextField, InfoTimeField,
@@ -81,6 +82,7 @@ impl<'a> Parser<'a> {
                             )
                         })?
                         .trim();
+                    ceiling::FILE_TABLE_NAME.check(name.len())?;
                     let mut entry = crate::FileTableEntry::new(
                         id.ok_or_else(|| {
                             crate::Error::MalformedDocument("RTF file entry lacks fid".to_string())
@@ -198,11 +200,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if name.len() > crate::file_table::MAX_FILE_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF file-table name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::TRANSPORT_TEXT.check(name.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -482,11 +480,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
             }
-            if name.source_len() > 4_096 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF font name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::TRANSPORT_TEXT.check(name.source_len())?;
         }
 
         let font_num = font_num.ok_or_else(|| {
@@ -554,6 +548,14 @@ impl<'a> Parser<'a> {
             self.tolerance
                 .record(crate::leniency::FontDefect::UndecodableName, entry_offset);
         }
+        // A font name is a decoded string. Its terminating semicolon is syntax.
+        ceiling::FONT_NAME.check(name.len())?;
+        for other in [alternate_name.as_deref(), non_tagged_name.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            ceiling::ALTERNATE_FONT_NAME.check(other.len())?;
+        }
         let mut font = Font::new(Cow::Owned(name), font_family);
         font.charset = charset;
         font.alternate_name = alternate_name.map(Cow::Owned);
@@ -617,11 +619,7 @@ impl<'a> Parser<'a> {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
-                    if value.source_len() > 4_096 {
-                        return Err(crate::Error::MalformedDocument(
-                            "oversized RTF alternate font name".to_string(),
-                        ));
-                    }
+                    ceiling::TRANSPORT_TEXT.check(value.source_len())?;
                     return Ok(value);
                 },
                 Some(Token::Text(text)) => value.push_transport(text)?,
@@ -643,11 +641,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if value.source_len() > 4_096 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF alternate font name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::TRANSPORT_TEXT.check(value.source_len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -695,11 +689,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if digits.len() > 64 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF panose payload exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::PANOSE_PAYLOAD.check(digits.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -789,11 +779,7 @@ impl<'a> Parser<'a> {
                         })?;
                         if let Some(high) = high_nibble.take() {
                             data.push((high << 4) | nibble);
-                            if data.len() > EmbeddedFont::MAX_DATA_BYTES {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF embedded font data exceeds the safety limit".to_string(),
-                                ));
-                            }
+                            ceiling::EMBEDDED_FONT_DATA.check(data.len())?;
                         } else {
                             high_nibble = Some(nibble);
                         }
@@ -807,11 +793,7 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     data.extend_from_slice(bytes);
-                    if data.len() > EmbeddedFont::MAX_DATA_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF embedded font data exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::EMBEDDED_FONT_DATA.check(data.len())?;
                     self.pos += 1;
                 },
                 Token::Control(_) => self.pos += 1,
@@ -851,9 +833,10 @@ impl<'a> Parser<'a> {
                         .decode_with(encoding, "embedded font file name", fell_back)?
                         .trim()
                         .to_string();
-                    if name.is_empty() || name.len() > EmbeddedFont::MAX_FILE_NAME_BYTES {
+                    ceiling::EMBEDDED_FONT_FILE_NAME.check(name.len())?;
+                    if name.is_empty() {
                         return Err(crate::Error::MalformedDocument(
-                            "invalid or oversized RTF embedded font file name".to_string(),
+                            "empty RTF embedded font file name".to_string(),
                         ));
                     }
                     return Ok((name, code_page));
@@ -891,11 +874,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if name.source_len() > EmbeddedFont::MAX_FILE_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF embedded font file name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::TRANSPORT_TEXT.check(name.source_len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -916,7 +895,9 @@ impl<'a> Parser<'a> {
                     // invent a trailing black entry after the normal `;`.
                     if has_component {
                         let color = Color::new(current_red, current_green, current_blue);
-                        self.color_table.borrow_mut().add(color);
+                        let mut table = self.color_table.borrow_mut();
+                        ceiling::COLOR_ENTRIES.check(table.colors().len() + 1)?;
+                        table.add_unterminated(color);
                     }
                     return Ok(());
                 },
@@ -944,21 +925,26 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.preserve_unknown_control_in(token, crate::opaque::Context::Metadata)?;
                 },
-                Token::Text(text) if text.trim() == ";" => {
-                    // An empty entry is the RTF automatic/default color.
-                    if has_component {
-                        let color = Color::new(current_red, current_green, current_blue);
-                        self.color_table.borrow_mut().add(color);
-                    } else {
-                        self.color_table.borrow_mut().add_automatic();
+                Token::Text(text) => {
+                    // Tokenization can combine several adjacent separators.
+                    // Every semicolon terminates exactly one entry, even
+                    // when that entry has no components (automatic color).
+                    let mut table = self.color_table.borrow_mut();
+                    for _ in text.match_indices(';') {
+                        ceiling::COLOR_ENTRIES.check(table.colors().len() + 1)?;
+                        if has_component {
+                            table.add(Color::new(current_red, current_green, current_blue));
+                        } else {
+                            table.add_automatic();
+                        }
+                        current_red = 0;
+                        current_green = 0;
+                        current_blue = 0;
+                        has_component = false;
                     }
-                    current_red = 0;
-                    current_green = 0;
-                    current_blue = 0;
-                    has_component = false;
                     self.pos += 1;
                 },
-                Token::Control(_) | Token::Text(_) | Token::Binary(_) => {
+                Token::Control(_) | Token::Binary(_) => {
                     self.pos += 1;
                 },
             }

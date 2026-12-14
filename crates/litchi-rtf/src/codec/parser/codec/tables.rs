@@ -1,12 +1,20 @@
+use super::ceiling;
 use super::{
-    Cow, Destination, DrawingStoryCapture, MAX_LOGICAL_TABLE_ROWS, MAX_LOGICAL_TABLES,
-    NestedTableBuilder, Parser, resolve_preferred_width, resolve_row_geometry,
+    Cow, Destination, DrawingStoryCapture, NestedTableBuilder, Parser, resolve_preferred_width,
+    resolve_row_geometry,
 };
 
 impl<'a> Parser<'a> {
     /// Start a table if not already started.
     pub(super) fn start_table_if_needed(&mut self) {
         if self.current_table.is_none() {
+            // A paragraph mark can still be buffered when the row starts.
+            self.body_story_events
+                .push(super::ParsedBodyStoryEvent::TableStart(self.tables.len()));
+            self.text_provenance.set_table_start(
+                self.tables.len(),
+                self.body_text_len.max(self.body_after_last_paragraph_break),
+            );
             self.current_table = Some(super::super::super::table::Table::new());
         }
         if self.current_row.is_none() {
@@ -18,7 +26,8 @@ impl<'a> Parser<'a> {
         &mut self,
         level: u8,
     ) -> crate::Result<&mut NestedTableBuilder<'a>> {
-        if !(2..=crate::MAX_TABLE_NESTING_DEPTH as u8).contains(&level) {
+        ceiling::TABLE_NESTING_DEPTH.check(usize::from(level))?;
+        if level < 2 {
             return Err(crate::Error::MalformedDocument(
                 "RTF nested-table level is outside 2..=32".to_string(),
             ));
@@ -42,6 +51,12 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn append_table_text(&mut self, text: &[u8], raw_level: u8) -> crate::Result<()> {
+        if !text.is_empty()
+            && !self.text_provenance.formatted_cell_text
+            && self.current_state()?.formatting != Default::default()
+        {
+            self.text_provenance.formatted_cell_text = true;
+        }
         let level = if raw_level >= 2 { raw_level } else { 1 };
         if level == 1 {
             self.observe_cell_text();
@@ -88,9 +103,9 @@ impl<'a> Parser<'a> {
                 .cell_text
                 .extend_from_slice(text);
         }
-        let end = start.checked_add(text.len()).ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF table-cell text length overflow".to_string())
-        })?;
+        let end = start
+            .checked_add(text.len())
+            .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
         let decoded = std::str::from_utf8(text).map_err(|_err| {
             crate::Error::MalformedDocument("invalid UTF-8 in table revision".to_string())
         })?;
@@ -117,6 +132,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn record_table_paragraph_break(&mut self, raw_level: u8) -> crate::Result<()> {
         let level = if raw_level >= 2 { raw_level } else { 1 };
+        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self.effective_cell_paragraph_frame()?.or(if level == 1 {
             self.current_cell_paragraph_frame
         } else {
@@ -133,12 +149,10 @@ impl<'a> Parser<'a> {
                 "table-cell paragraphs",
             )?;
             self.current_cell_paragraphs
-                .push(crate::CellParagraph::new(start, end, frame, true));
-            self.current_cell_paragraph_start = end.checked_add(1).ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF table-cell paragraph offset overflow".to_string(),
-                )
-            })?;
+                .push(crate::CellParagraph::new(start, end, frame, true, format));
+            self.current_cell_paragraph_start = end
+                .checked_add(1)
+                .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
             self.current_cell_paragraph_frame = None;
         } else {
             let builder = self.ensure_nested_builder(level)?;
@@ -150,32 +164,29 @@ impl<'a> Parser<'a> {
             )?;
             builder
                 .cell_paragraphs
-                .push(crate::CellParagraph::new(start, end, frame, true));
-            builder.cell_paragraph_start = end.checked_add(1).ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF nested table-cell paragraph offset overflow".to_string(),
-                )
-            })?;
+                .push(crate::CellParagraph::new(start, end, frame, true, format));
+            builder.cell_paragraph_start = end
+                .checked_add(1)
+                .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
             builder.cell_paragraph_frame = None;
         }
         Ok(())
     }
 
     fn finish_table_cell_paragraphs(&mut self) -> crate::Result<Vec<crate::CellParagraph>> {
+        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self
             .effective_cell_paragraph_frame()?
             .or(self.current_cell_paragraph_frame);
         let end = self.current_cell_text.len();
         if self.current_cell_paragraphs.is_empty() || self.current_cell_paragraph_start <= end {
-            crate::error::try_reserve_one(
-                &mut self.current_cell_paragraphs,
-                "table-cell paragraphs",
-            )?;
+            reserve_final_paragraph(&mut self.current_cell_paragraphs, "table-cell paragraphs")?;
             self.current_cell_paragraphs.push(crate::CellParagraph::new(
                 self.current_cell_paragraph_start,
                 end,
                 frame,
                 false,
+                format,
             ));
         }
         self.current_cell_paragraph_start = 0;
@@ -187,20 +198,19 @@ impl<'a> Parser<'a> {
         &mut self,
         level: u8,
     ) -> crate::Result<Vec<crate::CellParagraph>> {
+        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self.effective_cell_paragraph_frame()?;
         let builder = self.ensure_nested_builder(level)?;
         let frame = frame.or(builder.cell_paragraph_frame);
         let end = builder.cell_text.len();
         if builder.cell_paragraphs.is_empty() || builder.cell_paragraph_start <= end {
-            crate::error::try_reserve_one(
-                &mut builder.cell_paragraphs,
-                "nested table-cell paragraphs",
-            )?;
+            reserve_final_paragraph(&mut builder.cell_paragraphs, "nested table-cell paragraphs")?;
             builder.cell_paragraphs.push(crate::CellParagraph::new(
                 builder.cell_paragraph_start,
                 end,
                 frame,
                 false,
+                format,
             ));
         }
         builder.cell_paragraph_start = 0;
@@ -260,11 +270,7 @@ impl<'a> Parser<'a> {
                 .table
                 .validate_merges()
                 .map_err(crate::Error::MalformedDocument)?;
-            if self.logical_table_count >= MAX_LOGICAL_TABLES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF document exceeds 4096 logical tables".to_string(),
-                ));
-            }
+            ceiling::LOGICAL_TABLE_COUNT.check(self.logical_table_count.saturating_add(1))?;
             self.logical_table_count += 1;
             let entry = crate::CellNestedTable {
                 text_offset: if parent_level == 1 {
@@ -305,14 +311,11 @@ impl<'a> Parser<'a> {
     pub(super) fn finalize_nested_cell(&mut self, level: u8) -> crate::Result<()> {
         self.drain_nested_to(level)?;
         self.close_revision_at_cell_boundary(level)?;
+        let previous_bytes = self.table_bytes;
         let paragraphs = self.finish_nested_cell_paragraphs(level)?;
         let arena = self.arena;
         let builder = self.ensure_nested_builder(level)?;
-        if builder.row.cell_count() >= crate::MAX_TABLE_CELLS_PER_ROW {
-            return Err(crate::Error::MalformedDocument(
-                "RTF table row exceeds 4096 cells".to_string(),
-            ));
-        }
+        ceiling::TABLE_ROW_CELL_COUNT.check(builder.row.cell_count().saturating_add(1))?;
         let text = std::str::from_utf8(&builder.cell_text).map_err(|_err| {
             crate::Error::MalformedDocument("invalid UTF-8 in nested table cell".to_string())
         })?;
@@ -327,8 +330,10 @@ impl<'a> Parser<'a> {
             drawings.drawing_order,
             events,
         )?;
+        let bytes = crate::table::charge_table_bytes(previous_bytes, cell.retained_bytes())?;
         builder.row.add_cell(cell);
         builder.cell_text.clear();
+        self.table_bytes = bytes;
         Ok(())
     }
 
@@ -350,6 +355,7 @@ impl<'a> Parser<'a> {
         if repaired {
             self.record_table_width_repair(self.token_offset(self.pos.saturating_sub(1)));
         }
+        let previous_bytes = self.table_bytes;
         let builder = self.ensure_nested_builder(level)?;
         if !builder.cell_text.is_empty()
             || !builder.cell_nested.is_empty()
@@ -413,11 +419,7 @@ impl<'a> Parser<'a> {
             .set_autoformat_flags(state.table_autoformat_flags);
         builder.row.set_banding(state.table_row_banding);
         builder.row.set_revision(state.table_row_revision);
-        if builder.table.row_count() >= MAX_LOGICAL_TABLE_ROWS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF logical table exceeds 65536 rows".to_string(),
-            ));
-        }
+        ceiling::LOGICAL_TABLE_ROW_COUNT.check(builder.table.row_count().saturating_add(1))?;
         if builder
             .table
             .rows()
@@ -430,7 +432,10 @@ impl<'a> Parser<'a> {
             .row
             .validate_paragraph_frames()
             .map_err(crate::Error::MalformedDocument)?;
+        let bytes =
+            crate::table::charge_table_bytes(previous_bytes, builder.row.storage_overhead())?;
         builder.table.add_row(std::mem::take(&mut builder.row));
+        self.table_bytes = bytes;
         Ok(())
     }
 
@@ -446,16 +451,12 @@ impl<'a> Parser<'a> {
             || !self.current_cell_drawings.drawing_order.is_empty()
             || !self.current_cell_story_events.is_empty()
         {
-            if self
-                .current_row
-                .as_ref()
-                .map_or(0, crate::content::table::Row::cell_count)
-                >= crate::MAX_TABLE_CELLS_PER_ROW
-            {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF table row exceeds 4096 cells".to_string(),
-                ));
-            }
+            ceiling::TABLE_ROW_CELL_COUNT.check(
+                self.current_row
+                    .as_ref()
+                    .map_or(0, crate::content::table::Row::cell_count)
+                    .saturating_add(1),
+            )?;
             // Convert cell text to string
             let paragraphs = self.finish_table_cell_paragraphs()?;
             if let Ok(text_str) = std::str::from_utf8(&self.current_cell_text) {
@@ -522,6 +523,8 @@ impl<'a> Parser<'a> {
                     events,
                 )?;
 
+                self.table_bytes =
+                    crate::table::charge_table_bytes(self.table_bytes, cell.retained_bytes())?;
                 // Add cell to current row
                 if self.current_row.is_some() {
                     let table = self.tables.len();
@@ -557,11 +560,7 @@ impl<'a> Parser<'a> {
         {
             row.validate_paragraph_frames()
                 .map_err(crate::Error::MalformedDocument)?;
-            if table.row_count() >= MAX_LOGICAL_TABLE_ROWS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF logical table exceeds 65536 rows".to_string(),
-                ));
-            }
+            ceiling::LOGICAL_TABLE_ROW_COUNT.check(table.row_count().saturating_add(1))?;
             if table
                 .rows()
                 .first()
@@ -569,6 +568,8 @@ impl<'a> Parser<'a> {
             {
                 return Err(crate::Error::MalformedDocument("RTF positioned-table properties must be identical for all rows in one logical table".to_string()));
             }
+            self.table_bytes =
+                crate::table::charge_table_bytes(self.table_bytes, row.storage_overhead())?;
             table.add_row(row);
         }
 
@@ -592,11 +593,7 @@ impl<'a> Parser<'a> {
             table
                 .validate_merges()
                 .map_err(crate::Error::MalformedDocument)?;
-            if self.logical_table_count >= MAX_LOGICAL_TABLES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF document exceeds 4096 logical tables".to_string(),
-                ));
-            }
+            ceiling::LOGICAL_TABLE_COUNT.check(self.logical_table_count.saturating_add(1))?;
             self.logical_table_count += 1;
             self.tables.push(table);
         }
@@ -621,4 +618,21 @@ impl<'a> Parser<'a> {
         }
         Ok(false)
     }
+}
+
+// No further spans are appended after the cell closes. Geometric growth
+// would leave unused slots in every single-paragraph cell in the table.
+fn reserve_final_paragraph(
+    paragraphs: &mut Vec<crate::CellParagraph>,
+    resource: &'static str,
+) -> crate::Result<()> {
+    paragraphs
+        .try_reserve_exact(1)
+        .map_err(|_| crate::Error::AllocationFailed {
+            resource,
+            requested: paragraphs
+                .len()
+                .saturating_add(1)
+                .saturating_mul(size_of::<crate::CellParagraph>()),
+        })
 }

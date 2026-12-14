@@ -21,6 +21,62 @@ pub fn generate_minimal_font_table() -> Vec<u8> {
     sttbfffn
 }
 
+/// A Word binary FFN definition. The family and pitch use the bit fields
+/// from FFID. PANOSE contains the ten byte font classification.
+pub struct FontDefinition<'a> {
+    pub name: &'a str,
+    pub alternate: Option<&'a str>,
+    pub family: crate::parts::fonts::FontFamily,
+    pub pitch: crate::parts::fonts::FontPitch,
+    pub charset: u8,
+    pub panose: [u8; 10],
+}
+
+impl FontDefinition<'_> {
+    pub(crate) fn encode(&self) -> Option<Vec<u8>> {
+        use crate::parts::fonts::{FontFamily as F, FontPitch as P};
+        if self.name.is_empty()
+            || self.name.contains('\0')
+            || self.alternate.is_some_and(|a| a.contains('\0'))
+        {
+            return None;
+        }
+        let primary = self.name.encode_utf16().count() + 1;
+        let alt = self.alternate.map_or(0, |a| a.encode_utf16().count() + 1);
+        let size = 40 + (primary + alt) * 2;
+        let length = u8::try_from(size - 1).ok()?;
+        let family = match self.family {
+            F::Unspecified => 0,
+            F::Roman => 1,
+            F::Swiss => 2,
+            F::Modern => 3,
+            F::Script => 4,
+            F::Decorative => 5,
+            F::Other(x) if x <= 7 => x,
+            _ => return None,
+        };
+        let pitch = match self.pitch {
+            P::Default => 0,
+            P::Fixed => 1,
+            P::Variable => 2,
+            P::Other(3) => 3,
+            _ => return None,
+        };
+        let mut bytes = build_ffn(self.name);
+        bytes[0] = length;
+        bytes[1] = pitch | 0x04 | (family << 4);
+        bytes[4] = self.charset;
+        bytes[6..16].copy_from_slice(&self.panose);
+        if let Some(alternate) = self.alternate {
+            bytes[5] = u8::try_from(primary).ok()?;
+            for c in alternate.encode_utf16().chain(std::iter::once(0)) {
+                bytes.extend(c.to_le_bytes());
+            }
+        }
+        Some(bytes)
+    }
+}
+
 /// Builder for STTBFFFN (Font Table)
 ///
 /// Collects fonts used in the document and generates a proper STTBFFFN block.
@@ -50,11 +106,21 @@ impl FontTableBuilder {
     /// Generate the STTBFFFN bytes for all collected fonts (POI-compatible)
     #[must_use]
     pub fn generate(&self) -> Vec<u8> {
+        self.generate_with_definitions(&std::collections::BTreeMap::new())
+    }
+    pub(crate) fn generate_with_definitions(
+        &self,
+        definitions: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Vec<u8> {
         let mut sttbfffn = Vec::new();
         sttbfffn.extend_from_slice(&(self.fonts.len() as u16).to_le_bytes());
         sttbfffn.extend_from_slice(&0u16.to_le_bytes()); // extraDataSz = 0
 
         for name in &self.fonts {
+            if let Some(bytes) = definitions.get(name) {
+                sttbfffn.extend_from_slice(bytes);
+                continue;
+            }
             let ffn = build_ffn(name);
             sttbfffn.extend_from_slice(&ffn);
         }

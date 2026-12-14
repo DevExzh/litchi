@@ -215,7 +215,12 @@ fn native_math_wrappers_reject_non_formatting_content_and_bound_recursion() {
         let error = Tree::parse(&source, litchi_rtf::read::OpenOptions::default())
             .err()
             .unwrap();
-        assert!(error.to_string().contains("depth exceeds"), "{error}");
+        assert!(
+            matches!(error, litchi_rtf::Error::LimitExceeded {
+            resource: "group nesting depth", observed, limit,
+        } if observed == limit + 1),
+            "{error}"
+        );
     }
 }
 

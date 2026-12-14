@@ -509,6 +509,36 @@ pub enum Reason {
     NotYetSupported,
     /// Mapped to the nearest construct the target offers.
     Approximated,
+    /// The source context has no verified rendering contract for the target.
+    UnverifiedRendering,
+    /// Strict readback found unequal or unresolved effective properties.
+    OutputNotEquivalent,
+    /// The source leaves the paper dimensions to the application.
+    ImplicitPageSize,
+    /// The selected page layout leaves its margins to the application.
+    ImplicitPageMargins,
+    /// A second definition would make selection of the source style ambiguous.
+    DuplicateStyleName,
+    /// The final RTF colour lacks its terminating semicolon.
+    UnterminatedColorEntry,
+    /// The page leaves less than one inch for body text in at least one direction.
+    InsufficientTextArea,
+    /// The source leaves the text font family to the application.
+    ImplicitFontFamily,
+    /// The source leaves the text size to the application.
+    ImplicitFontSize,
+    /// The source leaves the text script, language or regional variant to the application.
+    ImplicitLanguage,
+    /// The source leaves paragraph alignment to the application.
+    ImplicitParagraphAlignment,
+    /// The source leaves pair kerning to the application.
+    ImplicitKerning,
+    /// The source leaves the East Asian type size to the application.
+    ImplicitEastAsianSize,
+    /// The source leaves the writing direction to the application.
+    ImplicitWritingDirection,
+    /// Some readers apply an RTF control that the Unicode fallback count skips.
+    AmbiguousUnicodeFallback,
     /// A colour was replaced by the nearest entry of a fixed palette.
     PaletteMapped,
     /// A measurement was rounded to the target's unit.
@@ -529,6 +559,11 @@ pub enum Reason {
         field: &'static str,
         /// The producer value.
         value: u32,
+    },
+    /// A raster picture lacked a physical resolution.
+    AssumedImageDpi {
+        /// Assumed pixels per inch.
+        dpi: u16,
     },
     /// A picture was re-encoded because the target cannot hold its encoding.
     Transcoded {
@@ -607,6 +642,11 @@ pub enum Reason {
     PivotTable {
         /// The cache, view or layout feature that prevented conversion.
         detail: &'static str,
+    },
+    /// An explicit source item was not consumed by the Word projection.
+    UnmappedSourceItem {
+        /// Qualified element, attribute or RTF control with its source context.
+        name: String,
     },
     /// A top-level compound-file stream or storage was left out of the output.
     OmittedCompoundEntry {

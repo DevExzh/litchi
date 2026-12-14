@@ -34,18 +34,94 @@ pub(crate) type StoryParagraphKey = (usize, usize, usize);
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    /// Explicit horizontal margin controls, independently of parser defaults.
+    pub(crate) document_margins: u8,
+    pub(crate) section_geometry: Vec<u8>,
     cells: Vec<(CellKey, StorySource)>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,
     annotations: Vec<(usize, StorySource)>,
-    /// Byte offsets of manual line breaks in decoded field results and note bodies.
+    /// Non-default character format at each field opening, indexed in completion order.
+    pub(crate) field_formats: std::collections::BTreeMap<usize, crate::Formatting>,
     pub(crate) field_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     pub(crate) note_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     /// Body text offset of each picture opened directly in the main story.
     pictures: Vec<(usize, usize)>,
+    /// Main-story UTF-8 offsets of top-level tables, in table order.
+    table_starts: Vec<usize>,
+    pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
+    pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
+    /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
+    pub(crate) deleted_breaks: Vec<(usize, usize, usize)>,
+    deleted_formats: Vec<(usize, usize, crate::Formatting)>,
+    pub(crate) formatted_cell_text: bool,
+    pub(crate) mixed_story_formatting: bool,
+    pub(crate) unicode_fallback_control: bool,
+    /// UTF-8 offsets alternating between entering and leaving an explicit
+    /// reference to color slot zero. Usually empty.
+    pub(crate) zero_color_transitions: Vec<usize>,
+    pub(crate) flattened_story_paragraphs: bool,
+    pub(crate) discarded_field_result_controls: bool,
 }
 
 impl TextProvenance {
+    pub(crate) fn deletion_run(
+        &mut self,
+        index: usize,
+        offset: usize,
+        format: crate::Formatting,
+    ) -> crate::Result<()> {
+        let old = self
+            .deleted_formats
+            .last()
+            .filter(|v| v.0 == index)
+            .map_or_else(crate::Formatting::default, |v| v.2);
+        if old != format {
+            let limit = crate::annotation::MAX_REVISION_TEXT_TOTAL_BYTES;
+            let bytes = self
+                .deleted_formats
+                .len()
+                .saturating_add(1)
+                .saturating_mul(size_of::<(usize, usize, crate::Formatting)>());
+            if bytes > limit {
+                return Err(crate::Error::LimitExceeded {
+                    resource: "deleted revision formatting bytes",
+                    observed: bytes,
+                    limit,
+                });
+            }
+            crate::error::try_reserve_one(&mut self.deleted_formats, "deleted revision formats")?;
+            self.deleted_formats.push((index, offset, format));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn deletion_formats(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = (usize, &crate::Formatting)> {
+        let start = self.deleted_formats.partition_point(|v| v.0 < index);
+        self.deleted_formats
+            .iter()
+            .skip(start)
+            .take_while(move |v| v.0 == index)
+            .map(|v| (v.1, &v.2))
+    }
+
+    pub(crate) fn set_table_start(&mut self, index: usize, offset: usize) {
+        // An empty provisional table has no semantic table record. Reuse
+        // its slot when the next table begins at the same index.
+        if let Some(start) = self.table_starts.get_mut(index) {
+            *start = offset;
+        } else if index == self.table_starts.len() {
+            self.table_starts.push(offset);
+        }
+    }
+
+    pub(crate) fn table_start(&self, index: usize) -> Option<usize> {
+        self.table_starts.get(index).copied()
+    }
+
     pub(crate) fn push_cell(&mut self, key: CellKey, source: StorySource) {
         if self.cells.last().is_none_or(|(last, _)| *last < key) {
             self.cells.push((key, source));

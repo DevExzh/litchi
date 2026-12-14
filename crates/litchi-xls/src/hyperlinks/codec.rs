@@ -122,7 +122,7 @@ pub(super) fn parse_hlink_record_reporting(
     Ok((hyperlink, repaired_terminator))
 }
 
-pub(super) fn parse_tooltip(
+pub(crate) fn parse_tooltip(
     data: &[u8],
     limits: &SourceLimits,
 ) -> Result<(HyperlinkRange, String)> {

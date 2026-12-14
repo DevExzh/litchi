@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, Parser, Token, control_symbol_text, require_parameterless,
 };
@@ -35,11 +36,8 @@ impl<'a> Parser<'a> {
                         Some(Token::Control(ControlWord::ParagraphGroup))
                     ) =>
                 {
-                    let id = u32::try_from(table.entries().len() + 1).map_err(|_err| {
-                        crate::Error::MalformedDocument(
-                            "RTF paragraph-group ID overflow".to_string(),
-                        )
-                    })?;
+                    let id = u32::try_from(table.entries().len() + 1)
+                        .map_err(|_err| ceiling::PARAGRAPH_GROUPS.exceeded(usize::MAX))?;
                     let entry = self.parse_paragraph_group_property(id)?;
                     table.push(entry)?;
                     continue;
@@ -663,13 +661,7 @@ impl<'a> Parser<'a> {
                 "duplicate RTF pn destination in one paragraph".to_string(),
             ));
         }
-        if self.legacy_paragraph_numbering.len() >= crate::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF pn destinations",
-                observed: self.legacy_paragraph_numbering.len().saturating_add(1),
-                limit: crate::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS,
-            });
-        }
+        ceiling::PN_DESTINATIONS.check(self.legacy_paragraph_numbering.len().saturating_add(1))?;
         self.pos += 1;
         let mut level = None;
         let mut format = None;
@@ -740,12 +732,8 @@ impl<'a> Parser<'a> {
                     record.text_after = text_after.map(Cow::Owned);
                     record.revision = revision;
                     record.validate()?;
-                    let index =
-                        u32::try_from(self.legacy_paragraph_numbering.len()).map_err(|_err| {
-                            crate::Error::MalformedDocument(
-                                "RTF pn record index overflow".to_string(),
-                            )
-                        })?;
+                    let index = u32::try_from(self.legacy_paragraph_numbering.len())
+                        .map_err(|_err| ceiling::PN_DESTINATIONS.exceeded(usize::MAX))?;
                     self.legacy_paragraph_numbering.push(record);
                     let owner = self.states.get_mut(parent).ok_or_else(|| {
                         crate::Error::ParserError(
@@ -1075,13 +1063,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if value.len() > crate::legacy_numbering::MAX_LEGACY_NUMBERING_TEXT_BYTES {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "RTF legacy-numbering text bytes",
-                    observed: value.len(),
-                    limit: crate::legacy_numbering::MAX_LEGACY_NUMBERING_TEXT_BYTES,
-                });
-            }
+            ceiling::LEGACY_NUMBERING_TEXT_BYTES.check(value.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }

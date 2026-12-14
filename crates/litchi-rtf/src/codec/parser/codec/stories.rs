@@ -1,7 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Formatting, MAX_STORY_GROUP_DEPTH, MAX_TEXT_INTERMEDIATE_BYTES,
-    ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State, Token, control_symbol_text,
-    is_section_control, require_parameterless,
+    ControlWord, Cow, Formatting, ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State,
+    Token, control_symbol_text, is_section_control, require_parameterless,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,36 +26,30 @@ fn effective_story_baseline(formatting: Formatting) -> StoryBaseline {
     }
 }
 
-/// Note the character baseline of text read into a header/footer, note, or
-/// shape-text paragraph.
-///
-/// The read model holds one baseline per such paragraph. When a later run
-/// differs, the first baseline is kept and `offset` is queued in `mixed` for
-/// a [`crate::leniency::DestinationDefect::MixedStoryBaseline`] record.
-fn observe_story_baseline(
-    observed: &mut Option<StoryBaseline>,
+/// A story paragraph or note stores one character format. Keep the first
+/// visible run and record when its formatting cannot describe later text.
+fn observe_story_formatting(
+    first: &mut Option<Formatting>,
     formatting: Formatting,
-    mixed: &std::cell::RefCell<Vec<usize>>,
+    mixed_baselines: &std::cell::RefCell<Vec<usize>>,
     offset: usize,
-) {
-    let baseline = effective_story_baseline(formatting);
-    match observed {
-        Some(existing) if *existing != baseline => mixed.borrow_mut().push(offset),
-        Some(_) => {},
-        None => *observed = Some(baseline),
+) -> bool {
+    let initial = first.get_or_insert(formatting);
+    if *initial == formatting {
+        return false;
     }
+    if effective_story_baseline(*initial) != effective_story_baseline(formatting) {
+        mixed_baselines.borrow_mut().push(offset);
+    }
+    true
 }
 
-fn retain_story_baseline(
-    mut formatting: Formatting,
-    observed: Option<StoryBaseline>,
-) -> Formatting {
-    if let Some(baseline) = observed {
-        formatting.character_positioning.baseline = baseline.ordinary;
-        formatting.superscript = matches!(baseline.ordinary, crate::CharacterBaseline::Superscript);
-        formatting.subscript = matches!(baseline.ordinary, crate::CharacterBaseline::Subscript);
-        formatting.associated.baseline = baseline.associated;
-    }
+fn story_formatting(fallback: Formatting, first: Option<Formatting>) -> Formatting {
+    let mut formatting = first.unwrap_or(fallback);
+    let baseline = effective_story_baseline(formatting);
+    formatting.character_positioning.baseline = baseline.ordinary;
+    formatting.superscript = matches!(baseline.ordinary, crate::CharacterBaseline::Superscript);
+    formatting.subscript = matches!(baseline.ordinary, crate::CharacterBaseline::Subscript);
     formatting
 }
 
@@ -73,7 +67,7 @@ impl<'a> Parser<'a> {
         self.current_hf_story_events.clear();
         self.current_hf_story_offset = 0;
         let mut text_buffer = SmallVec::<[u8; 256]>::new();
-        let mut paragraph_baseline = None;
+        let mut first_formatting = None;
         let mut pending_paragraph_break = false;
         let default_state = State::default();
         let mut inert_section_format = false;
@@ -82,14 +76,18 @@ impl<'a> Parser<'a> {
             let origin = self.pos;
             match token {
                 Token::CloseBrace => {
-                    if !text_buffer.is_empty() {
+                    // A field or drawing can occupy the entire paragraph
+                    // without contributing any transport text.
+                    if !text_buffer.is_empty()
+                        || (!pending_paragraph_break && !self.current_hf_story_events.is_empty())
+                    {
                         if let Ok(text) = std::str::from_utf8(&text_buffer) {
                             self.close_header_footer_paragraph_source(Some(origin));
                             let state = self.current_state().ok().unwrap_or(&default_state);
                             let text_alloc = self.arena.alloc_str(text);
                             let para = super::super::super::section::HeaderFooterParagraph::new(
                                 Cow::Borrowed(text_alloc),
-                                retain_story_baseline(state.formatting, paragraph_baseline),
+                                story_formatting(state.formatting, first_formatting),
                                 state.paragraph,
                             );
                             hf.add_paragraph(para);
@@ -105,11 +103,12 @@ impl<'a> Parser<'a> {
                         &mut hf,
                         &mut text_buffer,
                         &mut pending_paragraph_break,
-                        &mut paragraph_baseline,
+                        &mut first_formatting,
                     )?;
                 },
                 Token::Control(control @ (ControlWord::Par | ControlWord::Line)) => {
                     let paragraph_break = matches!(control, ControlWord::Par);
+                    self.text_provenance.flattened_story_paragraphs |= !paragraph_break;
                     inert_section_format = false;
                     self.pos += 1;
                     if pending_paragraph_break {
@@ -126,12 +125,12 @@ impl<'a> Parser<'a> {
                     let text_alloc = self.arena.alloc_str(text);
                     hf.add_paragraph(super::super::super::section::HeaderFooterParagraph::new(
                         Cow::Borrowed(text_alloc),
-                        retain_story_baseline(state.formatting, paragraph_baseline),
+                        story_formatting(state.formatting, first_formatting),
                         state.paragraph,
                     ));
                     text_buffer.clear();
                     if paragraph_break {
-                        paragraph_baseline = None;
+                        first_formatting = None;
                     }
                     pending_paragraph_break = true;
                 },
@@ -156,8 +155,8 @@ impl<'a> Parser<'a> {
                             self.current_hf_story_offset.saturating_add(1);
                         pending_paragraph_break = false;
                     }
-                    observe_story_baseline(
-                        &mut paragraph_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        &mut first_formatting,
                         self.current_state()
                             .ok()
                             .unwrap_or(&default_state)
@@ -179,8 +178,8 @@ impl<'a> Parser<'a> {
                     let decoded =
                         self.parse_destination_unicode_sequence_for_current_font(*code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            &mut paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()
                                 .ok()
                                 .unwrap_or(&default_state)
@@ -204,8 +203,8 @@ impl<'a> Parser<'a> {
                     }
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            &mut paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()
                                 .ok()
                                 .unwrap_or(&default_state)
@@ -250,8 +249,8 @@ impl<'a> Parser<'a> {
                                 self.current_hf_story_offset.saturating_add(1);
                             pending_paragraph_break = false;
                         }
-                        observe_story_baseline(
-                            &mut paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()
                                 .ok()
                                 .unwrap_or(&default_state)
@@ -317,7 +316,7 @@ impl<'a> Parser<'a> {
         hf: &mut super::super::super::section::HeaderFooter<'a>,
         text_buffer: &mut SmallVec<[u8; 256]>,
         pending_paragraph_break: &mut bool,
-        paragraph_baseline: &mut Option<StoryBaseline>,
+        first_formatting: &mut Option<Formatting>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
         if self.is_root_drawing_group() {
@@ -372,7 +371,7 @@ impl<'a> Parser<'a> {
                         hf,
                         text_buffer,
                         pending_paragraph_break,
-                        paragraph_baseline,
+                        first_formatting,
                     )?;
                 },
                 Some(Token::Control(ControlWord::Tab)) => {
@@ -382,8 +381,8 @@ impl<'a> Parser<'a> {
                             self.current_hf_story_offset.saturating_add(1);
                         *pending_paragraph_break = false;
                     }
-                    observe_story_baseline(
-                        paragraph_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        first_formatting,
                         self.current_state()?.formatting,
                         &self.mixed_story_baselines,
                         self.token_offset(self.pos),
@@ -394,6 +393,7 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
                     let paragraph_break = matches!(control, ControlWord::Par);
+                    self.text_provenance.flattened_story_paragraphs |= !paragraph_break;
                     self.pos += 1;
                     if *pending_paragraph_break {
                         self.current_hf_story_offset =
@@ -409,12 +409,12 @@ impl<'a> Parser<'a> {
                     let text_alloc = self.arena.alloc_str(text);
                     hf.add_paragraph(super::super::super::section::HeaderFooterParagraph::new(
                         Cow::Borrowed(text_alloc),
-                        retain_story_baseline(state.formatting, *paragraph_baseline),
+                        story_formatting(state.formatting, *first_formatting),
                         state.paragraph,
                     ));
                     text_buffer.clear();
                     if paragraph_break {
-                        *paragraph_baseline = None;
+                        *first_formatting = None;
                     }
                     *pending_paragraph_break = true;
                 },
@@ -440,8 +440,8 @@ impl<'a> Parser<'a> {
                     let code = *code;
                     let decoded = self.parse_destination_unicode_sequence_for_current_font(code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -459,8 +459,8 @@ impl<'a> Parser<'a> {
                     }
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -490,8 +490,8 @@ impl<'a> Parser<'a> {
                         *pending_paragraph_break = false;
                     }
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -521,102 +521,40 @@ impl<'a> Parser<'a> {
         &mut self,
         first_code: i32,
     ) -> crate::Result<String> {
-        let encoding = self.current_state()?.encoding;
-        self.parse_destination_unicode_sequence_with_encoding(first_code, encoding)
+        let state = self.current_state()?;
+        let (encoding, skip) = (state.encoding, state.unicode_skip);
+        let (decoded, remainder) = self.parse_unicode_with_remainder(first_code, skip)?;
+        self.append_unicode_tail(decoded, remainder, encoding)
     }
 
     pub(super) fn parse_destination_unicode_sequence_for_current_font(
         &mut self,
         first_code: i32,
     ) -> crate::Result<String> {
-        let encoding = {
-            let state = self.current_state()?;
-            self.effective_text_encoding(state)?
-        };
-        self.parse_destination_unicode_sequence_with_encoding(first_code, encoding)
+        let state = self.current_state()?;
+        let encoding = self.effective_text_encoding(state)?;
+        let skip = state.unicode_skip.max(0) as usize;
+        let mut utf16 = super::unicode::UnicodeRun::default();
+        let awaiting = self.collect_unicode_run(first_code, skip, &mut utf16, true)?;
+        let remainder = self
+            .story_fallback(skip.saturating_mul(awaiting), true)?
+            .unwrap_or_default();
+        let decoded = self.decode_bounded_utf16(&utf16, "RTF destination Unicode")?;
+        self.append_unicode_tail(decoded, remainder, encoding)
     }
 
-    fn parse_destination_unicode_sequence_with_encoding(
-        &mut self,
-        first_code: i32,
+    fn append_unicode_tail(
+        &self,
+        mut decoded: String,
+        remainder: String,
         encoding: RtfEncoding,
     ) -> crate::Result<String> {
-        let skip_count = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
-        let mut utf16 = super::unicode::UnicodeRun::default();
-        let awaiting_fallback =
-            self.collect_unicode_run(first_code, skip_count, &mut utf16, true)?;
-
-        let mut fallback_skip = skip_count.saturating_mul(awaiting_fallback);
-        let mut remainder = String::new();
-        while fallback_skip > 0 && self.pos < self.tokens.len() {
-            match self.tokens.get(self.pos) {
-                Some(Token::Text(text)) => {
-                    let count = text.chars().count();
-                    if count <= fallback_skip {
-                        fallback_skip -= count;
-                    } else {
-                        let tail = text.chars().skip(fallback_skip);
-                        let additional = tail
-                            .clone()
-                            .map(char::len_utf8)
-                            .try_fold(0usize, |total, length| total.checked_add(length))
-                            .ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF Unicode fallback size overflow".to_string(),
-                                )
-                            })?;
-                        let observed =
-                            remainder.len().checked_add(additional).ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF Unicode fallback size overflow".to_string(),
-                                )
-                            })?;
-                        if observed > MAX_TEXT_INTERMEDIATE_BYTES {
-                            return Err(crate::Error::LimitExceeded {
-                                resource: "RTF Unicode fallback text",
-                                observed,
-                                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-                            });
-                        }
-                        remainder.try_reserve_exact(additional).map_err(|_error| {
-                            crate::Error::AllocationFailed {
-                                resource: "RTF Unicode fallback text",
-                                requested: observed,
-                            }
-                        })?;
-                        remainder.extend(tail);
-                        fallback_skip = 0;
-                    }
-                    self.pos += 1;
-                },
-                Some(Token::Control(ControlWord::Unicode(_))) | None => break,
-                Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
-                    fallback_skip = fallback_skip.saturating_sub(1);
-                    self.pos += 1;
-                },
-                Some(
-                    Token::OpenBrace | Token::CloseBrace | Token::Binary(_) | Token::Control(_),
-                ) => {
-                    // Only plain text and the finite control-symbol
-                    // vocabulary can be a Unicode fallback character.  Leave
-                    // active controls for the owning story parser instead of
-                    // consuming them as fallback bytes.
-                    break;
-                },
-            }
-        }
-        let mut decoded = self.decode_bounded_utf16(&utf16, "RTF destination Unicode")?;
         let fallback = self.decode_transport_text_strict_with_encoding(&remainder, encoding)?;
-        let observed = decoded.len().checked_add(fallback.len()).ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF Unicode fallback size overflow".to_string())
-        })?;
-        if observed > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF Unicode fallback text",
-                observed,
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        let observed = decoded
+            .len()
+            .checked_add(fallback.len())
+            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
+        ceiling::UNICODE_FALLBACK_TEXT.check(observed)?;
         decoded
             .try_reserve_exact(fallback.len())
             .map_err(|_error| crate::Error::AllocationFailed {
@@ -639,17 +577,13 @@ impl<'a> Parser<'a> {
                 .checked_sub(2)
                 .and_then(|index| self.states.get(index))
                 .is_some_and(|state| state.destination == super::Destination::DocumentBody);
-        if self.notes.len() >= super::super::super::section::MAX_NOTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::NOTE_COUNT.check(self.notes.len() + 1)?;
         self.current_note_buffer.clear();
         self.current_note_shapes.clear();
         self.current_note_shape_groups.clear();
         self.current_note_drawing_order.clear();
         self.current_note_story_events.clear();
-        let mut note_baseline = None;
+        let mut first_formatting = None;
         let mut line_breaks = Vec::new();
         let mut reference = String::from(if is_footnote { "1" } else { "i" });
         let mut explicit_reference = false;
@@ -666,7 +600,7 @@ impl<'a> Parser<'a> {
                     break;
                 },
                 Token::OpenBrace => {
-                    self.parse_note_group(&mut note_baseline, &mut line_breaks)?;
+                    self.parse_note_group(&mut first_formatting, &mut line_breaks)?;
                 },
                 Token::Control(ControlWord::FootnoteNumber(n)) => {
                     self.pos += 1;
@@ -675,8 +609,8 @@ impl<'a> Parser<'a> {
                 },
                 Token::Control(ControlWord::Tab) => {
                     self.pos += 1;
-                    observe_story_baseline(
-                        &mut note_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        &mut first_formatting,
                         self.current_state()?.formatting,
                         &self.mixed_story_baselines,
                         self.token_offset(self.pos),
@@ -702,8 +636,8 @@ impl<'a> Parser<'a> {
                     let decoded =
                         self.parse_destination_unicode_sequence_for_current_font(*code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            &mut note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -716,8 +650,8 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            &mut note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -743,8 +677,8 @@ impl<'a> Parser<'a> {
                     let decoded = self.decode_transport_text_for_current_font(text)?;
                     self.pos += 1;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            &mut note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -760,11 +694,7 @@ impl<'a> Parser<'a> {
             if self.current_note_buffer.len() != before {
                 self.observe_note_text(origin);
             }
-            if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF note body exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::NOTE_TEXT_BYTES.check(self.current_note_buffer.len())?;
         }
 
         if !is_footnote && !explicit_reference {
@@ -792,22 +722,16 @@ impl<'a> Parser<'a> {
         note.story_events = std::mem::take(&mut self.current_note_story_events);
 
         if let Ok(state) = self.current_state() {
-            note.formatting = retain_story_baseline(state.formatting, note_baseline);
+            note.formatting = story_formatting(state.formatting, first_formatting);
         }
 
-        let aggregate = note.text_bytes().and_then(|initial| {
-            self.notes.iter().try_fold(initial, |size, existing| {
-                size.checked_add(existing.text_bytes()?)
-            })
-        });
-        if aggregate
-            .is_none_or(|size| size > super::super::super::section::MAX_NOTE_TEXT_TOTAL_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        let aggregate = note
+            .text_bytes()
+            .and_then(|added| self.note_text_bytes.checked_add(added))
+            .unwrap_or(usize::MAX);
+        ceiling::AGGREGATE_NOTE_TEXT_BYTES.check(aggregate)?;
         note.validate()?;
+        self.note_text_bytes = aggregate;
         let index = self.notes.len();
         self.record_note_source(index, close_token);
         if !line_breaks.is_empty() {
@@ -825,7 +749,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_note_group(
         &mut self,
-        note_baseline: &mut Option<StoryBaseline>,
+        first_formatting: &mut Option<Formatting>,
         line_breaks: &mut Vec<usize>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
@@ -852,11 +776,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             return self.preserve_unknown_destination();
         }
-        if self.states.len() >= MAX_STORY_GROUP_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note-story group nesting exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::NOTE_STORY_GROUP_NESTING.check(self.states.len().saturating_add(1))?;
         let state = self.current_state()?.clone();
         self.states.push(state);
         self.pos += 1;
@@ -867,11 +787,11 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
-                Some(Token::OpenBrace) => self.parse_note_group(note_baseline, line_breaks)?,
+                Some(Token::OpenBrace) => self.parse_note_group(first_formatting, line_breaks)?,
                 Some(Token::Control(ControlWord::Tab)) => {
                     self.pos += 1;
-                    observe_story_baseline(
-                        note_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        first_formatting,
                         self.current_state()?.formatting,
                         &self.mixed_story_baselines,
                         self.token_offset(self.pos),
@@ -897,8 +817,8 @@ impl<'a> Parser<'a> {
                     let code = *code;
                     let decoded = self.parse_destination_unicode_sequence_for_current_font(code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -910,8 +830,8 @@ impl<'a> Parser<'a> {
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -940,8 +860,8 @@ impl<'a> Parser<'a> {
                     let decoded = self.decode_transport_text_for_current_font(text)?;
                     self.pos += 1;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -963,9 +883,7 @@ impl<'a> Parser<'a> {
             }
             if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
                 self.states.pop();
-                return Err(crate::Error::MalformedDocument(
-                    "RTF note body exceeds the safety limit".to_string(),
-                ));
+                return Err(ceiling::NOTE_TEXT_BYTES.exceeded(self.current_note_buffer.len()));
             }
         }
     }

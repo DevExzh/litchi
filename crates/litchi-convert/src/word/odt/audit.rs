@@ -195,7 +195,8 @@ mod tests {
             ..Default::default()
         };
         let options = Options::new();
-        let output = write::write(&changed, &mut Recorder::new(&options)).unwrap();
+        let output =
+            write::write(&changed, &Default::default(), &mut Recorder::new(&options)).unwrap();
         let mut recorder = Recorder::new(&options);
         verify(&source, &output, &mut recorder).unwrap();
         assert!(
@@ -231,7 +232,8 @@ mod tests {
             body: vec![block("hello")],
             ..Default::default()
         };
-        let output = write::write(&source, &mut Recorder::new(&options)).unwrap();
+        let output =
+            write::write(&source, &Default::default(), &mut Recorder::new(&options)).unwrap();
         for verify_output in [true, false] {
             let limited = Options::new()
                 .verify_output(verify_output)

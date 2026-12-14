@@ -56,6 +56,7 @@ mod children;
 mod feature_write;
 mod features;
 mod layout;
+mod links;
 mod metadata;
 mod nav;
 mod node;
@@ -94,6 +95,7 @@ pub(crate) struct XlsState {
     sheet_catalog: OnceLock<Arc<[litchi_xls::SheetMetadata]>>,
     /// The sheet step of the last cell `get` ([`nav::SheetStep`]).
     sheet_step: nav::SheetStep,
+    links: links::Links,
 }
 
 impl XlsState {
@@ -102,6 +104,7 @@ impl XlsState {
             package,
             sheet_catalog: OnceLock::new(),
             sheet_step: nav::SheetStep::default(),
+            links: links::Links::default(),
         }
     }
 }
@@ -157,7 +160,7 @@ impl Node<'_> {
             let code = crate::view::sheet::display::xls(styles, cell.xf);
             let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
             Ok(Some(
-                litchi_sheet::number_format::display(&cell.value, code, date_1904).to_string(),
+                litchi_sheet::number_format::display(cell.value, code, date_1904).to_string(),
             ))
         })
     }
@@ -409,6 +412,7 @@ impl Xls {
         self.owner().is_encrypted()
     }
 
+    #[inline]
     pub(crate) fn check_source(&self) -> Result<()> {
         if let Some(source) = self.owner().source() {
             let expected = source.captured_source_version();

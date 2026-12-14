@@ -31,11 +31,8 @@ impl ParagraphGroupProperty {
                 "RTF paragraph-group IDs are one-based".to_string(),
             ));
         }
-        if self.table_nesting_level > 63 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF paragraph-group table nesting exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF paragraph group nesting", 63)
+            .check(usize::from(self.table_nesting_level))?;
         if [
             self.left_indent,
             self.right_indent,
@@ -100,11 +97,12 @@ impl ParagraphGroupPropertyTable {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push(&mut self, entry: ParagraphGroupProperty) -> crate::Result<()> {
-        if self.entries.len() >= MAX_PARAGRAPH_GROUP_PROPERTIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF paragraph-group table exceeds the entry limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF paragraph group properties",
+            MAX_PARAGRAPH_GROUP_PROPERTIES,
+        )
+        .check(self.entries.len().saturating_add(1))?;
+
         if entry.id as usize != self.entries.len() + 1 {
             return Err(crate::Error::MalformedDocument(
                 "RTF paragraph-group IDs are out of order".to_string(),
@@ -118,7 +116,12 @@ impl ParagraphGroupPropertyTable {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.entries.is_empty() || self.entries.len() > MAX_PARAGRAPH_GROUP_PROPERTIES {
+        crate::error::Ceiling::new(
+            "RTF paragraph group properties",
+            MAX_PARAGRAPH_GROUP_PROPERTIES,
+        )
+        .check(self.entries.len())?;
+        if self.entries.is_empty() {
             return Err(crate::Error::MalformedDocument(
                 "RTF paragraph-group table has an invalid entry count".to_string(),
             ));

@@ -322,8 +322,10 @@ impl Reader<'_, '_, '_> {
                 .properties()
                 .style_index
                 .and_then(|index| self.styles.get(&index).copied());
-            run_props.revision = revision(&run);
+            // The last run supplies formatting, not evidence that the
+            // paragraph boundary itself belongs to its revision.
             mark.clone_from(&run_props);
+            run_props.revision = revision(&run);
             self.run_inlines(
                 &run,
                 run_props,
@@ -704,7 +706,7 @@ impl Reader<'_, '_, '_> {
         let mut bytes = data.into_owned();
         let mut kind = crate::word::bridge::model_kind(image::sniff(&bytes));
         if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Dib {
-            bytes = bitmap_file(&bytes);
+            bytes = crate::word::bridge::bitmap_file(&bytes);
             kind = ImageKind::Bmp;
         } else if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Pict {
             kind = ImageKind::Pict;
@@ -1057,38 +1059,6 @@ pub(crate) fn intrinsic_size(image: &ImageData) -> Option<(i64, i64)> {
     let (width, height) = reader.into_dimensions().ok()?;
     let emu = |pixels: u32| i64::from(pixels) * 9525;
     Some((emu(width), emu(height)))
-}
-
-/// A device-independent bitmap with the `BITMAPFILEHEADER` it lacks.
-fn bitmap_file(dib: &[u8]) -> Vec<u8> {
-    let header_size = dib.get(..4).map_or(40, |bytes| {
-        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-    });
-    let bit_count = dib
-        .get(14..16)
-        .map_or(0, |bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
-    let colors_used = dib.get(32..36).map_or(0, |bytes| {
-        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-    });
-    let palette = if bit_count <= 8 {
-        let entries = if colors_used == 0 {
-            1u32 << bit_count
-        } else {
-            colors_used
-        };
-        entries.saturating_mul(4)
-    } else {
-        0
-    };
-    let total = u32::try_from(dib.len() + 14).unwrap_or(u32::MAX);
-    let offset = 14u32.saturating_add(header_size).saturating_add(palette);
-    let mut bytes = Vec::with_capacity(dib.len() + 14);
-    bytes.extend_from_slice(b"BM");
-    bytes.extend_from_slice(&total.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&offset.to_le_bytes());
-    bytes.extend_from_slice(dib);
-    bytes
 }
 
 /// Drops trailing empty paragraphs (a story's guard paragraph mark).

@@ -26,11 +26,8 @@ fn validate_name(kind: &str, value: &str, limit: usize) -> crate::Result<()> {
             "RTF SmartTag {kind} cannot be empty"
         )));
     }
-    if value.len() > limit {
-        return Err(crate::Error::MalformedDocument(format!(
-            "RTF SmartTag {kind} exceeds the safety limit"
-        )));
-    }
+    crate::error::Ceiling::new("RTF SmartTag name bytes", limit).check(value.len())?;
+
     if value.contains(['\0', '\r', '\n']) {
         return Err(crate::Error::MalformedDocument(format!(
             "RTF SmartTag {kind} contains a forbidden control character"
@@ -82,11 +79,12 @@ impl<'a> SmartTagAttribute<'a> {
             self.name.as_ref(),
             MAX_SMART_TAG_ATTRIBUTE_NAME_BYTES,
         )?;
-        if self.value.len() > MAX_SMART_TAG_ATTRIBUTE_VALUE_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag attribute value exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF smart tag attribute value bytes",
+            MAX_SMART_TAG_ATTRIBUTE_VALUE_BYTES,
+        )
+        .check(self.value.len())?;
+
         if self.value.contains(['\0', '\r', '\n']) {
             return Err(crate::Error::MalformedDocument(
                 "RTF SmartTag attribute value contains a forbidden control character".to_string(),
@@ -156,19 +154,18 @@ impl<'a> SmartTag<'a> {
                 "RTF SmartTag XML namespace exceeds the signed RTF range".to_string(),
             ));
         }
-        if self.attributes.len() > MAX_SMART_TAG_ATTRIBUTES_PER_TAG {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag attribute count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF smart tag attributes per tag",
+            MAX_SMART_TAG_ATTRIBUTES_PER_TAG,
+        )
+        .check(self.attributes.len())?;
+
         for attribute in &self.attributes {
             attribute.validate()?;
         }
-        if self.content.len() > MAX_SMART_TAG_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag content exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF smart tag total bytes", MAX_SMART_TAG_TOTAL_BYTES)
+            .check(self.content.len())?;
+
         Ok(())
     }
 

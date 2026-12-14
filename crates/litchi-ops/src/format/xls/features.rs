@@ -7,8 +7,8 @@
 //! among the worksheet's features of its kind (`/Sheet1/comment[2]`,
 //! `/Sheet1/cf[1]`; the auto-filter is `/Sheet1/autofilter`). A node holds
 //! one [`Feature`] behind one `Arc`. Listing a kind reads the worksheet
-//! substream's records through `litchi_xls::sheet_features` and never
-//! decodes the worksheet's cells.
+//! substream's records through `litchi_xls::sheet_features` and consults the
+//! worksheet's validation tokens for literal dropdown choices.
 //!
 //! Positions follow the record order, except notes, which are numbered in
 //! row-major order of their cells, as XLSX numbers them. Conditional
@@ -17,7 +17,7 @@
 
 #[path = "summaries.rs"]
 mod summaries;
-pub(super) use summaries::{AXIS, CHART, MERGE, PIVOT, SERIES, TABLE};
+pub(super) use summaries::{MERGE, PIVOT, SERIES, TABLE};
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -79,7 +79,7 @@ pub(crate) enum Data {
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
     Drawing(Box<sf::Drawing>),
     Cf(Box<ConditionalFormat>),
-    Validation(Box<Validation>),
+    Validation(Box<Validation>, Option<Box<[String]>>),
     Autofilter(AutoFilter),
     Break(PageBreak),
     Equation(Box<sf::Equation>),
@@ -88,6 +88,8 @@ pub(crate) enum Data {
 /// A legacy note.
 #[derive(Clone)]
 pub(crate) struct Note {
+    pub(super) visible: bool,
+    pub(super) object_id: u16,
     pub(super) row: u32,
     pub(super) col: u32,
     /// The note's A1 cell, inline.
@@ -158,7 +160,7 @@ impl Feature {
                 DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
             },
             Data::Cf(cf) => Cow::Owned(ranges(&cf.ranges)),
-            Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
+            Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
             Data::Autofilter(filter) => Cow::Owned(area_label(filter.area?)),
             Data::Break(_) => return None,
             Data::Equation(equation) => Cow::Owned(equation_latex(equation)?),
@@ -175,7 +177,7 @@ impl Feature {
             Data::Hyperlink(link) => Cow::Owned(link_reference(link)),
             Data::Drawing(drawing) => Cow::Borrowed(drawing.name.as_deref()?),
             Data::Cf(cf) => Cow::Owned(format!("{} {}", rule_type(cf), ranges(&cf.ranges))),
-            Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
+            Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
             Data::Autofilter(filter) => Cow::Owned(area_label(filter.area?)),
             Data::Break(item) => Cow::Owned(item.index.to_string()),
             Data::Equation(equation) => Cow::Borrowed(equation.prog_id.as_str()),
@@ -216,8 +218,8 @@ impl Feature {
                 _ => shape_value(drawing, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
-            Data::Validation(validation) => {
-                validation_value(validation, *VALIDATION_KEYS.get(index)?)
+            Data::Validation(validation, items) => {
+                validation_value(validation, items.as_deref(), *VALIDATION_KEYS.get(index)?)
             },
             Data::Autofilter(filter) => match *AUTOFILTER_KEYS.get(index)? {
                 AutofilterKey::Range => filter.area.map(|area| owned(area_label(area))),
@@ -316,6 +318,8 @@ pub(super) fn notes(records: Vec<sf::Note>) -> Vec<Note> {
     let mut notes: Vec<Note> = records
         .into_iter()
         .map(|record| Note {
+            visible: record.visible,
+            object_id: record.object_id,
             row: u32::from(record.row),
             col: u32::from(record.column),
             reference: crate::format::workbook::Label::cell(
@@ -365,7 +369,33 @@ pub(super) fn list_handle(
     let features = file
         .owner()
         .sheet_features(handle.position(), selection(kind))?;
-    Ok(project(features, kind))
+    let mut entries = project(features, kind);
+    // The display formula uses commas for both separators and literal commas.
+    // Obtain item boundaries only from the original string token.
+    if kind == Kind::DataValidation
+        && !entries.is_empty()
+        && let Ok(worksheet) = handle.eager_worksheet()
+    {
+        for (entry, raw) in entries.iter_mut().zip(worksheet.data_validations()) {
+            if let Data::Validation(rule, items) = &mut entry.data
+                && raw
+                    .ranges()
+                    .iter()
+                    .map(|r| {
+                        sf::Area::new(
+                            r.first_row(),
+                            r.first_column().into(),
+                            r.last_row(),
+                            r.last_column().into(),
+                        )
+                    })
+                    .eq(rule.ranges.iter().copied())
+            {
+                *items = raw.list_choices().map(Vec::into_boxed_slice);
+            }
+        }
+    }
+    Ok(entries)
 }
 
 /// The features of `kind` among `features`.
@@ -401,7 +431,7 @@ pub(super) fn project(features: sf::Features, kind: Kind) -> Vec<Feature> {
         Kind::DataValidation => features
             .validations
             .into_iter()
-            .map(|validation| Data::Validation(Box::new(validation)))
+            .map(|validation| Data::Validation(Box::new(validation), None))
             .collect(),
         Kind::Autofilter => features
             .auto_filter
@@ -628,9 +658,40 @@ macro_rules! keyed {
     };
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AxisKey {
+    Minimum,
+    Maximum,
+    Major,
+    Minor,
+}
+
+pub(super) const AXIS_TABLE: Table<AxisKey, 5, 0> = Table::new(
+    [
+        entry(read("role", TEXT), Access::ReadOnly),
+        entry(read("min", NUMBER), Access::Set(AxisKey::Minimum)),
+        entry(read("max", NUMBER), Access::Set(AxisKey::Maximum)),
+        entry(read("majorUnit", NUMBER), Access::Set(AxisKey::Major)),
+        entry(read("minorUnit", NUMBER), Access::Set(AxisKey::Minor)),
+    ],
+    [],
+);
+pub(super) const AXIS: &[PropSpec] = &AXIS_TABLE.readable();
+
+pub(crate) const CHART_TABLE: Table<(), 3, 0> = Table::new(
+    [
+        entry(read("chartType", TEXT), Access::ReadOnly),
+        entry(read("title", TEXT), Access::Set(())),
+        entry(read("seriesCount", INT), Access::ReadOnly),
+    ],
+    [],
+);
+pub(super) const CHART: &[PropSpec] = &CHART_TABLE.readable();
+
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommentKey {
+    Visible,
     Ref,
     Author,
     Text,
@@ -641,11 +702,13 @@ keyed!(CommentKey, CommentKey, COMMENT_TABLE, COMMENT_PROPS, COMMENT_KEYS, [
     entry(read("ref", TEXT), Access::SetAndAdd(CommentKey::Ref)) => Ref,
     entry(read("author", TEXT), Access::SetAndAdd(CommentKey::Author)) => Author,
     entry(read("text", TEXT), Access::SetAndAdd(CommentKey::Text)) => Text,
-    entry(read("anchoredTo", TEXT), Access::ReadOnly) => AnchoredTo,
+    entry(read("anchoredTo", TEXT), Access::Set(CommentKey::AnchoredTo)) => AnchoredTo,
+    entry(read("visible", BOOL), Access::Set(CommentKey::Visible)) => Visible,
 ], []);
 
 fn comment_value(note: &Note, key: CommentKey) -> Option<Value<'_>> {
     match key {
+        CommentKey::Visible => Some(Value::Bool(note.visible)),
         CommentKey::Ref => Some(text(note.reference.as_str())),
         CommentKey::Author => note.author.as_deref().map(text),
         CommentKey::Text => Some(text(&note.text)),
@@ -720,12 +783,12 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
     entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
     entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
-    entry(read("anchorMode", TEXT), Access::Add(PictureKey::AnchorMode)) => AnchorMode,
+    entry(read("anchorMode", TEXT), Access::SetAndAdd(PictureKey::AnchorMode)) => AnchorMode,
     entry(read("rotation", NUMBER), Access::SetAndAdd(PictureKey::Rotation)) => Rotation,
     entry(read("flip", TEXT), Access::SetAndAdd(PictureKey::Flip)) => Flip,
     entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
     entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    entry(write_only("src", TEXT), Access::Add(PictureKey::Src)) => Src,
+    entry(write_only("src", TEXT), Access::SetAndAdd(PictureKey::Src)) => Src,
     entry(write_only("anchor", TEXT), Access::Add(PictureKey::Anchor)) => Anchor,
     entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
     entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
@@ -997,7 +1060,7 @@ pub(crate) enum CfKey {
 keyed!(CfKey, CfKey, CF_TABLE, CF_PROPS, CF_KEYS, [
     entry(read("type", TEXT), Access::Add(CfKey::Type)) => Type,
     entry(read("ref", TEXT), Access::SetAndAdd(CfKey::Ref)) => Ref,
-    entry(read("priority", INT), Access::ReadOnly) => Priority,
+    entry(read("priority", INT), Access::Set(CfKey::Priority)) => Priority,
     entry(read("stopIfTrue", BOOL), Access::SetAndAdd(CfKey::StopIfTrue)) => StopIfTrue,
     entry(read("dxfId", INT), Access::ReadOnly) => DxfId,
     entry(read("operator", TEXT), Access::SetAndAdd(CfKey::Operator)) => Operator,
@@ -1261,6 +1324,7 @@ pub(crate) enum ValidationKey {
     Prompt,
     ErrorStyle,
     InCellDropdown,
+    Choices,
 }
 
 keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDATION_KEYS, [
@@ -1278,6 +1342,7 @@ keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDAT
     clearable(read("prompt", TEXT), Access::SetAndAdd(ValidationKey::Prompt)) => Prompt,
     entry(read("errorStyle", TEXT), Access::SetAndAdd(ValidationKey::ErrorStyle)) => ErrorStyle,
     entry(read("inCellDropdown", BOOL), Access::SetAndAdd(ValidationKey::InCellDropdown)) => InCellDropdown,
+    entry(read("choices", ValueType::List), Access::Set(ValidationKey::Choices)) => Choices,
 ], [alias("range", 0), alias("sqref", 0)]);
 
 /// The OfficeCLI names of the validation types, by wire value 0–7.
@@ -1307,11 +1372,16 @@ pub(super) const VALIDATION_OPERATORS: [&str; 8] = [
 /// The OfficeCLI names of the error styles, by wire value 0–2.
 pub(super) const ERROR_STYLES: [&str; 3] = ["stop", "warning", "information"];
 
-fn validation_value(validation: &Validation, key: ValidationKey) -> Option<Value<'_>> {
+fn validation_value<'a>(
+    validation: &'a Validation,
+    choices: Option<&'a [String]>,
+    key: ValidationKey,
+) -> Option<Value<'a>> {
     let kind = validation.kind;
     let typed = kind != 0;
     match key {
         ValidationKey::Ref => Some(owned(ranges(&validation.ranges))),
+        ValidationKey::Choices => choices.map(|items| Value::List(Cow::Borrowed(items))),
         ValidationKey::Type => VALIDATION_TYPES
             .get(usize::from(kind))
             .map(|name| Value::Token(name)),

@@ -118,6 +118,18 @@ pub fn xls_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
+    let mut input = xls::read::read_with_drawings(source, FileFormat::Xlsb, &mut recorder, true)?;
+    let styles = xls::binary_styles::Styles::prepare(&mut input.workbook, &mut recorder)?;
+    let package = xlsb::write::write(&input.workbook, &input.indexed_operands, &mut recorder)?;
+    let hosts = xls::binary::hosts(input.drawing_hosts, input.workbook);
+    if let Some(package) = styles.apply(package)
+        && let Some(package) = xls::binary::attach(package, hosts, input.objects, &mut recorder)
+    {
+        return Ok(recorder.finish(package));
+    }
+    // An unpublishable style or drawing must not prevent conversion of the
+    // original grid. Discard the entire attempted graph and its counters.
+    let mut recorder = Recorder::new(options);
     let input = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
     let package = xlsb::write::write(&input.workbook, &input.indexed_operands, &mut recorder)?;
     Ok(recorder.finish(package))

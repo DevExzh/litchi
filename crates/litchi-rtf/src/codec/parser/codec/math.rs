@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{ControlWord, Cow, ParsedBodyStoryEvent, Parser, Token};
 
 impl<'a> Parser<'a> {
@@ -255,11 +256,7 @@ impl<'a> Parser<'a> {
     /// the group's closing brace. Math run text is stored in the typed zone
     /// tree only and never enters the body story (like field results).
     pub(super) fn parse_math_zone_destination(&mut self, mut display: bool) -> crate::Result<()> {
-        if self.math_zones.len() >= crate::math::MAX_MATH_ZONES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math zone count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MATH_ZONE_COUNT.check(self.math_zones.len() + 1)?;
         self.pos += 1; // zone control
         let mut paragraph_properties = None;
         let mut content = Vec::new();
@@ -287,11 +284,7 @@ impl<'a> Parser<'a> {
         content: &mut Vec<crate::MathObject<'a>>,
         depth: usize,
     ) -> crate::Result<()> {
-        if depth > crate::math::MAX_MATH_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MATH_NESTING_DEPTH.check(depth)?;
         let mut saw_container = false;
         let paragraph_container = matches!(
             self.tokens.get(self.pos.saturating_sub(1)),
@@ -387,19 +380,11 @@ impl<'a> Parser<'a> {
         content: &mut Vec<crate::MathObject<'a>>,
         depth: usize,
     ) -> crate::Result<()> {
-        if depth > crate::math::MAX_MATH_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MATH_NESTING_DEPTH.check(depth)?;
         if matches!(self.tokens.get(self.pos + 1), Some(Token::Control(control))
             if *control == ControlWord::MathRun || Self::math_structure_kind(control).is_some())
         {
-            if content.len() >= crate::math::MAX_MATH_OBJECTS_PER_CONTAINER {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF math object count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::MATH_OBJECT_COUNT.check(content.len() + 1)?;
             content.push(self.parse_math_object(depth)?);
             return Ok(());
         }
@@ -464,11 +449,7 @@ impl<'a> Parser<'a> {
         &mut self,
         depth: usize,
     ) -> crate::Result<crate::MathObject<'a>> {
-        if depth > crate::math::MAX_MATH_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MATH_NESTING_DEPTH.check(depth)?;
         let control = match self.tokens.get(self.pos + 1) {
             Some(Token::Control(control)) => *control,
             _ => {
@@ -550,11 +531,7 @@ impl<'a> Parser<'a> {
                     ));
                 },
             }
-            if children.len() > crate::math::MAX_MATH_OBJECTS_PER_CONTAINER {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF math object count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::MATH_OBJECT_COUNT.check(children.len())?;
         }
         Ok(crate::MathObject::Structure(crate::MathStructure::new(
             kind, properties, children,
@@ -602,11 +579,7 @@ impl<'a> Parser<'a> {
                     ));
                 },
             }
-            if content.len() > crate::math::MAX_MATH_OBJECTS_PER_CONTAINER {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF math object count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::MATH_OBJECT_COUNT.check(content.len())?;
         }
         Ok(crate::MathElement {
             role,
@@ -650,11 +623,7 @@ impl<'a> Parser<'a> {
                     ));
                 },
             }
-            if cells.len() > crate::math::MAX_MATH_OBJECTS_PER_CONTAINER {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF math object count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::MATH_OBJECT_COUNT.check(cells.len())?;
         }
         Ok(crate::MathMatrixRow { cells })
     }
@@ -711,20 +680,12 @@ impl<'a> Parser<'a> {
                         // Passive character formatting is not retained.
                         self.pos += 1;
                     }
-                    if text.len() > crate::math::MAX_MATH_RUN_TEXT_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF math run text exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::MATH_RUN_TEXT.check(text.len())?;
                 },
             }
         }
         self.math_text_bytes = self.math_text_bytes.saturating_add(text.len());
-        if self.math_text_bytes > crate::math::MAX_MATH_TOTAL_TEXT_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::AGGREGATE_MATH_TEXT_BYTES.check(self.math_text_bytes)?;
         Ok(crate::MathObject::Run(crate::MathRun {
             properties,
             normal_text,
@@ -739,11 +700,7 @@ impl<'a> Parser<'a> {
         kind: crate::MathPropertiesKind,
         depth: usize,
     ) -> crate::Result<crate::MathProperties<'a>> {
-        if depth > crate::math::MAX_MATH_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MATH_NESTING_DEPTH.check(depth)?;
         self.pos += 2; // opening brace and property-destination control
         let mut properties = Vec::new();
         let mut matrix_columns = Vec::new();
@@ -789,11 +746,7 @@ impl<'a> Parser<'a> {
                             ));
                         };
                         properties.push(self.parse_math_property(name, param)?);
-                        if properties.len() > crate::math::MAX_MATH_PROPERTIES_PER_DESTINATION {
-                            return Err(crate::Error::MalformedDocument(
-                                "RTF math property count exceeds the safety limit".to_string(),
-                            ));
-                        }
+                        ceiling::MATH_PROPERTY_COUNT.check(properties.len())?;
                     },
                     _ => {
                         return Err(crate::Error::MalformedDocument(
@@ -854,11 +807,7 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     columns.push(self.parse_math_matrix_column(depth)?);
-                    if columns.len() > crate::math::MAX_MATH_OBJECTS_PER_CONTAINER {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF math matrix column count exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::MATH_MATRIX_COLUMN_COUNT.check(columns.len())?;
                 },
                 Some(Token::Text(text)) if text.trim().is_empty() => {
                     self.pos += 1;
@@ -955,11 +904,7 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         ));
                     }
-                    if value.len() > crate::math::MAX_MATH_PROPERTY_VALUE_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF math property value exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::MATH_PROPERTY_VALUE.check(value.len())?;
                 },
             }
         }
@@ -973,11 +918,7 @@ impl<'a> Parser<'a> {
             property_value = parameter_value.to_string();
         }
         self.math_text_bytes = self.math_text_bytes.saturating_add(property_value.len());
-        if self.math_text_bytes > crate::math::MAX_MATH_TOTAL_TEXT_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF math aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::AGGREGATE_MATH_TEXT_BYTES.check(self.math_text_bytes)?;
         crate::MathProperty::new(name, Cow::Owned(property_value))
     }
 }
