@@ -256,6 +256,36 @@ def contexts(directory: Path):
             for target in ("docx", "doc"):
                 yield path, target, "required" if letter else "ImplicitLanguage"
 
+    # Style names are unique within a family. A colour table entry
+    # requires its own semicolon, even at the end of a group.
+    for case, first, expected in [
+        ("same-family", paragraph_style.replace("12pt", "20pt"), "DuplicateStyleName"),
+        ("different-family", '<style:style style:name="Direct" style:family="text">'
+         '<style:text-properties fo:font-size="20pt"/></style:style>', "required"),
+    ]:
+        path = directory / f"style-name-{case}.fodt"
+        path.write_text(flat(text, style.replace(paragraph_style, first + paragraph_style)),
+                        encoding="utf-8")
+        for target in ("docx", "doc"):
+            yield path, target, expected
+
+    for end, name in [(";", "terminated"), ("", "unterminated"), (" ", "space")]:
+        path = directory / f"color-{name}.rtf"
+        path.write_text(r"{\rtf1\ansi {\colortbl;\red255\green0\blue0" + end
+                        + r"}Alpha {\cf1 beta} gamma}", encoding="ascii")
+        for target in ("docx", "doc"):
+            yield path, target, "required" if end == ";" else "UnterminatedColorEntry"
+
+    # Two half-inch margins leave either exactly one inch or one twip less.
+    for axis, size in [("width", "8.5in"), ("height", "11in")]:
+        for extent, expected in [("144pt", "required"), ("143.95pt", "InsufficientTextArea")]:
+            path = directory / f"text-area-{axis}-{extent}.fodt"
+            layout = style.replace(f'fo:page-{axis}="{size}"', f'fo:page-{axis}="{extent}"')
+            layout = layout.replace('fo:margin="56.7pt"', 'fo:margin="36pt"')
+            path.write_text(flat(text, layout), encoding="utf-8")
+            for target in ("docx", "doc"):
+                yield path, target, expected
+
     yield from value_cases(directory, text, style)
 
     # A package must select the page from styles.xml. Its body can

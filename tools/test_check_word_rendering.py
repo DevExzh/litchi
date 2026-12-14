@@ -42,6 +42,27 @@ class RenderingTests(unittest.TestCase):
             self.assertEqual(inputs["japanese-implicit-size.rtf", "docx"], "ImplicitEastAsianSize")
             self.assertEqual(inputs["japanese-explicit-size-control.rtf", "docx"], "ImplicitLanguage")
 
+    def test_import_ambiguity_examples_have_exact_expectations(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cases = {(p.parent.name, p.name, target): expected
+                     for p, target, expected in gate.context_cases(Path(temp))
+                     if "imports" in p.parts or "odt-values" in p.parts}
+        self.assertEqual(len(cases), 2 * 1408)
+        for target in ("docx", "doc"):
+            for source, expected in [
+                ("dd-style-big-first.fodt", "DuplicateStyleName"),
+                ("dd-style-big-first-pkg.odt", "DuplicateStyleName"),
+                ("dd-style-text-family-first.fodt", "required"),
+                ("ct-nosemi.rtf", "UnterminatedColorEntry"),
+                ("nosemi-2nd.rtf", "UnterminatedColorEntry"),
+                ("nosemi-space.rtf", "UnterminatedColorEntry"),
+                ("nw-0pt.fodt", "InsufficientTextArea"),
+                ("nw-1pt.fodt", "InsufficientTextArea"),
+                ("nh-12pt.fodt", "InsufficientTextArea"),
+            ]:
+                self.assertEqual(cases["import-checks", source, target], expected)
+            self.assertEqual(cases["page-area", "nw-72pt.fodt", target], "required")
+
     def test_signed_lengths_are_refusals_for_both_word_targets(self):
         with tempfile.TemporaryDirectory() as temp:
             cases = {(path.name, target): result

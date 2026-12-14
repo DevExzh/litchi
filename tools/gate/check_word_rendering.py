@@ -430,7 +430,7 @@ def context_cases(directory):
         "parameters/fallback-end.rtf": "corrupt_file",
         "stories/revision-field.rtf": "unsupported_capability",
     }
-    for archive in ("contexts", "combinations", "defaults", "application"):
+    for archive in ("contexts", "combinations", "defaults", "application", "odt-values", "imports"):
         with ZipFile(fixtures / f"{archive}.zip") as package:
             for name in package.namelist():
                 source = Path(package.extract(name, directory / archive))
@@ -438,7 +438,37 @@ def context_cases(directory):
                     expected = exceptions.get(name, "valid")
                     if archive == "application":
                         expected = application_expectation(name, target)
+                    elif archive in ("odt-values", "imports"):
+                        expected = import_expectation(name)
                     yield source, target, expected
+
+
+def import_expectation(name):
+    folder, file = name.split("/")
+    if folder == "rtf-values" and file in {"cp-08.rtf", "cp-09.rtf"}:
+        return "unsupported_capability"
+    # Malformed XML, invalid RTF parameters and duplicate font numbers
+    # stop in the native reader before the strict checks run.
+    if ((folder == "odt-values" and file.startswith(("dup-attr-ns", "dup-color-ns")))
+            or (folder == "rtf-values" and file in {
+                "cp-06.rtf", "deff-07.rtf", "deff-08.rtf", "deff-09.rtf", "dl-05.rtf",
+                "fs-p04.rtf", "fs-p13.rtf", "fs-p14.rtf", "fs-p15.rtf",
+                "fs-s04.rtf", "fs-s13.rtf", "fs-s14.rtf", "fs-s15.rtf",
+                "lg-05.rtf", "pg-gut-neg.rtf", "rv-02.rtf", "u-03.rtf", "u-04.rtf",
+            }) or name == "rtf-stories/r-tbl-fewer-cellx.rtf"
+            or (folder == "font-tables" and file in {"dup-num.rtf", "dup-num2.rtf", "dup-zero.rtf"})):
+        return "corrupt_file"
+    if file.startswith("dd-style-text-family-first"):
+        return "required"
+    if file.startswith("dd-style-") or file in {"dup-style-name.fodt", "dup-style-name-pkg.odt"}:
+        return "DuplicateStyleName"
+    if file in {"ct-nosemi.rtf", "nosemi-space.rtf", "nosemi-2nd.rtf"}:
+        return "UnterminatedColorEntry"
+    if folder in {"page-area", "import-checks"} and file.startswith(("nw-", "nh-")):
+        if file in {"nw-72pt.fodt", "nw-100pt.fodt", "nw-144pt.fodt"}:
+            return "required"
+        return "InsufficientTextArea"
+    return "valid"
 
 
 def application_expectation(name, target):
@@ -531,9 +561,12 @@ def seed_checks(directory, renderer, locale):
     print(f"{locale} detected {differences} visual differences, {identical} identical controls", flush=True)
 
 
-IMPLICIT = {"ImplicitPageSize", "ImplicitWritingDirection", "ImplicitKerning",
-            "ImplicitEastAsianSize", "ImplicitPageMargins", "ImplicitFontFamily",
-            "ImplicitFontSize", "ImplicitLanguage", "ImplicitParagraphAlignment"}
+STRICT_REASONS = {
+    "ImplicitPageSize", "ImplicitWritingDirection", "ImplicitKerning",
+    "ImplicitEastAsianSize", "ImplicitPageMargins", "ImplicitFontFamily",
+    "ImplicitFontSize", "ImplicitLanguage", "ImplicitParagraphAlignment",
+    "DuplicateStyleName", "UnterminatedColorEntry", "InsufficientTextArea",
+}
 
 
 def convert(cli, source, destination, strict=False, locale=LOCALES[0]):
@@ -574,7 +607,7 @@ def check(case, args, locale=LOCALES[0]):
                 raise ValueError(f"unexpected input error {report}")
             return report["code"]
         if report["findings_retained"] + report["findings_omitted"]:
-            if previous in ("required", "readback") or previous in IMPLICIT:
+            if previous in ("required", "readback") or previous in STRICT_REASONS:
                 raise ValueError(f"verified context refused {result}")
             if not failed or not result.get("error", "").startswith("conversion refused a loss"):
                 raise ValueError(f"expected loss refusal, received {result}")
@@ -590,17 +623,17 @@ def check(case, args, locale=LOCALES[0]):
             message = result.get("error", "")
             if message.startswith("conversion refused a loss:"):
                 reason = message.rsplit(": ", 1)[-1]
-                if previous in IMPLICIT:
+                if previous in STRICT_REASONS:
                     if reason == previous:
                         return reason
                 elif previous != "required":
-                    if reason in IMPLICIT and previous != "readback":
+                    if reason in STRICT_REASONS and previous != "readback":
                         return reason
                     if reason == "OutputNotEquivalent":
                         return "readback"
             raise ValueError(f"unexpected strict failure {result}")
-        if previous == "readback" or previous in IMPLICIT:
-            raise ValueError("unresolved defaults passed strict export")
+        if previous == "readback" or previous in STRICT_REASONS:
+            raise ValueError("unverified source passed strict export")
         if not filecmp.cmp(strict, normal, shallow=False):
             raise ValueError("clean exports differ or strict mode failed")
         difference = compare(render(source, root / "source", args.renderer, locale),
