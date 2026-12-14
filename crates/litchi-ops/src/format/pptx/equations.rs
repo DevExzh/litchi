@@ -46,6 +46,7 @@ use super::node::{Item, TreeItem};
 use super::spec::{EQUATION_WRITE_TABLE, EquationKey, EquationSetter};
 use super::structure::{bound, error};
 use super::write::Commit;
+use super::write::request::{Owner, Request};
 #[cfg(feature = "equation")]
 use super::write::{Proof, native_snapshot_budget, opened_edit_options};
 use super::{Nav, Pptx, PptxOwner};
@@ -58,7 +59,7 @@ use crate::value::Scalar;
 use crate::{Code, NewNode, Placement, Result};
 
 /// The ProgID a new OLE equation object takes.
-const MATHTYPE_PROG_ID: &str = "Equation.DSMT4";
+pub(super) const MATHTYPE_PROG_ID: &str = "Equation.DSMT4";
 
 /// What an equation node is.
 #[derive(Clone)]
@@ -525,10 +526,12 @@ impl Pptx {
             size_of::<[i64; 3]>()
         };
         bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
+        let available = limits.with_staged_budget(limits.max_staged_bytes() - geometry);
+        let request = Request::for_add(super::spec::Kind::Equation, node.props(), &available)?;
         let input = input(
             node.props(),
             Operation::Add,
-            &limits.with_staged_budget(limits.max_staged_bytes() - geometry),
+            &request.limits(Owner::Body, &available),
         )?;
         let Some(content) = input.content.as_ref() else {
             return Err(error(

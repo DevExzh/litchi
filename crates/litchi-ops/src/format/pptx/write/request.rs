@@ -361,6 +361,19 @@ impl Request {
         }
         let mut format = matches!(kind, Kind::Run | Kind::Paragraph);
         for field in fields {
+            if kind == Kind::Equation {
+                // Geometry is reserved by the slide owner. A supplied ProgID
+                // is emitted in its canonical spelling, independently of case.
+                match field.key {
+                    "x" | "y" | "size" => {},
+                    "progId" => self.add(
+                        Owner::Frame,
+                        super::super::equations::MATHTYPE_PROG_ID.len(),
+                    ),
+                    _ => self.add(Owner::Body, field.bytes()?),
+                }
+                continue;
+            }
             let bytes = field.bytes()?;
             if matches!(
                 kind,

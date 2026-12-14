@@ -1792,3 +1792,67 @@ fn optional_theme_limits_do_not_hide_root_metadata() {
         }
     }
 }
+
+fn insertion_boundary(kind: &str, fields: &[(&str, &str)], cost: usize) {
+    let source = fixture("ooxml/pptx/shapes.pptx");
+    for file in owners(&source) {
+        for reverse in [false, true] {
+            let mut ordered = fields.to_vec();
+            if reverse {
+                ordered.reverse();
+            }
+            for limit in [cost - 1, cost] {
+                let (node, _) = add_request(kind, &ordered, "/slide[1]");
+                let limits = SemanticLimits::builder()
+                    .max_staged_bytes(limit)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let result = file
+                    .edit_with_options(EditOptions::new().semantic_limits(limits), |tx| {
+                        tx.add("/slide[1]", node)
+                    });
+                if limit == cost {
+                    let commit = result.unwrap_or_else(|e| panic!("{kind} at {limit}: {e}"));
+                    let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+                    let path = commit.value().to_string();
+                    for &(key, value) in fields {
+                        match key {
+                            "progId" => assert_eq!(reported(&saved, &path, key), "Equation.DSMT4"),
+                            "rows" | "cols" => assert_eq!(
+                                reported(&saved, &path, key),
+                                value.parse::<usize>().unwrap().to_string()
+                            ),
+                            _ => {},
+                        }
+                    }
+                } else {
+                    assert_eq!(
+                        result.err().map(|e| e.code()),
+                        Some(Code::LimitExceeded),
+                        "{kind} at {limit}"
+                    );
+                }
+                assert!(file.to_bytes().unwrap() == source);
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "equation")]
+fn equation_insertion_reserves_the_explicit_canonical_program_id() {
+    for id in ["Equation.DSMT4", "  equation.dsmt4 "] {
+        insertion_boundary(
+            "equation",
+            &[
+                ("x", "1in"),
+                ("y", "1in"),
+                ("size", "24pt"),
+                ("latex", "x+y"),
+                ("progId", id),
+            ],
+            24 + 3 + "Equation.DSMT4".len(),
+        );
+    }
+}
