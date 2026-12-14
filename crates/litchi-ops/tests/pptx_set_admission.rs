@@ -1901,11 +1901,29 @@ fn text_edits_preserve_foreign_payload_bytes_and_only_replace_visible_text() {
         "http://schemas.openxmlformats.org/drawingml/2006/main",
         "urn:irrelevant",
     ] {
-        for placement in ["endParaRPr", "rPr", "pPr", "bodyPr", "before", "after"] {
+        for placement in [
+            "endParaRPr",
+            "rPr",
+            "pPr",
+            "bodyPr",
+            "before",
+            "after",
+            "siblings",
+        ] {
+            if placement == "siblings" && !uri.ends_with("/main") {
+                continue;
+            }
             let vendor = format!(
                 r#"<v:vendor xmlns:v='urn:vendor' xmlns:s="{uri}" x='&#49;'>  <s:t>RETAIN</s:t>  </v:vendor>"#
             );
-            let ext = if matches!(placement, "before" | "after") {
+            let ext = if placement == "siblings" {
+                let body = |text: &str| {
+                    format!(
+                        r#"<p:ext uri="urn:{text}"><v:payload xmlns:v="urn:v"><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></v:payload></p:ext>"#
+                    )
+                };
+                format!("<p:extLst>{}{}</p:extLst>", body("First"), body("Second"))
+            } else if matches!(placement, "before" | "after") {
                 format!(
                     r#"<p:extLst><p:ext uri="urn:x"><v:vendor xmlns:v='urn:vendor'><p:txBody xmlns:a="{uri}"><a:bodyPr/><a:p><a:r><a:t>RETAIN</a:t></a:r></a:p></p:txBody></v:vendor></p:ext></p:extLst>"#
                 )
@@ -1917,6 +1935,7 @@ fn text_edits_preserve_foreign_payload_bytes_and_only_replace_visible_text() {
                     return None;
                 }
                 Some(match placement {
+                    "siblings" => xml.replacen("<p:txBody>", &format!("{ext}<p:txBody>"), 1),
                     "before" => xml.replacen("<p:nvPr/>", &format!("<p:nvPr>{ext}</p:nvPr>"), 1),
                     "after" => xml.replacen("</p:txBody>", &format!("</p:txBody>{ext}"), 1),
                     "bodyPr" => xml.replacen("</a:bodyPr>", &format!("{ext}</a:bodyPr>"), 1),
