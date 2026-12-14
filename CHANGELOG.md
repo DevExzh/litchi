@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX and XLSB edits can move notes, reorder conditional rules, select existing styles, format shapes and chart series, adjust axes, and change picture titles and anchors. XLSX also supports sheet visibility and linked data bar colors and axis position.
+- XLSX and XLSB edits can move notes, reorder conditional rules, select existing styles, format shapes and chart series, adjust axes, and change picture titles. Picture `anchorMode` can be set only at creation, and series `smooth` is read-only. XLSX also supports sheet visibility and linked data bar colors and axis position.
 - XLSX and XLSB sheets now support editing `header`, `footer` and `orientation`. Conversion between them carries repeating page text and reports landscape print-size differences.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
@@ -613,8 +613,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX and XLSB edits now preserve equivalent drawing text and colors, enforce staging limits, and refuse ambiguous markup, shared note and drawing parts, unverified picture geometry and unsupported chart intervals. XLSB conversion reports alternate print records, and XLSX name edits protect consolidation references in fallback content.
-- XLSX name edits protect chart text links, consolidation sources and table names, and accept HTML line breaks in VML notes. XLSB to XLSX conversion reports dropped worksheet drawings.
+- XLSX and XLSB edits verify chart links, preserve equivalent drawing text, colors and numeric values, enforce staging limits, and refuse shared parts and unsupported chart intervals. XLSX note moves preserve extension attributes. Conversion between the Excel formats reports alternate print content. XLSX to XLSB conversion also reports lost first-page numbering.
+- XLSX name edits protect chart text links, consolidation sources including fallback content, and table names, and accept HTML line breaks in VML notes. XLSB to XLSX conversion reports dropped worksheet drawings.
 - XLSX to XLSB conversion preserves the scroll position of frozen panes and reports dropped split panes. XLSB named-range queries exclude internal formula bindings.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
