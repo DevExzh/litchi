@@ -169,15 +169,14 @@ fn hex_pairs_are_independent_across_vector_boundaries() {
     use alloc::vec::Vec;
 
     for input in ["10".repeat(32), "10fEA50b".repeat(17)] {
-        let expected: Vec<_> = input
-            .as_bytes()
-            .chunks_exact(2)
-            .map(|pair| {
+        let pairs = input.as_bytes().as_chunks::<2>().0;
+        let expected: Vec<_> = pairs
+            .iter()
+            .map(|&[hi, lo]| {
                 let digit = |b| char::from(b).to_digit(16).unwrap() as u8;
-                (digit(pair[0]) << 4) | digit(pair[1])
+                (digit(hi) << 4) | digit(lo)
             })
             .collect();
-        let pairs = input.as_bytes().as_chunks::<2>().0;
         assert_eq!(fmt::decode_pairs(pairs).unwrap(), expected);
         let upper = input.to_ascii_uppercase();
         let lower = input.to_ascii_lowercase();
