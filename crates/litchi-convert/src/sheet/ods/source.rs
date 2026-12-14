@@ -33,9 +33,6 @@ pub(in crate::sheet) fn opc(
     workbook: &crate::sheet::model::Workbook,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
-    if source == FileFormat::Xlsx && rec.options().on_loss == crate::OnLoss::Fail {
-        super::strict::admit(pkg)?;
-    }
     let mut categories = std::collections::BTreeSet::new();
     for part in pkg.iter_parts() {
         for rel in part.rels().iter() {

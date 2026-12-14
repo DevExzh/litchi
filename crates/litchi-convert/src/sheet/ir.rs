@@ -119,8 +119,14 @@ fn read(
                 let mut iso_dates = std::collections::HashSet::new();
                 let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
                     iso_dates.insert(id);
-                })?;
-                super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
+                });
+                let opc = package.into_plain_opc();
+                let workbook = if recorder.options().on_loss == crate::OnLoss::Fail {
+                    super::ods::strict::admit(&opc, workbook)?
+                } else {
+                    workbook?
+                };
+                super::ods::source::opc(&opc, source, &workbook, recorder)?;
                 return Ok(Model {
                     external_links: Vec::new(),
                     indexed_operands: Vec::new(),

@@ -47,8 +47,28 @@ impl Item {
 }
 
 #[cold]
-pub(in crate::sheet) fn admit(pkg: &litchi_opc::OpcPackage) -> crate::Result<()> {
-    package::inspect(pkg).map_err(Item::error)
+pub(in crate::sheet) fn admit(
+    pkg: &litchi_opc::OpcPackage,
+    projection: crate::Result<crate::sheet::model::Workbook>,
+) -> crate::Result<crate::sheet::model::Workbook> {
+    // A reader refusal can already identify an exact formula consumer or
+    // name binding. Preserve that location and describe the independently
+    // verified source violation as well. Propagate hard read errors intact.
+    match projection {
+        Ok(book) => {
+            package::inspect(pkg).map_err(Item::error)?;
+            Ok(book)
+        },
+        Err(Error::LossRefused { mut finding }) => {
+            if let Err(item) = package::inspect(pkg) {
+                finding.reason = Reason::UnmappedSourceItem {
+                    name: format!("{} (reader reported {:?})", item.name, finding.reason),
+                };
+            }
+            Err(Error::LossRefused { finding })
+        },
+        Err(error) => Err(error),
+    }
 }
 
 pub(in crate::sheet) fn binary(source: crate::FileFormat) -> Error {

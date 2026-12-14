@@ -567,3 +567,26 @@ fn strict_print_admission_checks_parts_outside_the_workbook_relationships() {
     );
     require_item(&PackageWriter::to_bytes(&pkg).unwrap(), "unsupported.xml");
 }
+
+#[test]
+fn a_reader_refusal_keeps_the_cell_location_and_names_the_source_item() {
+    let bytes = include_bytes!("../../../test-data/biff8/workbook-builtins.xlsx");
+    for verify in [true, false] {
+        let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+        let Err(Error::LossRefused { finding }) = convert(bytes, FileFormat::Ods, &options) else {
+            panic!("the workbook must be refused");
+        };
+        assert_eq!(
+            finding.location,
+            litchi_convert::Location::Cell {
+                sheet: 0,
+                row: 0,
+                column: 5
+            }
+        );
+        assert!(matches!(
+            finding.reason,
+            litchi_convert::Reason::UnmappedSourceItem { ref name } if name.contains("sheet2.xml")
+        ));
+    }
+}
