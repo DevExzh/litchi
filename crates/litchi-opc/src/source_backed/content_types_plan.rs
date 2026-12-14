@@ -17,12 +17,12 @@ use crate::error::{OpcError, Result};
 use crate::limits::{SourceLimitKind, SourceLimits};
 use crate::packuri::PackURI;
 use crate::xml_attributes::BytesStartExt as _;
-use crate::xml_namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::{ExecutionContext, ExecutionError, Reservation, Resource};
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::cmp::Ordering;
 use std::mem::size_of;
 use std::ops::Range;
@@ -306,7 +306,7 @@ impl<'source> ContentTypesPlan<'source> {
             })?;
         matched_defaults.resize(default_removals.len(), false);
 
-        let mut reader = NsReader::strict(source);
+        let mut reader = NsReader::from_reader(source);
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = true;
         // Removal spans are byte offsets into `source`, whose leading

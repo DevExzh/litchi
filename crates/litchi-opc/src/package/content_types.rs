@@ -8,10 +8,10 @@ use crate::limits::SourceLimitKind;
 use crate::source_backed::content_types_plan::collapse_xml_token;
 use crate::source_backed::escaped_xml_attribute_len;
 use crate::xml_attributes::BytesStartExt as _;
-use crate::xml_namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::sync::Arc as SharedArc;
 
 /// One borrowed content-type override to add to a source manifest.
@@ -417,7 +417,7 @@ fn without_part_overrides_inner(
 
     // Production callers hold an OwnedContentTypes token whose ContentTypeMap
     // already validated the namespace and attribute vocabulary.
-    let mut reader = NsReader::strict(source.bytes());
+    let mut reader = NsReader::from_reader(source.bytes());
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let origin = ReaderOrigin::of(source.bytes());
@@ -624,7 +624,7 @@ pub(crate) fn with_part_overrides(
         return Ok(source.clone());
     }
 
-    let mut reader = NsReader::strict(source.bytes());
+    let mut reader = NsReader::from_reader(source.bytes());
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let origin = ReaderOrigin::of(source.bytes());
