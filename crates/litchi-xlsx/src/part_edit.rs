@@ -1431,7 +1431,7 @@ pub(crate) fn core_edit_names(xml: &[u8], selected: &[&[u8]]) -> Result<Option<S
     let mut depth = 0usize;
     let mut alternate = None;
     loop {
-        let (namespace, event) = reader.read_resolved_event().map_err(|_| refused())?;
+        let (namespace, event) = reader.read_resolved_event().map_err(|_error| refused())?;
         let start = matches!(event, Event::Start(_));
         match event {
             Event::Empty(tag) | Event::Start(tag) => {
@@ -1458,7 +1458,7 @@ pub(crate) fn core_edit_names(xml: &[u8], selected: &[&[u8]]) -> Result<Option<S
                             return Err(refused());
                         }
                         for attr in tag.checked_attributes() {
-                            let attr = attr.map_err(|_| refused())?;
+                            let attr = attr.map_err(|_error| refused())?;
                             let (ns, key) = reader.resolver().resolve_attribute(attr.key);
                             if key.as_ref() != b"id" {
                                 continue;
@@ -1477,7 +1477,7 @@ pub(crate) fn core_edit_names(xml: &[u8], selected: &[&[u8]]) -> Result<Option<S
                                     XmlVersion::Implicit1_0,
                                     reader.decoder(),
                                 )
-                                .map_err(|_| refused())?
+                                .map_err(|_error| refused())?
                                 .into_owned(),
                             );
                         }

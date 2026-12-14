@@ -163,16 +163,11 @@ fn a_fallback_consolidation_still_depends_on_its_source_name() {
             "http://schemas.openxmlformats.org/markup-compatibility/200&#54;",
         ),
     ] {
-        let start = format!(
-            r#"<{prefix}:AlternateContent xmlns:{prefix}="{uri}" xmlns:future="urn:example:future"><{prefix}:Choice Requires="future"/><{prefix}:Fallback><dataConsolidate "#
+        let rule = r#"<dataConsolidate function="sum" link="0"><dataRefs count="1"><dataRef name="Src"/></dataRefs></dataConsolidate>"#;
+        let wrapper = format!(
+            r#"<{prefix}:AlternateContent xmlns:{prefix}="{uri}" xmlns:future="urn:example:future"><{prefix}:Choice Requires="future"/><{prefix}:Fallback>{rule}</{prefix}:Fallback></{prefix}:AlternateContent>"#
         );
-        let end = format!("</dataConsolidate></{prefix}:Fallback></{prefix}:AlternateContent>");
-        let bytes = patch(
-            &patch(source, part, "<dataConsolidate ", &start),
-            part,
-            "</dataConsolidate>",
-            &end,
-        );
+        let bytes = patch(source, part, rule, &wrapper);
         exercise(&bytes, |file| {
             for err in [
                 file.set("/namedrange[1]", props! {Key::wire("name")=>"Renamed"})

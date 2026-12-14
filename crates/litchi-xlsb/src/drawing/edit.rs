@@ -135,14 +135,14 @@ fn drawing_layout(
             Event::Text(value) if read_text => layout.characters(
                 &value
                     .xml_content(XmlVersion::Implicit1_0)
-                    .map_err(|_| unsupported_drawing())?,
+                    .map_err(|_error| unsupported_drawing())?,
             ),
             Event::CData(value) if read_text => {
-                layout.characters(&value.decode().map_err(|_| unsupported_drawing())?)
+                layout.characters(&value.decode().map_err(|_error| unsupported_drawing())?)
             },
             Event::GeneralRef(value) if read_text => layout.characters(
                 &litchi_ooxml_common::xml::decode_xml_reference(&value)
-                    .map_err(|_| unsupported_drawing())?,
+                    .map_err(|_error| unsupported_drawing())?,
             ),
             Event::Text(_)
             | Event::CData(_)
@@ -499,7 +499,7 @@ impl Edit {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         drawing_layout(part.blob(), &limits, false)?
             .check_edit()
-            .map_err(|_| unsupported_drawing())?;
+            .map_err(|_error| unsupported_drawing())?;
         let mut matched = None;
         for frame in objects::chart_frames(part.blob(), part.rels(), &limits)? {
             let xml = self.staged.blob(&frame.target)?;
@@ -525,7 +525,7 @@ impl Edit {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         drawing_layout(self.staged.blob(&target)?, &limits, false)?
             .check_edit()
-            .map_err(|_| unsupported_drawing())?;
+            .map_err(|_error| unsupported_drawing())?;
         self.update_chart_part(target, change)
     }
 

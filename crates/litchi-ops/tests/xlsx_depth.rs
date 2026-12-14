@@ -812,7 +812,12 @@ fn chart_book(format: FileFormat) -> File {
     litchi_ops::open_bytes(bytes.to_vec()).unwrap()
 }
 
-fn limited(file: &File, path: &str, assignments: litchi_ops::Props<'_>, cap: usize) {
+fn limited<'a, const N: usize>(
+    file: &File,
+    path: &str,
+    assignments: [(Key<'a>, litchi_ops::PropValue<'a>); N],
+    cap: usize,
+) {
     use litchi_ops::{Code, EditOptions, transaction::SemanticLimits};
     let options = EditOptions::new().semantic_limits(
         SemanticLimits::builder()
