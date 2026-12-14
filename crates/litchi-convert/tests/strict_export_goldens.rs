@@ -172,6 +172,52 @@ fn fingerprint(output: &[u8]) -> String {
     format!("{}:{hash:016x}", output.len())
 }
 
+fn assert_unverified(input: &[u8], category: litchi_convert::Category) {
+    convert(input, FileFormat::Ods, &Options::new()).expect("ordinary export");
+    for verify in [true, false] {
+        let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+        let result = convert(input, FileFormat::Ods, &options);
+        let Err(Error::LossRefused { finding }) = result else {
+            panic!("expected a loss refusal, verify={verify}");
+        };
+        assert_eq!(finding.category, category);
+        assert!(matches!(
+            finding.reason,
+            litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. }
+        ));
+    }
+}
+
+#[test]
+fn strict_ods_checks_numeric_text_before_trimming_or_resolving_references() {
+    for raw in [
+        "\n1e9",
+        "\n-231.55",
+        "\r\n4.25",
+        "\n\t 0.875",
+        " 24.75 ",
+        "9.2\t",
+        "&#xA;236.50",
+        "&#13;236.50",
+        "&#x20;236.50",
+        "1&#x32;3.5",
+        "12&#46;5",
+        "2<!--test-->36.50",
+    ] {
+        assert_unverified(
+            &workbook("number", raw, ""),
+            litchi_convert::Category::Cells,
+        );
+    }
+    let input = workbook("number", "-231.55", "");
+    convert(
+        &input,
+        FileFormat::Ods,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+}
+
 fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
     let opts = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
     match convert(bytes, target, &opts) {
