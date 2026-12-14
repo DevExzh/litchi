@@ -20,6 +20,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(feature = "web_functions")]
 use std::error::Error;
+use std::marker::PhantomData;
+use std::panic::UnwindSafe;
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
 
 // A panic in one evaluation must not poison subsequent calls.
@@ -120,9 +122,14 @@ enum Finished {
     Closed(Vec<CellRef>),
 }
 
+// Evaluation recovers poisoned locks, so a shared reference can still see
+// partially updated state after a panic. Preserve the !RefUnwindSafe contract.
+type UnwindMarker = PhantomData<dyn Send + Sync + Unpin + UnwindSafe>;
+
 #[derive(Default)]
 struct EvalSession {
     traversal: Mutex<Traversal>,
+    _unwind: UnwindMarker,
     /// URLs this pass needs from the caller's transport, in request order.
     #[cfg(feature = "web_functions")]
     requests: Mutex<Vec<String>>,
@@ -332,6 +339,7 @@ pub struct FormulaEvaluator<'a, W: WorkbookTrait + ?Sized> {
     workbook: &'a W,
     sheet_index: HashMap<String, usize>,
     eval_state: RwLock<EvalState>,
+    _unwind: UnwindMarker,
     names: HashMap<String, String>,
     local_names: HashMap<(String, String), String>,
     tables: HashMap<String, NamedTable>,
@@ -468,6 +476,7 @@ where
             eval_state: RwLock::new(EvalState {
                 cache: HashMap::new(),
             }),
+            _unwind: PhantomData,
             names: HashMap::new(),
             local_names: HashMap::new(),
             tables: HashMap::new(),
@@ -948,15 +957,11 @@ where
     }
 }
 
-#[cfg(all(test, feature = "web_functions"))]
-mod transport_tests {
-    //! `WEBSERVICE` through the evaluator: the synchronous core asks for a
-    //! URL, the async entry point awaits the caller's transport, and the
-    //! cell is evaluated again.
-
+#[cfg(test)]
+mod evaluator_tests {
     use super::*;
     use litchi_core::sheet::{Cell, Worksheet};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::panic::RefUnwindSafe;
 
     #[derive(Debug)]
     pub(super) struct Book {
@@ -1052,6 +1057,46 @@ mod transport_tests {
             std::iter::once(Ok(self))
         }
     }
+
+    #[test]
+    fn evaluator_auto_traits() {
+        type Evaluator = FormulaEvaluator<'static, Book>;
+
+        fn assert_shared<T: Send + Sync + Unpin>() {}
+        fn assert_ref_unwind_safe<T: RefUnwindSafe>() {}
+        fn assert_unwind_safe<T: UnwindSafe>() {}
+
+        // Inference is ambiguous if T is UnwindSafe. For a shared reference,
+        // this tests whether its referent implements RefUnwindSafe.
+        trait AmbiguousIfUnwindSafe<Marker> {
+            fn check() {}
+        }
+        impl<T> AmbiguousIfUnwindSafe<()> for T {}
+        impl<T: UnwindSafe> AmbiguousIfUnwindSafe<u8> for T {}
+
+        assert_ref_unwind_safe::<Book>();
+        assert_shared::<Evaluator>();
+        assert_shared::<EvalSession>();
+        assert_unwind_safe::<EvalSession>();
+        <&Evaluator as AmbiguousIfUnwindSafe<_>>::check();
+        <&EvalSession as AmbiguousIfUnwindSafe<_>>::check();
+
+        #[cfg(not(feature = "web_functions"))]
+        assert_unwind_safe::<Evaluator>();
+        #[cfg(feature = "web_functions")]
+        <Evaluator as AmbiguousIfUnwindSafe<_>>::check();
+    }
+}
+
+#[cfg(all(test, feature = "web_functions"))]
+mod transport_tests {
+    //! `WEBSERVICE` through the evaluator: the synchronous core asks for a
+    //! URL, the async entry point awaits the caller's transport, and the
+    //! cell is evaluated again.
+
+    use super::evaluator_tests::Book;
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     pub(super) fn formula(text: &str) -> CellValue {
         CellValue::Formula {
@@ -1184,7 +1229,8 @@ mod cycle_tests {
     //! Reference cycles: the result of a cell must not depend on which cell
     //! of the workbook was evaluated first.
 
-    use super::transport_tests::{Book, formula};
+    use super::evaluator_tests::Book;
+    use super::transport_tests::formula;
     use super::*;
 
     const CIRCULAR: &str = "Circular reference detected";
