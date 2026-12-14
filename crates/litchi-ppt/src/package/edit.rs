@@ -190,6 +190,12 @@ impl fmt::Display for Error {
                 formatter.write_str("changed PPT writes require explicit signature removal")
             },
             Self::Package(_) => formatter.write_str("PPT package operation failed"),
+            Self::Native(slide_order::Error::Refused(
+                slide_order::Refusal::UnsupportedElement {
+                    element: "drawing",
+                    reason,
+                },
+            )) => formatter.write_str(reason),
             Self::Native(_) => formatter.write_str("PPT native edit operation failed"),
             Self::InvalidLimit {
                 kind,

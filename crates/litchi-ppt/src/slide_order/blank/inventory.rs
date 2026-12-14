@@ -17,22 +17,42 @@ pub(super) fn conflict() -> Error {
     })
 }
 
+/// New blank slides and transfers can coexist with older inconsistencies.
+/// A duplicate, notes insertion or table resize still requires a consistent
+/// source drawing directory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    All,
+    Inserting,
+    Published,
+}
+
+fn cluster_conflict() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "drawing",
+        reason: "the slide's drawing does not own the range of shape IDs it uses",
+    })
+}
+
 struct Inventory {
     group: DrawingGroup,
     drawings: BTreeSet<u32>,
     shapes: BTreeSet<u32>,
+    // Registered drawing IDs whose ranges contain another drawing's shapes.
+    foreign: BTreeSet<u32>,
     persists: BTreeSet<u32>,
     remaining: usize,
 }
 
 impl Inventory {
-    fn new(group: DrawingGroup, remaining: usize) -> Result<Self> {
-        if group.spid_max > MAX_SPID
-            || group
-                .clusters
-                .iter()
-                .any(|&(id, used)| id > MAX_DRAWING_ID || used > CLUSTER_SIZE)
-            || group.next_cluster() > MAX_SPID / CLUSTER_SIZE + 1
+    fn new(group: DrawingGroup, remaining: usize, check: Check) -> Result<Self> {
+        if check == Check::All
+            && (group.spid_max > MAX_SPID
+                || group
+                    .clusters
+                    .iter()
+                    .any(|&(id, used)| id > MAX_DRAWING_ID || used > CLUSTER_SIZE)
+                || group.next_cluster() > MAX_SPID / CLUSTER_SIZE + 1)
         {
             return Err(conflict());
         }
@@ -40,25 +60,32 @@ impl Inventory {
             group,
             drawings: BTreeSet::new(),
             shapes: BTreeSet::new(),
+            foreign: BTreeSet::new(),
             persists: BTreeSet::new(),
             remaining,
         })
     }
 
-    fn claim(&mut self, persist: u32, record: &[u8], expected: &[T]) -> Result<()> {
-        if persist == 0
-            || !self.persists.insert(persist)
-            || !expected.contains(&T::from(crate::record_wire::record_type(record)?))
-        {
+    fn page(&mut self, persist: u32, record: &[u8], expected: &[T], validate: bool) -> Result<()> {
+        if !expected.contains(&T::from(crate::record_wire::record_type(record)?)) {
             return Err(conflict());
+        }
+        if !self.persists.insert(persist) {
+            return if validate { Err(conflict()) } else { Ok(()) };
         }
         let drawing = inserted_drawing(record)?.ok_or_else(conflict)?;
         let id = drawing.drawing_id;
-        if id == 0
-            || id > MAX_DRAWING_ID
-            || !self.drawings.insert(id)
-            || drawing.shape_ids.is_empty()
+        let unused = self.drawings.insert(id);
+        if validate
+            && (persist == 0
+                || id == 0
+                || id > MAX_DRAWING_ID
+                || !unused
+                || drawing.shape_ids.is_empty())
         {
+            return Err(conflict());
+        }
+        if validate && self.foreign.contains(&id) {
             return Err(conflict());
         }
         self.remaining = self
@@ -69,31 +96,43 @@ impl Inventory {
             })?;
         for shape in drawing.shape_ids {
             // [MS-ODRAW] 2.2.46: cluster one starts at shape 1024.
-            let slot = (shape / CLUSTER_SIZE).checked_sub(1).ok_or_else(conflict)?;
-            let &(owner, used) = self
-                .group
-                .clusters
-                .get(slot as usize)
-                .ok_or_else(conflict)?;
-            if owner != id
-                || shape % CLUSTER_SIZE >= used
-                || shape > self.group.spid_max
-                || !self.shapes.insert(shape)
+            let cluster = (shape / CLUSTER_SIZE)
+                .checked_sub(1)
+                .and_then(|slot| self.group.clusters.get(slot as usize));
+            let unused = self.shapes.insert(shape);
+            if validate {
+                let &(owner, used) = cluster.ok_or_else(cluster_conflict)?;
+                if owner != id {
+                    return Err(cluster_conflict());
+                }
+                if !unused
+                    || used > CLUSTER_SIZE
+                    || shape % CLUSTER_SIZE >= used
+                    || shape > self.group.spid_max
+                {
+                    return Err(conflict());
+                }
+            } else if let Some(&(owner, _)) = cluster
+                && owner != id
             {
-                return Err(conflict());
+                self.foreign.insert(owner);
             }
         }
         Ok(())
     }
 
-    fn read(snapshot: &Snapshot, staged: &BTreeMap<u32, Vec<u8>>) -> Result<Self> {
+    fn claim(&mut self, persist: u32, record: &[u8], expected: &[T]) -> Result<()> {
+        self.page(persist, record, expected, true)
+    }
+
+    fn read(snapshot: &Snapshot, staged: &BTreeMap<u32, Vec<u8>>, check: Check) -> Result<Self> {
         let doc = &snapshot.document;
-        let group = if staged.is_empty() {
+        let group = if staged.is_empty() || check == Check::Published {
             drawing_group(doc.bytes())?
         } else {
             drawing_group(&register_inserted_drawings(doc.bytes(), staged)?)?
         };
-        let mut found = Self::new(group, snapshot.limits.max_events())?;
+        let mut found = Self::new(group, snapshot.limits.max_events(), check)?;
         let editor = crate::embedded::object::Editor::open_records_arc_with_limit(
             snapshot.shared_bytes(),
             snapshot.limits.max_package_bytes,
@@ -101,9 +140,25 @@ impl Inventory {
         )?;
         // Resolve live owners through the newest persist entries. Scanning
         // stream order would also include superseded revisions.
+        let mut live = None;
         let mut visit = |persist: u32, expected: &[T]| {
-            let record = editor.source_record(persist).map_err(|_| conflict())?;
-            found.claim(persist, record, expected)
+            let record = match editor.source_record(persist) {
+                Ok(record) => record,
+                Err(_) if check != Check::All && expected == [T::Notes] => {
+                    // A dangling entry has no drawing to reserve, but its
+                    // persist ID must never become a newly inserted slide.
+                    let ids = live.get_or_insert_with(|| {
+                        editor.persist_ids().into_iter().collect::<BTreeSet<_>>()
+                    });
+                    if ids.contains(&persist) {
+                        return Err(conflict());
+                    }
+                    found.persists.insert(persist);
+                    return Ok(());
+                },
+                Err(_) => return Err(conflict()),
+            };
+            found.page(persist, record, expected, check == Check::All)
         };
         let children = &doc.record().children;
         let atom = children
@@ -119,8 +174,21 @@ impl Inventory {
             // Title masters use SlideContainer, unlike main masters.
             visit(master.persist_id(), &[T::MainMaster, T::Slide])?;
         }
+        // Reserve old IDs first, even for insertion at the start. Check
+        // every new slide against them and against earlier insertions.
+        let mut published = BTreeSet::new();
         for slide in doc.slides() {
-            visit(slide.persist_id(), &[T::Slide])?;
+            let id = slide.persist_id();
+            if check == Check::Published && staged.contains_key(&id) {
+                if !published.insert(id) {
+                    return Err(conflict());
+                }
+            } else {
+                visit(id, &[T::Slide])?;
+            }
+        }
+        if check == Check::Published && published.len() != staged.len() {
+            return Err(conflict());
         }
         if let Some(index) = doc.structure().notes_list_child_index() {
             for entry in &children.get(index).ok_or_else(conflict)?.children {
@@ -131,7 +199,12 @@ impl Inventory {
             }
         }
         for (&persist, record) in staged {
-            found.claim(persist, record, &[T::Slide])?;
+            let page = if check == Check::Published {
+                editor.source_record(persist).map_err(|_| conflict())?
+            } else {
+                record
+            };
+            found.claim(persist, page, &[T::Slide])?;
         }
         Ok(found)
     }
@@ -142,7 +215,6 @@ impl Inventory {
             .clusters
             .iter()
             .map(|&(id, _)| id)
-            .chain(self.drawings.iter().copied())
             .max()
             .unwrap_or(0)
             .checked_add(1)
@@ -158,7 +230,16 @@ impl Inventory {
             .ok_or_else(|| {
                 PackageError::ResourceLimit("PPT shape-identifier clusters are exhausted".into())
             })?;
-        if self.shapes.last().is_some_and(|&id| id >= spid_base) {
+        // Preserve the writer's next registered drawing and cluster.
+        // Never skip over a collision to manufacture a different output.
+        if self.drawings.contains(&drawing_id)
+            || self.foreign.contains(&drawing_id)
+            || self
+                .shapes
+                .range(spid_base..spid_base + CLUSTER_SIZE)
+                .next()
+                .is_some()
+        {
             return Err(conflict());
         }
         Ok(Allocation {
@@ -172,11 +253,25 @@ pub(in crate::slide_order) fn allocate(
     snapshot: &Snapshot,
     staged: &BTreeMap<u32, Vec<u8>>,
 ) -> Result<Allocation> {
-    Inventory::read(snapshot, staged)?.next()
+    Inventory::read(snapshot, staged, Check::All)?.next()
 }
 
 pub(in crate::slide_order) fn validate(snapshot: &Snapshot) -> Result<()> {
-    Inventory::read(snapshot, &BTreeMap::new()).map(drop)
+    Inventory::read(snapshot, &BTreeMap::new(), Check::All).map(drop)
+}
+
+pub(in crate::slide_order) fn allocate_blank(
+    snapshot: &Snapshot,
+    staged: &BTreeMap<u32, Vec<u8>>,
+) -> Result<Allocation> {
+    Inventory::read(snapshot, staged, Check::Inserting)?.next()
+}
+
+pub(in crate::slide_order) fn validate_insertions(
+    snapshot: &Snapshot,
+    inserted: &BTreeMap<u32, Vec<u8>>,
+) -> Result<()> {
+    Inventory::read(snapshot, inserted, Check::Published).map(drop)
 }
 
 #[cfg(test)]
@@ -185,7 +280,7 @@ pub(super) fn allocate_fixture(
     staged: &BTreeMap<u32, Vec<u8>>,
 ) -> Result<Allocation> {
     let group = drawing_group(&register_inserted_drawings(document, staged)?)?;
-    let mut found = Inventory::new(group, usize::MAX)?;
+    let mut found = Inventory::new(group, usize::MAX, Check::All)?;
     for (&id, record) in staged {
         found.claim(id, record, &[T::Slide])?;
     }
@@ -261,6 +356,47 @@ mod tests {
     }
 
     #[test]
+    fn a_free_cluster_is_usable_even_when_an_old_owner_is_missing() {
+        use crate::slide_order::Position;
+        let source = snapshot(include_bytes!(
+            "../../../../../test-data/govdocs1/ppt/213579.ppt"
+        ));
+        let broken = omit_owner(&source, 1);
+        assert!(validate(&broken).is_err());
+        let mut edit = broken.edit().unwrap();
+        edit.insert_slide(Position::new(0)).unwrap();
+        edit.insert_slide(Position::new(1)).unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(commit.snapshot().slide_count(), source.slide_count() + 2);
+        let new = drawing_group(commit.snapshot().document.bytes()).unwrap();
+        let old = drawing_group(broken.document.bytes()).unwrap();
+        assert_eq!(&new.clusters[..old.clusters.len()], old.clusters);
+        assert_eq!(new.clusters.len(), old.clusters.len() + 2);
+    }
+
+    #[test]
+    fn even_a_non_overlapping_foreign_shape_reserves_the_appended_cluster() {
+        let group = DrawingGroup {
+            spid_max: 2059,
+            csp_saved: 2,
+            cdg_saved: 1,
+            clusters: vec![(1, 2)],
+        };
+        let mut inventory = Inventory::new(group, 100, Check::Inserting).unwrap();
+        let old = super::super::slide_record(
+            0x8000_0000,
+            None,
+            Allocation {
+                drawing_id: 1,
+                spid_base: 2057,
+            },
+        )
+        .unwrap();
+        inventory.page(1, &old, &[T::Slide], false).unwrap();
+        assert!(matches!(inventory.next(), Err(Error::Refused(_))));
+    }
+
+    #[test]
     fn repeated_or_unregistered_shape_and_drawing_identifiers_are_ambiguous() {
         let group = DrawingGroup {
             spid_max: 4097,
@@ -268,7 +404,7 @@ mod tests {
             cdg_saved: 2,
             clusters: vec![(1, 2), (2, 2), (1, 2)],
         };
-        let mut inventory = Inventory::new(group, 100).unwrap();
+        let mut inventory = Inventory::new(group, 100, Check::All).unwrap();
         let slide = |drawing_id, spid_base| {
             super::super::slide_record(
                 0x8000_0000,
@@ -284,13 +420,16 @@ mod tests {
         short.clusters[0].1 = 1;
         // The background is the second shape. Its slot cannot still be free.
         assert!(matches!(
-            Inventory::new(short.clone(), 100)
+            Inventory::new(short.clone(), 100, Check::All)
                 .unwrap()
                 .claim(1, &slide(1, 1024), &[T::Slide]),
             Err(Error::Refused(_))
         ));
         short.clusters[0].1 = CLUSTER_SIZE + 1;
-        assert!(matches!(Inventory::new(short, 100), Err(Error::Refused(_))));
+        assert!(matches!(
+            Inventory::new(short, 100, Check::All),
+            Err(Error::Refused(_))
+        ));
         inventory.claim(1, &slide(1, 1024), &[T::Slide]).unwrap();
         assert!(matches!(
             inventory.claim(2, &slide(1, 3072), &[T::Slide]),

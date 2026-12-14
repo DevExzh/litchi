@@ -3029,7 +3029,7 @@ impl Transaction {
             },
         };
         require_master(&self.document, master_id)?;
-        let allocation = blank::allocate(&self.working, &self.inserted_records)?;
+        let allocation = blank::allocate_blank(&self.working, &self.inserted_records)?;
         let record = blank::slide_record(master_id, color_scheme, allocation)?;
         let payload = SlidePayload {
             group: blank::slide_list_group(),
@@ -3093,6 +3093,19 @@ impl Transaction {
     /// stages its slide-list group and persisted record.
     fn insert_payload(&mut self, position: Position, payload: SlidePayload) -> Result<()> {
         let persist_id = next_persist_id(&self.working, &self.inserted_records)?;
+        // A notes entry can survive deletion of its persisted page. Never
+        // let an inserted slide take that reference, even transiently.
+        let doc = &self.working.document;
+        if let Some(index) = doc.structure().notes_list_child_index() {
+            for entry in &doc.record().children[index].children {
+                if read_payload_u32(&entry.data, 0)? == persist_id {
+                    return Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: "drawing",
+                        reason: "the new slide would reuse a persist ID referenced by a notes page",
+                    }));
+                }
+            }
+        }
         let slide_id = next_slide_id(&self.document)?;
         let mut group = payload.group;
         rewrite_slide_persist(&mut group, persist_id, slide_id)?;
@@ -3235,7 +3248,7 @@ impl Transaction {
             .into());
         }
         if !self.inserted_records.is_empty() {
-            blank::validate(&snapshot)?;
+            blank::validate_insertions(&snapshot, &self.inserted_records)?;
         }
         validate_transferred_pictures(&snapshot, &self.inserted_pictures)?;
         let structural_before = StructuralArtifact::structural_source(&source, &working);
@@ -3414,7 +3427,7 @@ impl Transaction {
             .into());
         }
         if !self.inserted_records.is_empty() {
-            blank::validate(&snapshot)?;
+            blank::validate_insertions(&snapshot, &self.inserted_records)?;
         }
         validate_transferred_pictures(&snapshot, &self.inserted_pictures)?;
         let structural_before = if StructuralArtifact::retains_structural_source(&source, &working)

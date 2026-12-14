@@ -98,3 +98,35 @@ fn stale_drawing_directories_reject_all_three_insertions() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires GovDocs1 presentations in LITCHI_PPT_CORPUS"]
+fn new_slide_cannot_take_an_unresolved_notes_reference() {
+    let directory = std::path::PathBuf::from(std::env::var_os("LITCHI_PPT_CORPUS").unwrap());
+    for name in ["423164.ppt", "548081.ppt", "790744.ppt", "417369.ppt"] {
+        let source = Package::from_bytes(&std::fs::read(directory.join(name)).unwrap()).unwrap();
+        assert_atomic_refusal(&source, 0, "blank");
+    }
+}
+
+#[test]
+fn a_restored_slide_must_own_its_shape_id_range() {
+    let source =
+        Package::from_bytes(include_bytes!("../../../test-data/ole/ppt/text_shapes.ppt")).unwrap();
+    let first = Position::new(0);
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(first).unwrap();
+    let target = edit.commit().unwrap().into_package();
+    let before = target.to_bytes().unwrap();
+    let plan = target.plan_transfer_from(&source, first).unwrap();
+    let mut edit = target.edit().unwrap();
+    edit.insert_transfer(first, &plan).unwrap();
+    let error = edit.commit().unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("does not own the range of shape IDs"),
+        "{error}"
+    );
+    assert!(target.to_bytes().unwrap() == before);
+}
