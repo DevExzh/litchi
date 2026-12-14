@@ -6712,7 +6712,7 @@ pub mod series {
     /// Declared by odc, odp.
     pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 
-    /// `smooth` (bool), scoped to the `series` element.
+    /// `smooth` (bool, read only), scoped to the `series` element.
     /// Declared by xlsb, xlsx.
     pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 
