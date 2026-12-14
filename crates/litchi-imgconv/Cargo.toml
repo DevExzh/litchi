@@ -19,8 +19,21 @@ base64       = { workspace = true }
 bytes        = { workspace = true }
 flate2       = { workspace = true }
 image        = { workspace = true, features = [
-    "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm",
-    "qoi", "rayon", "tga", "tiff", "webp",
+    "bmp",
+    "dds",
+    "exr",
+    "ff",
+    "gif",
+    "hdr",
+    "ico",
+    "jpeg",
+    "png",
+    "pnm",
+    "qoi",
+    "rayon",
+    "tga",
+    "tiff",
+    "webp",
 ] }
 litchi-codepage = { workspace = true }
 litchi-core  = { workspace = true }
