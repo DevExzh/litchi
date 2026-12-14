@@ -1752,6 +1752,54 @@ fn tcpr_rank(local: &[u8]) -> u8 {
     }
 }
 
+/// A bullet or cell edge may carry vendor markup below the property itself.
+/// Only discard the simple DrawingML forms understood by these writers.
+/// The allowed child graph has bounded depth.
+fn check_property_removal(
+    xml: &[u8],
+    parent: &Node,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<()> {
+    if parent.empty {
+        return Ok(());
+    }
+    let scope = child_scope(xml, parent, inherited)?;
+    for kid in children(xml, parent)? {
+        let supported = matches!(
+            (parent.local(xml), kid.local(xml)),
+            (b"buBlip", b"blip")
+                | (
+                    b"lnL" | b"lnR" | b"lnT" | b"lnB",
+                    b"noFill"
+                        | b"solidFill"
+                        | b"prstDash"
+                        | b"round"
+                        | b"bevel"
+                        | b"miter"
+                        | b"headEnd"
+                        | b"tailEnd"
+                )
+                | (
+                    b"solidFill",
+                    b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr" | b"scrgbClr" | b"hslClr"
+                )
+        );
+        let member = match scope.as_deref() {
+            Some(scope) => drawing_member(xml, &kid, scope)?,
+            None => true,
+        };
+        if !supported || !member {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_text_properties",
+                "replacing the list or cell border would discard unrecognized content",
+            ));
+        }
+        check_property_removal(xml, &kid, scope.as_deref())?;
+    }
+    Ok(())
+}
+
 /// A requested change to the children of a properties element: replace
 /// every child of `rank` with `bytes` (or remove them for `None`).
 struct ChildChange {
@@ -1794,6 +1842,24 @@ fn rewrite_scoped_properties(
             _ => false,
         };
         if !same || matching.next().is_some() {
+            // In-place line edits splice only the requested line properties.
+            // A clear removes the entire edge, including nested content.
+            for (index, kid) in kids
+                .iter()
+                .filter(|k| rank(k.local(element)) == change.rank)
+                .enumerate()
+            {
+                let removing = index > 0 || change.bytes.is_none();
+                if matches!(
+                    kid.local(element),
+                    b"buBlip" | b"buFont" | b"buFontTx" | b"buNone" | b"buChar" | b"buAutoNum"
+                ) || (removing
+                    && matches!(kid.local(element), b"lnL" | b"lnR" | b"lnT" | b"lnB"))
+                    || matches!(node.local(element), b"lnL" | b"lnR" | b"lnT" | b"lnB")
+                {
+                    check_property_removal(element, kid, child_scope.as_ref())?;
+                }
+            }
             pending.push(change);
         }
     }

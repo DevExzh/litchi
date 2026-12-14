@@ -2140,3 +2140,50 @@ fn warning_mode_never_retries_a_group_hyperlink_without_its_geometry_or_name() {
         }
     }
 }
+
+#[test]
+fn list_replacement_and_border_clearing_preserve_opaque_content() {
+    use litchi_ops::PropValue;
+    let pristine = fixture("ooxml/pptx/shapes.pptx");
+    for payload in [
+        r#"<a:extLst><a:ext uri="urn:audit"><v:content xmlns:v="urn:vendor">KEEPME</v:content></a:ext></a:extLst>"#,
+        r#"<v:solidFill xmlns:v="urn:vendor">KEEPME</v:solidFill>"#,
+        "<a:unknown>KEEPME</a:unknown>",
+    ] {
+        let bytes = rewrite(&pristine, |part, xml| {
+            (part == "ppt/slides/slide1.xml").then(||xml.replacen(
+                "<a:p><a:r>",
+                &format!(r#"<a:p><a:pPr><a:buBlip><a:blip r:embed="rId2">{payload}</a:blip></a:buBlip></a:pPr><a:r>"#),1))
+        });
+        for file in owners(&bytes) {
+            for value in ["numbered", "bullet", "none"] {
+                refuses_position(
+                    &file,
+                    SHAPE,
+                    Some(Props::new().with(Key::wire("list"), value)),
+                );
+            }
+        }
+        for (tag, edge) in [
+            ("lnL", "left"),
+            ("lnR", "right"),
+            ("lnT", "top"),
+            ("lnB", "bottom"),
+        ] {
+            let bytes = rewrite(&pristine, |part, xml| {
+                (part == "ppt/slides/slide1.xml").then(||xml.replacen(
+                    "<a:tcPr/>",
+                    &format!(r#"<a:tcPr><a:{tag} w="12700"><a:solidFill><a:srgbClr val="778899"/></a:solidFill>{payload}</a:{tag}></a:tcPr>"#),1))
+            });
+            for file in owners(&bytes) {
+                for key in [format!("border.{edge}"), "border.all".to_owned()] {
+                    refuses_position(
+                        &file,
+                        CELL,
+                        Some(Props::new().with(Key::wire(key.as_str()), PropValue::Null)),
+                    );
+                }
+            }
+        }
+    }
+}
