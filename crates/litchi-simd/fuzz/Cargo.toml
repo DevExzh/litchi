@@ -1,0 +1,38 @@
+[package]
+name = "litchi-simd-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+litchi-simd = { path = ".." }
+litchi-core = { path = "../../litchi-core" }
+xml-minifier = { path = "../../xml-minifier" }
+
+[[bin]]
+name = "xml_escape"
+path = "fuzz_targets/xml_escape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xml_attributes"
+path = "fuzz_targets/xml_attributes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "byte_kernels"
+path = "fuzz_targets/byte_kernels.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

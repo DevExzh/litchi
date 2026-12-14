@@ -490,6 +490,8 @@ dependencies = [
  "chrono",
  "fast-float2",
  "libc",
+ "litchi-simd",
+ "memchr",
  "rand",
  "serde",
  "serde_json",
@@ -574,6 +576,10 @@ dependencies = [
  "libfuzzer-sys",
  "litchi-pptx",
 ]
+
+[[package]]
+name = "litchi-simd"
+version = "0.1.0"
 
 [[package]]
 name = "litchi-slide"

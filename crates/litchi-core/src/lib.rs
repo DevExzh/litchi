@@ -34,6 +34,7 @@ pub mod selector;
 pub mod shapes;
 pub mod sheet;
 pub mod simd;
+pub use litchi_simd::{hex_fmt, hex_fmt_lower};
 pub mod source;
 pub mod style;
 /// Bounded semantic plain-text output to sequential sinks.

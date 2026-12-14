@@ -103,8 +103,8 @@ fn parse_selected(xml: &[u8]) -> Result<Option<Settings>> {
 
     loop {
         let decoder = reader.decoder();
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
-        let resolver = reader.resolver().clone();
+        let event = reader.read_event().map_err(xml_error)?;
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
             Event::Start(element) => {

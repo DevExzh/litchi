@@ -138,9 +138,9 @@ pub fn parse_outline_properties(xml: &[u8]) -> Result<Option<OutlineProperties>>
             return Err(invalid("worksheet XML exceeds event limit"));
         }
         let decoder = reader.decoder();
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         reject_unsafe_event(&event)?;
-        let resolver = reader.resolver().clone();
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
             Event::Start(element) => {
@@ -154,12 +154,12 @@ pub fn parse_outline_properties(xml: &[u8]) -> Result<Option<OutlineProperties>>
                     return Err(invalid("worksheet XML nesting is too deep"));
                 }
                 let was_root = parser.stack.is_empty();
-                parser.start(&namespace, &element, decoder, &resolver)?;
+                parser.start(&namespace, &element, decoder, resolver)?;
                 if was_root {
                     phase = RootPhase::Open;
                 }
             },
-            Event::Empty(element) => parser.empty(&namespace, &element, decoder, &resolver)?,
+            Event::Empty(element) => parser.empty(&namespace, &element, decoder, resolver)?,
             Event::End(element) => {
                 parser.end(element.local_name().as_ref())?;
                 if parser.stack.is_empty() {
