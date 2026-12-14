@@ -31,17 +31,12 @@ fn scan_links(
     visit: &mut impl FnMut(&Hyperlink),
 ) -> Result<()> {
     let sheet = &owner.sheets[sheet_index];
-    // A cell cursor has already validated the framing and bounded the
-    // link records. A direct lookup can instead walk the frame headers.
-    let check = owner
-        .cursor_checks
-        .get(sheet_index)
-        .and_then(std::sync::OnceLock::get);
-    let (start, end) = match check {
-        Some(check) => match check.link_span {
-            Some(span) => span,
-            None => return finish_scan(owner, None),
-        },
+    // A cell lookup has already framed the sheet through EOF. Only an
+    // independent link visit before any cell scan needs the whole range.
+    let checked = sheet.link_span.get();
+    let (start, end) = match checked {
+        Some(Some(span)) => *span,
+        Some(None) => return finish_scan(owner, None),
         None => (sheet.start, sheet.end),
     };
     let refs = owner
@@ -59,7 +54,7 @@ fn scan_links(
         None,
         &mut chain,
     )?;
-    if check.is_none() {
+    if checked.is_none() {
         let frame = scan.next_frame()?;
         if frame.kind != BOF {
             return Err(super::SourceBackedError::InvalidData(
