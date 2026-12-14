@@ -307,6 +307,12 @@ impl Node {
                 Some("xdr")
             },
             Some("http://schemas.openxmlformats.org/markup-compatibility/2006")
+                if purpose == Purpose::ChartLinks
+                    && matches!(local, "AlternateContent" | "Choice" | "Fallback") =>
+            {
+                Some("mc")
+            },
+            Some("http://schemas.openxmlformats.org/markup-compatibility/2006")
                 if local == "AlternateContent" =>
             {
                 // Excel emits an unrelated chart style choice at the root.

@@ -405,6 +405,77 @@ impl Series {
     }
 }
 
+impl Node {
+    // Compatibility containers affect which object a consumer displays,
+    // but they do not introduce an owner. Keep them in the namespace path
+    // and inspect all alternatives, including those another reader skips.
+    fn collect_chart_links<'a>(
+        &'a self,
+        path: &mut Vec<&'a Node>,
+        ids: &mut Vec<String>,
+    ) -> Result<()> {
+        if self.name == "c:chart" {
+            let mut parents = path.iter().rev().filter(|node| {
+                !matches!(
+                    node.name.as_str(),
+                    "mc:AlternateContent" | "mc:Choice" | "mc:Fallback"
+                )
+            });
+            let data = parents.next().ok_or(Unsupported)?;
+            if data.name != "a:graphicData"
+                || data.attr("uri")
+                    != Some("http://schemas.openxmlformats.org/drawingml/2006/chart")
+                || parents.next().is_none_or(|n| n.name != "a:graphic")
+                || parents.next().is_none_or(|n| n.name != "xdr:graphicFrame")
+                || parents.next().is_none_or(|n| {
+                    !matches!(
+                        n.name.as_str(),
+                        "xdr:oneCellAnchor" | "xdr:twoCellAnchor" | "xdr:absoluteAnchor"
+                    )
+                })
+                || parents.next().is_none_or(|n| n.name != "xdr:wsDr")
+                || parents.next().is_some()
+            {
+                return Err(Unsupported);
+            }
+            let mut id = None;
+            for (key, value) in &self.attrs {
+                let Some((prefix, "id")) = key.split_once(':') else {
+                    continue;
+                };
+                let declaration = format!("xmlns:{prefix}");
+                let binding = self
+                    .attr(&declaration)
+                    .or_else(|| path.iter().rev().find_map(|n| n.attr(&declaration)));
+                if matches!(
+                    binding,
+                    Some(
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                            | "http://purl.oclc.org/ooxml/officeDocument/relationships"
+                    )
+                ) && id.replace(value).is_some()
+                {
+                    return Err(Unsupported);
+                }
+            }
+            ids.push(id.filter(|v| !v.is_empty()).ok_or(Unsupported)?.clone());
+        }
+        let first = ids.len();
+        path.push(self);
+        for child in &self.children {
+            child.collect_chart_links(path, ids)?;
+        }
+        path.pop();
+        if self.name == "xdr:graphicFrame" && ids.len() > first + 1 {
+            if ids[first..].iter().any(|id| *id != ids[first]) {
+                return Err(Unsupported);
+            }
+            ids.truncate(first + 1);
+        }
+        Ok(())
+    }
+}
+
 impl Layout {
     fn plot(&mut self) -> Result<&mut Node> {
         let root = self.root.as_mut().ok_or(Unsupported)?;
@@ -423,47 +494,7 @@ impl Layout {
             return Err(Unsupported);
         }
         let mut ids = Vec::new();
-        for anchor in &root.children {
-            if !matches!(
-                anchor.name.as_str(),
-                "xdr:oneCellAnchor" | "xdr:twoCellAnchor" | "xdr:absoluteAnchor"
-            ) {
-                continue;
-            }
-            let Some(frame) = anchor.child("xdr:graphicFrame")? else {
-                continue;
-            };
-            let graphic = frame.child("a:graphic")?.ok_or(Unsupported)?;
-            let data = graphic.child("a:graphicData")?.ok_or(Unsupported)?;
-            let Some(chart) = data.child("c:chart")? else {
-                continue;
-            };
-            if data.attr("uri") != Some("http://schemas.openxmlformats.org/drawingml/2006/chart") {
-                return Err(Unsupported);
-            }
-            let mut id = None;
-            for (key, value) in &chart.attrs {
-                let Some((prefix, "id")) = key.split_once(':') else {
-                    continue;
-                };
-                // Declarations apply to their own start tag and shadow ancestors.
-                let declaration = format!("xmlns:{prefix}");
-                let binding = [chart, data, graphic, frame, anchor, root]
-                    .into_iter()
-                    .find_map(|node| node.attr(&declaration));
-                if matches!(
-                    binding,
-                    Some(
-                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-                            | "http://purl.oclc.org/ooxml/officeDocument/relationships"
-                    )
-                ) && id.replace(value).is_some()
-                {
-                    return Err(Unsupported);
-                }
-            }
-            ids.push(id.filter(|v| !v.is_empty()).ok_or(Unsupported)?.clone());
-        }
+        root.collect_chart_links(&mut Vec::new(), &mut ids)?;
         Ok(ids)
     }
 

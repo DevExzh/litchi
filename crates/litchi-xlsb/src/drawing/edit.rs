@@ -443,20 +443,34 @@ impl Edit {
         let bytes = self.staged.blob(&worksheet)?;
         let limits = self.staged.raw_limits();
         let layout = SheetLayout::scan_with_limits(bytes, limits)?;
-        if layout.alternate_contains(bytes, limits, kind::DRAWING)? {
-            return Err(unsupported_drawing());
+        // On the established chart path an alternate record can still
+        // select the same single physical drawing. Inspect every branch
+        // and require agreement before allowing a chart-only edit.
+        let mut selected = None;
+        for unit in layout
+            .units_of(kind::DRAWING)
+            .chain(layout.units_of(kind::AC_BEGIN))
+            .chain(layout.units_of(kind::FRT_BEGIN))
+        {
+            for record in crate::raw::Records::new(&bytes[unit.span.clone()], limits) {
+                let record = record?;
+                if record.kind() != kind::DRAWING {
+                    continue;
+                }
+                if policy == LinkPolicy::Renderable
+                    && (unit.kind != kind::DRAWING || selected.is_some())
+                {
+                    return Err(unsupported_drawing());
+                }
+                let id = crate::raw::Cursor::new(record.payload(), "BrtDrawing", limits)
+                    .read_wide_string()?;
+                if selected.as_ref().is_some_and(|prior| *prior != id) {
+                    return Err(unsupported_drawing());
+                }
+                selected = Some(id);
+            }
         }
-        let mut units = layout.units_of(kind::DRAWING);
-        let unit = units.next().ok_or_else(unsupported_drawing)?;
-        if units.next().is_some() {
-            return Err(unsupported_drawing());
-        }
-        let record = crate::raw::Records::new(&bytes[unit.span.clone()], limits)
-            .next()
-            .transpose()?
-            .ok_or_else(unsupported_drawing)?;
-        let id =
-            crate::raw::Cursor::new(record.payload(), "BrtDrawing", limits).read_wide_string()?;
+        let id = selected.ok_or_else(unsupported_drawing)?;
         let rels = package.get_part(&worksheet)?.rels();
         let link = rels
             .get(&id)

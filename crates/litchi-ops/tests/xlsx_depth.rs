@@ -2101,3 +2101,49 @@ fn reading_chart_links_through_aliases_keeps_drawing_markup_untouched() {
         }
     }
 }
+
+#[test]
+fn a_single_chart_target_inside_compatibility_markup_still_supports_legend_edits() {
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    let source = chart_book(FileFormat::Xlsb);
+    let by_xml = change_xml(&source, DRAWING, |xml| {
+        xml.replacen(
+        "<a:graphicData ",r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:f="urn:future" Requires="f"/><m:Fallback><a:graphicData "#,1)
+        .replacen("</a:graphicData>","</a:graphicData></m:Fallback></m:AlternateContent>",1)
+    });
+    let by_record = replace_blob(&source, "/xl/worksheets/sheet1.bin", |bytes| {
+        let mut out = Vec::new();
+        let mut writer = Encoder::new(&mut out, Limits::DEFAULT);
+        let mut found = false;
+        for record in Records::new(bytes, Limits::DEFAULT) {
+            let record = record.unwrap();
+            if record.kind() == kind::DRAWING {
+                writer
+                    .write_record(kind::AC_BEGIN, &[1, 0, 2, 14, 0, 128])
+                    .unwrap();
+                found = true;
+            }
+            writer
+                .write_record(record.kind(), record.payload())
+                .unwrap();
+            if record.kind() == kind::DRAWING {
+                writer.write_record(kind::AC_END, &[]).unwrap();
+            }
+        }
+        assert!(found);
+        out
+    });
+    let hide = |book: &File| {
+        book.set("/Line_013/chart[1]", props! {Key::wire("legend")=>"none"})
+            .unwrap()
+    };
+    let expected = part_bytes(&hide(&source), "/xl/charts/chart1.xml");
+    for file in [by_xml, litchi_ops::open_bytes(by_record).unwrap()] {
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let input = reopen(&file, mode);
+            let output = hide(&input);
+            assert_eq!(part_bytes(&output, "/xl/charts/chart1.xml"), expected);
+            assert_eq!(part_bytes(&output, DRAWING), part_bytes(&input, DRAWING));
+        }
+    }
+}
