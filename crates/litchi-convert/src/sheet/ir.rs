@@ -77,99 +77,13 @@ pub(crate) fn convert(
     let mut recorder = Recorder::new(options);
     #[cfg(feature = "ods")]
     if target == FileFormat::Ods {
+        if options.on_loss == crate::OnLoss::Fail && source != FileFormat::Xlsx {
+            return Err(super::ods::strict::binary(source));
+        }
         recorder.track_dropped_categories();
     }
     let workbook = read(source, target, input, &mut recorder)?;
     write(workbook, source, target, recorder)
-}
-
-/// Strict ODS exports use the ordinary serializer, restricted to plain
-/// numeric cells. A cached result cannot verify a formula after Calc
-/// recalculates it, and an Excel format is not a portable display string.
-#[cfg(feature = "ods")]
-#[cold]
-fn check_display(book: &Workbook, source: FileFormat) -> Result<()> {
-    use super::model::{Alignment, Color, Script, Underline, Value};
-    use crate::Category;
-    use litchi_sheet::formula::{Expr, Target};
-    let refuse = |category| crate::route::unverified(source, FileFormat::Ods, category);
-    let styles = &book.styles;
-    if !styles.number_formats.is_empty()
-        || styles
-            .cell_xfs
-            .iter()
-            .chain(&styles.style_xfs)
-            .any(|xf| xf.number_format != 0)
-        || book
-            .sheets
-            .iter()
-            .any(|sheet| !sheet.conditional_formats.is_empty())
-    {
-        return Err(refuse(Category::NumberFormats));
-    }
-    if styles.fonts.iter().any(|font| {
-        font.name != "Calibri"
-            || font.height != 220
-            || font.bold
-            || font.italic
-            || font.strike
-            || font.outline
-            || font.shadow
-            || font.underline != Underline::None
-            || font.script != Script::Baseline
-            || font.color != Color::Auto
-    }) {
-        return Err(refuse(Category::Fonts));
-    }
-    if styles
-        .cell_xfs
-        .iter()
-        .any(|xf| xf.alignment != Alignment::default())
-    {
-        return Err(refuse(Category::CellStyles));
-    }
-    for sheet in &book.sheets {
-        // The XLSX name still has its OOXML spelling. Decoding only the tab
-        // would leave references and escaped literal underscores ambiguous.
-        if source == FileFormat::Xlsx
-            && sheet.name.as_bytes().windows(7).any(|word| {
-                matches!(word, [b'_', b'x' | b'X', _, _, _, _, b'_'])
-                    && word[2..6].iter().all(u8::is_ascii_hexdigit)
-            })
-        {
-            return Err(refuse(Category::Other));
-        }
-        if sheet.default_column_width.is_some()
-            || !sheet.columns.is_empty()
-            || !sheet.rows.is_empty()
-            || !sheet.merges.is_empty()
-        {
-            return Err(refuse(Category::Dimensions));
-        }
-        for cell in &sheet.cells {
-            if cell.formula.is_some() {
-                return Err(refuse(Category::Formulas));
-            }
-            // On the default grid, longer General values can be rounded
-            // or printed in scientific notation in just one of the files.
-            // Count the sign and decimal separator as well as the digits.
-            match cell.value {
-                Value::Blank => {},
-                Value::Number(value) if value.is_finite() && value.to_string().len() <= 7 => {},
-                Value::Number(_) => return Err(refuse(Category::Dimensions)),
-                _ => return Err(refuse(Category::Cells)),
-            }
-        }
-    }
-    // A direct reference is emitted as a named range. Do not feed an
-    // expression containing bracketed cell addresses to the name scanner.
-    if book.names.iter().any(|name| {
-        !matches!(name.formula.as_ref(), Some(Expr::Reference(reference))
-            if matches!(reference.target, Target::Cell(_) | Target::Area(..)))
-    }) {
-        return Err(refuse(Category::DefinedNames));
-    }
-    Ok(())
 }
 
 /// Reads `input` as `source` into the workbook model, recording what the
@@ -262,9 +176,6 @@ fn write(
                     super::names::Target::OpenFormula,
                     &mut recorder,
                 )?;
-            }
-            if options.on_loss == crate::OnLoss::Fail {
-                check_display(&workbook, source)?;
             }
             let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
             Ok(recorder.finish(bytes))

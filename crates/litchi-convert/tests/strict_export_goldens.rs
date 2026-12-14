@@ -161,7 +161,7 @@ fn supplemental_metadata_does_not_reject_readable_workbooks() {
         for verify in [true, false] {
             assert_eq!(
                 outcome(&input, FileFormat::Ods, verify),
-                outcome(&plain, FileFormat::Ods, verify),
+                "unverified",
                 "{xml}"
             );
         }
@@ -186,7 +186,7 @@ fn assert_unverified(input: &[u8], category: litchi_convert::Category) {
         assert_eq!(finding.category, category);
         assert!(matches!(
             finding.reason,
-            litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. }
+            litchi_convert::Reason::UnmappedSourceItem { .. }
         ));
     }
 }
@@ -302,7 +302,7 @@ fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
         Err(Error::LossRefused { finding })
             if matches!(
                 finding.reason,
-                litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. }
+                litchi_convert::Reason::UnmappedSourceItem { .. }
             ) =>
         {
             "unverified".into()
@@ -441,4 +441,129 @@ fn a_column_label_matching_the_defined_name_is_a_range_not_a_cycle() {
     .unwrap();
     assert_eq!(fingerprint(&ordinary.output), "2457:3887a852f16fd167");
     assert_eq!(strict.output, ordinary.output);
+}
+
+fn replace_xml(path: &str, original: &str, replacement: &str) -> Vec<u8> {
+    let mut pkg =
+        OpcPackage::from_bytes(&workbook("number", "9876543", ""), Default::default()).unwrap();
+    let part = pkg.get_part_mut(&PackURI::new(path).unwrap()).unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    assert!(xml.contains(original));
+    part.set_blob(xml.replacen(original, replacement, 1).into_bytes());
+    PackageWriter::to_bytes(&pkg).unwrap()
+}
+
+fn require_item(input: &[u8], name: &str) {
+    for verify in [true, false] {
+        let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+        let Err(Error::LossRefused { finding }) = convert(input, FileFormat::Ods, &options) else {
+            panic!("expected refusal for {name}");
+        };
+        assert!(
+            matches!(&finding.reason,litchi_convert::Reason::UnmappedSourceItem{name:item} if item.contains(name)),
+            "{name}: {finding:?}"
+        );
+    }
+}
+
+#[test]
+fn strict_print_admission_names_the_unverified_source_item() {
+    const TAB: &str = "/xl/worksheets/sheet1.xml";
+    const STYLES: &str = "/xl/styles.xml";
+    const BOOK: &str = "/xl/workbook.xml";
+    for (name, path, before, after) in [
+        (
+            "_xlnm.Print_Area",
+            BOOK,
+            "</workbook>",
+            r#"<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">April!A2:B2</definedName></definedNames></workbook>"#,
+        ),
+        (
+            "_xlnm.Print_Titles",
+            BOOK,
+            "</workbook>",
+            r#"<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">April!$1:$2</definedName></definedNames></workbook>"#,
+        ),
+        (
+            "printOptions",
+            TAB,
+            "</worksheet>",
+            r#"<printOptions headings="1"/></worksheet>"#,
+        ),
+        (
+            "pageMargins",
+            TAB,
+            "</worksheet>",
+            r#"<pageMargins left="0" right="0" top="0" bottom="0" header="0" footer="0"/></worksheet>"#,
+        ),
+        (
+            "pageSetup",
+            TAB,
+            "</worksheet>",
+            r#"<pageSetup orientation="landscape"/></worksheet>"#,
+        ),
+        (
+            "@r=17",
+            TAB,
+            r#"<row r="1"><c r="A1""#,
+            r#"<row r="17"><c r="A17""#,
+        ),
+        ("@r=D1", TAB, r#"<c r="A1""#, r#"<c r="D1""#),
+        (
+            "@spans",
+            TAB,
+            r#"<row r="1">"#,
+            r#"<row r="1" spans="1:3">"#,
+        ),
+        (
+            "cellStyleXfs",
+            STYLES,
+            r#"borderId="0"/></cellStyleXfs>"#,
+            r#"borderId="0"><alignment horizontal="right" indent="2"/></xf></cellStyleXfs>"#,
+        ),
+        (
+            "@applyAlignment",
+            STYLES,
+            r#"borderId="0"/></cellStyleXfs>"#,
+            r#"borderId="0" applyAlignment="1"><alignment horizontal="right" indent="2"/></xf></cellStyleXfs>"#,
+        ),
+        (
+            "@applyFill",
+            STYLES,
+            r#"xfId="0"/></cellXfs>"#,
+            r#"xfId="0" applyFill="0"/></cellXfs>"#,
+        ),
+        (
+            "patternFill",
+            STYLES,
+            r#"<patternFill patternType="none"/>"#,
+            r#"<patternFill patternType="solid"><fgColor rgb="FF00DD11"/></patternFill>"#,
+        ),
+        (
+            "@borderId",
+            STYLES,
+            r#"borderId="0" xfId="0""#,
+            r#"borderId="1" xfId="0""#,
+        ),
+        (
+            "@customFormat",
+            TAB,
+            r#"<row r="1">"#,
+            r#"<row r="1" customFormat="1">"#,
+        ),
+    ] {
+        require_item(&replace_xml(path, before, after), name);
+    }
+}
+
+#[test]
+fn strict_print_admission_checks_parts_outside_the_workbook_relationships() {
+    let mut pkg = OpcPackage::from_bytes(&workbook("number", "7", ""), Default::default()).unwrap();
+    part(
+        &mut pkg,
+        "/xl/unsupported.xml",
+        "application/xml",
+        "<unknown/>".into(),
+    );
+    require_item(&PackageWriter::to_bytes(&pkg).unwrap(), "unsupported.xml");
 }

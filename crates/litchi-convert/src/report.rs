@@ -615,6 +615,11 @@ pub enum Reason {
         /// The cache, view or layout feature that prevented conversion.
         detail: &'static str,
     },
+    /// An explicit source item is outside the verified conversion subset.
+    UnmappedSourceItem {
+        /// Qualified element, attribute or RTF control with its source context.
+        name: String,
+    },
     /// A top-level compound-file stream or storage was left out of the output.
     OmittedCompoundEntry {
         /// Entry name in the source root storage.

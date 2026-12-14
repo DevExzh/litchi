@@ -1,118 +1,226 @@
-//! Source checks for strict Excel to ODS conversion. The authoring workbook
-//! no longer has the original XML spelling of a numeric cell.
+//! Source grammar for strict Excel-to-ODS export. The projected workbook
+//! cannot account for source fields discarded before conversion.
+mod package;
+mod styles;
+mod xml;
 
-use crate::{Category, FileFormat, Result};
-use litchi_ooxml_common::xml::unqualified_attribute_value;
-use litchi_opc::{OpcPackage, constants::content_type};
-use quick_xml::{Reader, events::Event};
+use crate::{Category, Error, Finding, Location, Reason};
+use xml::Element;
+
+const SHEET_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const SHEET: &str = "/xl/worksheets/sheet1.xml";
+const WORKBOOK: &str = "/xl/workbook.xml";
+const STYLES: &str = "/xl/styles.xml";
+// The entire occupied rectangle, including gaps, must fit on a single
+// page at both the default and explicit dimensions tested in Calc.
+const ROWS: usize = 16;
+
+type Check<T> = Result<T, Item>;
+struct Item {
+    name: String,
+    category: Category,
+}
+impl Item {
+    fn new(name: impl AsRef<str>) -> Self {
+        Self {
+            name: name.as_ref().chars().take(192).collect(),
+            category: Category::Other,
+        }
+    }
+    fn in_part(mut self, part: &str, category: Category) -> Self {
+        self.name = format!("{part} / {}", self.name);
+        if self.category == Category::Other {
+            self.category = category;
+        }
+        self
+    }
+    fn error(self) -> Error {
+        Error::LossRefused {
+            finding: Box::new(Finding::degraded(
+                self.category,
+                Location::Document,
+                Reason::UnmappedSourceItem { name: self.name },
+            )),
+        }
+    }
+}
 
 #[cold]
-pub(super) fn check_worksheets(pkg: &OpcPackage, expected: usize) -> Result<()> {
-    let refuse = |category| crate::route::unverified(FileFormat::Xlsx, FileFormat::Ods, category);
-    // Part iteration order is unspecified. Check every worksheet before
-    // evaluating the font table so a workbook with both problems has one
-    // stable first finding, regardless of the output verification setting.
-    let mut checked = 0;
-    for part in pkg
-        .iter_parts()
-        .filter(|p| p.content_type() == content_type::SML_WORKSHEET)
-    {
-        if !pkg
-            .get_part(part.partname())
-            .is_ok_and(|raw| plain_values(raw.blob()))
-        {
-            return Err(refuse(Category::Cells));
-        }
-        checked += 1;
-    }
-    if checked != expected {
-        return Err(refuse(Category::Cells));
-    }
+pub(in crate::sheet) fn admit(pkg: &litchi_opc::OpcPackage) -> crate::Result<()> {
+    package::inspect(pkg).map_err(Item::error)
+}
 
-    let mut styles = pkg
-        .iter_parts()
-        .filter(|p| p.content_type() == content_type::SML_STYLES);
-    let Some(part) = styles.next() else {
-        return Err(refuse(Category::Fonts));
-    };
-    if styles.next().is_some()
-        || !pkg
-            .get_part(part.partname())
-            .is_ok_and(|raw| plain_font(raw.blob()))
-    {
-        return Err(refuse(Category::Fonts));
+pub(in crate::sheet) fn binary(source: crate::FileFormat) -> Error {
+    Item::new(format!("{source:?} binary workbook")).error()
+}
+
+fn sheet_root(root: &Element, tag: &str) -> Check<()> {
+    root.root(tag, SHEET_NS)?;
+    root.fields(&["xmlns", "xmlns:r"])?;
+    if root.attr("xmlns:r").is_some_and(|ns| ns != REL_NS) {
+        return Err(root.field("xmlns:r"));
     }
     Ok(())
 }
 
-/// Excel column units depend on the Normal font, which can differ from
-/// the fonts in the cell model. Require a single explicit, unscaled face
-/// so the style parent and the cell cannot pick different metrics.
-fn plain_font(xml: &[u8]) -> bool {
-    let mut reader = Reader::from_reader(xml);
-    let mut in_font = false;
-    let (mut name, mut size) = (false, false);
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(tag)) if tag.local_name().as_ref() == b"font" => {
-                if in_font || name || size {
-                    return false;
-                }
-                in_font = true;
-            },
-            Ok(Event::Empty(tag)) if tag.local_name().as_ref() == b"font" => return false,
-            Ok(Event::End(tag)) if tag.local_name().as_ref() == b"font" => {
-                if !name || !size {
-                    return false;
-                }
-                in_font = false;
-            },
-            Ok(Event::Start(tag) | Event::Empty(tag)) if in_font => {
-                let Ok(Some(value)) = unqualified_attribute_value(&tag, b"val", reader.decoder())
-                else {
-                    return false;
-                };
-                match tag.local_name().as_ref() {
-                    b"name" if !name && value == "Calibri" => name = true,
-                    b"sz" if !size && value.parse::<f64>() == Ok(11.0) => size = true,
-                    _ => return false,
-                }
-            },
-            Ok(Event::Eof) => return !in_font && name && size,
-            Ok(_) => {},
-            Err(_) => return false,
-        }
+fn workbook(root: &Element, sheet_id: &str) -> Check<()> {
+    sheet_root(root, "workbook")?;
+    if root.attr("xmlns:r") != Some(REL_NS) {
+        return Err(root.field("xmlns:r"));
     }
+    if root.children.iter().any(|c| c.name == "definedNames") {
+        root.children_are(&["sheets", "definedNames"])?;
+        defined_name(&root.children[1]).map_err(|mut e| {
+            e.category = Category::DefinedNames;
+            e
+        })?;
+    } else {
+        root.children_are(&["sheets"])?;
+    }
+    let sheets = &root.children[0];
+    sheets.exact(&[])?;
+    sheets.children_are(&["sheet"])?;
+    let sheet = &sheets.children[0];
+    sheet.fields(&["name", "sheetId", "r:id"])?;
+    let name = sheet.required("name")?;
+    if name.is_empty()
+        || name.chars().count() > 31
+        || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        || name.as_bytes().windows(7).any(|s| {
+            matches!(s, [b'_', b'x' | b'X', _, _, _, _, b'_'])
+                && s[2..6].iter().all(u8::is_ascii_hexdigit)
+        })
+    {
+        return Err(sheet.field("name"));
+    }
+    if sheet.required("sheetId")? != "1" {
+        return Err(sheet.field("sheetId"));
+    }
+    if sheet.required("r:id")? != sheet_id {
+        return Err(sheet.field("r:id"));
+    }
+    sheet.children_are(&[])
 }
 
-/// Calc and the native reader can disagree on trimmed or split values.
-/// Read the original bytes without trimming, unescaping or joining events.
-/// Accept one plain decimal token per value, including prefixed XML tags.
-fn plain_values(xml: &[u8]) -> bool {
-    let mut reader = Reader::from_reader(xml);
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(tag)) if tag.local_name().as_ref() == b"v" => {
-                let Ok(Event::Text(value)) = reader.read_event() else {
-                    return false;
-                };
-                if !decimal(value.as_ref())
-                    || !matches!(reader.read_event(), Ok(Event::End(end)) if end.name() == tag.name())
-                {
-                    return false;
-                }
-            },
-            Ok(Event::Empty(tag)) if tag.local_name().as_ref() == b"v" => return false,
-            Ok(Event::Eof) => return true,
-            Ok(_) => {},
-            Err(_) => return false,
-        }
+// One user name matching the absolute column it denotes. No aliases or
+// built-ins such as print areas and repeating titles.
+fn defined_name(container: &Element) -> Check<()> {
+    container.exact(&[])?;
+    container.children_are(&["definedName"])?;
+    let node = &container.children[0];
+    let name = node.required("name")?;
+    if !(1..=3).contains(&name.len())
+        || !name.bytes().all(|c| c.is_ascii_uppercase())
+        || node.text != format!("${}$2", name)
+    {
+        return Err(Item::new(format!("definedName/@name={name}")));
     }
+    node.fields(&["name"])?;
+    node.children_are(&[])
 }
 
-fn decimal(raw: &[u8]) -> bool {
-    let unsigned = raw.strip_prefix(b"-").unwrap_or(raw);
-    let mut parts = unsigned.split(|&byte| byte == b'.');
-    let digits = |s: &[u8]| !s.is_empty() && s.iter().all(u8::is_ascii_digit);
+struct CellFormats {
+    uses_second: bool,
+    integers_only: bool,
+}
+
+fn worksheet(root: &Element) -> Check<CellFormats> {
+    sheet_root(root, "worksheet")?;
+    if root.children.first().is_some_and(|c| c.name == "cols") {
+        root.children_are(&["cols", "sheetData"])?;
+        let cols = &root.children[0];
+        cols.exact(&[])?;
+        cols.children_are(&["col"])?;
+        cols.children[0]
+            .leaf(&[
+                ("min", "1"),
+                ("max", "3"),
+                ("width", "12"),
+                ("customWidth", "1"),
+            ])
+            .map_err(|mut e| {
+                e.category = Category::Dimensions;
+                e
+            })?;
+    } else {
+        root.children_are(&["sheetData"])?;
+    }
+    let data = root.children.last().ok_or_else(|| Item::new("sheetData"))?;
+    data.exact(&[])?;
+    if data.children.is_empty() {
+        return Err(Item::new("empty sheetData"));
+    }
+    let mut last_row = 0;
+    let mut formats = CellFormats {
+        uses_second: false,
+        integers_only: true,
+    };
+    for row in &data.children {
+        if row.name != "row" {
+            return Err(Item::new(&row.name));
+        }
+        let r = row.required("r")?;
+        last_row = r
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n > last_row && n <= ROWS && n.to_string() == r)
+            .ok_or_else(|| Item::new(format!("row/@r={r}")))?;
+        if row.attr("ht").is_some() {
+            row.exact(&[("r", r), ("ht", "18"), ("customHeight", "1")])?;
+        } else {
+            row.exact(&[("r", r)])?;
+        }
+        if row.children.is_empty() {
+            return Err(Item::new(format!("empty row {r}")));
+        }
+        let mut last_col = 0;
+        for cell in &row.children {
+            if cell.name != "c" {
+                return Err(Item::new(&cell.name));
+            }
+            cell.fields(&["r", "t", "s"])?;
+            let address = cell.required("r")?;
+            last_col = address
+                .strip_suffix(r)
+                .and_then(|col| match col {
+                    "A" => Some(1),
+                    "B" => Some(2),
+                    "C" => Some(3),
+                    _ => None,
+                })
+                .filter(|&n| n > last_col)
+                .ok_or_else(|| Item::new(format!("c/@r={address}")))?;
+            if cell.attr("t").is_some_and(|t| t != "n") {
+                return Err(cell.field("t"));
+            }
+            match cell.attr("s") {
+                None | Some("0") => {},
+                Some("1") => formats.uses_second = true,
+                _ => return Err(cell.field("s")),
+            }
+            cell.children_are(&["v"])?;
+            let v = &cell.children[0];
+            v.leaf(&[])?;
+            if !plain_decimal(&v.text) {
+                return Err(Item::new(format!("c[{address}]/v")));
+            }
+            if v.text.len() > 7 {
+                return Err(Item {
+                    name: format!("c[{address}]/v printed width"),
+                    category: Category::Dimensions,
+                });
+            }
+            if cell.attr("s") == Some("1") {
+                formats.integers_only &= !v.text.contains('.');
+            }
+        }
+    }
+    Ok(formats)
+}
+
+fn plain_decimal(raw: &str) -> bool {
+    let mut parts = raw.strip_prefix('-').unwrap_or(raw).split('.');
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     parts.next().is_some_and(digits) && parts.next().is_none_or(digits) && parts.next().is_none()
 }

@@ -281,7 +281,16 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
                 rec.dropped(cat, loc, Reason::NotYetSupported)?;
             }
         }
-        if s.columns.iter().any(|c| c.width.is_some()) || s.default_column_width.is_some() {
+        // Strict publication has already checked the source grid and
+        // dimensions against the rendered subset. Ordinary exports keep
+        // reporting the character-unit to physical-width approximation.
+        if s.default_column_width.is_some()
+            || s.columns.iter().any(|column| {
+                column.width.is_some_and(|width| {
+                    rec.options().on_loss != crate::OnLoss::Fail || width != 12.0
+                })
+            })
+        {
             rec.degraded(Category::Dimensions, loc, Reason::Approximated)?;
         }
     }

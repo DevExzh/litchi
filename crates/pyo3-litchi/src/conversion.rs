@@ -327,6 +327,7 @@ impl ConversionReason {
                 result.field = Some((*field).to_owned());
                 result.value = Some(u64::from(*value));
             },
+            Core::UnmappedSourceItem { name } => result.field = Some(name.clone()),
             Core::OmittedCompoundEntry { name } => result.stream = Some(name.clone()),
             Core::UnreadableStream { stream, dropped } => {
                 result.stream = Some((*stream).to_owned());

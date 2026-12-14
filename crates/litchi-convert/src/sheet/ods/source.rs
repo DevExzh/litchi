@@ -34,7 +34,7 @@ pub(in crate::sheet) fn opc(
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     if source == FileFormat::Xlsx && rec.options().on_loss == crate::OnLoss::Fail {
-        super::strict::check_worksheets(pkg, workbook.sheets.len())?;
+        super::strict::admit(pkg)?;
     }
     let mut categories = std::collections::BTreeSet::new();
     for part in pkg.iter_parts() {
