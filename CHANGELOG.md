@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Binary PowerPoint supports replacing a slide title, setting a solid slide background and moving top-level drawing objects in the stacking order. The `zorder` property counts from one at the back.
+- Binary PowerPoint supports replacing an outline-backed slide title, setting a solid slide background and moving top-level drawing objects in the stacking order. The `zorder` property counts from one at the back.
 - Binary PowerPoint exposes slide layouts, master text styles, animation and build records, and embedded chart series. You can reassign compatible layouts and masters, duplicate self-contained slides, attach or detach notes pages, add transitions, insert or remove rows and columns in plain tables, and merge empty neighboring cells.
 - PPT-to-PPTX conversion recognizes blank layouts, keeps centered title and subtitle placeholders, and carries supported click-triggered entrance and exit effects into the timing tree. Conversion reports unsupported builds and approximate animation mappings.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
@@ -614,8 +614,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Binary PowerPoint title edits now check the layout, master and text role and refuse to change a text body shared with another shape. Stacking restrictions are listed for every object with writable `zorder`.
-- Setting a binary PowerPoint slide background compares the requested color with the visible fill. A matching local color can now override a different master background, regardless of the case of the hex digits.
+- Binary PowerPoint title changes require an exclusive first outline body. The placeholder slot, layout, master, outline references and text headers must agree. Inline titles are read-only. Stacking restrictions are listed for every object with writable `zorder`.
+- Setting a binary PowerPoint slide background compares the requested color with the visible fill. A matching local color can override a different master background, regardless of the case of the hex digits. An explicit title-master background takes precedence over the main master’s fill, even when the color scheme comes from the main master.
 - Binary PowerPoint wildcard queries skip animation extensions. Inserting a slide or notes page now checks all live drawing and shape identifiers and rejects conflicting ownership. Slide insertion includes the supplied property values in its staging limit. Strict PPT-to-PPTX conversion reports cover direction and three-slot layout substitutions.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
