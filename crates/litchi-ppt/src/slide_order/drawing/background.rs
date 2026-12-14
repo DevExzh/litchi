@@ -101,6 +101,10 @@ fn solid(shape: &[u8], limits: Limits) -> Result<Option<ColorRef>> {
             );
         }
     }
+    if !primary {
+        // With no primary property set the same default fillColor applies.
+        return Ok(Some(ColorRef::from_raw(0x00ff_ffff)));
+    }
     Ok(color)
 }
 
@@ -155,7 +159,12 @@ fn effective(
             let inherited = flags & parent_atom[28];
             if inherited & (FOLLOW_SCHEME | FOLLOW_BACKGROUND) != 0 {
                 main = master_record(snapshot, read_payload_u32(parent_atom, 20)?, false)?.0;
-                if inherited & FOLLOW_BACKGROUND != 0 {
+                // An explicit title-master background still paints over the
+                // main master when both levels follow their parent. Only a
+                // missing background passes the main master's fill through.
+                // The scheme can come from a different level than the fill.
+                if inherited & FOLLOW_BACKGROUND != 0 && find_nested(&master, PATH)?.is_none() {
+                    find_nested(&master, &PATH[..2])?.ok_or_else(missing)?;
                     fill_source = &main;
                 }
                 if inherited & FOLLOW_SCHEME != 0 {

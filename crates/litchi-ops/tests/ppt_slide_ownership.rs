@@ -153,8 +153,8 @@ fn a_readable_title_is_not_proof_of_exclusive_ownership() {
     assert!(file.to_bytes().unwrap() == bytes);
 }
 
-fn projected(file: &litchi_ops::File) -> String {
-    file.get(PATH)
+fn projected(file: &litchi_ops::File, path: &str) -> String {
+    file.get(path)
         .unwrap()
         .view()
         .format()
@@ -166,7 +166,12 @@ fn projected(file: &litchi_ops::File) -> String {
 }
 
 fn background(input: &[u8], rgb: [u8; 3], changes: bool) {
-    let first = Position::new(0);
+    background_on(input, 0, rgb, changes);
+}
+
+fn background_on(input: &[u8], index: usize, rgb: [u8; 3], changes: bool) {
+    let first = Position::new(index);
+    let path = format!("/slide[{}]", index + 1);
     let package = Package::from_bytes(input).unwrap();
     let mut edit = package.edit().unwrap();
     edit.set_slide_background(first, rgb).unwrap();
@@ -176,7 +181,7 @@ fn background(input: &[u8], rgb: [u8; 3], changes: bool) {
     assert_eq!(bytes != input, changes);
     let after = Package::from_bytes(&bytes).unwrap();
     let reader = after.presentation().unwrap();
-    let slide = reader.slide_at(0).unwrap().unwrap();
+    let slide = reader.slide_at(index).unwrap().unwrap();
     if changes {
         assert!(!slide.layout().unwrap().master_background);
     }
@@ -185,13 +190,13 @@ fn background(input: &[u8], rgb: [u8; 3], changes: bool) {
     let original = litchi_ops::open_bytes(input.to_vec()).unwrap();
     let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
     if changes {
-        assert_eq!(projected(&reopened), hex);
+        assert_eq!(projected(&reopened, &path), hex);
     }
     for spelling in [&hex, &hex.to_ascii_lowercase()] {
         let set = format!("background={spelling}");
         for file in [&original, &reopened] {
             let result = file
-                .edit(|edit| edit.set(PATH, wire_entries(&[set.as_str()][..])))
+                .edit(|edit| edit.set(path.as_str(), wire_entries(&[set.as_str()][..])))
                 .unwrap();
             assert!(result.file().to_bytes().unwrap() == bytes);
         }
@@ -203,7 +208,7 @@ fn background(input: &[u8], rgb: [u8; 3], changes: bool) {
 fn master_fill_decides_whether_a_local_rgb_assignment_is_a_noop() {
     let file = litchi_ops::open_bytes(MASTERS.to_vec()).unwrap();
     // The established getter exposes the dormant local color.
-    assert_eq!(projected(&file), "#FFFFFF");
+    assert_eq!(projected(&file, PATH), "#FFFFFF");
     background(MASTERS, [0xff; 3], true);
     background(MASTERS, [0xcc, 0xff, 0xcc], false);
     background(MASTERS, [0x12, 0x34, 0x56], true);
@@ -338,5 +343,77 @@ fn a_missing_master_fill_color_defaults_to_white_even_with_a_colored_scheme() {
     let mut edit = package.edit().unwrap();
     edit.set_slide_background(Position::new(1), [255; 3])
         .unwrap();
+    assert!(edit.commit().unwrap().patch().is_noop());
+}
+
+#[test]
+fn a_title_master_can_paint_over_the_main_background() {
+    // Slide three uses a title master. Its explicit red fill is visible
+    // even when the title master's fMasterBackground is set.
+    let bytes = patched(
+        MASTERS,
+        &[
+            (7614, 0x300c0000, 0x300c0004),
+            (8871, 0x00ffeccc, 0x000000ff),
+        ],
+    );
+    background_on(&bytes, 2, [0xcc, 0xec, 0xff], true);
+    background_on(&bytes, 2, [0xff, 0, 0], false);
+
+    for slide in 4..=7 {
+        for master in [5, 7] {
+            let input = patched(
+                MASTERS,
+                &[
+                    (10347, 0x300c0007, 0x300c0000 | slide),
+                    (7614, 0x300c0000, 0x300c0000 | master),
+                    (8871, 0x00ffeccc, 0x00907162),
+                    (7392, 0x00ffeccc, 0x00614322),
+                ],
+            );
+            background_on(&input, 2, [0x62, 0x71, 0x90], false);
+            background_on(&input, 2, [0x22, 0x43, 0x61], true);
+        }
+    }
+}
+
+#[test]
+fn a_title_master_scheme_and_its_background_have_independent_owners() {
+    for (slide, master, rgb) in [
+        (5, 7, [255, 0, 0]),
+        (7, 5, [0, 255, 0]),
+        (7, 7, [0, 0, 255]),
+    ] {
+        let input = patched(
+            MASTERS,
+            &[
+                (10347, 0x300c0007, 0x300c0000 | slide),
+                (7614, 0x300c0000, 0x300c0000 | master),
+                (8871, 0x00ffeccc, 0x08000000),
+                (10771, 0x00ffffff, 0x000000ff),
+                (8925, 0x00ffffff, 0x0000ff00),
+                (7446, 0x00ffffff, 0x00ff0000),
+            ],
+        );
+        background_on(&input, 2, rgb, false);
+        background_on(&input, 2, [0xcc, 0xec, 0xff], true);
+    }
+}
+
+#[test]
+fn a_missing_title_master_background_follows_the_main_master_only_when_enabled() {
+    // Retype the title master's SpContainer, keeping the drawing's extent.
+    let missing_shape = (8839, 0x0048f004, 0x0048f00e);
+    let inherited = patched(MASTERS, &[missing_shape, (7614, 0x300c0000, 0x300c0004)]);
+    background_on(&inherited, 2, [0xcc, 0xec, 0xff], false);
+    background_on(&inherited, 2, [0xff, 0, 0], true);
+    let ambiguous = patched(MASTERS, &[missing_shape]);
+    let package = Package::from_bytes(&ambiguous).unwrap();
+    let mut edit = package.edit().unwrap();
+    assert!(
+        edit.set_slide_background(Position::new(2), [0xcc, 0xec, 0xff])
+            .is_err()
+    );
+    assert_eq!(edit.operation_count(), 0);
     assert!(edit.commit().unwrap().patch().is_noop());
 }
