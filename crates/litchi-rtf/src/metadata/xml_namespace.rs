@@ -33,11 +33,9 @@ impl<'a> XmlNamespace<'a> {
                 "RTF XML namespace identifier cannot be empty".to_string(),
             ));
         }
-        if self.namespace.len() > MAX_XML_NAMESPACE_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF XML namespace identifier exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF xml namespace bytes", MAX_XML_NAMESPACE_BYTES)
+            .check(self.namespace.len())?;
+
         if self.namespace.contains(['\0', '\r', '\n']) {
             return Err(crate::Error::MalformedDocument(
                 "RTF XML namespace identifier contains a forbidden control character".to_string(),

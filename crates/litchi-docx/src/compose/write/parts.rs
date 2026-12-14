@@ -32,6 +32,18 @@ impl Writer<'_, '_> {
             styles,
             Rels::default(),
         );
+        if !self.resources.font_faces.is_empty() {
+            rels.add(rt::FONT_TABLE, "fontTable.xml", false);
+            self.add_part(
+                "/word/fontTable.xml".into(),
+                ct::WML_FONT_TABLE,
+                self.resources.font_faces.xml(
+                    crate::font::Conformance::Transitional,
+                    &crate::font::Limits::default(),
+                )?,
+                Rels::default(),
+            );
+        }
         let settings = self.settings_xml();
         self.add_part(
             "/word/settings.xml".into(),
@@ -151,10 +163,57 @@ impl Writer<'_, '_> {
             &model.defaults.paragraph,
             &Default::default(),
             None,
+            None,
             &mut context,
         )?;
         xml.close("w:pPrDefault");
         xml.close("w:docDefaults");
+        if let Some(styles) = &self.resources.latent_styles {
+            let attrs = |p: crate::compose::LatentProperties, defaults: bool| {
+                let mut pairs = Vec::new();
+                for (name, def, v) in [
+                    ("w:locked", "w:defLockedState", p.locked),
+                    ("w:semiHidden", "w:defSemiHidden", p.semi_hidden),
+                    (
+                        "w:unhideWhenUsed",
+                        "w:defUnhideWhenUsed",
+                        p.unhide_when_used,
+                    ),
+                    ("w:qFormat", "w:defQFormat", p.quick_format),
+                ] {
+                    if let Some(v) = v {
+                        pairs.push((if defaults { def } else { name }, u8::from(v).to_string()));
+                    }
+                }
+                if let Some(v) = p.priority {
+                    pairs.push((
+                        if defaults {
+                            "w:defUIPriority"
+                        } else {
+                            "w:uiPriority"
+                        },
+                        v.to_string(),
+                    ));
+                }
+                pairs
+            };
+            let mut defaults = attrs(styles.defaults, true);
+            defaults.push(("w:count", styles.count.to_string()));
+            xml.open(
+                "w:latentStyles",
+                &defaults
+                    .iter()
+                    .map(|(k, v)| (*k, v.as_str()))
+                    .collect::<Vec<_>>(),
+            );
+            for (name, props) in &styles.exceptions {
+                let properties = attrs(*props, false);
+                let mut pairs = vec![("w:name", name.as_str())];
+                pairs.extend(properties.iter().map(|(k, v)| (*k, v.as_str())));
+                xml.empty("w:lsdException", &pairs);
+            }
+            xml.close("w:latentStyles");
+        }
         let mut defaults_seen = [false; 4];
         for style in &model.styles {
             let kind = match style.kind {
@@ -353,6 +412,7 @@ impl Writer<'_, '_> {
                     &mut xml,
                     &paragraph,
                     &Default::default(),
+                    None,
                     None,
                     &mut context,
                 )?;

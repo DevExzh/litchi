@@ -18,6 +18,44 @@ pub const MAX_TABLE_NESTING_DEPTH: usize = 32;
 pub const MAX_TABLE_CELLS_PER_ROW: usize = 4_096;
 pub const MAX_TABLE_ROW_INDEX: u16 = u16::MAX;
 
+// Cap storage retained across the complete document, including nested tables.
+/// Charge storage owned by a table before attaching it to the parse result.
+pub(crate) fn charge_table_bytes(total: usize, bytes: usize) -> crate::Result<usize> {
+    const LIMIT: usize = 128 * 1024 * 1024;
+    let observed = total.saturating_add(bytes);
+    if observed > LIMIT {
+        return Err(crate::Error::LimitExceeded {
+            resource: "retained table bytes",
+            observed,
+            limit: LIMIT,
+        });
+    }
+    Ok(observed)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CellParagraphFormat {
+    alignment: crate::Alignment,
+    additional: bool,
+}
+
+impl From<&crate::Paragraph> for CellParagraphFormat {
+    fn from(paragraph: &crate::Paragraph) -> Self {
+        static LEFT: std::sync::LazyLock<crate::Paragraph> =
+            std::sync::LazyLock::new(crate::Paragraph::default);
+        let alignment = paragraph.alignment;
+        let additional = if alignment == crate::Alignment::Left {
+            paragraph != &*LEFT
+        } else {
+            paragraph != &crate::Paragraph { alignment, ..*LEFT }
+        };
+        Self {
+            alignment,
+            additional,
+        }
+    }
+}
+
 /// Paragraph-level frame metadata retained for one table-cell text span.
 ///
 /// Cell text remains a flat string for compatibility with the existing table
@@ -29,21 +67,36 @@ pub struct CellParagraph {
     end: usize,
     frame: Option<ParagraphFrame>,
     paragraph_break: bool,
+    formatting: CellParagraphFormat,
 }
 
 impl CellParagraph {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         start: usize,
         end: usize,
         frame: Option<ParagraphFrame>,
         paragraph_break: bool,
+        formatting: CellParagraphFormat,
     ) -> Self {
         Self {
             start,
             end,
             frame,
             paragraph_break,
+            formatting,
         }
+    }
+
+    /// Alignment of the source paragraph within its cell.
+    #[must_use]
+    pub const fn alignment(self) -> crate::Alignment {
+        self.formatting.alignment
+    }
+
+    /// Whether the source has additional nondefault paragraph properties.
+    #[must_use]
+    pub const fn has_additional_formatting(self) -> bool {
+        self.formatting.additional
     }
 
     /// UTF-8 byte range containing this paragraph's text.
@@ -994,6 +1047,11 @@ pub struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
+    // Each populated cell has already been charged at its boundary.
+    pub(crate) fn storage_overhead(&self) -> usize {
+        size_of::<Self>() + (self.cells.capacity() - self.cells.len()) * size_of::<Cell<'_>>()
+    }
+
     /// Create a new row.
     #[must_use]
     pub fn new() -> Self {
@@ -1245,6 +1303,37 @@ pub enum CellStoryEvent {
 }
 
 impl<'a> Cell<'a> {
+    // Children are charged when completed. This cell owns the nested-table
+    // descriptors and their positions in the ordered story.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            .saturating_add(crate::drawing::retained::text_bytes(&self.text))
+            .saturating_add(
+                self.paragraphs
+                    .capacity()
+                    .saturating_mul(size_of::<CellParagraph>()),
+            )
+            .saturating_add(
+                self.nested_tables
+                    .capacity()
+                    .saturating_mul(size_of::<CellNestedTable<'_>>()),
+            )
+            .saturating_add(crate::drawing::retained::drawings(
+                &self.shapes,
+                &self.shape_groups,
+            ))
+            .saturating_add(
+                self.drawing_order
+                    .capacity()
+                    .saturating_mul(size_of::<crate::StoryDrawing>()),
+            )
+            .saturating_add(
+                self.story_events
+                    .capacity()
+                    .saturating_mul(size_of::<CellStoryEvent>()),
+            )
+    }
+
     /// Create a new cell.
     #[must_use]
     pub fn new(text: Cow<'a, str>) -> Self {
@@ -1578,11 +1667,9 @@ impl<'a> Cell<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push_shape(&mut self, shape: crate::Shape<'a>) -> crate::Result<()> {
         let position = shape.position;
-        if self.shapes.len() >= crate::shape::MAX_SHAPES_PER_GROUP {
-            return Err(crate::Error::MalformedDocument(
-                "RTF table-cell shape count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shapes per group", crate::shape::MAX_SHAPES_PER_GROUP)
+            .check(self.shapes.len().saturating_add(1))?;
+
         crate::shape::validate_story_drawings(
             self.text.as_ref(),
             &self.shapes,
@@ -1625,11 +1712,9 @@ impl<'a> Cell<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push_shape_group(&mut self, group: crate::ShapeGroup<'a>) -> crate::Result<()> {
         let position = group.position;
-        if self.shape_groups.len() >= crate::shape::MAX_GROUPS_PER_GROUP {
-            return Err(crate::Error::MalformedDocument(
-                "RTF table-cell shape-group count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF groups per group", crate::shape::MAX_GROUPS_PER_GROUP)
+            .check(self.shape_groups.len().saturating_add(1))?;
+
         crate::shape::validate_story_drawings(
             self.text.as_ref(),
             &self.shapes,
@@ -1890,11 +1975,19 @@ impl<'a> Cell<'a> {
                 break_index = break_index.saturating_add(1);
                 if paragraph_break {
                     crate::error::try_reserve_one(&mut paragraphs, "table-cell paragraphs")?;
-                    let frame = previous
+                    let original = previous
                         .get(paragraph_index)
                         .or_else(|| previous.last())
-                        .and_then(|paragraph| paragraph.frame());
-                    paragraphs.push(CellParagraph::new(start, end, frame, true));
+                        .copied()
+                        .unwrap_or_else(|| {
+                            CellParagraph::new(0, 0, None, false, CellParagraphFormat::default())
+                        });
+                    paragraphs.push(CellParagraph {
+                        start,
+                        end,
+                        paragraph_break: true,
+                        ..original
+                    });
                     start = end.checked_add(character.len_utf8()).ok_or_else(|| {
                         crate::Error::MalformedDocument(
                             "RTF table-cell paragraph offset overflow".to_string(),
@@ -1904,11 +1997,19 @@ impl<'a> Cell<'a> {
                 }
             }
             crate::error::try_reserve_one(&mut paragraphs, "table-cell paragraphs")?;
-            let frame = previous
+            let original = previous
                 .get(paragraph_index)
                 .or_else(|| previous.last())
-                .and_then(|paragraph| paragraph.frame());
-            paragraphs.push(CellParagraph::new(start, text.len(), frame, false));
+                .copied()
+                .unwrap_or_else(|| {
+                    CellParagraph::new(0, 0, None, false, CellParagraphFormat::default())
+                });
+            paragraphs.push(CellParagraph {
+                start,
+                end: text.len(),
+                paragraph_break: false,
+                ..original
+            });
             paragraphs
         };
         Self::validate_paragraphs(text.as_ref(), &paragraphs)?;
@@ -2223,6 +2324,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parsed_single_paragraph_cells_do_not_reserve_a_growth_buffer() {
+        let source = r"{\rtf1\ansi\trowd\cellx1440\cellx2880\pard\intbl One\cell Two\cell\row}";
+        // Check the transient parse tree before conversion to the owned
+        // model copies the paragraph vectors at their final lengths.
+        let arena = bumpalo::Bump::new();
+        let limits = crate::codec::limits::SourceLimits::default();
+        let (tokens, spans) = crate::codec::lexer::Lexer::new_with_limits(source, &arena, limits)
+            .tokenize_with_spans()
+            .unwrap();
+        let parsed =
+            crate::codec::parser::Parser::new_with_source(&tokens, &spans, source, &arena, limits)
+                .parse()
+                .unwrap();
+        let cells = parsed.tables[0].rows()[0].cells();
+        assert_eq!(cells.len(), 2);
+        for cell in cells {
+            assert_eq!(cell.paragraphs.len(), 1);
+            assert_eq!(cell.paragraphs.capacity(), cell.paragraphs.len());
+        }
+    }
+
+    #[test]
     fn malformed_story_references_fail_without_mutating_the_cell() {
         let mut cell = Cell::new(Cow::Borrowed("abc"));
         cell.add_nested_table(1, Table::new()).unwrap();
@@ -2319,5 +2442,31 @@ mod tests {
             &[crate::StoryDrawing::Shape(0), crate::StoryDrawing::Shape(1)]
         );
         cell.validate_drawings().unwrap();
+    }
+    #[test]
+    fn cell_table_bytes_include_group_children_and_their_owned_buffers() {
+        let mut cell = Cell::new(Cow::Borrowed(""));
+        let mut group = crate::ShapeGroup::new();
+        group
+            .shapes
+            .push(crate::Shape::new(crate::ShapeType::Rectangle));
+        cell.shape_groups.push(group);
+        let initial = cell.retained_bytes();
+        let group = &mut cell.shape_groups[0];
+        group.shapes[0].name = Cow::Owned(String::with_capacity(4096));
+        group.shapes[0].properties.push(crate::ShapeProperty::new(
+            Cow::Owned("colour".into()),
+            Cow::Owned("blue".into()),
+        ));
+        let expected_growth = 4096
+            + group.shapes[0].properties.capacity() * size_of::<crate::ShapeProperty<'_>>()
+            + 10;
+        assert!(cell.retained_bytes() >= initial + expected_growth);
+        assert!(
+            initial
+                >= size_of::<Cell<'_>>()
+                    + cell.shape_groups.capacity() * size_of::<crate::ShapeGroup<'_>>()
+                    + cell.shape_groups[0].shapes.capacity() * size_of::<crate::Shape<'_>>()
+        );
     }
 }

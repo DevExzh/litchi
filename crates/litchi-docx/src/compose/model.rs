@@ -9,6 +9,21 @@
 
 use litchi_core::{Metadata, RGBColor};
 
+/// Optional Word resources for the extended composition entry points.
+///
+/// The basic document and picture literals remain independent of these
+/// resources. Use a distinct image index for each distinct accessible title.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct CompositionResources {
+    /// Font substitution and classification information supplied by source readers.
+    pub font_faces: crate::font::Table,
+    /// Default properties of built-in styles and their named exceptions.
+    pub latent_styles: Option<Box<LatentStyles>>,
+    /// Accessible titles keyed by index into the document image collection.
+    pub picture_titles: std::collections::HashMap<usize, String>,
+}
+
 /// A whole document.
 #[derive(Debug, Clone, Default)]
 pub struct Document {
@@ -33,6 +48,24 @@ pub struct Document {
     /// Typed OOXML custom properties retained for a target that can publish
     /// an equivalent property set.
     pub custom_props: Option<litchi_ooxml_common::custom::Props>,
+}
+
+/// A latent style's optional display and locking properties.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LatentProperties {
+    pub locked: Option<bool>,
+    pub semi_hidden: Option<bool>,
+    pub unhide_when_used: Option<bool>,
+    pub quick_format: Option<bool>,
+    pub priority: Option<u8>,
+}
+
+/// Built-in style metadata independent of the document's explicit styles.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LatentStyles {
+    pub count: u32,
+    pub defaults: LatentProperties,
+    pub exceptions: Vec<(String, LatentProperties)>,
 }
 
 /// Document-wide defaults.
@@ -82,6 +115,114 @@ pub struct Paragraph {
     /// The formatting of the paragraph mark.
     pub mark: RunProps,
     pub inlines: Vec<Inline>,
+}
+
+/// Consecutive inline content with the same revision owner. A change can
+/// include the paragraph boundary even when there is no inline text.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct RevisionRange<'a> {
+    /// Absent for unmodified content.
+    pub owner: Option<&'a Revision>,
+    /// Includes break events, field delimiters, instructions and drawings.
+    pub inlines: &'a [Inline],
+    /// Whether this range owns the end of the paragraph.
+    pub paragraph_mark: bool,
+}
+
+impl RevisionRange<'_> {
+    /// Whether accepting or rejecting the changes retains this range.
+    #[must_use]
+    pub fn retained(self, accept: bool) -> bool {
+        self.owner
+            .is_none_or(|r| (r.kind == RevisionKind::Inserted) == accept)
+    }
+}
+
+impl Paragraph {
+    /// Visit the runs and paragraph boundary in document order without
+    /// allocating a parallel index or expanding shared pictures.
+    pub fn revision_ranges(&self) -> impl Iterator<Item = RevisionRange<'_>> {
+        let mut rest = self.inlines.as_slice();
+        let mut mark = Some(self.mark.revision.as_ref());
+        fn owner(item: &Inline) -> Option<&Revision> {
+            item.run_properties().and_then(|p| p.revision.as_ref())
+        }
+        std::iter::from_fn(move || {
+            let Some(first) = rest.first() else {
+                return mark.take().map(|owner| RevisionRange {
+                    owner,
+                    inlines: &[],
+                    paragraph_mark: true,
+                });
+            };
+            let revision = owner(first);
+            let count = rest.iter().take_while(|i| owner(i) == revision).count();
+            let (run, tail) = rest.split_at(count);
+            rest = tail;
+            let paragraph_mark = tail.is_empty() && mark == Some(revision);
+            if paragraph_mark {
+                mark = None;
+            }
+            Some(RevisionRange {
+                owner: revision,
+                inlines: run,
+                paragraph_mark,
+            })
+        })
+    }
+}
+
+impl Inline {
+    /// Character properties of a run-bearing item. Range markers have none.
+    #[must_use]
+    pub fn run_properties(&self) -> Option<&RunProps> {
+        match self {
+            Inline::Text { props, .. }
+            | Inline::Break { props, .. }
+            | Inline::Symbol { props, .. }
+            | Inline::FieldCode { props, .. }
+            | Inline::NoteReference { props, .. }
+            | Inline::NoteMark { props, .. }
+            | Inline::CommentReference { props, .. }
+            | Inline::Equation { props, .. }
+            | Inline::TextBox { props, .. } => Some(props),
+            Inline::Tab(p)
+            | Inline::NoBreakHyphen(p)
+            | Inline::SoftHyphen(p)
+            | Inline::FieldBegin(p)
+            | Inline::FieldSeparator(p)
+            | Inline::FieldEnd(p) => Some(p),
+            Inline::Picture(p) => Some(&p.props),
+            _ => None,
+        }
+    }
+
+    /// Assign an owner to a positioned story event before it joins a paragraph.
+    pub fn set_revision(&mut self, revision: Option<&Revision>) {
+        let props = match self {
+            Inline::Text { props, .. }
+            | Inline::Break { props, .. }
+            | Inline::Symbol { props, .. }
+            | Inline::FieldCode { props, .. }
+            | Inline::NoteReference { props, .. }
+            | Inline::NoteMark { props, .. }
+            | Inline::CommentReference { props, .. }
+            | Inline::Equation { props, .. }
+            | Inline::TextBox { props, .. } => Some(props),
+            Inline::Tab(p)
+            | Inline::NoBreakHyphen(p)
+            | Inline::SoftHyphen(p)
+            | Inline::FieldBegin(p)
+            | Inline::FieldSeparator(p)
+            | Inline::FieldEnd(p) => Some(p),
+            Inline::Picture(p) => Some(&mut p.props),
+            _ => None,
+        };
+        if let Some(props) = props {
+            props.revision = revision.cloned();
+        }
+    }
 }
 
 /// One inline item of a paragraph.
@@ -196,6 +337,7 @@ pub struct Picture {
     pub height: i64,
     /// `None` for an inline picture.
     pub floating: Option<Floating>,
+    /// Accessible description of this placement.
     pub description: Option<String>,
     pub props: RunProps,
 }

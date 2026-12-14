@@ -230,12 +230,29 @@ impl<'a> ResolvedReader<'a> {
     /// [`Self::read_resolved_event_into`].  It is intended for source-backed
     /// callers whose event buffer is already the original input slice.
     pub fn read_resolved_event(&mut self) -> Result<(ResolveResult<'_>, Event<'a>)> {
+        let (event, start) = self.next_slice_event()?;
+        self.resolve_event(event, start)
+    }
+
+    /// Read an event and maintain its namespace scope under the same XML
+    /// limits as the resolved reader. Callers can resolve selected names
+    /// through [`Self::resolver`] before reading the next event.
+    pub fn read_event(&mut self) -> Result<Event<'a>> {
+        let (event, start) = self.next_slice_event()?;
+        if self.document.enabled {
+            return self.resolve_event(event, start).map(|(_, event)| event);
+        }
+        self.track_scope(&event)?;
+        Ok(event)
+    }
+
+    fn next_slice_event(&mut self) -> Result<(Event<'a>, u64)> {
         self.pop_pending_scope();
         self.admit_event()?;
         let start = self.reader.buffer_position();
         let event = self.reader.read_event().map_err(map_reader_error)?;
         self.check_token_bytes(start)?;
-        self.resolve_event(event, start)
+        Ok((event, start))
     }
 
     /// Return the policy carried by this reader.
@@ -300,17 +317,7 @@ impl<'a> ResolvedReader<'a> {
         event: Event<'event>,
         offset: u64,
     ) -> Result<(ResolveResult<'_>, Event<'event>)> {
-        match &event {
-            Event::Start(element) => self.push(element)?,
-            Event::Empty(element) => {
-                self.push(element)?;
-                self.pending_pop = true;
-            },
-            Event::End(_) => {
-                self.pending_pop = true;
-            },
-            _ => {},
-        }
+        self.track_scope(&event)?;
         let resolved = self.resolver.resolve_event(event);
         if self.document.enabled {
             let allow_unknown_namespaces = self.document.allow_unknown_namespaces;
@@ -326,6 +333,21 @@ impl<'a> ResolvedReader<'a> {
             )?;
         }
         Ok(resolved)
+    }
+
+    fn track_scope(&mut self, event: &Event<'_>) -> Result<()> {
+        match event {
+            Event::Start(element) => self.push(element)?,
+            Event::Empty(element) => {
+                self.push(element)?;
+                self.pending_pop = true;
+            },
+            Event::End(_) => {
+                self.pending_pop = true;
+            },
+            _ => {},
+        }
+        Ok(())
     }
 
     fn push(&mut self, element: &BytesStart<'_>) -> Result<()> {

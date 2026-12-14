@@ -26,11 +26,9 @@ impl<'a> LegacyWriteReservation<'a> {
                 "RTF legacy write-reservation payload must not be empty".to_string(),
             ));
         }
-        if self.data.len() > MAX_WRITE_RESERVATION_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF legacy write-reservation payload exceeds the resource limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF write reservation bytes", MAX_WRITE_RESERVATION_BYTES)
+            .check(self.data.len())?;
+
         if self
             .data
             .chars()
@@ -74,11 +72,9 @@ impl<'a> WriteReservationHash<'a> {
                 "RTF write-reservation hash must not be empty".to_string(),
             ));
         }
-        if self.data.len() > MAX_WRITE_RESERVATION_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF write-reservation hash exceeds the resource limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF write reservation bytes", MAX_WRITE_RESERVATION_BYTES)
+            .check(self.data.len())?;
+
         Ok(())
     }
 

@@ -211,7 +211,9 @@ fn wrapper(code: &str, w: &mut Writer<'_, '_, '_>, loc: Location) -> Result<Opti
         "NUMPAGES" => "text:page-count",
         "DATE" => "text:date",
         "TIME" => "text:time",
-        "AUTHOR" => "text:author-name",
+        "USERNAME" => "text:author-name",
+        "AUTHOR" => "text:initial-creator",
+        "LASTSAVEDBY" => "text:creator",
         "TITLE" => "text:title",
         "TOC" => return Ok(None),
         "HYPERLINK" => {
@@ -436,7 +438,7 @@ mod tests {
         };
         let options = Options::new();
         let mut rec = Recorder::new(&options);
-        let bytes = write(&source, &mut rec).unwrap();
+        let bytes = write(&source, &Default::default(), &mut rec).unwrap();
         assert!(
             rec.finish(())
                 .report

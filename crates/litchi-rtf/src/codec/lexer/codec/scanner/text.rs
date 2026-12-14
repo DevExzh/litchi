@@ -95,11 +95,30 @@ impl<'a> Lexer<'a> {
 
         while self.pos < self.input.len() {
             let remaining = self.remaining()?;
-            let Some((offset, delimiter)) = text_delimiter(remaining.as_bytes()) else {
+            // Long runs of hexadecimal picture and object data dominate
+            // some documents. Every delimiter has a low nibble of at
+            // least 10. Adding six to each masked nibble sets bit 4 for
+            // possible delimiters and cannot carry into another byte.
+            let mut bytes = remaining.as_bytes();
+            while let Some((chunk, tail)) = bytes.split_first_chunk::<8>() {
+                let low = u64::from_ne_bytes(*chunk) & 0x0f0f_0f0f_0f0f_0f0f;
+                if (low + 0x0606_0606_0606_0606) & 0x1010_1010_1010_1010 != 0 {
+                    break;
+                }
+                bytes = tail;
+            }
+            // Scan the remaining bytes exactly. Only an ASCII delimiter
+            // or EOF can become a slice boundary, even for UTF-8 input.
+            let Some((offset, delimiter)) = bytes
+                .iter()
+                .copied()
+                .enumerate()
+                .find(|(_offset, byte)| matches!(*byte, b'\\' | b'{' | b'}' | b'\r' | b'\n'))
+            else {
                 self.pos = self.input.len();
                 break;
             };
-            self.pos += offset;
+            self.pos += remaining.len() - bytes.len() + offset;
             if matches!(delimiter, b'\\' | b'{' | b'}') {
                 break;
             }
@@ -118,32 +137,4 @@ impl<'a> Lexer<'a> {
             self.source_range(start, self.pos)?,
         )))
     }
-}
-
-/// Locate the first structural byte or line ending. Scan long plain-text
-/// runs (including picture hex) a block at a time; only a matching block
-/// needs individual byte positions.
-fn text_delimiter(bytes: &[u8]) -> Option<(usize, u8)> {
-    fn delimiter(b: u8) -> bool {
-        (b == b'\\') | (b == b'{') | (b == b'}') | (b == b'\r') | (b == b'\n')
-    }
-    if let Some(&first) = bytes.first()
-        && delimiter(first)
-    {
-        return Some((0, first));
-    }
-    let (blocks, tail) = bytes.as_chunks::<32>();
-    let first = blocks
-        .iter()
-        .position(|block| block.iter().fold(false, |found, &b| found | delimiter(b)));
-    let (offset, chunk) = match first {
-        Some(i) => (i * 32, blocks.get(i)?.as_slice()),
-        None => (blocks.len() * 32, tail),
-    };
-    chunk
-        .iter()
-        .copied()
-        .enumerate()
-        .find(|&(_, b)| delimiter(b))
-        .map(|(i, b)| (offset + i, b))
 }

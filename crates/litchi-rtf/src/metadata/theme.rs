@@ -33,11 +33,9 @@ impl<'a> DocumentTheme<'a> {
                 "RTF theme data cannot be empty".to_string(),
             ));
         }
-        if self.data.len() > MAX_THEME_DATA_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF theme data exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF theme data bytes", MAX_THEME_DATA_BYTES)
+            .check(self.data.len())?;
+
         if self
             .color_scheme_mapping
             .as_ref()
@@ -47,14 +45,12 @@ impl<'a> DocumentTheme<'a> {
                 "RTF color-scheme mapping cannot be empty".to_string(),
             ));
         }
-        if self
-            .color_scheme_mapping
-            .as_ref()
-            .is_some_and(|mapping| mapping.len() > MAX_COLOR_SCHEME_MAPPING_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF color-scheme mapping exceeds the safety limit".to_string(),
-            ));
+        if let Some(v) = self.color_scheme_mapping.as_ref() {
+            crate::error::Ceiling::new(
+                "RTF color scheme mapping bytes",
+                MAX_COLOR_SCHEME_MAPPING_BYTES,
+            )
+            .check(v.len())?;
         }
         Ok(())
     }

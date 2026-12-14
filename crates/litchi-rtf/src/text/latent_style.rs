@@ -36,11 +36,9 @@ impl LatentStyleException<'_> {
                 "RTF latent-style exception name cannot be empty".to_string(),
             ));
         }
-        if self.name.len() > MAX_LATENT_STYLE_NAME_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF latent-style exception name exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF latent style name bytes", MAX_LATENT_STYLE_NAME_BYTES)
+            .check(self.name.len())?;
+
         if self.name.contains(['\0', '\r', '\n', ';']) {
             return Err(crate::Error::MalformedDocument(
                 "RTF latent-style exception name contains a forbidden delimiter/control"
@@ -68,11 +66,9 @@ impl LatentStyles<'_> {
                 "RTF latent-style default priority must be in 0..=99".to_string(),
             ));
         }
-        if self.exceptions.len() > MAX_LATENT_STYLE_EXCEPTIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF latent-style exception count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF latent style exceptions", MAX_LATENT_STYLE_EXCEPTIONS)
+            .check(self.exceptions.len())?;
+
         let mut total = 0usize;
         let mut names = HashSet::new();
         crate::error::try_reserve_set(
@@ -88,15 +84,14 @@ impl LatentStyles<'_> {
                 ));
             }
             total = total.checked_add(exception.name.len()).ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF latent-style aggregate text size overflow".to_string(),
+                crate::error::Ceiling::new(
+                    "RTF latent-style aggregate text size",
+                    MAX_LATENT_STYLE_TEXT_BYTES,
                 )
+                .exceeded(usize::MAX)
             })?;
-            if total > MAX_LATENT_STYLE_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF latent-style aggregate text exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new("RTF latent style text bytes", MAX_LATENT_STYLE_TEXT_BYTES)
+                .check(total)?;
         }
         Ok(())
     }

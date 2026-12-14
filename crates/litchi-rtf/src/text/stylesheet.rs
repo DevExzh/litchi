@@ -330,11 +330,8 @@ impl<'a> StyleSheet<'a> {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.styles.len() > MAX_STYLES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF stylesheet exceeds the supported style count".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF styles", MAX_STYLES).check(self.styles.len())?;
+
         let mut ids = HashSet::with_capacity(self.styles.len());
         for style in &self.styles {
             // RTF 1.9.1, Table Styles Example (p. 110): a table style may
@@ -349,12 +346,11 @@ impl<'a> StyleSheet<'a> {
                     "RTF stylesheet contains a duplicate typed style ID".to_string(),
                 ));
             }
-            if style.name.is_empty()
-                || style.name.len() > MAX_STYLE_NAME_BYTES
-                || style.name.contains(';')
-            {
+            crate::error::Ceiling::new("RTF style name", MAX_STYLE_NAME_BYTES)
+                .check(style.name.len())?;
+            if style.name.is_empty() || style.name.contains(';') {
                 return Err(crate::Error::MalformedDocument(
-                    "RTF style name is empty, too long, or contains a semicolon".to_string(),
+                    "RTF style name is empty or contains a semicolon".to_string(),
                 ));
             }
             if style

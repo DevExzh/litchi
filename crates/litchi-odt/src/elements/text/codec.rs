@@ -30,7 +30,6 @@ const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1
 /// source unchanged.
 fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
     let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut body_depth = None;
     let mut text_depth = None;
@@ -42,7 +41,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
     loop {
         let event_start = reader.buffer_position();
         let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODF text XML: {error}")))?;
         match event {
             Event::Start(element) => {
@@ -84,7 +83,6 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
             Event::Eof => break,
             _ => {},
         }
-        buffer.clear();
     }
 
     let (Some(start), Some(end)) = (text_start, text_end) else {
@@ -98,7 +96,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
         .get(start..end)
         .ok_or_else(|| Error::InvalidFormat("flat ODT body text range is invalid UTF-8".into()))?;
     if root_namespace_attributes.is_empty() {
-        return Ok(Cow::Owned(fragment.to_owned()));
+        return Ok(Cow::Borrowed(fragment));
     }
     let opening_end = fragment
         .find('>')
@@ -115,7 +113,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
         }
     }
     if declarations.is_empty() {
-        return Ok(Cow::Owned(fragment.to_owned()));
+        return Ok(Cow::Borrowed(fragment));
     }
     let mut selected = String::with_capacity(fragment.len() + declarations.len());
     selected.push_str(opening);

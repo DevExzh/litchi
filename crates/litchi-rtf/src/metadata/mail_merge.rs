@@ -176,16 +176,18 @@ impl MailMergeDataSourceObject<'_> {
                 })?;
             }
         }
-        if self.field_mappings.len() > MAX_MAIL_MERGE_FIELD_MAPPINGS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF mail-merge field-mapping count exceeds the safety limit".to_string(),
-            ));
-        }
-        if self.recipient_data.len() > MAX_MAIL_MERGE_RECIPIENT_DATA {
-            return Err(crate::Error::MalformedDocument(
-                "RTF mail-merge recipient-data count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF mail merge field mappings",
+            MAX_MAIL_MERGE_FIELD_MAPPINGS,
+        )
+        .check(self.field_mappings.len())?;
+
+        crate::error::Ceiling::new(
+            "RTF mail merge recipient data",
+            MAX_MAIL_MERGE_RECIPIENT_DATA,
+        )
+        .check(self.recipient_data.len())?;
+
         for mapping in &self.field_mappings {
             mapping.validate()?;
         }
@@ -383,23 +385,20 @@ fn validate_optional_text(name: &str, value: Option<&str>) -> crate::Result<()> 
     Ok(())
 }
 
-fn validate_text(name: &str, value: &str) -> crate::Result<()> {
-    if value.len() > MAX_MAIL_MERGE_STRING_BYTES {
-        return Err(crate::Error::MalformedDocument(format!(
-            "RTF mail-merge {name} exceeds the per-string safety limit"
-        )));
-    }
+fn validate_text(_name: &str, value: &str) -> crate::Result<()> {
+    crate::error::Ceiling::new("RTF mail merge string bytes", MAX_MAIL_MERGE_STRING_BYTES)
+        .check(value.len())?;
+
     Ok(())
 }
 
 fn add_size(total: &mut usize, size: usize) -> crate::Result<()> {
     *total = total.checked_add(size).ok_or_else(|| {
-        crate::Error::MalformedDocument("RTF mail-merge aggregate size overflow".to_string())
+        crate::error::Ceiling::new("RTF mail-merge aggregate size", MAX_MAIL_MERGE_TOTAL_BYTES)
+            .exceeded(usize::MAX)
     })?;
-    if *total > MAX_MAIL_MERGE_TOTAL_BYTES {
-        return Err(crate::Error::MalformedDocument(
-            "RTF mail-merge aggregate text exceeds the safety limit".to_string(),
-        ));
-    }
+    crate::error::Ceiling::new("RTF mail merge total bytes", MAX_MAIL_MERGE_TOTAL_BYTES)
+        .check(*total)?;
+
     Ok(())
 }

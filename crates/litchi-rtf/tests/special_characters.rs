@@ -75,3 +75,19 @@ fn special_character_control_words_survive_inside_generated_list_markers() {
     let reparsed = Tree::parse_bytes(&output, litchi_rtf::read::OpenOptions::default()).unwrap();
     assert_eq!(reparsed.generated_list_markers()[0].text, marker.text);
 }
+
+#[test]
+fn a_control_inside_the_unicode_fallback_is_counted_and_reported() {
+    use litchi_rtf::Package;
+    for (input, warned) in [
+        (r"{\rtf1\ansi\uc1 A\u233\v HiddenText}", true),
+        (r"{\rtf1\ansi\uc2 A\u233?\b HiddenText}", true),
+        (r"{\rtf1\ansi\uc1 A\u233?HiddenText}", false),
+        (r"{\rtf1\ansi\uc0 A\u233 HiddenText}", false),
+        (r"{\rtf1\ansi\uc1 A\u233{HiddenText}}", false),
+    ] {
+        let pkg = Package::parse(input).unwrap();
+        assert_eq!(pkg.has_unicode_fallback_control(), warned, "{input}");
+        assert_eq!(pkg.body().to_text(), "AéHiddenText", "{input}");
+    }
+}

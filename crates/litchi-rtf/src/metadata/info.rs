@@ -46,11 +46,9 @@ impl<'a> PasswordHash<'a> {
     /// Returns an error when the record is truncated, inconsistent, or larger
     /// than [`MAX_PASSWORD_HASH_BYTES`].
     pub fn from_bytes(bytes: Cow<'a, [u8]>) -> crate::Result<Self> {
-        if bytes.len() > MAX_PASSWORD_HASH_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF passwordhash payload exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF password hash bytes", MAX_PASSWORD_HASH_BYTES)
+            .check(bytes.len())?;
+
         if bytes.len() < PASSWORD_HASH_HEADER_BYTES {
             return Err(crate::Error::MalformedDocument(
                 "RTF passwordhash payload is shorter than its header".to_string(),
@@ -165,16 +163,15 @@ impl<'a> PasswordHash<'a> {
             .and_then(|size| size.checked_add(hash.len()))
             .and_then(|size| size.checked_add(trailing.len()))
             .ok_or_else(|| {
-                crate::Error::InvalidStructure("RTF passwordhash size overflow".to_string())
+                crate::error::Ceiling::new("RTF passwordhash size", MAX_PASSWORD_HASH_BYTES)
+                    .exceeded(usize::MAX)
             })?;
+        crate::error::Ceiling::new("RTF passwordhash bytes", MAX_PASSWORD_HASH_BYTES)
+            .check(total_size)?;
         let total_size_u32 = u32::try_from(total_size).map_err(|_err| {
             crate::Error::InvalidStructure("RTF passwordhash size exceeds u32".to_string())
         })?;
-        if total_size > MAX_PASSWORD_HASH_BYTES {
-            return Err(crate::Error::InvalidStructure(
-                "RTF passwordhash payload exceeds the safety limit".to_string(),
-            ));
-        }
+
         let hash_size = u32::try_from(hash.len()).map_err(|_err| {
             crate::Error::InvalidStructure("RTF passwordhash hash is too large".to_string())
         })?;
@@ -265,8 +262,9 @@ impl<'a> PasswordHash<'a> {
     /// Validate the record and its configured resource bounds.
     pub fn validate(&self) -> crate::Result<()> {
         let encoded_size = self.raw.len();
-        if encoded_size > MAX_PASSWORD_HASH_BYTES
-            || self.total_size as usize != encoded_size
+        crate::error::Ceiling::new("RTF password hash bytes", MAX_PASSWORD_HASH_BYTES)
+            .check(encoded_size)?;
+        if self.total_size as usize != encoded_size
             || self.salt_size as usize != self.salt().len()
             || self.hash_size as usize != self.hash().len()
             || self.raw.get(self.salt_range.clone()).is_none()
@@ -496,11 +494,8 @@ impl<'a> DocumentInfo<'a> {
         .into_iter()
         .flatten()
         {
-            if value.len() > MAX_INFO_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF info text exceeds the metadata safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new("RTF info text bytes", MAX_INFO_TEXT_BYTES)
+                .check(value.len())?;
         }
         for value in [
             self.version,

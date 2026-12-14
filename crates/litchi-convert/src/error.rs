@@ -102,6 +102,12 @@ pub enum LeafError {
 
 impl LeafError {
     fn read_message(&self, format: FileFormat) -> std::borrow::Cow<'_, str> {
+        #[cfg(feature = "odt")]
+        if format == FileFormat::Odt
+            && let Self::Odf(error @ litchi_odf_common::Error::Limit { .. }) = self
+        {
+            return error.to_string().into();
+        }
         #[cfg(feature = "sheet")]
         if let Self::Xls(litchi_xls::package::Error::Reader(
             litchi_xls::Error::UnsupportedFeature(reason),

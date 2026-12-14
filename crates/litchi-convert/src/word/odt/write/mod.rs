@@ -20,14 +20,22 @@ use crate::shared::odf::xml::{escaped, push_escaped};
 use crate::word::model::*;
 use litchi_core::FileFormat;
 
-pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
-    let bytes = package_bytes(doc, rec)?;
+pub(in crate::word) fn write(
+    doc: &Document,
+    extra: &CompositionResources,
+    rec: &mut Recorder<'_>,
+) -> Result<Vec<u8>> {
+    let bytes = package_bytes(doc, extra, rec)?;
     super::audit::verify(doc, &bytes, rec)?;
     Ok(bytes)
 }
 
-fn package_bytes(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
-    let mut w = Writer::new(doc, rec);
+fn package_bytes(
+    doc: &Document,
+    extra: &CompositionResources,
+    rec: &mut Recorder<'_>,
+) -> Result<Vec<u8>> {
+    let mut w = Writer::new(doc, extra, rec);
     let mut shell = StylesXml::default();
     w.prepare_media()?;
     w.named_styles(&mut shell.styles)?;
@@ -40,11 +48,49 @@ fn package_bytes(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
     w.main_story(&mut body)?;
     w.check_references()?;
     w.prepend_changes(&mut body, doc.settings.track_revisions);
+    if extra.latent_styles.is_some() {
+        w.rec.degraded(
+            Category::Styles,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
+    let mut faces = std::collections::BTreeMap::new();
+    for face in extra.font_faces.iter() {
+        if face.panose().is_some() || face.alt().is_some() || face.charset().is_some() {
+            w.rec.degraded(
+                Category::Fonts,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
+        w.fonts.insert(face.name().to_owned());
+        faces.insert(face.name(), face);
+    }
     for font in &w.fonts {
+        use litchi_docx::font::{Family, Pitch};
+        let mut hints = String::new();
+        if let Some(face) = faces.get(font.as_str()) {
+            if let Some(family) = match face.family() {
+                Some(Family::Roman) => Some("roman"),
+                Some(Family::Modern) => Some("modern"),
+                Some(Family::Swiss) => Some("swiss"),
+                Some(Family::Script) => Some("script"),
+                Some(Family::Decorative) => Some("decorative"),
+                _ => None,
+            } {
+                attr(&mut hints, "style:font-family-generic", family);
+            }
+            match face.pitch() {
+                Some(Pitch::Fixed) => attr(&mut hints, "style:font-pitch", "fixed"),
+                Some(Pitch::Variable) => attr(&mut hints, "style:font-pitch", "variable"),
+                _ => {},
+            }
+        }
         let font = escaped(font);
         let _ = write!(
             shell.font_faces,
-            "<style:font-face style:name=\"{font}\" svg:font-family=\"{font}\"/>"
+            "<style:font-face style:name=\"{font}\" svg:font-family=\"{font}\"{hints}/>"
         );
     }
     let content = package::content_xml(Kind::Text, &shell.font_faces, &w.automatic_xml(), &body);
@@ -109,6 +155,7 @@ struct Automatic {
 
 struct Writer<'d, 'r, 'o> {
     doc: &'d Document,
+    extra: &'d CompositionResources,
     rec: &'r mut Recorder<'o>,
     names: Names,
     named: Vec<String>,
@@ -135,7 +182,7 @@ struct Writer<'d, 'r, 'o> {
 }
 
 impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
-    fn new(doc: &'d Document, rec: &'r mut Recorder<'o>) -> Self {
+    fn new(doc: &'d Document, extra: &'d CompositionResources, rec: &'r mut Recorder<'o>) -> Self {
         let mut names = Names::new();
         let named = doc.styles.iter().map(|s| names.named(&s.id)).collect();
         let list_names = doc
@@ -151,6 +198,7 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
             .collect();
         Self {
             doc,
+            extra,
             rec,
             names,
             named,
@@ -373,7 +421,7 @@ mod tests {
             ..Default::default()
         };
         let options = crate::Options::new();
-        let bytes = write(&doc, &mut Recorder::new(&options)).unwrap();
+        let bytes = write(&doc, &Default::default(), &mut Recorder::new(&options)).unwrap();
         let pkg = litchi_odf_common::core::OwnedPackage::from_bytes(bytes).unwrap();
         let content = String::from_utf8(pkg.get_file("content.xml").unwrap()).unwrap();
         assert!(content.contains("<dc:creator>&#32;</dc:creator>"));

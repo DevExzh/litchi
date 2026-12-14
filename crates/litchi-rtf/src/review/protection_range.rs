@@ -55,13 +55,15 @@ impl<'a> ProtectionRange<'a> {
                 "RTF protection-range identifier cannot be empty".to_string(),
             ));
         }
-        if self.id.len() > MAX_PROTECTION_RANGE_ID_BYTES
-            || !self.id.len().is_multiple_of(2)
-            || !self.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        crate::error::Ceiling::new(
+            "RTF protection range id bytes",
+            MAX_PROTECTION_RANGE_ID_BYTES,
+        )
+        .check(self.id.len())?;
+        if !self.id.len().is_multiple_of(2) || !self.id.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(crate::Error::MalformedDocument(
-                "RTF protection-range identifier must be even-length hexadecimal within the safety limit"
-                    .to_string(),
+                "RTF protection-range identifier must be even-length hexadecimal".to_string(),
             ));
         }
         Ok(())

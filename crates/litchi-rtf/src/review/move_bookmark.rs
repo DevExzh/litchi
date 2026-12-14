@@ -84,7 +84,9 @@ impl<'a> MoveBookmark<'a> {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.tag.is_empty() || self.tag.len() > MAX_MOVE_BOOKMARK_TAG_BYTES {
+        crate::error::Ceiling::new("RTF move bookmark tag bytes", MAX_MOVE_BOOKMARK_TAG_BYTES)
+            .check(self.tag.len())?;
+        if self.tag.is_empty() {
             return Err(crate::Error::MalformedDocument(
                 "RTF move-bookmark tag must contain 1..=20 bytes".to_string(),
             ));
@@ -94,11 +96,12 @@ impl<'a> MoveBookmark<'a> {
                 "RTF move-bookmark tag must be alphanumeric".to_string(),
             ));
         }
-        if self.content.len() > MAX_MOVE_BOOKMARK_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF move-bookmark content exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF move bookmark total bytes",
+            MAX_MOVE_BOOKMARK_TOTAL_BYTES,
+        )
+        .check(self.content.len())?;
+
         Ok(())
     }
 

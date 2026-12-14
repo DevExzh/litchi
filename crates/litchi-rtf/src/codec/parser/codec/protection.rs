@@ -1,7 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Destination, EditableRegionSpan, MAX_BOOKMARK_NAME_BYTES, OpenEditableRegion,
-    OpenProtectionRange, ParsedBodyStoryEvent, Parser, ProtectionRangeSpan, Token,
-    control_symbol_text,
+    ControlWord, Cow, Destination, EditableRegionSpan, OpenEditableRegion, OpenProtectionRange,
+    ParsedBodyStoryEvent, Parser, ProtectionRangeSpan, Token, control_symbol_text,
 };
 
 impl<'a> Parser<'a> {
@@ -78,11 +78,7 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         ));
                     }
-                    if id.len() > crate::protection_range::MAX_PROTECTION_RANGE_ID_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF protection-range identifier exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::PROTECTION_RANGE_IDENTIFIER.check(id.len())?;
                 },
             }
         }
@@ -90,11 +86,7 @@ impl<'a> Parser<'a> {
         crate::ProtectionRange::new(Cow::Borrowed(range_id.as_str()), 0, Cow::Borrowed(""))?;
 
         if is_start {
-            if self.next_protection_range_order >= crate::protection_range::MAX_PROTECTION_RANGES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF protection-range count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::PROTECTION_RANGE_COUNT.check(self.next_protection_range_order + 1)?;
             let range = OpenProtectionRange {
                 id: range_id.clone(),
                 position: self.body_text_len,
@@ -173,11 +165,7 @@ impl<'a> Parser<'a> {
             ));
         }
         if is_start {
-            if self.next_editable_region_order >= crate::editable_region::MAX_EDITABLE_REGIONS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF editable-region count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::EDITABLE_REGION_COUNT.check(self.next_editable_region_order + 1)?;
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::EditableRegionStart(self.next_editable_region_order),
             ));
@@ -300,11 +288,7 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         ));
                     }
-                    if value.len() > crate::kinsoku::MAX_KINSOKU_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF kinsoku character set exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::KINSOKU_CHARACTER_SET.check(value.len())?;
                 },
             }
         }
@@ -353,11 +337,7 @@ impl<'a> Parser<'a> {
                 _ => {},
             }
             self.pos += 1;
-            if value.len() > MAX_BOOKMARK_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF annotation destination exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::ANNOTATION_DESTINATION.check(value.len())?;
         }
         if depth != 0 {
             return Err(crate::Error::UnexpectedEof);
