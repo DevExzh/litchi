@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS supports editing single-cell links and tooltips, PNG picture replacement, note visibility, linear chart scales, inline validation choices and the order of single-rule classic conditional formats. Pivot tables expose source and cache details.
+- XLS to XLSB conversion can retain drawings, images, charts, note visibility and conditional formatting styles. XLS reads render formula text on demand.
 - XLS can change plain chart titles, set picture `anchorMode` without moving the picture, and move a note to another cell on the same sheet with `anchoredTo` while preserving its text runs.
 - `litchi_xls::Worksheet::stored_cell_views` visits stored positions without expanding packed blank ranges. XLS cell queries borrow eager cells and shared formulas render on demand.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
