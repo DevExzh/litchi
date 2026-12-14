@@ -377,21 +377,122 @@ fn notes_replacement_is_independent_of_drawing_and_header_order() {
 }
 
 #[test]
-#[ignore = "requires GovDocs1 presentation 010686.ppt in LITCHI_PPT_CORPUS"]
+#[ignore = "requires GovDocs1 presentations in LITCHI_PPT_CORPUS"]
 fn transfer_restores_a_removed_slide_with_its_original_drawing() {
-    let source = Package::from_bytes(&deck("010686")).unwrap();
-    let first = Position::new(0);
-    let mut edit = source.edit().unwrap();
-    edit.remove_slide(first).unwrap();
-    let target = edit.commit().unwrap().into_package();
-    let plan = target.plan_transfer_from(&source, first).unwrap();
-    let mut edit = target.edit().unwrap();
-    edit.insert_transfer(first, &plan).unwrap();
-    let restored = edit.commit().unwrap();
-    check(
-        "010686",
-        restored.patch().after(),
-        "5346e576f76d37b8d31473efd31a3362856bb9d06cfa1f5abe9e71d843f9dcdf",
-    );
-    assert_eq!(restored.package().presentation().unwrap().slide_count(), 70);
+    for (name, digest) in [
+        (
+            "010686",
+            "5346e576f76d37b8d31473efd31a3362856bb9d06cfa1f5abe9e71d843f9dcdf",
+        ),
+        (
+            "720104",
+            "a55f73b2022363eae75192a99df20ffc60045bafbbab373873f3f1772f32722f",
+        ),
+        (
+            "530037",
+            "20a4e9698516b629d38cafa3574049b35673f170a46fe5a16b8caa60a6cb2380",
+        ),
+        (
+            "346397",
+            "13b041e71f2aa382d36fa4a13ce2cc4b10006bff9e927a9fa83ee257248e3fad",
+        ),
+        (
+            "551481",
+            "4dc32f212ab13977a73175812428199effe721c09474f1b032babe330a9379ee",
+        ),
+        (
+            "186726",
+            "2b91b159e629a03a6d5a31ac7b59e19591a95d3be1b82f80485e5db2a6d10b08",
+        ),
+        (
+            "004607",
+            "52d51599969311a9d192831a55159c5f40dab25b75133c2b7350d7bcc457097b",
+        ),
+        (
+            "287382",
+            "b41b9b150aad3a58bf2e8b564e385f8045746a5bbb7e3d318318a12be1ab8c40",
+        ),
+        (
+            "827269",
+            "e60a422bdb5b627c71052031c41587fa6331acf8b0b5fa56c50e1fb4b0000c8b",
+        ),
+        (
+            "431883",
+            "d4f6aae77b06e17aaa90185cce0d6e9c1a83d672607c81a59c57a7365bfe7bb6",
+        ),
+    ] {
+        let source = Package::from_bytes(&deck(name)).unwrap();
+        let count = source.presentation().unwrap().slide_count();
+        let first = Position::new(0);
+        let mut edit = source.edit().unwrap();
+        edit.remove_slide(first).unwrap();
+        let target = edit.commit().unwrap().into_package();
+        let plan = target.plan_transfer_from(&source, first).unwrap();
+        let mut edit = target.edit().unwrap();
+        edit.insert_transfer(first, &plan).unwrap();
+        let restored = edit.commit().unwrap();
+        check(name, restored.patch().after(), digest);
+        assert_eq!(
+            restored.package().presentation().unwrap().slide_count(),
+            count
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires GovDocs1 presentations in LITCHI_PPT_CORPUS"]
+fn fresh_drawing_avoids_unrelated_conflicts_on_existing_pages() {
+    use litchi_ops::Placement;
+    // Foreign clusters, duplicate IDs on old pages and unresolved notes
+    // references that do not point at the new slide.
+    for (name, start, end) in [
+        (
+            "734079",
+            "bc482626163a1757db9040fecf49b10cad0208fb2f514bb4a0edfcf933d7f65c",
+            "ea638bb86b7013c0e944550b641650609b0dcb4c9a4ee72358478d573a0b1f9d",
+        ),
+        (
+            "528521",
+            "9dc26f5058172a9a49e5149ecb1c08e5c802366984db43f49bea88f8143ba1c1",
+            "0b851e39db37f2cf8e494a8cb0d10267a7aa348fe52eac8be1d2cbd70238918e",
+        ),
+        (
+            "866670",
+            "2ddb01ada225291bc1b0f7cde0f4e458006220749fc2eb5a5ef07e7088d5f6cd",
+            "8ac775079091651c3eb030f5b0f4a3eefbf237e2333a2a3b3905dbdf50f7a797",
+        ),
+        (
+            "720104",
+            "54e44ced829120358d34b00fd663915b8088919aa48ac8d99ba1c46c8320e854",
+            "d72f91f0390f080e4b169ef70fa3d1e2c61fb82740d2b8b50dc38f2a99639a64",
+        ),
+        (
+            "657135",
+            "35cc4aa6417665e7d318de2533ba7f08556c5967c8a3652c68ccc88ed12cf081",
+            "3c3df52af0b9168b42b3df26e64ca7ec9d9559717dac1e5162aa7dc73d33004e",
+        ),
+        (
+            "120324",
+            "ec0d227e19aaea9b7dba51151185ed7673739d86f187f455f1e02721d69ecb6e",
+            "fe7272b005b10fc8a8118100abba68c1cca7bde794c35e4ff48625f77e150a63",
+        ),
+        (
+            "300216",
+            "98c8de4e7284b2d2314a40af19f94431c5fd2cd6370d5eb783920c81706fe1eb",
+            "a10e1c075089bc1165ce3af2ee19f74ed65d053c46de67ecc7b6cc82226cb9dc",
+        ),
+        (
+            "569366",
+            "3e6e5f26def1035f25813bf16b6f2b9d7a139cb8151f0790a3563f2357cbf31c",
+            "51b2ab2eff0437afdd70e8a8d18b32a9787decfa8a0a3ff4aa228c6df742f4a8",
+        ),
+    ] {
+        let input = deck(name);
+        let f = litchi_ops::open_bytes(input.clone()).unwrap();
+        for (position, digest) in [(Placement::Start, start), (Placement::End, end)] {
+            let added = f.add("/", NewNode::wire("slide").at(position)).unwrap();
+            check(name, &added.file.to_bytes().unwrap(), digest);
+        }
+        assert!(f.to_bytes().unwrap() == input);
+    }
 }
