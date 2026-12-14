@@ -14,7 +14,7 @@ litchi-core = { workspace = true }
 litchi-odf-common = { workspace = true }
 quick-xml = { workspace = true }
 soapberry-zip = { workspace = true }
-xml-minifier = { workspace = true }
+xml-minifier = { workspace = true, features = ["macros"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]

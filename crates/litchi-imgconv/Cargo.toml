@@ -18,7 +18,7 @@ litchi-core  = { workspace = true }
 litchi-odraw = { workspace = true }
 resvg        = { workspace = true }
 ryu          = { workspace = true }
-xml-minifier = { workspace = true }
+xml-minifier = { workspace = true, features = ["macros"] }
 zerocopy     = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
