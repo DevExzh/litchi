@@ -124,6 +124,11 @@ def books(folder, positive):
     if positive:
         yield create("name", grid(2, 2, ""), plain, '<definedName name="AB">$AB$2</definedName>')
         yield create("metadata", grid(1, 1, "general"), plain)
+        yield create("mixed-fonts",
+                     '<sheetData><row r="1"><c r="A1" s="1"><v>0.00010</v></c><c r="B1"><v>-0.0101</v></c></row>'
+                     '<row r="2"><c r="A2" s="1"><v>-0.0001</v></c><c r="B2"><v>-888888</v></c></row>'
+                     '<row r="3"><c r="A3"><v>-777777</v></c><c r="B3"><v>0012.50</v></c></row></sheetData>',
+                     styles("font"))
         yield create("sparse", '<sheetData><row r="16"><c r="C16"><v>9999999</v></c></row></sheetData>',
                      plain)
         return

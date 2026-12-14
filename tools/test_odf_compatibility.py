@@ -212,7 +212,7 @@ def printed_cells(doc, prop, pdf):
                                        env=dict(os.environ, LC_ALL="C"))
         count = int(re.search(rb"(?m)^Pages:\s+(\d+)", info)[1])
         text = subprocess.check_output(
-            ["pdftotext", "-enc", "UTF-8", "-layout", pdf, "-"], timeout=30)
+            ["pdftotext", "-enc", "UTF-8", "-raw", pdf, "-"], timeout=30)
         pages = text.decode("utf-8").split("\f")
         if pages[-1] == "":
             pages.pop()
