@@ -87,8 +87,6 @@ pub(super) fn changed(
         reader.config_mut().allow_unmatched_ends = true;
     }
     let decoder = reader.decoder();
-    let mut consolidate = false;
-    let mut refs = false;
     let mut depth = 0usize;
     let mut body = None;
     let mut text = String::new();
@@ -115,20 +113,8 @@ pub(super) fn changed(
                         stack.push(e.name().as_ref().to_vec());
                     }
                 }
-                if depth == 1 {
-                    consolidate = open && tag == b"dataConsolidate";
-                }
-                if depth == 2 {
-                    refs = open && consolidate && tag == b"dataRefs";
-                }
                 let attr = |name: &[u8]| unqualified_attribute_value(&e, name, decoder);
                 match tag {
-                    // A compatibility branch can wrap any of the three
-                    // consolidation elements. Never skip a possible consumer
-                    // merely because its physical depth differs.
-                    b"dataRef" if depth != 3 || !refs => {
-                        return Err(refused("cannot resolve an alternate consolidation source"));
-                    },
                     b"worksheetSource" | b"rangeSet" | b"dataRef" => {
                         if let Some(name) = attr(b"name")? {
                             let source = match attr(b"sheet")? {
@@ -138,6 +124,16 @@ pub(super) fn changed(
                                 None => NameScope::Workbook,
                             };
                             if catalog.changed_name(source, &name) {
+                                // Scan operands in all branches, including fallback
+                                // elements nested below the ordinary physical depth.
+                                // A compatibility wrapper or a foreign binding matters
+                                // only if the proposed catalog changes this operand.
+                                if tag == b"dataRef" {
+                                    crate::part_edit::core_edit_names(
+                                        xml,
+                                        &[b"dataConsolidate", b"dataRefs", b"dataRef"],
+                                    )?;
+                                }
                                 return Ok(true);
                             }
                         }

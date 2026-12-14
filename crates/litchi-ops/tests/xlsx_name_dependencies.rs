@@ -169,6 +169,19 @@ fn a_fallback_consolidation_still_depends_on_its_source_name() {
         );
         let bytes = patch(source, part, rule, &wrapper);
         exercise(&bytes, |file| {
+            let changed = file
+                .set("/namedrange[2]", props! {Key::wire("name")=>"Fresh"})
+                .unwrap();
+            let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+            assert!(
+                reopened
+                    .get("/namedrange[2]")
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == "name" && p.value().to_string() == "Fresh")
+            );
             for err in [
                 file.set("/namedrange[1]", props! {Key::wire("name")=>"Renamed"})
                     .unwrap_err(),
