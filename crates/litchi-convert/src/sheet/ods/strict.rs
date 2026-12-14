@@ -13,13 +13,20 @@ pub(super) fn check_worksheets(pkg: &OpcPackage, expected: usize) -> Result<()> 
     for part in pkg.iter_parts() {
         match part.content_type() {
             content_type::SML_WORKSHEET => {
-                if !plain_values(part.blob()) {
+                if !pkg
+                    .get_part(part.partname())
+                    .is_ok_and(|raw| plain_values(raw.blob()))
+                {
                     return Err(refuse(Category::Cells));
                 }
                 checked += 1;
             },
             content_type::SML_STYLES => {
-                if default_font || !plain_font(part.blob()) {
+                if default_font
+                    || !pkg
+                        .get_part(part.partname())
+                        .is_ok_and(|raw| plain_font(raw.blob()))
+                {
                     return Err(refuse(Category::Fonts));
                 }
                 default_font = true;
