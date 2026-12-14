@@ -10,7 +10,13 @@ rust-version.workspace = true
 
 [features]
 default = ["sign"]
-sign = ["dep:bergshamra-c14n", "dep:p256", "dep:rsa", "dep:signature", "dep:x509-cert"]
+sign = [
+    "dep:bergshamra-c14n",
+    "dep:p256",
+    "dep:rsa",
+    "dep:signature",
+    "dep:x509-cert",
+]
 
 [dependencies]
 aes = { workspace = true }
