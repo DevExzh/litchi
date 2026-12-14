@@ -30,9 +30,9 @@ harness = false
 name = "xml_scans"
 harness = false
 
-[lints]
-workspace = true
-
 [[bench]]
 name = "byte_kernels"
 harness = false
+
+[lints]
+workspace = true
