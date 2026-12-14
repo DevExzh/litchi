@@ -652,7 +652,8 @@ fn stage_admitted_text_edits(
         let shape = original.at(shape_position(edit.target).get())?;
         edit.properties.validate_drawing_target(shape)?;
         if may_have_references
-            && !matches!(edit.target, TextTarget::Paragraph { .. } if edit.properties.text.is_some())
+            // Local text edits check only their addressed path during lookup.
+            && !matches!(edit.target, TextTarget::Paragraph { .. } | TextTarget::Run { .. } | TextTarget::RunSpan { .. })
             && edit.properties.has_body_properties()
             && checked.insert(shape_position(edit.target))
         {

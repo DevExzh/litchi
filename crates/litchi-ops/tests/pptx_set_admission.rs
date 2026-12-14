@@ -889,30 +889,52 @@ fn text_edits_reject_ambiguous_paragraphs_and_runs() {
                 let bytes = addressed_siblings(tag, uri, last);
                 for file in owners(&bytes) {
                     assert_eq!(reported(&file, RUN, "lang"), "en-US");
-                    for (key, value) in [("lang", "fr-CA"), ("text", "Updated"), ("bold", "true")] {
-                        refuses_position(
-                            &file,
-                            RUN,
-                            Some(Props::new().with(Key::wire(key), value)),
+                    if !last {
+                        assert_eq!(
+                            file.set(RUN, props! {Key::wire("lang")=>"fr-CA"})
+                                .err()
+                                .map(|e| e.code()),
+                            Some(Code::UnsupportedProperty)
                         );
+                        for (key, value) in [("text", "Updated"), ("bold", "true")] {
+                            refuses_position(
+                                &file,
+                                RUN,
+                                Some(Props::new().with(Key::wire(key), value)),
+                            );
+                        }
                     }
-                    for reverse in [false, true] {
-                        refuses_position(
-                            &file,
-                            RUN,
-                            Some(pair(
-                                [("text", "Updated"), ("link", "https://example.org/r")],
-                                reverse,
-                            )),
-                        );
+                    let linked = [("text", "Updated"), ("link", "https://example.org/r")];
+                    if !last {
+                        check_conflict(&file, RUN, linked, Code::UnsupportedCapability);
+                    } else if tag == "r" && uri == "ma&#105;n" {
+                        for reverse in [false, true] {
+                            let edited = file.set(RUN, pair(linked, reverse)).unwrap();
+                            let mut zip =
+                                zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap()))
+                                    .unwrap();
+                            let mut xml = String::new();
+                            zip.by_name("ppt/slides/slide1.xml")
+                                .unwrap()
+                                .read_to_string(&mut xml)
+                                .unwrap();
+                            let (first, later) = xml.split_once("</a:r>").unwrap();
+                            assert!(first.contains("Updated") && first.contains("hlinkClick"));
+                            assert!(later.contains(r#"lang="de-DE"/><a:t>First</a:t>"#));
+                        }
+                    } else {
+                        // These encodings already fail slide compaction on both owners.
+                        check_conflict(&file, RUN, linked, Code::CorruptFile);
                     }
                     refuses_position(&file, RUN, None);
                     if tag == "p" {
-                        refuses_position(
-                            &file,
-                            paragraph,
-                            Some(Props::new().with(Key::wire("align"), "center")),
-                        );
+                        if !last {
+                            refuses_position(
+                                &file,
+                                paragraph,
+                                Some(Props::new().with(Key::wire("align"), "center")),
+                            );
+                        }
                         refuses_position(&file, paragraph, None);
                     }
                 }
@@ -2183,6 +2205,35 @@ fn list_replacement_and_border_clearing_preserve_opaque_content() {
                         Some(Props::new().with(Key::wire(key.as_str()), PropValue::Null)),
                     );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn later_encoded_text_siblings_leave_the_first_run_editable() {
+    for tag in ["p", "r"] {
+        for spelling in ["ma&#x69;n", "ma&#105;n"] {
+            let bytes = addressed_siblings(tag, spelling, true);
+            let file =
+                open_bytes_with(bytes, &OpenOptions::new().source_mode(SourceMode::Auto)).unwrap();
+            for (key, value) in [
+                ("text", "Updated"),
+                ("bold", "true"),
+                ("font.latin", "Liberation Serif"),
+                ("font.ea", "NewFace"),
+            ] {
+                let edited = file.set(RUN, props! {Key::wire(key)=>value}).unwrap();
+                let mut zip =
+                    zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap())).unwrap();
+                let mut xml = String::new();
+                zip.by_name("ppt/slides/slide1.xml")
+                    .unwrap()
+                    .read_to_string(&mut xml)
+                    .unwrap();
+                let (first, later) = xml.split_once("</a:r>").unwrap();
+                assert!(first.contains(if key == "bold" { r#"b="1""# } else { value }));
+                assert!(later.contains(r#"lang="de-DE"/><a:t>First</a:t>"#));
             }
         }
     }
