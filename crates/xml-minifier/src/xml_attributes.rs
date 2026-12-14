@@ -145,7 +145,7 @@ impl<'a> CheckedAttributes<'a> {
 
     // Convert the saved spans directly to slices of the original start tag.
     // The lexer stays at the next attribute throughout both index changes.
-    #[cold]
+    #[inline]
     fn check_indexed(&mut self, key: &'a [u8], end: usize) -> Option<usize> {
         if let Phase::Inline { names, used, .. } = &self.phase {
             let tag = self.tag;
