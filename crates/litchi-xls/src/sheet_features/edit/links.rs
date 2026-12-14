@@ -149,6 +149,24 @@ impl Edit {
                     "the link contains control characters, outer whitespace or exceeds 2048 UTF-16 units",
                 ));
             }
+            let (url, location) =
+                if let Some(place) = value.strip_prefix('#').filter(|p| !p.is_empty()) {
+                    (None, Some(place))
+                } else {
+                    let (scheme, rest) = value.split_once(':').ok_or_else(|| {
+                        invalid("use #Sheet!A1, HTTP, HTTPS or mailto for a cell link")
+                    })?;
+                    if !match scheme.to_ascii_lowercase().as_str() {
+                        "https" | "http" => rest
+                            .strip_prefix("//")
+                            .is_some_and(|s| !s.is_empty() && !s.starts_with('/')),
+                        "mailto" => !rest.is_empty(),
+                        _ => false,
+                    } {
+                        return Err(invalid("the cell link does not have an allowed target"));
+                    }
+                    (Some(value), None)
+                };
             if let Some(old) = &slot {
                 let before = encode::hyperlink(&spec).map_err(|_| ambiguous())?;
                 if before != layout.records[old.start].bytes(&self.stream) {
@@ -158,25 +176,8 @@ impl Edit {
                     ));
                 }
             }
-            if let Some(place) = value.strip_prefix('#').filter(|p| !p.is_empty()) {
-                spec.location = Some(place.to_owned());
-                spec.url = None;
-            } else {
-                let (scheme, rest) = value.split_once(':').ok_or_else(|| {
-                    invalid("use #Sheet!A1, HTTP, HTTPS or mailto for a cell link")
-                })?;
-                if !match scheme.to_ascii_lowercase().as_str() {
-                    "https" | "http" => rest
-                        .strip_prefix("//")
-                        .is_some_and(|s| !s.is_empty() && !s.starts_with('/')),
-                    "mailto" => !rest.is_empty(),
-                    _ => false,
-                } {
-                    return Err(invalid("the cell link does not have an allowed target"));
-                }
-                spec.url = Some(value.to_owned());
-                spec.location = None;
-            }
+            spec.url = url.map(str::to_owned);
+            spec.location = location.map(str::to_owned);
             spec.tooltip = tip.map(str::to_owned);
             let bytes =
                 encode::hyperlink(&spec).map_err(|_| invalid("the hyperlink cannot be encoded"))?;

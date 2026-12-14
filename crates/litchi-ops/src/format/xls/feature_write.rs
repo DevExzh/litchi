@@ -1029,7 +1029,9 @@ impl Geometry {
     ) -> Result<Anchor> {
         let behavior = match self.mode.as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("onecell") => litchi_xls::AnchorBehavior::MoveWithoutResize,
-            Some("absolute") => litchi_xls::AnchorBehavior::Absolute,
+            Some(mode) if mode.eq_ignore_ascii_case("absolute") => {
+                litchi_xls::AnchorBehavior::Absolute
+            },
             Some("twocell") => litchi_xls::AnchorBehavior::MoveAndResize,
             Some(_) => {
                 return Err(invalid(
@@ -1406,9 +1408,15 @@ impl Xls {
                     ));
                 }
                 let behavior = match arg.text().as_deref() {
-                    Some("oneCell") => litchi_xls::AnchorBehavior::MoveWithoutResize,
-                    Some("absolute") => litchi_xls::AnchorBehavior::Absolute,
-                    Some("twoCell") => litchi_xls::AnchorBehavior::MoveAndResize,
+                    Some(mode) if mode.eq_ignore_ascii_case("oneCell") => {
+                        litchi_xls::AnchorBehavior::MoveWithoutResize
+                    },
+                    Some(mode) if mode.eq_ignore_ascii_case("absolute") => {
+                        litchi_xls::AnchorBehavior::Absolute
+                    },
+                    Some(mode) if mode.eq_ignore_ascii_case("twoCell") => {
+                        litchi_xls::AnchorBehavior::MoveAndResize
+                    },
                     _ => return Err(invalid(name, "anchorMode is oneCell, twoCell or absolute")),
                 };
                 let (commit, ()) = publish!(self, limits, |edit| {

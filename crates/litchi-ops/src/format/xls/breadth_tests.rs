@@ -431,6 +431,9 @@ fn picture_anchor_mode_does_not_snap_the_picture_to_the_grid() {
             Some("absolute")
         );
         for (mode, behavior) in [
+            ("ABSOLUTE", AnchorBehavior::Absolute),
+            ("tWoCeLl", AnchorBehavior::MoveAndResize),
+            ("onecell", AnchorBehavior::MoveWithoutResize),
             ("absolute", AnchorBehavior::Absolute),
             ("twoCell", AnchorBehavior::MoveAndResize),
             ("oneCell", AnchorBehavior::MoveWithoutResize),
@@ -986,4 +989,20 @@ fn pivot_view_reads_its_linked_cache_and_local_source() {
         Some("8")
     );
     assert!(property(&file, "/sheet[2]/pivottable[1]", "sourceName").is_some());
+}
+
+#[test]
+fn invalid_link_target_precedes_a_noncanonical_existing_moniker() {
+    let bytes = std::fs::read(fixture("ole/xls/HyperlinksOnManySheets.xls")).unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+    let change = |url: &str| {
+        file.set("/sheet[1]/A5", props! {Key::wire("link")=>url})
+            .unwrap_err()
+    };
+    assert_eq!(
+        change("ftp://example.org").code(),
+        crate::Code::InvalidValue
+    );
+    assert!(change("https://example.org").message().contains("moniker"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
 }
