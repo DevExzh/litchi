@@ -1313,3 +1313,62 @@ fn smoothing_one_of_three_lines_is_read_only_even_for_a_uniform_plot() {
         }
     }
 }
+
+#[test]
+fn equivalent_drawing_numbers_preserve_the_original_bytes() {
+    for format in EXCEL {
+        let path = "/Sheet1/shape[1]";
+        let style = || props! {Key::wire("size")=>"12pt",Key::wire("line")=>"#ABCDEF:2.25",Key::wire("margin")=>"1pt"};
+        let shape = plain_shape(format).set(path, style()).unwrap();
+        let shape = change_xml(&shape, DRAWING, |xml| {
+            let mut updated = xml.to_owned();
+            for (name, value) in [
+                ("sz", "1200"),
+                ("w", "28575"),
+                ("lIns", "12700"),
+                ("tIns", "12700"),
+                ("bIns", "12700"),
+                ("rIns", "12700"),
+            ] {
+                let before = format!(r#"{name}="{value}""#);
+                assert!(updated.contains(&before));
+                updated = updated.replace(&before, &format!(r#"{name}="0{value}""#));
+            }
+            updated
+        });
+        let plot = change_xml(&chart_book(format), "/xl/charts/chart1.xml", |xml| {
+            assert!(xml.contains(r#"w="28575""#));
+            xml.replacen(r#"w="28575""#, r#"w="028575""#, 1).replacen(
+                r#"<c:symbol val="none"/>"#,
+                r#"<c:symbol val="circle"/><c:size val="007"/>"#,
+                1,
+            )
+        });
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let shape = reopen(&shape, mode);
+            let original = shape.to_bytes().unwrap();
+            assert_eq!(
+                shape.set(path, style()).unwrap().to_bytes().unwrap(),
+                original
+            );
+            let plot = reopen(&plot, mode);
+            let original = plot.to_bytes().unwrap();
+            for assignment in [
+                props! {Key::wire("markerSize")=>7},
+                props! {Key::wire("lineWidth")=>2.25},
+            ] {
+                assert_eq!(
+                    plot.set(LINE, assignment).unwrap().to_bytes().unwrap(),
+                    original
+                );
+            }
+            assert_ne!(
+                plot.set(LINE, props! {Key::wire("markerSize")=>8})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                original
+            );
+        }
+    }
+}

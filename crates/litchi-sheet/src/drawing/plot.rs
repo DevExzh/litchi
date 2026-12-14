@@ -261,7 +261,10 @@ impl Axis {
             }
             for (pos, value) in [(15, self.major_unit), (16, self.minor_unit)] {
                 if let Some(v) = value {
-                    if n.value(ORDER[pos])?.and_then(|s| s.parse::<f64>().ok()) == Some(v) {
+                    if n.value(ORDER[pos])?
+                        .and_then(|s| s.trim_ascii().parse::<f64>().ok())
+                        == Some(v)
+                    {
                         continue;
                     }
                     n.ensure(ORDER[pos], &ORDER[pos + 1..])?
@@ -324,7 +327,7 @@ impl Series {
                 }
                 marker
                     .ensure("c:size", &["c:spPr", "c:extLst"])?
-                    .set("val", size.to_string());
+                    .set_integer("val", size.into());
             }
             if let Some(color) = self.marker_color {
                 if !main {
@@ -364,7 +367,7 @@ impl Series {
                 if !(1..=20_116_800).contains(&width) {
                     return Err(Unsupported);
                 }
-                line.set("w", width.to_string());
+                line.set_integer("w", width.into());
             }
             if let Some(dash) = &self.line_dash {
                 if !matches!(

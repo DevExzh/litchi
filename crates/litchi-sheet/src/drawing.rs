@@ -356,6 +356,18 @@ impl Node {
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
     }
+    // Preserve the producer's spelling of an equivalent integer, including
+    // leading zeroes. Textual attributes must still compare as strings.
+    fn set_integer(&mut self, key: &str, value: i64) {
+        if self
+            .attr(key)
+            .and_then(|raw| raw.trim_ascii().parse::<i64>().ok())
+            != Some(value)
+        {
+            self.set(key, value.to_string());
+        }
+    }
+
     fn set(&mut self, key: &str, value: String) {
         if self.attr(key) == Some(value.as_str()) {
             return;
@@ -591,7 +603,7 @@ impl Appearance {
                 if !(0..=20_116_800).contains(&width) {
                     return Err(Unsupported);
                 }
-                ln.set("w", width.to_string());
+                ln.set_integer("w", width);
             }
             ln.paint(
                 line.map(|l| l.rgb),
@@ -640,7 +652,7 @@ impl Appearance {
                 if !(0..=51_206_400).contains(&value) {
                     return Err(Unsupported);
                 }
-                properties.set(name, value.to_string());
+                properties.set_integer(name, value);
             }
         }
         let p = body.ensure("a:p", &[])?;
@@ -690,7 +702,7 @@ impl Appearance {
             if !(100..=400000).contains(&size) {
                 return Err(Unsupported);
             }
-            style.set("sz", size.to_string());
+            style.set_integer("sz", size.into());
         }
         for (key, value) in [("b", self.bold), ("i", self.italic)] {
             if let Some(v) = value {
