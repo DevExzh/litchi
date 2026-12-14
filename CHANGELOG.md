@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- The default conversion policy can import ODS into XLS, XLSX and XLSB, and convert between ODP and PPT or PPTX. These routes report fidelity findings. Strict conversion refuses them with `Reason::IndependentSourceVerificationUnavailable`, even when optional output verification is disabled. See the [conversion guide](docs/guide/converting.md).
+- With the corresponding OpenDocument features enabled, `litchi-convert` reports `Reason::IndependentSourceVerificationUnavailable` for strict ODS imports and strict conversions to or from ODP. Strict Excel to ODS exports now refuse unverified cell displays and complex named expressions, even with output verification disabled. See the [conversion guide](docs/guide/converting.md).
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
   In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
@@ -612,14 +612,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Ordinary Excel to ODS exports preserve leading zeros and literal separators in identifiers, including formats with decimal groups and optional leading digits. They also preserve fractional elapsed seconds and currency symbols in supported percentage and scientific formats. Formats outside these supported patterns keep their existing translation, including escaped double quotes and percent signs between digit groups.
-- XLS and XLSB exports to XLSX retain the original escaping of shared strings and cached formula results. ODS sheets exceeding the limits on logical rows, columns or populated cells again return `CorruptFile`.
-- The XLSX reader accepts a leading plus sign in calculation IDs, iteration counts and concurrency counts. Ordinary XLSX to ODS conversion reports unsupported calculation and workbook protection metadata while continuing to convert readable sheets.
-- Strict XLSB exports from native Excel formats reject negative zero in values and formula caches. Ordinary exports normalize it to positive zero. Strict ODS and ODT exports retain their existing serialization of cached errors, named ranges, number-format literals and language metadata.
-- Calc imports preserve inherited number formats, text colors and horizontal alignment from the named Default style. They also preserve literal percent and comma suffixes, widen implicit columns for signed exponents and keep visible columns in collapsed groups.
-- ODS conversion handles relative name bases, CEILING and FLOOR sign errors, repeated row properties, hidden rows and overlapping merge findings.
-- Impress imports preserve whitespace across spans, shape stacking and grouped table rows. PPTX exports map fade, wipe and split animations. ODP output uses unique animation targets.
-- Repeated spreadsheet formulas, annotations and links, presentation table columns and repeated table text are bounded before expansion.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
 - PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.
