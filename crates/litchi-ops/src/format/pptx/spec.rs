@@ -839,9 +839,6 @@ props! {
         SpaceAfter = "spaceAfter": ValueType::Length(SPACING),
         Size = "size": FONT_SIZE,
         List = "list": ValueType::Text,
-        Lang = "lang": ValueType::Text,
-        FontLatin = "font.latin": ValueType::Text,
-        FontEa = "font.ea": ValueType::Text,
     }
 }
 
@@ -1810,7 +1807,6 @@ pub(super) enum TextSetter {
     Color,
     Font,
     FontLatin,
-    ParagraphLatin,
     FontEa,
     FontCs,
     Lang,
@@ -1827,7 +1823,6 @@ pub(super) enum TextSetter {
     AutoFit,
     FontScale,
     LineReduction,
-    Level,
     Indent,
     MarginLeft,
     MarginRight,
@@ -1921,7 +1916,6 @@ const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
     match setter {
         TextSetter::Font
         | TextSetter::FontLatin
-        | TextSetter::ParagraphLatin
         | TextSetter::FontEa
         | TextSetter::FontCs
         | TextSetter::Lang => Constraint::NotEmpty,
@@ -1930,7 +1924,6 @@ const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
             max: Length::from_emu(i32::MAX as i64),
         },
         TextSetter::Columns => Constraint::Int { min: 1, max: 16 },
-        TextSetter::Level => Constraint::Int { min: 0, max: 8 },
         TextSetter::Kern => Constraint::Int {
             min: 0,
             max: 400_000,
@@ -2079,30 +2072,6 @@ const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAG
         let spec = PARAGRAPH_PROPS[index];
         entries[index] = if index == ParagraphKey::Align as usize {
             text_add_entry(spec, TextSetter::Align)
-        } else if index == ParagraphKey::Indent as usize {
-            text_add_entry(spec, TextSetter::Indent)
-        } else if index == ParagraphKey::MarginLeft as usize {
-            text_add_entry(spec, TextSetter::MarginLeft)
-        } else if index == ParagraphKey::MarginRight as usize {
-            text_add_entry(spec, TextSetter::MarginRight)
-        } else if index == ParagraphKey::Direction as usize {
-            text_add_entry(spec, TextSetter::Direction)
-        } else if index == ParagraphKey::LineSpacing as usize {
-            text_add_entry(spec, TextSetter::LineSpacing)
-        } else if index == ParagraphKey::SpaceBefore as usize {
-            text_add_entry(spec, TextSetter::SpaceBefore)
-        } else if index == ParagraphKey::SpaceAfter as usize {
-            text_add_entry(spec, TextSetter::SpaceAfter)
-        } else if index == ParagraphKey::List as usize {
-            text_add_entry(spec, TextSetter::List)
-        } else if index == ParagraphKey::Level as usize {
-            text_add_entry(spec, TextSetter::Level)
-        } else if index == ParagraphKey::Lang as usize {
-            text_add_entry(spec, TextSetter::Lang)
-        } else if index == ParagraphKey::FontLatin as usize {
-            text_add_entry(spec, TextSetter::ParagraphLatin)
-        } else if index == ParagraphKey::FontEa as usize {
-            text_add_entry(spec, TextSetter::FontEa)
         } else if index == ParagraphKey::Size as usize {
             text_add_entry(spec, TextSetter::Size)
         } else {

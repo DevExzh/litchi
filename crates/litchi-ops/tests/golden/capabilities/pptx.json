@@ -1654,7 +1654,7 @@
         "name": {
           "type": "string",
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "alt": {
@@ -3829,26 +3829,26 @@
         },
         "level": {
           "type": "int",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "indent": {
           "type": "length",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "marginLeft": {
           "type": "length",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "marginRight": {
           "type": "length",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "direction": {
@@ -3857,26 +3857,26 @@
             "ltr",
             "rtl"
           ],
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "lineSpacing": {
           "type": "string",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "size": {
@@ -3887,26 +3887,8 @@
         },
         "list": {
           "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "lang": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.latin": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.ea": {
-          "type": "string",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "text": {

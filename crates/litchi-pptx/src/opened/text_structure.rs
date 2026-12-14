@@ -155,7 +155,6 @@ fn new_paragraph(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u
     let formatting = TextProperties {
         text,
         // The explicit mark below carries all character properties once.
-        latin_on_mark: text.is_some() && properties.latin_on_mark,
         character: if text.is_some() {
             properties.character
         } else {

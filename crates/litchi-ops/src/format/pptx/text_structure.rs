@@ -1,8 +1,7 @@
 //! Paragraph and run `add` and `remove` in shape, table-cell and notes text
 //! bodies.
 //!
-//! `add(parent, paragraph, {text, align, bold, italic, size, color, font,
-//! font.latin})` inserts a paragraph into a shape or placeholder, a table
+//! `add(parent, paragraph, {text, align, bold, italic, size, color, font})` inserts a paragraph into a shape or placeholder, a table
 //! cell (`/slide[N]/table[M]/tr[R]/tc[C]`) or the speaker notes
 //! (`/slide[N]/notes`); `add(paragraph, run, {text, …})` inserts a text run.
 //! Placement follows DOCX paragraph insertion: start, end (the default), a

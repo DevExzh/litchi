@@ -215,7 +215,6 @@ pub struct TextProperties<'a> {
     color: Option<Option<Rgb>>,
     font: Option<Option<&'a str>>,
     latin: Option<Option<&'a str>>,
-    latin_on_mark: bool,
     character: CharacterFormat<'a>,
     paragraph: ParagraphFormat,
     frame: TextFrameFormat,
@@ -277,18 +276,9 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub const fn with_latin(mut self, value: Option<&'a str>) -> Self {
         self.latin = Some(value);
-        self.latin_on_mark = false;
         self
     }
 
-    /// Set the Latin typeface on a paragraph, including its paragraph
-    /// mark if it contains no runs.
-    #[must_use]
-    pub const fn with_paragraph_latin(mut self, value: Option<&'a str>) -> Self {
-        self.latin = Some(value);
-        self.latin_on_mark = true;
-        self
-    }
     /// Apply local character formatting, including script-specific typefaces.
     #[must_use]
     pub const fn with_character_format(mut self, value: CharacterFormat<'a>) -> Self {
@@ -2235,20 +2225,17 @@ fn new_break(prefix: &[u8], rpr: &[u8]) -> Vec<u8> {
 }
 
 /// The raw `a:rPr` of the paragraph's first text run, or an empty slice.
-fn first_run_properties(paragraph: &[u8], kids: &[Node]) -> Result<Vec<u8>> {
+fn first_run_properties<'x>(paragraph: &'x [u8], kids: &[Node]) -> Result<&'x [u8]> {
     for kid in kids {
         if kid.local(paragraph) == b"r" {
             let run_kids = children(paragraph, kid)?;
             if let Some(rpr) = child(paragraph, &run_kids, b"rPr") {
-                return inherit_declarations(
-                    &paragraph[kid.span.start..kid.open_end],
-                    paragraph[rpr.span.clone()].to_vec(),
-                );
+                return Ok(&paragraph[rpr.span.clone()]);
             }
-            return Ok(Vec::new());
+            return Ok(&[]);
         }
     }
-    Ok(Vec::new())
+    Ok(&[])
 }
 
 /// Rewrite one paragraph: alignment, run properties on the selected runs,
@@ -2332,11 +2319,11 @@ fn rewrite_scoped_paragraph(
                 empty.extend_from_slice(b"/>");
                 empty
             } else {
-                template
+                template.to_vec()
             };
-            rewrite_scoped_rpr(&base, properties, scope)?
+            rewrite_rpr(&base, properties)?
         } else {
-            template
+            template.to_vec()
         };
         let mut runs = Vec::new();
         for (index, line) in text.split('\n').enumerate() {
@@ -2383,16 +2370,9 @@ fn rewrite_scoped_paragraph(
             .collect();
         // Legacy run assignments have no target in an empty paragraph.
         // Only the additional character properties can create a mark.
-        if runs.is_empty()
-            && (properties.latin_on_mark || properties.character != CharacterFormat::default())
-        {
+        if runs.is_empty() && properties.character != CharacterFormat::default() {
             let mark_properties = TextProperties {
                 strict: properties.strict,
-                latin: if properties.latin_on_mark {
-                    properties.latin
-                } else {
-                    None
-                },
                 character: properties.character,
                 ..TextProperties::default()
             };
@@ -3174,7 +3154,7 @@ fn rewrite_body_text(
             let ppr = child(paragraph, &first_kids, b"pPr")
                 .map_or(&[][..], |ppr| &paragraph[ppr.span.clone()])
                 .to_vec();
-            let rpr = first_run_properties(paragraph, &first_kids)?;
+            let rpr = first_run_properties(paragraph, &first_kids)?.to_vec();
             let end = child(paragraph, &first_kids, b"endParaRPr")
                 .map_or(&[][..], |end| &paragraph[end.span.clone()])
                 .to_vec();

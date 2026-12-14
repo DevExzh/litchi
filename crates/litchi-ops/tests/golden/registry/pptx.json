@@ -2009,7 +2009,7 @@
         "name": {
           "type": "string",
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "alt": {
@@ -4838,49 +4838,29 @@
         },
         "level": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 8
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "indent": {
           "type": "length",
           "unit": "emu",
-          "constraint": {
-            "minEmu": -51206400,
-            "maxEmu": 51206400
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "marginLeft": {
           "type": "length",
           "unit": "emu",
-          "constraint": {
-            "minEmu": 0,
-            "maxEmu": 51206400
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "marginRight": {
           "type": "length",
           "unit": "emu",
-          "constraint": {
-            "minEmu": 0,
-            "maxEmu": 51206400
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "direction": {
@@ -4889,40 +4869,28 @@
             "ltr",
             "rtl"
           ],
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "lineSpacing": {
           "type": "string",
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
           "unit": "emu",
-          "constraint": {
-            "minEmu": 0,
-            "maxEmu": 20116800
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
           "unit": "emu",
-          "constraint": {
-            "minEmu": 0,
-            "maxEmu": 20116800
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "size": {
@@ -4935,39 +4903,8 @@
         },
         "list": {
           "type": "string",
-          "clearable": true,
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "lang": {
-          "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.latin": {
-          "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.ea": {
-          "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "text": {

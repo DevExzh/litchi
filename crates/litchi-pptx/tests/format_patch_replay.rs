@@ -40,7 +40,7 @@ fn assignment(family: usize) -> TextAssignment<'static> {
         8 => frame.insets = Some(Some([12700; 4])),
         9 | 10 => {
             let properties = if family == 9 {
-                TextProperties::default().with_paragraph_latin(Some("Liberation Sans"))
+                TextProperties::default().with_latin(Some("Liberation Sans"))
             } else {
                 character.east_asian = Some(Some("Noto Sans CJK JP"));
                 TextProperties::default().with_character_format(character)

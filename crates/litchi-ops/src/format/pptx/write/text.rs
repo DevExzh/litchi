@@ -78,7 +78,6 @@ pub(in crate::format::pptx) struct TextValues {
     color: Option<Option<Rgb>>,
     font: Option<Option<String>>,
     latin: Option<Option<String>>,
-    paragraph_latin: bool,
     east_asian: Option<Option<String>>,
     complex_script: Option<Option<String>>,
     language: Option<Option<String>>,
@@ -313,11 +312,7 @@ impl TextValues {
             properties = properties.with_font(value.as_deref());
         }
         if let Some(value) = &self.latin {
-            properties = if self.paragraph_latin {
-                properties.with_paragraph_latin(value.as_deref())
-            } else {
-                properties.with_latin(value.as_deref())
-            };
+            properties = properties.with_latin(value.as_deref());
         }
         if let Some(value) = self.align {
             properties = properties.with_align(value);
@@ -358,7 +353,7 @@ impl TextValues {
             TextSetter::Size => self.size.is_some(),
             TextSetter::Color => self.color.is_some(),
             TextSetter::Font => self.font.is_some(),
-            TextSetter::FontLatin | TextSetter::ParagraphLatin => self.latin.is_some(),
+            TextSetter::FontLatin => self.latin.is_some(),
             TextSetter::FontEa => self.east_asian.is_some(),
             TextSetter::FontCs => self.complex_script.is_some(),
             TextSetter::Lang => self.language.is_some(),
@@ -367,7 +362,6 @@ impl TextValues {
             TextSetter::Cap => self.character.caps.is_some(),
             TextSetter::Baseline => self.character.baseline.is_some(),
             TextSetter::Highlight => self.character.highlight.is_some(),
-            TextSetter::Level => self.paragraph.level.is_some(),
             TextSetter::Indent => self.paragraph.indent.is_some(),
             TextSetter::MarginLeft => self.paragraph.margin_left.is_some(),
             TextSetter::MarginRight => self.paragraph.margin_right.is_some(),
@@ -556,7 +550,6 @@ impl TextValues {
             },
             TextSetter::Font
             | TextSetter::FontLatin
-            | TextSetter::ParagraphLatin
             | TextSetter::FontEa
             | TextSetter::FontCs
             | TextSetter::Lang => {
@@ -567,8 +560,7 @@ impl TextValues {
                 };
                 match setter {
                     TextSetter::Font => self.font = Some(face),
-                    TextSetter::FontLatin | TextSetter::ParagraphLatin => {
-                        self.paragraph_latin = setter == TextSetter::ParagraphLatin;
+                    TextSetter::FontLatin => {
                         self.latin = Some(face);
                     },
                     TextSetter::FontEa => self.east_asian = Some(face),
@@ -621,13 +613,6 @@ impl TextValues {
             TextSetter::Highlight => {
                 self.character.highlight = Some(match value {
                     Some(Scalar::Color(color)) => Some(rgb(&color)?),
-                    None => None,
-                    _ => unreachable!("registry value type"),
-                });
-            },
-            TextSetter::Level => {
-                self.paragraph.level = Some(match value {
-                    Some(Scalar::Int(n)) => Some(u8::try_from(n).map_err(|_| invalid_format())?),
                     None => None,
                     _ => unreachable!("registry value type"),
                 });

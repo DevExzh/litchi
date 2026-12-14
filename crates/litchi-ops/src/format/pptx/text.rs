@@ -295,15 +295,17 @@ impl<'a> Facts<'a> {
 
 /// The value of a paragraph key.
 pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Option<Value<'_>> {
-    match key {
-        ParagraphKey::Lang => uniform_character([paragraph], RunKey::Lang),
-        ParagraphKey::FontLatin => uniform_character([paragraph], RunKey::FontLatin),
-        ParagraphKey::FontEa => uniform_character([paragraph], RunKey::FontEa),
-        ParagraphKey::Size if !paragraph.runs.iter().any(Run::is_text) => {
-            run_value(paragraph.end_properties.as_deref()?, RunKey::Size)
-        },
-        _ => paragraph_properties_value(&paragraph.properties, key),
+    if key == ParagraphKey::Size {
+        // An empty paragraph's mark size: a spacer line's height (OfficeCLI).
+        if paragraph.runs.iter().any(Run::is_text) {
+            return None;
+        }
+        return paragraph
+            .end_properties
+            .as_deref()
+            .and_then(|end| run_value(end, RunKey::Size));
     }
+    paragraph_properties_value(&paragraph.properties, key)
 }
 
 pub(super) fn paragraph_properties_value(
@@ -368,10 +370,7 @@ pub(super) fn paragraph_properties_value(
         }),
         ParagraphKey::SpaceBefore => points_spacing(properties.space_before),
         ParagraphKey::SpaceAfter => points_spacing(properties.space_after),
-        ParagraphKey::Size
-        | ParagraphKey::Lang
-        | ParagraphKey::FontLatin
-        | ParagraphKey::FontEa => None,
+        ParagraphKey::Size => None,
     }
 }
 
