@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Cursor, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const BOF: u16 = 0x0809;
 const EOF: u16 = 0x000A;
@@ -491,6 +491,9 @@ struct SheetEntry {
     kind: SheetKind,
     start: u64,
     end: u64,
+    /// First hyperlink frame through the end of the last link or tooltip.
+    /// Unset means unscanned. A cached None means the sheet has no links.
+    link_span: OnceLock<Option<(u64, u64)>>,
 }
 
 /// The dynamic source identity retained when a deferred target is handed to
@@ -510,7 +513,9 @@ struct SourceInner {
     source_fence: Option<Arc<SourceFence>>,
     workbook_path: Arc<[String]>,
     workbook_stream_len: u64,
-    sheets: Box<[SheetEntry]>,
+    // Share the verified link bounds with the same immutable snapshot as
+    // the query index, including when it is handed off with a source fence.
+    sheets: Arc<[SheetEntry]>,
     worksheet_names: Box<[String]>,
     sst: Arc<SharedStringSstScan>,
     formatting: Arc<Formatting>,
@@ -525,7 +530,7 @@ struct SourceInner {
     tolerance: Mutex<ToleranceReport>,
     /// Per sheet, what the cell cursor's validating scan found, kept so a
     /// later cursor over the same immutable snapshot skips it.
-    cursor_checks: Box<[std::sync::OnceLock<cursor::Check>]>,
+    cursor_checks: Box<[OnceLock<cursor::Check>]>,
     /// The checked overlay plan a committed source-backed family edit
     /// (`crate::source_backed`) writes. A committed owner keeps its original
     /// parsed globals until a read needs the composed source.
@@ -534,7 +539,7 @@ struct SourceInner {
     /// source-backed commit has already validated the composed worksheet; the
     /// complete target owner is therefore a read-time cache, not part of the
     /// commit-time allocation path.
-    materialized: std::sync::OnceLock<Arc<SourceInner>>,
+    materialized: OnceLock<Arc<SourceInner>>,
     /// Whether this owner is the shallow deferred cell publication wrapper.
     deferred: bool,
 }
@@ -1607,7 +1612,7 @@ impl SourceBackedWorkbook {
             source_fence: None,
             workbook_path: workbook_path.into_boxed_slice().into(),
             workbook_stream_len,
-            sheets: parsed.sheets.into_boxed_slice(),
+            sheets: parsed.sheets.into(),
             worksheet_names: worksheet_names.into_boxed_slice(),
             sst: Arc::new(parsed.sst),
             formatting: Arc::new(parsed.formatting),
@@ -1621,11 +1626,9 @@ impl SourceBackedWorkbook {
                 cache_sheet_count,
             )),
             tolerance: Mutex::new(tolerance),
-            cursor_checks: (0..cache_sheet_count)
-                .map(|_| std::sync::OnceLock::new())
-                .collect(),
+            cursor_checks: (0..cache_sheet_count).map(|_| OnceLock::new()).collect(),
             pending: None,
-            materialized: std::sync::OnceLock::new(),
+            materialized: OnceLock::new(),
             deferred: false,
         });
         inner.ensure_current()?;
@@ -2276,7 +2279,7 @@ impl SourceInner {
             source_fence: self.source_fence.clone(),
             workbook_path: Arc::clone(&self.workbook_path),
             workbook_stream_len: self.workbook_stream_len,
-            sheets: self.sheets.clone(),
+            sheets: Arc::clone(&self.sheets),
             worksheet_names: self.worksheet_names.clone(),
             sst: Arc::clone(&self.sst),
             formatting: Arc::clone(&self.formatting),
@@ -2289,7 +2292,7 @@ impl SourceInner {
             tolerance: Mutex::new(tolerance),
             cursor_checks: Vec::new().into_boxed_slice(),
             pending: Some(pending),
-            materialized: std::sync::OnceLock::new(),
+            materialized: OnceLock::new(),
             deferred: true,
         }
     }
@@ -2307,7 +2310,7 @@ impl SourceInner {
             source_fence: Some(source_fence),
             workbook_path: Arc::clone(&self.workbook_path),
             workbook_stream_len: self.workbook_stream_len,
-            sheets: self.sheets.clone(),
+            sheets: Arc::clone(&self.sheets),
             worksheet_names: self.worksheet_names.clone(),
             sst: Arc::clone(&self.sst),
             formatting: Arc::clone(&self.formatting),
@@ -2320,7 +2323,7 @@ impl SourceInner {
             tolerance: Mutex::new(tolerance),
             cursor_checks: Vec::new().into_boxed_slice(),
             pending: self.pending.clone(),
-            materialized: std::sync::OnceLock::new(),
+            materialized: OnceLock::new(),
             deferred: self.deferred,
         }
     }
@@ -2629,6 +2632,7 @@ impl SourceBackedWorksheet {
     }
 }
 
+mod cell_links;
 mod cursor;
 pub use cursor::CellCursor;
 
@@ -3331,6 +3335,7 @@ fn parse_globals(
             kind,
             start: u64::from(sheet.position),
             end: stream_len,
+            link_span: OnceLock::new(),
         });
     }
     Ok(ParsedGlobals {
@@ -4450,16 +4455,31 @@ where
     ) -> Result<()> {
         scan.owner
             .check_cell_xf(scan.formatting, cell_xf_index(record), record.row());
-        let cell =
-            Cell::from_record_with_formula_context(record, None, None, Some(scan.formatting));
-        let value = if let Some(string_index) = cell.shared_string_index() {
-            resolve_shared_string(scan.owner, string_index, scan.execution, strings)?
-        } else {
-            cell.value().clone()
+        // Only a formula needs a semantic cell to render its tokens.
+        // Resolve SST references directly, without constructing a temporary
+        // missing-SST error and discarding it for each string cell.
+        let (value, formula_text) = match record {
+            CellRecord::LabelSst { sst_index, .. } => (
+                resolve_shared_string(scan.owner, *sst_index, scan.execution, strings)?,
+                None,
+            ),
+            CellRecord::Formula { .. } => {
+                let cell = Cell::from_record_with_formula_context(
+                    record,
+                    None,
+                    None,
+                    Some(scan.formatting),
+                );
+                (cell.value().clone(), cell.formula_arc())
+            },
+            _ => (
+                value_from_record(record, Some(scan.formatting)).expect("non-SST cell has a value"),
+                None,
+            ),
         };
         (self.visitor)(SourceBackedCell {
             formula: matches!(record, CellRecord::Formula { .. }),
-            formula_text: cell.formula_arc(),
+            formula_text,
             xf: cell_xf_index(record),
             row: u32::from(record.row()),
             column: u32::from(record.col()),
@@ -4570,6 +4590,7 @@ fn scan_worksheet_from<S: CellSink>(
     }
     sink.started(&sheet_chain);
     let mut first = resume.is_none();
+    let mut link_span: Option<(u64, u64)> = None;
     loop {
         if pending_formula.is_none() && placeholder_formula.is_none() && sink.stop() {
             finish_scan(owner, execution)?;
@@ -4615,7 +4636,13 @@ fn scan_worksheet_from<S: CellSink>(
                     "string-valued FORMULA lacks STRING result".into(),
                 ));
             }
-            return finish_scan(owner, execution).map(|()| None);
+            finish_scan(owner, execution)?;
+            // A lookup, cursor validation or whole-sheet visit can all
+            // establish the bounds. Never publish a partial cursor batch.
+            if resume.is_none() {
+                let _ = sheet.link_span.set(link_span);
+            }
+            return Ok(None);
         }
         if let Some((mut formula, occurrence)) = pending_formula.take() {
             if frame.kind == STRING {
@@ -4844,6 +4871,11 @@ fn scan_worksheet_from<S: CellSink>(
                 })
                 .map_err(SourceBackedError::Parse)?;
                 processing?;
+            },
+            crate::hyperlinks::RECORD_TYPE | crate::hyperlinks::TOOLTIP_RECORD_TYPE => {
+                scan.skip_payload(&frame)?;
+                let first_offset = link_span.map_or(frame_offset, |span| span.0);
+                link_span = Some((first_offset, scan.position));
             },
             _ => scan.skip_payload(&frame)?,
         }
@@ -5937,6 +5969,128 @@ mod tests {
                 .join(name),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn cursor_framing_bounds_optional_hyperlink_reads() {
+        for (fixture, count) in [("Simple.xls", 0), ("HyperlinksOnManySheets.xls", 2)] {
+            let source = Arc::new(RecordingSource::new(ole_fixture(fixture)));
+            let book = SourceBackedWorkbook::from_read_at(erased(&source)).unwrap();
+            let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+            let mut direct = Vec::new();
+            sheet
+                .visit_cell_hyperlinks(|link| direct.push(link.clone()))
+                .unwrap();
+            assert_eq!(direct.len(), count);
+            let _cursor = sheet.cell_cursor().unwrap();
+            let _ = source.take();
+            let mut indexed = Vec::new();
+            sheet
+                .visit_cell_hyperlinks(|link| indexed.push(link.clone()))
+                .unwrap();
+            assert_eq!(indexed, direct);
+            let (reads, versions) = source.take();
+            assert!(versions > 0);
+            let bytes = reads.iter().map(|(_, len)| len).sum::<usize>();
+            if count == 0 {
+                assert_eq!(bytes, 0);
+            } else {
+                assert!(bytes < 4096, "{reads:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn selected_cell_lookup_bounds_hyperlink_reads_without_a_cursor() {
+        let source = Arc::new(RecordingSource::new(ole_fixture(
+            "HyperlinksOnManySheets.xls",
+        )));
+        let book = SourceBackedWorkbook::from_read_at(erased(&source)).unwrap();
+        let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+        let first = &book.inner.sheets[0];
+        assert!(first.link_span.get().is_none());
+
+        // A miss, a hit while building the index, then an indexed read.
+        // None of these should require a cursor validation pass.
+        for (row, col) in [(65535, 255), (4, 0), (8, 0)] {
+            let _ = book.cell_by_index(0, row, col).unwrap();
+            let (start, end) = first.link_span.get().copied().flatten().unwrap();
+            assert!(first.start < start && end < first.end);
+            let _ = source.take();
+            let mut rows = Vec::new();
+            sheet
+                .visit_cell_hyperlinks(|link| rows.push(link.range().first_row()))
+                .unwrap();
+            assert_eq!(rows, [4, 8]);
+            let (reads, versions) = source.take();
+            assert!(versions > 0);
+            let bytes = reads.iter().map(|(_, len)| *len as u64).sum::<u64>();
+            assert!(bytes <= end - start, "{reads:?} for {start}..{end}");
+        }
+        assert!(
+            book.inner
+                .query_cache
+                .lookup(0, book.inner.expected_version)
+                .is_some()
+        );
+        assert!(book.inner.cursor_checks[0].get().is_none());
+        assert!(book.inner.sheets[1].link_span.get().is_none());
+    }
+
+    #[test]
+    fn selected_cell_on_a_link_free_sheet_needs_no_second_payload_read() {
+        let source = Arc::new(RecordingSource::new(ole_fixture("Simple.xls")));
+        let book = SourceBackedWorkbook::from_read_at(erased(&source)).unwrap();
+        let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+        let _ = sheet.cell(0, 0).unwrap();
+        let _ = source.take();
+        sheet
+            .visit_cell_hyperlinks(|_| panic!("unexpected hyperlink"))
+            .unwrap();
+        let (reads, versions) = source.take();
+        assert!(reads.is_empty(), "{reads:?}");
+        assert!(versions > 0);
+    }
+
+    #[test]
+    fn selected_cell_link_span_includes_the_final_tooltip() {
+        let bytes = include_bytes!(
+            "../../../../test-data/microsoft-office/excel/excel-interaction-print.xls"
+        );
+        let source = Arc::new(RecordingSource::new(bytes.to_vec()));
+        let book = SourceBackedWorkbook::from_read_at(erased(&source)).unwrap();
+        let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+        let _ = sheet.cell(9, 0).unwrap();
+        let mut links = Vec::new();
+        sheet
+            .visit_cell_hyperlinks(|link| links.push(link.clone()))
+            .unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].range().first_row(), 9);
+        assert_eq!(links[0].tooltip(), Some("Native hyperlink screen tip 002"));
+    }
+
+    #[test]
+    fn incomplete_worksheet_scan_cannot_publish_an_empty_link_span() {
+        let source = Arc::new(RecordingSource::new(ole_fixture(
+            "HyperlinksOnManySheets.xls",
+        )));
+        let limits = SourceBackedLimits::default().with_max_worksheet_scan_records(1);
+        let book = SourceBackedWorkbook::from_read_at_with_options(
+            erased(&source),
+            SourceBackedOptions::new().limits(limits),
+        )
+        .unwrap();
+        let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+        assert!(matches!(
+            sheet.cell(0, 0),
+            Err(SourceBackedError::ResourceLimit { .. })
+        ));
+        assert!(book.inner.sheets[0].link_span.get().is_none());
+        assert!(matches!(
+            sheet.visit_cell_hyperlinks(|_| {}),
+            Err(SourceBackedError::ResourceLimit { .. })
+        ));
     }
 
     /// The fill schedule below is issued twice over the same file: once

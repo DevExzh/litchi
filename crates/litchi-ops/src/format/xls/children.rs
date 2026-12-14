@@ -21,7 +21,7 @@ pub(crate) struct Children<'f> {
 enum State<'f> {
     EagerCells {
         sheet: usize,
-        cells: litchi_xls::worksheet::StoredCells<'f>,
+        cells: litchi_xls::worksheet::StoredCellViews<'f>,
     },
     /// A positional worksheet's cells through the leaf's cell cursor.
     Stream(Box<Stream<'f>>),
@@ -106,7 +106,7 @@ impl Stream<'_> {
                 file,
                 self.sheet,
                 at,
-                CellSource::Direct(Some(data)),
+                CellSource::owned(data),
             )));
         }
     }
@@ -448,19 +448,9 @@ impl<'f> Children<'f> {
 
     fn step(&mut self) -> Result<Option<Node<'f>>> {
         match &mut self.state {
-            State::EagerCells { sheet, cells } => {
-                let Some(cell) = cells.next() else {
-                    return Ok(None);
-                };
-                let at = (cell.row(), cell.column());
-                let data = CellData::from_eager(cell);
-                Ok(Some(Node::new_cell(
-                    self.file,
-                    *sheet,
-                    at,
-                    CellSource::Direct(Some(data)),
-                )))
-            },
+            State::EagerCells { sheet, cells } => Ok(cells
+                .next()
+                .map(|cell| Node::eager_cell(self.file, *sheet, cell))),
             State::Stream(stream) => stream.next(self.file),
             State::Done => Ok(None),
             State::Sheets { next, count, names } => {
@@ -528,7 +518,23 @@ impl<'f> Children<'f> {
 impl<'f> Iterator for Children<'f> {
     type Item = Result<Node<'f>>;
 
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
+        // Hand a borrowed cell straight to the walker inside its existing
+        // source fence. View children still fence each individual advance.
+        if !self.fenced
+            && let State::EagerCells { sheet, cells } = &mut self.state
+        {
+            return cells
+                .next()
+                .map(|cell| Ok(Node::eager_cell(self.file, *sheet, cell)));
+        }
+        self.advance()
+    }
+}
+
+impl<'f> Children<'f> {
+    fn advance(&mut self) -> Option<Result<Node<'f>>> {
         if matches!(self.state, State::Done) {
             return None;
         }

@@ -122,20 +122,18 @@ impl CellList {
                 repeated
             });
         }
-        let mut cells = Vec::new();
-        cells
-            .try_reserve_exact(self.cells.len())
-            .map_err(|_error| Error::Allocation("reading legacy cells"))?;
-        for (cell, offset) in self.cells {
-            if let Some(audit) = &mut reading.audit
-                && matches!(read_u16(stream, offset - base), Some(0x0006 | 0x0406))
-            {
-                audit
-                    .formulas
-                    .add(&mut reading.budget, cells.len(), offset, reading.page)?;
+        if let Some(audit) = &mut reading.audit {
+            for (index, (_, offset)) in self.cells.iter().enumerate() {
+                if matches!(read_u16(stream, *offset - base), Some(0x0006 | 0x0406)) {
+                    audit
+                        .formulas
+                        .add(&mut reading.budget, index, *offset, reading.page)?;
+                }
             }
-            cells.push(cell);
         }
+        // Drop record offsets with a consuming map so the smaller, equally
+        // aligned elements can reuse the source allocation in place.
+        let cells = self.cells.into_iter().map(|(cell, _)| cell).collect();
         Ok(cells)
     }
 }

@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use litchi_core::Position;
 use litchi_core::selector::CellRef;
-use litchi_core::sheet::CellValue;
+use litchi_core::sheet::{Cell as _, CellValue};
+use litchi_xls::worksheet::StoredCellView;
 
 use super::Xls;
 use super::children::Children;
@@ -37,9 +38,9 @@ pub struct Node<'f> {
 #[derive(Clone)]
 pub(super) enum Item<'f> {
     Workbook,
-    Sheet(Sheet<'f>),
-    Cell(CellItem),
-    Range(RangeItem),
+    Sheet(Box<Sheet<'f>>),
+    Cell(CellItem<'f>),
+    Range(Box<RangeItem>),
     Row(RowItem),
     Column(ColumnItem),
     /// The defined name at this index of the workbook's non-macro names.
@@ -83,18 +84,66 @@ impl<'f> Sheet<'f> {
     }
 }
 
+/// A query can yield every cell in a packed run. Borrow the stored
+/// coordinates for eager cells and retain BIFF words for blank views.
 #[derive(Clone)]
-pub(super) struct CellItem {
-    pub(super) at: (u32, u32),
-    pub(super) source: CellSource,
-    pub(super) label: Label,
+pub(super) enum CellItem<'f> {
+    Eager(&'f litchi_xls::Cell),
+    /// A packed blank borrowed from the immutable eager grid.
+    Packed(BlankCell),
+    /// A blank from the positional cursor still needs its source check.
+    Blank(BlankCell),
+    Grid((u16, u16), Grid),
+    Direct((u16, u16), Option<Box<CellData>>),
+    Stub((u32, u32)),
+}
+
+/// Every BIFF coordinate and XF index fits one 16-bit field.
+#[derive(Clone, Copy)]
+pub(super) struct BlankCell {
+    row: u16,
+    column: u16,
+    xf: u16,
+}
+
+impl CellItem<'_> {
+    pub(super) fn at(&self) -> (u32, u32) {
+        match self {
+            // The sheet trait on a reference uses one-based coordinates.
+            Self::Eager(c) => (litchi_xls::Cell::row(c), litchi_xls::Cell::column(c)),
+            Self::Packed(blank) | Self::Blank(blank) => (blank.row.into(), blank.column.into()),
+            Self::Grid((row, col), _) | Self::Direct((row, col), _) => {
+                (u32::from(*row), u32::from(*col))
+            },
+            Self::Stub(at) => *at,
+        }
+    }
+
+    pub(super) fn label(&self) -> Label {
+        let (row, col) = self.at();
+        Label::cell(col, row)
+    }
 }
 
 #[derive(Clone)]
-pub(super) enum CellSource {
+pub(super) enum CellSource<'f> {
+    Eager(&'f litchi_xls::Cell),
+    Blank(u16),
     Grid(Grid),
-    Direct(Option<CellData>),
+    Direct(Option<Box<CellData>>),
     Stub,
+}
+
+impl CellSource<'_> {
+    /// The positional cursor owns its result. Keep ordinary blank cells
+    /// inline, just as for a packed eager range.
+    pub(super) fn owned(data: CellData) -> Self {
+        if !data.formula && data.formula_text.is_none() && matches!(data.value, CellValue::Empty) {
+            Self::Blank(data.xf)
+        } else {
+            Self::Direct(Some(Box::new(data)))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -108,14 +157,12 @@ pub(super) struct RangeItem {
 pub(super) struct RowItem {
     pub(super) grid: Grid,
     pub(super) index: u32,
-    pub(super) label: Label,
 }
 
 #[derive(Clone)]
 pub(super) struct ColumnItem {
     pub(super) grid: Grid,
     pub(super) index: u32,
-    pub(super) label: Label,
 }
 
 /// Inclusive zero-based rectangle used by the sparse grid bridge.
@@ -134,7 +181,7 @@ impl<'f> Node<'f> {
         let position = sheet.position;
         Self {
             file,
-            item: Item::Sheet(sheet),
+            item: Item::Sheet(Box::new(sheet)),
             sheet: position,
         }
     }
@@ -148,22 +195,45 @@ impl<'f> Node<'f> {
         Self { file, item, sheet }
     }
 
+    #[inline]
+    pub(super) fn eager_cell(file: &'f Xls, sheet: usize, cell: StoredCellView<'f>) -> Self {
+        let item = match cell {
+            StoredCellView::Cell(c) => CellItem::Eager(c),
+            StoredCellView::Blank {
+                row,
+                column,
+                xf_index,
+            } => CellItem::Packed(BlankCell {
+                row,
+                column,
+                xf: xf_index,
+            }),
+        };
+        Self::in_sheet(file, sheet, Item::Cell(item))
+    }
+
+    #[inline]
     pub(super) fn new_cell(
         file: &'f Xls,
         sheet: usize,
         at: (u32, u32),
-        source: CellSource,
+        source: CellSource<'f>,
     ) -> Self {
-        let (row, column) = at;
-        Self::in_sheet(
-            file,
-            sheet,
-            Item::Cell(CellItem {
-                at,
-                source,
-                label: Label::cell(column, row),
+        // Worksheet cells come from BIFF row/column words. Explicit
+        // coordinates are bounded by the navigator before reaching here.
+        let pos = (at.0 as u16, at.1 as u16);
+        let item = match source {
+            CellSource::Eager(c) => CellItem::Eager(c),
+            CellSource::Blank(xf) => CellItem::Blank(BlankCell {
+                row: pos.0,
+                column: pos.1,
+                xf,
             }),
-        )
+            CellSource::Grid(grid) => CellItem::Grid(pos, grid),
+            CellSource::Direct(data) => CellItem::Direct(pos, data),
+            CellSource::Stub => CellItem::Stub(at),
+        };
+        Self::in_sheet(file, sheet, Item::Cell(item))
     }
 
     pub(super) fn new_range(file: &'f Xls, sheet: usize, grid: Grid, rect: Rect) -> Self {
@@ -171,11 +241,11 @@ impl<'f> Node<'f> {
         Self::in_sheet(
             file,
             sheet,
-            Item::Range(RangeItem {
+            Item::Range(Box::new(RangeItem {
                 grid,
                 rect,
                 label: Label::range((first_column, first_row), (last_column, last_row)),
-            }),
+            })),
         )
     }
 
@@ -205,27 +275,11 @@ impl<'f> Node<'f> {
     }
 
     pub(super) fn new_row(file: &'f Xls, sheet: usize, grid: Grid, index: u32) -> Self {
-        Self::in_sheet(
-            file,
-            sheet,
-            Item::Row(RowItem {
-                grid,
-                index,
-                label: Label::row(index),
-            }),
-        )
+        Self::in_sheet(file, sheet, Item::Row(RowItem { grid, index }))
     }
 
     pub(super) fn new_column(file: &'f Xls, sheet: usize, grid: Grid, index: u32) -> Self {
-        Self::in_sheet(
-            file,
-            sheet,
-            Item::Column(ColumnItem {
-                grid,
-                index,
-                label: Label::column(index),
-            }),
-        )
+        Self::in_sheet(file, sheet, Item::Column(ColumnItem { grid, index }))
     }
 
     pub(super) fn file(&self) -> &'f Xls {
@@ -246,7 +300,7 @@ impl<'f> Node<'f> {
             Item::Workbook => return None,
             Item::Sheet(_) => PathStep::at("sheet", Position::new(self.sheet)),
             Item::Cell(cell) => {
-                let (row, column) = cell.at;
+                let (row, column) = cell.at();
                 PathStep::cell(column, row)
             },
             Item::Range(range) => {
@@ -290,7 +344,10 @@ impl<'f> Node<'f> {
     #[must_use]
     pub fn cell(&self) -> Option<(u32, u32)> {
         match &self.item {
-            Item::Cell(cell) => Some((cell.at.1, cell.at.0)),
+            Item::Cell(cell) => {
+                let (row, col) = cell.at();
+                Some((col, row))
+            },
             _ => None,
         }
     }
@@ -306,7 +363,7 @@ impl<'f> Node<'f> {
 
     pub(super) fn cell_ref(&self) -> Option<CellRef> {
         match &self.item {
-            Item::Cell(cell) => CellRef::parse(cell.label.as_str()),
+            Item::Cell(cell) => CellRef::parse(cell.label().as_str()),
             _ => None,
         }
     }
@@ -319,20 +376,57 @@ impl<'f> Node<'f> {
         let Item::Cell(cell) = &self.item else {
             return Ok(CellState::Missing);
         };
-        match &cell.source {
-            CellSource::Stub => Ok(CellState::Stub),
-            CellSource::Direct(cell) => {
-                Ok(cell.as_ref().map_or(CellState::Missing, CellState::Stored))
-            },
-            CellSource::Grid(grid) => Ok(grid
-                .record(cell.at)
-                .map_or(CellState::Missing, CellState::Stored)),
+        match cell {
+            CellItem::Eager(c) => Ok(CellState::Stored(CellFields {
+                value: c.value(),
+                formula: c.is_formula(),
+                formula_text: c.formula(),
+                xf: c.xf_index(),
+            })),
+            CellItem::Packed(blank) | CellItem::Blank(blank) => Ok(CellState::Stored(CellFields {
+                value: CellValue::EMPTY,
+                formula: false,
+                formula_text: None,
+                xf: blank.xf,
+            })),
+            CellItem::Stub(_) => Ok(CellState::Stub),
+            CellItem::Direct(_, cell) => Ok(cell
+                .as_deref()
+                .map_or(CellState::Missing, CellState::from_data)),
+            CellItem::Grid(_, grid) => Ok(grid
+                .record(cell.at())
+                .map_or(CellState::Missing, CellState::from_data)),
         }
     }
 
+    fn checked_text(&self) -> Result<Option<Cow<'_, str>>> {
+        self.file.finish(|| {
+            Ok(match &self.item {
+                Item::Cell(_) => self.cell_text()?,
+                Item::Row(row) => Some(Cow::Owned(joined_text(&row.grid, row_rect(row.index)?)?)),
+                Item::Column(column) => Some(Cow::Owned(joined_text(
+                    &column.grid,
+                    column_rect(column.index)?,
+                )?)),
+                Item::Sheet(_) => self.sheet_name()?.map(Cow::Owned),
+                Item::NamedRange(_) => self.named_range_text()?.map(Cow::Owned),
+                Item::Feature(feature) => feature.text(),
+                Item::Workbook | Item::Range(_) => None,
+            })
+        })
+    }
+
     pub(super) fn cell_text(&self) -> Result<Option<Cow<'_, str>>> {
+        // A cached-value walk needs neither formula text nor a format lookup.
+        if let Item::Cell(cell) = &self.item {
+            match cell {
+                CellItem::Eager(c) => return Ok(Some(display_value(c.value()))),
+                CellItem::Packed(_) | CellItem::Blank(_) => return Ok(Some(Cow::Borrowed(""))),
+                _ => {},
+            }
+        }
         Ok(match self.cell_state()? {
-            CellState::Stored(cell) => Some(display_value(&cell.value)),
+            CellState::Stored(cell) => Some(display_value(cell.value)),
             CellState::Missing | CellState::Stub => Some(Cow::Borrowed("")),
         })
     }
@@ -369,13 +463,22 @@ impl<'f> Node<'f> {
                     },
                 )
             },
-            Item::Cell(_) => {
+            Item::Cell(item) => {
                 let state = self.cell_state()?;
                 let styles = match state {
                     CellState::Stored(_) => Some(styles(self.file)?),
                     CellState::Missing | CellState::Stub => None,
                 };
-                (CELL_PROPS, Props::Cell(CellProps { state, styles }))
+                (
+                    CELL_PROPS,
+                    Props::Cell(CellProps {
+                        state,
+                        styles,
+                        file: self.file,
+                        sheet: self.sheet,
+                        at: item.at(),
+                    }),
+                )
             },
             Item::Range(_) => return Ok(Format::empty()),
             Item::Row(row) => (
@@ -422,9 +525,29 @@ impl fmt::Debug for Node<'_> {
 
 #[derive(Clone, Copy)]
 pub(super) enum CellState<'a> {
-    Stored(&'a CellData),
+    Stored(CellFields<'a>),
     Missing,
     Stub,
+}
+
+/// The same read projection for borrowed workbook cells and owned grid cells.
+#[derive(Clone, Copy)]
+pub(super) struct CellFields<'a> {
+    pub(super) value: &'a CellValue,
+    pub(super) formula: bool,
+    formula_text: Option<&'a str>,
+    pub(super) xf: u16,
+}
+
+impl<'a> CellState<'a> {
+    fn from_data(cell: &'a CellData) -> Self {
+        Self::Stored(CellFields {
+            value: &cell.value,
+            formula: cell.formula,
+            formula_text: cell.formula_text.as_deref(),
+            xf: cell.xf,
+        })
+    }
 }
 
 pub(crate) enum Props<'a> {
@@ -450,6 +573,9 @@ pub(crate) enum Props<'a> {
 }
 
 pub(crate) struct CellProps<'a> {
+    file: &'a Xls,
+    sheet: usize,
+    at: (u32, u32),
     state: CellState<'a>,
     styles: Option<super::style::Styles<'a>>,
 }
@@ -584,6 +710,11 @@ fn text(value: &str) -> Value<'static> {
 
 impl<'a> CellProps<'a> {
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
+        if matches!(key, CellKey::Link | CellKey::Tooltip) {
+            return self
+                .file
+                .cell_link(self.sheet, self.at, key == CellKey::Tooltip);
+        }
         if matches!(key, CellKey::Display) {
             let CellState::Stored(cell) = self.state else {
                 return None;
@@ -591,11 +722,11 @@ impl<'a> CellProps<'a> {
             let styles = self.styles.as_ref()?.formatting();
             let code = crate::view::sheet::display::xls(styles, cell.xf);
             let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
-            let value = litchi_sheet::number_format::display(&cell.value, code, date_1904);
+            let value = litchi_sheet::number_format::display(cell.value, code, date_1904);
             return Some(Value::Text(Cow::Owned(value.to_string())));
         }
         let value = match self.state {
-            CellState::Stored(cell) => &cell.value,
+            CellState::Stored(cell) => cell.value,
             CellState::Stub => {
                 return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
             },
@@ -604,7 +735,7 @@ impl<'a> CellProps<'a> {
         match key {
             CellKey::Type => Some(Value::Token(cell_type(value))),
             CellKey::Formula => match self.state {
-                CellState::Stored(cell) => cell.formula_text.as_deref().map(|formula| {
+                CellState::Stored(cell) => cell.formula_text.map(|formula| {
                     Value::Text(Cow::Borrowed(formula.strip_prefix('=').unwrap_or(formula)))
                 }),
                 _ => None,
@@ -719,21 +850,19 @@ impl<'f> Project<'f> for Node<'f> {
         }
     }
 
+    #[inline(always)]
     fn text(&self) -> Result<Option<Cow<'_, str>>> {
-        self.file.finish(|| {
-            Ok(match &self.item {
-                Item::Cell(_) => self.cell_text()?,
-                Item::Row(row) => Some(Cow::Owned(joined_text(&row.grid, row_rect(row.index)?)?)),
-                Item::Column(column) => Some(Cow::Owned(joined_text(
-                    &column.grid,
-                    column_rect(column.index)?,
-                )?)),
-                Item::Sheet(_) => self.sheet_name()?.map(Cow::Owned),
-                Item::NamedRange(_) => self.named_range_text()?.map(Cow::Owned),
-                Item::Feature(feature) => feature.text(),
-                Item::Workbook | Item::Range(_) => None,
-            })
-        })
+        if let Item::Cell(cell) = &self.item {
+            match cell {
+                // Only a memory-only worksheet lends its cell to a node.
+                CellItem::Eager(c) => return Ok(Some(display_value(c.value()))),
+                CellItem::Packed(_) => {
+                    return Ok(Some(Cow::Borrowed("")));
+                },
+                _ => {},
+            }
+        }
+        self.checked_text()
     }
 
     fn preview(&self) -> Result<Option<Preview<'_>>> {
@@ -741,10 +870,16 @@ impl<'f> Project<'f> for Node<'f> {
             Ok(match &self.item {
                 Item::Workbook => None,
                 Item::Sheet(sheet) => Some(Preview::Text(Cow::Borrowed(sheet.handle.name()))),
-                Item::Cell(cell) => Some(Preview::Text(Cow::Borrowed(cell.label.as_str()))),
+                Item::Cell(cell) => {
+                    Some(Preview::Text(Cow::Owned(cell.label().as_str().to_owned())))
+                },
                 Item::Range(range) => Some(Preview::Text(Cow::Borrowed(range.label.as_str()))),
-                Item::Row(row) => Some(Preview::Text(Cow::Borrowed(row.label.as_str()))),
-                Item::Column(column) => Some(Preview::Text(Cow::Borrowed(column.label.as_str()))),
+                Item::Row(row) => Some(Preview::Text(Cow::Owned(
+                    Label::row(row.index).as_str().to_owned(),
+                ))),
+                Item::Column(column) => Some(Preview::Text(Cow::Owned(
+                    Label::column(column.index).as_str().to_owned(),
+                ))),
                 Item::NamedRange(_) => self
                     .named_range_text()?
                     .map(|text| Preview::Text(Cow::Owned(text))),

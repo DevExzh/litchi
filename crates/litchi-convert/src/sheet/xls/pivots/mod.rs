@@ -63,35 +63,9 @@ pub(in crate::sheet) fn read(
         let ws = reader
             .xls_worksheet(index)
             .map_err(|error| Error::read(FileFormat::Xls, error))?;
-        let cache_losses = ws.unreadable_pivot_cache_links();
-        for (count, reason) in [
-            (
-                cache_losses,
-                "unreadable BIFF PivotCache or cache-to-view reference",
-            ),
-            (
-                ws.source_pivot_table_count()
-                    .saturating_sub(ws.pivot_tables().len() + cache_losses),
-                "unreadable BIFF worksheet PivotTable records",
-            ),
-        ] {
-            for _ in 0..count {
-                recorder.dropped(
-                    Category::Pivots,
-                    Location::Sheet { sheet },
-                    unsupported(reason),
-                )?;
-            }
-        }
+        unreadable(ws, sheet, recorder)?;
         for pivot in ws.pivot_tables() {
-            let view = &pivot.view;
-            let location = Location::Range {
-                sheet,
-                first_row: view.first_row.into(),
-                last_row: view.last_row.into(),
-                first_column: view.first_col.into(),
-                last_column: view.last_col.into(),
-            };
+            let location = output_range(sheet, pivot);
             let ((source, external_target), table) = match cache::source(reader, workbook, pivot)
                 .and_then(|source| Ok((source, table::Table::from_xls(pivot)?)))
             {
@@ -166,4 +140,57 @@ pub(in crate::sheet) fn read(
     }
     parts.retain_referenced_caches();
     Ok(parts)
+}
+
+fn unreadable(ws: &litchi_xls::Worksheet, sheet: usize, recorder: &mut Recorder<'_>) -> Result<()> {
+    let cache_losses = ws.unreadable_pivot_cache_links();
+    for (count, reason) in [
+        (
+            cache_losses,
+            "unreadable BIFF PivotCache or cache-to-view reference",
+        ),
+        (
+            ws.source_pivot_table_count()
+                .saturating_sub(ws.pivot_tables().len() + cache_losses),
+            "unreadable BIFF worksheet PivotTable records",
+        ),
+    ] {
+        for _ in 0..count {
+            recorder.dropped(
+                Category::Pivots,
+                Location::Sheet { sheet },
+                unsupported(reason),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn output_range(sheet: usize, pivot: &litchi_xls::PivotTable) -> Location {
+    let view = &pivot.view;
+    Location::Range {
+        sheet,
+        first_row: view.first_row.into(),
+        last_row: view.last_row.into(),
+        first_column: view.first_col.into(),
+        last_column: view.last_col.into(),
+    }
+}
+
+/// The binary grid carries the displayed cells only. Each missing live
+/// view needs its own diagnostic even when multiple tables share a cache.
+pub(super) fn binary_losses(
+    ws: &litchi_xls::Worksheet,
+    sheet: usize,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    unreadable(ws, sheet, recorder)?;
+    for pivot in ws.pivot_tables() {
+        recorder.dropped(
+            Category::Pivots,
+            output_range(sheet, pivot),
+            unsupported("XLSB export retains the grid without a live PivotTable or PivotCache"),
+        )?;
+    }
+    Ok(())
 }
