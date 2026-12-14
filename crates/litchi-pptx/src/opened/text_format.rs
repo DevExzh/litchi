@@ -2751,7 +2751,7 @@ struct ShapeParagraphs {
 impl ShapeParagraphs {
     fn locate(shape: &[u8], inherited: &NamespaceResolver) -> Result<Self> {
         let node = root(shape)?;
-        let kids = shape_children(shape, &node, inherited)?;
+        let kids = children(shape, &node)?;
         let body = child(shape, &kids, b"txBody").ok_or(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
             "set_text_properties",
@@ -2759,7 +2759,7 @@ impl ShapeParagraphs {
         ))?;
         let shape_scope = element_scope(shape, &node, inherited)?;
         let scope = element_scope(shape, body, &shape_scope)?;
-        let spans = drawing_children(shape, body, Some(&shape_scope))?
+        let spans = children(shape, body)?
             .into_iter()
             .filter(|kid| kid.local(shape) == b"p")
             .map(|paragraph| paragraph.span)
