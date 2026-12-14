@@ -614,6 +614,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Binary PowerPoint title edits now check the layout, master and text role and refuse to change a text body shared with another shape. Stacking restrictions are listed for every object with writable `zorder`.
+- Setting a binary PowerPoint slide background compares the requested color with the visible fill. A matching local color can now override a different master background, regardless of the case of the hex digits.
 - Binary PowerPoint wildcard queries skip animation extensions. Inserting a slide or notes page now checks all live drawing and shape identifiers and rejects conflicting ownership. Slide insertion includes the supplied property values in its staging limit. Strict PPT-to-PPTX conversion reports cover direction and three-slot layout substitutions.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
