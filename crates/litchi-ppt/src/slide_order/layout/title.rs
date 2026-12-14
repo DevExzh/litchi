@@ -335,6 +335,8 @@ impl Transaction {
         }
         let unchanged = shape.text()? == title;
         check_owner(&self.working, &slide, id, entry.text_count(), unchanged)?;
+        let body = slide.outline_text_bodies().first().ok_or_else(ambiguous)?;
+        crate::text_edit::check_title_size(body, title)?;
         reader.shared_shape_text_runs(original, id)?;
         if unchanged {
             return Ok(());

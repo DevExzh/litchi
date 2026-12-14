@@ -158,7 +158,10 @@ impl Transaction {
                         reason: "supply one nonempty line without surrounding whitespace",
                     }));
                 }
-                if value.len() > self.working.limits.max_record_bytes() / 2 {
+                // New notes always use the formatted writer's TextCharsAtom.
+                let encoded_bytes = value.encode_utf16().count().saturating_mul(2);
+                crate::text_edit::check_slide_text_bytes(encoded_bytes)?;
+                if encoded_bytes > self.working.limits.max_record_bytes() {
                     return Err(super::PackageError::ResourceLimit(
                         "PPT notes text exceeds the record limit".into(),
                     )

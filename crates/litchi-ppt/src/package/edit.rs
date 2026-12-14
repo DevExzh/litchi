@@ -639,6 +639,8 @@ impl Edit {
     /// A change requires the unique title placeholder in slot zero to
     /// reference the first outline body. The layout, master, text roles
     /// and header instances must agree. Inline titles are read-only.
+    /// A title can use up to 65,534 bytes in a byte text atom or 32,767
+    /// UTF-16 code units in a Unicode text atom.
     ///
     /// # Errors
     ///
@@ -696,7 +698,8 @@ impl Edit {
         self.stage_with(charge, true, |inner| inner.set_shape_text_chunks(chunks))
     }
 
-    /// Attach a new speaker-notes page containing one line of text.
+    /// Attach a new speaker-notes page containing one line of text,
+    /// up to 32,767 UTF-16 code units.
     ///
     /// # Errors
     ///
@@ -718,6 +721,8 @@ impl Edit {
 
     /// Set the speaker-notes text of the slide at a zero-based position.
     ///
+    /// Replacements are limited to 65,534 encoded bytes (32,767 UTF-16 units
+    /// for a Unicode text atom).
     /// The slide's notes page must hold exactly one body placeholder. Equal
     /// text is an exact no-op; a signed source refuses a changed text.
     pub fn set_notes_text(&mut self, position: Position, value: impl Into<String>) -> Result<()> {
