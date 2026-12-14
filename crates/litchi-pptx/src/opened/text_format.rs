@@ -1239,28 +1239,41 @@ fn drawing_children(
     parent: &Node,
     inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<Node>> {
-    children_in(
-        xml,
-        parent,
-        inherited,
-        |ns| matches!(ns,quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(uri)) if *uri==litchi_ooxml_common::xml::DRAWINGML_NAMESPACE || *uri==litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE),
-    )
+    use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
+    use quick_xml::name::{Namespace, ResolveResult};
+    // The owner has already been selected. Inside a property bag, keep
+    // the producer's existing property in place and veto foreign namesakes.
+    // Never use a normalized binding to locate a body, paragraph, run or t.
+    let properties = matches!(
+        parent.local(xml),
+        b"spPr" | b"grpSpPr" | b"bodyPr" | b"rPr" | b"pPr" | b"endParaRPr" | b"tcPr" | b"ln"
+    );
+    children_in(xml, parent, inherited, |ns, local| {
+        let ResolveResult::Bound(Namespace(uri)) = ns else {
+            return false;
+        };
+        let drawing = |u: &[u8]| u == DRAWINGML_NAMESPACE || u == STRICT_DRAWINGML_NAMESPACE;
+        if drawing(uri) {
+            return true;
+        }
+        (properties || local == b"tcPr")
+            && uri.contains(&b'&')
+            && litchi_opc::xml_namespace::decoded_uri(uri, Reader::from_reader(xml).decoder())
+                .is_ok_and(|uri| drawing(uri.as_bytes()))
+    })
 }
 
 fn shape_children(xml: &[u8], parent: &Node, inherited: &NamespaceResolver) -> Result<Vec<Node>> {
-    children_in(
-        xml,
-        parent,
-        Some(inherited),
-        super::xml::is_presentation_namespace,
-    )
+    children_in(xml, parent, Some(inherited), |ns, _| {
+        super::xml::is_presentation_namespace(ns)
+    })
 }
 
 fn children_in(
     xml: &[u8],
     parent: &Node,
     inherited: Option<&NamespaceResolver>,
-    accept: fn(&quick_xml::name::ResolveResult<'_>) -> bool,
+    accept: impl Fn(&quick_xml::name::ResolveResult<'_>, &[u8]) -> bool,
 ) -> Result<Vec<Node>> {
     let kids = children(xml, parent)?;
     let Some(inherited) = inherited else {
@@ -1279,7 +1292,7 @@ fn children_in(
                 &scope
             };
         let (ns, _) = bindings.resolve_element(name);
-        if accept(&ns) {
+        if accept(&ns, kid.local(xml)) {
             drawing.push(kid);
         }
     }

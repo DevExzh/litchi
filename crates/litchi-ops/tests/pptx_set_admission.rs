@@ -1234,7 +1234,9 @@ fn drawing_additions_keep_their_own_identity_at_the_shape_tree_boundary() {
                             }
                             for (original, name) in [("shape", "TextBox 3"), ("table", "Table 2")] {
                                 let first = format!("/slide[1]/{original}[1]");
-                                let old = if path == first {
+                                let old = if path == first
+                                    || (early && *kind == "equation" && original == "shape")
+                                {
                                     format!("/slide[1]/{original}[2]")
                                 } else {
                                     first
@@ -1927,7 +1929,7 @@ fn text_edits_preserve_foreign_payload_bytes_and_only_replace_visible_text() {
                 })
             });
             for file in owners(&bytes) {
-                let props = props! {Key::wire("text") => "MODIFIED"};
+                let props = Props::new().with(Key::wire("text"), "MODIFIED");
                 let mut item = BatchItem::new("set");
                 item.path = Some(SHAPE.into());
                 item.props = Some(props.clone());
@@ -1980,7 +1982,7 @@ fn referenced_text_namespaces_cannot_introduce_another_edit_slot() {
                 })
             });
             for file in owners(&bytes) {
-                let props = props! {Key::wire("text") => "MODIFIED"};
+                let props = Props::new().with(Key::wire("text"), "MODIFIED");
                 let mut item = BatchItem::new("set");
                 item.path = Some(SHAPE.into());
                 item.props = Some(props.clone());
@@ -2015,7 +2017,7 @@ fn a_run_text_splice_cannot_select_a_hidden_text_sibling() {
             ))
         });
         for file in owners(&bytes) {
-            let props = props! {Key::wire("text") => "Visible"};
+            let props = Props::new().with(Key::wire("text"), "Visible");
             let mut item = BatchItem::new("set");
             item.path = Some(RUN.into());
             item.props = Some(props.clone());

@@ -1435,7 +1435,10 @@ pub(crate) fn insert_run_into_empty_text(
         return Err(invalid("opened-presentation shape range is invalid"));
     }
     let elements = scan_text_elements::<true>(xml, std::slice::from_ref(&owner))?;
-    if elements.iter().any(|group| !group.slots.is_empty()) {
+    if elements
+        .iter()
+        .any(|group| group.has_field || !group.slots.is_empty())
+    {
         return Ok(None);
     }
     let mut reader = NsReader::from_reader(xml);

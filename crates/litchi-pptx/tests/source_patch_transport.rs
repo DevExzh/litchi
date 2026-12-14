@@ -799,7 +799,20 @@ fn native_text_box_uses_the_first_tree_extension_boundary_and_replays() {
                 .apply(&decode(&patch.inverse()))
                 .unwrap()
                 .into_package();
-            assert!(reverted.to_bytes().unwrap() == original.to_bytes().unwrap());
+            // Reopening may change ZIP framing. The inverse must restore
+            // every original package member with its exact XML or binary bytes.
+            use soapberry_zip::office::{ArchiveLimits, ArchiveReader};
+            let before = original.to_bytes().unwrap();
+            let restored = reverted.to_bytes().unwrap();
+            let left = ArchiveReader::new(&before, ArchiveLimits::default()).unwrap();
+            let right = ArchiveReader::new(&restored, ArchiveLimits::default()).unwrap();
+            assert_eq!(left.file_names().count(), right.file_names().count());
+            for name in left.file_names() {
+                assert!(
+                    left.read(name).unwrap() == right.read(name).unwrap(),
+                    "{name}"
+                );
+            }
         }
     }
 }
