@@ -2704,7 +2704,7 @@ fn direct_embedded_images(
                             uri_seen = true;
                             chart_uri_matches = attribute
                                 .decoded_and_normalized_value(
-                                    quick_xml::XmlVersion::Explicit1_0,
+                                    XmlVersion::Explicit1_0,
                                     element.decoder(),
                                 )
                                 .map_err(|e| Error::Xml(e.to_string()))?
@@ -2779,7 +2779,7 @@ fn direct_embedded_images(
                             }
                             let relationship_id = attribute
                                 .decoded_and_normalized_value(
-                                    quick_xml::XmlVersion::Explicit1_0,
+                                    XmlVersion::Explicit1_0,
                                     element.decoder(),
                                 )
                                 .map_err(|e| Error::Xml(e.to_string()))?;
@@ -2940,7 +2940,7 @@ fn direct_embedded_images(
                                     }
                                     let relationship_id = attribute
                                         .decoded_and_normalized_value(
-                                            quick_xml::XmlVersion::Explicit1_0,
+                                            XmlVersion::Explicit1_0,
                                             element.decoder(),
                                         )
                                         .map_err(|e| Error::Xml(e.to_string()))?;

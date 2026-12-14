@@ -848,7 +848,7 @@ fn signed_zero_preserves_unsigned_read_errors_and_reapplies_on_borders() {
 }
 
 #[test]
-fn text_and_color_read_precision_is_independent_of_edit_equivalence() {
+fn document_percentage_precision_is_independent_of_requested_values() {
     let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
     for (line, pct) in [
         ("125.0000%", "80.000000%"),
@@ -873,15 +873,15 @@ fn text_and_color_read_precision_is_independent_of_edit_equivalence() {
         if line == "125.0000%" {
             format_error(&file, SHAPE, Code::InvalidValue);
             format_error(&file, run, Code::InvalidValue);
-            assert!(litchi_drawingml::lexical::equivalent(
-                b"spcPct", b"val", line, "125000"
-            ));
-            assert!(litchi_drawingml::lexical::equivalent(
-                b"rPr",
-                b"baseline",
-                pct,
-                "80000"
-            ));
+            // The write grammar accepts redundant fractional zeros.
+            // That does not make this input readable by the native codec.
+            assert_eq!(litchi_drawingml::lexical::percentage(line).unwrap(), 125000);
+            assert_eq!(litchi_drawingml::lexical::percentage(pct).unwrap(), 80000);
+            let fresh = open_bytes(fixture(SHAPES))
+                .unwrap()
+                .set(run, props! {Key::wire("baseline")=>pct})
+                .unwrap();
+            assert_eq!(value(&fresh, run, "baseline").as_deref(), Some("80%"));
             continue;
         }
         for (path, key, expected) in [
@@ -1137,7 +1137,7 @@ fn chart_read_errors_preserve_percentage_spellings_during_frame_edits() {
 }
 
 #[test]
-fn diagram_point_and_connection_types_use_collapsed_tokens() {
+fn diagram_rebuild_cannot_reinterpret_a_missing_document_point() {
     let source = fixture("ooxml/pptx/SmartArt.pptx");
     for token in ["doc", " doc ", " &#x64;oc&#9;"] {
         let bytes = edit_part(&source, "/ppt/diagrams/data1.xml", |s| {
@@ -1151,10 +1151,11 @@ fn diagram_point_and_connection_types_use_collapsed_tokens() {
             for file in owners(&bytes) {
                 let read = file.get(path).and_then(|n| n.view().format().map(|_| ()));
                 assert_eq!(read.err().map(|e| e.code()), Some(Code::CorruptFile));
-                let edited = file
+                let err = file
                     .set(path, props! {Key::wire("layout")=>"process"})
-                    .unwrap();
-                assert_eq!(value(&edited, path, "nodeCount").as_deref(), Some("5"));
+                    .unwrap_err();
+                assert_eq!(err.code(), Code::CorruptFile);
+                assert!(file.to_bytes().unwrap() == bytes);
             }
         }
     }
@@ -1263,7 +1264,21 @@ fn signed_picture_crop_and_full_line_reduction_domain_round_trip() {
                 &format!(r#"<a:normAutofit lnSpcReduction="{reduction}"/>"#),
             )
         });
-        assert_read_edit(&bytes, SHAPE, "lnSpcReduction", "150%");
+        if reduction == "125.0000%" {
+            for file in owners(&bytes) {
+                assert_eq!(value(&file, SHAPE, "lnSpcReduction"), None);
+                let changed = file
+                    .set(SHAPE, props! {Key::wire("lnSpcReduction")=>reduction})
+                    .unwrap();
+                let saved = open_bytes(changed.to_bytes().unwrap()).unwrap();
+                assert_eq!(
+                    value(&saved, SHAPE, "lnSpcReduction").as_deref(),
+                    Some("125%")
+                );
+            }
+        } else {
+            assert_read_edit(&bytes, SHAPE, "lnSpcReduction", "150%");
+        }
     }
     let file = open_bytes(fixture(SHAPES)).unwrap();
     assert_eq!(

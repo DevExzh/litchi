@@ -22,10 +22,10 @@ pub(super) fn variants(
             Event::Start(tag) | Event::Empty(tag)
                 if tag.local_name().as_ref() == local.as_bytes() =>
             {
-                if !tag
+                if tag
                     .try_get_attribute(key)
                     .unwrap()
-                    .is_some_and(|a| a.value.as_ref() == value.as_bytes())
+                    .is_none_or(|a| a.value.as_ref() != value.as_bytes())
                 {
                     continue;
                 }
