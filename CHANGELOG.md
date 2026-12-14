@@ -625,6 +625,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Binary PowerPoint edits now reject out-of-order drawing, text and timing records. This prevents a background change from appearing to succeed while the inherited color stays visible. Newly written slides place timing and header or footer records before the drawing.
 - Binary PowerPoint title changes require an exclusive first outline body. The placeholder slot, layout, master, outline references and text headers must agree. Inline title assignments return `unsupported_property`, so `--unsupported warn` can still apply other slide properties. Stacking restrictions are listed for every object with writable `zorder`.
 - Binary PowerPoint title and speaker note edits reject text that readers would truncate. Byte text allows 65,534 bytes. Unicode text, including newly inserted notes, allows 32,767 UTF-16 code units.
 - Binary PowerPoint background edits require a rectangle with a direct RGB color or a valid scheme reference. They compare the requested color with the visible fill. A matching local color can override a different master background, regardless of the case of the hex digits. An explicit title-master background takes precedence over the main master’s fill, even when the color scheme comes from the main master.
