@@ -146,6 +146,39 @@ fn check_binary(a: &[u8], b: &[u8], offset: usize) {
 }
 
 #[test]
+fn hex_pairs_are_independent_across_vector_boundaries() {
+    use crate::fmt;
+    use alloc::vec::Vec;
+
+    for input in ["10".repeat(32), "10fEA50b".repeat(17)] {
+        let expected: Vec<_> = input
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |b| char::from(b).to_digit(16).unwrap() as u8;
+                (digit(pair[0]) << 4) | digit(pair[1])
+            })
+            .collect();
+        let pairs = input.as_bytes().as_chunks::<2>().0;
+        assert_eq!(fmt::decode_pairs(pairs).unwrap(), expected);
+        let upper = input.to_ascii_uppercase();
+        let lower = input.to_ascii_lowercase();
+        assert_eq!(fmt::hex_encode(&expected), upper);
+        assert_eq!(fmt::hex_encode_lower(&expected), lower);
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
+        {
+            fmt::x86::check_encoders(&expected, false, &upper);
+            fmt::x86::check_encoders(&expected, true, &lower);
+        }
+    }
+    for offset in [0, 1, 15, 16, 31, 32, 63, 64, 65] {
+        let mut pairs = [*b"10"; 34];
+        pairs.as_flattened_mut()[offset..].fill(b'g');
+        assert_eq!(fmt::decode_pairs(&pairs), Err(fmt::InvalidHex(offset)));
+    }
+}
+
+#[test]
 fn binary_edges() {
     for n in [0, 1, 15, 16, 31, 32, 63, 64, 65, 129, 257] {
         let mut a = [0; 257];

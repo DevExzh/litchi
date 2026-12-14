@@ -176,9 +176,10 @@ pub fn decode_pairs(pairs: &[[u8; 2]]) -> Result<Vec<u8>, InvalidHex> {
         // A full block has no data-dependent branches. Locate errors in source
         // order only when the block contains an invalid digit.
         let mut invalid = false;
-        for (&[hi, lo], byte) in input.iter().zip(out) {
-            invalid |= !hi.is_ascii_hexdigit() | !lo.is_ascii_hexdigit();
-            *byte = (nibble(hi) << 4) | nibble(lo);
+        for (&pair, byte) in input.iter().zip(out) {
+            let (value, valid) = decode_pair(pair);
+            *byte = value;
+            invalid |= !valid;
         }
         if invalid {
             for (offset, byte) in input.as_flattened().iter().enumerate() {
@@ -189,6 +190,14 @@ pub fn decode_pairs(pairs: &[[u8; 2]]) -> Result<Vec<u8>, InvalidHex> {
         }
     }
     Ok(result)
+}
+
+// Pack each pair independently. Multiplying two packed high nibbles
+// by 0x1010 in a 16-bit lane adds the first digit into the second byte.
+#[inline]
+fn decode_pair([hi, lo]: [u8; 2]) -> (u8, bool) {
+    let valid = hi.is_ascii_hexdigit() & lo.is_ascii_hexdigit();
+    ((nibble(hi) << 4) | nibble(lo), valid)
 }
 
 // For ASCII hex, bit 6 distinguishes letters from digits. Both letter

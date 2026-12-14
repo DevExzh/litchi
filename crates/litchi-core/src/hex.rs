@@ -29,12 +29,6 @@ pub fn decode(hex_str: &str) -> Result<Vec<u8>> {
         ));
     }
     litchi_simd::fmt::decode_pairs(pairs).map_err(|litchi_simd::fmt::InvalidHex(index)| {
-        // The NEON decoder historically reported an entire invalid block
-        // together, while its final partial block named the invalid byte.
-        #[cfg(target_arch = "aarch64")]
-        if index < input.len() / 32 * 32 {
-            return Error::ParseError("Invalid hex character in input".to_string());
-        }
         Error::ParseError(format!(
             "Invalid hex character: '{}'",
             char::from(input[index])
@@ -106,6 +100,20 @@ mod tests {
         let decoded = decode(&hex).unwrap();
         let expected = b"HelloWorld".repeat(100);
         assert_eq!(decoded, expected);
+    }
+
+    #[test]
+    fn hex_blocks_report_the_first_invalid_digit() {
+        assert_eq!(decode(&"10".repeat(32)).unwrap(), [0x10; 32]);
+        for input in [
+            "0g".repeat(32),
+            "10".repeat(32) + "0g",
+            "1g\u{2003}0?".repeat(32),
+        ] {
+            assert!(
+                matches!(decode(&input), Err(Error::ParseError(s)) if s == "Invalid hex character: 'g'")
+            );
+        }
     }
 
     #[test]
