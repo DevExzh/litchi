@@ -38,14 +38,14 @@ use quick_xml::events::attributes::{AttrError, Attribute, Attributes};
 /// module turns its check off there and checks the names itself.
 const QUICK_XML_LINEAR_NAMES: usize = 32;
 
-// One byte per name plus one for the count and one for the discriminant.
-// Keep Phase within two machine words, including on 32-bit targets.
-const INLINE_NAMES: usize = 2 * size_of::<usize>() - 2;
+// Four offsets cover common short tags and bound the work redone if the
+// list spills. Keep the iterator state within two machine words on 32-bit
+// and 64-bit targets.
+const INLINE_NAMES: usize = 4;
 
-// Long tags often carry more names than fit inline. Start them with the
-// bounded linear check so they never need to replay the prefix. This also
-// keeps every inline offset representable as a byte.
-const INLINE_TAG_BYTES: usize = 128;
+// Start longer tags with the bounded linear check. Every key on the
+// inline path must have a byte offset representable as a u8.
+const INLINE_TAG_BYTES: usize = u8::MAX as usize + 1;
 
 /// Bounded attribute iteration for quick-xml start tags.
 pub trait BytesStartExt {
