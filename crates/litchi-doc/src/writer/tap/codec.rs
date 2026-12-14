@@ -890,22 +890,6 @@ fn append_full_border(
     Ok(())
 }
 
-/// The two encodings of a row's six default borders. A Word 97 palette
-/// carries an exact standard colour or automatic. Brc carries the full RGB.
-pub(crate) fn row_border_operands(
-    borders: [Option<BorderStyle>; 6],
-) -> Result<([u8; 24], [u8; 48]), TapBuildError> {
-    let mut legacy = [0; 24];
-    let mut modern = Vec::with_capacity(48);
-    for (slot, border) in legacy.chunks_exact_mut(4).zip(borders) {
-        slot.copy_from_slice(&encode_border80_fallback(border)?);
-        append_full_border(&mut modern, border, false)?;
-    }
-    let mut full = [0; 48];
-    full.copy_from_slice(&modern);
-    Ok((legacy, full))
-}
-
 fn append_table_borders(output: &mut Vec<u8>, borders: TableBorders) -> Result<(), TapBuildError> {
     let values = [
         borders.top,

@@ -1794,10 +1794,10 @@ pub mod border {
     /// `border.diagonalUp` (bool): cell, range in xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
-    /// `border.horizontal` (string): table in doc, docx.
+    /// `border.horizontal` (string): table in docx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
-    /// `border.vertical` (string): table in doc, docx.
+    /// `border.vertical` (string): table in docx.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 
     /// The `border.all.*` properties.
@@ -5068,7 +5068,7 @@ pub mod paragraph {
     pub const OUTLINE: PropKey<bool> = PropKey::new("outline");
 
     /// `outlineLvl` (int), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 
     /// `pageBreakBefore` (bool), scoped to the `paragraph` element.
@@ -8071,31 +8071,31 @@ pub mod table {
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `border.all` (string), scoped to the `table` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const ALL: PropKey<Text> = PropKey::new("border.all");
 
     /// `border.bottom` (string), scoped to the `table` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.horizontal` (string), scoped to the `table` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
     /// `border.left` (string), scoped to the `table` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `table` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
 
     /// `border.top` (string), scoped to the `table` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `border.vertical` (string), scoped to the `table` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 }
 

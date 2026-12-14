@@ -83,10 +83,6 @@ impl Table {
         Ok((*self.rows).clone())
     }
 
-    pub(crate) fn rows_ref(&self) -> &[Row] {
-        &self.rows
-    }
-
     /// Get a specific cell by row and column index.
     ///
     /// Returns `None` if the indices are out of bounds.
@@ -96,37 +92,6 @@ impl Table {
             Ok(cells.get(col_idx).cloned())
         } else {
             Ok(None)
-        }
-    }
-
-    /// Row-default border sides shared by every row. An unspecified or
-    /// mixed side is absent. Direct cell borders are independent overrides.
-    #[must_use]
-    pub fn common_borders(&self) -> crate::writer::tap::TableBorders {
-        use crate::writer::tap::TableBorders;
-        let mut rows = self.rows.iter();
-        let Some(first) = rows.next().and_then(Row::properties) else {
-            return TableBorders::default();
-        };
-        let mut common = TableBorders::of(first).sides();
-        for row in rows {
-            let Some(props) = row.properties() else {
-                return TableBorders::default();
-            };
-            for (shared, border) in common.iter_mut().zip(TableBorders::of(props).sides()) {
-                if *shared != border {
-                    *shared = None;
-                }
-            }
-        }
-        let [top, left, bottom, right, horizontal, vertical] = common;
-        TableBorders {
-            top,
-            left,
-            bottom,
-            right,
-            horizontal,
-            vertical,
         }
     }
 

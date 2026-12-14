@@ -495,10 +495,7 @@ impl<'f> Node<'f> {
                 None => return Ok(Format::empty()),
             },
             Item::Run { run, .. } => (spec::RUN_PROPS, NodeProps::Run { run, doc: self.doc }),
-            Item::Table(table) => (
-                spec::TABLE_PROPS,
-                NodeProps::Table(table, table.common_borders()),
-            ),
+            Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
             Item::Story { story, number } => match story.as_ref() {
@@ -647,7 +644,7 @@ pub(crate) enum NodeProps<'a> {
         run: &'a litchi_doc::Run,
         doc: &'a Doc,
     },
-    Table(&'a litchi_doc::Table, litchi_doc::writer::tap::TableBorders),
+    Table(&'a litchi_doc::Table),
     Row(&'a litchi_doc::Row),
     Cell(&'a litchi_doc::Cell, Option<i32>),
     HeaderFooter(&'a litchi_doc::HeaderFooter),
@@ -704,10 +701,6 @@ impl<'a> NodeProps<'a> {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
-                    34 => match properties.style_index {
-                        Some(heading @ 1..=9) => Some(Value::Int(i64::from(heading - 1))),
-                        _ => properties.outline_level.map(|v| Value::Int(i64::from(v))),
-                    },
                     1 => Some(Value::Token(spec::alignment_name(properties.justification))),
                     2 => properties
                         .space_before
@@ -775,8 +768,7 @@ impl<'a> NodeProps<'a> {
                 16 => run.properties().is_double_strikethrough.map(Value::Bool),
                 _ => None,
             },
-            Self::Table(table, borders) => match index {
-                3..=9 => super::borders::value(borders, index - 3),
+            Self::Table(table) => match index {
                 2 => {
                     let p = table.properties()?;
                     p.preferred_width

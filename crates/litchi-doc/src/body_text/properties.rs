@@ -6,8 +6,6 @@
 //! primitive and records a reversible [`Change::Mark`]. Setting the value a
 //! target already has is an exact no-op.
 
-mod formatting;
-
 use litchi_core::Position;
 
 use super::{
@@ -538,34 +536,18 @@ impl Edit {
             .get(position.get())
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
         let (start, mark) = (paragraph.start_cp, paragraph.end_cp);
-        Ok((start, mark, self.untracked_papx(mark)?))
-    }
-
-    fn untracked_papx(&self, mark: u32) -> Result<Vec<u8>> {
         let after_mark = mark.checked_add(1).ok_or_else(cp_overflow)?;
         if text_revision_intersects(&self.editor, mark, after_mark)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         let grpprl = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
-        let properties = papx_body_sprms(grpprl.get(2..).unwrap_or_default())?;
-        if properties.iter().any(|s| {
-            PARAGRAPH_REVISIONS.contains(&s.opcode)
-                || (s.opcode == crate::sprm_operations::SPRM_P_WALL && s.operand_byte() != Some(0))
-        }) {
+        if papx_body_sprms(grpprl.get(2..).unwrap_or_default())?
+            .iter()
+            .any(|sprm| PARAGRAPH_REVISIONS.contains(&sprm.opcode))
+        {
             return Err(Error::Refused(Refusal::TrackedText));
         }
-        if properties.iter().any(|s| {
-            matches!(
-                s.opcode,
-                crate::sprm_operations::SPRM_P_HUGE_PAPX
-                    | 0x6645
-                    | crate::sprm_operations::SPRM_P_TABLE_PROPS
-                    | 0x6462
-            )
-        }) {
-            return Err(Error::Refused(Refusal::FormattingDependency));
-        }
-        Ok(grpprl)
+        Ok((start, mark, grpprl))
     }
 
     /// Apply paragraph style `istd` to the ordinary main-story paragraph at
@@ -587,16 +569,6 @@ impl Edit {
         }
         let (start, mark, grpprl) = self.untracked_paragraph(position)?;
         let before = papx_style(&grpprl)?;
-        if papx_body_sprms(&grpprl[2..])?.iter().any(|s| {
-            matches!(
-                s.opcode,
-                crate::sprm_operations::SPRM_P_ISTD
-                    | crate::sprm_operations::SPRM_P_ISTD_PERMUTE
-                    | crate::sprm_operations::SPRM_P_ISTD_LIST_PERMUTE
-            )
-        }) {
-            return Err(Error::Refused(Refusal::FormattingDependency));
-        }
         if before == istd {
             return Ok(());
         }

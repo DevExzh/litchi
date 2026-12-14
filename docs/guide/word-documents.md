@@ -101,17 +101,13 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
-## Formatting a binary Word document
+## Section settings in binary Word documents
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
 
 DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt`. Explicit formats or starts that cannot be represented produce a section finding. Strict conversion refuses these values before publishing the DOC.
 
 LibreOffice can display the same stored page-number format differently when importing DOC and DOCX. For example, Litchi preserves `decimalZero` as DOC format code 22, but LibreOffice can display page seven as `07` in DOCX and `7` in DOC. Check the printed page numbers in the application that will render the document.
-
-An ordinary paragraph's `outlineLvl` accepts 0 through 8 for the nine outline levels and 9 for body text. Built-in Heading 1 through Heading 9 styles determine their own levels.
-
-A body table accepts `border.top`, `border.left`, `border.bottom`, `border.right`, `border.horizontal` and `border.vertical`. Set `border.all` to apply the same default to every side. An individual side takes precedence in the same assignment. For example, `double;12;356FAC;2` specifies a double line, a width of 12 eighths of a point, RGB colour 356FAC and spacing of 2 points. Use `nil` to clear a side. Individual cell borders can override these row defaults. Reading a side on the table returns its common value when all rows agree.
 
 ## Equations
 

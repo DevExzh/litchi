@@ -3,6 +3,7 @@
 //! optional larger template includes a further CFB sector for the index.
 
 pub(super) const MATRICES: &[(&str, &str)] = &[
+    ("paragraphs", include_str!("paragraphs.cases")),
     ("styles", include_str!("styles.cases")),
     ("tables", include_str!("tables.cases")),
     ("annotations", include_str!("annotations.cases")),
@@ -38,6 +39,10 @@ pub(super) fn case(row: &str) -> (&str, Vec<u8>) {
     let source: &[u8] = match template {
         "Writer" | "WriterLarge" => {
             include_bytes!("../../../../test-data/ole/doc/underline/blue.doc")
+        },
+        "NoHeadFoot" => include_bytes!("../../../../test-data/ole/doc/NoHeadFoot.doc"),
+        "table-merged-cells" => {
+            include_bytes!("../../../../test-data/ole/doc/table-merged-cells.doc")
         },
         "HeaderFooterUnicode" => {
             include_bytes!("../../../../test-data/ole/doc/HeaderFooterUnicode.doc")

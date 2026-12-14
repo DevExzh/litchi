@@ -355,7 +355,6 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
     read("shading", ValueType::Color(ColorContext::Word)),
     read("shading.foreground", ValueType::Color(ColorContext::Word)),
     read("shading.pattern", ValueType::Int),
-    prop("outlineLvl", ValueType::Int, READ_SET),
 ];
 
 /// A paragraph's list kind, as DOCX reports it.
@@ -389,13 +388,6 @@ pub(crate) const TABLE_PROPS: &[PropSpec] = &[
     prop("rows", ValueType::Int, Access::READ),
     prop("cols", ValueType::Int, Access::READ),
     read("width", ValueType::Text),
-    prop("border.all", ValueType::Text, READ_SET),
-    prop("border.top", ValueType::Text, READ_SET),
-    prop("border.left", ValueType::Text, READ_SET),
-    prop("border.bottom", ValueType::Text, READ_SET),
-    prop("border.right", ValueType::Text, READ_SET),
-    prop("border.horizontal", ValueType::Text, READ_SET),
-    prop("border.vertical", ValueType::Text, READ_SET),
 ];
 
 /// Row properties, in [`super::node::NodeProps`] index order.
@@ -1342,7 +1334,6 @@ const _: () = assert!(
 pub(crate) const SETTABLE: &[&str] = &[
     "picture",
     "revision",
-    "tbl",
     "p",
     "r",
     "hyperlink",

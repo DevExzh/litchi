@@ -23,7 +23,6 @@ use crate::{IntoProps, OpenOptions, Result, TargetArg};
 // these nodes leaf-backed means the generic path/query/view surfaces never
 // manufacture a Pending value for an element that the binary reader already
 // knows how to answer.
-mod borders;
 #[cfg(test)]
 mod breadth_tests;
 pub(crate) mod children;

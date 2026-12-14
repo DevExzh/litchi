@@ -1,4 +1,4 @@
-//! Compatibility of character assignments, independently of how an
+//! Compatibility of character and paragraph assignments, independently of how an
 //! application displays the stored formatting. Each digest includes the
 //! target, inputs, decision and complete output bytes or error kind.
 
@@ -52,19 +52,39 @@ fn run_assignments() -> String {
                     } else {
                         Props::new().with(Key::wire(key), value)
                     };
-                    let outcome = match &opened {
-                        Ok(file) => file.set(address, props).and_then(|f| f.to_bytes()),
+                    let file = match &opened {
+                        Ok(file) => file,
                         Err(e) => {
                             record(&mut hash, &format!("open {:?}", e.code()));
                             continue;
                         },
                     };
-                    match outcome {
+                    let mut check = |outcome: litchi_ops::Result<Vec<u8>>| match outcome {
                         Ok(bytes) => {
                             hash.update([u8::from(bytes != source)]);
                             hash.update(Sha256::digest(bytes));
                         },
                         Err(e) => record(&mut hash, &format!("set {:?}", e.code())),
+                    };
+                    check(file.set(address, props.clone()).and_then(|f| f.to_bytes()));
+                    if group == "paragraphs" {
+                        let first = key.split('+').next().unwrap();
+                        let clear =
+                            Props::new().with(Key::wire(first), litchi_ops::PropValue::Null);
+                        check(file.set(address, clear).and_then(|f| f.to_bytes()));
+                        for coalesce in [false, true] {
+                            let transaction = file.edit(|edit| {
+                                edit.set(address, props.clone())?;
+                                if coalesce {
+                                    edit.set(
+                                        address,
+                                        Props::new().with(Key::wire("italic"), false),
+                                    )?;
+                                }
+                                Ok::<_, litchi_ops::Error>(())
+                            });
+                            check(transaction.and_then(|edit| edit.file().to_bytes()));
+                        }
                     }
                 }
             }

@@ -205,7 +205,7 @@ fn resolve_style(doc: &Doc, name: &str, kind: litchi_doc::parts::styles::StyleKi
     Ok(istd)
 }
 
-pub(super) fn invalid(message: &'static str, key: &'static str) -> Error {
+fn invalid(message: &'static str, key: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key)
         .with_format(FileFormat::Doc)
@@ -491,7 +491,7 @@ fn resolve_targets(
     Ok(targets)
 }
 
-pub(super) fn limit(kind: LimitKind, observed: usize, maximum: usize) -> Result<()> {
+fn limit(kind: LimitKind, observed: usize, maximum: usize) -> Result<()> {
     if observed > maximum {
         return Err(TransactionError::Limit {
             kind,
@@ -528,23 +528,6 @@ impl Doc {
                 limits.max_snapshot_bytes(),
             ),
         ))?)
-    }
-
-    pub(super) fn formatted_edit(
-        &self,
-        limits: &SemanticLimits,
-        changes: &[litchi_doc::formatting::Assignment],
-    ) -> Result<litchi_doc::Edit<'static>> {
-        self.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 0)?;
-        let source_bytes = self
-            .retained_source_len()
-            .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
-        let options = super::edit_options(super::body_transaction_limits_with_source(
-            *limits,
-            source_bytes,
-            limits.max_snapshot_bytes(),
-        ));
-        Ok(self.edit_source()?.edit_with_formatting(options, changes)?)
     }
 
     /// Commit a staged native edit into a write step. An edit that changed
@@ -608,49 +591,11 @@ impl Doc {
             if crate::format::ole_metadata::is_target(&target) {
                 return self.set_metadata(&props, limits);
             }
-            if let Some(commit) = self.set_table_borders(&target, &props, limits)? {
-                return Ok(commit);
-            }
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);
             }
             if let Some(commit) = self.set_mark(&target, &props, limits)? {
                 return Ok(commit);
-            }
-            if props.len() == 1
-                && let Some((key, value)) = props.iter().next()
-                && key.eq_ignore_ascii_case("outlineLvl")
-            {
-                let level = u8::try_from(super::marks_write::int(value, "outlineLvl")?)
-                    .ok()
-                    .filter(|level| *level <= 9)
-                    .ok_or_else(|| {
-                        invalid("DOC outline level must be 0 through 9", "outlineLvl")
-                    })?;
-                let targets = resolve_targets(self, &target, limits.max_expanded_targets(), false)?;
-                limit(
-                    LimitKind::Operations,
-                    targets.len(),
-                    limits.max_operations(),
-                )?;
-                let mut changes = Vec::with_capacity(targets.len());
-                for selected in targets {
-                    let Target::Paragraph { position, .. } = selected else {
-                        return Err(invalid(
-                            "DOC outline level applies to a paragraph",
-                            "outlineLvl",
-                        ));
-                    };
-                    changes.push(litchi_doc::formatting::Assignment::OutlineLevel(
-                        self.edit_position(position)?,
-                        level,
-                    ));
-                }
-                return self.publish(
-                    self.formatted_edit(limits, &changes)?,
-                    changes.len(),
-                    limits,
-                );
             }
             let mut assignment = Assignment::parse(&props)?;
             if assignment.len() == 0 {
