@@ -84,6 +84,12 @@ struct Node {
     text: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    ChartLinks,
+    Splice,
+}
+
 impl Layout {
     /// Index a start or empty tag with decoded, duplicate-checked attributes.
     pub fn open(
@@ -157,11 +163,15 @@ impl Layout {
     /// Validate the namespace scope of a drawing or chart before modification.
     /// Existing projections keep their original lexical names and parser.
     pub fn check_edit(&mut self) -> Result<()> {
+        self.resolve(Purpose::Splice)
+    }
+
+    fn resolve(&mut self, purpose: Purpose) -> Result<()> {
         if !self.stack.is_empty() {
             return Err(Unsupported);
         }
         let root = self.root.as_mut().ok_or(Unsupported)?;
-        root.resolve(&mut Vec::new(), None, false)
+        root.resolve(&mut Vec::new(), None, false, purpose)
     }
 
     /// Index the end tag paired by the host reader.
@@ -274,6 +284,7 @@ impl Node {
         bindings: &mut Vec<(&'a str, &'a str)>,
         parent: Option<&str>,
         in_extension: bool,
+        purpose: Purpose,
     ) -> Result<()> {
         let outer = bindings.len();
         for (key, value) in &self.attrs {
@@ -331,10 +342,13 @@ impl Node {
         };
         if let Some(key) = canonical {
             if prefix != key {
-                // Shape text is replaced in the original start/end pair.
-                // Canonicalizing its lookup key cannot alter either tag.
-                if key == "a" && local == "t" && parent == Some("a:r") {
-                    self.name = "a:t".into();
+                // Link lookup never rewrites the drawing, and a text edit
+                // keeps its original start/end tag pair. In either case an
+                // alias can use the same lookup key as the standard prefix.
+                if purpose == Purpose::ChartLinks
+                    || (key == "a" && local == "t" && parent == Some("a:r"))
+                {
+                    self.name = format!("{key}:{local}");
                 } else {
                     return Err(Unsupported);
                 }
@@ -344,7 +358,7 @@ impl Node {
         }
         let extension = in_extension || matches!(self.name.as_str(), "a:ext" | "c:ext" | "xdr:ext");
         for child in &mut self.children {
-            child.resolve(bindings, Some(&self.name), extension)?;
+            child.resolve(bindings, Some(&self.name), extension, purpose)?;
         }
         bindings.truncate(outer);
         Ok(())

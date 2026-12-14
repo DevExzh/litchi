@@ -2074,3 +2074,30 @@ fn existing_binary_chart_titles_accept_single_owner_aliases() {
         }
     }
 }
+
+#[test]
+fn reading_chart_links_through_aliases_keeps_drawing_markup_untouched() {
+    let original = chart_book(FileFormat::Xlsb);
+    let path = "/Line_013/chart[1]";
+    let canonical = original
+        .set(path, props! {Key::wire("legend")=>"none"})
+        .unwrap();
+    for prefix in ["c", "a", "xdr"] {
+        let alias = change_xml(&original, DRAWING, |xml| {
+            xml.replace(&format!("xmlns:{prefix}="), "xmlns:alias=")
+                .replace(&format!("<{prefix}:"), "<alias:")
+                .replace(&format!("</{prefix}:"), "</alias:")
+        });
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = reopen(&alias, mode);
+            let result = file
+                .set(path, props! {Key::wire("legend")=>"none"})
+                .unwrap();
+            assert_eq!(part_bytes(&result, DRAWING), part_bytes(&alias, DRAWING));
+            assert_eq!(
+                part_bytes(&result, "/xl/charts/chart1.xml"),
+                part_bytes(&canonical, "/xl/charts/chart1.xml")
+            );
+        }
+    }
+}

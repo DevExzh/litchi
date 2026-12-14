@@ -417,7 +417,7 @@ impl Layout {
     /// Resolve the relationship on each top-level chart frame, in drawing order.
     /// Extension attributes and IDs on other descendants never identify a chart.
     pub fn chart_relationships(mut self) -> Result<Vec<String>> {
-        self.check_edit()?;
+        self.resolve(super::Purpose::ChartLinks)?;
         let root = self.root.as_ref().ok_or(Unsupported)?;
         if root.name != "xdr:wsDr" {
             return Err(Unsupported);
