@@ -169,15 +169,41 @@ fn lossy_inputs_report_findings_and_fail_policy_refuses() {
 
 #[test]
 fn plain_text_converts_losslessly_both_ways() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("Plain text").unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let docx = convert(
+        &bytes,
+        FileFormat::Docx,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let back = convert(&docx.output, FileFormat::Doc, &Options::new()).unwrap();
+    assert_eq!(
+        litchi_doc::Package::from_bytes(&back.output)
+            .unwrap()
+            .document()
+            .text()
+            .unwrap()
+            .trim(),
+        "Plain text"
+    );
+}
+
+#[test]
+fn the_word_hyperlink_directory_reports_its_omission_from_extended_properties() {
     let pair = common::pairs(FileFormat::Doc, FileFormat::Docx)
         .into_iter()
         .find(|pair| pair.stem == "word-text-structure")
-        .expect("text structure fixture");
+        .unwrap();
     let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
-    assert!(
-        converted.report.is_lossless(),
-        "{:?}",
-        converted.report.findings()
+    assert_eq!(
+        converted.report.findings(),
+        &[litchi_convert::Finding::dropped(
+            Category::Metadata,
+            litchi_convert::Location::Document,
+            litchi_convert::Reason::NotYetSupported
+        )]
     );
 }
 
@@ -310,6 +336,246 @@ fn docx_to_doc_preserves_multiple_sections() {
     let converted = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
     let package = litchi_doc::Package::from_bytes(&converted.output).expect("DOC reopens");
     assert!(package.document().sections().len() >= 2);
+}
+
+#[test]
+fn section_headers_follow_the_document_even_page_setting() {
+    use litchi_docx::compose::{self, Block, HeaderFooterSet, Inline, Paragraph, Section};
+    let story = |label: &str| {
+        vec![Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Text {
+                text: label.to_owned(),
+                props: Default::default(),
+            }],
+            ..Default::default()
+        })]
+    };
+    for (enabled, even_footer) in [(true, true), (true, false), (false, true)] {
+        let mut model = compose::Document::default();
+        model.settings.even_and_odd_headers = enabled;
+        model.body = story("Body");
+        model.sections.push(Section {
+            end: 1,
+            props: Default::default(),
+            headers: HeaderFooterSet {
+                default: Some(story("Odd header")),
+                ..Default::default()
+            },
+            footers: HeaderFooterSet {
+                even: even_footer.then(|| story("Even footer")),
+                ..Default::default()
+            },
+        });
+        let bytes = compose::write(&model).unwrap().package.to_bytes().unwrap();
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        let doc = convert(&bytes, FileFormat::Doc, &strict).unwrap();
+        let reader = litchi_doc::Package::from_bytes(&doc.output)
+            .unwrap()
+            .document();
+        let properties = reader.document_properties().unwrap().unwrap();
+        assert_eq!(properties.base().facing_pages(), enabled);
+        let docx = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+        let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+        let (round_trip, _) = compose::read(&reopened).unwrap();
+        assert_eq!(round_trip.settings.even_and_odd_headers, enabled);
+        assert_eq!(round_trip.sections[0].footers.even.is_some(), even_footer);
+    }
+}
+
+#[test]
+fn decimal_zero_page_fields_keep_the_stored_format_across_word_versions() {
+    use litchi_doc::parts::numbering::NumberFormat;
+    use litchi_docx::compose::{
+        self, Block, HeaderFooterSet, Inline, Paragraph, Section, SectionProps,
+    };
+
+    // A consumer can redisplay the PAGE field differently on DOC import.
+    // Check the stored format independently of the cached result.
+    let page = Block::Paragraph(Paragraph {
+        inlines: vec![
+            Inline::FieldBegin(Default::default()),
+            Inline::FieldCode {
+                code: " PAGE ".into(),
+                props: Default::default(),
+            },
+            Inline::FieldSeparator(Default::default()),
+            Inline::Text {
+                text: "07".into(),
+                props: Default::default(),
+            },
+            Inline::FieldEnd(Default::default()),
+        ],
+        ..Default::default()
+    });
+    let footer = Block::Paragraph(Paragraph {
+        inlines: vec![Inline::Text {
+            text: "Footer".into(),
+            props: Default::default(),
+        }],
+        ..Default::default()
+    });
+    let mut document = compose::Document::default();
+    document.body.push(Block::Paragraph(Paragraph::default()));
+    document.sections.push(Section {
+        end: 1,
+        props: SectionProps {
+            title_page: true,
+            page_number_start: Some(7),
+            page_number_format: Some(compose::NumberFormat(22)),
+            ..Default::default()
+        },
+        headers: HeaderFooterSet {
+            first: Some(vec![page]),
+            ..Default::default()
+        },
+        footers: HeaderFooterSet {
+            default: Some(vec![footer]),
+            ..Default::default()
+        },
+    });
+    let source = compose::write(&document)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let binary = convert(&source, FileFormat::Doc, &strict).unwrap();
+    let doc = litchi_doc::Package::from_bytes(&binary.output)
+        .unwrap()
+        .document();
+    let numbering = &doc.sections()[0].page_numbering;
+    assert_eq!(numbering.number_format, NumberFormat::DecimalZero);
+    assert!(numbering.restart);
+    assert_eq!(numbering.start_at, 7);
+    let result = convert(&binary.output, FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&result.output).unwrap();
+    let (reopened, _) = compose::read(&package).unwrap();
+    assert_eq!(
+        reopened.sections[0].props.page_number_format,
+        Some(compose::NumberFormat(22))
+    );
+    assert_eq!(reopened.sections[0].props.page_number_start, Some(7));
+}
+
+#[test]
+fn section_page_numbers_and_direction_survive_docx_round_trip() {
+    use litchi_core::Position;
+    use litchi_doc::body_text::SectionValue;
+    use litchi_doc::parts::numbering::NumberFormat;
+
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("First").unwrap();
+    builder.add_paragraph("Second").unwrap();
+    builder.add_section_break_at_cp(6).unwrap();
+    let package = builder.build().unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.set_section_values(
+        Position::new(1),
+        &[
+            SectionValue::PageNumberStart(Some(17)),
+            SectionValue::PageNumberFormat(NumberFormat::UpperRoman),
+            SectionValue::RightToLeft(true),
+        ],
+    )
+    .unwrap();
+    let source = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let docx = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
+    let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+    let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    assert_eq!(model.sections[1].props.page_number_start, Some(17));
+    assert!(model.sections[1].props.right_to_left);
+    let doc = convert(&docx.output, FileFormat::Doc, &Options::new()).unwrap();
+    let document = litchi_doc::Package::from_bytes(&doc.output)
+        .unwrap()
+        .document();
+    let sections = document.sections();
+    assert_eq!(sections.len(), 2);
+    assert!(!sections[0].page_numbering.restart);
+    assert!(!sections[0].behavior.right_to_left);
+    assert!(sections[1].page_numbering.restart);
+    assert_eq!(sections[1].page_numbering.start_at, 17);
+    assert_eq!(
+        sections[1].page_numbering.number_format,
+        NumberFormat::UpperRoman
+    );
+    assert!(sections[1].behavior.right_to_left);
+}
+
+#[test]
+fn doc_custom_timestamps_round_trip_and_binary_properties_report_loss() {
+    use litchi_convert::{Finding, Location, Reason};
+    use litchi_ole_common::property_set::{Value, summary_information::FileTime};
+
+    let stamp = FileTime::from_raw(132_223_104_001_234_567);
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("Text").unwrap();
+    let properties = builder.summary_properties_mut();
+    properties
+        .set_user_defined("Reviewed", Value::Filetime(stamp.raw()))
+        .unwrap();
+    properties
+        .set_user_defined("Attachment", Value::Blob(vec![1, 2, 3]))
+        .unwrap();
+    let base = "https://example.invalid/資料/";
+    let blob = base
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    properties
+        .set_user_defined("_PID_LINKBASE", Value::Blob(blob))
+        .unwrap();
+    properties
+        .set_user_defined("_PID_GUID", Value::Blob(vec![]))
+        .unwrap();
+    let source = builder.build().unwrap().to_bytes().unwrap();
+    let docx = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
+    let loss = Finding::dropped(
+        Category::Metadata,
+        Location::Document,
+        Reason::NotRepresentable,
+    );
+    assert!(docx.report.findings().contains(&loss));
+    let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+    let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    assert_eq!(
+        reopened
+            .app_props()
+            .unwrap()
+            .unwrap()
+            .hyperlink_base
+            .as_deref(),
+        Some(base)
+    );
+    let custom = model.custom_props.unwrap();
+    assert!(!custom.contains("_PID_GUID"));
+    assert_eq!(
+        custom.get("Reviewed"),
+        Some(&litchi_ooxml_common::custom::Value::Time(
+            stamp.date_time().unwrap()
+        ))
+    );
+    assert!(!custom.contains("Attachment"));
+    let doc = convert(&docx.output, FileFormat::Doc, &Options::new()).unwrap();
+    let custom = litchi_doc::Package::from_bytes(&doc.output)
+        .unwrap()
+        .property_sets()
+        .unwrap()
+        .user_defined_properties()
+        .unwrap()
+        .unwrap();
+    let reserved =
+        litchi_ole_common::property_set::user_defined::Properties::new(&custom, Default::default())
+            .unwrap();
+    assert_eq!(reserved.link_base().unwrap().unwrap().value(), base);
+    assert_eq!(
+        custom.find_named("Reviewed").unwrap().1,
+        &Value::Filetime(stamp.raw())
+    );
+    assert!(
+        matches!(convert(&source, FileFormat::Docx, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding }) if *finding == loss)
+    );
 }
 
 #[test]
@@ -1179,5 +1445,341 @@ fn comment_attachments_stay_in_the_main_story() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn unresolved_legacy_sizes_preserve_the_last_absolute_size_and_report_loss() {
+    use litchi_convert::Reason;
+    let mut builder = litchi_doc::Builder::new();
+    let format = litchi_doc::writer::CharacterFormatting {
+        bold: Some(true),
+        italic: Some(true),
+        font_size: Some(32),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(vec![("text".into(), format)], Default::default())
+        .unwrap();
+    let original = builder.build().unwrap().to_bytes().unwrap();
+    // Shorten the sole formatted run's CHPX in place, leaving its FKP offset intact.
+    let marker = [10, 0x35, 8, 1, 0x36, 8, 1, 0x43, 0x4a, 32, 0];
+    let offset = original
+        .windows(marker.len())
+        .position(|b| b == marker)
+        .unwrap();
+    for modifier in [
+        &[0x44, 0x2a, 0xff][..],
+        &[0x44, 0x2a, 1],
+        &[0x4d, 0x4a, 100, 0],
+        &[0x4d, 0x4a, 0xff, 0xff],
+    ] {
+        for overridden in [false, true] {
+            let size = [0x43, 0x4a, 32, 0];
+            let group = if overridden {
+                [modifier, &size].concat()
+            } else {
+                [&size[..], modifier].concat()
+            };
+            let mut bytes = original.clone();
+            bytes[offset] = group.len() as u8;
+            bytes[offset + 1..][..group.len()].copy_from_slice(&group);
+            let result = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+            let loss = |f: &litchi_convert::Finding| {
+                f.category == Category::CharacterFormatting && f.reason == Reason::NotRepresentable
+            };
+            assert_eq!(
+                result.report.findings().iter().any(loss),
+                !overridden,
+                "{modifier:?}"
+            );
+            let docx = litchi_docx::Package::from_bytes(&result.output).unwrap();
+            let doc = docx.document().unwrap();
+            let xml = String::from_utf8_lossy(doc.part().xml_bytes());
+            assert!(xml.contains(r#"<w:sz w:val="32""#), "{xml}");
+            let strict = Options::new().on_loss(OnLoss::Fail);
+            let outcome = convert(&bytes, FileFormat::Docx, &strict);
+            if overridden {
+                outcome.unwrap();
+            } else {
+                assert!(matches!(outcome, Err(Error::LossRefused { finding }) if loss(&finding)));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_style_size_adjustment_survives_until_an_absolute_override() {
+    use litchi_convert::{Location, Reason, Story};
+
+    let mut bytes = include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc").to_vec();
+    // Normal sets 16 pt followed by a legacy size multiplier. Only the
+    // first paragraph has a later absolute override, at 19 pt.
+    assert_eq!(bytes[11422..11424], [24, 0]);
+    bytes[11424..11448].copy_from_slice(&[
+        0x33, 0x2a, 0, 0x35, 8, 0x81, 0x43, 0x4a, 32, 0, 0x4d, 0x4a, 100, 0, 0x6d, 0x48, 9, 4,
+        0x36, 8, 0, 0x36, 8, 0,
+    ]);
+    let page = &mut bytes[3584..4096];
+    assert_eq!(page[511], 33);
+    let position = usize::from(page[136]) * 2;
+    let mut group = page[position + 1..position + 7].to_vec();
+    group.extend([0x35, 8, 1, 0x43, 0x4a, 38, 0]);
+    page[136] = 85;
+    page[170] = group.len() as u8;
+    page[171..][..group.len()].copy_from_slice(&group);
+    let output = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+    let docx = litchi_docx::Package::from_bytes(&output.output).unwrap();
+    let styles = docx.part_xml("/word/styles.xml").unwrap().unwrap();
+    let xml = String::from_utf8_lossy(&styles);
+    assert!(xml.contains(r#"<w:sz w:val="32""#));
+    assert!(!xml.contains(r#"<w:sz w:val="64""#));
+    let refusal = convert(
+        &bytes,
+        FileFormat::Docx,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(
+        matches!(refusal,Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting
+        && finding.reason==Reason::NotRepresentable && finding.location==Location::Paragraph{story:Story::Main,index:1})
+    );
+}
+
+#[test]
+fn export_only_splits_inline_text_for_a_real_format_difference() {
+    // The two spans share an RSID whose bytes include 0x44, the low byte
+    // of sprmCHpsInc. It must never be interpreted as a size operand.
+    let split = |codes: [u8; 2]| {
+        let mut bytes =
+            include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc").to_vec();
+        let page = &mut bytes[3584..4096];
+        assert_eq!(page[511], 33);
+        let start = u32::from_le_bytes(page[0..4].try_into().unwrap());
+        page.copy_within(136..169, 141);
+        page.copy_within(4..136, 8);
+        page[4..8].copy_from_slice(&(start + 4).to_le_bytes());
+        page[511] = 34;
+        for (i, code) in codes.into_iter().enumerate() {
+            let offset = 180 + i * 24;
+            page[140 + i] = (offset / 2) as u8;
+            page[offset..offset + 10]
+                .copy_from_slice(&[9, 0x16, 0x68, 0x44, 0x27, 0x21, 0, 0x3e, 0x2a, code]);
+        }
+        bytes
+    };
+    for (codes, fragments) in [([1, 1], 0), ([10, 11], 2)] {
+        let bytes = split(codes);
+        let source = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+        let paragraphs = source.paragraphs().unwrap();
+        let paragraph = &paragraphs[0];
+        assert_eq!(paragraph.iter_runs().len(), 1);
+        let run = paragraph.iter_runs().next().unwrap();
+        let parts = source
+            .conversion_spans(run, paragraph.properties().style_index, false)
+            .unwrap();
+        assert_eq!(parts.len(), fragments);
+        let result = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+        let docx = litchi_docx::Package::from_bytes(&result.output).unwrap();
+        let xml = docx.part_xml("/word/document.xml").unwrap().unwrap();
+        let text = String::from_utf8_lossy(&xml);
+        if fragments == 0 {
+            assert!(text.contains("<w:t>This is a fairly simple"));
+        } else {
+            assert!(text.contains(r#"<w:u w:val="dotDotDash"/></w:rPr><w:t>Th</w:t>"#));
+            assert!(text.contains(r#"<w:u w:val="wave"/></w:rPr><w:t>is is a fairly simple"#));
+        }
+    }
+}
+
+#[test]
+fn reserved_custom_names_cannot_overwrite_the_binary_hyperlink_base() {
+    use litchi_docx::compose::{self, Block, Inline, Paragraph};
+    use litchi_ole_common::property_set::{Value, user_defined};
+    use litchi_ooxml_common::custom;
+
+    for base in [None, Some("https://example.invalid/base/")] {
+        for name in [
+            "_PID_LINKBASE",
+            "_pid_linkbase",
+            "_PID_HLINKS",
+            "_PID_GUID",
+            "_MarkAsFinal",
+            "Solution URL",
+            "_SharedFileIndex1",
+            "_AssemblyFile10",
+            "_EmailEntryID0",
+            "_PreviousAdHocReviewCycleID",
+        ] {
+            let mut model = compose::Document::default();
+            model.metadata.hyperlink_base = base.map(str::to_owned);
+            model.body.push(Block::Paragraph(Paragraph {
+                inlines: vec![Inline::Text {
+                    text: "Document".into(),
+                    props: Default::default(),
+                }],
+                ..Default::default()
+            }));
+            let mut props = custom::Props::new();
+            props
+                .insert(name, custom::Value::Text("custom value".into()))
+                .unwrap();
+            props
+                .insert("_PID_GUID_", custom::Value::Text("ordinary".into()))
+                .unwrap();
+            model.custom_props = Some(props);
+            let source = compose::write(&model).unwrap().package.to_bytes().unwrap();
+            let strict = Options::new().on_loss(OnLoss::Fail);
+            assert!(
+                matches!(convert(&source, FileFormat::Doc, &strict),
+                Err(Error::LossRefused {finding}) if finding.category==Category::Metadata),
+                "{name}"
+            );
+            let output = convert(&source, FileFormat::Doc, &Options::new()).unwrap();
+            assert!(
+                output
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == Category::Metadata)
+            );
+            let doc = litchi_doc::Package::from_bytes(&output.output).unwrap();
+            let section = doc
+                .property_sets()
+                .unwrap()
+                .user_defined_properties()
+                .unwrap()
+                .unwrap();
+            assert!(
+                section
+                    .named_properties()
+                    .any(|(key, _)| key == "_PID_GUID_")
+            );
+            assert!(
+                section
+                    .named_properties()
+                    .all(|(key, value)| !key.eq_ignore_ascii_case(name)
+                        || (key == user_defined::LINK_BASE && matches!(value, Value::Blob(_))))
+            );
+            let stored = user_defined::Properties::new(&section, Default::default())
+                .unwrap()
+                .link_base()
+                .unwrap();
+            assert_eq!(stored.as_ref().map(|v| v.value()), base, "{name}");
+        }
+    }
+}
+
+#[test]
+fn resetting_an_explicit_underline_reports_the_conflict_with_inherited_formatting() {
+    use litchi_doc::writer::stylesheet::StyleDefinition;
+    use litchi_doc::{Builder, CharacterFormatting, ParagraphFormatting, StyleKind};
+    let mut builder = Builder::new();
+    let style = StyleDefinition::new(StyleKind::Paragraph, "Wave").with_property_sets(vec![
+        15u16.to_le_bytes().to_vec(),
+        vec![0x3e, 0x2a, 11, 0x77, 0x68, 0x5d, 0xaa, 0x44, 0],
+    ]);
+    let style_index = Some(builder.add_style(style).unwrap());
+    let format = CharacterFormatting {
+        bold: Some(true),
+        italic: Some(true),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(
+            vec![("text".into(), format)],
+            ParagraphFormatting {
+                style_index,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    let marker = [6, 0x35, 8, 1, 0x36, 8, 1];
+    let at = bytes
+        .windows(marker.len())
+        .position(|b| b == marker)
+        .unwrap()
+        + 1;
+    for reset in [0x32, 0x33] {
+        bytes[at..at + 6].copy_from_slice(&[0x3e, 0x2a, 0, reset, 0x2a, 0]);
+        let outcome = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+        assert!(
+            outcome
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::CharacterFormatting)
+        );
+        let package = litchi_docx::Package::from_bytes(&outcome.output).unwrap();
+        let xml = package.part_xml("/word/document.xml").unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&xml).contains(r#"<w:u w:val="none""#));
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        assert!(matches!(convert(&bytes,FileFormat::Docx,&strict),
+            Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting));
+    }
+}
+
+#[test]
+fn underline_before_a_character_style_is_ambiguous_even_after_a_reset() {
+    use litchi_doc::writer::stylesheet::StyleDefinition;
+    use litchi_doc::{Builder, CharacterFormatting, ParagraphFormatting, StyleKind};
+    let mut builder = Builder::new();
+    // Character style 15 does not supply an underline. The paragraph
+    // style has a wave, while Writer keeps the direct thick line.
+    builder
+        .add_style(StyleDefinition::new(StyleKind::Character, "Emphasis"))
+        .unwrap();
+    let style_index = Some(
+        builder
+            .add_style(
+                StyleDefinition::new(StyleKind::Paragraph, "Wave")
+                    .with_property_sets(vec![16u16.to_le_bytes().to_vec(), vec![0x3e, 0x2a, 11]]),
+            )
+            .unwrap(),
+    );
+    let format = CharacterFormatting {
+        bold: Some(true),
+        italic: Some(true),
+        font_size: Some(32),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(
+            vec![("Check these marked words.".into(), format)],
+            ParagraphFormatting {
+                style_index,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    let marker = [10, 0x35, 8, 1, 0x36, 8, 1, 0x43, 0x4a, 32, 0];
+    let at = bytes
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .unwrap();
+    for prefix in [&[0x33, 0x2a, 0][..], &[0x32, 0x2a, 0], &[]] {
+        let group = [prefix, &[0x3e, 0x2a, 6, 0x30, 0x4a, 15, 0]].concat();
+        bytes[at] = group.len() as u8;
+        bytes[at + 1..][..group.len()].copy_from_slice(&group);
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        assert!(
+            matches!(convert(&bytes,FileFormat::Docx,&strict),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
+        );
+        let ordinary = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+        assert!(
+            ordinary
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::CharacterFormatting)
+        );
+        let package = litchi_docx::Package::from_bytes(&ordinary.output).unwrap();
+        assert_eq!(
+            package.document().unwrap().paragraphs().unwrap()[0]
+                .text()
+                .unwrap(),
+            "Check these marked words."
+        );
     }
 }

@@ -3051,3 +3051,15 @@ fn markdown_control_filter_preserves_utf8_across_block_boundaries() {
         assert_eq!(without_controls(source), expected);
     }
 }
+
+#[cfg(all(test, feature = "doc"))]
+#[test]
+fn markdown_control_filter_compacts_sparse_controls_in_the_original_allocation() {
+    let text = "文à\tα\n".repeat(91);
+    let expected = text.repeat(3);
+    let source = format!("\0{text}\u{7f}{text}\x13\x14{text}\r");
+    let allocation = source.as_ptr();
+    let filtered = without_controls(source);
+    assert_eq!(filtered, expected);
+    assert_eq!(filtered.as_ptr(), allocation);
+}

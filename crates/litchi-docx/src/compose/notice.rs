@@ -32,6 +32,8 @@ pub enum Aspect {
     Macros,
     /// Document properties.
     Metadata,
+    /// Section properties, including page numbering.
+    Sections,
 }
 
 /// Whether the construct was approximated or left out.
@@ -85,6 +87,8 @@ pub enum StoryKind {
 pub enum Place {
     /// The document as a whole.
     Document,
+    /// The section at the zero-based position in document order.
+    Section { index: usize },
     /// The paragraph at `index` among the paragraphs of a story, counted in
     /// reading order.
     Paragraph {

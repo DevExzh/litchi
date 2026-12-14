@@ -26,7 +26,7 @@ pub(super) fn ranges(
     stories: &[(u32, u32)],
 ) -> Vec<CpRange> {
     let Some(pap) = pap else { return Vec::new() };
-    if !pap.stored_runs().iter().any(|r| {
+    if !pap.stored_runs().any(|r| {
         r.properties
             .table_properties
             .as_ref()
@@ -53,7 +53,7 @@ pub(super) fn ranges(
                 rows.clear();
                 continue;
             };
-            let p = &run.properties;
+            let p = &run.format.properties;
             let depth = p.table_depth();
             let row_end = p.is_table_row_end || p.inner_table_row_end;
             while rows

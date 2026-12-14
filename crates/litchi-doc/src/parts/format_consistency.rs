@@ -149,21 +149,24 @@ pub struct DocumentFormatConsistencyMarks {
 impl DocumentFormatConsistencyMarks {
     /// Parse the three parallel format consistency-checker tables addressed by
     /// the FIB, or `None` when the document carries none of them.
+    #[inline]
     pub fn parse(
         fib: &FileInformationBlock,
         table_stream: &[u8],
     ) -> Result<Option<DocumentFormatConsistencyMarks>> {
-        let lengths = [STTBF_BKMK_FCC, PLCF_BKF_FCC, PLCF_BKL_FCC]
-            .map(|index| fib.get_table_pointer(index).map_or(0, |(_, length)| length));
-        if lengths.iter().all(|&length| length == 0) {
+        if !fib.has_bookmark_tables(
+            [STTBF_BKMK_FCC, PLCF_BKF_FCC, PLCF_BKL_FCC],
+            "the three parallel format consistency-checker tables must be present together",
+        )? {
             return Ok(None);
         }
-        if lengths.contains(&0) {
-            return Err(corrupted(
-                "the three parallel format consistency-checker tables must be present together",
-            ));
-        }
+        Self::parse_present(fib, table_stream)
+    }
 
+    fn parse_present(
+        fib: &FileInformationBlock,
+        table_stream: &[u8],
+    ) -> Result<Option<DocumentFormatConsistencyMarks>> {
         let infos = parse_infos(required_slice(
             fib,
             table_stream,

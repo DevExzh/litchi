@@ -185,13 +185,13 @@ impl Reader<'_, '_, '_> {
 
     /// The fully resolved run formatting of character style `index`.
     fn character_style_run(&mut self, index: u16) -> RunProps {
-        let sprms = self
+        let (chp, adjusted) = self
             .document
-            .stylesheet()
-            .and_then(|sheet| sheet.resolve_character_style_sprms(index).ok())
-            .map(|(_, chpx)| chpx)
+            .conversion_style(None, Some(index))
             .unwrap_or_default();
-        let chp = CharacterProperties::from_sprm(&sprms).unwrap_or_default();
+        if adjusted {
+            self.adjusted_styles.insert(index);
+        }
         props::run_props(&chp, &*self)
     }
 
@@ -273,7 +273,9 @@ impl Reader<'_, '_, '_> {
                     .unwrap_or_default();
                 let run = level_metadata
                     .and_then(|metadata| {
-                        CharacterProperties::from_sprm(&metadata.number_properties).ok()
+                        CharacterProperties::for_conversion(&metadata.number_properties)
+                            .ok()
+                            .map(|(p, _)| p)
                     })
                     .map(|chp| props::run_props(&chp, &*self).minus(&default_run))
                     .unwrap_or_default();

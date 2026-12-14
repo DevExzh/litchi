@@ -47,7 +47,7 @@ pub use model::*;
 pub use notice::{Aspect, Cause, Notice, Place, Severity, StoryKind};
 pub use read::read;
 #[cfg(feature = "equation")]
-pub use read::{read_with_limits, read_with_resources};
+pub use read::{read_for_verification, read_with_limits, read_with_resources};
 pub use write::{
     MAX_PART_ATTRIBUTES, Options, Written, write, write_with_options, write_with_resources,
 };

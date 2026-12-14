@@ -235,8 +235,7 @@ fn reopen(
                 super::doc_open_options(rec.options())?,
             )
             .map_err(|e| Error::read(target, e))?;
-            let mut doc = super::from_doc::read(&package, rec)?;
-            super::audit_source_doc_shape(&package, &doc, rec)?;
+            let mut doc = super::read_doc(&package, rec)?;
             if !doc.body.iter().any(|b| matches!(b, Block::Table(_)))
                 && explicit_widows(output, &package.document(), &mut doc.body).is_none()
             {

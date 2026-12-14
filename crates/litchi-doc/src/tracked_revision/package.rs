@@ -964,6 +964,18 @@ impl Clone for RetainedRender {
     }
 }
 
+/// Section admission belongs to the original input. A body commit can
+/// append pages before a later step in the same transaction edits a section.
+/// Carry the decision, not another copy of the original WordDocument stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SectionBounds {
+    #[default]
+    Unchecked,
+    InvalidSource,
+    ValidSource,
+    Rewritten,
+}
+
 #[derive(Clone)]
 pub(crate) struct RevisionEditor {
     package: ObjectEditor,
@@ -977,6 +989,8 @@ pub(crate) struct RevisionEditor {
     pieces: Vec<RawPiece>,
     chpx: Vec<FcRun>,
     chpx_dirty: bool,
+    // Section edits append SEPX records and can precede other deferred writes.
+    pub(crate) section_bounds: SectionBounds,
     papx: Vec<PapxRun>,
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
@@ -1197,6 +1211,7 @@ impl RevisionEditor {
             pieces,
             chpx,
             chpx_dirty: false,
+            section_bounds: SectionBounds::Unchecked,
             papx,
             authors,
             cp_tables,
@@ -4105,7 +4120,15 @@ impl RevisionEditor {
     fn publish_streams(&mut self, consuming: bool) -> Result<()> {
         self.flush_pending_chpx()?;
         self.protection_policy.authorize(self.protection)?;
+        // Deferred CHPX pages may have grown the stream since the SEPX
+        // was appended. Both FIBs must describe the final stream.
+        if self.section_bounds == SectionBounds::Rewritten {
+            self.patch_sizes()?;
+        }
         self.sync_attached_glossary_fib()?;
+        if self.section_bounds == SectionBounds::Rewritten {
+            properties::validate_section_streams(&self.word, &self.table)?;
+        }
         self.release_retained_render();
 
         let share = |stream: &mut Vec<u8>| -> Arc<[u8]> {
