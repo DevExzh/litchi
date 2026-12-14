@@ -526,3 +526,25 @@ fn literal_line_feed_is_text_not_a_structural_break() {
     assert_eq!(reparsed.text(), "A\nB");
     assert_eq!(reparsed.paragraph_count(), 1);
 }
+
+#[test]
+fn a_recovered_colour_records_the_missing_terminator() {
+    for (tail, unterminated) in [
+        ("", true),
+        (" ", true),
+        ("\r\n", true),
+        (";", false),
+        ("; ", false),
+    ] {
+        let src = format!(r"{{\rtf1\ansi{{\colortbl;\red12\green34\blue56{tail}}}Text}}");
+        let doc = Package::parse(&src).unwrap();
+        let table = doc.raw().color_table();
+        assert_eq!(table.has_unterminated_entry(), unterminated);
+        assert_eq!(table.colors().len(), 2);
+        let color = table.get(1).unwrap();
+        assert_eq!((color.red, color.green, color.blue), (12, 34, 56));
+        assert_eq!(doc.to_bytes().unwrap(), src.as_bytes());
+    }
+    let auto = Package::parse(r"{\rtf1\ansi{\colortbl;}Text}").unwrap();
+    assert!(!auto.raw().color_table().has_unterminated_entry());
+}

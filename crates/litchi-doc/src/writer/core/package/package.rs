@@ -332,6 +332,9 @@ impl Builder {
         let mut chpx_entries: Vec<(u32, u32, Vec<u8>)> = Vec::new();
         let mut papx_entries: Vec<(u32, u32, Vec<u8>)> = Vec::new();
         let mut font_builder = FontTableBuilder::new();
+        for name in self.font_definitions.keys() {
+            font_builder.get_or_add(name);
+        }
         let revision_data = self.build_revision_writer_data()?;
 
         // Build the WordDocument stream (the zeroed placeholder, then the text
@@ -994,7 +997,7 @@ impl Builder {
 
         // 6-8. Bin tables and section table written AFTER FKPs (need page numbers).
 
-        let font_table = font_builder.generate();
+        let font_table = font_builder.generate_with_definitions(&self.font_definitions);
         fib.set_sttbfffn(table_offset, font_table.len() as u32);
         table_stream.extend_from_slice(&font_table);
 

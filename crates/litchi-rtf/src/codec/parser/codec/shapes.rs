@@ -1,7 +1,6 @@
+use super::ceiling;
 use super::{
-    ColorRef, ControlWord, Cow, MAX_GROUPS_PER_GROUP, MAX_SHAPE_GROUP_DEPTH, MAX_SHAPE_GROUPS,
-    MAX_SHAPE_PROPERTIES, MAX_SHAPE_PROPERTY_BYTES, MAX_SHAPE_TEXT_BYTES, MAX_SHAPES,
-    MAX_SHAPES_PER_GROUP, Parser, Token, control_symbol_text, require_parameterless,
+    ColorRef, ControlWord, Cow, Parser, Token, control_symbol_text, require_parameterless,
 };
 
 use crate::shape::{HSV_WHITESPACE_RESOURCE, MAX_HSV_WHITESPACE_BYTES};
@@ -151,11 +150,7 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     saw_property = true;
-                    if shape.properties.len() >= MAX_SHAPE_PROPERTIES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape property count exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SHAPE_PROPERTY_COUNT.check(shape.properties.len() + 1)?;
                     let (name, value, binary_value, theme_value, hyperlink) =
                         self.parse_shape_property_group()?;
                     shape
@@ -367,11 +362,7 @@ impl<'a> Parser<'a> {
                             ));
                         },
                     };
-                    if shape.info.len() >= 32 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape-info count exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SHAPE_INFO_COUNT.check(shape.info.len() + 1)?;
                     shape.info.push(info);
                     saw_shape_info = true;
                     self.pos += 1;
@@ -574,11 +565,7 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::OpenBrace) => {
                     depth += 1;
-                    if depth > 64 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shptxt nesting exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SHPTXT_NESTING.check(depth)?;
                     let inherited = *background_stack.last().ok_or_else(|| {
                         crate::Error::ParserError(
                             "RTF shape-text background state is missing".to_string(),
@@ -677,11 +664,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if text.len() > MAX_SHAPE_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF shape text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::SHAPE_TEXT.check(text.len())?;
         }
     }
 
@@ -741,11 +724,8 @@ impl<'a> Parser<'a> {
                 },
             }
         }
-        if shapes.len() > MAX_SHAPES || shape_groups.len() > MAX_SHAPE_GROUPS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF story drawing count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::STORY_SHAPES.check(shapes.len())?;
+        ceiling::STORY_SHAPE_GROUPS.check(shape_groups.len())?;
         Ok(())
     }
 
@@ -838,16 +818,10 @@ impl<'a> Parser<'a> {
         loop {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
-                    depth = depth.checked_add(1).ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF shprslt nesting depth overflow".to_string(),
-                        )
-                    })?;
-                    if depth > 64 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shprslt nesting exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
+                    ceiling::SHPRSLT_NESTING.check(depth)?;
                     self.pos += 1;
                 },
                 Some(Token::CloseBrace) if depth == 0 => {
@@ -860,20 +834,12 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::Text(value)) => {
                     retained_bytes = retained_bytes.saturating_add(value.len());
-                    if retained_bytes > 16 * 1_048_576 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shprslt content exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SHPRSLT_CONTENT.check(retained_bytes)?;
                     self.pos += 1;
                 },
                 Some(Token::Binary(value)) => {
                     retained_bytes = retained_bytes.saturating_add(value.len());
-                    if retained_bytes > 16 * 1_048_576 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shprslt content exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SHPRSLT_CONTENT.check(retained_bytes)?;
                     self.pos += 1;
                 },
                 Some(Token::Control(_)) => self.pos += 1,
@@ -1118,11 +1084,7 @@ impl<'a> Parser<'a> {
                 },
                 Token::Control(_) | Token::Binary(_) => self.pos += 1,
             }
-            if name.len().saturating_add(value.len()) > MAX_SHAPE_PROPERTY_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF shape property exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::SHAPE_PROPERTY.check(name.len().saturating_add(value.len()))?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -1211,13 +1173,8 @@ impl<'a> Parser<'a> {
                     if value.bytes().all(|byte| byte.is_ascii_whitespace()) =>
                 {
                     whitespace_bytes = whitespace_bytes.saturating_add(value.len());
-                    if whitespace_bytes > MAX_HSV_WHITESPACE_BYTES {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: HSV_WHITESPACE_RESOURCE,
-                            observed: whitespace_bytes,
-                            limit: MAX_HSV_WHITESPACE_BYTES,
-                        });
-                    }
+                    ceiling::Ceiling::new(HSV_WHITESPACE_RESOURCE, MAX_HSV_WHITESPACE_BYTES)
+                        .check(whitespace_bytes)?;
                     self.pos += 1;
                 },
                 Some(_) => {
@@ -1317,7 +1274,6 @@ impl<'a> Parser<'a> {
             additional,
             crate::MAX_SHAPE_PROPERTY_BINARY_BYTES,
             "RTF shape binary payload",
-            "RTF svb payload exceeds the safety limit",
         )
     }
 
@@ -1326,12 +1282,8 @@ impl<'a> Parser<'a> {
         additional: usize,
         limit: usize,
         resource: &'static str,
-        message: &'static str,
     ) -> crate::Result<()> {
-        let remaining = limit.saturating_sub(data.len());
-        if additional > remaining {
-            return Err(crate::Error::MalformedDocument(message.to_string()));
-        }
+        ceiling::Ceiling::new(resource, limit).check(data.len().saturating_add(additional))?;
         data.try_reserve_exact(additional)
             .map_err(|_err| crate::Error::AllocationFailed {
                 resource,
@@ -1474,11 +1426,7 @@ impl<'a> Parser<'a> {
         nesting_depth: usize,
         root: bool,
     ) -> crate::Result<super::super::super::shape::ShapeGroup<'a>> {
-        if nesting_depth >= MAX_SHAPE_GROUP_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape group nesting exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::SHAPE_GROUP_NESTING.check(nesting_depth.saturating_add(1))?;
         let mut group = super::super::super::shape::ShapeGroup::new();
         let mut right = None;
         let mut bottom = None;
@@ -1528,11 +1476,7 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         ));
                     }
-                    if group.properties.len() >= MAX_SHAPE_PROPERTIES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape group property count exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SHAPE_GROUP_PROPERTY_COUNT.check(group.properties.len() + 1)?;
                     let (name, value, binary_value, theme_value, hyperlink) =
                         self.parse_shape_property_group()?;
                     if name == "wzName" {
@@ -1554,12 +1498,12 @@ impl<'a> Parser<'a> {
                         Some(Token::Control(ControlWord::Shape(_)))
                     ) =>
                 {
-                    if !in_instance || group.child_order.len() >= MAX_SHAPES_PER_GROUP {
+                    if !in_instance {
                         return Err(crate::Error::MalformedDocument(
-                            "RTF shape group child is misplaced or exceeds the safety limit"
-                                .to_string(),
+                            "RTF shape group child is misplaced".to_owned(),
                         ));
                     }
+                    ceiling::SHAPE_GROUP_CHILD_COUNT.check(group.child_order.len() + 1)?;
                     saw_child = true;
                     self.pos += 1;
                     group.add_shape(self.parse_shape_destination(false)?)?;
@@ -1570,15 +1514,13 @@ impl<'a> Parser<'a> {
                         Some(Token::Control(ControlWord::ShapeGroup(_)))
                     ) =>
                 {
-                    if !in_instance
-                        || group.groups.len() >= MAX_GROUPS_PER_GROUP
-                        || group.child_order.len() >= MAX_SHAPES_PER_GROUP
-                    {
+                    if !in_instance {
                         return Err(crate::Error::MalformedDocument(
-                            "RTF nested shape group is misplaced or exceeds the safety limit"
-                                .to_string(),
+                            "RTF nested shape group is misplaced".to_owned(),
                         ));
                     }
+                    ceiling::NESTED_SHAPE_GROUP_COUNT.check(group.groups.len() + 1)?;
+                    ceiling::SHAPE_GROUP_CHILD_COUNT.check(group.child_order.len() + 1)?;
                     saw_child = true;
                     self.pos += 1;
                     let nested = self.parse_shape_group_destination_at_depth(
@@ -1723,11 +1665,7 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         )),
                     };
-                    if group.info.len() >= 32 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape-group info count exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SHAPE_GROUP_INFO_COUNT.check(group.info.len() + 1)?;
                     group.info.push(info);
                     self.pos += 1;
                 },
@@ -1801,13 +1739,9 @@ mod tests {
     #[test]
     fn shape_binary_capacity_rejects_one_over_before_reserving() {
         let mut data = vec![0_u8, 1_u8];
+        assert!(Parser::reserve_shape_binary_payload_with_limit(&mut data, 0, 2, "shape",).is_ok());
         assert!(
-            Parser::reserve_shape_binary_payload_with_limit(&mut data, 0, 2, "shape", "shape",)
-                .is_ok()
-        );
-        assert!(
-            Parser::reserve_shape_binary_payload_with_limit(&mut data, 1, 2, "shape", "shape",)
-                .is_err()
+            Parser::reserve_shape_binary_payload_with_limit(&mut data, 1, 2, "shape",).is_err()
         );
     }
 }

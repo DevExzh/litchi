@@ -155,3 +155,52 @@ fn parses_libreoffice_producer_fragment_and_round_trips_uniform_shape_text() {
             .is_some_and(|formatting| formatting.background_color == Some(1))
     }));
 }
+
+#[test]
+fn adjacent_color_terminators_preserve_each_slot() {
+    for empty in [";", " ;", "\r\n;"] {
+        let input = format!(
+            r"{{\rtf1{{\colortbl;\red255\green255\blue255;{empty}\red0\green0\blue0;}}\cf1 White}}"
+        );
+        let doc = litchi_rtf::Package::parse(&input).unwrap();
+        let table = doc.raw().color_table();
+        assert_eq!(table.colors().len(), 4);
+        assert!(table.is_automatic(0));
+        assert_eq!(table.get(1).unwrap().red, 255);
+        assert!(!table.is_automatic(1));
+        assert!(table.is_automatic(2));
+        assert_eq!(table.get(3).unwrap().red, 0);
+        assert!(!table.is_automatic(3));
+    }
+}
+
+#[test]
+fn color_table_indices_cannot_wrap() {
+    let input = |n| format!(r"{{\rtf1{{\colortbl {}}}Test}}", ";".repeat(n));
+    let doc = litchi_rtf::Package::parse(&input(65536)).unwrap();
+    assert_eq!(doc.raw().color_table().colors().len(), 65536);
+    assert!(matches!(
+        litchi_rtf::Package::parse(&input(65537)),
+        Err(litchi_rtf::Error::LimitExceeded {
+            observed: 65537,
+            limit: 65536,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn zero_foreground_selection_is_scoped_and_plain_resets_it() {
+    let source = r"{\rtf1\ansi{\colortbl\red255\green255\blue255;\red0\green0\blue0;}A{\cf0 B{\cf1 C}D{\plain E}F}\u233?\cf0 X\plain Y}";
+    let doc = litchi_rtf::Package::parse(source).unwrap();
+    let text = doc.body().to_text();
+    assert_eq!(text, "ABCDEFéXY");
+    for (index, ch) in text.char_indices() {
+        assert_eq!(
+            doc.body_selects_color_zero(index),
+            matches!(ch, 'B' | 'D' | 'F' | 'X'),
+            "{ch}"
+        );
+    }
+    assert!(!doc.body_selects_color_zero(text.len()));
+}

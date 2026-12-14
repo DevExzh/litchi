@@ -1,0 +1,679 @@
+use super::*;
+
+fn number_format(value: &str) -> Option<NumberFormat> {
+    Some(NumberFormat(match value {
+        "1" => 0,
+        "I" => 1,
+        "i" => 2,
+        "A" => 3,
+        "a" => 4,
+        "" => 255,
+        _ => return None,
+    }))
+}
+
+fn list_text(text: &mut Vec<LevelText>, item: LevelText, budget: &mut Budget) -> Result<()> {
+    budget.reserve(text, 1)?;
+    if let LevelText::Literal(s) = &item {
+        budget.charge(s.capacity())?;
+    }
+    text.push(item);
+    Ok(())
+}
+
+fn list_level(level: u8, budget: &mut Budget) -> Result<ListLevel> {
+    let mut text = Vec::new();
+    list_text(&mut text, LevelText::Level(level), budget)?;
+    list_text(&mut text, LevelText::Literal(".".into()), budget)?;
+    Ok(ListLevel {
+        start: 1,
+        format: NumberFormat::DECIMAL,
+        text,
+        alignment: LevelAlignment::Left,
+        suffix: LevelSuffix::Tab,
+        restart_after: None,
+        legal: false,
+        style: None,
+        paragraph: ParaProps::default(),
+        run: RunProps::default(),
+    })
+}
+
+impl<'a> Reader<'a, '_, '_> {
+    pub(super) fn list_definition(&mut self, name: &'a str, n: Element<'a>) -> Result<()> {
+        n.consume();
+        let mut levels = Vec::new();
+        for c in n.children().filter(Element::is_element) {
+            let Some(level) = c
+                .attribute((TEXTNS, "level"))
+                .and_then(|v| v.parse::<u8>().ok())
+                .filter(|v| (1..=9).contains(v))
+                .map(|v| v - 1)
+            else {
+                self.loss(Category::Numbering)?;
+                continue;
+            };
+            while levels.len() <= usize::from(level) {
+                self.budget.reserve(&mut levels, 1)?;
+                levels.push(list_level(levels.len() as u8, &mut self.budget)?);
+            }
+            let l = &mut levels[usize::from(level)];
+            l.start = c
+                .attribute((TEXTNS, "start-value"))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1);
+            if c.has_tag_name((TEXTNS, "list-level-style-bullet")) {
+                c.consume();
+                l.format = NumberFormat(23);
+                l.text.clear();
+                list_text(
+                    &mut l.text,
+                    LevelText::Literal(
+                        c.attribute((TEXTNS, "bullet-char"))
+                            .unwrap_or("•")
+                            .to_owned(),
+                    ),
+                    &mut self.budget,
+                )?;
+            } else if c.has_tag_name((TEXTNS, "list-level-style-number")) {
+                c.consume();
+                l.format = match number_format(c.attribute((STYLENS, "num-format")).unwrap_or("1"))
+                {
+                    Some(v) => v,
+                    None => {
+                        self.loss(Category::Numbering)?;
+                        NumberFormat::DECIMAL
+                    },
+                };
+                l.text.clear();
+                if let Some(prefix) = c.attribute((STYLENS, "num-prefix")) {
+                    list_text(
+                        &mut l.text,
+                        LevelText::Literal(prefix.into()),
+                        &mut self.budget,
+                    )?;
+                }
+                let ancestors = c
+                    .attribute((TEXTNS, "display-levels"))
+                    .and_then(|v| v.parse::<u8>().ok())
+                    .unwrap_or(1);
+                for index in (level + 1).saturating_sub(ancestors)..=level {
+                    list_text(&mut l.text, LevelText::Level(index), &mut self.budget)?;
+                    if index < level {
+                        list_text(
+                            &mut l.text,
+                            LevelText::Literal(".".into()),
+                            &mut self.budget,
+                        )?;
+                    }
+                }
+                if let Some(suffix) = c.attribute((STYLENS, "num-suffix")) {
+                    list_text(
+                        &mut l.text,
+                        LevelText::Literal(suffix.into()),
+                        &mut self.budget,
+                    )?;
+                }
+            } else {
+                self.loss(Category::Numbering)?;
+            }
+            if let Some(p) = child(c, STYLENS, "list-level-properties") {
+                l.alignment = match p.attribute((FONS, "text-align")) {
+                    Some("end" | "right") => LevelAlignment::Right,
+                    Some("center") => LevelAlignment::Center,
+                    _ => LevelAlignment::Left,
+                };
+                if let Some(a) = child(p, STYLENS, "list-level-label-alignment") {
+                    if p.raw
+                        .attribute((TEXTNS, "list-level-position-and-space-mode"))
+                        == Some("label-alignment")
+                    {
+                        p.attribute((TEXTNS, "list-level-position-and-space-mode"));
+                    }
+                    l.suffix = match a.attribute((TEXTNS, "label-followed-by")) {
+                        Some("space") => LevelSuffix::Space,
+                        Some("nothing") => LevelSuffix::Nothing,
+                        _ => LevelSuffix::Tab,
+                    };
+                    if let Some(position) = a
+                        .attribute((TEXTNS, "list-tab-stop-position"))
+                        .and_then(twips)
+                    {
+                        self.budget.reserve(&mut l.paragraph.tabs, 1)?;
+                        l.paragraph.tabs.push(TabStop {
+                            position,
+                            alignment: TabAlignment::Left,
+                            leader: TabLeader::None,
+                        });
+                    }
+                    l.paragraph.indent_left = a.attribute((FONS, "margin-left")).and_then(twips);
+                    l.paragraph.indent_first_line =
+                        a.attribute((FONS, "text-indent")).and_then(twips);
+                }
+            }
+        }
+        self.charge(name.len())?;
+        self.budget
+            .reserve(&mut self.doc.numbering.definitions, 1)?;
+        let index = self.doc.numbering.definitions.len();
+        self.doc.numbering.definitions.push(ListDefinition {
+            id: index as u32 + 1,
+            template: None,
+            kind: ListKind::Multi,
+            levels,
+            name: Some(name.into()),
+        });
+        insert_definition(
+            &mut self.budget,
+            &mut self.list_defs,
+            name,
+            index,
+            Category::Numbering,
+            self.rec,
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn list_instance(
+        &mut self,
+        n: Element<'a>,
+        parent: Option<NumberingRef>,
+    ) -> Result<NumberingRef> {
+        let name = n.attribute((TEXTNS, "style-name"));
+        let level = parent.map_or(0, |v| v.level + 1);
+        if level > 8 {
+            self.loss(Category::Numbering)?;
+        }
+        let parent_instance = parent.and_then(|p| p.instance);
+        let def = name
+            .and_then(|v| self.list_defs.get(v).copied())
+            .or_else(|| parent_instance.map(|i| self.doc.numbering.instances[i].definition));
+        let def = match def {
+            Some(i) => i,
+            None => {
+                self.loss(Category::Numbering)?;
+                let i = self.doc.numbering.definitions.len();
+                let mut levels = Vec::new();
+                self.budget.reserve(&mut levels, 9)?;
+                for level in 0..9 {
+                    levels.push(list_level(level, &mut self.budget)?);
+                }
+                self.charge(name.map_or(0, str::len))?;
+                self.budget
+                    .reserve(&mut self.doc.numbering.definitions, 1)?;
+                self.doc.numbering.definitions.push(ListDefinition {
+                    id: i as u32 + 1,
+                    template: None,
+                    kind: ListKind::Multi,
+                    levels,
+                    name: name.map(str::to_owned),
+                });
+                i
+            },
+        };
+        let continued = n
+            .attribute((TEXTNS, "continue-list"))
+            .and_then(|v| self.list_ids.get(v.trim_start_matches('#')).copied())
+            .or_else(|| {
+                (n.attribute((TEXTNS, "continue-numbering")) == Some("true"))
+                    .then(|| self.last_list.get(&def).copied())
+                    .flatten()
+            })
+            .or_else(|| {
+                parent_instance.filter(|i| self.doc.numbering.instances[*i].definition == def)
+            });
+        let instance = if let Some(instance) = continued {
+            instance
+        } else {
+            self.budget.reserve(&mut self.doc.numbering.instances, 1)?;
+            let i = self.doc.numbering.instances.len();
+            self.doc.numbering.instances.push(ListInstance {
+                definition: def,
+                start_overrides: Vec::new(),
+            });
+            i
+        };
+        self.budget.insert(&mut self.last_list, def, instance)?;
+        if let Some(id) = n.attribute((XMLNS, "id")) {
+            self.budget.insert(&mut self.list_ids, id, instance)?;
+        }
+        Ok(NumberingRef {
+            instance: Some(instance),
+            level: level.min(8),
+        })
+    }
+
+    pub(super) fn mark_section(&mut self, n: Element<'a>, name: &'a str, at: usize) -> Result<()> {
+        let selection = self
+            .styles
+            .node(n, "paragraph", name)
+            .and_then(|s| s.attribute((STYLENS, "master-page-name")));
+        if at == 0 {
+            self.first_master = selection;
+        }
+        let master = selection.and_then(|s| {
+            self.masters
+                .iter()
+                .copied()
+                .find(|m| m.attribute((STYLENS, "name")) == Some(s))
+        });
+        if let Some(m) = master {
+            self.section_start(
+                at,
+                Some(m),
+                n.ancestors().find(|a| a.has_tag_name((TEXTNS, "section"))),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn region(&mut self, at: usize, region: Option<Element<'a>>) -> Result<()> {
+        let master = self
+            .section_starts
+            .last()
+            .and_then(|v| v.1)
+            .or_else(|| self.masters.first().copied());
+        self.section_start(at, master, region)
+    }
+
+    fn section_start(
+        &mut self,
+        at: usize,
+        master: Option<Element<'a>>,
+        region: Option<Element<'a>>,
+    ) -> Result<()> {
+        if let Some(last) = self.section_starts.last_mut()
+            && last.0 == at
+        {
+            *last = (at, master, region);
+        } else {
+            self.budget.reserve(&mut self.section_starts, 1)?;
+            self.section_starts.push((at, master, region));
+        }
+        Ok(())
+    }
+
+    pub(super) fn sections(&mut self) -> Result<()> {
+        let mut starts = std::mem::take(&mut self.section_starts);
+        if !self.doc.body.is_empty() && starts.last().is_some_and(|v| v.0 == self.doc.body.len()) {
+            starts.pop();
+        }
+        if starts.first().is_none_or(|v| v.0 > 0) {
+            self.budget.reserve(&mut starts, 1)?;
+            starts.insert(0, (0, self.masters.first().copied(), None));
+        }
+        for (i, (_, master, region)) in starts.iter().copied().enumerate() {
+            let mut s = Section {
+                end: starts.get(i + 1).map_or(self.doc.body.len(), |v| v.0),
+                // Writer's default page style uses two centimetre margins.
+                props: SectionProps {
+                    page_width: 12240,
+                    page_height: 15840,
+                    margin_top: 1134,
+                    margin_bottom: 1134,
+                    margin_left: 1134,
+                    margin_right: 1134,
+                    header_distance: 0,
+                    footer_distance: 0,
+                    ..Default::default()
+                },
+                headers: Default::default(),
+                footers: Default::default(),
+            };
+            if let Some(page) = master {
+                page.consume();
+            }
+            let layout = master
+                .and_then(|m| m.attribute((STYLENS, "page-layout-name")))
+                .and_then(|name| self.layouts.get(name))
+                .copied();
+            if let Some(page) = layout {
+                page.consume();
+            }
+            if let Some(p) = layout.and_then(|l| child(l, STYLENS, "page-layout-properties")) {
+                let len = |ns, attr| p.attribute((ns, attr)).and_then(twips);
+                // The permissive fallback to the first master does not
+                // establish which page style Writer applies to the body.
+                let selected = self.first_master.unwrap_or("Standard");
+                let applied = !selected.is_empty()
+                    && master.and_then(|m| m.attribute((STYLENS, "name"))) == Some(selected);
+                self.rendering.defaults.page_size = applied
+                    && self.masters.len() == 1
+                    && self.layouts.len() == 1
+                    && len(FONS, "page-width").is_some_and(|n| n > 0)
+                    && len(FONS, "page-height").is_some_and(|n| n > 0);
+                self.rendering.defaults.direction =
+                    p.attribute((STYLENS, "writing-mode")) == Some("lr-tb");
+                let props = &mut s.props;
+                if let Some(v) = len(FONS, "page-width") {
+                    props.page_width = v.max(1) as u32;
+                }
+                if let Some(v) = len(FONS, "page-height") {
+                    props.page_height = v.max(1) as u32;
+                }
+                if let Some(gutter) = len(LOEXTNS, "margin-gutter") {
+                    props.gutter = gutter.max(0) as u32;
+                    if gutter < 0 {
+                        self.loss(Category::Sections)?;
+                    }
+                }
+                let margin = len(FONS, "margin");
+                // Consumers resolve mixed shorthand and side margins
+                // differently. Keep the existing permissive precedence,
+                // but only an unambiguous set establishes the source box.
+                let sides = ["margin-left", "margin-right", "margin-top", "margin-bottom"];
+                self.rendering.defaults.margins = if p.raw.has_attribute((FONS, "margin")) {
+                    margin.is_some() && sides.iter().all(|&name| !p.raw.has_attribute((FONS, name)))
+                } else {
+                    sides.iter().all(|&name| len(FONS, name).is_some())
+                };
+                if let Some(v) = len(FONS, "margin-left").or(margin) {
+                    props.margin_left = v.max(0) as u32;
+                }
+                if let Some(v) = len(FONS, "margin-right").or(margin) {
+                    props.margin_right = v.max(0) as u32;
+                }
+                if let Some(v) = len(FONS, "margin-top").or(margin) {
+                    props.margin_top = v;
+                }
+                if let Some(v) = len(FONS, "margin-bottom").or(margin) {
+                    props.margin_bottom = v;
+                }
+                props.landscape = p.attribute((STYLENS, "print-orientation")) == Some("landscape");
+                props.right_to_left = p.attribute((STYLENS, "writing-mode")) == Some("rl-tb");
+                props.page_number_format =
+                    p.attribute((STYLENS, "num-format")).and_then(number_format);
+                if let Some(c) = child(p, STYLENS, "columns") {
+                    props.columns = self.columns(c)?;
+                }
+            }
+            if let Some(c) = region
+                .and_then(|n| {
+                    self.styles
+                        .node(n, "section", n.attribute((TEXTNS, "style-name"))?)
+                })
+                .and_then(|n| child(n, STYLENS, "section-properties"))
+                .and_then(|n| child(n, STYLENS, "columns"))
+            {
+                s.props.columns = self.columns(c)?;
+            }
+            if i > 0 && starts[i - 1].1 == master {
+                s.props.start = SectionStart::Continuous;
+            }
+            for n in master
+                .into_iter()
+                .flat_map(|m| m.children())
+                .filter(Element::is_element)
+            {
+                let (slot, story) = match tag(n) {
+                    (STYLENS, "header") => (&mut s.headers.default, Story::Header),
+                    (STYLENS, "footer") => (&mut s.footers.default, Story::Footer),
+                    (STYLENS, "header-first") => (&mut s.headers.first, Story::Header),
+                    (STYLENS, "footer-first") => (&mut s.footers.first, Story::Footer),
+                    (STYLENS, "header-left") => (&mut s.headers.even, Story::Header),
+                    (STYLENS, "footer-left") => (&mut s.footers.even, Story::Footer),
+                    _ => {
+                        self.loss(Category::HeadersFooters)?;
+                        continue;
+                    },
+                };
+                if n.attribute((STYLENS, "display")) != Some("false") {
+                    *slot = Some(self.substory(n.consume(), story)?);
+                }
+            }
+            s.props.title_page = s.headers.first.is_some() || s.footers.first.is_some();
+            self.doc.settings.even_and_odd_headers |=
+                s.headers.even.is_some() || s.footers.even.is_some();
+            if let Some(l) = layout {
+                for (family, active, margin, distance) in [
+                    (
+                        "header-style",
+                        !s.headers.is_empty(),
+                        &mut s.props.margin_top,
+                        &mut s.props.header_distance,
+                    ),
+                    (
+                        "footer-style",
+                        !s.footers.is_empty(),
+                        &mut s.props.margin_bottom,
+                        &mut s.props.footer_distance,
+                    ),
+                ] {
+                    if active {
+                        *distance = margin.unsigned_abs();
+                        if let Some(p) = child(l, STYLENS, family)
+                            .and_then(|v| child(v, STYLENS, "header-footer-properties"))
+                        {
+                            *margin = margin.saturating_add(
+                                p.attribute((FONS, "min-height"))
+                                    .and_then(twips)
+                                    .unwrap_or(0),
+                            );
+                        }
+                    }
+                }
+            }
+            self.charge(s.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
+            self.budget.reserve(&mut self.doc.sections, 1)?;
+            self.doc.sections.push(s);
+        }
+        Ok(())
+    }
+
+    fn columns(&mut self, c: Element<'_>) -> Result<Columns> {
+        let cols = Columns {
+            count: c
+                .attribute((FONS, "column-count"))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1),
+            space: c
+                .attribute((FONS, "column-gap"))
+                .and_then(twips)
+                .unwrap_or(0)
+                .max(0) as u32,
+            separator: child(c, STYLENS, "column-sep").is_some(),
+            ..Default::default()
+        };
+        if child(c, STYLENS, "column").is_some() {
+            self.loss(Category::Sections)?;
+        }
+        Ok(cols)
+    }
+
+    // Measure the second occurrence: the first can load shared image data
+    // which subsequent cells reference by index.
+    fn check_copies(&self, before: (usize, usize), remaining: usize) -> Result<()> {
+        for (kind, current, initial) in [
+            (SemanticLimitKind::ContentBytes, self.budget.used, before.0),
+            (SemanticLimitKind::TextBytes, self.spaces, before.1),
+        ] {
+            let needed = current.saturating_add((current - initial).saturating_mul(remaining));
+            SemanticLimits::DEFAULT
+                .check_usize(kind, needed)
+                .map_err(read_error)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn table(&mut self, t: Element<'a>) -> Result<Table> {
+        t.consume();
+        let mut table = crate::word::cells::table();
+        if let Some(style) = self.table_style(t, "table") {
+            table.props.width = style
+                .attribute((STYLENS, "width"))
+                .and_then(twips)
+                .map(Width::Twips);
+            table.props.alignment = match style.attribute((TABLENS, "align")) {
+                Some("left") => Some(TableAlignment::Left),
+                Some("right") => Some(TableAlignment::Right),
+                Some("center") => Some(TableAlignment::Center),
+                _ => None,
+            };
+        }
+        let mut vertical = HashMap::<usize, (usize, u16)>::new();
+        for n in t.descendants().filter(|n| {
+            n.is_element()
+                && n.ancestors()
+                    .skip(1)
+                    .find(|a| a.has_tag_name((TABLENS, "table")))
+                    == Some(t)
+        }) {
+            if n.has_tag_name((TABLENS, "table-column")) {
+                n.consume();
+                let count = repeat(n, "number-columns-repeated")?;
+                self.grid_columns = self.grid_columns.saturating_add(count);
+                SemanticLimits::DEFAULT
+                    .check_usize(SemanticLimitKind::Units, self.grid_columns)
+                    .map_err(read_error)?;
+                self.budget.reserve(&mut table.grid, count)?;
+                let width = self
+                    .table_style(n, "table-column")
+                    .and_then(|p| p.attribute((STYLENS, "column-width")))
+                    .and_then(twips)
+                    .unwrap_or(0);
+                table.grid.extend(std::iter::repeat_n(width, count));
+            } else if n.has_tag_name((TABLENS, "table-row")) {
+                n.consume();
+                let repeat_rows = repeat(n, "number-rows-repeated")?;
+                self.budget.reserve(&mut table.rows, repeat_rows)?;
+                for row_index in 0..repeat_rows {
+                    let before_row = (self.budget.used, self.spaces);
+                    let mut row = Row::default();
+                    row.props.header = n
+                        .ancestors()
+                        .any(|v| v.has_tag_name((TABLENS, "table-header-rows")));
+                    if let Some(s) = self.table_style(n, "table-row") {
+                        row.props.height = s
+                            .attribute((STYLENS, "row-height"))
+                            .and_then(twips)
+                            .and_then(|v| v.try_into().ok())
+                            .map(RowHeight::Exact)
+                            .or_else(|| {
+                                s.attribute((STYLENS, "min-row-height"))
+                                    .and_then(twips)?
+                                    .try_into()
+                                    .ok()
+                                    .map(RowHeight::AtLeast)
+                            });
+                    }
+                    let mut column = 0usize;
+                    for c in n.children().filter(Element::is_element) {
+                        let count = repeat(c, "number-columns-repeated")?;
+                        self.budget.reserve(&mut row.cells, count)?;
+                        for cell_index in 0..count {
+                            let before_cell = (self.budget.used, self.spaces);
+                            if c.has_tag_name((TABLENS, "covered-table-cell")) {
+                                c.consume();
+                                if let Some(&(last, span)) = vertical.get(&column)
+                                    && last >= table.rows.len()
+                                {
+                                    self.charge(size_of::<Block>())?;
+                                    row.cells.push(Cell {
+                                        props: CellProps {
+                                            grid_span: span,
+                                            vertical_merge: Some(VerticalMerge::Continue),
+                                            ..Default::default()
+                                        },
+                                        blocks: vec![Block::Paragraph(Paragraph::default())],
+                                    });
+                                }
+                            } else if c.has_tag_name((TABLENS, "table-cell")) {
+                                let mut cell = Cell {
+                                    blocks: self.blocks(c, None)?,
+                                    ..Default::default()
+                                };
+                                let span = repeat(c, "number-columns-spanned")?;
+                                cell.props.grid_span = span
+                                    .try_into()
+                                    .map_err(|_| invalid("ODT cell span exceeds Word grid"))?;
+                                let height = repeat(c, "number-rows-spanned")?;
+                                if height > 1 {
+                                    cell.props.vertical_merge = Some(VerticalMerge::Restart);
+                                    self.budget.insert(
+                                        &mut vertical,
+                                        column,
+                                        (
+                                            table.rows.len().saturating_add(height - 1),
+                                            cell.props.grid_span,
+                                        ),
+                                    )?;
+                                }
+                                cell.props.width = table
+                                    .grid
+                                    .get(column..column.saturating_add(span))
+                                    .and_then(|v| v.iter().try_fold(0i32, |a, b| a.checked_add(*b)))
+                                    .filter(|v| *v > 0);
+                                if let Some(p) = self.table_style(c, "table-cell") {
+                                    cell_style(p, &mut cell.props);
+                                }
+                                if cell.blocks.is_empty() {
+                                    self.budget.reserve(&mut cell.blocks, 1)?;
+                                    cell.blocks.push(Block::Paragraph(Paragraph::default()));
+                                }
+                                row.cells.push(cell);
+                            } else {
+                                self.loss(Category::Tables)?;
+                            }
+                            if cell_index == 1 && count > 2 {
+                                self.check_copies(before_cell, count - 2)?;
+                            }
+                            column += 1;
+                        }
+                    }
+                    if row_index == 1 && repeat_rows > 2 {
+                        self.check_copies(before_row, repeat_rows - 2)?;
+                    }
+                    table.rows.push(row);
+                }
+            }
+        }
+        crate::word::cells::check_widths(&table, self.rec)?;
+        Ok(table)
+    }
+
+    fn table_style(&self, n: Element<'a>, family: &'a str) -> Option<Element<'a>> {
+        let style = self
+            .styles
+            .node(n, family, n.attribute((TABLENS, "style-name"))?)?;
+        child(style, STYLENS, &format!("{family}-properties"))
+    }
+}
+
+fn repeat(n: Element<'_>, name: &str) -> Result<usize> {
+    let value = n
+        .attribute((TABLENS, name))
+        .unwrap_or("1")
+        .parse::<usize>()
+        .map_err(|_| invalid("invalid ODT table repeat or span"))?;
+    SemanticLimits::DEFAULT
+        .check_usize(SemanticLimitKind::Units, value)
+        .map_err(read_error)?;
+    Ok(value.max(1))
+}
+
+fn cell_style(p: Element<'_>, c: &mut CellProps) {
+    c.shading = p
+        .attribute((FONS, "background-color"))
+        .and_then(styles::shade);
+    c.vertical_align = match p.attribute((STYLENS, "vertical-align")) {
+        Some("middle") => Some(CellVerticalAlign::Center),
+        Some("top") => Some(CellVerticalAlign::Top),
+        Some("bottom") => Some(CellVerticalAlign::Bottom),
+        _ => None,
+    };
+    for (side, edge, margin) in [
+        ("top", &mut c.borders.top, &mut c.margins.top),
+        ("bottom", &mut c.borders.bottom, &mut c.margins.bottom),
+        ("left", &mut c.borders.left, &mut c.margins.left),
+        ("right", &mut c.borders.right, &mut c.margins.right),
+    ] {
+        *edge = p
+            .attribute((FONS, format!("border-{side}").as_str()))
+            .or_else(|| p.attribute((FONS, "border")))
+            .and_then(styles::border);
+        *margin = p
+            .attribute((FONS, format!("padding-{side}").as_str()))
+            .or_else(|| p.attribute((FONS, "padding")))
+            .and_then(twips);
+    }
+}

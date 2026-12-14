@@ -5,14 +5,29 @@
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
 mod bridge;
+#[cfg(any(feature = "rtf", feature = "odt"))]
+mod cells;
+#[cfg(any(feature = "rtf", feature = "odt"))]
+mod direction;
+#[cfg(any(feature = "rtf", feature = "odt"))]
+mod equivalence;
 mod from_doc;
 #[cfg(feature = "odt")]
 mod odt;
+#[cfg(any(feature = "odt", feature = "rtf"))]
+mod retained;
+#[cfg(any(feature = "odt", feature = "rtf"))]
+mod revision;
+#[cfg(feature = "rtf")]
+mod rtf;
 mod to_doc;
+#[cfg(any(feature = "odt", feature = "rtf"))]
+mod verified;
 
 /// The neutral word-processing model: the leaf crate's composition model.
 mod model {
     pub(crate) use litchi_docx::compose::*;
+    pub(crate) type Composition = (Document, CompositionResources);
 }
 
 use litchi_core::FileFormat;
@@ -73,6 +88,11 @@ fn reserved_custom_name(name: &str) -> bool {
         })
 }
 
+#[cfg(any(feature = "odt", feature = "rtf"))]
+fn inline_props(inline: &model::Inline) -> Option<&model::RunProps> {
+    inline.run_properties()
+}
+
 fn bounded_usize(value: u64) -> Result<usize> {
     usize::try_from(value).map_err(|_| {
         Error::read(
@@ -123,18 +143,77 @@ pub fn doc_to_docx(
     options: &Options,
 ) -> Result<Converted<litchi_docx::Package>> {
     let mut recorder = Recorder::new(options);
-    let mut document = read_doc(source, &mut recorder)?;
-    prepare_images(&mut document, &mut recorder)?;
+    let document = read_doc(source, &mut recorder)?;
+    let package = write_docx((document, Default::default()), &mut recorder)?;
+    Ok(recorder.finish(package))
+}
+
+fn write_docx(
+    (mut document, mut resources): model::Composition,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_docx::Package> {
+    prepare_images(&mut document, recorder)?;
     // A part too large for the package's own reader is refused here, as
     // `litchi_docx::Error::ComposeLimit`, before any output exists.
     let compose_options = litchi_docx::compose::Options::new()
         .max_xml_attributes(recorder.options().limits.max_xml_attributes)
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
-    let written = litchi_docx::compose::write_with_options(&document, compose_options)
+    let written =
+        match litchi_docx::compose::write_with_resources(&document, compose_options, &resources) {
+            Err(litchi_docx::Error::FontLimit {
+                kind: litchi_docx::font::LimitKind::XmlAttributeBytes,
+                actual,
+                maximum,
+            }) if !resources.font_faces.is_empty() => {
+                recorder.degraded(
+                    Category::Fonts,
+                    Location::Document,
+                    Reason::ExceedsTargetLimit {
+                        limit: crate::report::TargetLimit::RecordSize,
+                        value: actual as u64,
+                        maximum: maximum as u64,
+                    },
+                )?;
+                fit_font_table(&mut resources.font_faces)?;
+                litchi_docx::compose::write_with_resources(&document, compose_options, &resources)
+            },
+            result => result,
+        }
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
-    bridge::record(&written.notices, &mut recorder)?;
-    audit_compose_shape(document, &written.package, &mut recorder)?;
-    Ok(recorder.finish(written.package))
+    bridge::record(&written.notices, recorder)?;
+    audit_compose_shape(document, &written.package, recorder)?;
+    Ok(written.package)
+}
+
+// Font names are part of the runs. Only the optional classification and
+// substitution table is trimmed when its own attribute budget is exhausted.
+fn fit_font_table(table: &mut litchi_docx::font::Table) -> Result<()> {
+    use litchi_docx::font::{Conformance, LimitKind, Limits};
+    let mut accepted = 0;
+    let mut rejected = table.len();
+    while accepted + 1 < rejected {
+        let count = accepted + (rejected - accepted) / 2;
+        let mut candidate = table.clone();
+        while candidate.len() > count {
+            candidate
+                .remove(candidate.len() - 1)
+                .map_err(|e| Error::write(FileFormat::Docx, e))?;
+        }
+        match candidate.xml(Conformance::Transitional, &Limits::DEFAULT) {
+            Ok(_) => accepted = count,
+            Err(litchi_docx::Error::FontLimit {
+                kind: LimitKind::XmlAttributeBytes,
+                ..
+            }) => rejected = count,
+            Err(error) => return Err(Error::write(FileFormat::Docx, error)),
+        }
+    }
+    while table.len() > accepted {
+        table
+            .remove(table.len() - 1)
+            .map_err(|e| Error::write(FileFormat::Docx, e))?;
+    }
+    Ok(())
 }
 
 fn read_doc(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<model::Document> {
@@ -204,8 +283,8 @@ pub fn docx_to_doc(
 fn read_docx_for_doc(
     source: &litchi_docx::Package,
     recorder: &mut Recorder<'_>,
-) -> Result<model::Document> {
-    let mut document = read_docx(source, recorder)?;
+) -> Result<model::Composition> {
+    let (mut document, resources) = read_docx(source, recorder)?;
     match litchi_ooxml_common::properties::app::read(source.opc_package()) {
         Ok(Some(app)) => document.metadata.hyperlink_base = app.hyperlink_base,
         Ok(None) => {},
@@ -223,34 +302,42 @@ fn read_docx_for_doc(
             ));
         },
     }
-    Ok(document)
+    Ok((document, resources))
 }
 
 fn read_docx(
     source: &litchi_docx::Package,
     recorder: &mut Recorder<'_>,
-) -> Result<model::Document> {
-    let (document, notices) =
-        litchi_docx::compose::read_with_limits(source, &recorder.options().equation_limits)
+) -> Result<model::Composition> {
+    let (document, resources, notices) =
+        litchi_docx::compose::read_with_resources(source, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
     bridge::count(&document, recorder);
-    Ok(document)
+    Ok((document, resources))
 }
 
 fn finish_doc(
-    document: model::Document,
+    document: model::Composition,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_doc::Package>> {
+    let package = write_doc(document, &mut recorder)?;
+    Ok(recorder.finish(package))
+}
+
+fn write_doc(
+    (document, resources): model::Composition,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_doc::Package> {
     let expected = recorder
         .options()
         .verify_output
         .then(|| DocContent::from_model(&document));
-    let package = to_doc::write(document, &mut recorder)?;
+    let package = to_doc::write(document, resources, recorder)?;
     if let Some(expected) = expected {
-        audit_doc_shape(expected, &package, &mut recorder)?;
+        audit_doc_shape(expected, &package, recorder)?;
     }
-    Ok(recorder.finish(package))
+    Ok(package)
 }
 
 #[cfg(test)]
@@ -892,13 +979,13 @@ fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -
     Ok(())
 }
 
-#[cfg(feature = "odt")]
-pub(crate) fn read_ir(
+#[cfg(any(feature = "odt", feature = "rtf"))]
+fn read_ir(
     source: FileFormat,
     target: FileFormat,
     input: &[u8],
     recorder: &mut Recorder<'_>,
-) -> Result<model::Document> {
+) -> Result<model::Composition> {
     match source {
         FileFormat::Doc => {
             let package = litchi_doc::Package::from_bytes_with_options(
@@ -915,7 +1002,7 @@ pub(crate) fn read_ir(
             for category in [Category::Fields, Category::Images, Category::Shapes] {
                 recorder.converted(category, counts.converted(category));
             }
-            Ok(document)
+            Ok((document, Default::default()))
         },
         FileFormat::Docx => {
             let package = litchi_docx::Package::from_bytes_with_options(
@@ -925,19 +1012,85 @@ pub(crate) fn read_ir(
             .map_err(|error| Error::read(source, error))?;
             read_docx(&package, recorder)
         },
+        #[cfg(feature = "odt")]
+        FileFormat::Odt => odt::read::read(input, target, recorder),
+        #[cfg(feature = "rtf")]
+        FileFormat::Rtf => rtf::read::read(input, target, recorder),
         _ => Err(Error::not_implemented(source, target)),
     }
 }
 
-#[cfg(feature = "odt")]
-pub(crate) fn write_ir(
-    document: model::Document,
+#[cfg(any(feature = "odt", feature = "rtf"))]
+pub(crate) fn convert_ir(
+    source: FileFormat,
+    target: FileFormat,
+    input: &[u8],
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<u8>> {
+    let model = read_ir(source, target, input, recorder)?;
+    let output = write_ir(model, source, target, recorder)?;
+    if recorder.options().on_loss == crate::OnLoss::Fail
+        && matches!(source, FileFormat::Rtf | FileFormat::Odt)
+        && matches!(target, FileFormat::Docx | FileFormat::Doc)
+    {
+        // The writer consumes the composition and can synthesize defaults.
+        // Reopen the actual bounded bytes before any publication, even
+        // when the optional output checks have been disabled.
+        equivalence::verify(source, target, input, &output, recorder)?;
+    }
+    Ok(output)
+}
+
+#[cfg(any(feature = "odt", feature = "rtf"))]
+fn write_ir(
+    document: model::Composition,
     source: FileFormat,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     match target {
-        FileFormat::Odt => odt::write::write(&document, recorder),
+        #[cfg(feature = "odt")]
+        FileFormat::Odt => odt::write::write(&document.0, &document.1, recorder),
+        #[cfg(feature = "rtf")]
+        FileFormat::Rtf => rtf::write::write(&document.0, &document.1, recorder),
+        FileFormat::Docx => {
+            let options = recorder.options();
+            let output = write_docx(document, recorder)?;
+            let bytes = write_limited(
+                options,
+                |sink| output.write_to(sink),
+                |e| Error::write(target, e),
+            )?;
+            if options.reopen_limits != crate::ReopenLimits::default() {
+                litchi_docx::Package::from_bytes_with_options(&bytes, docx_open_options(options)?)
+                    .map_err(|e| Error::write(target, e))?;
+            }
+            Ok(bytes)
+        },
+        FileFormat::Doc => {
+            let (mut model, resources) = document;
+            // RTF producers may include dormant even headers. Binary Word
+            // would activate them merely by storing the even slots.
+            if source == FileFormat::Rtf && !model.settings.even_and_odd_headers {
+                for (index, section) in model.sections.iter_mut().enumerate() {
+                    for set in [&mut section.headers, &mut section.footers] {
+                        if set.even.take().is_some() {
+                            recorder.dropped(
+                                Category::HeadersFooters,
+                                Location::Section { index },
+                                Reason::NotRepresentable,
+                            )?;
+                        }
+                    }
+                }
+            }
+            let output = write_doc((model, resources), recorder)?;
+            write_limited(
+                recorder.options(),
+                |sink| output.write_to(sink),
+                |e| Error::write(target, e),
+            )
+        },
         _ => Err(Error::not_implemented(source, target)),
     }
 }
@@ -1250,12 +1403,16 @@ mod tests {
             inlines: pictures.into(),
             ..Default::default()
         }));
-        let written = model::write(&source).unwrap();
+        let mut resources = model::CompositionResources::default();
+        resources.picture_titles.insert(0, "Shared picture".into());
+        let written =
+            model::write_with_resources(&source, model::Options::new(), &resources).unwrap();
         let mut opc = written.package.opc_package().clone();
         assert!(opc.remove_part(&litchi_opc::PackURI::new("/word/media/image2.jpeg").unwrap()));
         let package = litchi_docx::Package::from_opc_package(opc).unwrap();
         let limits = litchi_equation::Limits::DEFAULT;
-        let (owned, notices) = model::read_with_limits(&package, &limits).unwrap();
+        let (owned, retained, notices) = model::read_with_resources(&package, &limits).unwrap();
+        assert_eq!(retained.picture_titles, resources.picture_titles);
         let (checked, findings) = model::read_for_verification(&package, &limits).unwrap();
         assert_eq!(checked.body, owned.body);
         let indices: Vec<_> = inlines(&checked)

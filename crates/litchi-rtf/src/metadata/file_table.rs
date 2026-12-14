@@ -55,9 +55,11 @@ impl<'a> FileTableEntry<'a> {
                 "RTF file identifier exceeds the signed parameter range".to_string(),
             ));
         }
-        if self.name.is_empty() || self.name.len() > MAX_FILE_NAME_BYTES {
+        crate::error::Ceiling::new("RTF file name bytes", MAX_FILE_NAME_BYTES)
+            .check(self.name.len())?;
+        if self.name.is_empty() {
             return Err(crate::Error::MalformedDocument(
-                "RTF file-table name is empty or exceeds the safety limit".to_string(),
+                "RTF file-table name is empty".to_string(),
             ));
         }
         if self.name.contains('\0') {
@@ -106,11 +108,9 @@ impl<'a> FileTable<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn add(&mut self, entry: FileTableEntry<'a>) -> crate::Result<()> {
         entry.validate()?;
-        if self.entries.len() >= MAX_FILE_TABLE_ENTRIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF file table exceeds the entry limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF file table entries", MAX_FILE_TABLE_ENTRIES)
+            .check(self.entries.len().saturating_add(1))?;
+
         if self
             .entries
             .last()
@@ -130,11 +130,9 @@ impl<'a> FileTable<'a> {
     pub fn validate(&self) -> crate::Result<()> {
         // Word emits an empty filetbl in native mail-merge documents. Retain
         // its presence independently of the optional mail-merge source path.
-        if self.entries.len() > MAX_FILE_TABLE_ENTRIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF file table has an invalid entry count".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF file table entries", MAX_FILE_TABLE_ENTRIES)
+            .check(self.entries.len())?;
+
         let mut ids = HashSet::with_capacity(self.entries.len());
         let mut previous = None;
         let mut text_bytes = 0usize;
@@ -147,14 +145,13 @@ impl<'a> FileTable<'a> {
             }
             previous = Some(entry.id);
             text_bytes = text_bytes.checked_add(entry.name.len()).ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF file-table text size overflow".to_string())
+                crate::error::Ceiling::new("RTF file-table text size", MAX_FILE_TABLE_TEXT_BYTES)
+                    .exceeded(usize::MAX)
             })?;
         }
-        if text_bytes > MAX_FILE_TABLE_TEXT_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF file-table text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF file table text bytes", MAX_FILE_TABLE_TEXT_BYTES)
+            .check(text_bytes)?;
+
         Ok(())
     }
 

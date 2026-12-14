@@ -1,5 +1,6 @@
+use super::ceiling;
 use super::{
-    ControlWord, Destination, MAX_SECTIONS, ParsedBodyStoryEvent, Parser, TextDirection, Token,
+    ControlWord, Destination, ParsedBodyStoryEvent, Parser, TextDirection, Token,
     is_section_control, nonnegative_author_index, paper_source_bin, parser_classification_error,
     require_parameterless, section_style_reference,
 };
@@ -255,11 +256,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn begin_section(&mut self) -> crate::Result<()> {
-        if self.sections.len() >= MAX_SECTIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF section count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::SECTION_COUNT.check(self.sections.len() + 1)?;
         let inherited = self
             .sections
             .last()
@@ -330,6 +327,11 @@ impl Parser<'_> {
             if !in_root_document_body {
                 return Ok(true);
             }
+            self.text_provenance.document_margins |= match control {
+                ControlWord::MarginLeft(_) => 4,
+                ControlWord::MarginRight(_) => 8,
+                _ => 0,
+            };
             apply_page_geometry(&mut self.document_page_defaults, control);
             if self.sections.is_empty() {
                 self.begin_section()?;
@@ -546,6 +548,13 @@ impl Parser<'_> {
             ControlWord::SectionLandscape => properties.orientation = PageOrientation::Landscape,
             ControlWord::Columns(value) => {
                 let value = value.unwrap_or(1);
+                if let Ok(count) = usize::try_from(value) {
+                    crate::error::Ceiling::new(
+                        "RTF section columns",
+                        usize::from(crate::section::MAX_SECTION_COLUMNS),
+                    )
+                    .check(count)?;
+                }
                 let count = u16::try_from(value).map_err(|_err| {
                     crate::Error::MalformedDocument(format!(
                         "RTF section-column count must be in 1..={}",

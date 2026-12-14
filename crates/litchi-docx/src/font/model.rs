@@ -914,6 +914,12 @@ pub struct Table {
 }
 
 impl Table {
+    /// Number of allocated slots for font records, including unused capacity.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.fonts.capacity()
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self {

@@ -296,21 +296,22 @@ impl LegacyDrawingPrimitive<'_> {
         primitives: &mut usize,
         points: &mut usize,
     ) -> crate::Result<()> {
-        if depth > MAX_LEGACY_DRAWING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF legacy drawing nesting exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF legacy drawing depth", MAX_LEGACY_DRAWING_DEPTH)
+            .check(depth)?;
+
         *primitives = primitives.checked_add(1).ok_or_else(|| {
-            crate::Error::MalformedDocument(
-                "RTF legacy drawing primitive count overflow".to_string(),
+            crate::error::Ceiling::new(
+                "RTF legacy drawing primitive count",
+                MAX_LEGACY_DRAWING_PRIMITIVES,
             )
+            .exceeded(usize::MAX)
         })?;
-        if *primitives > MAX_LEGACY_DRAWING_PRIMITIVES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF legacy drawing primitive count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF legacy drawing primitives",
+            MAX_LEGACY_DRAWING_PRIMITIVES,
+        )
+        .check(*primitives)?;
+
         match self {
             Self::Group {
                 geometry,
@@ -363,22 +364,25 @@ impl LegacyDrawingPrimitive<'_> {
                 ..
             } => {
                 geometry.validate()?;
-                if item_points.is_empty() || item_points.len() > MAX_LEGACY_DRAWING_POINTS {
+                crate::error::Ceiling::new("RTF legacy drawing points", MAX_LEGACY_DRAWING_POINTS)
+                    .check(item_points.len())?;
+                if item_points.is_empty() {
                     return Err(crate::Error::MalformedDocument(
                         "RTF legacy drawing polyline point count is invalid".to_string(),
                     ));
                 }
                 *points = points.checked_add(item_points.len()).ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF legacy drawing point count overflow".to_string(),
+                    crate::error::Ceiling::new(
+                        "RTF legacy drawing point count",
+                        MAX_LEGACY_DRAWING_TOTAL_POINTS,
                     )
+                    .exceeded(usize::MAX)
                 })?;
-                if *points > MAX_LEGACY_DRAWING_TOTAL_POINTS {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF legacy drawing aggregate point count exceeds the safety limit"
-                            .to_string(),
-                    ));
-                }
+                crate::error::Ceiling::new(
+                    "RTF legacy drawing total points",
+                    MAX_LEGACY_DRAWING_TOTAL_POINTS,
+                )
+                .check(*points)?;
             },
         }
         Ok(())

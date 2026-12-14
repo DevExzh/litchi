@@ -23,11 +23,9 @@ impl<'a> DocumentDataStore<'a> {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.data.len() > MAX_DATA_STORE_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF data-store payload exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF data store bytes", MAX_DATA_STORE_BYTES)
+            .check(self.data.len())?;
+
         Ok(())
     }
 

@@ -39,6 +39,21 @@ use crate::word::model::{
     VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
 };
 
+fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
+    blocks
+        .iter()
+        .map(|b| match b {
+            HeaderFooterBlock::Paragraph(_) => 1,
+            HeaderFooterBlock::Table(t) => t
+                .rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .map(|c| header_paragraphs(&c.blocks))
+                .sum(),
+        })
+        .sum()
+}
+
 fn write_error(error: litchi_doc::writer::WriteError) -> Error {
     Error::write(
         FileFormat::Doc,
@@ -47,8 +62,12 @@ fn write_error(error: litchi_doc::writer::WriteError) -> Error {
 }
 
 /// Writes `model` as a DOC package.
-pub(crate) fn write(model: Document, recorder: &mut Recorder<'_>) -> Result<litchi_doc::Package> {
-    let (builder, pending_equations, sections) = prepare(model, recorder)?;
+pub(crate) fn write(
+    model: Document,
+    resources: super::model::CompositionResources,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_doc::Package> {
+    let (builder, pending_equations, sections) = prepare(model, resources, recorder)?;
     let edit = builder.into_finalizer().map_err(write_error)?;
     let edit = apply_equations(edit, &pending_equations, recorder)?;
     apply_sections(edit, &sections, recorder)?
@@ -59,6 +78,7 @@ pub(crate) fn write(model: Document, recorder: &mut Recorder<'_>) -> Result<litc
 /// Release the source stories and picture cache before rendering the CFB.
 fn prepare(
     model: Document,
+    resources: super::model::CompositionResources,
     recorder: &mut Recorder<'_>,
 ) -> Result<(litchi_doc::Builder, Vec<PendingEquation>, Vec<SectionProps>)> {
     let mut writer = Writer {
@@ -73,6 +93,54 @@ fn prepare(
         pending_equations: Vec::new(),
         comment_ranges: HashMap::new(),
     };
+    if !resources.picture_titles.is_empty() {
+        writer.loss_once(
+            Category::Images,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
+    for font in resources.font_faces.iter() {
+        use litchi_doc::parts::fonts::{FontFamily as Out, FontPitch};
+        use litchi_docx::font::{Family, Pitch};
+        let family = match font.family() {
+            Some(Family::Roman) => Out::Roman,
+            Some(Family::Swiss) => Out::Swiss,
+            Some(Family::Modern) => Out::Modern,
+            Some(Family::Script) => Out::Script,
+            Some(Family::Decorative) => Out::Decorative,
+            _ => Out::Unspecified,
+        };
+        let pitch = match font.pitch() {
+            Some(Pitch::Fixed) => FontPitch::Fixed,
+            Some(Pitch::Variable) => FontPitch::Variable,
+            _ => FontPitch::Default,
+        };
+        if !writer
+            .builder
+            .define_font(litchi_doc::writer::font_table::FontDefinition {
+                name: font.name(),
+                alternate: font.alt(),
+                family,
+                pitch,
+                charset: font.charset().map_or(0, |v| v.legacy_code()),
+                panose: font.panose().copied().unwrap_or_default(),
+            })
+        {
+            writer.loss_once(
+                Category::Fonts,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    if resources.latent_styles.is_some() {
+        writer.loss_once(
+            Category::Styles,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
+    }
     writer.styles()?;
     writer.lists()?;
     writer.section_columns()?;
@@ -294,7 +362,7 @@ macro_rules! overlay {
     };
 }
 
-fn overlay_run(base: &mut RunProps, over: &RunProps) {
+pub(super) fn overlay_run(base: &mut RunProps, over: &RunProps) {
     overlay!(base, over;
         bold, bold_cs, italic, italic_cs, underline, underline_color, strike, double_strike,
         caps, small_caps, hidden, outline, shadow, emboss, imprint, no_proof, vertical,
@@ -304,7 +372,7 @@ fn overlay_run(base: &mut RunProps, over: &RunProps) {
     overlay!(base.language, over.language; latin, east_asia, bidi);
 }
 
-fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
+pub(super) fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
     overlay!(base, over;
         alignment, indent_left, indent_right, indent_first_line, indent_left_chars,
         indent_right_chars, indent_first_line_chars, space_before, space_after,
@@ -529,9 +597,7 @@ impl Writer<'_, '_, '_> {
                         .iter()
                         .map(|part| match part {
                             LevelText::Literal(text) => text.clone(),
-                            LevelText::Level(level) => char::from_u32(u32::from(*level))
-                                .unwrap_or('\0')
-                                .to_string(),
+                            LevelText::Level(level) => format!("%{}", u16::from(*level) + 1),
                         })
                         .collect();
                     doc.indent_left = level.paragraph.indent_left.unwrap_or(0);
@@ -680,7 +746,42 @@ impl Writer<'_, '_, '_> {
         main: bool,
     ) -> Result<(Vec<ParagraphItem>, ParagraphFormatting)> {
         let location = Location::Paragraph { story, index };
+        if paragraph
+            .revision_ranges()
+            .any(|range| range.owner.is_some())
+        {
+            // Binary publication cannot retain the review transaction, even
+            // for marks or embedded items that bypass character formatting.
+            self.loss_once(Category::TrackedChanges, location, Reason::NotRepresentable)?;
+        }
         let props = self.effective_paragraph(&paragraph.props);
+        if [
+            props.indent_first_line_chars,
+            props.indent_left_chars,
+            props.indent_right_chars,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|n| i16::try_from(n).is_err())
+        {
+            self.loss_once(
+                Category::ParagraphFormatting,
+                location,
+                Reason::NotRepresentable,
+            )?;
+        }
+        if props.bidi == Some(true)
+            && [props.indent_left, props.indent_right]
+                .into_iter()
+                .flatten()
+                .any(|v| v != 0)
+        {
+            self.loss_once(
+                Category::ParagraphFormatting,
+                location,
+                Reason::Approximated,
+            )?;
+        }
         let formatting = self.paragraph_formatting(&props, &paragraph.props);
         if props.tabs.len() > MAX_TABS {
             self.loss_once(
@@ -699,8 +800,11 @@ impl Writer<'_, '_, '_> {
             .cp
             .saturating_add(paragraph_output_length(paragraph).max(1));
         let mut reference_ordinal = 0u32;
-        let count = paragraph.inlines.len();
-        for (position, inline) in paragraph.inlines.iter().enumerate() {
+        for (position, inline, keep) in projected_fields(paragraph) {
+            if !keep {
+                self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
+                continue;
+            }
             let at_end = paragraph.inlines[position + 1..].iter().all(|rest| {
                 !matches!(
                     rest,
@@ -711,15 +815,30 @@ impl Writer<'_, '_, '_> {
                         | Inline::TextBox { .. }
                 )
             });
-            let _ = count;
             let (text, run, special) = match inline {
                 Inline::Text { text, props } => (text.clone(), props, false),
                 Inline::Tab(props) => ("\t".to_owned(), props, false),
                 Inline::Break { kind, props } => (
                     match kind {
                         BreakKind::Line => "\u{b}",
-                        BreakKind::Page => "\u{c}",
-                        BreakKind::Column => "\u{e}",
+                        BreakKind::Page => {
+                            // An inline form feed without a DOC paragraph
+                            // boundary is not reliably paginated by readers.
+                            self.loss_once(
+                                Category::ParagraphFormatting,
+                                location,
+                                Reason::NotRepresentable,
+                            )?;
+                            "\u{c}"
+                        },
+                        BreakKind::Column => {
+                            self.loss_once(
+                                Category::ParagraphFormatting,
+                                location,
+                                Reason::Approximated,
+                            )?;
+                            "\u{e}"
+                        },
                     }
                     .to_owned(),
                     props,
@@ -757,10 +876,15 @@ impl Writer<'_, '_, '_> {
                 Inline::BookmarkStart { id, name } => {
                     if main {
                         self.bookmark_starts.push((*id, name.clone(), self.cp));
+                    } else {
+                        self.loss_once(Category::Bookmarks, location, Reason::NotYetSupported)?;
                     }
                     continue;
                 },
                 Inline::BookmarkEnd { id } => {
+                    if !main {
+                        self.loss_once(Category::Bookmarks, location, Reason::NotYetSupported)?;
+                    }
                     if main
                         && let Some(open) = self
                             .bookmark_starts
@@ -773,7 +897,13 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::NoteReference { kind, index, .. } => {
-                    if main {
+                    if !main {
+                        self.loss_once(
+                            Category::FootnotesEndnotes,
+                            location,
+                            Reason::NotYetSupported,
+                        )?;
+                    } else {
                         if paragraph_output_length(paragraph) == 0
                             && items.is_empty()
                             && paragraph_offset == 0
@@ -815,7 +945,9 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::CommentReference { index, .. } => {
-                    if main {
+                    if !main {
+                        self.loss_once(Category::Comments, location, Reason::NotYetSupported)?;
+                    } else {
                         if paragraph_output_length(paragraph) == 0
                             && items.is_empty()
                             && paragraph_offset == 0
@@ -834,6 +966,9 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::Picture(picture) => {
+                    if picture.description.is_some() {
+                        self.loss_once(Category::Images, location, Reason::NotRepresentable)?;
+                    }
                     let Some(doc) = self.picture(picture.image, location)? else {
                         continue;
                     };
@@ -971,7 +1106,7 @@ impl Writer<'_, '_, '_> {
                     } else {
                         self.loss_once(Category::Equations, location, Reason::NotYetSupported)?;
                     }
-                    paragraph_offset = paragraph_offset.saturating_add(1);
+                    // Deferred equations are inserted in reverse order into this text.
                     continue;
                 },
             };
@@ -1251,7 +1386,8 @@ impl Writer<'_, '_, '_> {
                     ..Default::default()
                 });
             }
-            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+            let row_bytes = formatting.encoded_len().unwrap_or(usize::MAX);
+            if row_bytes > MAX_ROW_PROPERTY_BYTES {
                 for cell in &mut formatting.cells {
                     cell.borders = CellBorders::default();
                 }
@@ -1260,7 +1396,7 @@ impl Writer<'_, '_, '_> {
                     location,
                     Reason::ExceedsTargetLimit {
                         limit: crate::report::TargetLimit::RecordSize,
-                        value: columns as u64,
+                        value: row_bytes as u64,
                         maximum: MAX_ROW_PROPERTY_BYTES as u64,
                     },
                 )?;
@@ -1613,6 +1749,11 @@ impl Writer<'_, '_, '_> {
                 },
             }
         }
+        if out.is_empty() {
+            out.push(HeaderFooterBlock::Paragraph(
+                HeaderFooterParagraph::from_items(Vec::new(), ParagraphFormatting::default()),
+            ));
+        }
         Ok(out)
     }
 
@@ -1763,7 +1904,8 @@ impl Writer<'_, '_, '_> {
                     ))],
                 });
             }
-            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+            let row_bytes = formatting.encoded_len().unwrap_or(usize::MAX);
+            if row_bytes > MAX_ROW_PROPERTY_BYTES {
                 for cell in &mut formatting.cells {
                     cell.borders = CellBorders::default();
                 }
@@ -1772,7 +1914,7 @@ impl Writer<'_, '_, '_> {
                     location,
                     Reason::ExceedsTargetLimit {
                         limit: crate::report::TargetLimit::RecordSize,
-                        value: columns as u64,
+                        value: row_bytes as u64,
                         maximum: MAX_ROW_PROPERTY_BYTES as u64,
                     },
                 )?;
@@ -1793,6 +1935,23 @@ impl Writer<'_, '_, '_> {
     }
 
     fn headers_footers(&mut self) -> Result<()> {
+        // The binary writer infers facing pages from occupied even slots.
+        // Native DOCX conversion retains the stored stories and reports
+        // any resulting change in visibility.
+        let alternating = self.model.settings.even_and_odd_headers;
+        if alternating
+            && !self
+                .model
+                .sections
+                .iter()
+                .any(|s| s.headers.even.is_some() || s.footers.even.is_some())
+        {
+            self.loss_once(
+                Category::Settings,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
         let model = self.model;
         let story_for = |header: bool| if header { Story::Header } else { Story::Footer };
         for (section_index, section) in model.sections.iter().enumerate() {
@@ -1802,7 +1961,23 @@ impl Writer<'_, '_, '_> {
                     let location = Location::Section {
                         index: section_index,
                     };
+                    if kind == 2 && !alternating {
+                        self.loss_once(
+                            Category::HeadersFooters,
+                            location,
+                            Reason::NotRepresentable,
+                        )?;
+                    }
                     let blocks = self.header_blocks(blocks, story_for(header), location)?;
+                    let count = header_paragraphs(&blocks);
+                    if count > u16::MAX as u64 {
+                        return Err(Error::Budget(litchi_core::ResourceLimit {
+                            resource: litchi_core::Resource::Objects,
+                            scope: std::sync::Arc::from("DOC header/footer paragraphs"),
+                            observed: count,
+                            limit: u64::from(u16::MAX),
+                        }));
+                    }
                     let kind = match (header, kind) {
                         (true, 0) => litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
                         (true, 1) => litchi_doc::writer::SectionHeaderFooterKind::FirstHeader,
@@ -1842,6 +2017,13 @@ impl Writer<'_, '_, '_> {
                 | Alignment::JustifyHigh => 3,
                 Alignment::Distribute | Alignment::ThaiDistribute => 4,
             }),
+            left_indent_chars: props.indent_left_chars.and_then(|n| i16::try_from(n).ok()),
+            right_indent_chars: props.indent_right_chars.and_then(|n| i16::try_from(n).ok()),
+            first_line_indent_chars: props
+                .indent_first_line_chars
+                .and_then(|n| i16::try_from(n).ok()),
+            auto_space_east_asian_latin: props.auto_space_east_asian_latin,
+            auto_space_east_asian_numbers: props.auto_space_east_asian_numbers,
             left_indent: props.indent_left,
             right_indent: props.indent_right,
             first_line_indent: props.indent_first_line,
@@ -2041,8 +2223,72 @@ fn utf16_len(text: &str) -> u32 {
     u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
+/// Use exactly the same field projection when measuring reference
+/// positions and when emitting the UTF-16 story.
+fn projected_fields(paragraph: &Paragraph) -> impl Iterator<Item = (usize, &Inline, bool)> {
+    let mut fields: Vec<(&str, bool)> = Vec::new();
+    let mut cached_depth = 0usize;
+    paragraph
+        .inlines
+        .iter()
+        .enumerate()
+        .map(move |(position, inline)| {
+            match inline {
+                Inline::FieldBegin(_) => {
+                    let instruction = match paragraph.inlines.get(position + 1) {
+                        Some(Inline::FieldCode { code, .. }) => code.trim_start(),
+                        _ => "",
+                    };
+                    let mut parts = instruction.split_whitespace();
+                    let name = parts.next().unwrap_or_default();
+                    // Instruction operands (IF with a MERGEFIELD, for example)
+                    // and a TOC's local links and page references are live fields.
+                    // Other nested results can display the instruction itself.
+                    let supported = match fields.last() {
+                        None | Some((_, false)) => true,
+                        Some((parent, true)) if parent.eq_ignore_ascii_case("TOC") => {
+                            name.eq_ignore_ascii_case("PAGEREF")
+                                || name.eq_ignore_ascii_case("HYPERLINK")
+                                    && parts.next() == Some(r"\l")
+                        },
+                        Some((parent, true)) => {
+                            parent.eq_ignore_ascii_case("HYPERLINK")
+                                && name.eq_ignore_ascii_case("PAGEREF")
+                        },
+                    };
+                    if cached_depth > 0 || !supported {
+                        cached_depth += 1;
+                        return (position, inline, false);
+                    }
+                    fields.push((name, false));
+                },
+                Inline::FieldCode { .. } | Inline::FieldSeparator(_) if cached_depth > 0 => {
+                    return (position, inline, false);
+                },
+                Inline::FieldSeparator(_) => {
+                    if let Some((_, result)) = fields.last_mut() {
+                        *result = true;
+                    }
+                },
+                Inline::FieldEnd(_) if cached_depth > 0 => {
+                    cached_depth -= 1;
+                    return (position, inline, false);
+                },
+                Inline::FieldEnd(_) => {
+                    fields.pop();
+                },
+                _ => {},
+            }
+
+            (position, inline, true)
+        })
+}
+
 fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
-    paragraph.inlines.iter().fold(0u32, |length, inline| {
+    projected_fields(paragraph).fold(0u32, |length, (_, inline, keep)| {
+        if !keep {
+            return length;
+        }
         length.saturating_add(match inline {
             Inline::Text { text, .. } | Inline::FieldCode { code: text, .. } => utf16_len(text),
             Inline::Tab(_)
