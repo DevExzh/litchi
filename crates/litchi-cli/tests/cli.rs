@@ -1655,7 +1655,12 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
         Some("microsoft-office/powerpoint/powerpoint-text-table.ppt"),
     );
     let original = std::fs::read(&source).unwrap();
-    let diagnostic = json!({"error":"the element has no such property","code":"unsupported_property","property":"title","item":0});
+    let diagnostic = json!({
+        "error": "the element has no such property",
+        "code": "unsupported_property",
+        "property": "title",
+        "item": 0,
+    });
     let replacement = "title=Reviewer replacement";
     for (i, (title, warn, hide)) in [
         (replacement, false, false),
@@ -1675,8 +1680,9 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
             args.extend(["--unsupported", "warn"]);
         }
         args.extend(["--out", arg(&out), "--json"]);
-        let result = expect(if warn { 9 } else { 4 }, args).json();
+        let run = expect(if warn { 9 } else { 4 }, args);
         if warn {
+            let result = run.json();
             assert_eq!(result["results"][0]["warnings"], json!([diagnostic]));
             assert_eq!(result["summary"]["changed"], hide);
             if hide {
@@ -1687,7 +1693,9 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
                 assert!(std::fs::read(&out).unwrap() == original);
             }
         } else {
-            assert_eq!(result, diagnostic);
+            assert!(run.stdout.is_empty());
+            let error: Value = serde_json::from_str(&run.stderr).expect("JSON error");
+            assert_eq!(error, diagnostic);
             assert!(!out.exists());
         }
         assert!(std::fs::read(&source).unwrap() == original);
