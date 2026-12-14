@@ -196,6 +196,7 @@ pub(super) fn slide_list_group() -> Vec<crate::records::Record> {
 
 /// The master and color scheme a slide record follows.
 pub(super) fn master_and_scheme(record: &[u8]) -> Result<(u32, Option<Vec<u8>>)> {
+    super::order::page(record)?;
     let mut master = None;
     let mut scheme = None;
     for child in children(record)? {
@@ -292,7 +293,10 @@ pub(super) fn register_inserted_drawings(
 }
 
 fn drawing_group(document: &[u8]) -> Result<DrawingGroup> {
-    let fdgg = find_nested(document, &[PP_DRAWING_GROUP, DGG_CONTAINER, FDGG])?
+    let group = find_nested(document, &[PP_DRAWING_GROUP])?
+        .ok_or_else(|| corrupted("PPT document has no drawing group"))?;
+    super::order::drawing_group(group)?;
+    let fdgg = find_nested(group, &[DGG_CONTAINER, FDGG])?
         .ok_or_else(|| corrupted("PPT document has no OfficeArtFDGG"))?;
     DrawingGroup::parse(payload(fdgg)?)
 }
@@ -302,6 +306,7 @@ fn inserted_drawing(record: &[u8]) -> Result<Option<InsertedDrawing>> {
     let Some(dg_container) = find_nested(record, &[PP_DRAWING, DG_CONTAINER])? else {
         return Ok(None);
     };
+    super::order::page(record)?;
     if dg_container[0] & 0x0f != 0x0f {
         return Err(inventory::conflict());
     }

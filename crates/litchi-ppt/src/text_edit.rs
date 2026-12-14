@@ -3415,6 +3415,8 @@ pub(crate) fn replace_notes_text(
         )
         .into());
     }
+    crate::slide_order::order::page(&original)
+        .map_err(|_| Error::Refused(Refusal::AmbiguousTextbox))?;
     let atom = inspect_slide(&original, shape_id)?;
     let after_kind = replacement_kind(replacement, atom.kind);
     let encoded_len = encoded_replacement_len(replacement, after_kind)?;

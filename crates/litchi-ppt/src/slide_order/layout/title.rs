@@ -6,7 +6,7 @@ use super::{
     DrawingShape, Error, Geometry, P, PlaceholderContext, Position, RecordType as T, Refusal,
     Result, Transaction, drawing, master_field, master_record, wire,
 };
-use crate::slide_order::{Snapshot, blank::find_nested, persisted_record, read_payload_u32};
+use crate::slide_order::{Snapshot, blank::find_nested, order, persisted_record, read_payload_u32};
 use crate::text_edit::{Target, native_shape_id};
 use crate::text_interaction::TextType;
 
@@ -261,6 +261,7 @@ fn check_owner(
         return Err(ambiguous());
     }
     let bytes = persisted_record(snapshot, slide.persist_id())?;
+    order::page(&bytes)?;
     let mut text = TextOwners::default();
     let mut title = None;
     drawing(
@@ -322,6 +323,8 @@ impl Transaction {
             .iter()
             .position(|s| s.persist_id() == persist)
             .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
+        order::document(self.working.document.bytes())?;
+        order::outline(&self.working, original)?;
         let reader = self.working_presentation()?;
         let slide = reader.slide_at(original)?.ok_or_else(ambiguous)?;
         let (index, shape) = slide.title_placeholder()?.ok_or_else(ambiguous)?;

@@ -308,6 +308,7 @@ pub(super) fn master_record(
         return Err(ambiguous());
     }
     let bytes = super::persisted_record(snapshot, owner.persist_id())?;
+    super::order::page(&bytes)?;
     let context = match wire::record_type(&bytes)? {
         kind if kind == RecordType::MainMaster.as_u16() => PlaceholderContext::MainMaster,
         kind if kind == RecordType::Slide.as_u16() && title => PlaceholderContext::TitleMaster,
@@ -340,6 +341,8 @@ impl Transaction {
     ) -> Result<()> {
         self.stage_records(Some(position), false, |view| {
             let source = view.slide.ok_or_else(ambiguous)?.bytes;
+            super::order::document(view.snapshot.document.bytes())?;
+            super::order::page(source)?;
             let mut atom = None;
             let mut round_trip = false;
             for child in wire::children(source)? {

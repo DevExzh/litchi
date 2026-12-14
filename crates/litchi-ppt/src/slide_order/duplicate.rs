@@ -36,6 +36,8 @@ impl Transaction {
         if consumed != source.len() || root.record_type != RecordType::Slide {
             return Err(unsupported());
         }
+        super::order::page(&source)?;
+        super::order::outline(&self.working, index)?;
         let atom = blank::find_nested(&source, &[RecordType::SlideAtom.as_u16()])?
             .ok_or_else(unsupported)?;
         if atom.len() != 32 || atom[..2] != [2, 0] {

@@ -16,6 +16,25 @@ const TITLE: &str = "One title only";
 /// Patches are offsets within the PowerPoint Document stream, independent
 /// of the CFB sector layout. Check the original scalar before replacing it.
 fn patched(input: &[u8], fields: &[(usize, u32, u32)]) -> Vec<u8> {
+    patch_document(input, |bytes| {
+        for &(at, old, new) in fields {
+            assert_eq!(bytes[at..at + 4], old.to_le_bytes(), "offset {at}");
+            bytes[at..at + 4].copy_from_slice(&new.to_le_bytes());
+        }
+    })
+}
+
+fn swapped(input: &[u8], start: usize, middle: usize, end: usize) -> Vec<u8> {
+    patch_document(input, |bytes| {
+        for (at, next) in [(start, middle), (middle, end)] {
+            let length = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+            assert_eq!(at + 8 + length, next);
+        }
+        bytes[start..end].rotate_left(middle - start);
+    })
+}
+
+fn patch_document(input: &[u8], mut patch: impl FnMut(&mut [u8])) -> Vec<u8> {
     let mut source =
         litchi_cfb::OleFile::open(Cursor::new(input), litchi_cfb::OleFileLimits::default())
             .unwrap();
@@ -24,10 +43,7 @@ fn patched(input: &[u8], fields: &[(usize, u32, u32)]) -> Vec<u8> {
         let names = path.iter().map(String::as_str).collect::<Vec<_>>();
         let mut bytes = source.open_stream(&names).unwrap();
         if names == ["PowerPoint Document"] {
-            for &(at, old, new) in fields {
-                assert_eq!(bytes[at..at + 4], old.to_le_bytes(), "offset {at}");
-                bytes[at..at + 4].copy_from_slice(&new.to_le_bytes());
-            }
+            patch(&mut bytes);
         }
         writer.create_stream(&names, &bytes).unwrap();
     }
@@ -417,12 +433,20 @@ fn a_title_master_scheme_and_its_background_have_independent_owners() {
 
 #[test]
 fn a_missing_title_master_background_follows_the_main_master_only_when_enabled() {
-    // Retype the title master's SpContainer, keeping the drawing's extent.
-    let missing_shape = (8839, 0x0048f004, 0x0048f00e);
-    let inherited = patched(MASTERS, &[missing_shape, (7614, 0x300c0000, 0x300c0004)]);
+    // Remove the direct background, shrinking the DG, drawing and title
+    // master in place. Later persist offsets stay unchanged.
+    let ambiguous = patch_document(MASTERS, |bytes| {
+        for start in [7578, 7618, 7626] {
+            let size = &mut bytes[start + 4..start + 8];
+            let old = u32::from_le_bytes(size[..].try_into().unwrap());
+            size.copy_from_slice(&(old - 80).to_le_bytes());
+        }
+        bytes.copy_within(8917..9021, 8837);
+        bytes[8941..9021].fill(0);
+    });
+    let inherited = patched(&ambiguous, &[(7614, 0x300c0000, 0x300c0004)]);
     background_on(&inherited, 2, [0xcc, 0xec, 0xff], false);
     background_on(&inherited, 2, [0xff, 0, 0], true);
-    let ambiguous = patched(MASTERS, &[missing_shape]);
     let package = Package::from_bytes(&ambiguous).unwrap();
     let mut edit = package.edit().unwrap();
     assert!(
@@ -550,4 +574,190 @@ fn scheme_color_validation_checks_every_bit_at_each_inheritance_level() {
         }
         reject_background(&patched(MASTERS, &[(8871, 0x00ffeccc, color)]), 2);
     }
+}
+
+#[test]
+fn a_background_property_table_cannot_precede_its_shape() {
+    // Three local shapes, the two main masters and the title master.
+    for (page, start) in [
+        (0, 9401),
+        (1, 10046),
+        (2, 10691),
+        (0, 4746),
+        (1, 7366),
+        (2, 8845),
+    ] {
+        reject_background(&swapped(MASTERS, start, start + 16, start + 72), page);
+    }
+    // A retyped shape is not an absent background on a title master.
+    reject_background(
+        &patched(
+            MASTERS,
+            &[
+                (8839, 0x0048f004, 0x0048f00e),
+                (7614, 0x300c0000, 0x300c0004),
+            ],
+        ),
+        2,
+    );
+}
+
+#[test]
+fn a_page_requires_ordered_drawing_and_scheme_owners() {
+    for (a, b, c) in [
+        (9029, 9061, 9473), // SlideAtom and drawing
+        (9061, 9473, 9513), // Drawing and active scheme
+        (9473, 9513, 9666), // Active scheme and tags
+        (9077, 9093, 9393), // Drawing identity and group
+        (9093, 9393, 9473), // Patriarch and background
+        (9109, 9133, 9149), // Patriarch bounds and shape
+        (3518, 4818, 4858), // Master drawing and scheme
+    ] {
+        reject_background(&swapped(MASTERS, a, b, c), 0);
+    }
+}
+
+#[test]
+fn title_requires_ordered_shape_and_outline_records() {
+    for (a, b, c) in [
+        (9157, 9173, 9211), // FSP and properties
+        (9173, 9211, 9227), // Properties and anchor
+        (9211, 9227, 9251), // Anchor and placeholder
+        (9227, 9251, 9271), // Placeholder and textbox
+        (1343, 1364, 1392), // Text and special information
+        (1404, 1699, 1765), // Sibling text and style
+    ] {
+        rejected(swapped(MASTERS, a, b, c));
+    }
+}
+
+#[test]
+fn slide_writers_refuse_misplaced_records_before_staging() {
+    use litchi_ppt::{slide_order::SlideAdvance, text_edit::Target};
+    let first = Position::new(0);
+    let second = Position::new(1);
+    let bytes = swapped(MASTERS, 9157, 9173, 9211);
+    let package = Package::from_bytes(&bytes).unwrap();
+    let id = package.presentation().unwrap().masters().unwrap().main()[1]
+        .identity()
+        .master_id();
+    let mut edit = package.edit().unwrap();
+    assert!(edit.set_slide_layout(first, None, Some(id)).is_err());
+    assert!(
+        edit.set_shape_order(Target::new(first, first), second)
+            .is_err()
+    );
+    assert!(edit.duplicate_slide(first, second).is_err());
+    assert!(
+        edit.insert_slide_timing(first, SlideAdvance::on_click(), None, false)
+            .is_err()
+    );
+    assert_eq!(edit.operation_count(), 0);
+    assert!(edit.commit().unwrap().patch().is_noop());
+
+    // The drawing group header must precede its default properties.
+    let bytes = swapped(MASTERS, 508, 700, 756);
+    let package = Package::from_bytes(&bytes).unwrap();
+    let mut edit = package.edit().unwrap();
+    assert!(edit.insert_slide(first).is_err());
+    assert_eq!(edit.operation_count(), 0);
+    assert!(edit.commit().unwrap().patch().is_noop());
+}
+
+#[test]
+fn notes_require_ordered_page_body_and_text_atoms() {
+    let first = Position::new(0);
+    for (a, b, c) in [(5574, 5590, 6040), (5782, 5798, 5836), (5896, 5934, 5960)] {
+        let bytes = swapped(BASIC, a, b, c);
+        let package = Package::from_bytes(&bytes).unwrap();
+        let mut edit = package.edit().unwrap();
+        assert!(edit.set_notes_text(first, "New note").is_err());
+        assert!(edit.remove_notes_page(first).is_err());
+        assert_eq!(edit.operation_count(), 0);
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn copying_requires_the_same_outline_and_drawing_order_as_editing() {
+    const SHAPES: &[u8] = include_bytes!("../../../test-data/ole/ppt/text_shapes.ppt");
+    let first = Position::new(0);
+    let second = Position::new(1);
+    let package = Package::from_bytes(SHAPES).unwrap();
+    package
+        .edit()
+        .unwrap()
+        .duplicate_slide(first, second)
+        .unwrap();
+    for (a, b, c) in [(899, 924, 954), (3548, 3564, 4558), (3766, 3834, 3848)] {
+        let bytes = swapped(SHAPES, a, b, c);
+        let package = Package::from_bytes(&bytes).unwrap();
+        let mut edit = package.edit().unwrap();
+        assert!(edit.duplicate_slide(first, second).is_err());
+        assert_eq!(edit.operation_count(), 0);
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn new_notes_require_ordered_slide_and_notes_master_drawings() {
+    let first = Position::new(0);
+    let package = Package::from_bytes(CENTER).unwrap();
+    package
+        .edit()
+        .unwrap()
+        .add_notes_page(first, "Speaker")
+        .unwrap();
+    for (a, b, c) in [(15142, 15158, 15848), (11972, 11988, 13638)] {
+        let bytes = swapped(CENTER, a, b, c);
+        let package = Package::from_bytes(&bytes).unwrap();
+        let mut edit = package.edit().unwrap();
+        assert!(edit.add_notes_page(first, "Speaker").is_err());
+        assert_eq!(edit.operation_count(), 0);
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn a_table_cannot_be_resized_with_displaced_group_or_cell_records() {
+    use litchi_ppt::{slide_order::TableChange, text_edit::Target};
+    const TABLE: &[u8] =
+        include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/elements.ppt");
+    let first = Position::new(0);
+    let target = Target::new(first, Position::new(1));
+    let package = Package::from_bytes(TABLE).unwrap();
+    package
+        .edit()
+        .unwrap()
+        .change_table(target, TableChange::InsertColumn(first))
+        .unwrap();
+    for (a, b, c) in [
+        (4224, 4248, 4264),
+        (4322, 4338, 4362),
+        (4362, 4376, 4432),
+        (4396, 4406, 4432),
+    ] {
+        let bytes = swapped(TABLE, a, b, c);
+        let package = Package::from_bytes(&bytes).unwrap();
+        let mut edit = package.edit().unwrap();
+        assert!(
+            edit.change_table(target, TableChange::InsertColumn(first))
+                .is_err()
+        );
+        assert_eq!(edit.operation_count(), 0);
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn timing_edits_require_the_slideshow_atom_next_to_the_slide_atom() {
+    const TIMED: &[u8] =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    let first = Position::new(0);
+    let bytes = swapped(TIMED, 56820, 56844, 57913);
+    let package = Package::from_bytes(&bytes).unwrap();
+    let mut edit = package.edit().unwrap();
+    assert!(edit.set_slide_hidden(first, true).is_err());
+    assert_eq!(edit.operation_count(), 0);
+    assert!(edit.commit().unwrap().patch().is_noop());
 }

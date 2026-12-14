@@ -684,6 +684,7 @@ pub(crate) mod effective;
 mod elements;
 mod layout;
 mod notes;
+pub(crate) mod order;
 mod stacking;
 mod table;
 pub use layout::SlideLayout;
@@ -2593,6 +2594,8 @@ impl Transaction {
             }
             return Err(Error::Refused(Refusal::Signed));
         }
+        order::document(self.working.document.bytes())?;
+        order::page(&persisted_record(&self.working, persist_id)?)?;
         let Some(mut publication) = crate::text_edit::replace_notes_text(
             self.working.shared_bytes(),
             source_position,
@@ -5862,6 +5865,7 @@ fn replace_slide_hidden(
         .copied()
         .ok_or(Error::Refused(Refusal::SlideNotFound { position }))?;
     let source_record = persisted_record(snapshot, slide.persist_id())?;
+    order::timing(&source_record)?;
     let (mut root, consumed) = crate::Record::parse(&source_record, 0, &snapshot.limits)?;
     if consumed != source_record.len() || root.record_type != crate::RecordType::Slide {
         return Err(PackageError::Corrupted(
@@ -6020,6 +6024,7 @@ fn replace_slide_advance(
         .copied()
         .ok_or(Error::Refused(Refusal::SlideNotFound { position }))?;
     let source_record = persisted_record(snapshot, slide.persist_id())?;
+    order::timing(&source_record)?;
     let (mut root, consumed) = crate::Record::parse(&source_record, 0, &snapshot.limits)?;
     if consumed != source_record.len() || root.record_type != crate::RecordType::Slide {
         return Err(PackageError::Corrupted(
@@ -6165,6 +6170,7 @@ fn replace_slide_transition_visual(
         .copied()
         .ok_or(Error::Refused(Refusal::SlideNotFound { position }))?;
     let source_record = persisted_record(snapshot, slide.persist_id())?;
+    order::timing(&source_record)?;
     let (mut root, consumed) = crate::Record::parse(&source_record, 0, &snapshot.limits)?;
     if consumed != source_record.len() || root.record_type != crate::RecordType::Slide {
         return Err(PackageError::Corrupted(

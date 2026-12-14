@@ -44,6 +44,7 @@ fn identity(container: &[u8]) -> Result<(u32, u32)> {
 }
 
 fn reorder(slide: &[u8], expected: &[u32], from: usize, to: usize) -> Result<Vec<u8>> {
+    super::order::page(slide)?;
     let group = blank::find_nested(slide, PATH)?.ok_or_else(unsupported)?;
     let mut records = wire::children(group)?;
     let patriarch = records.next().transpose()?.ok_or_else(unsupported)?;

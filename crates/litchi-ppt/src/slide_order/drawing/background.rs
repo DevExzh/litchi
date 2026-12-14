@@ -217,6 +217,8 @@ impl Transaction {
         let limits = crate::odraw::limits_for_source(self.source.limits());
         self.stage_records(Some(position), false, |view| {
             let source = view.slide.ok_or_else(missing)?.bytes;
+            crate::slide_order::order::document(view.snapshot.document.bytes())?;
+            crate::slide_order::order::page(source)?;
             let atom = find_nested(source, ATOM)?.ok_or_else(missing)?;
             if atom.len() != 32 || atom[..2] != [2, 0] {
                 return Err(missing());

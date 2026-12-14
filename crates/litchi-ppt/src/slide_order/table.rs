@@ -369,6 +369,8 @@ fn rewrite(
     change: TableChange,
 ) -> Result<Replacement> {
     use TableChange::*;
+    super::order::document(document)?;
+    super::order::page(slide)?;
     let dg = unique(slide, &[DRAWING, DG])?;
     let fdg = unique(dg, &[FDG])?;
     let group = unique(dg, &[GROUP])?;

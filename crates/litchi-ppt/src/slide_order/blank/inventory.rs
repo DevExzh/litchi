@@ -88,6 +88,7 @@ impl Inventory {
 
     fn read(snapshot: &Snapshot, staged: &BTreeMap<u32, Vec<u8>>) -> Result<Self> {
         let doc = &snapshot.document;
+        super::super::order::document(doc.bytes())?;
         let group = if staged.is_empty() {
             drawing_group(doc.bytes())?
         } else {
