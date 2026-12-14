@@ -1,4 +1,4 @@
-//! Byte compatibility of established strict routes. Each successful entry
+//! Byte compatibility of ordinary and strict routes. Each successful entry
 //! records the length and FNV-1a digest of the entire output package, using
 //! the same convention as the native route goldens.
 #![cfg(all(feature = "ods", feature = "odt"))]
@@ -165,15 +165,17 @@ fn supplemental_metadata_does_not_reject_readable_workbooks() {
     }
 }
 
+fn fingerprint(output: &[u8]) -> String {
+    let hash = output.iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    });
+    format!("{}:{hash:016x}", output.len())
+}
+
 fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
     let opts = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
     match convert(bytes, target, &opts) {
-        Ok(c) => {
-            let hash = c.output.iter().fold(0xcbf29ce484222325u64, |h, b| {
-                (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-            });
-            format!("{}:{hash:016x}", c.output.len())
-        },
+        Ok(c) => fingerprint(&c.output),
         Err(Error::LossRefused { finding })
             if matches!(
                 finding.reason,
@@ -284,18 +286,18 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
 
 #[test]
 fn strict_ods_never_repositions_separators_or_interprets_encoded_literals() {
-    for code in [
-        r#"000"-"00.00"#,
-        r#"0.0"+"00"#,
-        r#"00"-"00.00%"#,
-        r#####"####"_x0041_"##00-00"#####,
-        r#"00"_x005F_x0041_"00"#,
-        r#"00"_x0022_"00"#,
-        "[ss].00",
+    for (code, expected) in [
+        (r#"000"-"00.00"#, "2560:2b455c7946d4cc4c"),
+        (r#"0.0"+"00"#, "2558:19a3ede7d631ca45"),
+        (r#"00"-"00.00%"#, "2573:74094580908bc498"),
+        (r#####"####"_x0041_"##00-00"#####, "2566:e42ad90bb6542b0b"),
+        (r#"00"_x005F_x0041_"00"#, "2562:696abcd83af92f46"),
+        (r#"00"_x0022_"00"#, "2558:2717fde433c8697a"),
+        ("[ss].00", "2597:7b201a154591d650"),
     ] {
         let input = workbook("format", "12.25", code);
         let ordinary = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
-        assert!(!ordinary.output.is_empty());
+        assert_eq!(fingerprint(&ordinary.output), expected, "{code}");
         for verify in [true, false] {
             let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
             let result = convert(&input, FileFormat::Ods, &options);
@@ -314,5 +316,6 @@ fn a_column_label_matching_the_defined_name_is_a_range_not_a_cycle() {
         &Options::new().on_loss(OnLoss::Fail),
     )
     .unwrap();
+    assert_eq!(fingerprint(&ordinary.output), "2457:3887a852f16fd167");
     assert_eq!(strict.output, ordinary.output);
 }
