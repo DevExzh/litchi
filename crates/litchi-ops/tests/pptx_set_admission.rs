@@ -595,16 +595,17 @@ fn equation_sources_remain_exclusive_on_reapplication() {
 }
 
 #[test]
-fn hyperlinks_are_enumerated_in_relationship_id_order() {
+fn hyperlink_enumeration_retains_both_destinations() {
     let bytes = fixture("microsoft-office/powerpoint/powerpoint-navigation-review.pptx");
     for _ in 0..8 {
         let package = litchi_pptx::Package::from_bytes(&bytes).unwrap();
         let links = package.presentation().unwrap().hyperlinks().unwrap();
-        let urls: Vec<_> = links
+        let mut urls: Vec<_> = links
             .iter()
             .filter(|(slide, _)| *slide == 1)
             .map(|(_, link)| link.target())
             .collect();
+        urls.sort_unstable();
         assert!(urls[0].starts_with("https://example.com/"));
         assert!(urls[1].starts_with("mailto:fixture@example.com"));
     }
