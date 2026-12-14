@@ -122,6 +122,7 @@ impl SourceBackedWorksheet {
             },
             None => {
                 let mut order = Order {
+                    link_span: None,
                     last: None,
                     ascending: true,
                     needs_formula_context: false,
@@ -132,6 +133,7 @@ impl SourceBackedWorksheet {
                 }
                 scan?;
                 let check = Check {
+                    link_span: order.link_span,
                     ascending: order.ascending,
                     needs_formula_context: order.needs_formula_context,
                 };
@@ -264,6 +266,7 @@ where
 /// What the validating scan found about one worksheet.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Check {
+    pub(super) link_span: Option<(u64, u64)>,
     ascending: bool,
     needs_formula_context: bool,
 }
@@ -272,6 +275,7 @@ pub(super) struct Check {
 /// formula takes the measure path), and notes whether the positions strictly
 /// ascend and whether a formula needs the workbook's name tables to render.
 struct Order {
+    link_span: Option<(u64, u64)>,
     last: Option<(u16, u16)>,
     ascending: bool,
     needs_formula_context: bool,
@@ -287,6 +291,10 @@ impl Order {
 }
 
 impl CellSink for Order {
+    fn link_frame(&mut self, start: u64, end: u64) {
+        self.link_span = Some((self.link_span.map_or(start, |span| span.0), end));
+    }
+
     fn accept(
         &mut self,
         record: &CellRecord,

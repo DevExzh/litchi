@@ -119,13 +119,13 @@ const fn shared_cell_prop(name: &str) -> PropSpec {
 pub(super) const LINK_TABLE: Table<CellKey, 2, 0> = Table::new(
     [
         Entry {
-            spec: super::links::PROPS[0],
+            spec: PropSpec::new("link", ValueType::Text),
             access: Access::Set(CellKey::Link),
             constraint: Constraint::None,
             clear: true,
         },
         Entry {
-            spec: super::links::PROPS[1],
+            spec: PropSpec::new("tooltip", ValueType::Text),
             access: Access::Set(CellKey::Tooltip),
             constraint: Constraint::None,
             clear: true,

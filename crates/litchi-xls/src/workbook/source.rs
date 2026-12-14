@@ -2629,6 +2629,7 @@ impl SourceBackedWorksheet {
     }
 }
 
+mod cell_links;
 mod cursor;
 pub use cursor::CellCursor;
 
@@ -4208,6 +4209,10 @@ fn validate_worksheet_bof(payload: &[u8]) -> Result<()> {
 /// loop over this trait keeps the selected-cell path exactly as it was while
 /// giving the whole-sheet walk **one** validated scan instead of one per cell.
 trait CellSink {
+    /// The validating cursor can remember the interval containing all
+    /// HLink and HLinkTooltip records without decoding their contents.
+    fn link_frame(&mut self, _start: u64, _end: u64) {}
+
     /// Observes the already-validated seek to the worksheet start. Only an
     /// optional index builder retains its position; ordinary sinks do nothing.
     fn started(&mut self, _chain: &StreamChainHint<'_>) {}
@@ -4844,6 +4849,10 @@ fn scan_worksheet_from<S: CellSink>(
                 })
                 .map_err(SourceBackedError::Parse)?;
                 processing?;
+            },
+            crate::hyperlinks::RECORD_TYPE | crate::hyperlinks::TOOLTIP_RECORD_TYPE => {
+                scan.skip_payload(&frame)?;
+                sink.link_frame(frame_offset, scan.position);
             },
             _ => scan.skip_payload(&frame)?,
         }
@@ -5937,6 +5946,35 @@ mod tests {
                 .join(name),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn cursor_framing_bounds_optional_hyperlink_reads() {
+        for (fixture, count) in [("Simple.xls", 0), ("HyperlinksOnManySheets.xls", 2)] {
+            let source = Arc::new(RecordingSource::new(ole_fixture(fixture)));
+            let book = SourceBackedWorkbook::from_read_at(erased(&source)).unwrap();
+            let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+            let mut direct = Vec::new();
+            sheet
+                .visit_cell_hyperlinks(|link| direct.push(link.clone()))
+                .unwrap();
+            assert_eq!(direct.len(), count);
+            let _cursor = sheet.cell_cursor().unwrap();
+            let _ = source.take();
+            let mut indexed = Vec::new();
+            sheet
+                .visit_cell_hyperlinks(|link| indexed.push(link.clone()))
+                .unwrap();
+            assert_eq!(indexed, direct);
+            let (reads, versions) = source.take();
+            assert!(versions > 0);
+            let bytes = reads.iter().map(|(_, len)| len).sum::<usize>();
+            if count == 0 {
+                assert_eq!(bytes, 0);
+            } else {
+                assert!(bytes < 4096, "{reads:?}");
+            }
+        }
     }
 
     /// The fill schedule below is issued twice over the same file: once

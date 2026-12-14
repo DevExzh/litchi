@@ -56,11 +56,6 @@ mod children;
 mod feature_write;
 mod features;
 mod layout;
-// The shared module is normally enabled by an OOXML spreadsheet feature.
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
-use super::workbook::links;
-#[cfg(not(any(feature = "xlsx", feature = "xlsb")))]
-#[path = "workbook/links.rs"]
 mod links;
 mod metadata;
 mod nav;

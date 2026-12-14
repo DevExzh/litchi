@@ -431,57 +431,6 @@ impl<'f> Node<'f> {
         })
     }
 
-    fn cell_link_info(&self, at: (u32, u32)) -> Result<super::links::CellInfo> {
-        use super::links::CellInfo;
-        use litchi_sheet::{Cell, Rect};
-        let Ok(cell) = Cell::at(at.0, at.1) else {
-            return Ok(CellInfo::default());
-        };
-        self.file.0.links.at(self.sheet, cell, || {
-            if self.file.legacy_version().is_some() {
-                return Ok(Vec::new());
-            }
-            let Some(sheet) = self.sheet_handle()? else {
-                return Ok(Vec::new());
-            };
-            // The eager workbook has already resolved repairs and worksheet
-            // boundaries. A positional grid can scan just the feature records.
-            let features;
-            let links = if self.file.owner().source_workbook().is_some()
-                && let Ok(read) = self.file.owner().sheet_features(
-                    self.sheet,
-                    litchi_xls::sheet_features::FeatureSet::HYPERLINKS,
-                ) {
-                features = read;
-                &features.hyperlinks[..]
-            } else {
-                sheet.eager_worksheet()?.hyperlinks()
-            };
-            Ok(links
-                .iter()
-                .filter_map(|link| {
-                    let range = link.range();
-                    let start =
-                        Cell::at(range.first_row().into(), range.first_column().into()).ok()?;
-                    let rect = Rect::new(
-                        start,
-                        u32::from(range.last_row()) + 1,
-                        u32::from(range.last_column()) + 1,
-                    )
-                    .ok()?;
-                    Some((
-                        rect,
-                        CellInfo::new(
-                            super::features::link_url(link),
-                            link.location(),
-                            link.tooltip(),
-                        ),
-                    ))
-                })
-                .collect())
-        })
-    }
-
     pub(super) fn props(&self) -> Result<Format<'_>> {
         self.file.finish(|| self.props_unfenced())
     }
@@ -520,13 +469,14 @@ impl<'f> Node<'f> {
                     CellState::Stored(_) => Some(styles(self.file)?),
                     CellState::Missing | CellState::Stub => None,
                 };
-                let info = self.cell_link_info(item.at())?;
                 (
                     CELL_PROPS,
                     Props::Cell(CellProps {
                         state,
                         styles,
-                        info,
+                        file: self.file,
+                        sheet: self.sheet,
+                        at: item.at(),
                     }),
                 )
             },
@@ -623,7 +573,9 @@ pub(crate) enum Props<'a> {
 }
 
 pub(crate) struct CellProps<'a> {
-    info: super::links::CellInfo,
+    file: &'a Xls,
+    sheet: usize,
+    at: (u32, u32),
     state: CellState<'a>,
     styles: Option<super::style::Styles<'a>>,
 }
@@ -759,11 +711,9 @@ fn text(value: &str) -> Value<'static> {
 impl<'a> CellProps<'a> {
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
         if matches!(key, CellKey::Link | CellKey::Tooltip) {
-            return self.info.value(if key == CellKey::Link {
-                "link"
-            } else {
-                "tooltip"
-            });
+            return self
+                .file
+                .cell_link(self.sheet, self.at, key == CellKey::Tooltip);
         }
         if matches!(key, CellKey::Display) {
             let CellState::Stored(cell) = self.state else {
