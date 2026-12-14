@@ -167,9 +167,9 @@ impl OpenOptions {
         self.leniency
     }
 
-    /// Keep invalid bold and italic flags opaque when preparing an editable
-    /// workbook. The original drawing is retained for publication and edits
-    /// to an invalid flag itself are refused. Default opens remain strict.
+    /// Keep invalid bold, italic and underline values opaque when preparing
+    /// an editable workbook. Unrelated edits preserve the original run and
+    /// paragraph properties. Default opens remain strict.
     #[must_use]
     pub const fn preserve_invalid_run_flags(mut self, preserve: bool) -> Self {
         self.preserve_invalid_run_flags = preserve;

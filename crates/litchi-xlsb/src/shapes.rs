@@ -11,7 +11,7 @@ pub use litchi_spreadsheet_drawing::shape::{
     UnknownAttribute, UnknownElement, VerticalAnchor, Wrap, read, writer,
 };
 
-// A malformed toggle must not stop the editor from changing another field.
+// A malformed run flag must not stop the editor from changing another field.
 // Only retry an otherwise rejected drawing. Blank the offending attribute
 // in a private copy so the shape decoder can validate the complete remainder
 // under its original limits. The OPC payload and its byte offsets stay intact.
@@ -34,18 +34,26 @@ pub(crate) fn without_invalid_run_flags(xml: &str, limits: &Limits) -> Option<St
                 if depth > limits.max_xml_depth {
                     return None;
                 }
-                if !is_drawingml_name(&namespace, tag.name(), b"rPr") {
+                let local = tag.local_name();
+                if !matches!(local.as_ref(), b"rPr" | b"defRPr" | b"endParaRPr")
+                    || !is_drawingml_name(&namespace, tag.name(), local.as_ref())
+                {
                     continue;
                 }
                 for attr in tag.checked_attributes() {
                     let attr = attr.ok()?;
-                    if !matches!(attr.key.as_ref(), b"b" | b"i") {
+                    if !matches!(attr.key.as_ref(), b"b" | b"i" | b"u") {
                         continue;
                     }
                     let value = attr
                         .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
                         .ok()?;
-                    if litchi_drawingml::text::parse_bool(&value).is_ok() {
+                    let valid = if attr.key.as_ref() == b"u" {
+                        Underline::from_dml(&value).is_ok()
+                    } else {
+                        litchi_drawingml::text::parse_bool(&value).is_ok()
+                    };
+                    if valid {
                         continue;
                     }
                     let offset =

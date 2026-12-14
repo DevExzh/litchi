@@ -1243,8 +1243,8 @@ impl SourceBackedWorkbook {
         self.materialize(false)
     }
 
-    /// Materialize for editing with the original bytes of invalid run bold
-    /// and italic flags retained. Other validation and limits are unchanged.
+    /// Materialize for editing while retaining invalid bold, italic and
+    /// underline values. Other validation and limits are unchanged.
     pub fn to_editable_workbook(&self) -> Result<Workbook> {
         self.materialize(true)
     }

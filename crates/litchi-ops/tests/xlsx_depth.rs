@@ -2213,3 +2213,41 @@ fn existing_binary_chart_edits_index_only_direct_frames() {
         }
     }
 }
+
+#[test]
+fn unrelated_edits_preserve_invalid_paragraph_and_underline_values() {
+    let path = "/Sheet1/shape[1]";
+    for format in EXCEL {
+        let shape = plain_shape(format);
+        for (before, after, raw) in [
+            (
+                "</a:p>",
+                r#"<a:endParaRPr lang="en-US" b="01"/></a:p>"#,
+                r#"b="01""#,
+            ),
+            (
+                "<a:p>",
+                r#"<a:p><a:pPr><a:defRPr b="01"/></a:pPr>"#,
+                r#"b="01""#,
+            ),
+            ("<a:rPr ", r#"<a:rPr u="bogus" "#, r#"u="bogus""#),
+        ] {
+            let input = change_xml(&shape, DRAWING, |xml| xml.replacen(before, after, 1));
+            let bytes = input.to_bytes().unwrap();
+            if format == FileFormat::Xlsb {
+                assert!(litchi_xlsb::Package::from_bytes(&bytes).is_err());
+            }
+            for mode in [SourceMode::Auto, SourceMode::Eager] {
+                let book = reopen(&input, mode);
+                for (key, value) in [("italic", "true"), ("text", "New"), ("name", "Renamed")] {
+                    let edited = book.set(path, props! {Key::wire(key)=>value}).unwrap();
+                    let read = reopen(&edited, mode);
+                    assert_eq!(property(&read, path, key).as_deref(), Some(value));
+                    let stored = String::from_utf8(part_bytes(&read, DRAWING)).unwrap();
+                    assert!(stored.contains(raw), "{stored}");
+                }
+                assert_eq!(book.to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}
