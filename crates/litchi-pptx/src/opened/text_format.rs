@@ -1766,25 +1766,30 @@ fn check_property_removal(
     }
     let scope = child_scope(xml, parent, inherited)?;
     for kid in children(xml, parent)? {
-        let supported = matches!(
-            (parent.local(xml), kid.local(xml)),
-            (b"buBlip", b"blip")
-                | (
-                    b"lnL" | b"lnR" | b"lnT" | b"lnB",
-                    b"noFill"
-                        | b"solidFill"
-                        | b"prstDash"
-                        | b"round"
-                        | b"bevel"
-                        | b"miter"
-                        | b"headEnd"
-                        | b"tailEnd"
-                )
-                | (
-                    b"solidFill",
-                    b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr" | b"scrgbClr" | b"hslClr"
-                )
-        );
+        let name = kid.local(xml);
+        let color = |n: &[u8]| {
+            matches!(
+                n,
+                b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr" | b"scrgbClr" | b"hslClr"
+            )
+        };
+        let supported = match parent.local(xml) {
+            b"buBlip" => name == b"blip",
+            b"lnL" | b"lnR" | b"lnT" | b"lnB" => matches!(
+                name,
+                b"noFill"
+                    | b"solidFill"
+                    | b"prstDash"
+                    | b"round"
+                    | b"bevel"
+                    | b"miter"
+                    | b"headEnd"
+                    | b"tailEnd"
+            ),
+            b"solidFill" => color(name),
+            n if color(n) => litchi_drawingml::color::is_transform_name(name),
+            _ => false,
+        };
         let member = match scope.as_deref() {
             Some(scope) => drawing_member(xml, &kid, scope)?,
             None => true,

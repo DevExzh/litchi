@@ -412,7 +412,8 @@ pub(crate) fn validated_fragment(xml: &[u8], limits: Limits) -> Result<&[u8]> {
     Ok(xml)
 }
 
-fn is_transform_name(name: &[u8]) -> bool {
+/// Whether a local name is a DrawingML color transform. The caller checks the namespace.
+pub fn is_transform_name(name: &[u8]) -> bool {
     matches!(
         name,
         b"alpha"

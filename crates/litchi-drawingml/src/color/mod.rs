@@ -16,7 +16,7 @@ mod model;
 mod validation;
 
 #[doc(hidden)]
-pub use validation::parse_scaled;
+pub use validation::{is_transform_name, parse_scaled};
 
 #[cfg(test)]
 mod tests;
