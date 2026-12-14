@@ -51,6 +51,7 @@ impl Color {
 pub struct ColorTable {
     colors: Vec<Color>,
     automatic: Vec<bool>,
+    unterminated_entry: bool,
 }
 
 impl ColorTable {
@@ -61,6 +62,7 @@ impl ColorTable {
         Self {
             colors: Vec::new(),
             automatic: Vec::new(),
+            unterminated_entry: false,
         }
     }
 
@@ -71,6 +73,19 @@ impl ColorTable {
         self.colors.push(color);
         self.automatic.push(false);
         index
+    }
+
+    pub(crate) fn add_unterminated(&mut self, color: Color) {
+        self.add(color);
+        self.unterminated_entry = true;
+    }
+
+    /// Whether import retained a final colour without its terminating
+    /// semicolon. Some readers discard that entry and resolve its index
+    /// to the automatic colour.
+    #[must_use]
+    pub fn has_unterminated_entry(&self) -> bool {
+        self.unterminated_entry
     }
 
     /// Add the automatic/default color entry and return its index.

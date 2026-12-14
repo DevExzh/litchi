@@ -897,7 +897,7 @@ impl<'a> Parser<'a> {
                         let color = Color::new(current_red, current_green, current_blue);
                         let mut table = self.color_table.borrow_mut();
                         ceiling::COLOR_ENTRIES.check(table.colors().len() + 1)?;
-                        table.add(color);
+                        table.add_unterminated(color);
                     }
                     return Ok(());
                 },
