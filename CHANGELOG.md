@@ -616,6 +616,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Single-cell XLS lookups reuse hyperlink locations found during worksheet validation, avoiding a second scan of large sheets.
 - XLS text views use less memory on large sheets. Picture `anchorMode` changes accept mixed case, and invalid hyperlink schemes are reported before checks for unsupported moniker fields.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
