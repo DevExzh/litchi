@@ -641,14 +641,28 @@ impl Edit {
         if part.comments.get(&target).is_some() {
             return Err(invalid("the destination already has a note"));
         }
-        let tag = std::str::from_utf8(&xml[opening.clone()]).map_err(|_| unsupported())?;
-        let needle = format!(" ref=\"{source}\"");
-        if tag.matches(&needle).count() != 1 {
+        // An extension value may contain text that looks exactly like a ref
+        // assignment. Only splice the parsed, unqualified attribute value.
+        let span = note_ref_span(xml, opening.clone(), &source).ok_or_else(unsupported)?;
+        let mut updated = xml.to_vec();
+        updated.splice(span, target.bytes());
+        let mut expected = part.comments;
+        let mut note = expected.comments.remove(&source).ok_or_else(unsupported)?;
+        if expected.comments.keys().any(|key| {
+            litchi_sheet::Cell::from_a1(key).is_ok_and(|cell| cell == from || cell == to)
+        }) {
             return Err(unsupported());
         }
-        let new = tag.replacen(&needle, &format!(" ref=\"{target}\""), 1);
-        let mut updated = xml.to_vec();
-        updated.splice(opening.clone(), new.into_bytes());
+        note.cell_ref.clone_from(&target);
+        expected.comments.insert(target, note);
+        if super::codec::parse_comments(
+            std::str::from_utf8(&updated).map_err(|_error| unsupported())?,
+        )
+        .map_err(|_error| unsupported())?
+            != expected
+        {
+            return Err(unsupported());
+        }
         let drawing = self.staged.blob(&vml_uri)?;
         let limits = VmlLimits::from_source_limits(self.staged.opc().read_limits());
         let boxes = shapes(drawing, &limits)?;
@@ -657,11 +671,23 @@ impl Edit {
         }
         let moved = litchi_sheet::note::retarget_vml(
             drawing,
-            boxes.into_iter().map(|s| (s.span, s.note)),
+            boxes.iter().map(|s| (s.span.clone(), s.note)),
             from,
             to,
         )
         .ok_or_else(unsupported)?;
+        // Verify the same physical box changed, with every other binding intact.
+        let coordinate = |cell: litchi_sheet::Cell| Some((cell.row().get(), cell.column().get()));
+        let after = shapes(&moved, &limits).map_err(|_error| unsupported())?;
+        if !after.iter().map(|s| s.note).eq(boxes.iter().map(|s| {
+            if s.note == coordinate(from) {
+                coordinate(to)
+            } else {
+                s.note
+            }
+        })) {
+            return Err(unsupported());
+        }
         let mut candidate = self.staged.clone();
         candidate.replace_blob(&vml_uri, moved)?;
         candidate.replace_blob(&name, updated)?;
@@ -1061,6 +1087,25 @@ fn set_attribute(tag: &str, name: &str, value: &str) -> Result<String> {
     let mut out = String::new();
     let _ = write!(out, "{} {name}=\"{value}\"{}", &tag[..close], &tag[close..]);
     Ok(out)
+}
+
+fn note_ref_span(xml: &[u8], opening: Range<usize>, source: &str) -> Option<Range<usize>> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    let mut reader = quick_xml::Reader::from_reader(xml.get(opening)?);
+    let Event::Start(element) = reader.read_event().ok()? else {
+        return None;
+    };
+    let mut found = None;
+    for attr in element.checked_attributes() {
+        let attr = attr.ok()?;
+        if attr.key.as_ref() == b"ref" {
+            if found.is_some() || attr.value.as_ref() != source.as_bytes() {
+                return None;
+            }
+            found = Some(crate::source_attributes::value_span(xml, &attr.value).ok()?);
+        }
+    }
+    found
 }
 
 // The VML splicer supports the ordinary Excel ClientData spelling.

@@ -1372,3 +1372,58 @@ fn equivalent_drawing_numbers_preserve_the_original_bytes() {
         }
     }
 }
+
+#[test]
+fn note_move_splices_only_the_unqualified_ref_and_agrees_with_vml() {
+    use litchi_opc::{OpcPackage, PackURI};
+    let input = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("comment")
+                .prop(Key::wire("ref"), "A1")
+                .prop(Key::wire("author"), "Taylor")
+                .prop(Key::wire("text"), "Marked"),
+        )
+        .unwrap()
+        .file;
+    let comments = "/xl/comments1.xml";
+    let blob = |book: &File, uri: &str| {
+        let package =
+            OpcPackage::from_bytes(&book.to_bytes().unwrap(), Default::default()).unwrap();
+        String::from_utf8(
+            package
+                .get_part(&PackURI::new(uri).unwrap())
+                .unwrap()
+                .blob()
+                .to_vec(),
+        )
+        .unwrap()
+    };
+    for reference in ["ref='A1'", r#"ref = "A1""#, r#"ref="A1""#] {
+        let extension = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:local="urn:custom" mc:Ignorable="local" local:note='old ref="A1"'"#;
+        let link = format!("{extension} {reference}");
+        let input = change_xml(&input, comments, |xml| xml.replace(r#"ref="A1""#, &link));
+        let expected = blob(&input, comments).replace(
+            &link,
+            &format!("{extension} {}", reference.replace("A1", "B2")),
+        );
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = reopen(&input, mode);
+            let path = "/Sheet1/comment[1]";
+            let moved = file
+                .set(path, props! {Key::wire("anchoredTo")=>"/Sheet1/B2"})
+                .unwrap();
+            let read = reopen(&moved, mode);
+            assert_eq!(
+                property(&read, path, "anchoredTo").as_deref(),
+                Some("/Sheet1/B2")
+            );
+            assert_eq!(property(&read, path, "text").as_deref(), Some("Marked"));
+            assert_eq!(blob(&read, comments), expected);
+            let vml = blob(&read, "/xl/drawings/vmlDrawing1.vml");
+            assert!(vml.contains("<x:Row>1</x:Row>") && vml.contains("<x:Column>1</x:Column>"));
+            assert_eq!(file.to_bytes().unwrap(), input.to_bytes().unwrap());
+        }
+    }
+}
