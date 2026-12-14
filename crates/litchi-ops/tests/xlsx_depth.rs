@@ -879,3 +879,68 @@ fn illegal_axis_title_is_refused_before_publication() {
         }
     }
 }
+
+fn replace_blob(file: &File, part: &str, change: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    use litchi_opc::{OpcPackage, PackURI};
+    let mut opc = OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let name = PackURI::new(part).unwrap();
+    let bytes = change(opc.get_part(&name).unwrap().blob());
+    opc.replace_part_payloads(vec![(name, bytes)]).unwrap();
+    let mut output = Vec::new();
+    opc.write_to(&mut output).unwrap();
+    output
+}
+
+#[cfg(feature = "conversion")]
+#[test]
+fn strict_conversion_detects_alternate_print_text() {
+    use litchi_convert::{Category, OnLoss, Options};
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    let book = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .set(
+            "/Sheet1",
+            props! {Key::wire("header")=>"Invoice",Key::wire("footer")=>"Signed"},
+        )
+        .unwrap();
+    let bytes = replace_blob(&book, "/xl/worksheets/sheet1.bin", |bytes| {
+        let mut out = Vec::new();
+        let mut writer = Encoder::new(&mut out, Limits::DEFAULT);
+        let mut wrapped = false;
+        for record in Records::new(bytes, Limits::DEFAULT) {
+            let record = record.unwrap();
+            if record.kind() == kind::BEGIN_HEADER_FOOTER {
+                writer
+                    .write_record(kind::AC_BEGIN, &[1, 0, 2, 14, 0, 128])
+                    .unwrap();
+                wrapped = true;
+            }
+            writer
+                .write_record(record.kind(), record.payload())
+                .unwrap();
+            if record.kind() == kind::END_HEADER_FOOTER {
+                writer.write_record(kind::AC_END, &[]).unwrap();
+            }
+        }
+        assert!(wrapped);
+        out
+    });
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(matches!(
+        litchi_convert::convert(&bytes, FileFormat::Xlsx, &strict),
+        Err(litchi_convert::Error::LossRefused { .. })
+    ));
+    let output = litchi_convert::convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        output
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::HeadersFooters)
+    );
+    let read = litchi_ops::open_bytes(bytes).unwrap();
+    assert!(
+        read.set("/Sheet1", props! {Key::wire("footer")=>"replacement"})
+            .is_err()
+    );
+}

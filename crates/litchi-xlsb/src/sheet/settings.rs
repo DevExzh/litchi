@@ -11,7 +11,7 @@ use litchi_sheet::{
 use std::ops::Range;
 
 pub(crate) mod print;
-pub use print::HeaderFooter;
+pub use print::{HeaderFooter, PrintContent};
 
 family!("worksheet settings");
 snapshot_options!("worksheet settings");

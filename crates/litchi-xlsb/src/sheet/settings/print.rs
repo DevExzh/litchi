@@ -116,6 +116,38 @@ fn page_payload(bytes: &[u8], limits: Limits) -> Result<&[u8]> {
     Ok(record.payload())
 }
 
+/// Direct worksheet print sections and any competing compatibility records.
+/// A converter must account for the latter even when there is no direct section.
+#[derive(Debug)]
+pub struct PrintContent {
+    /// The ordinary header/footer collection, if present.
+    pub sections: Option<HeaderFooter>,
+    /// A compatibility branch supplies its own header or footer.
+    pub alternate_sections: bool,
+    /// A compatibility branch supplies its own page setup.
+    pub alternate_setup: bool,
+}
+
+pub(crate) fn alternate(
+    bytes: &[u8],
+    layout: &SheetLayout,
+    limits: Limits,
+) -> Result<(bool, bool)> {
+    let mut sections = false;
+    let mut setup = false;
+    for unit in layout
+        .units_of(kind::AC_BEGIN)
+        .chain(layout.units_of(kind::FRT_BEGIN))
+    {
+        for record in Records::new(&bytes[unit.span.clone()], limits) {
+            let id = record?.kind();
+            sections |= id == kind::BEGIN_HEADER_FOOTER;
+            setup |= id == kind::PAGE_SETUP;
+        }
+    }
+    Ok((sections, setup))
+}
+
 pub(crate) fn sections(
     bytes: &[u8],
     layout: &SheetLayout,
@@ -143,6 +175,11 @@ pub(crate) fn read(bytes: &[u8], limits: Limits) -> Result<Settings> {
 
 fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<u8>>> {
     let layout = SheetLayout::scan_with_limits(bytes, limits)?;
+    if alternate(bytes, &layout, limits)? != (false, false) {
+        return Err(Error::UnsupportedFeature(
+            "alternate worksheet print settings",
+        ));
+    }
     let mut edits = Vec::new();
     if let Some(landscape) = change.landscape {
         if let Some(unit) = one(&layout, kind::PAGE_SETUP)? {
@@ -211,17 +248,6 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
     }
     if edits.is_empty() {
         return Ok(None);
-    }
-    // Excel wraps unrelated identifiers in alternate-content blocks.
-    // Only a competing print record makes this location ambiguous.
-    for unit in layout.units_of(kind::AC_BEGIN) {
-        for record in Records::new(&bytes[unit.span.clone()], limits) {
-            if matches!(record?.kind(), kind::PAGE_SETUP | kind::BEGIN_HEADER_FOOTER) {
-                return Err(Error::UnsupportedFeature(
-                    "alternate worksheet print settings",
-                ));
-            }
-        }
     }
     if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return Err(Error::InvalidFormat(

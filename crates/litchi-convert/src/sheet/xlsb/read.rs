@@ -258,28 +258,43 @@ pub(crate) fn read(
             if sheet.page_setup.landscape == Some(true) {
                 recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
             }
-            match source.sheet_header_footer(index) {
-                Ok(Some(sections)) => {
-                    let header = sections.odd_header();
-                    let footer = sections.odd_footer();
-                    if sections.has_custom_layout()
-                        || !header
-                            .into_iter()
-                            .chain(footer)
-                            .all(litchi_sheet::print::Settings::valid_text)
-                    {
+            match source.sheet_print_content(index) {
+                Ok(content) => {
+                    if content.alternate_setup {
+                        recorder.dropped(
+                            Category::PrintSettings,
+                            location,
+                            Reason::NotYetSupported,
+                        )?;
+                    }
+                    if content.alternate_sections {
                         recorder.dropped(
                             Category::HeadersFooters,
                             location,
                             Reason::NotYetSupported,
                         )?;
-                    } else if header.is_some() || footer.is_some() {
-                        sheet.page_setup.header = header.map(str::to_owned);
-                        sheet.page_setup.footer = footer.map(str::to_owned);
-                        recorder.converted(Category::HeadersFooters, 1);
+                    }
+                    if let Some(sections) = content.sections {
+                        let header = sections.odd_header();
+                        let footer = sections.odd_footer();
+                        if sections.has_custom_layout()
+                            || !header
+                                .into_iter()
+                                .chain(footer)
+                                .all(litchi_sheet::print::Settings::valid_text)
+                        {
+                            recorder.dropped(
+                                Category::HeadersFooters,
+                                location,
+                                Reason::NotYetSupported,
+                            )?;
+                        } else if header.is_some() || footer.is_some() {
+                            sheet.page_setup.header = header.map(str::to_owned);
+                            sheet.page_setup.footer = footer.map(str::to_owned);
+                            recorder.converted(Category::HeadersFooters, 1);
+                        }
                     }
                 },
-                Ok(None) => {},
                 Err(
                     litchi_xlsb::package::PackageError::InvalidFormat(_)
                     | litchi_xlsb::package::PackageError::Wire(
