@@ -16,11 +16,16 @@ use litchi_core::edit::RefusalKind;
 use litchi_core::sheet::{
     CellValue, Error as SheetError, LimitKind, Result, WorkbookTrait, Worksheet as _,
 };
-use parking_lot::{Mutex, RwLock};
 use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(feature = "web_functions")]
 use std::error::Error;
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
+
+// A panic in one evaluation must not poison subsequent calls.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct CellRef {
@@ -159,7 +164,7 @@ impl EvalSession {
     /// Record a URL the pass needs.
     #[cfg(feature = "web_functions")]
     fn request(&self, url: &str) {
-        let mut requests = self.requests.lock();
+        let mut requests = lock(&self.requests);
         if !requests.iter().any(|known| known == url) {
             requests.push(url.to_owned());
         }
@@ -170,7 +175,7 @@ impl EvalSession {
     fn is_suspended(&self) -> bool {
         #[cfg(feature = "web_functions")]
         {
-            !self.requests.lock().is_empty()
+            !lock(&self.requests).is_empty()
         }
         #[cfg(not(feature = "web_functions"))]
         {
@@ -180,17 +185,17 @@ impl EvalSession {
 
     /// The number of formula cells on the current evaluation chain.
     fn depth(&self) -> usize {
-        self.traversal.lock().chain.len()
+        lock(&self.traversal).chain.len()
     }
 
     /// The position of `key` among the cells in progress, if it is one.
     fn position(&self, key: CellRef) -> Option<usize> {
-        self.traversal.lock().index.get(&key).copied()
+        lock(&self.traversal).index.get(&key).copied()
     }
 
     /// `NotStarted -> InProgress`: the formula of `key` starts running.
     fn begin(&self, key: CellRef) -> usize {
-        let mut traversal = self.traversal.lock();
+        let mut traversal = lock(&self.traversal);
         let index = traversal.open.len();
         traversal.open.push(OpenCell { key, lowest: index });
         traversal.index.insert(key, index);
@@ -200,12 +205,12 @@ impl EvalSession {
 
     /// The running formula read the in-progress cell at `index`.
     fn reach(&self, index: usize) {
-        self.traversal.lock().reach(index);
+        lock(&self.traversal).reach(index);
     }
 
     /// The formula of the cell at `index` produced a value.
     fn finish(&self, index: usize) -> Finished {
-        let mut traversal = self.traversal.lock();
+        let mut traversal = lock(&self.traversal);
         traversal.chain.pop();
         let lowest = traversal.open.get(index).map_or(index, |cell| cell.lowest);
         if lowest < index {
@@ -220,7 +225,7 @@ impl EvalSession {
     /// `InProgress -> NotStarted`: the formula of the cell at `index` failed,
     /// which also abandons the cells waiting on a cycle through it.
     fn abandon(&self, index: usize) {
-        let mut traversal = self.traversal.lock();
+        let mut traversal = lock(&self.traversal);
         traversal.chain.pop();
         traversal.close(index);
     }
@@ -382,7 +387,7 @@ where
         if self.evaluator.fetch.is_none() {
             return Fetched::NoTransport;
         }
-        if let Some(response) = self.evaluator.responses.lock().get(url) {
+        if let Some(response) = lock(&self.evaluator.responses).get(url) {
             return Fetched::Body(response.clone());
         }
         self.session.request(url);
@@ -565,7 +570,10 @@ where
                 // A value computed while an external fetch is outstanding may
                 // rest on a placeholder; the next pass computes it again.
                 if !session.is_suspended() {
-                    let mut state = self.eval_state.write();
+                    let mut state = self
+                        .eval_state
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner);
                     for cell in cells {
                         state.cache.insert(cell, value.clone());
                     }
@@ -576,7 +584,13 @@ where
     }
 
     fn status(&self, session: &EvalSession, key: CellRef) -> CellStatus {
-        if let Some(value) = self.eval_state.read().cache.get(&key) {
+        if let Some(value) = self
+            .eval_state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cache
+            .get(&key)
+        {
             return CellStatus::Done(value.clone());
         }
         match session.position(key) {
@@ -872,7 +886,10 @@ where
     /// whether it fetched any, so the pass must run again.
     #[cfg(feature = "web_functions")]
     async fn resume(&self, session: EvalSession) -> bool {
-        let requests = session.requests.into_inner();
+        let requests = session
+            .requests
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         let Some(fetch) = self.fetch.filter(|_| !requests.is_empty()) else {
             return false;
         };
@@ -882,7 +899,7 @@ where
                 .await
                 .ok()
                 .filter(|bytes| bytes.len() <= engine::MAX_RESPONSE_BYTES);
-            self.responses.lock().insert(url, response);
+            lock(&self.responses).insert(url, response);
         }
         true
     }
