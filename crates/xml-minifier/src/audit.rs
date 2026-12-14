@@ -3487,6 +3487,7 @@ fn enter_empty(state: &mut State, limits: Limits, offset: usize) -> Result<(), E
     Ok(())
 }
 
+#[inline]
 fn inspect_attributes(
     tag: &BytesStart<'_>,
     decoder: Decoder,
@@ -3516,6 +3517,17 @@ fn inspect_attributes(
         },
         AttributeSummary::One { xml_space: true } | AttributeSummary::Many => {},
     }
+    inspect_checked_attributes(tag, decoder, inherited, state, limits, offset)
+}
+
+fn inspect_checked_attributes(
+    tag: &BytesStart<'_>,
+    decoder: Decoder,
+    inherited: Space,
+    state: &mut State,
+    limits: Limits,
+    offset: usize,
+) -> Result<Space, Error> {
     let mut space = inherited;
     // `check_start` has already refused a tag over the per-element limit;
     // this counter keeps quick-xml's duplicate check, whose cost grows with
