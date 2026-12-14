@@ -12,9 +12,6 @@ use std::ops::Range;
 pub struct Appearance {
     /// The non-visual title of a picture.
     pub title: Option<String>,
-    /// Picture anchoring where marker offsets alone prove the frame geometry.
-    /// A change across grid cells needs an explicit placement instead.
-    pub anchor_mode: Option<String>,
     /// Preset shape geometry.
     pub geometry: Option<String>,
     /// Single-paragraph shape text.
@@ -217,7 +214,7 @@ impl Layout {
             if !layout.main && !anchor.attrs.iter().any(|(key, _)| key == "xmlns:a") {
                 return Err(Unsupported);
             }
-            let picture = change.title.is_some() || change.anchor_mode.is_some();
+            let picture = change.title.is_some();
             let (name, nv) = if picture {
                 ("xdr:pic", "xdr:nvPicPr")
             } else {
@@ -240,7 +237,6 @@ impl Layout {
                 if change
                     != &(Appearance {
                         title: change.title.clone(),
-                        anchor_mode: change.anchor_mode.clone(),
                         ..Appearance::default()
                     })
                 {
@@ -251,9 +247,6 @@ impl Layout {
                         return Err(Unsupported);
                     }
                     identity.set("title", title.clone());
-                }
-                if let Some(mode) = &change.anchor_mode {
-                    anchor.picture_mode(mode, bytes)?;
                 }
             } else {
                 change.apply(object, bytes)?;
@@ -354,103 +347,6 @@ impl Node {
             child.resolve(bindings, Some(&self.name), extension)?;
         }
         bindings.truncate(outer);
-        Ok(())
-    }
-
-    fn coordinate(&self, key: &str, positive: bool) -> Result<i64> {
-        let value = self.attr(key).ok_or(Unsupported)?;
-        if !value.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(Unsupported);
-        }
-        let number = value.parse::<i64>().map_err(|_| Unsupported)?;
-        if number > 27_273_042_316_900 || (positive && number == 0) {
-            return Err(Unsupported);
-        }
-        Ok(number)
-    }
-
-    // A1 is the only origin independent of row heights and rendered column
-    // widths. Within that cell a marker is an exact distance in EMUs.
-    fn origin_offset(&mut self, bytes: &[u8]) -> Result<(i64, i64)> {
-        let mut component = |name| -> Result<i64> {
-            let tag = self.required(name)?;
-            let raw = bytes.get(tag.content..tag.close).ok_or(Unsupported)?;
-            if !raw.iter().all(u8::is_ascii_digit) {
-                return Err(Unsupported);
-            }
-            std::str::from_utf8(raw)
-                .map_err(|_| Unsupported)?
-                .parse::<u32>()
-                .map(i64::from)
-                .map_err(|_| Unsupported)
-        };
-        if component("xdr:col")? != 0 || component("xdr:row")? != 0 {
-            return Err(Unsupported);
-        }
-        Ok((component("xdr:colOff")?, component("xdr:rowOff")?))
-    }
-
-    fn picture_mode(&mut self, mode: &str, bytes: &[u8]) -> Result<()> {
-        let name = match mode {
-            "twoCell" => "xdr:twoCellAnchor",
-            "oneCell" => "xdr:oneCellAnchor",
-            "absolute" => "xdr:absoluteAnchor",
-            _ => return Err(Unsupported),
-        };
-        if name == self.name {
-            return Ok(());
-        }
-        if mode == "twoCell" || self.name == "xdr:absoluteAnchor" {
-            return Err(Unsupported);
-        }
-        let transform = self
-            .required("xdr:pic")?
-            .required("xdr:spPr")?
-            .required("a:xfrm")?;
-        let ext = transform.required("a:ext")?;
-        let (cx, cy) = (ext.coordinate("cx", true)?, ext.coordinate("cy", true)?);
-        let off = transform.required("a:off")?;
-        let origin = (off.coordinate("x", false)?, off.coordinate("y", false)?);
-        // A stored transform can be stale after resizing the grid. Never
-        // substitute it for the coordinates the renderer obtains from markers.
-        let (x, y) = self.required("xdr:from")?.origin_offset(bytes)?;
-        if origin != (x, y) {
-            return Err(Unsupported);
-        }
-        if self.name == "xdr:twoCellAnchor" {
-            let to = self.required("xdr:to")?;
-            let (right, bottom) = to.origin_offset(bytes)?;
-            if (right - x, bottom - y) != (cx, cy) {
-                return Err(Unsupported);
-            }
-            to.removed = true;
-            if self.position("xdr:ext")?.is_some() {
-                return Err(Unsupported);
-            }
-        } else {
-            if self.position("xdr:to")?.is_some() {
-                return Err(Unsupported);
-            }
-            let old = self.required("xdr:ext")?;
-            if (cx, cy) != (old.coordinate("cx", true)?, old.coordinate("cy", true)?) {
-                return Err(Unsupported);
-            }
-        }
-        if self.position("xdr:pos")?.is_some() {
-            return Err(Unsupported);
-        }
-        if mode == "absolute" {
-            self.required("xdr:from")?.removed = true;
-            let pos = self.ensure("xdr:pos", &["xdr:ext", "xdr:pic"])?;
-            pos.set("x", x.to_string());
-            pos.set("y", y.to_string());
-        }
-        let extent = self.ensure("xdr:ext", &["xdr:pic"])?;
-        extent.set("cx", cx.to_string());
-        extent.set("cy", cy.to_string());
-        self.name = name.into();
-        self.changed = true;
-        self.attrs.retain(|(key, _)| key != "editAs");
         Ok(())
     }
 

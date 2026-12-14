@@ -25,7 +25,7 @@ pub struct Axis {
 #[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Series {
-    /// Smooth the line between data points.
+    /// Stored smoothing flag. Read-only because renderers can apply it to the entire plot.
     pub smooth: Option<bool>,
     /// The marker symbol.
     pub marker: Option<String>,
@@ -275,8 +275,8 @@ impl Axis {
 
 impl Series {
     fn apply(&self, n: &mut Node, main: bool) -> Result<()> {
-        if let Some(smooth) = self.smooth {
-            n.set_flag("c:smooth", smooth, &["c:extLst"])?;
+        if self.smooth.is_some() {
+            return Err(Unsupported);
         }
         const AFTER_MARKER: &[&str] = &[
             "c:dPt",

@@ -30,7 +30,6 @@ enum Field {
     Marker,
     MarkerSize,
     MarkerColor,
-    Smooth,
     LineWidth,
     LineDash,
 }
@@ -58,7 +57,7 @@ const SERIES: Table<Field, 6, 0> = Table::new(
         field("marker", ValueType::Text, Field::Marker),
         field("markerSize", ValueType::Int, Field::MarkerSize),
         field("markerColor", ValueType::Text, Field::MarkerColor),
-        field("smooth", ValueType::Bool, Field::Smooth),
+        Entry::read(PropSpec::new("smooth", ValueType::Bool)),
         field("lineWidth", ValueType::Number, Field::LineWidth),
         field("lineDash", ValueType::Text, Field::LineDash),
     ],
@@ -206,7 +205,6 @@ impl Part {
                         let [_,r,g,b]=u32::from_str_radix(hex,16).map_err(|_|invalid())?.to_be_bytes();
                         s.marker_color=Some([r,g,b]);
                     },
-                    (Field::Smooth,Scalar::Bool(v))=>s.smooth=Some(v),
                     (Field::LineWidth,v)=>{
                         let width=positive(v)?*12_700.0;
                         if !(1.0..=20_116_800.0).contains(&width)||(width.round()-width).abs()>1e-6{return Err(invalid());}

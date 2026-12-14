@@ -2031,7 +2031,7 @@
         "smooth": {
           "type": "bool",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "lineWidth": {
@@ -2927,7 +2927,7 @@
         "anchorMode": {
           "type": "string",
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "rotation": {

@@ -912,7 +912,7 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
     entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
     entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
-    entry(read("anchorMode", TEXT), Access::SetAndAdd(PictureKey::AnchorMode)) => AnchorMode,
+    entry(read("anchorMode", TEXT), Access::Add(PictureKey::AnchorMode)) => AnchorMode,
     entry(read("rotation", NUMBER), Access::SetAndAdd(PictureKey::Rotation)) => Rotation,
     entry(read("flip", TEXT), Access::SetAndAdd(PictureKey::Flip)) => Flip,
     entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,

@@ -72,9 +72,6 @@ fn points(raw: &str) -> Result<i64> {
 
 fn admit(style: &mut Appearance, key: &str, scalar: Scalar<'_>) -> Result<()> {
     match (key, scalar) {
-        ("anchorMode", Scalar::Text(v @ ("oneCell" | "twoCell" | "absolute"))) => {
-            style.anchor_mode = Some(v.to_owned())
-        },
         ("title", Scalar::Text(v)) => style.title = Some(v.to_owned()),
         ("text", Scalar::Text(v)) => style.text = Some(v.to_owned()),
         ("geometry", Scalar::Text(v)) => style.geometry = Some(v.to_owned()),
@@ -150,7 +147,7 @@ pub(crate) fn take<S: Copy, const N: usize, const A: usize>(
         };
         let name = entry.spec.name;
         if !(if picture {
-            matches!(name, "title" | "anchorMode")
+            name == "title"
         } else {
             matches!(
                 name,

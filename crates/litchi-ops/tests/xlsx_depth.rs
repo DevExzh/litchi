@@ -231,7 +231,7 @@ fn real_excel_shapes_keep_their_anchor_and_neighboring_pictures() {
 }
 
 #[test]
-fn picture_title_and_anchor_keep_the_original_image() {
+fn picture_titles_preserve_geometry_and_anchor_changes_are_refused() {
     const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
     let path = "/Sheet1/picture[1]";
     for format in EXCEL {
@@ -290,31 +290,55 @@ fn picture_title_and_anchor_keep_the_original_image() {
                     .is_err()
             );
         }
-        let mut current = file.clone();
-        for mode in ["oneCell", "absolute"] {
-            current = current
-                .set(
-                    path,
-                    props! {Key::wire("title")=>"Photo",Key::wire("anchorMode")=>mode},
-                )
+        // Even consistent offsets within A1 can exceed the effective width.
+        // Hidden rows and custom heights also change the rendered geometry.
+        let beyond = change_xml(&file, DRAWING, |xml| {
+            xml.replace("396000", "1160000")
+                .replace(">36000<", ">800000<")
+                .replace("x=\"36000\"", "x=\"800000\"")
+        });
+        let mut cases = vec![file, beyond];
+        if format == FileFormat::Xlsx {
+            for row in [
+                r#"<row r="1" hidden="1"/>"#,
+                r#"<row r="1" ht="1" customHeight="1"/>"#,
+            ] {
+                cases.push(change_xml(&cases[0], "/xl/worksheets/sheet1.xml", |xml| {
+                    xml.replace("<sheetData/>", &format!("<sheetData>{row}</sheetData>"))
+                }));
+            }
+        }
+        for source in cases {
+            let before = source.to_bytes().unwrap();
+            for mode in ["oneCell", "absolute"] {
+                assert!(
+                    source
+                        .set(path, props! {Key::wire("anchorMode")=>mode})
+                        .is_err()
+                );
+                assert!(
+                    source
+                        .set(
+                            path,
+                            props! {Key::wire("title")=>"Photo",Key::wire("anchorMode")=>mode}
+                        )
+                        .is_err()
+                );
+            }
+            assert_eq!(source.to_bytes().unwrap(), before);
+            let current = source
+                .set(path, props! {Key::wire("title")=>"Photo"})
                 .unwrap();
             let read = reopen(&current, SourceMode::Auto);
             assert_eq!(property(&read, path, "title").as_deref(), Some("Photo"));
-            assert_eq!(property(&read, path, "anchorMode").as_deref(), Some(mode));
-            assert_eq!(
-                property(&read, path, "fileSize"),
-                property(&file, path, "fileSize")
-            );
+            for key in ["anchorMode", "fileSize", "x", "y", "width", "height"] {
+                assert_eq!(property(&read, path, key), property(&source, path, key));
+            }
             let same = read
-                .set(path, props! {Key::wire("anchorMode")=>mode})
+                .set(path, props! {Key::wire("title")=>"Photo"})
                 .unwrap();
             assert_eq!(read.to_bytes().unwrap(), same.to_bytes().unwrap());
         }
-        assert!(
-            current
-                .set(path, props! {Key::wire("anchorMode")=>"twoCell"})
-                .is_err()
-        );
     }
 }
 
@@ -328,7 +352,6 @@ fn line_style() -> litchi_ops::Props<'static> {
         .with(Key::wire("markerColor"), "#D01C55")
         .with(Key::wire("lineWidth"), 3.5)
         .with(Key::wire("lineDash"), "dash")
-        .with(Key::wire("smooth"), true)
 }
 fn axis_style() -> litchi_ops::Props<'static> {
     litchi_ops::Props::new()
@@ -363,7 +386,6 @@ fn chart_edits_keep_the_series_references_and_unselected_charts() {
                 ("markerColor", "#D01C55"),
                 ("lineWidth", "3.5"),
                 ("lineDash", "dash"),
-                ("smooth", "true"),
             ] {
                 assert_eq!(
                     property(&read, LINE, key).as_deref(),
@@ -410,7 +432,7 @@ fn chart_edits_keep_the_series_references_and_unselected_charts() {
             assert!(
                 file.set(
                     LINE,
-                    props! {Key::wire("smooth")=>true,Key::wire("markerSize")=>bad}
+                    props! {Key::wire("marker")=>"diamond",Key::wire("markerSize")=>bad}
                 )
                 .is_err()
             );
@@ -881,8 +903,8 @@ fn staged_size_includes_typed_values_and_the_entire_assignment() {
         let chart = chart_book(format);
         limited(
             &chart,
-            LINE,
-            props! {Key::wire("smooth")=>true},
+            VALUE_AXIS,
+            props! {Key::wire("minorGridlines")=>true},
             size_of::<Change>() + 3,
         );
         limited(
@@ -1257,4 +1279,37 @@ fn worksheet_edits_check_bindings_and_alternate_rules() {
             .set("/Sheet1", props! {Key::wire("header")=>"Replaced"})
             .is_err()
     );
+}
+
+#[test]
+fn smoothing_one_of_three_lines_is_read_only_even_for_a_uniform_plot() {
+    for format in EXCEL {
+        let chart = chart_book(format);
+        let smoothed = change_xml(&chart, "/xl/charts/chart1.xml", |xml| {
+            xml.replacen(r#"<c:smooth val="0"/>"#, r#"<c:smooth val="1"/>"#, 3)
+        });
+        for (source, old) in [(&chart, false), (&smoothed, true)] {
+            for mode in [SourceMode::Auto, SourceMode::Eager] {
+                let book = reopen(source, mode);
+                let before = book.to_bytes().unwrap();
+                let second = "/Line_013/chart[1]/series[2]";
+                assert!(
+                    book.set(second, props! {Key::wire("smooth")=>!old})
+                        .is_err()
+                );
+                assert!(
+                    book.set(
+                        second,
+                        props! {Key::wire("marker")=>"diamond",Key::wire("smooth")=>!old}
+                    )
+                    .is_err()
+                );
+                for i in 1..=3 {
+                    let path = format!("/Line_013/chart[1]/series[{i}]");
+                    assert_eq!(property(&book, &path, "smooth"), Some(old.to_string()));
+                }
+                assert_eq!(book.to_bytes().unwrap(), before);
+            }
+        }
+    }
 }
