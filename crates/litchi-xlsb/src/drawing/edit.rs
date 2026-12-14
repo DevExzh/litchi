@@ -461,7 +461,7 @@ impl Edit {
             .filter(|r| !r.is_external())
             .ok_or_else(unsupported_drawing)?;
         let drawing = link.target_partname()?;
-        if objects::drawing_of(rels)?.as_ref() != Some(&drawing)
+        if objects::drawing_of(rels)?.is_none_or(|uri| !uri.is_equivalent_to(&drawing))
             || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing])?
         {
             return Err(unsupported_drawing());
@@ -490,7 +490,7 @@ impl Edit {
                 .filter(|r| !r.is_external() && matches!(r.reltype(), rt::CHART | rt::STRICT_CHART))
                 .ok_or_else(unsupported_drawing)?;
             let target = link.target_partname()?;
-            if target != frame.target {
+            if !target.is_equivalent_to(&frame.target) {
                 return Err(unsupported_drawing());
             }
             targets.push(target);
@@ -718,13 +718,7 @@ impl Edit {
         self.staged.touch(&drawing);
         for target in targets {
             let opc = self.staged.opc_mut()?;
-            let referenced = opc.iter_parts().any(|part| {
-                part.rels().iter().any(|relationship| {
-                    !relationship.is_external()
-                        && relationship.target_partname().ok().as_ref() == Some(&target)
-                })
-            });
-            if !referenced {
+            if !crate::part_edit::is_referenced(opc, &target) {
                 self.staged.remove_part(&target)?;
             }
         }

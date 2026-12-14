@@ -422,7 +422,7 @@ impl Edit {
             .filter(|r| !r.is_external())
             .ok_or_else(unsupported_drawing)?;
         let drawing = link.target_partname()?;
-        if objects::drawing_of(rels)?.as_ref() != Some(&drawing)
+        if objects::drawing_of(rels)?.is_none_or(|uri| !uri.is_equivalent_to(&drawing))
             || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing])?
         {
             return Err(unsupported_drawing());
@@ -451,7 +451,7 @@ impl Edit {
                 .filter(|r| !r.is_external() && matches!(r.reltype(), rt::CHART | rt::STRICT_CHART))
                 .ok_or_else(unsupported_drawing)?;
             let target = link.target_partname()?;
-            if target != frame.target {
+            if !target.is_equivalent_to(&frame.target) {
                 return Err(unsupported_drawing());
             }
             targets.push(target);
@@ -755,7 +755,9 @@ impl Edit {
                 part.rels().get(id).is_some_and(|relationship| {
                     !relationship.is_external()
                         && relationship.reltype() == rt::IMAGE
-                        && relationship.target_partname().ok().as_ref() == Some(&old)
+                        && relationship
+                            .target_partname()
+                            .is_ok_and(|name| name.is_equivalent_to(&old))
                 })
             })
         }
@@ -779,14 +781,7 @@ impl Edit {
         self.staged.touch(&media);
         self.staged.touch(&drawing);
         let opc = self.staged.opc_mut()?;
-        let referenced = opc.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship.target_partname().ok().as_ref() == Some(&old)
-            })
-        });
-        if !referenced {
-            opc.remove_part(&old);
+        if crate::part_edit::remove_unreferenced(opc, &old) {
             self.staged.touch(&old);
         }
         Ok(true)
@@ -818,14 +813,7 @@ impl Edit {
         self.staged.touch(&drawing);
         for target in targets {
             let opc = self.staged.opc_mut()?;
-            let referenced = opc.iter_parts().any(|part| {
-                part.rels().iter().any(|relationship| {
-                    !relationship.is_external()
-                        && relationship.target_partname().ok().as_ref() == Some(&target)
-                })
-            });
-            if !referenced {
-                opc.remove_part(&target);
+            if crate::part_edit::remove_unreferenced(opc, &target) {
                 self.staged.touch(&target);
             }
         }

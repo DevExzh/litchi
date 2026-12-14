@@ -26,21 +26,47 @@ use crate::Package;
 use crate::error::{Error, Result, invalid};
 use crate::workbook::EditOptions;
 
+// Compare resolved OPC targets, never the relative spelling on the wire.
+// Include package relationships as well as relationships from other parts.
+fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Relationship> {
+    package
+        .rels()
+        .iter()
+        .chain(package.iter_parts().flat_map(|owner| owner.rels().iter()))
+        .filter(|link| !link.is_external())
+}
+
+pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
+    internal_links(package).any(|link| {
+        link.target_partname()
+            .is_ok_and(|name| name.is_equivalent_to(target))
+    })
+}
+
+/// Removal uses the stored member name, not an alias from a relationship.
+pub(crate) fn remove_unreferenced(package: &mut OpcPackage, target: &PackURI) -> bool {
+    if is_referenced(package, target) {
+        return false;
+    }
+    let Some(part) = package.part_metadata(target) else {
+        return false;
+    };
+    let stored = part.partname().clone();
+    package.remove_part(&stored)
+}
+
 /// An in-place change is safe only for parts reached through one internal
-/// relationship each. Check the whole graph, including other worksheets
-/// whose objects have not been loaded by the selected sheet.
+/// relationship each, including worksheets not loaded by the selected sheet.
 pub(crate) fn exclusively_owned<const N: usize>(
     package: &OpcPackage,
     targets: [&PackURI; N],
 ) -> Result<bool> {
     let mut seen = [false; N];
-    for source in package.iter_parts() {
-        for link in source.rels().iter().filter(|r| !r.is_external()) {
-            let target = link.target_partname()?;
-            for (index, expected) in targets.iter().enumerate() {
-                if target == **expected && std::mem::replace(&mut seen[index], true) {
-                    return Ok(false);
-                }
+    for link in internal_links(package) {
+        let target = link.target_partname()?;
+        for (index, expected) in targets.iter().enumerate() {
+            if target.is_equivalent_to(expected) && std::mem::replace(&mut seen[index], true) {
+                return Ok(false);
             }
         }
     }
@@ -927,7 +953,16 @@ impl Staged {
     }
 
     pub(crate) fn touch(&mut self, name: &PackURI) {
-        self.touched.insert(name.as_str().to_owned());
+        // Record the physical member name for patch replay, even when a
+        // relationship uses different case or the member was just removed.
+        let stored = self
+            .opc()
+            .part_metadata(name)
+            .or_else(|| self.source.opc().part_metadata(name))
+            .map_or(name, |part| part.partname())
+            .as_str()
+            .to_owned();
+        self.touched.insert(stored);
     }
 
     /// Run one whole-graph operation on a copy of the staged graph; the copy

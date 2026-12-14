@@ -339,7 +339,7 @@ impl Edit {
             opc.get_part_mut(&worksheet)?
                 .rels_mut()
                 .remove(&part.relationship_id);
-            opc.remove_part(&name);
+            crate::part_edit::remove_unreferenced(opc, &name);
             self.staged.touch(&name);
             self.staged.touch(&worksheet);
         } else {
@@ -724,15 +724,7 @@ impl Edit {
         let part = opc.get_part_mut(worksheet)?;
         part.set_blob(ws);
         part.rels_mut().remove(&id);
-        let referenced = opc.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship.target_partname().ok() == Some(name.clone())
-            })
-        });
-        if !referenced {
-            opc.remove_part(&name);
-        }
+        crate::part_edit::remove_unreferenced(opc, &name);
         self.staged.touch(&name);
         self.staged.touch(worksheet);
         Ok(())

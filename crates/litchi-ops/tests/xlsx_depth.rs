@@ -6,6 +6,8 @@ use litchi_ops::{File, Key, NewNode, OpenOptions, SourceMode, props};
 
 const EXCEL: [FileFormat; 2] = [FileFormat::Xlsx, FileFormat::Xlsb];
 
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+
 fn reopen(file: &File, mode: SourceMode) -> File {
     litchi_ops::open_bytes_with(
         file.to_bytes().unwrap(),
@@ -232,7 +234,6 @@ fn real_excel_shapes_keep_their_anchor_and_neighboring_pictures() {
 
 #[test]
 fn picture_titles_preserve_geometry_and_anchor_changes_are_refused() {
-    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
     let path = "/Sheet1/picture[1]";
     for format in EXCEL {
         let file = litchi_ops::create(format)
@@ -1039,7 +1040,14 @@ fn moving_a_note_requires_exclusive_comments_and_vml_parts() {
         } else {
             "xml"
         };
-        for (comments, vml) in [(true, true), (false, true), (true, false)] {
+        for (comments, vml, alias) in [
+            (true, true, false),
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+            (false, true, true),
+            (true, false, true),
+        ] {
             let mut package =
                 OpcPackage::from_bytes(&source.to_bytes().unwrap(), Default::default()).unwrap();
             let first = PackURI::new(format!("/xl/worksheets/sheet1.{suffix}")).unwrap();
@@ -1058,11 +1066,18 @@ fn moving_a_note_requires_exclusive_comments_and_vml_parts() {
             assert_eq!(links.len(), usize::from(comments) + usize::from(vml));
             let other = package.get_part_mut(&second).unwrap();
             for link in links {
+                let target = if alias {
+                    link.target_ref()
+                        .replace("comments1", "Comments1")
+                        .replace("vmlDrawing1", "VmlDrawing1")
+                } else {
+                    link.target_ref().to_owned()
+                };
                 other
                     .rels_mut()
                     .try_add_relationship(
                         link.reltype().to_owned(),
-                        link.target_ref().to_owned(),
+                        target,
                         link.r_id().to_owned(),
                         link.target_mode(),
                     )
@@ -1093,6 +1108,19 @@ fn moving_a_note_requires_exclusive_comments_and_vml_parts() {
                     litchi_ops::Code::UnsupportedCapability,
                     "{format:?} {err}"
                 );
+                if comments && vml {
+                    assert_eq!(
+                        property(&file, "/Tab/comment[1]", "anchoredTo").as_deref(),
+                        Some("/Tab/A1")
+                    );
+                    assert!(
+                        file.set(
+                            "/Tab/comment[1]",
+                            props! {Key::wire("anchoredTo")=>"/Tab/B2"}
+                        )
+                        .is_err()
+                    );
+                }
                 assert_eq!(file.to_bytes().unwrap(), bytes);
             }
         }
@@ -1580,4 +1608,170 @@ fn strict_binary_export_checks_print_branches_and_first_page_numbers() {
         property(&read, "/Sheet1", "header").as_deref(),
         Some("&CInvoice &P")
     );
+}
+
+fn aliased_drawing(format: FileFormat, target: &str, shared: bool) -> Vec<u8> {
+    use litchi_opc::{OpcPackage, PackURI};
+    let book = plain_shape(format)
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("anchor"), "D2:G5"),
+        )
+        .unwrap()
+        .file
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Tab"))
+        .unwrap()
+        .file;
+    let mut pkg = OpcPackage::from_bytes(&book.to_bytes().unwrap(), Default::default()).unwrap();
+    let ext = if format == FileFormat::Xlsb {
+        "bin"
+    } else {
+        "xml"
+    };
+    let first = PackURI::new(format!("/xl/worksheets/sheet1.{ext}")).unwrap();
+    let part = pkg.get_part(&first).unwrap();
+    let link = part
+        .rels()
+        .iter()
+        .find(|r| r.reltype().ends_with("/drawing"))
+        .unwrap()
+        .clone();
+    if shared {
+        let blob = part.blob().to_vec();
+        let second = PackURI::new(format!("/xl/worksheets/sheet2.{ext}")).unwrap();
+        let other = pkg.get_part_mut(&second).unwrap();
+        other
+            .rels_mut()
+            .try_add_relationship(
+                link.reltype().to_owned(),
+                target.to_owned(),
+                link.r_id().to_owned(),
+                link.target_mode(),
+            )
+            .unwrap();
+        other.set_blob(blob);
+    } else {
+        pkg.get_part_mut(&first)
+            .unwrap()
+            .rels_mut()
+            .retarget(link.r_id(), target.to_owned())
+            .unwrap();
+    }
+    let mut bytes = Vec::new();
+    pkg.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn case_and_path_aliases_cannot_hide_a_second_drawing_owner() {
+    for format in EXCEL {
+        for target in [
+            "../drawings/DRAWING1.xml",
+            "../Drawings/./unused/../drawing1.xml",
+            "/XL/drawings/Drawing1.xml",
+        ] {
+            let bytes = aliased_drawing(format, target, true);
+            for mode in [SourceMode::Auto, SourceMode::Eager] {
+                let book = litchi_ops::open_bytes_with(
+                    bytes.clone(),
+                    &OpenOptions::new().source_mode(mode),
+                )
+                .unwrap();
+                for sheet in ["Sheet1", "Tab"] {
+                    for (child, key, value) in
+                        [("shape", "fill", "#777700"), ("picture", "title", "Third")]
+                    {
+                        let path = format!("/{sheet}/{child}[1]");
+                        book.get(path.as_str()).unwrap();
+                        let error = book
+                            .set(path.as_str(), props! {Key::wire(key)=>value})
+                            .unwrap_err();
+                        assert_eq!(
+                            error.code(),
+                            litchi_ops::Code::UnsupportedCapability,
+                            "{format:?} {target} {path} {error}"
+                        );
+                    }
+                }
+                assert_eq!(book.to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn single_owner_edits_replay_with_the_stored_member_name() {
+    for format in EXCEL {
+        let bytes = aliased_drawing(format, "../drawings/DRAWING1.xml", false);
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let book =
+                litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            let path = "/Sheet1/shape[1]";
+            let tx = book
+                .edit(|edit| edit.set(path, props! {Key::wire("fill")=>"#777700"}))
+                .unwrap();
+            let read = reopen(tx.file(), mode);
+            assert_eq!(property(&read, path, "fill").as_deref(), Some("#777700"));
+            let restored = tx.patch().inverse().apply(tx.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn chart_relationship_case_aliases_are_shared_for_series_and_axis_edits() {
+    use litchi_opc::{OpcPackage, PackURI};
+    for format in EXCEL {
+        let source = chart_book(format).to_bytes().unwrap();
+        for target in [
+            "../charts/CHART1.xml",
+            "../Charts/chart1.xml",
+            "../charts/./unused/../Chart1.xml",
+        ] {
+            let mut pkg = OpcPackage::from_bytes(&source, Default::default()).unwrap();
+            let drawing = PackURI::new("/xl/drawings/drawing2.xml").unwrap();
+            let links = pkg.get_part_mut(&drawing).unwrap().rels_mut();
+            let id = links
+                .iter()
+                .find(|r| r.reltype().ends_with("/chart"))
+                .unwrap()
+                .r_id()
+                .to_owned();
+            links.retarget(&id, target.to_owned()).unwrap();
+            let mut bytes = Vec::new();
+            pkg.write_to(&mut bytes).unwrap();
+            for mode in [SourceMode::Auto, SourceMode::Eager] {
+                let book = litchi_ops::open_bytes_with(
+                    bytes.clone(),
+                    &OpenOptions::new().source_mode(mode),
+                )
+                .unwrap();
+                for sheet in ["Line_013", "Area_013"] {
+                    let chart = format!("/{sheet}/chart[1]");
+                    assert_eq!(
+                        property(&book, &chart, "chartType").as_deref(),
+                        Some("line")
+                    );
+                    for (child, key, value) in [
+                        ("series[1]", "marker", "diamond"),
+                        ("axis[@role=value]", "format", "0%"),
+                    ] {
+                        let path = format!("{chart}/{child}");
+                        let error = book
+                            .set(path.as_str(), props! {Key::wire(key)=>value})
+                            .unwrap_err();
+                        assert_eq!(
+                            error.code(),
+                            litchi_ops::Code::UnsupportedCapability,
+                            "{format:?} {target} {path} {error}"
+                        );
+                    }
+                }
+                assert_eq!(book.to_bytes().unwrap(), bytes);
+            }
+        }
+    }
 }

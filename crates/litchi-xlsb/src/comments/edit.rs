@@ -430,7 +430,9 @@ impl Edit {
         if layout.notes.len() == 1 {
             let opc = self.staged.opc_mut()?;
             opc.get_part_mut(&worksheet)?.rels_mut().remove(&id);
-            self.staged.remove_part(&name)?;
+            if !crate::part_edit::is_referenced(opc, &name) {
+                self.staged.remove_part(&name)?;
+            }
             self.staged.touch(&worksheet);
         } else {
             let (span, _) = &layout.notes[index];
@@ -651,13 +653,7 @@ impl Edit {
         self.staged.replace_worksheet(worksheet, updated)?;
         let opc = self.staged.opc_mut()?;
         opc.get_part_mut(worksheet)?.rels_mut().remove(&id);
-        let referenced = opc.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship.target_partname().ok().as_ref() == Some(&name)
-            })
-        });
-        if !referenced {
+        if !crate::part_edit::is_referenced(opc, &name) {
             self.staged.remove_part(&name)?;
         }
         self.staged.touch(worksheet);
