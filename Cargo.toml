@@ -78,7 +78,7 @@ bumpalo       = { version = "3.20.4", features = ["collections"] }
 bytes         = { version = "1.12.2", features = ["serde"] }
 caseless      = "0.2.2"
 cbc           = { version = "0.2.1", features = ["alloc"] }
-chrono        = { version = "0.4.45", features = ["serde"] }
+chrono        = { version = "0.4.45", default-features = false, features = ["serde", "std"] }
 crc-fast      = { version = "1.10.0", features = ["optimize_crc32_auto"] }
 criterion     = "0.8.2"
 encoding_rs   = "0.8.44"

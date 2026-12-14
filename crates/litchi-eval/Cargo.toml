@@ -17,7 +17,7 @@ default = []
 web_functions = ["dep:urlencoding", "dep:sxd-document", "dep:sxd-xpath"]
 
 [dependencies]
-chrono       = { workspace = true }
+chrono       = { workspace = true, features = ["now", "wasmbind"] }
 litchi-core  = { workspace = true }
 litchi-sheet = { workspace = true }
 num-complex  = { workspace = true }
