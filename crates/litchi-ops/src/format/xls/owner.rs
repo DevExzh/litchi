@@ -16,6 +16,8 @@ use super::node::CellSource;
 use crate::error::{Code, Error, Result};
 use crate::path::vocabulary::Case;
 
+pub(super) type Positioned<T> = ((u32, u32), T);
+
 /// A worksheet descriptor whose BIFF payload remains unopened.  It borrows
 /// the immutable owner and shares its immutable tab catalog, so resolving a
 /// tab copies no names.
@@ -84,14 +86,89 @@ impl<'f> SheetHandle<'f> {
     }
 
     pub(super) fn grid(&self) -> Result<Grid> {
-        let worksheet_index = self.metadata().parsed_worksheet_index().ok_or_else(|| {
+        self.cells(
+            |cell| CellData {
+                formula: cell.is_formula(),
+                formula_text: cell.formula().map(Arc::from),
+                xf: cell.xf_index(),
+                value: cell.into_value(),
+            },
+            CellData::from_eager,
+            |eager, cells| {
+                for ((row, column), cell) in cells {
+                    if cell.formula && cell.formula_text.is_none() {
+                        cell.formula_text = eager
+                            .get_cell(*row, *column)
+                            .and_then(litchi_xls::Cell::formula)
+                            .map(Arc::from);
+                    }
+                }
+            },
+        )
+        .map(Grid::from_cells)
+    }
+
+    /// Text views need the same cells in the same order, but retain only
+    /// their cached values. An empty cell still establishes a stored row.
+    pub(super) fn text_cells(&self) -> Result<Vec<Positioned<CellValue>>> {
+        self.cells(
+            litchi_xls::SourceBackedCell::into_value,
+            |cell| cell.value().clone(),
+            |_, _| {},
+        )
+    }
+
+    fn cells<T>(
+        &self,
+        source_cell: impl Fn(litchi_xls::SourceBackedCell) -> T,
+        eager_cell: impl Fn(&litchi_xls::Cell) -> T,
+        resolve: impl FnOnce(&litchi_xls::Worksheet, &mut [Positioned<T>]),
+    ) -> Result<Vec<Positioned<T>>> {
+        let position = self.metadata().parsed_worksheet_index().ok_or_else(|| {
             Error::new(
                 Code::UnsupportedCapability,
                 "the selected XLS tab has no worksheet grid",
             )
             .with_format(litchi_core::FileFormat::Xls)
         })?;
-        Grid::from_package(self.package, worksheet_index)
+        let mut cells = Vec::new();
+        if let Some(source) = self.package.source_workbook() {
+            let worksheet = source
+                .worksheet_by_index(position)?
+                .ok_or_else(|| missing_sheet(position))?;
+            let mut fallback = false;
+            worksheet.visit_cells(|cell| {
+                fallback |= cell.is_formula() && cell.formula().is_none();
+                cells.push(((cell.row(), cell.column()), source_cell(cell)));
+                Ok(())
+            })?;
+            // Retain the eager fallback and its validation errors even
+            // when a projection has no use for the rendered formula.
+            if fallback {
+                resolve(self.eager_worksheet()?, &mut cells);
+            }
+        } else {
+            let worksheet = self.eager_worksheet()?;
+            cells.extend(
+                worksheet
+                    .stored_cells()
+                    .map(|cell| ((cell.row(), cell.column()), eager_cell(cell))),
+            );
+        }
+        // Physical record order is usually row-major already; a stable sort
+        // keeps duplicate coordinates in record order so the last one wins.
+        if !cells.is_sorted_by(|left, right| left.0 < right.0) {
+            cells.sort_by_key(|(at, _)| *at);
+            let mut deduplicated: Vec<Positioned<T>> = Vec::with_capacity(cells.len());
+            for entry in cells {
+                match deduplicated.last_mut() {
+                    Some(last) if last.0 == entry.0 => *last = entry,
+                    _ => deduplicated.push(entry),
+                }
+            }
+            cells = deduplicated;
+        }
+        Ok(cells)
     }
 
     /// Read one cell without materializing the complete sparse worksheet.
@@ -342,64 +419,7 @@ impl Grid {
         }))
     }
 
-    fn from_package(package: &Package, position: usize) -> Result<Self> {
-        let mut cells: Vec<((u32, u32), CellData)> = Vec::new();
-        if let Some(source) = package.source_workbook() {
-            let worksheet = source
-                .worksheet_by_index(position)?
-                .ok_or_else(|| missing_sheet(position))?;
-            let mut fallback = false;
-            worksheet.visit_cells(|cell| {
-                fallback |= cell.is_formula() && cell.formula().is_none();
-                cells.push((
-                    (cell.row(), cell.column()),
-                    CellData {
-                        value: cell.value().clone(),
-                        formula: cell.is_formula(),
-                        formula_text: cell.formula().map(Arc::from),
-                        xf: cell.xf_index(),
-                    },
-                ));
-                Ok(())
-            })?;
-            if fallback {
-                let reader = package.reader_ref()?;
-                let eager = reader
-                    .xls_worksheet(position)
-                    .map_err(|error| worksheet_error(error.to_string()))?;
-                for ((row, column), cell) in &mut cells {
-                    if cell.formula && cell.formula_text.is_none() {
-                        cell.formula_text = eager
-                            .get_cell(*row, *column)
-                            .and_then(litchi_xls::Cell::formula)
-                            .map(Arc::from);
-                    }
-                }
-            }
-        } else {
-            let reader = package.reader_ref()?;
-            let worksheet = reader
-                .xls_worksheet(position)
-                .map_err(|error| worksheet_error(error.to_string()))?;
-            cells.extend(
-                worksheet
-                    .stored_cells()
-                    .map(|cell| ((cell.row(), cell.column()), CellData::from_eager(cell))),
-            );
-        }
-        // Physical record order is usually row-major already; a stable sort
-        // keeps duplicate coordinates in record order so the last one wins.
-        if !cells.is_sorted_by(|left, right| left.0 < right.0) {
-            cells.sort_by_key(|(at, _)| *at);
-            let mut deduplicated: Vec<((u32, u32), CellData)> = Vec::with_capacity(cells.len());
-            for entry in cells {
-                match deduplicated.last_mut() {
-                    Some(last) if last.0 == entry.0 => *last = entry,
-                    _ => deduplicated.push(entry),
-                }
-            }
-            cells = deduplicated;
-        }
+    fn from_cells(cells: Vec<Positioned<CellData>>) -> Self {
         let extent: Option<(u32, u32, u32, u32)> =
             cells.iter().fold(None, |extent, &((row, column), _)| {
                 Some(match extent {
@@ -412,10 +432,10 @@ impl Grid {
                     ),
                 })
             });
-        Ok(Self(Arc::new(GridData {
+        Self(Arc::new(GridData {
             cells: cells.into_boxed_slice(),
             extent,
-        })))
+        }))
     }
 
     pub(super) fn record(&self, at: (u32, u32)) -> Option<&CellData> {

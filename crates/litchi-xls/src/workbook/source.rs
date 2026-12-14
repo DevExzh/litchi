@@ -4455,16 +4455,31 @@ where
     ) -> Result<()> {
         scan.owner
             .check_cell_xf(scan.formatting, cell_xf_index(record), record.row());
-        let cell =
-            Cell::from_record_with_formula_context(record, None, None, Some(scan.formatting));
-        let value = if let Some(string_index) = cell.shared_string_index() {
-            resolve_shared_string(scan.owner, string_index, scan.execution, strings)?
-        } else {
-            cell.value().clone()
+        // Only a formula needs a semantic cell to render its tokens.
+        // Resolve SST references directly, without constructing a temporary
+        // missing-SST error and discarding it for each string cell.
+        let (value, formula_text) = match record {
+            CellRecord::LabelSst { sst_index, .. } => (
+                resolve_shared_string(scan.owner, *sst_index, scan.execution, strings)?,
+                None,
+            ),
+            CellRecord::Formula { .. } => {
+                let cell = Cell::from_record_with_formula_context(
+                    record,
+                    None,
+                    None,
+                    Some(scan.formatting),
+                );
+                (cell.value().clone(), cell.formula_arc())
+            },
+            _ => (
+                value_from_record(record, Some(scan.formatting)).expect("non-SST cell has a value"),
+                None,
+            ),
         };
         (self.visitor)(SourceBackedCell {
             formula: matches!(record, CellRecord::Formula { .. }),
-            formula_text: cell.formula_arc(),
+            formula_text,
             xf: cell_xf_index(record),
             row: u32::from(record.row()),
             column: u32::from(record.col()),
