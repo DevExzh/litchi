@@ -100,13 +100,16 @@ A picture's `crop` takes percentages in left, top, right, bottom order.
 A single value crops all four sides. Two values give the vertical and
 horizontal crop. Opposing edges must leave some of the image visible.
 
-Use `spaceBefore=6pt` for paragraph spacing and `lineSpacing=1.25x` for a
-multiple of the line height. A negative `indent` sets a hanging indent.
-Setting a character property on a shape applies it to its text. Use a
-paragraph or run path to limit the edit. On a paragraph, `font.latin` and
-`font.ea` set the Latin and East Asian typefaces independently. Each is
-reported when all runs, fields and breaks share that typeface. An empty
-paragraph stores the typeface on its paragraph mark.
+On a shape, use `spaceBefore=6pt` for paragraph spacing and
+`lineSpacing=1.25x` for a multiple of the line height. A negative
+`indent` sets a hanging indent. Shape character settings apply to the
+shape's text. Use a run path for script-specific fonts such as
+`font.latin` and `font.ea`. Use `font` for a single paragraph's typeface.
+
+Set text, click actions and extended formatting in separate requests on
+existing objects. Replacing a paragraph rebuilds its runs, and replacing
+a click action can discard custom content nested inside the action.
+Set a picture's `name` when adding it.
 
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
