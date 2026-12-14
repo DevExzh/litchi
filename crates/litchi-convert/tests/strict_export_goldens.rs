@@ -43,6 +43,7 @@ fn document(language: &str) -> Vec<u8> {
 
 fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
     let mut pkg = OpcPackage::new();
+    let tab = if case == "tab" { parameter } else { "April" };
     let before = if case == "protection" { parameter } else { "" };
     let name = if case == "column_name" {
         format!(r#"<definedNames><definedName name="AB">{parameter}</definedName></definedNames>"#)
@@ -65,7 +66,7 @@ fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
         "/xl/workbook.xml",
         ct::SML_SHEET_MAIN,
         format!(
-            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{before}<sheets><sheet name="April" sheetId="1" r:id="rId1"/></sheets>{name}</workbook>"#
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{before}<sheets><sheet name="{tab}" sheetId="1" r:id="rId1"/></sheets>{name}</workbook>"#
         ),
     );
     pkg.relate_to("xl/workbook.xml", rt::OFFICE_DOCUMENT);
@@ -185,6 +186,37 @@ fn assert_unverified(input: &[u8], category: litchi_convert::Category) {
             finding.reason,
             litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. }
         ));
+    }
+}
+
+#[test]
+fn strict_ods_refuses_unresolved_excel_sheet_name_escapes() {
+    for tab in [
+        "_x0041_",
+        "t_x0020_t",
+        "_x005F_x0021_",
+        "1_x0024_23",
+        "Jane_x0027_s",
+        "_x0030_",
+        "_x5F15_",
+        "fee_x0021_",
+        "_xD83D__xDE00_",
+        "_x0042_!",
+        "_x00af_",
+    ] {
+        assert_unverified(
+            &workbook("tab", "37.5", tab),
+            litchi_convert::Category::Other,
+        );
+    }
+    for tab in ["ordinary_name", "帳本", "_x12Q4_", "_x0041"] {
+        let input = workbook("tab", "37.5", tab);
+        convert(
+            &input,
+            FileFormat::Ods,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
     }
 }
 

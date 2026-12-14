@@ -107,6 +107,16 @@ fn check_display(book: &Workbook, source: FileFormat) -> Result<()> {
         return Err(refuse(Category::NumberFormats));
     }
     for sheet in &book.sheets {
+        // The XLSX name still has its OOXML spelling. Decoding only the tab
+        // would leave references and escaped literal underscores ambiguous.
+        if source == FileFormat::Xlsx
+            && sheet.name.as_bytes().windows(7).any(|word| {
+                matches!(word, [b'_', b'x' | b'X', _, _, _, _, b'_'])
+                    && word[2..6].iter().all(u8::is_ascii_hexdigit)
+            })
+        {
+            return Err(refuse(Category::Other));
+        }
         for cell in &sheet.cells {
             if cell.formula.is_some() {
                 return Err(refuse(Category::Formulas));
