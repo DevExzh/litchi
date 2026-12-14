@@ -10,6 +10,7 @@ struct Adjustment {
     size: Option<u16>,
     underline: Option<UnderlineStyle>,
     unresolved: bool,
+    ambiguous_reset: bool,
 }
 
 impl Adjustment {
@@ -37,6 +38,10 @@ impl Adjustment {
             _ => {},
         }
     }
+    fn has_loss(self) -> bool {
+        self.unresolved || self.ambiguous_reset
+    }
+
     fn update(self, p: &mut CharacterProperties) {
         if self.unresolved {
             p.font_size = self.size;
@@ -98,7 +103,8 @@ impl crate::Document {
     }
 
     /// Return conversion fragments only if an inline run requires different
-    /// size or underline values. Each flag marks an unresolved legacy size.
+    /// size or underline values. The flag also identifies a legacy size or
+    /// a reset of underline formatting that cannot be transferred reliably.
     ///
     /// # Errors
     ///
@@ -115,7 +121,10 @@ impl crate::Document {
         let groups = || self.character_groups(run);
         // Filter cheap negatives without assigning meaning to operand bytes.
         if !inherited_adjustment
-            && !groups().any(|(_, g)| g.iter().any(|b| matches!(*b, 0x3e | 0x44 | 0x4d)))
+            && !groups().any(|(_, g)| {
+                g.iter()
+                    .any(|b| matches!(*b, 0x32 | 0x33 | 0x3e | 0x44 | 0x4d))
+            })
         {
             return Ok(Vec::new());
         }
@@ -127,7 +136,10 @@ impl crate::Document {
             let relevant = inherited_adjustment
                 || modifiers.iter().any(|sp| {
                     get_sprm_type(sp.opcode) == 2
-                        && matches!(get_sprm_operation(sp.opcode), 0x3e | 0x44 | 0x4d)
+                        && matches!(
+                            get_sprm_operation(sp.opcode),
+                            0x32 | 0x33 | 0x3e | 0x44 | 0x4d
+                        )
                 });
             let mut adjustment = Adjustment::default();
             if relevant {
@@ -147,8 +159,12 @@ impl crate::Document {
                     },
                 };
                 adjustment = baseline;
+                let mut explicit_line_or_style = false;
+                let mut conflict = false;
+                let mut after_reset = false;
                 for sp in modifiers.iter().filter(|sp| get_sprm_type(sp.opcode) == 2) {
                     if sp.opcode == SPRM_C_ISTD {
+                        explicit_line_or_style = true;
                         adjustment = baseline;
                         if let Some((styles, id)) = self.stylesheet().zip(sp.operand_word()) {
                             for c in
@@ -159,11 +175,43 @@ impl crate::Document {
                         }
                     } else {
                         match get_sprm_operation(sp.opcode) {
-                            0x33 => adjustment = baseline,
-                            0x32 => adjustment.underline = baseline.underline,
+                            0x3e => {
+                                if after_reset {
+                                    // A matching style can suppress the new
+                                    // line and reintroduce its inherited colour.
+                                    let line =
+                                        sp.operand_byte().and_then(UnderlineStyle::from_wire);
+                                    conflict |= line.is_none()
+                                        || (line != Some(UnderlineStyle::None)
+                                            && line == adjustment.underline);
+                                }
+                                explicit_line_or_style = true;
+                                adjustment.apply(&sp);
+                            },
+                            reset @ (0x32 | 0x33) => {
+                                // Writer can retain a preceding KUL (including
+                                // explicit off) across CDefault or CPlain.
+                                // Keep the inline projection in that case.
+                                after_reset = true;
+                                conflict |= reset == 0x33 && adjustment.unresolved;
+                                conflict |= explicit_line_or_style
+                                    && [baseline.underline, adjustment.underline]
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|u| u != UnderlineStyle::None);
+                                if reset == 0x33 {
+                                    adjustment = baseline;
+                                } else {
+                                    adjustment.underline = baseline.underline;
+                                }
+                            },
                             _ => adjustment.apply(&sp),
                         }
                     }
+                }
+                if conflict {
+                    adjustment.underline = None;
+                    adjustment.ambiguous_reset = true;
                 }
             }
             if !adjustment.unresolved {
@@ -172,7 +220,7 @@ impl crate::Document {
             if adjustment.underline == Some(run.underline_style()) {
                 adjustment.underline = None;
             }
-            any_change |= adjustment.unresolved || adjustment.underline.is_some();
+            any_change |= adjustment.has_loss() || adjustment.underline.is_some();
             if let Some((prior, previous)) = ranges.last_mut()
                 && *previous == adjustment
             {
@@ -202,7 +250,7 @@ impl crate::Document {
                 adjustment.update(&mut properties);
                 parts.push((
                     run.export_part(&text[start..end], range, properties),
-                    adjustment.unresolved,
+                    adjustment.has_loss(),
                 ));
                 start = end;
             }

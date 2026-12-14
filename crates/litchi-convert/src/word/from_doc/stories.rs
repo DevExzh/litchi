@@ -338,11 +338,11 @@ impl Reader<'_, '_, '_> {
                 .conversion_spans(run, pap.style_index, inherited)
                 .map_err(read_error)?;
             let original = converted.is_empty().then_some((run, false));
-            for (run, unresolved_size) in original
+            for (run, formatting_loss) in original
                 .into_iter()
                 .chain(converted.iter().map(|(run, loss)| (run, *loss)))
             {
-                if unresolved_size {
+                if formatting_loss {
                     self.recorder.degraded(
                         Category::CharacterFormatting,
                         location,

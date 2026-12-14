@@ -1668,3 +1668,53 @@ fn reserved_custom_names_cannot_overwrite_the_binary_hyperlink_base() {
         }
     }
 }
+
+#[test]
+fn resetting_an_explicit_underline_reports_the_conflict_with_inherited_formatting() {
+    use litchi_doc::writer::stylesheet::StyleDefinition;
+    use litchi_doc::{Builder, CharacterFormatting, ParagraphFormatting, StyleKind};
+    let mut builder = Builder::new();
+    let style = StyleDefinition::new(StyleKind::Paragraph, "Wave").with_property_sets(vec![
+        15u16.to_le_bytes().to_vec(),
+        vec![0x3e, 0x2a, 11, 0x77, 0x68, 0x5d, 0xaa, 0x44, 0],
+    ]);
+    let style_index = Some(builder.add_style(style).unwrap());
+    let format = CharacterFormatting {
+        bold: Some(true),
+        italic: Some(true),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(
+            vec![("text".into(), format)],
+            ParagraphFormatting {
+                style_index,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    let marker = [6, 0x35, 8, 1, 0x36, 8, 1];
+    let at = bytes
+        .windows(marker.len())
+        .position(|b| b == marker)
+        .unwrap()
+        + 1;
+    for reset in [0x32, 0x33] {
+        bytes[at..at + 6].copy_from_slice(&[0x3e, 0x2a, 0, reset, 0x2a, 0]);
+        let outcome = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+        assert!(
+            outcome
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::CharacterFormatting)
+        );
+        let package = litchi_docx::Package::from_bytes(&outcome.output).unwrap();
+        let xml = package.part_xml("/word/document.xml").unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&xml).contains(r#"<w:u w:val="none""#));
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        assert!(matches!(convert(&bytes,FileFormat::Docx,&strict),
+            Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting));
+    }
+}
