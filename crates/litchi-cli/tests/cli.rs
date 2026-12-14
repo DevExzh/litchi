@@ -2564,8 +2564,23 @@ fn presentation_text_and_frame_properties_are_writable_by_set_and_batch() {
             "margin=1pt,2pt,3pt,4pt",
         ],
     );
+    let before = std::fs::read(&path).unwrap();
+    let unsupported = r#"[
+        {"op":"set","path":"/slide[1]/shape[1]/paragraph[1]","props":{"lineSpacing":"1.25x"}}
+    ]"#;
+    let run = expect(
+        4,
+        ["batch", arg(&path), "--commands", unsupported, "--json"],
+    );
+    assert!(
+        run.stderr.contains("unsupported_property"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
     let commands = r#"[
-        {"op":"set","path":"/slide[1]/shape[1]/paragraph[1]","props":{"lineSpacing":"1.25x","spaceBefore":"6pt"}},
+        {"op":"set","path":"/slide[1]/shape[1]","props":{"lineSpacing":"1.25x","spaceBefore":"6pt"}},
         {"op":"set","path":"/slide[1]/shape[1]/paragraph[1]/run[1]","props":{"highlight":"FFFF00","baseline":"30%"}}
     ]"#;
     expect(0, ["batch", arg(&path), "--commands", commands]);
