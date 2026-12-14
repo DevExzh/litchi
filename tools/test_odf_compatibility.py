@@ -4,7 +4,7 @@ Supply --baseline and --cli pointing to two independent litchi builds with
 the same features. Enable litchi-convert/ods and litchi-convert/odp in both.
 Use PyUNO and --office pointing to LibreOffice's program folder. The three
 UTF-8 locales must be available to Python through the system or LOCPATH.
-Printed comparisons require Poppler's pdfinfo and pdftotext.
+Printed comparisons require Poppler's pdfinfo, pdftotext and pdftohtml.
 By default the test enumerates the tracked sheet and slide corpus. Additional
 files and directories are accepted. --pairs adds a JSON list of [path, target]
 pairs, for example when testing a private corpus or generated cases.
@@ -28,6 +28,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
 if __package__:
@@ -216,7 +217,22 @@ def printed_cells(doc, prop, pdf):
         if pages[-1] == "":
             pages.pop()
         assert len(pages) == count, (pdf, count, len(pages))
-        return [page.split() for page in pages]
+        # UNO reports the logical cell font. Also compare the actual font
+        # chosen by the renderer, ignoring PDF font subset identifiers and
+        # run boundaries. Zoom scales Poppler's integer size measurements.
+        xml = subprocess.check_output(
+            ["pdftohtml", "-q", "-xml", "-i", "-nomerge", "-fontfullname",
+             "-zoom", "3", "-stdout", pdf], timeout=30)
+        rendered = ElementTree.fromstring(xml)
+        fonts = {f.attrib["id"]: (re.sub(r"^[A-Z]{6}\+", "", f.attrib["family"]), f.attrib["size"])
+                 for f in rendered.iter("fontspec")}
+        result = []
+        for text, page in zip(pages, rendered.findall("page"), strict=True):
+            glyphs = [(char, fonts[run.attrib["font"]]) for run in page.iter("text")
+                      for char in "".join(run.itertext()) if not char.isspace()]
+            assert glyphs or not text.strip(), (pdf, "missing printed font information")
+            result.append((text.split(), glyphs))
+        return result
     finally:
         pdf.unlink(missing_ok=True)
 
