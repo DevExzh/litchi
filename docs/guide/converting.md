@@ -43,10 +43,13 @@ ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
 exceeded, publication returns the typed `limit_exceeded` error.
 
 The `litchi-convert` crate’s `ods` feature enables Excel to ODS export.
-With `OnLoss::Fail`, the exporter limits publication to plain numeric and
-blank cells with general formatting and simple named ranges. It can refuse
-other content even when ordinary export can write a file. The `ods` and
-`odp` features recognize ODS imports and ODP conversions. Those routes
+With `OnLoss::Fail`, the exporter limits publication to blank cells, short
+General-format numbers and simple named ranges. It checks for regular
+11-point Calibri, default dimensions and numbers that fit within seven
+characters including the sign and decimal separator. For XLSX, it also
+requires plain decimal XML values and refuses unresolved `_xHHHH_` worksheet
+name escapes. Ordinary export can still write files that fail these checks.
+The `ods` and `odp` features recognize ODS imports and ODP conversions. Those routes
 return `Unsupported::NotImplemented` in ordinary mode and a typed loss
 in strict mode.
 

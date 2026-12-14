@@ -83,6 +83,8 @@ fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
         local=r#"<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#.into();
     }
     let count = 1 + usize::from(formatted);
+    let size = if case == "size" { parameter } else { "11" };
+    let face = if case == "face" { parameter } else { "Calibri" };
     part(
         &mut pkg,
         "/xl/styles.xml",
@@ -90,14 +92,14 @@ fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
         format!(
             concat!(
                 r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{}"#,
-                r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>"#,
+                r#"<fonts count="1"><font><sz val="{}"/><name val="{}"/></font></fonts>"#,
                 r#"<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>"#,
                 r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
                 r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
                 r#"<cellXfs count="{}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>{}</cellXfs>"#,
                 r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#
             ),
-            number, count, local
+            number, size, face, count, local
         ),
     );
     let prefix = match case {
@@ -186,6 +188,43 @@ fn assert_unverified(input: &[u8], category: litchi_convert::Category) {
             finding.reason,
             litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. }
         ));
+    }
+}
+
+#[test]
+fn strict_general_numbers_require_verified_print_widths() {
+    use litchi_convert::Category;
+    for size in ["7", "12", "16", "18", "22", "24", "30", "32", "44"] {
+        assert_unverified(&workbook("size", "9271.25", size), Category::Fonts);
+    }
+    for name in ["Courier New", "Liberation Sans", "Arial"] {
+        assert_unverified(&workbook("face", "1234", name), Category::Fonts);
+    }
+    for value in ["123456789", "125678.45", "-1234.56", "0.123456789012345"] {
+        assert_unverified(&workbook("number", value, ""), Category::Dimensions);
+    }
+    for layout in [
+        r#"<sheetFormatPr defaultColWidth="3" defaultRowHeight="15"/>"#,
+        r#"<sheetFormatPr baseColWidth="2" defaultRowHeight="15"/>"#,
+        r#"<cols><col min="1" max="1" width="4.5" customWidth="1"/></cols>"#,
+    ] {
+        let input = workbook("default_height", "9271.25", layout);
+        for verify in [true, false] {
+            let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+            assert!(matches!(
+                convert(&input, FileFormat::Ods, &options),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+    for value in ["0", "1234567", "9271.25", "-231.55"] {
+        let input = workbook("number", value, "");
+        convert(
+            &input,
+            FileFormat::Ods,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
     }
 }
 

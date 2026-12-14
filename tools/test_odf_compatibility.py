@@ -4,13 +4,15 @@ Supply --baseline and --cli pointing to two independent litchi builds with
 the same features. Enable litchi-convert/ods and litchi-convert/odp in both.
 Use PyUNO and --office pointing to LibreOffice's program folder. The three
 UTF-8 locales must be available to Python through the system or LOCPATH.
+Printed text comparisons require Poppler's pdftotext.
 By default the test enumerates the tracked sheet and slide corpus. Additional
 files and directories are accepted. --pairs adds a JSON list of [path, target]
 pairs, for example when testing a private corpus or generated cases.
 
 Both verification settings are tested on strict ODF routes. Every successful
-strict spreadsheet export must retain the main package bytes and recalculate
-to the same display, values and errors in three separate Calc processes.
+strict spreadsheet export must retain the main package bytes and produce
+the same cell values, errors, displayed strings and printed text in three
+separate Calc processes.
 """
 
 import argparse
@@ -110,7 +112,7 @@ def golden_count(source, target):
 def check(baseline, cli, work, index, case, inspect_ordinary=False):
     source, target = case
     assert source.is_file(), source
-    assert target in FAMILIES[0] + FAMILIES[1], target
+    assert target in FAMILIES[0] + FAMILIES[1] + ("doc", "docx"), target
     folder = work / str(index)
     folder.mkdir()
     goldens = []
@@ -183,11 +185,31 @@ def start_calc(office, profile, language):
     settings.setPropertyValue("ooSetupSystemLocale", tag)
     settings.commitChanges()
     assert settings.getPropertyValue("ooSetupSystemLocale") == tag, language
-    return desktop, options, formatter
+    return desktop, options, formatter, prop
 
 
-def cell_display(calc, path, language):
-    desktop, options, formatter = calc
+def printed_cells(doc, prop, pdf):
+    """Read what Calc printed, including clipping markers and rounded numbers."""
+    # Suppress page furniture on the in-memory copies. In particular, Calc
+    # adds a sheet name and localized page numbers when loading an ODS.
+    # Leave the fonts, column widths, print areas and scaling untouched.
+    styles = doc.StyleFamilies.getByName("PageStyles")
+    for name in styles.ElementNames:
+        style = styles.getByName(name)
+        style.HeaderIsOn = False
+        style.FooterIsOn = False
+    try:
+        doc.storeToURL(pdf.as_uri(), (prop("FilterName", "calc_pdf_Export"),
+                                     prop("Overwrite", True)))
+        text = subprocess.check_output(
+            ["pdftotext", "-enc", "UTF-8", "-layout", pdf, "-"], timeout=30)
+        return text.decode("utf-8").split()
+    finally:
+        pdf.unlink(missing_ok=True)
+
+
+def cell_display(calc, path, language, pdf):
+    desktop, options, formatter, prop = calc
     doc = desktop.loadComponentFromURL(Path(path).as_uri(), "_blank", 0, options)
     assert doc, path
     try:
@@ -204,7 +226,8 @@ def cell_display(calc, path, language):
                         cell = sheet.getCellByPosition(column, row)
                         cells[row, column] = (cell.String, cell.Value, cell.Error)
             result[sheet.Name] = cells
-        return result
+        printed = printed_cells(doc, prop, pdf) if pdf else None
+        return result, printed
     finally:
         doc.close(True)
 
@@ -213,10 +236,13 @@ def display_batch(office, manifest, language):
     calc = start_calc(office, manifest.parent / "profile", language)
     counts = Counter()
     for source, output, strict in json.loads(manifest.read_text()):
-        original = cell_display(calc, source, language)
-        converted = cell_display(calc, output, language)
+        pdf = manifest.parent / "print.pdf" if strict else None
+        original, before = cell_display(calc, source, language, pdf)
+        converted, after = cell_display(calc, output, language, pdf)
         if strict:
             assert list(original) == list(converted), (source, language, list(original), list(converted))
+            assert before == after, (source, language, "printed cells", before, after)
+            counts["printed"] += 1
             counts["published"] += 1
         counts["files"] += 1
         for name in original.keys() | converted.keys():
@@ -259,7 +285,7 @@ def compare(baseline, cli, office, work, pairs, jobs, inspect_ordinary=False):
             results = Counter()
             for start in range(0, len(pending), 32):
                 results.update(display(office, work, lang, pending[start:start + 32]))
-            assert results["published"] == totals["strict"]
+            assert results["printed"] == results["published"] == totals["strict"]
             print(json.dumps(dict(locale=lang, counts=results)), flush=True)
     return totals
 

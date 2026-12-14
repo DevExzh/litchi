@@ -88,7 +88,7 @@ pub(crate) fn convert(
 /// recalculates it, and an Excel format is not a portable display string.
 #[cfg(feature = "ods")]
 fn check_display(book: &Workbook, source: FileFormat) -> Result<()> {
-    use super::model::Value;
+    use super::model::{Alignment, Color, Script, Underline, Value};
     use crate::Category;
     use litchi_sheet::formula::{Expr, Target};
     let refuse = |category| crate::route::unverified(source, FileFormat::Ods, category);
@@ -106,6 +106,27 @@ fn check_display(book: &Workbook, source: FileFormat) -> Result<()> {
     {
         return Err(refuse(Category::NumberFormats));
     }
+    if styles.fonts.iter().any(|font| {
+        font.name != "Calibri"
+            || font.height != 220
+            || font.bold
+            || font.italic
+            || font.strike
+            || font.outline
+            || font.shadow
+            || font.underline != Underline::None
+            || font.script != Script::Baseline
+            || font.color != Color::Auto
+    }) {
+        return Err(refuse(Category::Fonts));
+    }
+    if styles
+        .cell_xfs
+        .iter()
+        .any(|xf| xf.alignment != Alignment::default())
+    {
+        return Err(refuse(Category::CellStyles));
+    }
     for sheet in &book.sheets {
         // The XLSX name still has its OOXML spelling. Decoding only the tab
         // would leave references and escaped literal underscores ambiguous.
@@ -117,12 +138,25 @@ fn check_display(book: &Workbook, source: FileFormat) -> Result<()> {
         {
             return Err(refuse(Category::Other));
         }
+        if sheet.default_column_width.is_some()
+            || !sheet.columns.is_empty()
+            || !sheet.rows.is_empty()
+            || !sheet.merges.is_empty()
+        {
+            return Err(refuse(Category::Dimensions));
+        }
         for cell in &sheet.cells {
             if cell.formula.is_some() {
                 return Err(refuse(Category::Formulas));
             }
-            if !matches!(cell.value, Value::Number(_) | Value::Blank) {
-                return Err(refuse(Category::Cells));
+            // On the default grid, longer General values can be rounded
+            // or printed in scientific notation in just one of the files.
+            // Count the sign and decimal separator as well as the digits.
+            match cell.value {
+                Value::Blank => {},
+                Value::Number(value) if value.is_finite() && value.to_string().len() <= 7 => {},
+                Value::Number(_) => return Err(refuse(Category::Dimensions)),
+                _ => return Err(refuse(Category::Cells)),
             }
         }
     }
