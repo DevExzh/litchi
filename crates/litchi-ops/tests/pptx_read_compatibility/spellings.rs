@@ -706,3 +706,39 @@ fn native_table_style_ids_do_not_enter_the_getter_or_selector_domain() {
         assert!(repeated.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn transform_booleans_keep_unicode_trimming_and_error_behavior() {
+    let path = "/slide[1]/shape[1]";
+    for (input, want) in [
+        ("&#160;true", Some("true")),
+        ("1&#x202F;", Some("true")),
+        ("\u{a0}true", Some("true")),
+        ("&#x2002;1", Some("true")),
+        ("&#x85;false", None),
+        ("1&#x2009;", Some("true")),
+        ("\t1\n", Some("true")),
+    ] {
+        for key in ["flipH", "flipV"] {
+            let bytes = variant(SHAPES, SLIDE, |s| {
+                s.replacen(
+                    "<p:spPr><a:xfrm>",
+                    &format!(r#"<p:spPr><a:xfrm {key}="{input}">"#),
+                    1,
+                )
+            });
+            for file in owners(&bytes) {
+                assert_eq!(display(&file, path, key).as_deref(), want, "{input}");
+                let selector = format!("shape[{key}=true]");
+                assert_eq!(
+                    file.query(selector.as_str()).unwrap().any(|v| v
+                        .unwrap()
+                        .positional_path()
+                        .to_string()
+                        == path),
+                    want.is_some()
+                );
+            }
+        }
+    }
+}
