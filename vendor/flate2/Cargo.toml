@@ -59,8 +59,9 @@ any_c_zlib = ["any_zlib"]
 any_impl = []
 any_zlib = ["any_impl"]
 cloudflare_zlib = ["zlib"]
+# PNG and TIFF request defaults. Use the same decoder as Office packages.
 default = [
-    "rust_backend",
+    "zlib-rs",
     "runtime_detection",
 ]
 miniz-sys = ["rust_backend"]
