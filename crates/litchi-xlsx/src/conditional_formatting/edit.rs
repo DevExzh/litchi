@@ -409,6 +409,7 @@ impl Edit {
                 "the rule priority or extension binding is ambiguous",
             )
         };
+        crate::part_edit::core_edit_names(xml, &[b"conditionalFormatting", b"cfRule"])?;
         let formats = super::package::parse_editable_conditional_formattings(xml, count)?;
         let priorities = formats.iter().flat_map(|g| &g.rules).map(|rule| {
             rule.priority
@@ -608,21 +609,27 @@ impl Edit {
         if requests.is_empty() {
             return Ok(false);
         }
-        let mut reader = Reader::from_reader(xml);
+        use quick_xml::{NsReader, name::ResolveResult};
+        const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+        let mut reader = NsReader::from_reader(xml);
         let mut active = None;
         let mut depth = 0usize;
         let mut edits = Vec::new();
         loop {
             let start =
                 usize::try_from(reader.buffer_position()).map_err(|_error| unsupported())?;
-            let event = reader.read_event().map_err(|_error| unsupported())?;
+            let (namespace, event) = reader
+                .read_resolved_event()
+                .map_err(|_error| unsupported())?;
+            let x14 = matches!(namespace, ResolveResult::Bound(ns) if ns.as_ref()==X14);
             let end = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported())?;
             let open = matches!(event, Event::Start(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
                     let name = tag.local_name();
                     if open
-                        && tag.name().as_ref() == b"x14:cfRule"
+                        && x14
+                        && name.as_ref() == b"cfRule"
                         && unqualified_attribute_value(&tag, b"id", reader.decoder())?.as_deref()
                             == Some(id)
                     {
@@ -632,7 +639,8 @@ impl Edit {
                         active = Some(depth);
                     } else if let Some(base) = active {
                         for (field, key, value) in &requests {
-                            if depth == base + if *field == "dataBar" { 1 } else { 2 }
+                            if x14
+                                && depth == base + if *field == "dataBar" { 1 } else { 2 }
                                 && name.as_ref() == field.as_bytes()
                             {
                                 let replacement = crate::sheet::settings::attrs(

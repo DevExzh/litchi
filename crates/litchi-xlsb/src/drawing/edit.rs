@@ -433,6 +433,42 @@ impl Edit {
         Ok(drawing)
     }
 
+    // A drawing relationship alone does not prove that the worksheet
+    // actually selects that drawing in the branch a reader will render.
+    fn checked_drawing(&self, sheet: usize) -> Result<PackURI> {
+        let worksheet = self.staged.worksheet(sheet)?;
+        let package = self.staged.opc();
+        let bytes = self.staged.blob(&worksheet)?;
+        let limits = self.staged.raw_limits();
+        let layout = SheetLayout::scan_with_limits(bytes, limits)?;
+        if layout.alternate_contains(bytes, limits, kind::DRAWING)? {
+            return Err(unsupported_drawing());
+        }
+        let mut units = layout.units_of(kind::DRAWING);
+        let unit = units.next().ok_or_else(unsupported_drawing)?;
+        if units.next().is_some() {
+            return Err(unsupported_drawing());
+        }
+        let record = crate::raw::Records::new(&bytes[unit.span.clone()], limits)
+            .next()
+            .transpose()?
+            .ok_or_else(unsupported_drawing)?;
+        let id =
+            crate::raw::Cursor::new(record.payload(), "BrtDrawing", limits).read_wide_string()?;
+        let rels = package.get_part(&worksheet)?.rels();
+        let link = rels
+            .get(&id)
+            .filter(|r| !r.is_external())
+            .ok_or_else(unsupported_drawing)?;
+        let drawing = link.target_partname()?;
+        if objects::drawing_of(rels)?.as_ref() != Some(&drawing)
+            || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing])?
+        {
+            return Err(unsupported_drawing());
+        }
+        Ok(drawing)
+    }
+
     /// Set the appearance of the worksheet object identified by its unique
     /// non-visual drawing ID. A linked shape, an ambiguous ID or unsupported
     /// formatting is refused before the drawing part is replaced.
@@ -442,10 +478,9 @@ impl Edit {
         id: u32,
         change: &litchi_sheet::drawing::Appearance,
     ) -> Result<bool> {
-        let drawing = self.existing_drawing(sheet)?;
+        let drawing = self.checked_drawing(sheet)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let xml = self.staged.blob(&drawing)?;
-        ensure_unshared(self.staged.opc(), &drawing)?;
         let layout = drawing_layout(xml, &limits, true)?;
         let Some(updated) = layout
             .apply(xml, id, change, limits.max_drawing_bytes)
@@ -459,8 +494,7 @@ impl Edit {
 
     fn matching_chart(&self, sheet: usize, digest: [u8; 32]) -> Result<PackURI> {
         use sha2::{Digest, Sha256};
-        let drawing = self.existing_drawing(sheet)?;
-        ensure_unshared(self.staged.opc(), &drawing)?;
+        let drawing = self.checked_drawing(sheet)?;
         let part = self.staged.opc().get_part(&drawing)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         drawing_layout(part.blob(), &limits, false)?

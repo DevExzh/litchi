@@ -1213,3 +1213,42 @@ fn drawing_aliases_never_produce_a_second_text_or_marker() {
         }
     }
 }
+
+#[test]
+fn worksheet_edits_check_bindings_and_alternate_rules() {
+    let sheet = "/xl/worksheets/sheet1.xml";
+    let shape = plain_shape(FileFormat::Xlsx);
+    let mixed = change_xml(&shape, sheet, |xml| {
+        xml.replacen("<drawing ", r#"<drawing xmlns="urn:foreign" "#, 1)
+    });
+    assert!(
+        mixed
+            .set("/Sheet1/shape[1]", props! {Key::wire("bold")=>true})
+            .is_err()
+    );
+    let rule = cf_source(FileFormat::Xlsx);
+    let mixed = change_xml(&rule, sheet, |xml| {
+        xml.replacen("<cfRule ", r#"<cfRule xmlns="urn:foreign" "#, 1)
+    });
+    assert!(
+        mixed
+            .set("/Sheet1/cf[1]", props! {Key::wire("priority")=>2})
+            .is_err()
+    );
+    let alternate = change_xml(&rule, sheet, |xml| {
+        xml.replacen("<cfRule ", r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:f="urn:future" Requires="f"/><m:Fallback><cfRule "#,1).replacen("</cfRule>","</cfRule></m:Fallback></m:AlternateContent>",1)
+    });
+    assert!(
+        alternate
+            .set("/Sheet1/cf[1]", props! {Key::wire("priority")=>2})
+            .is_err()
+    );
+    let print = change_xml(&shape, sheet, |xml| {
+        xml.replace("</worksheet>",r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:f="urn:future" Requires="f"/><m:Fallback><headerFooter><oddHeader>Invoice</oddHeader></headerFooter></m:Fallback></m:AlternateContent></worksheet>"#)
+    });
+    assert!(
+        print
+            .set("/Sheet1", props! {Key::wire("header")=>"Replaced"})
+            .is_err()
+    );
+}

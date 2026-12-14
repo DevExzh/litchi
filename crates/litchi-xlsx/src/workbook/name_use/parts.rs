@@ -42,6 +42,7 @@ pub(super) fn surface(ty: &str) -> Option<Surface> {
 }
 
 pub(super) fn table_display_name(xml: &[u8]) -> Result<String> {
+    crate::part_edit::core_edit_names(xml, &[b"table"])?;
     let mut reader = quick_xml::Reader::from_reader(xml);
     loop {
         match reader.read_event().map_err(malformed)? {

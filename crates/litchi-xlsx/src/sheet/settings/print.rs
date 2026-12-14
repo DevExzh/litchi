@@ -80,6 +80,10 @@ fn update_text(xml: &[u8], name: &str, text: &str) -> Result<Vec<u8>> {
 }
 
 fn edited(xml: &[u8], change: &Settings) -> Result<Option<Vec<u8>>> {
+    crate::part_edit::core_edit_names(
+        xml,
+        &[b"pageSetup", b"headerFooter", b"oddHeader", b"oddFooter"],
+    )?;
     let layout = WorksheetLayout::scan(xml)?;
     let locate = |name: &str, parsed: bool| {
         let mut matches = layout

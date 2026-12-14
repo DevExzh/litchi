@@ -1413,6 +1413,94 @@ const RELATIONSHIP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/
 const STRICT_RELATIONSHIP_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 const STRICT_MAIN_NS: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
 
+/// Check expanded names before passing selected spans to a lexical splicer.
+/// The reader keeps namespace declaration values in their source spelling.
+/// A reference in a selected binding is therefore refused if unresolved.
+pub(crate) fn core_edit_names(xml: &[u8], selected: &[&[u8]]) -> Result<Option<String>> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::{NsReader, XmlVersion, events::Event, name::ResolveResult};
+    let refused = || {
+        Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "edit_worksheet",
+            "cannot establish an unambiguous worksheet element or relationship",
+        )
+    };
+    let mut reader = NsReader::from_reader(xml);
+    let mut relationship = None;
+    let mut depth = 0usize;
+    let mut alternate = None;
+    loop {
+        let (namespace, event) = reader.read_resolved_event().map_err(|_| refused())?;
+        let start = matches!(event, Event::Start(_));
+        match event {
+            Event::Empty(tag) | Event::Start(tag) => {
+                let local = tag.local_name();
+                let name = local.as_ref();
+                if name == b"AlternateContent" && start && alternate.is_none() {
+                    alternate = Some(depth);
+                }
+                if depth == 0 || selected.contains(&name) {
+                    let ResolveResult::Bound(ns) = namespace else {
+                        return Err(refused());
+                    };
+                    if alternate.is_some()
+                        || !matches!(
+                            ns.as_ref(),
+                            b"http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                                | STRICT_MAIN_NS
+                        )
+                    {
+                        return Err(refused());
+                    }
+                    if matches!(name, b"drawing" | b"legacyDrawing") {
+                        if depth != 1 || relationship.is_some() {
+                            return Err(refused());
+                        }
+                        for attr in tag.checked_attributes() {
+                            let attr = attr.map_err(|_| refused())?;
+                            let (ns, key) = reader.resolver().resolve_attribute(attr.key);
+                            if key.as_ref() != b"id" {
+                                continue;
+                            }
+                            let ResolveResult::Bound(ns) = ns else {
+                                return Err(refused());
+                            };
+                            if relationship.is_some()
+                                || !(ns.as_ref() == RELATIONSHIP_NS.as_bytes()
+                                    || ns.as_ref() == STRICT_RELATIONSHIP_NS.as_bytes())
+                            {
+                                return Err(refused());
+                            }
+                            relationship = Some(
+                                attr.decoded_and_normalized_value(
+                                    XmlVersion::Implicit1_0,
+                                    reader.decoder(),
+                                )
+                                .map_err(|_| refused())?
+                                .into_owned(),
+                            );
+                        }
+                        if relationship.is_none() {
+                            return Err(refused());
+                        }
+                    }
+                }
+                depth += usize::from(start);
+            },
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or_else(refused)?;
+                if alternate == Some(depth) {
+                    alternate = None;
+                }
+            },
+            Event::Eof if depth == 0 => return Ok(relationship),
+            Event::Eof | Event::DocType(_) => return Err(refused()),
+            _ => {},
+        }
+    }
+}
+
 /// One direct child of a worksheet root: its local name, its byte span and
 /// its `r:id` (any prefix bound to a relationships namespace).
 #[derive(Debug, Clone)]

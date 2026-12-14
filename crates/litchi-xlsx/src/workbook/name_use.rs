@@ -185,6 +185,12 @@ impl<'a> CatalogChange<'a> {
                 continue;
             };
             let xml = payload.as_bytes();
+            if memchr::memmem::find(xml, b"dataRef").is_some() {
+                crate::part_edit::core_edit_names(
+                    xml,
+                    &[b"dataConsolidate", b"dataRefs", b"dataRef"],
+                )?;
+            }
             let scope = NameScope::Sheet(i);
             let used = |f: &str| changed(scope, scope, f);
             if let Some(address) = cell_search::first_formula(xml, used)? {

@@ -650,6 +650,12 @@ impl Edit {
         }
         let limits = self.staged.raw_limits();
         let bytes = self.staged.blob(&uri)?;
+        let layout = SheetLayout::scan_with_limits(bytes, limits)?;
+        if layout.alternate_contains(bytes, limits, kind::BEGIN_CF_RULE)?
+            || layout.alternate_contains(bytes, limits, kind::BEGIN_COND_FORMATTING)?
+        {
+            return Err(unsupported());
+        }
         let mut edits = Vec::new();
         let mut expected = rules;
         let mut records = Records::new(bytes, limits);

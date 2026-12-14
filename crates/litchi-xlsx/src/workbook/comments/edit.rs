@@ -616,7 +616,13 @@ impl Edit {
         }
         let part = load_from_worksheet(self.staged.opc(), &worksheet)?.ok_or_else(unsupported)?;
         let name = PackURI::new(&part.part_name).map_err(|_| unsupported())?;
-        let (_, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
+        let id =
+            crate::part_edit::core_edit_names(self.staged.blob(&worksheet)?, &[b"legacyDrawing"])?;
+        let (legacy_id, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
+        if id.as_ref() != Some(&legacy_id) {
+            return Err(unsupported());
+        }
+        crate::part_edit::core_edit_names(self.staged.blob(&name)?, &[b"commentList", b"comment"])?;
         if !crate::part_edit::exclusively_owned(self.staged.opc(), [&worksheet, &name, &vml_uri])? {
             return Err(unsupported());
         }
