@@ -669,6 +669,15 @@ impl Builder {
                 slide_atom.write_data(&atom_data);
                 ppt_stream.extend_from_slice(&slide_atom.build()?);
 
+                // SSSlideInfoAtom (MS-PPT 2.6.6) for the transition and/or per-slide timing
+                if let Some(record) = build_slide_info_atom(slide)? {
+                    ppt_stream.extend_from_slice(&record);
+                }
+
+                if let Some(value) = &header_footers.slides[i] {
+                    ppt_stream.extend_from_slice(value);
+                }
+
                 // PPDrawing with Escher DgContainer (including user shapes)
                 let escher_shapes: Vec<UserShapeData> = slide
                     .shapes
@@ -742,15 +751,6 @@ impl Builder {
                 let mut color = RecordBuilder::new(0x00, 1, record_type::COLOR_SCHEME_ATOM);
                 color.write_data(&ColorScheme::POI_DEFAULT.to_bytes());
                 ppt_stream.extend_from_slice(&color.build()?);
-
-                // SSSlideInfoAtom (MS-PPT 2.6.6) for the transition and/or per-slide timing
-                if let Some(record) = build_slide_info_atom(slide)? {
-                    ppt_stream.extend_from_slice(&record);
-                }
-
-                if let Some(value) = &header_footers.slides[i] {
-                    ppt_stream.extend_from_slice(value);
-                }
 
                 // ProgTags with PPT10 binary tag
                 let mut prog_tags = RecordBuilder::new(0x0F, 0, record_type::PROG_TAGS);

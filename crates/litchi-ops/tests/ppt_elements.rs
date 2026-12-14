@@ -252,7 +252,7 @@ fn table_rows_cells_and_columns_read_like_pptx() {
 }
 
 #[test]
-fn table_cell_text_set_round_trips_and_layout_edits_are_refused() {
+fn table_cell_text_and_grid_changes_round_trip() {
     each_owner(&table_deck(), |source| {
         let before = source.to_bytes().unwrap();
         let changed = source
@@ -281,18 +281,56 @@ fn table_cell_text_set_round_trips_and_layout_edits_are_refused() {
             .unwrap();
         assert!(noop.patch().is_noop());
 
-        for refused in [
-            source
-                .add("/slide[1]/table[1]", NewNode::wire("row"))
-                .unwrap_err(),
-            source
-                .add("/slide[1]/table[1]", NewNode::wire("column"))
-                .unwrap_err(),
-            source.remove("/slide[1]/table[1]/tr[1]").unwrap_err(),
-            source.remove("/slide[1]/table[1]/col[1]").unwrap_err(),
+        let table = "/slide[1]/table[1]";
+        let row = source.add(table, NewNode::wire("row")).unwrap();
+        assert_eq!(row.path.to_string(), "/slide[1]/table[1]/tr[3]");
+        let col = reopen(&row.file)
+            .add(
+                table,
+                NewNode::wire("column").at(litchi_ops::Placement::Start),
+            )
+            .unwrap();
+        assert_eq!(col.path.to_string(), "/slide[1]/table[1]/col[1]");
+        let wider = reopen(&col.file);
+        assert_eq!(text(&wider, "/slide[1]/table[1]/tr[2]/tc[3]"), "B2");
+        let first = "/slide[1]/table[1]/tr[1]/tc[1]";
+        let spans = ["rowspan=2"];
+        let merged = wider.set(first, props::wire_entries(&spans[..])).unwrap();
+        assert_eq!(
+            prop(&reopen(&merged), first, "rowspan").as_deref(),
+            Some("2")
+        );
+        assert!(
+            merged
+                .set(first, props::wire_entries(&spans[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == merged.to_bytes().unwrap()
+        );
+        let narrower = wider.remove("/slide[1]/table[1]/col[1]").unwrap();
+        let smaller = reopen(&narrower)
+            .remove("/slide[1]/table[1]/tr[1]")
+            .unwrap();
+        assert_eq!(text(&reopen(&smaller), first), "A2");
+        assert_eq!(prop(&smaller, table, "columns").as_deref(), Some("3"));
+        assert_eq!(prop(&smaller, table, "rows").as_deref(), Some("2"));
+        for fields in [
+            &["colspan=2"][..],
+            &["rowspan=0"],
+            &["colspan=2", "text=lost"],
         ] {
-            assert_eq!(refused.code(), Code::UnsupportedCapability);
+            assert!(source.set(first, props::wire_entries(fields)).is_err());
         }
+        assert!(
+            source
+                .add(
+                    table,
+                    NewNode::wire("tr").prop(litchi_ops::Key::wire("c1"), "discard")
+                )
+                .is_err()
+        );
+        assert!(source.to_bytes().unwrap() == before);
     });
 
     // PowerPoint-authored empty cells gain their first text atom.
@@ -687,8 +725,35 @@ fn embedded_graph_charts_read_like_pptx_charts() {
         Code::PathNotFound
     );
     assert_eq!(
-        deck.get("/slide[1]/chart[1]/series[1]").unwrap_err().code(),
-        Code::UnsupportedCapability
+        prop(&deck, "/slide[1]/chart[1]", "seriesCount").as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        prop(&deck, "/slide[1]/chart[1]/series[1]", "valueCount").as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        prop(&deck, "/slide[1]/chart[1]/series[1]", "categoryCount").as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        paths(&deck, "series"),
+        [
+            "/slide[1]/chart[1]/series[1]",
+            "/slide[1]/chart[2]/series[1]"
+        ]
+    );
+    assert!(
+        prop(&deck, "/slide[1]/chart[1]", "progId")
+            .unwrap()
+            .starts_with("MSGraph")
+    );
+    assert!(
+        deck.set(
+            "/slide[1]/chart[1]/series[1]",
+            props! {litchi_ops::Key::wire("name")=>"Sales"}
+        )
+        .is_err()
     );
 }
 
@@ -1315,5 +1380,48 @@ fn inserting_an_outline_style_preserves_later_slide_references() {
             .to_bytes()
             .unwrap(),
         edited.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn slide_animation_records_keep_legacy_effects_timing_and_builds_distinct() {
+    each_owner(
+        &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
+        |file| {
+            let list = paths(&file, "animation");
+            assert_eq!(
+                list,
+                [
+                    "/slide[2]/animation[1]",
+                    "/slide[2]/animation[2]",
+                    "/slide[2]/animation[3]"
+                ]
+            );
+            assert_eq!(
+                prop(&file, &list[0], "recordKind").as_deref(),
+                Some("legacy")
+            );
+            assert_eq!(prop(&file, &list[1], "class").as_deref(), Some("entr"));
+            assert_eq!(prop(&file, &list[1], "presetId").as_deref(), Some("2"));
+            assert_eq!(
+                prop(&file, &list[2], "recordKind").as_deref(),
+                Some("paragraphBuild")
+            );
+            assert_eq!(
+                prop(&file, &list[1], "shapeId"),
+                prop(&file, &list[2], "shapeId")
+            );
+            assert_eq!(
+                prop(&file, &list[1], "buildId"),
+                prop(&file, &list[2], "buildId")
+            );
+            assert!(
+                file.set(
+                    list[1].as_str(),
+                    props! {litchi_ops::Key::wire("delay")=>500i64}
+                )
+                .is_err()
+            );
+        },
     );
 }

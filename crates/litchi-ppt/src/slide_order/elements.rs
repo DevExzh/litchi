@@ -27,6 +27,55 @@ pub struct Preferences {
 }
 
 impl Transaction {
+    pub(crate) fn insert_slide_timing(
+        &mut self,
+        position: Position,
+        advance: super::SlideAdvance,
+        visual: Option<super::SlideTransitionVisual>,
+        hidden: bool,
+    ) -> Result<()> {
+        use crate::{RecordType, record_wire as wire};
+        self.stage_records(Some(position), false, |view| {
+            let slide = view.slide.ok_or_else(missing_record)?.bytes;
+            let unsupported = || Error::Refused(Refusal::UnsupportedSlideAdvance { position });
+            let mut children = wire::children(slide)?;
+            let first = children.next().transpose()?.ok_or_else(unsupported)?;
+            if wire::record_type(first)? != RecordType::SlideAtom.as_u16()
+                || first.len() != 32
+                || first[..2] != [2, 0]
+            {
+                return Err(unsupported());
+            }
+            for child in children {
+                let ty = wire::record_type(child?)?;
+                if ty == RecordType::SSSlideInfoAtom.as_u16()
+                    || ty == RecordType::SlideAtom.as_u16()
+                {
+                    return Err(unsupported());
+                }
+            }
+            let mut data = [0u8; 16];
+            data[..4].copy_from_slice(&advance.delay_ms().to_le_bytes());
+            let flags = u16::from(advance.manual())
+                | (u16::from(hidden) << 2)
+                | (u16::from(advance.automatic_enabled()) << 10);
+            data[10..12].copy_from_slice(&flags.to_le_bytes());
+            let [direction, effect, speed] = visual.map_or([0, 0, 1], |v| v.wire);
+            data[8] = direction;
+            data[9] = effect;
+            data[12] = speed;
+            let atom = wire::encode(RecordType::SSSlideInfoAtom.as_u16(), 0, 0, &data)?;
+            // [MS-PPT] 2.5.1 places the optional timing immediately after SlideAtom.
+            let mut body = wire::payload(slide)?.to_vec();
+            body.splice(first.len()..first.len(), atom);
+            Ok(Replacement {
+                slide: Some(wire::rebuild(slide, &body)?),
+                document: None,
+            })
+        })
+        .map(drop)
+    }
+
     pub(crate) fn set_preferences(&mut self, change: Preferences) -> Result<()> {
         use crate::consts::RecordType;
         let root = self.working.document.record();

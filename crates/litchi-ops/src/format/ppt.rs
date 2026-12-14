@@ -33,8 +33,10 @@ use crate::Code;
 use crate::node::spec::{GapSpec, PropSpec, Subject};
 use crate::{OpenOptions, Result};
 
+mod animation;
 mod children;
 mod elements;
+mod layout;
 mod metadata;
 mod nav;
 mod node;
@@ -82,10 +84,26 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 
 /// PPT elements the unified `add` verb creates.
-pub(crate) const ADDABLE: &[&str] = &["slide", "comment", "hyperlink", "equation"];
+pub(crate) const ADDABLE: &[&str] = &[
+    "slide",
+    "comment",
+    "hyperlink",
+    "equation",
+    "tr",
+    "col",
+    "notes",
+];
 
 /// PPT elements the unified `remove` verb deletes.
-pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equation"];
+pub(crate) const REMOVABLE: &[&str] = &[
+    "slide",
+    "comment",
+    "hyperlink",
+    "equation",
+    "tr",
+    "col",
+    "notes",
+];
 
 /// The capability property table of one PPT element, where its write
 /// registry differs from its read table.
@@ -115,8 +133,92 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     })
 }
 
+const fn stacking_gap(element: &'static str) -> GapSpec {
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element,
+            context: "stacking-order",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set zorder separately on one top-level drawing object",
+        reason: "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning.",
+    }
+}
+
 /// Operation gaps of the PPT write surface, listed in `capabilities()`.
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "slide",
+            context: "title-placeholder",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set title separately using one nonempty line without outer whitespace",
+        reason: "Changing the title requires an exclusive first outline body matching its placeholder, layout, master and text role. Inline titles return unsupported_property. Title text must fit 65,534 encoded bytes or 32,767 UTF-16 units.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "slide",
+            context: "background-fill",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Use an opaque RGB color on a slide with a solid background",
+        reason: "The background needs a unique rectangle, a solid opaque fill and a direct RGB color or valid scheme slot. Reads show the local color. A change to the visible color overrides background inheritance.",
+    },
+    stacking_gap("shape"),
+    stacking_gap("placeholder"),
+    stacking_gap("picture"),
+    stacking_gap("table"),
+    stacking_gap("chart"),
+    stacking_gap("group"),
+    stacking_gap("connector"),
+    stacking_gap("ole"),
+    stacking_gap("video"),
+    stacking_gap("audio"),
+    stacking_gap("media"),
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "add",
+            element: "notes",
+            context: "notes-page",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Supply one nonempty text line without surrounding whitespace",
+        reason: "A new notes page needs an existing notes master, an unused notes identifier and at most 32,767 UTF-16 units. Use set for an existing page. A newly attached notes page supports in-memory undo only.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "remove",
+            element: "notes",
+            context: "notes-page",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Select one notes page",
+        reason: "A page with a shared or unresolved slide reference cannot be detached. Removing the reference retains the original revision history.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "slide",
+            context: "layout-inheritance",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Use a compatible layout and a masterId from this presentation",
+        reason: "Layout changes keep existing shapes in place. Positioned placeholders must fit the new layout and inherited shapes need matching master placeholders. Slides with a PowerPoint 2007 layout binding require editing in PowerPoint.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "add",
+            element: "slide",
+            context: "blank-layout",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Add a blank slide, then set layout or layoutType",
+        reason: "New slides start blank. To duplicate a self-contained slide, supply its one-based number in duplicateFrom alone. Speaker notes, pictures, animations, comments and external object dependencies prevent duplication.",
+    },
     GapSpec {
         subject: Subject::OperationWire {
             verb: "set",
@@ -254,8 +356,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "a legacy table is a group of positioned cell shapes and border lines; inserting a row would re-lay out every later cell, line and the group anchor, which the leaf does not model",
+        follow_up: "Insert one empty row or column at a position, start or end",
+        reason: "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -264,8 +366,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "a legacy table is a group of positioned cell shapes and border lines; inserting a column would re-lay out every later cell, line and the group anchor, which the leaf does not model",
+        follow_up: "Insert one empty row or column at a position, start or end",
+        reason: "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -274,8 +376,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "removing a row would re-lay out the table group's later cells and border lines, which the leaf does not model",
+        follow_up: "Select a single row or column of an unmerged rectangular table",
+        reason: "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -284,8 +386,18 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "removing a column would re-lay out the table group's later cells and border lines, which the leaf does not model",
+        follow_up: "Select a single row or column of an unmerged rectangular table",
+        reason: "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "tc",
+            context: "table-merge",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set rowspan and colspan on one top-left cell",
+        reason: "Merging requires empty covered cells in a plain rectangular table. Each grid edge must remain identifiable. Set content and formatting separately.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -324,8 +436,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-visibility-record",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT timing record insertion",
-        reason: "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom.",
+        follow_up: "Use one valid timing record per slide",
+        reason: "Missing slide timing is created when needed. Duplicate or malformed timing records cannot be edited. A speed requires a transition effect.",
     },
     GapSpec {
         subject: Subject::OperationWire {

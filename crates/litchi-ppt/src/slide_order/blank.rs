@@ -126,43 +126,8 @@ pub(super) struct Allocation {
     pub(super) spid_base: u32,
 }
 
-/// Allocates a drawing identifier and a shape-identifier cluster after every
-/// registered drawing and every drawing already inserted by this edit.
-pub(super) fn allocate(document: &[u8], inserted: &BTreeMap<u32, Vec<u8>>) -> Result<Allocation> {
-    let group = drawing_group(document)?;
-    let mut drawing_id = group
-        .clusters
-        .iter()
-        .map(|(dgid, _)| *dgid)
-        .max()
-        .unwrap_or(0);
-    let mut cluster = group.next_cluster();
-    for record in inserted.values() {
-        let Some(drawing) = inserted_drawing(record)? else {
-            continue;
-        };
-        drawing_id = drawing_id.max(drawing.drawing_id);
-        for shape_id in drawing.shape_ids {
-            cluster = cluster.max((shape_id / CLUSTER_SIZE).saturating_add(1));
-        }
-    }
-    let drawing_id = drawing_id
-        .checked_add(1)
-        .filter(|identifier| *identifier <= MAX_DRAWING_ID)
-        .ok_or_else(|| {
-            PackageError::ResourceLimit("PPT drawing identifiers are exhausted".into())
-        })?;
-    let spid_base = cluster
-        .checked_mul(CLUSTER_SIZE)
-        .filter(|base| base.saturating_add(CLUSTER_SIZE) <= MAX_SPID)
-        .ok_or_else(|| {
-            PackageError::ResourceLimit("PPT shape-identifier clusters are exhausted".into())
-        })?;
-    Ok(Allocation {
-        drawing_id,
-        spid_base,
-    })
-}
+mod inventory;
+pub(super) use inventory::{allocate, allocate_blank, validate, validate_insertions};
 
 /// Encodes a blank `SlideContainer` following `master_id`, with the given
 /// color scheme record (or the builder's default scheme).
@@ -326,6 +291,9 @@ fn inserted_drawing(record: &[u8]) -> Result<Option<InsertedDrawing>> {
     let Some(dg_container) = find_nested(record, &[PP_DRAWING, DG_CONTAINER])? else {
         return Ok(None);
     };
+    if dg_container[0] & 0x0f != 0x0f {
+        return Err(inventory::conflict());
+    }
     let mut drawing_id = None;
     let mut shape_ids = Vec::new();
     collect_drawing(dg_container, 0, &mut drawing_id, &mut shape_ids)?;
@@ -348,10 +316,21 @@ fn collect_drawing(
     for child in children(record)? {
         let child = child?;
         match record_type(child)? {
-            FDG if depth == 0 => {
+            FDG => {
+                if depth != 0 || drawing_id.is_some() || child.len() != 16 || child[0] & 0x0f != 0 {
+                    return Err(inventory::conflict());
+                }
                 *drawing_id = Some(u32::from(u16::from_le_bytes([child[0], child[1]]) >> 4));
             },
-            FSP => shape_ids.push(super::read_payload_u32(payload(child)?, 0)?),
+            FSP => {
+                if child.len() != 16 || child[0] & 0x0f != 2 {
+                    return Err(inventory::conflict());
+                }
+                shape_ids.push(super::read_payload_u32(payload(child)?, 0)?);
+            },
+            // A damaged group or shape container could otherwise hide live
+            // IDs from the recursive walk.
+            0xf003 | 0xf004 if child[0] & 0x0f != 0x0f => return Err(inventory::conflict()),
             _ if child[0] & 0x0F == 0x0F => {
                 collect_drawing(child, depth + 1, drawing_id, shape_ids)?;
             },
@@ -361,7 +340,7 @@ fn collect_drawing(
     Ok(())
 }
 
-fn find_nested<'a>(record: &'a [u8], path: &[u16]) -> Result<Option<&'a [u8]>> {
+pub(super) fn find_nested<'a>(record: &'a [u8], path: &[u16]) -> Result<Option<&'a [u8]>> {
     let Some((first, rest)) = path.split_first() else {
         return Ok(Some(record));
     };
@@ -383,7 +362,7 @@ fn find_nested<'a>(record: &'a [u8], path: &[u16]) -> Result<Option<&'a [u8]>> {
 
 /// Replaces the payload of the record at `path` below `record`, rebuilding
 /// every owning container's length; every other byte is copied exactly.
-fn replace_nested(record: &[u8], path: &[u16], replacement: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn replace_nested(record: &[u8], path: &[u16], replacement: &[u8]) -> Result<Vec<u8>> {
     let Some((first, rest)) = path.split_first() else {
         return rebuild(record, replacement);
     };
@@ -479,6 +458,63 @@ fn corrupted(message: &str) -> Error {
     PackageError::Corrupted(message.into()).into()
 }
 
+/// Change the shape counts of a single-cluster drawing. Never recycle a
+/// removed cell's identity. A producer can reserve more IDs than it uses.
+pub(super) fn resize_drawing(
+    document: &[u8],
+    drawing_id: u32,
+    ids: &std::collections::BTreeSet<u32>,
+    delta: i32,
+) -> Result<(Vec<u8>, u32)> {
+    let refusal = || {
+        Error::Refused(Refusal::UnsupportedElement {
+            element: "table",
+            reason: "the drawing needs a unique cluster with sufficient unused shape identifiers",
+        })
+    };
+    let mut group = drawing_group(document)?;
+    let mut candidates = group
+        .clusters
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, (id, _))| *id == drawing_id);
+    let (index, (_, used)) = candidates.next().ok_or_else(refusal)?;
+    if drawing_id == 0 || candidates.next().is_some() || *used > CLUSTER_SIZE {
+        return Err(refusal());
+    }
+    let base = u32::try_from(index + 1)
+        .ok()
+        .and_then(|n| n.checked_mul(CLUSTER_SIZE))
+        .ok_or_else(refusal)?;
+    if ids.iter().any(|&id| id < base || id - base >= *used) {
+        return Err(refusal());
+    }
+    let first = base.checked_add(*used).ok_or_else(refusal)?;
+    if delta > 0 {
+        *used = used
+            .checked_add_signed(delta)
+            .filter(|v| *v <= CLUSTER_SIZE)
+            .ok_or_else(refusal)?;
+        let end = base
+            .checked_add(*used)
+            .filter(|&id| id <= MAX_SPID)
+            .ok_or_else(refusal)?;
+        group.spid_max = group.spid_max.max(end);
+    }
+    group.csp_saved = group
+        .csp_saved
+        .checked_add_signed(delta)
+        .ok_or_else(refusal)?;
+    Ok((
+        replace_nested(
+            document,
+            &[PP_DRAWING_GROUP, DGG_CONTAINER, FDGG],
+            &group.encode()?,
+        )?,
+        first,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,9 +542,21 @@ mod tests {
 
     #[test]
     fn allocation_follows_registered_and_inserted_drawings() {
-        let document = fdgg(3074, &[(1, 3), (2, 3)]);
+        let retired = fdgg(3074, &[(1, 3), (2, 3)]);
+        let reservation = inventory::allocate_fixture(&retired, &BTreeMap::new()).unwrap();
+        // A high-water mark is not an extra IDCL. All live IDs must
+        // already be covered by the registered clusters.
+        assert_eq!(reservation.spid_base, 3 * 1024);
+        let bytes = slide_record(0x8000_0000, None, reservation).unwrap();
+        let registered =
+            register_inserted_drawings(&retired, &BTreeMap::from([(9, bytes)])).unwrap();
+        assert_eq!(
+            drawing_group(&registered).unwrap().clusters,
+            [(1, 3), (2, 3), (3, 2)]
+        );
+        let document = fdgg(2051, &[(1, 3), (2, 3)]);
         let mut inserted = BTreeMap::new();
-        let first = allocate(&document, &inserted).unwrap();
+        let first = inventory::allocate_fixture(&document, &inserted).unwrap();
         assert_eq!(
             first,
             Allocation {
@@ -517,7 +565,7 @@ mod tests {
             }
         );
         inserted.insert(9, slide_record(0x8000_0000, None, first).unwrap());
-        let second = allocate(&document, &inserted).unwrap();
+        let second = inventory::allocate_fixture(&document, &inserted).unwrap();
         assert_eq!(
             second,
             Allocation {

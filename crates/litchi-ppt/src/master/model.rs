@@ -196,6 +196,20 @@ impl<'a> Main<'a> {
         self.identity
     }
 
+    /// Text defaults stored directly on this master in record order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a parse error if a master style contains invalid levels or properties.
+    pub fn text_styles(&self) -> Result<Vec<crate::TextMasterStyle>> {
+        self.record()
+            .children
+            .iter()
+            .filter(|child| child.record_type == crate::RecordType::TxMasterStyleAtom)
+            .map(|atom| crate::TextMasterStyle::parse(&atom.data, atom.instance))
+            .collect()
+    }
+
     /// The source `MainMaster` record.
     #[must_use]
     pub const fn record(&self) -> &'a Record {

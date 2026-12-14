@@ -121,7 +121,8 @@ fn legacy_animation_direction(
     }
 }
 
-fn legacy_animations(
+fn slide_animations(
+    shapes: &[Shape],
     slide: &litchi_ppt::Slide<'_>,
     index: usize,
     recorder: &mut Recorder<'_>,
@@ -148,6 +149,48 @@ fn legacy_animations(
             return Ok(None);
         },
     };
+    let location = Location::Slide { slide: index };
+    match slide.animation_extension() {
+        Ok(Some(extension)) => {
+            let builds = extension
+                .build_list
+                .as_ref()
+                .is_some_and(|b| !b.builds.is_empty());
+            if builds {
+                recorder.dropped(Category::Animations, location, Reason::NotYetSupported)?;
+            }
+            if let Some(tree) = &extension.time_node
+                && (!tree.children.is_empty()
+                    || tree.behavior.is_some()
+                    || tree.visual_target.is_some()
+                    || !tree.sub_effects.is_empty())
+            {
+                if !builds
+                    && let Some(converted) = super::animation::read_clicks(tree, shapes, animations)
+                    && extension.animation_hash_atom().is_none_or(|stored| {
+                        litchi_ppt::animation::Hash10::from_animations(animations)
+                            .is_ok_and(|hash| hash == stored)
+                    })
+                {
+                    // The legacy fallback and extended tree describe the
+                    // same effects. Never emit both for the same target.
+                    recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+                    recorder.converted(Category::Animations, converted.len() as u64);
+                    return Ok(Some(converted));
+                }
+                recorder.dropped(Category::Animations, location, Reason::NotYetSupported)?;
+            }
+        },
+        Ok(None) => {},
+        Err(
+            error @ (litchi_ppt::Error::Limit { .. }
+            | litchi_ppt::Error::ResourceLimit(_)
+            | litchi_ppt::Error::AllocationFailed(_)
+            | litchi_ppt::Error::Io(_)
+            | litchi_ppt::Error::Ole(_)),
+        ) => return Err(read_error(error)),
+        Err(_) => recorder.dropped(Category::Animations, location, Reason::UnreadableSource)?,
+    }
     for animation in animations {
         let Some(atom) = animation.animation.legacy_atom.as_ref() else {
             recorder.dropped(
@@ -176,7 +219,15 @@ fn legacy_animations(
         sequence.add(converted);
         recorder.converted(Category::Animations, 1);
     }
-    Ok((!sequence.is_empty()).then_some(sequence))
+    if sequence.is_empty() {
+        Ok(None)
+    } else {
+        // Legacy shape records alone cannot establish the complete PowerPoint
+        // timing tree. In particular, several distinct effects share one
+        // PresentationML fallback preset.
+        recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+        Ok(Some(sequence))
+    }
 }
 
 fn attach_equation(shapes: &mut [Shape], shape_id: u32, omml: String) -> bool {
@@ -677,31 +728,6 @@ impl Reader<'_, '_, '_> {
             let defaults = title
                 .and_then(|t| t.2.as_ref())
                 .or(master_headers[master].0.as_ref());
-            let role = if title.is_some() {
-                LayoutRole::Title
-            } else {
-                layout_role(atom.geometry)
-            };
-            let layout = if let Some(title) = title {
-                title.1
-            } else if let Some(&layout) = layout_for_role.get(&(master, role)) {
-                layout
-            } else {
-                let shapes = layout_placeholders(&deck.masters[master].shapes, role);
-                let layouts = &mut deck.masters[master].layouts;
-                layouts.push(Layout {
-                    name: Some(role_name(role).to_owned()),
-                    role,
-                    shapes,
-                    background: None,
-                    hide_master_shapes: false,
-                });
-                self.recorder.converted(Category::MastersLayouts, 1);
-                let index = layouts.len() - 1;
-                layout_for_role.insert((master, role), index);
-                index
-            };
-
             self.scheme = if atom.follow_master_scheme {
                 scheme_from_record(
                     inventory
@@ -733,6 +759,73 @@ impl Reader<'_, '_, '_> {
                     number: Some(number),
                 },
             )?;
+            // [MS-PPT] 2.13.25 assigns 0x10 to a blank layout. Only
+            // use it for the all-empty hint list without a newer binding.
+            let native = slide.layout().filter(|_| {
+                slide
+                    .record()
+                    .find_child(RecordType::RoundTripContentMasterId12Atom)
+                    .is_none()
+            });
+            let role = if title.is_some() {
+                LayoutRole::Title
+            } else if native.is_some_and(|l| {
+                l.geometry == litchi_ppt::writer::spec::SlideLayoutType::Blank
+                    && l.placeholders == [0; 8]
+            }) {
+                LayoutRole::Blank
+            } else {
+                layout_role(atom.geometry)
+            };
+            // The legacy mapping for SL_TwoColumnsRow cannot express
+            // its three content slots in the generated blank layout.
+            if role == LayoutRole::Blank && atom.geometry == 0x0D {
+                self.recorder.degraded(
+                    Category::MastersLayouts,
+                    Location::Slide { slide: index },
+                    Reason::Approximated,
+                )?;
+            }
+            let title_pair = if title.is_none()
+                && native.is_some_and(|l| {
+                    l.geometry == litchi_ppt::writer::spec::SlideLayoutType::TitleSlide
+                        && l.placeholders == [15, 16, 0, 0, 0, 0, 0, 0]
+                }) {
+                title_bounds(&shapes, &deck.masters[master].shapes)
+            } else {
+                None
+            };
+            let key = (master, role, title_pair.is_some());
+            let layout = if let Some(title) = title {
+                title.1
+            } else if let Some(&layout) = layout_for_role.get(&key) {
+                layout
+            } else {
+                let source = &deck.masters[master].shapes;
+                let shapes = if let Some(bounds) = title_pair {
+                    self.recorder.degraded(
+                        Category::MastersLayouts,
+                        Location::Slide { slide: index },
+                        Reason::Approximated,
+                    )?;
+                    title_placeholders(source, bounds)
+                } else {
+                    layout_placeholders(source, role)
+                };
+                let layouts = &mut deck.masters[master].layouts;
+                layouts.push(Layout {
+                    name: Some(role_name(role).to_owned()),
+                    role,
+                    shapes,
+                    background: None,
+                    hide_master_shapes: false,
+                });
+                self.recorder.converted(Category::MastersLayouts, 1);
+                let index = layouts.len() - 1;
+                layout_for_role.insert(key, index);
+                index
+            };
+
             while let Some(equation) = equations.next_if(|equation| equation.slide() == index) {
                 let native = match equation.equation_native() {
                     Ok(native) => native,
@@ -827,7 +920,7 @@ impl Reader<'_, '_, '_> {
                 .collect::<Vec<_>>();
             self.recorder
                 .converted(Category::Comments, comments.len() as u64);
-            let animations = legacy_animations(slide, index, self.recorder)?;
+            let animations = slide_animations(&shapes, slide, index, self.recorder)?;
             let hidden = timing.as_ref().is_some_and(|timing| timing.hidden);
             deck.slides.push(Slide {
                 hide_master_shapes: !atom.follow_master_objects,
@@ -2249,7 +2342,7 @@ impl Reader<'_, '_, '_> {
         };
         if matches!(
             info.transition_type,
-            TransitionType::Comb | TransitionType::Box
+            TransitionType::Comb | TransitionType::Box | TransitionType::Cover
         ) {
             exact = false;
         }
@@ -2489,6 +2582,48 @@ fn placeholder_kind(kind: litchi_ppt::PlaceholderKind) -> Option<PlaceholderKind
         K::VerticalObject => PlaceholderKind::VerticalObject,
         K::Picture => PlaceholderKind::Picture,
     })
+}
+
+/// A title slide without a title master can still have a positioned
+/// centered title and subtitle. Require both slots and both inherited
+/// styles before synthesizing their layout.
+fn title_bounds(shapes: &[Shape], master: &[Shape]) -> Option<[Xfrm; 2]> {
+    fn unique(shapes: &[Shape], kind: PlaceholderKind) -> Option<&Shape> {
+        let mut matches = shapes
+            .iter()
+            .filter(|shape| shape.placeholder.is_some_and(|p| p.kind == kind));
+        let only = matches.next()?;
+        matches.next().is_none().then_some(only)
+    }
+    unique(master, PlaceholderKind::Title)?;
+    unique(master, PlaceholderKind::Body)?;
+    Some([
+        unique(shapes, PlaceholderKind::CenterTitle)?.xfrm?,
+        unique(shapes, PlaceholderKind::SubTitle)?.xfrm?,
+    ])
+}
+
+fn title_placeholders(master: &[Shape], bounds: [Xfrm; 2]) -> Vec<Shape> {
+    // Inherit styles and prompt text from the master. The slide contributes
+    // only its geometry, never its content or click targets.
+    let mut shapes = layout_placeholders(master, LayoutRole::TitleAndContent);
+    for shape in &mut shapes {
+        if let Some(placeholder) = &mut shape.placeholder {
+            match placeholder.kind {
+                PlaceholderKind::Title => {
+                    placeholder.kind = PlaceholderKind::CenterTitle;
+                    shape.xfrm = Some(bounds[0]);
+                },
+                PlaceholderKind::Body => {
+                    placeholder.kind = PlaceholderKind::SubTitle;
+                    placeholder.index = 1;
+                    shape.xfrm = Some(bounds[1]);
+                },
+                _ => {},
+            }
+        }
+    }
+    shapes
 }
 
 /// Layout placeholders derived from the master's: title and body, plus the
