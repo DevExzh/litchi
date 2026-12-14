@@ -48,11 +48,11 @@ pptx	ppt	powerpoint-encrypted	error	the source is encrypted and requires a passw
 pptx	ppt	powerpoint-fonts-math-handout	117760	adc2ff731a9d7700
 pptx	ppt	powerpoint-ink-replay	12288	a0f235fed7cb5c61
 pptx	ppt	powerpoint-ink-stroke	12288	17ffa7eecc7bb3b9
-pptx	ppt	powerpoint-master-motion	301056	e953d0da33caa1d7
+pptx	ppt	powerpoint-master-motion	301056	94ec98a6ece99cf7
 pptx	ppt	powerpoint-media-objects	33792	062f93786ed29fd9
 pptx	ppt	powerpoint-modern-media	215040	3efb8fa22e276672
-pptx	ppt	powerpoint-navigation-review	24064	001f7351e6eb871c
-pptx	ppt	powerpoint-text-table	19968	aa8cba05b8af2820
+pptx	ppt	powerpoint-navigation-review	24064	d61656a68b2e7698
+pptx	ppt	powerpoint-text-table	19968	f22a5712f1f9c578
 pptx	ppt	powerpoint-visual-objects	121856	93df912378429415
 xls	xlsb	excel-chart-families	22155	1872c91326884941
 xls	xlsb	excel-conditional-drawings	6043	cb0deded00bd0608
