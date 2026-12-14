@@ -9,8 +9,8 @@
 
 use super::{
     CpTable, FcRun, MAX_TEXT_UNITS, PLCFBKF, PLCFBKL, PLCFFLD_MOM, PLCFSED, PapxRun, Result,
-    RevisionEditor, align2, append_table_block, containing_piece, corrupted, delete_piece_range,
-    fib_pair, insert_piece, read_units, slice, u16_at, u32_at,
+    RevisionEditor, SectionBounds, align2, append_table_block, containing_piece, corrupted,
+    delete_piece_range, fib_pair, insert_piece, read_units, slice, u16_at, u32_at,
 };
 use crate::parts::fib::FileInformationBlock;
 use crate::parts::styles::StyleSheet;
@@ -421,8 +421,18 @@ impl RevisionEditor {
         Ok(())
     }
 
+    fn require_section_source(&self) -> Result<()> {
+        if self.section_bounds == SectionBounds::InvalidSource {
+            return Err(corrupted(
+                "section edit requires valid original FIB, text and formatting bounds",
+            ));
+        }
+        Ok(())
+    }
+
     /// The sections, as (start CP, end CP, SEPX SPRMs), in order.
     pub(crate) fn sections(&self) -> Result<Vec<(u32, u32, Vec<u8>)>> {
+        self.require_section_source()?;
         let Some(table) = self.cp_tables.iter().find(|table| table.index == PLCFSED) else {
             return Ok(Vec::new());
         };
@@ -441,6 +451,20 @@ impl RevisionEditor {
         Ok(output)
     }
 
+    /// Remember admission before staging anything. An invalid source only
+    /// prevents section rewrites, not unrelated body edits.
+    pub(crate) fn begin_section_scope(&mut self, original: SectionBounds) {
+        self.section_bounds = match original {
+            SectionBounds::Unchecked
+                if validate_section_streams(&self.word, &self.table).is_err() =>
+            {
+                SectionBounds::InvalidSource
+            },
+            SectionBounds::Unchecked => SectionBounds::ValidSource,
+            checked => checked,
+        };
+    }
+
     /// Point section `index` at a new SEPX holding `grpprl`, appended to the
     /// `WordDocument` stream; the old SEPX bytes stay unreferenced.
     pub(crate) fn set_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
@@ -454,12 +478,11 @@ impl RevisionEditor {
     /// Append the native SEPX and the directory of CP tables in their historical
     /// order. Callers either discard this editor on failure or work on a clone.
     pub(crate) fn append_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
-        // Extending cbMac must not make previously ignored formatting
-        // or text visible. Validate the source before its first extension.
-        if !self.section_rewritten && !self.changed {
-            validate_section_streams(&self.word, &self.table)?;
+        if self.section_bounds == SectionBounds::Unchecked {
+            self.begin_section_scope(SectionBounds::Unchecked);
         }
-        self.section_rewritten = true;
+        self.require_section_source()?;
+        self.section_bounds = SectionBounds::Rewritten;
         let _ = papx_grpprl(grpprl)?;
         let length = u16::try_from(grpprl.len()).map_err(|_error| corrupted("SEPX too long"))?;
         let fc = align2(self.word.len())?;
@@ -539,12 +562,39 @@ fn remove_entries(table: &mut CpTable, start: u32, end: u32, record_size: usize)
     Ok(())
 }
 
+fn validate_sepx(stream: &[u8], fib: &[u8], table: &[u8]) -> Result<()> {
+    let (start, len) = fib_pair(fib, PLCFSED)?;
+    if len == 0 {
+        return Ok(());
+    }
+    // Plcfsed holds n+1 character positions, followed by n 12-byte SEDs.
+    let data = slice(table, start, len, "Plcfsed")?;
+    if data.len() < 4 || !(data.len() - 4).is_multiple_of(16) {
+        return Err(corrupted("invalid Plcfsed size"));
+    }
+    let count = (data.len() - 4) / 16;
+    for record in data[(count + 1) * 4..].chunks_exact(12) {
+        let fc = u32_at(record, 2)?;
+        if fc == u32::MAX {
+            continue;
+        }
+        let sepx = stream
+            .get(fc as usize..)
+            .ok_or_else(|| corrupted("SEPX exceeds cbMac"))?;
+        let size = u16_at(sepx, 0)?;
+        if size > i16::MAX as u16 || usize::from(size) + 2 > sepx.len() {
+            return Err(corrupted("invalid SEPX extent within cbMac"));
+        }
+    }
+    Ok(())
+}
+
 /// Check the serialized references against the meaningful prefix of
 /// WordDocument ([MS-DOC] 2.5.4), independently of the editor's cached runs.
 pub(super) fn validate_section_streams(word: &[u8], table: &[u8]) -> Result<()> {
     use crate::parts::piece_table::PieceTable;
     use crate::tracked_revision::codec::{
-        CLX, FIB_CCP_TEXT, PLCFBTE_CHPX, PLCFBTE_PAPX, parse_bte,
+        CLX, FIB_CCP_TEXT, FIB_FC_LCB, PLCFBTE_CHPX, PLCFBTE_PAPX, parse_bte,
     };
 
     let limit = u32_at(word, 64)?;
@@ -557,6 +607,18 @@ pub(super) fn validate_section_streams(word: &[u8], table: &[u8]) -> Result<()> 
         if u32_at(fib, 64)? != limit {
             return Err(corrupted("attached glossary has a different cbMac"));
         }
+        let pairs = usize::from(u16_at(fib, FIB_FC_LCB - 2)?);
+        let header_end = FIB_FC_LCB + pairs * 8;
+        if pairs <= CLX
+            || header_end > fib.len()
+            || (offset == 0 && glossary != 0 && header_end > glossary)
+            || (offset != 0 && (u16_at(fib, 10)? & 2 == 0 || u16_at(fib, 8)? != 0))
+        {
+            return Err(corrupted("invalid or truncated section FIB"));
+        }
+        // Each SED has its own absolute offset into WordDocument. Check
+        // every section, including those not addressed by this edit.
+        validate_sepx(stream, fib, table)?;
         for index in [PLCFBTE_CHPX, PLCFBTE_PAPX] {
             let (_, pages) = parse_bte(fib, table, index)?;
             if pages.iter().any(|&page| page >= limit / 512) {
@@ -604,6 +666,28 @@ mod section_bounds_tests {
             Limits::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn section_publication_checks_the_attached_glossary_sepx() {
+        let mut edit = RevisionEditor::open(
+            include_bytes!("../../../../../test-data/microsoft-office/word/word-glossary.dot")
+                .to_vec(),
+            Limits::default(),
+        )
+        .unwrap();
+        edit.append_section_grpprl(0, &[0x0a, 0x30, 1]).unwrap();
+        let glossary = usize::from(u16_at(&edit.word, 8).unwrap()) * 512;
+        let (start, size) = fib_pair(&edit.word[glossary..], PLCFSED).unwrap();
+        assert_eq!(size, 20);
+        // A one-section Plcfsed has two CPs followed by one SED.
+        put_u32(
+            &mut edit.table,
+            start as usize + 10,
+            edit.word.len() as u32 - 1,
+        )
+        .unwrap();
+        assert!(edit.commit().is_err());
     }
 
     #[test]

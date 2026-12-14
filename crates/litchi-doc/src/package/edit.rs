@@ -100,6 +100,7 @@ impl EditOptions {
 impl EditProfile {
     fn from_snapshot(snapshot: &body_text::Snapshot) -> Self {
         Self {
+            section_bounds: snapshot.section_bounds,
             revision_limits: snapshot.revision_limits(),
             transaction_limits: snapshot.transaction_limits(),
             protection_policy: snapshot.protection_policy(),
@@ -265,7 +266,7 @@ pub struct ProfiledOpen<'a> {
 #[cfg(feature = "performance-diagnostics")]
 impl<'a> DeferredOpenState for ProfiledOpen<'a> {
     fn open(&mut self, package: &Package, options: &EditOptions) -> Result<body_text::Edit> {
-        let snapshot = body_text::Snapshot::open_bounded_profiled_with_cfb_observer(
+        let mut snapshot = body_text::Snapshot::open_bounded_profiled_with_cfb_observer(
             package.to_bytes().map_err(Error::Package)?,
             options.revision_limits,
             options.transaction_limits,
@@ -275,6 +276,9 @@ impl<'a> DeferredOpenState for ProfiledOpen<'a> {
             &mut *self.cfb_observer,
         )
         .map_err(Error::from)?;
+        if let Some(profile) = &package.edit_profile {
+            snapshot.section_bounds = profile.section_bounds;
+        }
         snapshot
             .edit_with_options(options.clone())
             .map_err(Error::from)
@@ -1060,9 +1064,12 @@ impl Package {
         }
         let bytes = self.to_bytes().map_err(Error::Package)?;
         // `options` carry this package's source limits (`body_snapshot`).
-        let snapshot =
+        let mut snapshot =
             body_text::Snapshot::from_package_bytes(bytes, options.clone(), self.strict_document)
                 .map_err(Error::from)?;
+        if let Some(profile) = &self.edit_profile {
+            snapshot.section_bounds = profile.section_bounds;
+        }
         *memo() = Some((options, snapshot.clone()));
         Ok(snapshot)
     }
@@ -1095,7 +1102,13 @@ impl Package {
     /// This package retaining `options` as its edit profile, as a scoped
     /// family commit publishes it.
     pub(crate) fn with_edit_options(self, options: &EditOptions) -> Self {
+        let section_bounds = self
+            .edit_profile
+            .as_ref()
+            .map(|p| p.section_bounds)
+            .unwrap_or_default();
         self.with_edit_profile(EditProfile {
+            section_bounds,
             revision_limits: options.revision_limits,
             transaction_limits: options.transaction_limits,
             protection_policy: options.protection_policy.clone(),

@@ -960,3 +960,95 @@ fn libreoffice_probe_files() {
         .unwrap();
     write("lists-edited", &edited);
 }
+
+#[test]
+fn section_and_character_edits_in_either_order_keep_the_final_pages_in_bounds() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    for name in [
+        "ole/doc/NoHeadFoot.doc",
+        "ole/doc/HeaderFooterUnicode.doc",
+        "microsoft-office/word/word-glossary.dot",
+    ] {
+        let source = open(name);
+        for path in ["/body/p[1]", "/body/p[1]/r[1]"] {
+            for section_first in [false, true] {
+                let mut title = BatchItem::new("set");
+                title.path = Some("/section[1]".into());
+                title.props = Some(Props::new().with(Key::wire("titlePage"), true));
+                let mut bold = BatchItem::new("set");
+                bold.path = Some(path.into());
+                bold.props = Some(Props::new().with(Key::wire("bold"), true));
+                let mut edits = [title, bold];
+                if !section_first {
+                    edits.reverse();
+                }
+                let file = source.batch(&edits, BatchMode::Atomic).unwrap().into_file();
+                let bytes = file.to_bytes().unwrap();
+                let doc = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+                assert_eq!(
+                    doc.fib().word_document_size().unwrap() as usize,
+                    doc.word_document().len(),
+                    "{name} {path}"
+                );
+                let visible = reopen(&file);
+                assert_eq!(
+                    prop(&visible, "/body/p[1]/r[1]", "bold").as_deref(),
+                    Some("true")
+                );
+                assert_eq!(
+                    prop(&visible, "/section[1]", "titlePage").as_deref(),
+                    Some("true")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_earlier_character_edit_cannot_admit_excluded_section_or_paragraph_bytes() {
+    use litchi_core::Position;
+    use litchi_doc::body_text::{CharacterProperty, SectionValue, TextTarget};
+    use litchi_ops::Key;
+    // The first file excludes its PAPX page. Its SEPX pointer is absent.
+    let mut pap = fixture("ole/doc/NoHeadFoot.doc");
+    pap[576..580].copy_from_slice(&3072u32.to_le_bytes());
+    pap[13733..13737].copy_from_slice(&u32::MAX.to_le_bytes());
+    // The second file's unselected SEPX starts at cbMac, after the
+    // selected section's still-valid page setup.
+    let mut sepx = fixture("poi/test-data/document/Bug53453Section.doc");
+    sepx[576..580].copy_from_slice(&3636u32.to_le_bytes());
+    sepx[4148..4167].copy_from_slice(&[
+        17, 0, 0x1c, 0x50, 27, 0, 0x11, 0x30, 1, 0x0e, 0x30, 2, 0x19, 0x30, 1, 0x0b, 0x50, 1, 0,
+    ]);
+    for input in [pap, sepx] {
+        let package = litchi_doc::Package::from_bytes(&input).unwrap();
+        let source = open_bytes(input.clone()).unwrap();
+        for first in [false, true] {
+            let mut edit = package.edit().unwrap();
+            let index = Position::new(0);
+            if first {
+                edit.set_character_property(
+                    TextTarget::body_paragraph(index),
+                    CharacterProperty::Bold,
+                    true,
+                )
+                .unwrap();
+            }
+            assert!(
+                edit.set_section_values(index, &[SectionValue::RightToLeft(true)])
+                    .is_err()
+            );
+            let err = source
+                .edit(|tx| {
+                    if first {
+                        tx.set("/body/p[1]", props! {Key::wire("bold")=>true})?;
+                    }
+                    tx.set("/section[1]", props! {Key::wire("direction")=>"rtl"})?;
+                    Ok::<_, litchi_ops::Error>(())
+                })
+                .unwrap_err();
+            assert_eq!(err.code(), Code::CorruptFile);
+            assert!(source.to_bytes().unwrap() == input);
+        }
+    }
+}
