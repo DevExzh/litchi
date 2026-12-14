@@ -1718,3 +1718,68 @@ fn resetting_an_explicit_underline_reports_the_conflict_with_inherited_formattin
             Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting));
     }
 }
+
+#[test]
+fn underline_before_a_character_style_is_ambiguous_even_after_a_reset() {
+    use litchi_doc::writer::stylesheet::StyleDefinition;
+    use litchi_doc::{Builder, CharacterFormatting, ParagraphFormatting, StyleKind};
+    let mut builder = Builder::new();
+    // Character style 15 does not supply an underline. The paragraph
+    // style has a wave, while Writer keeps the direct thick line.
+    builder
+        .add_style(StyleDefinition::new(StyleKind::Character, "Emphasis"))
+        .unwrap();
+    let style_index = Some(
+        builder
+            .add_style(
+                StyleDefinition::new(StyleKind::Paragraph, "Wave")
+                    .with_property_sets(vec![16u16.to_le_bytes().to_vec(), vec![0x3e, 0x2a, 11]]),
+            )
+            .unwrap(),
+    );
+    let format = CharacterFormatting {
+        bold: Some(true),
+        italic: Some(true),
+        font_size: Some(32),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(
+            vec![("Check these marked words.".into(), format)],
+            ParagraphFormatting {
+                style_index,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    let marker = [10, 0x35, 8, 1, 0x36, 8, 1, 0x43, 0x4a, 32, 0];
+    let at = bytes
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .unwrap();
+    for prefix in [&[0x33, 0x2a, 0][..], &[0x32, 0x2a, 0], &[]] {
+        let group = [prefix, &[0x3e, 0x2a, 6, 0x30, 0x4a, 15, 0]].concat();
+        bytes[at] = group.len() as u8;
+        bytes[at + 1..][..group.len()].copy_from_slice(&group);
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        assert!(
+            matches!(convert(&bytes,FileFormat::Docx,&strict),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
+        );
+        let ordinary = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+        assert!(
+            ordinary
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::CharacterFormatting)
+        );
+        let package = litchi_docx::Package::from_bytes(&ordinary.output).unwrap();
+        assert_eq!(
+            package.document().unwrap().paragraphs().unwrap()[0]
+                .text()
+                .unwrap(),
+            "Check these marked words."
+        );
+    }
+}

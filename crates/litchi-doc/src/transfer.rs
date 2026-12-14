@@ -131,6 +131,9 @@ impl crate::Document {
         let mut ranges = Vec::new();
         let mut base = None;
         let mut any_change = false;
+        // Report uncertain ordering separately from the formatting used
+        // for ordinary export, so the finding cannot split or restyle text.
+        let mut uncertain_order = false;
         for (range, group) in groups() {
             let modifiers = Grpprl::parse(group)?;
             let relevant = inherited_adjustment
@@ -159,12 +162,16 @@ impl crate::Document {
                     },
                 };
                 adjustment = baseline;
-                let mut explicit_line_or_style = false;
+                let mut direct_line = false;
+                let mut selected_style = false;
                 let mut conflict = false;
                 let mut after_reset = false;
                 for sp in modifiers.iter().filter(|sp| get_sprm_type(sp.opcode) == 2) {
                     if sp.opcode == SPRM_C_ISTD {
-                        explicit_line_or_style = true;
+                        // Writer can keep an earlier direct KUL when the
+                        // selected style has no underline of its own.
+                        uncertain_order |= direct_line || after_reset;
+                        selected_style = true;
                         adjustment = baseline;
                         if let Some((styles, id)) = self.stylesheet().zip(sp.operand_word()) {
                             for c in
@@ -176,16 +183,21 @@ impl crate::Document {
                     } else {
                         match get_sprm_operation(sp.opcode) {
                             0x3e => {
+                                let line = sp.operand_byte().and_then(UnderlineStyle::from_wire);
+                                uncertain_order |= selected_style && line.is_none();
                                 if after_reset {
+                                    // Only the simple reset followed by one
+                                    // known line is independent of the other
+                                    // modifiers. Even a colour before that line
+                                    // can attach to a different item in Writer.
+                                    uncertain_order |= modifiers.iter().nth(2).is_some();
                                     // A matching style can suppress the new
                                     // line and reintroduce its inherited colour.
-                                    let line =
-                                        sp.operand_byte().and_then(UnderlineStyle::from_wire);
                                     conflict |= line.is_none()
                                         || (line != Some(UnderlineStyle::None)
                                             && line == adjustment.underline);
                                 }
-                                explicit_line_or_style = true;
+                                direct_line = true;
                                 adjustment.apply(&sp);
                             },
                             reset @ (0x32 | 0x33) => {
@@ -194,7 +206,7 @@ impl crate::Document {
                                 // Keep the inline projection in that case.
                                 after_reset = true;
                                 conflict |= reset == 0x33 && adjustment.unresolved;
-                                conflict |= explicit_line_or_style
+                                conflict |= (direct_line || selected_style)
                                     && [baseline.underline, adjustment.underline]
                                         .into_iter()
                                         .flatten()
@@ -230,7 +242,11 @@ impl crate::Document {
             }
         }
         if !any_change {
-            return Ok(Vec::new());
+            return Ok(if uncertain_order {
+                vec![(run.clone(), true)]
+            } else {
+                Vec::new()
+            });
         }
         let mut parts = Vec::with_capacity(ranges.len());
         let text = run.text()?;
@@ -255,8 +271,11 @@ impl crate::Document {
                 start = end;
             }
         }
-        if start != text.len() {
-            return Ok(Vec::new());
+        if start != text.len() || parts.is_empty() {
+            return Ok(vec![(run.clone(), true)]);
+        }
+        if uncertain_order {
+            parts[0].1 = true;
         }
         Ok(parts)
     }
