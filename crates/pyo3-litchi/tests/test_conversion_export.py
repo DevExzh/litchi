@@ -52,6 +52,13 @@ class ConversionExportTests(unittest.TestCase):
         with self.assertRaisesRegex(L.LitchiError, "ImplicitEastAsianSize"):
             source.convert_to("docx", on_loss=L.OnLoss.Fail, verify_output=False)
 
+    def test_strict_word_unterminated_colour_entry(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi {\colortbl;\red255\green0\blue0}Alpha {\cf1 beta} gamma}")
+        for target in ("docx", "doc"):
+            self.assertFalse(source.convert_to(target).report.findings)
+            with self.assertRaisesRegex(L.LitchiError, "UnterminatedColorEntry"):
+                source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
+
     def test_rtf_unicode_fallback_visibility(self) -> None:
         source = L.open_bytes(br"{\rtf1\ansi {\uc1 A\u233\v HiddenText}Visible}")
         for target in (L.FileFormat.Doc, L.FileFormat.Docx):

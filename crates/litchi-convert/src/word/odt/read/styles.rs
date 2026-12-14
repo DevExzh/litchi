@@ -236,7 +236,8 @@ impl<'a> Catalog<'a> {
         } else {
             None
         };
-        budget.insert(
+        insert_definition(
+            budget,
             &mut self.entries,
             (family, name, if common { Part::Common } else { scope(n) }),
             Entry {
@@ -245,6 +246,8 @@ impl<'a> Catalog<'a> {
                 run,
                 para,
             },
+            Category::Styles,
+            rec,
         )?;
         Ok(())
     }

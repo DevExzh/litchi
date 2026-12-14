@@ -517,6 +517,12 @@ pub enum Reason {
     ImplicitPageSize,
     /// The selected page layout leaves its margins to the application.
     ImplicitPageMargins,
+    /// A second definition would make selection of the source style ambiguous.
+    DuplicateStyleName,
+    /// The final RTF colour lacks its terminating semicolon.
+    UnterminatedColorEntry,
+    /// The page leaves less than one inch for body text in at least one direction.
+    InsufficientTextArea,
     /// The source leaves the text font family to the application.
     ImplicitFontFamily,
     /// The source leaves the text size to the application.

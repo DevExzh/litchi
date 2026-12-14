@@ -68,6 +68,12 @@ or `ImplicitWritingDirection`. Specify either `fo:margin` alone or all four
 individual side margins. Mixing these forms can change the page layout
 in different readers and produces `ImplicitPageMargins`.
 
+For both ODT and RTF, leave at least one inch (2.54 cm) of body text
+space in each direction after margins and any gutter. Smaller areas can
+change pagination or hide text and produce `InsufficientTextArea`.
+Keep ODT style names unique within each family and part to avoid
+`DuplicateStyleName`. Different families can share a name.
+
 Use lower-case units such as `1in`, `2.54cm`, `25.4mm` or `72pt` for
 ODT page dimensions and margins. Strict export checks the original
 spelling. A leading plus sign, surrounding whitespace or exponent notation
@@ -88,6 +94,8 @@ exporting. A collapsed space can shift the visible line.
 
 For RTF, `ImplicitEastAsianSize` means an East Asian run lacks an explicit
 font size. Set the size again after a plain formatting reset.
+End each colour table entry with a semicolon. Strict export reports
+`UnterminatedColorEntry` when a reader could discard the last colour.
 
 For both ODT and RTF, the verified text profile requires a visible Latin,
 Greek or Cyrillic letter in each paragraph, including each table-cell

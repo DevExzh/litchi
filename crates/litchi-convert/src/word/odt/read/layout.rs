@@ -163,7 +163,14 @@ impl<'a> Reader<'a, '_, '_> {
             levels,
             name: Some(name.into()),
         });
-        self.budget.insert(&mut self.list_defs, name, index)?;
+        insert_definition(
+            &mut self.budget,
+            &mut self.list_defs,
+            name,
+            index,
+            Category::Numbering,
+            self.rec,
+        )?;
         Ok(())
     }
 

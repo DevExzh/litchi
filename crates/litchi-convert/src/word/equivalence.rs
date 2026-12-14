@@ -25,6 +25,8 @@ pub(super) struct SourceDefaults {
     pub(super) kerning: bool,
     #[cfg(feature = "rtf")]
     pub(super) implicit_asian_size: bool,
+    #[cfg(feature = "rtf")]
+    pub(super) unterminated_color: bool,
 }
 
 impl SourceDefaults {
@@ -37,6 +39,11 @@ impl SourceDefaults {
     fn verify(&self, source: FileFormat, doc: &Document, rec: &mut Recorder<'_>) -> Result<()> {
         let issue = match source {
             #[cfg(feature = "rtf")]
+            FileFormat::Rtf if self.unterminated_color => Some((
+                Category::CharacterFormatting,
+                Reason::UnterminatedColorEntry,
+            )),
+            #[cfg(feature = "rtf")]
             FileFormat::Rtf if self.implicit_asian_size => {
                 Some((Category::CharacterFormatting, Reason::ImplicitEastAsianSize))
             },
@@ -46,6 +53,12 @@ impl SourceDefaults {
         };
         if let Some((category, reason)) = issue {
             rec.degraded(category, Location::Document, reason)?;
+        } else if doc.sections.iter().any(|s| !sufficient_text_area(&s.props)) {
+            rec.degraded(
+                Category::Sections,
+                Location::Document,
+                Reason::InsufficientTextArea,
+            )?;
         } else if doc.body.iter().any(implicit_script) {
             rec.degraded(
                 Category::CharacterFormatting,
@@ -106,6 +119,24 @@ impl SourceDefaults {
 }
 
 type Check<T> = std::result::Result<T, Category>;
+
+// Even when each measurement round-trips exactly, consumers can clamp
+// nearly empty pages differently. Require an inch in both dimensions in
+// the resolved single-section layout. Subtract each margin separately so
+// oversized or overlapping margins cannot wrap into a usable extent.
+fn sufficient_text_area(props: &SectionProps) -> bool {
+    const ONE_INCH: u32 = 1440;
+    let width = props
+        .page_width
+        .saturating_sub(props.margin_left)
+        .saturating_sub(props.margin_right)
+        .saturating_sub(props.gutter);
+    let height = props
+        .page_height
+        .saturating_sub(props.margin_top.unsigned_abs())
+        .saturating_sub(props.margin_bottom.unsigned_abs());
+    width >= ONE_INCH && height >= ONE_INCH
+}
 
 // A paragraph without a strong letter can select the UI locale's Asian
 // or complex-script formatting. Neither source profile currently admits a

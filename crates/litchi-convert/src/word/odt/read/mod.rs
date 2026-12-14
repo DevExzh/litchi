@@ -89,6 +89,24 @@ fn emu(value: &str) -> Option<i64> {
     Some(parse_length(value)?.emu()?.value)
 }
 
+// Use the index's actual lookup key, including family and part for
+// automatic styles. Reuse the budgeted insertion so checking uniqueness
+// needs no additional set, even for an unused definition.
+fn insert_definition<K: Eq + std::hash::Hash, V>(
+    budget: &mut Budget,
+    map: &mut HashMap<K, V>,
+    key: K,
+    value: V,
+    category: Category,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    let previous = budget.insert(map, key, value)?;
+    if previous.is_some() && rec.options().on_loss == crate::OnLoss::Fail {
+        rec.degraded(category, Location::Document, Reason::DuplicateStyleName)?;
+    }
+    Ok(())
+}
+
 fn open_options(rec: &Recorder<'_>) -> Result<litchi_odf_common::OpenOptions> {
     use litchi_odf_common::{OpenOptions, SourceLimits};
     let lim = rec.options().reopen_limits;
@@ -331,7 +349,14 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                     .attribute((SVGNS, "font-family"))
                                     .unwrap_or(name)
                                     .trim_matches('\'');
-                                self.budget.insert(&mut self.styles.fonts, name, family)?;
+                                insert_definition(
+                                    &mut self.budget,
+                                    &mut self.styles.fonts,
+                                    name,
+                                    family,
+                                    Category::Fonts,
+                                    self.rec,
+                                )?;
                                 if let Ok(mut face) = Font::new(family) {
                                     let generic = match definition
                                         .raw
@@ -373,7 +398,14 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                 self.masters.push(definition);
                             },
                             (STYLENS, "page-layout") => {
-                                self.budget.insert(&mut self.layouts, name, definition)?;
+                                insert_definition(
+                                    &mut self.budget,
+                                    &mut self.layouts,
+                                    name,
+                                    definition,
+                                    Category::Sections,
+                                    self.rec,
+                                )?;
                             },
                             (
                                 TEXTNS,

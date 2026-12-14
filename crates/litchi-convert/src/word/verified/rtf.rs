@@ -381,6 +381,7 @@ impl Rendering {
         // indexing additional automatic entries, so a resolved RGB value
         // alone cannot establish the meaning of a later reference.
         let colors = raw.color_table();
+        self.defaults.unterminated_color = colors.has_unterminated_entry();
         if (1..colors.colors().len()).any(|i| colors.is_automatic(i as u16)) {
             self.uncertain.insert(Category::CharacterFormatting);
         }

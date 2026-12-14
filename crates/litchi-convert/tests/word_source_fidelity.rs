@@ -2153,3 +2153,124 @@ fn signed_zero_respects_the_margin_type_and_styles_cannot_combine_duplicate_prop
         }
     }
 }
+
+#[test]
+fn repeated_style_names_are_scoped_by_family_and_part() {
+    use litchi_convert::Reason;
+
+    let document = odt_with_declared_defaults("Apple");
+    let insert = |other: &str| {
+        document.replacen(
+            r#"<s:style s:name="Body""#,
+            &format!(r#"{other}<s:style s:name="Body""#),
+            1,
+        )
+    };
+    let first = r#"<s:style s:name="Body" s:family="paragraph"><s:text-properties f:font-size="20pt"/></s:style>"#;
+    let duplicate = insert(first);
+    let different_family = insert(&first.replace("paragraph", "text"));
+    for target in [F::Doc, F::Docx] {
+        require_default_refusal(duplicate.as_bytes(), target, Reason::DuplicateStyleName);
+        let normal = |s: &str| {
+            convert(s.as_bytes(), target, &Options::new())
+                .unwrap()
+                .output
+        };
+        assert_eq!(normal(&document), normal(&duplicate));
+        convert(
+            different_family.as_bytes(),
+            target,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn repeated_list_style_and_font_face_names_are_ambiguous_even_when_unused() {
+    use litchi_convert::Reason;
+    let document = odt_with_declared_defaults("Apple");
+    let list = r#"<t:list-style s:name="L"><t:list-level-style-number t:level="1" s:num-format="1" s:num-suffix="."/></t:list-style>"#;
+    let face = r#"<s:font-face s:name="Face" v:font-family="Arial"/>"#;
+    let lists = document.replace(
+        "</office:automatic-styles>",
+        &format!("{list}{list}</office:automatic-styles>"),
+    );
+    let faces = document.replace(
+        "<office:automatic-styles",
+        &format!(
+            "<office:font-face-decls>{face}{face}</office:font-face-decls><office:automatic-styles"
+        ),
+    );
+    for (src, category) in [(lists, Category::Numbering), (faces, Category::Fonts)] {
+        let error = convert(
+            src.as_bytes(),
+            F::Docx,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&error, Error::LossRefused { finding } if finding.category == category && finding.reason == Reason::DuplicateStyleName),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn unterminated_colour_entries_are_retained_only_for_permissive_import() {
+    use litchi_convert::Reason;
+    for (entry, index) in [
+        (r"\red255\green0\blue0", 1),
+        // The missing delimiter is a property of the table even when
+        // the visible run selects an earlier entry.
+        (r"\red255\green0\blue0;\red0\green0\blue255", 1),
+        (r"\red255\green0\blue0;\red0\green0\blue255", 2),
+    ] {
+        let source = |end: &str| {
+            format!(r"{{\rtf1\ansi {{\colortbl;{entry}{end}}}Alpha {{\cf{index} beta}} gamma}}")
+        };
+        for target in [F::Docx, F::Doc] {
+            let good = convert(
+                source(";").as_bytes(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+            for end in ["", " ", "\r\n"] {
+                let incomplete = source(end);
+                require_default_refusal(
+                    incomplete.as_bytes(),
+                    target,
+                    Reason::UnterminatedColorEntry,
+                );
+                assert_eq!(
+                    convert(incomplete.as_bytes(), target, &Options::new())
+                        .unwrap()
+                        .output,
+                    good.output
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn strict_page_geometry_requires_an_inch_after_both_margins() {
+    use litchi_convert::Reason;
+    let base = odt_with_declared_defaults("A").replace("56.7pt", "36pt");
+    for target in [F::Docx, F::Doc] {
+        for side in ["8.5in", "11in"] {
+            let boundary = base.replace(side, "144pt");
+            convert(
+                boundary.as_bytes(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+            for size in ["143.95pt", "84pt", "72pt", "40pt"] {
+                let narrow = base.replace(side, size);
+                require_default_refusal(narrow.as_bytes(), target, Reason::InsufficientTextArea);
+            }
+        }
+    }
+}
