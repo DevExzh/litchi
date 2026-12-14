@@ -37,6 +37,10 @@ fn patched(input: &[u8], fields: &[(usize, u32, u32)]) -> Vec<u8> {
 }
 
 fn rejected(bytes: Vec<u8>) {
+    rejected_with(bytes, Code::UnsupportedCapability);
+}
+
+fn rejected_with(bytes: Vec<u8>, expected: Code) {
     let package = Package::from_bytes(&bytes).unwrap();
     let mut edit = package.edit().unwrap();
     let result = edit.set_slide_title(Position::new(0), TITLE);
@@ -56,10 +60,7 @@ fn rejected(bytes: Vec<u8>) {
             litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
                 .unwrap();
         let props = || wire_entries(&["title=One title only"][..]);
-        assert_eq!(
-            file.set(PATH, props()).unwrap_err().code(),
-            Code::UnsupportedCapability
-        );
+        assert_eq!(file.set(PATH, props()).unwrap_err().code(), expected);
         assert!(file.edit(|tx| tx.set(PATH, props())).is_err());
         assert!(file.to_bytes().unwrap() == bytes);
     }
@@ -314,16 +315,39 @@ fn master_reassignment_uses_the_new_master_for_color_and_title() {
 fn an_inline_heading_has_no_outline_to_edit() {
     const TEXT: &[u8] =
         include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
-    rejected(TEXT.to_vec());
+    for bytes in [
+        TEXT.to_vec(),
+        patched(TEXT, &[(57204, 6, 1)]), // inconsistent inline role
+        patched(TEXT, &[(57102, u32::MAX, 0)]), // assigned slot on a blank layout
+    ] {
+        rejected_with(bytes, Code::UnsupportedProperty);
+    }
     let package = Package::from_bytes(TEXT).unwrap();
     let mut edit = package.edit().unwrap();
-    edit.set_slide_title(Position::new(0), "Native PowerPoint feature fixture")
-        .unwrap();
+    assert!(
+        edit.set_slide_title(Position::new(0), "Native PowerPoint feature fixture")
+            .is_err()
+    );
+    assert_eq!(edit.operation_count(), 0);
     assert!(edit.commit().unwrap().patch().is_noop());
-    // A body header inside the title textbox, or an assigned slot in a
-    // layout with no slots, invalidates the binding.
-    rejected(patched(TEXT, &[(57204, 6, 1)]));
-    rejected(patched(TEXT, &[(57102, u32::MAX, 0)]));
+    let file = litchi_ops::open_bytes(TEXT.to_vec()).unwrap();
+    for fields in [
+        &["title=Native PowerPoint feature fixture"][..],
+        &["title=Replacement", "hidden=true"],
+        &["hidden=true", "Title=Replacement"],
+    ] {
+        let err = file.set(PATH, wire_entries(fields)).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(
+            err.property_wire(),
+            Some(if fields[0] == "hidden=true" {
+                "Title"
+            } else {
+                "title"
+            })
+        );
+        assert!(file.to_bytes().unwrap() == TEXT);
+    }
 }
 
 #[test]

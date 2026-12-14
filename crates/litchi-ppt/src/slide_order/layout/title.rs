@@ -10,6 +10,45 @@ use crate::slide_order::{Snapshot, blank::find_nested, persisted_record, read_pa
 use crate::text_edit::{Target, native_shape_id};
 use crate::text_interaction::TextType;
 
+impl crate::Slide<'_> {
+    /// Whether the unique title stores its text directly in its textbox.
+    ///
+    /// Inline titles are readable but do not support a slide title assignment.
+    /// A missing or unresolved outline reference must still go through the
+    /// native ownership checks when a write is requested.
+    ///
+    /// # Errors
+    ///
+    /// Returns the slide's shape or textbox parsing error.
+    pub fn has_inline_title(&self) -> crate::package::Result<bool> {
+        let Some((_, title)) = self.title_placeholder()? else {
+            return Ok(false);
+        };
+        let Some(drawing) = self.officeart_drawing()? else {
+            return Ok(false);
+        };
+        let id = native_shape_id(title);
+        let mut matches = drawing.shapes().iter().filter(|shape| shape.id() == id);
+        let Some(shape) = matches.next() else {
+            return Ok(false);
+        };
+        if matches.next().is_some() {
+            return Ok(false);
+        }
+        let Some(textbox) = crate::odraw::textbox(shape)? else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            crate::odraw::textbox_text_records(
+                textbox.data(),
+                self.outline_text_bodies(),
+                textbox.limits().max_records,
+            )?,
+            crate::odraw::TextRecords::Inline(_)
+        ))
+    }
+}
+
 fn ambiguous() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "slide title",
@@ -80,7 +119,6 @@ struct TextOwners {
     // cTexts is at most eight. Each index is a physical TextHeaderAtom
     // ordinal within this slide's SlideListWithText group.
     slots: [Option<P>; 8],
-    inline_title: Option<TextType>,
     master_claims: BTreeMap<u32, usize>,
     text_ids: BTreeSet<u32>,
 }
@@ -124,13 +162,7 @@ impl TextOwners {
                     }
                     let role =
                         TextType::parse(read_payload_u32(record, 8)?).map_err(|_| ambiguous())?;
-                    if selected {
-                        if wire::record_instance(record)? != 0
-                            || self.inline_title.replace(role).is_some()
-                        {
-                            return Err(ambiguous());
-                        }
-                    } else if matches!(role, TextType::Title | TextType::CenterTitle) {
+                    if selected || matches!(role, TextType::Title | TextType::CenterTitle) {
                         return Err(ambiguous());
                     }
                 },
@@ -151,7 +183,7 @@ impl TextOwners {
             {
                 return Err(ambiguous());
             }
-        } else if selected && self.inline_title.is_none() {
+        } else if selected {
             return Err(ambiguous());
         }
         Ok(())
@@ -181,12 +213,7 @@ impl TextOwners {
         {
             return Err(ambiguous());
         }
-        // A producer may store an inline heading on a blank layout. Its
-        // displayed value can be reapplied, but it has no editable outline.
-        if unchanged && bodies.is_empty() && self.inline_title == Some(expected) {
-            return Ok(());
-        }
-        if self.slots[0] != Some(kind) || self.inline_title.is_some() {
+        if self.slots[0] != Some(kind) {
             return Err(ambiguous());
         }
         for (ordinal, body) in bodies.iter().enumerate() {
@@ -222,10 +249,7 @@ fn check_owner(
     unchanged: bool,
 ) -> Result<()> {
     let layout = slide.layout().ok_or_else(ambiguous)?;
-    // Some producers pair a normal title with a subtitle, or put inline
-    // placeholders on a blank layout with no assigned slots. A missing
-    // slot is only consistent in the latter case and never for an outline.
-    let unslotted = layout.geometry == Geometry::Blank && layout.placeholders == [0; 8];
+    // Some producers pair a normal title with a subtitle.
     let title_and_subtitle = layout.geometry == Geometry::TitleSlide
         && layout.placeholders == [P::Title as u8, P::SubTitle as u8, 0, 0, 0, 0, 0, 0];
     if !(layout
@@ -239,7 +263,7 @@ fn check_owner(
     let bytes = persisted_record(snapshot, slide.persist_id())?;
     let mut text = TextOwners::default();
     let mut title = None;
-    let placeholders = drawing(
+    drawing(
         &bytes,
         PlaceholderContext::PresentationSlide,
         snapshot.limits,
@@ -252,12 +276,11 @@ fn check_owner(
                 placeholder.kind,
                 P::Title | P::CenterTitle | P::VerticalTitle
             ) {
-                let matches_slot = if unslotted {
-                    unchanged && placeholder.position == -1 && text.inline_title.is_some()
-                } else {
-                    placeholder.position == 0 && layout.placeholders[0] == placeholder.kind as u8
-                };
-                if shape.id != id || !matches_slot || title.is_some() {
+                if shape.id != id
+                    || placeholder.position != 0
+                    || layout.placeholders[0] != placeholder.kind as u8
+                    || title.is_some()
+                {
                     return Err(ambiguous());
                 }
                 let flags = title_flags(&shape)?;
@@ -283,9 +306,6 @@ fn check_owner(
             Ok(())
         },
     )?;
-    if unslotted && placeholders.occupied != [0; 8] {
-        return Err(ambiguous());
-    }
     let (kind, reference) = title.ok_or_else(ambiguous)?;
     text.verify(slide, declared, kind, reference, unchanged)?;
     check_master(snapshot, layout, reference)

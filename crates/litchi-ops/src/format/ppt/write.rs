@@ -1600,7 +1600,7 @@ fn build_plans(
         if props.is_empty() {
             return Ok(Vec::new());
         }
-        let values = admit_slide_props(props, limits)?;
+        let values = admit_slide_props(&nodes, props, limits)?;
         if values.title.is_some() && props.len() != 1 {
             return Err(unsupported_target(
                 "set the slide title separately from slide settings",
@@ -1994,10 +1994,37 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     Ok(values)
 }
 
-fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<SlideValues> {
+fn admit_slide_props(
+    nodes: &[Node<'_>],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<SlideValues> {
     let mut values = SlideValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
+        // Inline titles retain the unknown-property contract. The command
+        // channel can then skip just this assignment in warning mode, even
+        // when the title matches the projection or other properties follow.
+        if key.eq_ignore_ascii_case("title") {
+            for node in nodes {
+                let position = node
+                    .slide_position()
+                    .ok_or_else(|| unsupported_target("slide target has no position"))?;
+                let slide = node
+                    .file()
+                    .reader()?
+                    .slide_at(position)?
+                    .ok_or_else(|| unsupported_target("slide not found"))?;
+                if slide.has_inline_title()? {
+                    return Err(Error::new(
+                        Code::UnsupportedProperty,
+                        "the element has no such property",
+                    )
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str().to_owned()));
+                }
+            }
+        }
         let (index, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
@@ -2025,8 +2052,6 @@ fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<Slide
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide title"));
                     };
-                    // The native owner checks the spelling after proving
-                    // identity, so an existing empty title can be reapplied.
                     values.title = Some(text.to_owned());
                     Ok(())
                 },
