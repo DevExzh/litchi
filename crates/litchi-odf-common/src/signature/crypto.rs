@@ -22,6 +22,7 @@ use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
 use std::collections::HashSet;
 use x509_cert::Certificate;
 use x509_cert::der::Decode;
+use xml_minifier::xml_attributes::BytesStartExt as _;
 use zeroize::Zeroizing;
 
 const DS: &str = "http://www.w3.org/2000/09/xmldsig#";
@@ -243,7 +244,7 @@ pub(crate) fn sign_package(unsigned: &[u8], signer: &DocumentSigner) -> Result<V
         let digest = if let Some(canonicalization) = transform {
             digest_canonical_xml_bytes(&bytes, canonicalization)?
         } else {
-            Sha256::digest(&bytes).to_vec()
+            Sha256::digest(&bytes).into()
         };
         signed_info.push_str("<ds:Reference URI=\"");
         signed_info.push_str(&escape_xml(&encode_package_uri(name)));
@@ -391,7 +392,7 @@ fn verify_one(
         if expected_digest.len() != 32 {
             return invalid("SHA-256 signature digest has the wrong size");
         }
-        let bytes = if let Some(id) = reference.uri.strip_prefix('#') {
+        let digest = if let Some(id) = reference.uri.strip_prefix('#') {
             if id.is_empty() {
                 return invalid("empty same-document signature reference");
             }
@@ -400,18 +401,18 @@ fn verify_one(
                 return invalid("missing or duplicate same-document signature reference");
             }
             if reference.transforms.is_empty() {
-                canonicalize_fragment(&elements[0], CanonicalizationAlgorithm::InclusiveXml10)?
+                digest_canonical_xml(&elements[0], CanonicalizationAlgorithm::InclusiveXml10)?
             } else {
-                apply_transforms(elements[0].as_bytes(), &reference.transforms)?
+                reference_digest(elements[0].as_bytes(), &reference.transforms)?
             }
         } else {
             let path = decode_package_uri(&reference.uri)?;
             let bytes = archive.read(&path).map_err(|error| {
                 format_error(format!("unable to read signature reference: {error}"))
             })?;
-            apply_transforms(&bytes, &reference.transforms)?
+            reference_digest(&bytes, &reference.transforms)?
         };
-        if Sha256::digest(&bytes).as_slice() != expected_digest.as_slice() {
+        if digest.as_slice() != expected_digest.as_slice() {
             result.validity = SignatureValidity::ReferenceDigestMismatch;
             result.failed_reference_uri = Some(reference.uri.clone());
             return Ok(result);
@@ -444,30 +445,26 @@ fn verify_one(
     Ok(result)
 }
 
-fn apply_transforms(bytes: &[u8], transforms: &[String]) -> Result<Vec<u8>> {
+fn reference_digest(bytes: &[u8], transforms: &[String]) -> Result<[u8; 32]> {
     match transforms {
-        [] => Ok(bytes.to_vec()),
+        [] => Ok(Sha256::digest(bytes).into()),
         [transform] => {
             let mode = CanonicalizationAlgorithm::parse(transform)
                 .ok_or_else(|| format_error("unsupported signature reference transform"))?;
-            digest_input_canonical_xml(bytes, mode)
+            digest_canonical_xml_bytes(bytes, mode)
         },
         _ => invalid("unsupported signature transform chain"),
     }
 }
 
-fn digest_input_canonical_xml(bytes: &[u8], mode: CanonicalizationAlgorithm) -> Result<Vec<u8>> {
+fn digest_canonical_xml_bytes(bytes: &[u8], mode: CanonicalizationAlgorithm) -> Result<[u8; 32]> {
     let xml = std::str::from_utf8(bytes)
         .map_err(|error| format_error(format!("C14N input is not UTF-8: {error}")))?;
-    canonicalize_fragment(xml, mode)
+    digest_canonical_xml(xml, mode)
 }
 
-fn digest_canonical_xml(xml: &str, mode: CanonicalizationAlgorithm) -> Result<Vec<u8>> {
-    Ok(Sha256::digest(canonicalize_fragment(xml, mode)?).to_vec())
-}
-
-fn digest_canonical_xml_bytes(xml: &[u8], mode: CanonicalizationAlgorithm) -> Result<Vec<u8>> {
-    Ok(Sha256::digest(digest_input_canonical_xml(xml, mode)?).to_vec())
+fn digest_canonical_xml(xml: &str, mode: CanonicalizationAlgorithm) -> Result<[u8; 32]> {
+    Ok(Sha256::digest(canonicalize_fragment(xml, mode)?).into())
 }
 
 fn canonicalize_fragment(xml: &str, mode: CanonicalizationAlgorithm) -> Result<Vec<u8>> {
@@ -689,7 +686,7 @@ fn extract_elements(xml: &str, local: &str, id: Option<&str>) -> Result<Vec<Stri
                     local.is_empty() || element.local_name().as_ref() == local.as_bytes();
                 let id_matches = if let Some(expected_id) = id {
                     let mut matched = false;
-                    for raw_attribute in element.attributes().with_checks(true) {
+                    for raw_attribute in element.checked_attributes() {
                         let parsed_attribute = raw_attribute.map_err(|error| {
                             format_error(format!("invalid signed-node attribute: {error}"))
                         })?;
