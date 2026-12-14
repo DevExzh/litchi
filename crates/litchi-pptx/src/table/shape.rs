@@ -54,6 +54,10 @@ struct NamespaceContext<'a> {
     offset: usize,
 }
 
+pub(crate) fn navigation_scope(owner: &[u8], offset: usize) -> Result<NamespaceResolver> {
+    NamespaceContext { owner, offset }.resolver()
+}
+
 pub(crate) fn inherited_scope(owner: &[u8], offset: usize) -> Result<NamespaceResolver> {
     // This entry point seeds native edit splices. Public cell getters
     // retain the lexical bindings stored on the owner.

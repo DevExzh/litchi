@@ -439,7 +439,7 @@ pub(crate) fn stage_text_structure_with_limits(
                 ));
             }
             let node = root(element)?;
-            let inherited = crate::table::shape::inherited_scope(xml, span.start)?;
+            let inherited = crate::table::shape::navigation_scope(xml, span.start)?;
             let kids = super::shape_children(element, &node, &inherited)?;
             let text = child(element, &kids, b"txBody").ok_or(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,

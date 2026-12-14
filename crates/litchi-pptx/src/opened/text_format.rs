@@ -806,7 +806,7 @@ fn stage_admitted_text_edits(
                     Some((paragraph, run, span)) => {
                         if !bodies.contains_key(&slot) {
                             let inherited =
-                                crate::table::shape::inherited_scope(xml, elements[slot].1.start)?;
+                                crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
                             let located = ShapeParagraphs::locate(element, &inherited)?;
                             bodies.try_reserve(1).map_err(|source| Error::Allocation {
                                 resource: "opened-presentation text property bodies",
@@ -847,7 +847,7 @@ fn stage_admitted_text_edits(
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
                         let scope =
-                            crate::table::shape::inherited_scope(xml, elements[slot].1.start)?;
+                            crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
                         rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
                     },
                 }
@@ -856,7 +856,7 @@ fn stage_admitted_text_edits(
         let element = &elements[slot].2;
         if replacement != *element {
             if edit.properties.text.is_none() {
-                let scope = crate::table::shape::inherited_scope(xml, elements[slot].1.start)?;
+                let scope = crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
                 if same_property_element(element, &replacement, Some(&scope))? {
                     continue;
                 }
@@ -1212,8 +1212,7 @@ fn element_scope(
     let tag = &xml[node.span.start..node.open_end];
     let mut reader = Reader::from_reader(tag);
     if let Event::Start(tag) | Event::Empty(tag) = reader.read_event()? {
-        crate::namespace::push_edit_bindings(&mut scope, &tag, tag.decoder())
-            .map_err(|e| Error::Xml(e.to_string()))?;
+        scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
     }
     Ok(scope)
 }
@@ -2021,7 +2020,7 @@ pub(super) fn rewrite_linked_run(
         });
     }
     properties.strict = strict_part(xml)?;
-    let scope = crate::table::shape::inherited_scope(xml, span.start)?;
+    let scope = crate::table::shape::navigation_scope(xml, span.start)?;
     let run = xml
         .get(span.clone())
         .ok_or_else(|| invalid("invalid hyperlink run range"))?;

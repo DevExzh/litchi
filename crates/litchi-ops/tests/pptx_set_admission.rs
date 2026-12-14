@@ -1991,3 +1991,57 @@ fn referenced_text_namespaces_cannot_introduce_another_edit_slot() {
         }
     }
 }
+
+#[test]
+fn a_run_text_splice_cannot_select_a_hidden_text_sibling() {
+    for declaration in ["local", "inherited"] {
+        let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
+            if name != "ppt/slides/slide1.xml" {
+                return None;
+            }
+            let binding = r#"xmlns:h="http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n""#;
+            let (xml, hidden) = if declaration == "local" {
+                (xml.to_owned(), format!("<h:t {binding}>HIDDEN</h:t>"))
+            } else {
+                (
+                    xml.replacen("<p:sld ", &format!("<p:sld {binding} "), 1),
+                    "<h:t>HIDDEN</h:t>".into(),
+                )
+            };
+            Some(xml.replacen(
+                "<a:t>Learning PPTX",
+                &format!("{hidden}<a:t>Learning PPTX"),
+                1,
+            ))
+        });
+        for file in owners(&bytes) {
+            let props = props! {Key::wire("text") => "Visible"};
+            let mut item = BatchItem::new("set");
+            item.path = Some(RUN.into());
+            item.props = Some(props.clone());
+            let direct = file.set(RUN, props);
+            let batch = file.batch([item], BatchMode::Atomic);
+            for outcome in [direct.as_ref(), batch.as_ref().map(|commit| commit.file())] {
+                match outcome {
+                    Ok(edited) => {
+                        let mut zip =
+                            zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap())).unwrap();
+                        let mut xml = String::new();
+                        zip.by_name("ppt/slides/slide1.xml")
+                            .unwrap()
+                            .read_to_string(&mut xml)
+                            .unwrap();
+                        assert!(xml.contains(">HIDDEN</h:t><a:t>Visible</a:t>"));
+                    },
+                    Err(e) => assert!(
+                        matches!(
+                            e.code(),
+                            Code::UnsupportedCapability | Code::UnsupportedType | Code::CorruptFile
+                        ),
+                        "{e}"
+                    ),
+                }
+            }
+        }
+    }
+}
