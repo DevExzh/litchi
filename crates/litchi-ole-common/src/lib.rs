@@ -20,7 +20,4 @@ pub mod smart_tags;
 pub mod source_backed_overlay;
 pub mod toolbar;
 pub mod vba_signature;
-/// Bounded XML attribute iteration for legacy Office readers.
-pub mod xml_attributes {
-    pub use xml_minifier::xml_attributes::{BytesStartExt, CheckedAttributes};
-}
+pub mod xml_attributes;
