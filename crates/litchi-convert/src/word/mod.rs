@@ -1069,8 +1069,21 @@ fn write_ir(
         },
         FileFormat::Doc => {
             let (mut model, resources) = document;
-            // RTF producers may include dormant even headers. Binary Word
-            // would activate them merely by storing the even slots.
+            // Keep the interchange routes' visibility checks separate from
+            // native DOCX, which can store the setting and the slots independently.
+            if model.settings.even_and_odd_headers
+                && !model
+                    .sections
+                    .iter()
+                    .any(|s| s.headers.even.is_some() || s.footers.even.is_some())
+            {
+                recorder.degraded(
+                    Category::Settings,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
+            // Dormant RTF stories must not become visible in binary Word.
             if source == FileFormat::Rtf && !model.settings.even_and_odd_headers {
                 for (index, section) in model.sections.iter_mut().enumerate() {
                     for set in [&mut section.headers, &mut section.footers] {

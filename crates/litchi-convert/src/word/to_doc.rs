@@ -1935,23 +1935,8 @@ impl Writer<'_, '_, '_> {
     }
 
     fn headers_footers(&mut self) -> Result<()> {
-        // The binary writer infers facing pages from occupied even slots.
-        // Native DOCX conversion retains the stored stories and reports
-        // any resulting change in visibility.
-        let alternating = self.model.settings.even_and_odd_headers;
-        if alternating
-            && !self
-                .model
-                .sections
-                .iter()
-                .any(|s| s.headers.even.is_some() || s.footers.even.is_some())
-        {
-            self.loss_once(
-                Category::Settings,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-        }
+        // Keep occupied slots independently of the document's facing-pages
+        // flag, which settings() publishes in the DOP.
         let model = self.model;
         let story_for = |header: bool| if header { Story::Header } else { Story::Footer };
         for (section_index, section) in model.sections.iter().enumerate() {
@@ -1961,13 +1946,6 @@ impl Writer<'_, '_, '_> {
                     let location = Location::Section {
                         index: section_index,
                     };
-                    if kind == 2 && !alternating {
-                        self.loss_once(
-                            Category::HeadersFooters,
-                            location,
-                            Reason::NotRepresentable,
-                        )?;
-                    }
                     let blocks = self.header_blocks(blocks, story_for(header), location)?;
                     let count = header_paragraphs(&blocks);
                     if count > u16::MAX as u64 {
