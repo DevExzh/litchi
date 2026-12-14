@@ -44,7 +44,6 @@ fn identity(container: &[u8]) -> Result<(u32, u32)> {
 }
 
 fn reorder(slide: &[u8], expected: &[u32], from: usize, to: usize) -> Result<Vec<u8>> {
-    super::order::page(slide)?;
     let group = blank::find_nested(slide, PATH)?.ok_or_else(unsupported)?;
     let mut records = wire::children(group)?;
     let patriarch = records.next().transpose()?.ok_or_else(unsupported)?;
@@ -70,6 +69,22 @@ fn reorder(slide: &[u8], expected: &[u32], from: usize, to: usize) -> Result<Vec
         return Err(unsupported());
     }
     let selected = siblings.remove(from);
+    // A move copies the selected shape verbatim. Its FSP must be in
+    // the position the renderer expects, even if found by ID above.
+    let first = wire::payload(selected)?;
+    let valid = match wire::record_type(selected)? {
+        SHAPE => wire::record_type(first)? == 0xf00a,
+        GROUP => {
+            let mut header = wire::children(first)?;
+            let bounds = header.next().transpose()?.ok_or_else(unsupported)?;
+            let shape = header.next().transpose()?.ok_or_else(unsupported)?;
+            wire::record_type(bounds)? == 0xf009 && wire::record_type(shape)? == 0xf00a
+        },
+        _ => false,
+    };
+    if !valid {
+        return Err(unsupported());
+    }
     siblings.insert(to, selected);
     let mut payload = Vec::with_capacity(group.len() - wire::HEADER_LEN);
     payload.extend_from_slice(patriarch);

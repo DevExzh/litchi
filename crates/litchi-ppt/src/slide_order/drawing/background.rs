@@ -173,6 +173,7 @@ fn effective(
             read_payload_u32(atom, 8)? == 0,
         )?;
         master = parent;
+        crate::slide_order::order::background(&master)?;
         if flags & FOLLOW_BACKGROUND != 0 {
             fill_source = &master;
         }
@@ -184,6 +185,7 @@ fn effective(
             let inherited = flags & parent_atom[28];
             if inherited & (FOLLOW_SCHEME | FOLLOW_BACKGROUND) != 0 {
                 main = master_record(snapshot, read_payload_u32(parent_atom, 20)?, false)?.0;
+                crate::slide_order::order::background(&main)?;
                 // An explicit title-master background still paints over the
                 // main master when both levels follow their parent. Only a
                 // missing background passes the main master's fill through.
@@ -217,8 +219,7 @@ impl Transaction {
         let limits = crate::odraw::limits_for_source(self.source.limits());
         self.stage_records(Some(position), false, |view| {
             let source = view.slide.ok_or_else(missing)?.bytes;
-            crate::slide_order::order::document(view.snapshot.document.bytes())?;
-            crate::slide_order::order::page(source)?;
+            crate::slide_order::order::background(source)?;
             let atom = find_nested(source, ATOM)?.ok_or_else(missing)?;
             if atom.len() != 32 || atom[..2] != [2, 0] {
                 return Err(missing());

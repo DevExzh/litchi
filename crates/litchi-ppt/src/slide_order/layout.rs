@@ -308,7 +308,6 @@ pub(super) fn master_record(
         return Err(ambiguous());
     }
     let bytes = super::persisted_record(snapshot, owner.persist_id())?;
-    super::order::page(&bytes)?;
     let context = match wire::record_type(&bytes)? {
         kind if kind == RecordType::MainMaster.as_u16() => PlaceholderContext::MainMaster,
         kind if kind == RecordType::Slide.as_u16() && title => PlaceholderContext::TitleMaster,
@@ -321,7 +320,11 @@ pub(super) fn master_record(
     } else {
         1
     };
-    if atom.len() != 32 || atom[..2] != [2, 0] || super::read_payload_u32(atom, 8)? != expected {
+    if atom.len() != 32
+        || atom[..2] != [2, 0]
+        || bytes.get(8..40) != Some(atom)
+        || super::read_payload_u32(atom, 8)? != expected
+    {
         return Err(ambiguous());
     }
     Ok((bytes, context))
@@ -329,7 +332,12 @@ pub(super) fn master_record(
 
 fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholders> {
     let (bytes, context) = master_record(snapshot, id, title)?;
-    drawing(&bytes, context, snapshot.limits, |_| Ok(()))
+    drawing(&bytes, context, snapshot.limits, |shape| {
+        if shape.placeholder.is_some() {
+            super::order::placeholder(shape.bytes)?;
+        }
+        Ok(())
+    })
 }
 
 impl Transaction {
@@ -341,8 +349,6 @@ impl Transaction {
     ) -> Result<()> {
         self.stage_records(Some(position), false, |view| {
             let source = view.slide.ok_or_else(ambiguous)?.bytes;
-            super::order::document(view.snapshot.document.bytes())?;
-            super::order::page(source)?;
             let mut atom = None;
             let mut round_trip = false;
             for child in wire::children(source)? {
@@ -392,10 +398,16 @@ impl Transaction {
                 PlaceholderContext::PresentationSlide,
                 view.snapshot.limits,
                 |shape| {
-                    if let Some((before, after)) = &remap
-                        && let Some((pos, reference)) = master_field(shape.bytes)?
-                        && reference != 0
-                    {
+                    let binding = match &remap {
+                        Some(masters) => master_field(shape.bytes)?
+                            .filter(|&(_, id)| id != 0)
+                            .map(|field| (masters, field)),
+                        None => None,
+                    };
+                    if shape.placeholder.is_some() || binding.is_some() {
+                        super::order::placeholder(shape.bytes)?;
+                    }
+                    if let Some(((before, after), (pos, reference))) = binding {
                         let role = before
                             .roles
                             .iter()

@@ -648,34 +648,14 @@ fn slide_writers_refuse_misplaced_records_before_staging() {
             .is_err()
     );
     assert!(edit.duplicate_slide(first, second).is_err());
-    assert!(
-        edit.insert_slide_timing(first, SlideAdvance::on_click(), None, false)
-            .is_err()
-    );
     assert_eq!(edit.operation_count(), 0);
     assert!(edit.commit().unwrap().patch().is_noop());
 
-    // The drawing group header must precede its default properties.
-    let bytes = swapped(MASTERS, 508, 700, 756);
-    let package = Package::from_bytes(&bytes).unwrap();
+    // Inserting a timing atom does not interpret any of these shapes.
     let mut edit = package.edit().unwrap();
-    assert!(edit.insert_slide(first).is_err());
-    assert_eq!(edit.operation_count(), 0);
-    assert!(edit.commit().unwrap().patch().is_noop());
-}
-
-#[test]
-fn notes_require_ordered_page_body_and_text_atoms() {
-    let first = Position::new(0);
-    for (a, b, c) in [(5574, 5590, 6040), (5782, 5798, 5836), (5896, 5934, 5960)] {
-        let bytes = swapped(BASIC, a, b, c);
-        let package = Package::from_bytes(&bytes).unwrap();
-        let mut edit = package.edit().unwrap();
-        assert!(edit.set_notes_text(first, "New note").is_err());
-        assert!(edit.remove_notes_page(first).is_err());
-        assert_eq!(edit.operation_count(), 0);
-        assert!(edit.commit().unwrap().patch().is_noop());
-    }
+    edit.insert_slide_timing(first, SlideAdvance::on_click(), None, false)
+        .unwrap();
+    assert!(!edit.commit().unwrap().patch().is_noop());
 }
 
 #[test]
@@ -700,7 +680,7 @@ fn copying_requires_the_same_outline_and_drawing_order_as_editing() {
 }
 
 #[test]
-fn new_notes_require_ordered_slide_and_notes_master_drawings() {
+fn notes_insertion_does_not_reorder_the_slide_or_notes_master() {
     let first = Position::new(0);
     let package = Package::from_bytes(CENTER).unwrap();
     package
@@ -712,9 +692,11 @@ fn new_notes_require_ordered_slide_and_notes_master_drawings() {
         let bytes = swapped(CENTER, a, b, c);
         let package = Package::from_bytes(&bytes).unwrap();
         let mut edit = package.edit().unwrap();
-        assert!(edit.add_notes_page(first, "Speaker").is_err());
-        assert_eq!(edit.operation_count(), 0);
-        assert!(edit.commit().unwrap().patch().is_noop());
+        edit.add_notes_page(first, "Speaker").unwrap();
+        let result = edit.commit().unwrap();
+        assert!(!result.patch().is_noop());
+        assert!(result.patch().after() != bytes);
+        assert!(package.to_bytes().unwrap() == bytes);
     }
 }
 
@@ -749,15 +731,117 @@ fn a_table_cannot_be_resized_with_displaced_group_or_cell_records() {
     }
 }
 
+/// The digest covers the entire publication, including unaffected streams.
+fn assert_legacy_output(result: &litchi_ops::File, expected: &str) {
+    let data = result.to_bytes().unwrap();
+    assert_eq!(
+        litchi_core::validation::EvidenceDigest::of(&data).to_string(),
+        expected
+    );
+    Package::from_bytes(&data).unwrap().presentation().unwrap();
+}
+
 #[test]
-fn timing_edits_require_the_slideshow_atom_next_to_the_slide_atom() {
+fn blank_insertion_ignores_unrelated_record_order() {
+    let lazy = include_bytes!("../../../test-data/unified-ops/ppt-lazy-native-fixture.ppt");
+    for (input, expected) in [
+        (
+            lazy.to_vec(),
+            "37bc0786c869831bbcda6229d3791e3359f88fabe88aeae43341956239891211",
+        ),
+        (
+            swapped(MASTERS, 508, 700, 756),
+            "61fb20248fde8cd076cabe276f2b1de3a36bf2a4715d60e7296a5e56bcb7da82",
+        ),
+        (
+            swapped(MASTERS, 9401, 9417, 9473),
+            "5576161ebad212263efbbfb678cf0fe84c1636b9472750ff92c45dd3ac452e79",
+        ),
+    ] {
+        let file = litchi_ops::open_bytes(input.clone()).unwrap();
+        let added = file.add("/", litchi_ops::NewNode::wire("slide")).unwrap();
+        assert_legacy_output(&added.file, expected);
+        assert!(file.to_bytes().unwrap() == input);
+    }
+}
+
+#[test]
+fn timing_and_notes_remain_editable_after_the_drawing_or_scheme() {
     const TIMED: &[u8] =
         include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
-    let first = Position::new(0);
-    let bytes = swapped(TIMED, 56820, 56844, 57913);
-    let package = Package::from_bytes(&bytes).unwrap();
-    let mut edit = package.edit().unwrap();
-    assert!(edit.set_slide_hidden(first, true).is_err());
-    assert_eq!(edit.operation_count(), 0);
-    assert!(edit.commit().unwrap().patch().is_noop());
+    // Move the existing SSSlideInfoAtom, preserving its header and payload.
+    // Older writers placed it after the active color scheme.
+    for (end, hashes) in [
+        (
+            57913,
+            [
+                "c09f7c1c64ad9005c451267e306f00deae036b3056577d44de59a0e9a0fe82c9",
+                "341565dd5337cc14ac232de5df3efef6958283a3ac334bd1265d4b89624ccbba",
+                "77012b63cc3192ccbc6447a8b62713ad944292ca181237cf272380d59fe48e4b",
+                "c450b9f87fefaa0d3dd2a2bdcf7d67b2376c3f5273be51af62f5c416251ad7ea",
+                "2c8f081ccb1b4e0fe4124dcdcf00f2c7883b7fd8a83671da4b7919f9cb69eda4",
+            ],
+        ),
+        (
+            57953,
+            [
+                "2189091dc7704a2bfcd63a2694cc904f7b262799db4fd8d5d180b8a688cc9f5b",
+                "a0be60245b53fb27c01986122da84ffa91bb1371efabc759cf41bee0239299c0",
+                "3bffda69e3f265c00c49c5e24e88165e1b652c5f67b32423bcf21769a67a1662",
+                "98560ca432f3fbafb1d9b9c11e57c5590c90da3b99e860ae63a4a7ade19586b5",
+                "484006a840e4221e0225629d067d95289dce03e85566dac8b1ba9c4bc1774456",
+            ],
+        ),
+    ] {
+        let bytes = patch_document(TIMED, |data| {
+            assert_eq!(&data[56822..56824], &1017u16.to_le_bytes());
+            assert_eq!(&data[56824..56828], &16u32.to_le_bytes());
+            data[56820..end].rotate_left(24);
+        });
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        for (prop, expected) in [
+            "hidden=true",
+            "advanceTime=3250",
+            "transition=wipe",
+            "notes=Compatibility check",
+        ]
+        .into_iter()
+        .zip(hashes)
+        {
+            let changed = file.set(PATH, wire_entries(&[prop][..])).unwrap();
+            assert_legacy_output(&changed, expected);
+        }
+        let added = file.add("/", litchi_ops::NewNode::wire("slide")).unwrap();
+        assert_legacy_output(&added.file, hashes[4]);
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn replacing_existing_notes_preserves_sibling_order() {
+    for (a, b, c, expected) in [
+        (
+            5574,
+            5590,
+            6040,
+            "4782791c1875f57928bd5b8b8a2a3d289ff99ffb4ef9036de8586efd66c1570b",
+        ),
+        (
+            5782,
+            5798,
+            5836,
+            "1a6f22e55e15eb2119340e1a74a662c6df70b14e4b84a1498a222c636f2269b2",
+        ),
+    ] {
+        let bytes = swapped(BASIC, a, b, c);
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        for (path, prop) in [
+            (PATH, "notes=Compatibility check"),
+            ("/slide[1]/notes", "text=Compatibility check"),
+        ] {
+            let edited = file.set(path, wire_entries(&[prop][..])).unwrap();
+            assert_legacy_output(&edited, expected);
+        }
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
 }

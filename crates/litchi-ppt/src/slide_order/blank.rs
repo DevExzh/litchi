@@ -104,12 +104,6 @@ impl DrawingGroup {
         Ok(payload)
     }
 
-    /// A producer can keep the high-water mark of retired drawings beyond
-    /// the last listed cluster. Do not reuse that part of the ID space.
-    fn first_unused_cluster(&self) -> u32 {
-        self.next_cluster().max(self.spid_max / CLUSTER_SIZE + 1)
-    }
-
     /// The 1-based number the next appended cluster receives.
     fn next_cluster(&self) -> u32 {
         u32::try_from(self.clusters.len())
@@ -196,7 +190,6 @@ pub(super) fn slide_list_group() -> Vec<crate::records::Record> {
 
 /// The master and color scheme a slide record follows.
 pub(super) fn master_and_scheme(record: &[u8]) -> Result<(u32, Option<Vec<u8>>)> {
-    super::order::page(record)?;
     let mut master = None;
     let mut scheme = None;
     for child in children(record)? {
@@ -226,7 +219,7 @@ pub(super) fn register_inserted_drawings(
         return Ok(document.to_vec());
     }
     let mut group = drawing_group(document)?;
-    let first_new = group.first_unused_cluster();
+    let first_new = group.next_cluster();
     let mut new = BTreeMap::<u32, (u32, u32, u32)>::new();
     for record in inserted.values() {
         let Some(drawing) = inserted_drawing(record)? else {
@@ -270,11 +263,6 @@ pub(super) fn register_inserted_drawings(
     if new.is_empty() {
         return Ok(document.to_vec());
     }
-    if first_new > MAX_SPID / CLUSTER_SIZE {
-        return Err(inventory::conflict());
-    }
-    // Reserve gaps like the PPT drawing writer does for unused IDCL slots.
-    group.clusters.resize((first_new - 1) as usize, (0, 4));
     for (expected, (cluster, (drawing_id, used, shapes))) in (first_new..).zip(new) {
         if cluster != expected {
             return Err(corrupted(
@@ -293,10 +281,7 @@ pub(super) fn register_inserted_drawings(
 }
 
 fn drawing_group(document: &[u8]) -> Result<DrawingGroup> {
-    let group = find_nested(document, &[PP_DRAWING_GROUP])?
-        .ok_or_else(|| corrupted("PPT document has no drawing group"))?;
-    super::order::drawing_group(group)?;
-    let fdgg = find_nested(group, &[DGG_CONTAINER, FDGG])?
+    let fdgg = find_nested(document, &[PP_DRAWING_GROUP, DGG_CONTAINER, FDGG])?
         .ok_or_else(|| corrupted("PPT document has no OfficeArtFDGG"))?;
     DrawingGroup::parse(payload(fdgg)?)
 }
@@ -306,7 +291,6 @@ fn inserted_drawing(record: &[u8]) -> Result<Option<InsertedDrawing>> {
     let Some(dg_container) = find_nested(record, &[PP_DRAWING, DG_CONTAINER])? else {
         return Ok(None);
     };
-    super::order::page(record)?;
     if dg_container[0] & 0x0f != 0x0f {
         return Err(inventory::conflict());
     }
@@ -560,13 +544,15 @@ mod tests {
     fn allocation_follows_registered_and_inserted_drawings() {
         let retired = fdgg(3074, &[(1, 3), (2, 3)]);
         let reservation = inventory::allocate_fixture(&retired, &BTreeMap::new()).unwrap();
-        assert_eq!(reservation.spid_base, 4 * 1024);
+        // A high-water mark is not an extra IDCL. All live IDs must
+        // already be covered by the registered clusters.
+        assert_eq!(reservation.spid_base, 3 * 1024);
         let bytes = slide_record(0x8000_0000, None, reservation).unwrap();
         let registered =
             register_inserted_drawings(&retired, &BTreeMap::from([(9, bytes)])).unwrap();
         assert_eq!(
             drawing_group(&registered).unwrap().clusters,
-            [(1, 3), (2, 3), (0, 4), (3, 2)]
+            [(1, 3), (2, 3), (3, 2)]
         );
         let document = fdgg(2051, &[(1, 3), (2, 3)]);
         let mut inserted = BTreeMap::new();

@@ -57,6 +57,7 @@ fn ambiguous() -> Error {
 }
 
 fn title_flags(shape: &DrawingShape<'_>) -> Result<u32> {
+    order::placeholder(shape.bytes)?;
     let sp = find_nested(shape.bytes, &[0xf00a])?.ok_or_else(ambiguous)?;
     let flags = read_payload_u32(sp, 12)?;
     // Reject deleted shapes, groups, their members, the patriarch and
@@ -143,6 +144,9 @@ impl TextOwners {
         let Some(textbox) = find_nested(shape.bytes, &[0xf00d])? else {
             return if selected { Err(ambiguous()) } else { Ok(()) };
         };
+        if selected {
+            order::text(wire::payload(textbox)?)?;
+        }
         let mut reference = None;
         let mut inline = false;
         for record in wire::children(textbox)? {
@@ -261,7 +265,9 @@ fn check_owner(
         return Err(ambiguous());
     }
     let bytes = persisted_record(snapshot, slide.persist_id())?;
-    order::page(&bytes)?;
+    if wire::record_type(wire::payload(&bytes)?)? != T::SlideAtom.as_u16() {
+        return Err(ambiguous());
+    }
     let mut text = TextOwners::default();
     let mut title = None;
     drawing(
@@ -323,7 +329,6 @@ impl Transaction {
             .iter()
             .position(|s| s.persist_id() == persist)
             .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
-        order::document(self.working.document.bytes())?;
         order::outline(&self.working, original)?;
         let reader = self.working_presentation()?;
         let slide = reader.slide_at(original)?.ok_or_else(ambiguous)?;

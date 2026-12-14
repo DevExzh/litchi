@@ -88,7 +88,6 @@ impl Inventory {
 
     fn read(snapshot: &Snapshot, staged: &BTreeMap<u32, Vec<u8>>) -> Result<Self> {
         let doc = &snapshot.document;
-        super::super::order::document(doc.bytes())?;
         let group = if staged.is_empty() {
             drawing_group(doc.bytes())?
         } else {
@@ -153,14 +152,13 @@ impl Inventory {
             })?;
         let spid_base = self
             .group
-            .first_unused_cluster()
+            .next_cluster()
             .checked_mul(CLUSTER_SIZE)
             .filter(|base| base.saturating_add(CLUSTER_SIZE) <= MAX_SPID)
             .ok_or_else(|| {
                 PackageError::ResourceLimit("PPT shape-identifier clusters are exhausted".into())
             })?;
-        if self.group.spid_max > spid_base || self.shapes.last().is_some_and(|&id| id >= spid_base)
-        {
+        if self.shapes.last().is_some_and(|&id| id >= spid_base) {
             return Err(conflict());
         }
         Ok(Allocation {

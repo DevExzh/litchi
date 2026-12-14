@@ -160,6 +160,7 @@ impl<'a> Grid<'a> {
             if i >= count || wire::record_type(child)? != SHAPE {
                 return Err(unsupported());
             }
+            super::order::cell(child)?;
             let (row, col) = (i / table.columns(), i % table.columns());
             let id = wire::shape_id_of(child)?.ok_or_else(unsupported)?;
             if table.cell_shape_id(row, col) != Some(id)
@@ -369,8 +370,6 @@ fn rewrite(
     change: TableChange,
 ) -> Result<Replacement> {
     use TableChange::*;
-    super::order::document(document)?;
-    super::order::page(slide)?;
     let dg = unique(slide, &[DRAWING, DG])?;
     let fdg = unique(dg, &[FDG])?;
     let group = unique(dg, &[GROUP])?;

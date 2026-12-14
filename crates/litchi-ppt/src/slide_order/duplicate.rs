@@ -36,11 +36,10 @@ impl Transaction {
         if consumed != source.len() || root.record_type != RecordType::Slide {
             return Err(unsupported());
         }
-        super::order::page(&source)?;
         super::order::outline(&self.working, index)?;
         let atom = blank::find_nested(&source, &[RecordType::SlideAtom.as_u16()])?
             .ok_or_else(unsupported)?;
-        if atom.len() != 32 || atom[..2] != [2, 0] {
+        if atom.len() != 32 || atom[..2] != [2, 0] || source.get(8..40) != Some(atom) {
             return Err(unsupported());
         }
         if super::read_payload_u32(atom, 24)? != 0 {
@@ -84,6 +83,7 @@ impl Transaction {
         }
         let drawing = blank::find_nested(&source, &[RecordType::PPDrawing.as_u16()])?
             .ok_or_else(unsupported)?;
+        super::order::copied_drawing(drawing)?;
         let fdg = blank::find_nested(drawing, &[0xf002, 0xf008])?.ok_or_else(unsupported)?;
         let actual = super::records::check_drawing(wire::payload(drawing)?, self.working.limits)?;
         let refs = super::scan_slide_relationships(&root)?;

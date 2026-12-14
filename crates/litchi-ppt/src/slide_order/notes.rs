@@ -25,7 +25,6 @@ fn page_record(slide_id: u32, text: &str, allocation: blank::Allocation) -> Resu
         .map_err(|_| unsupported())?;
     // The writer numbers a fresh drawing by its drawing ID. In a saved
     // presentation the next free cluster need not equal that ID.
-    super::order::page(&record)?;
     let drawing = blank::find_nested(&record, &[T::PPDrawing.as_u16()])?.ok_or_else(unsupported)?;
     let mut data = wire::payload(drawing)?.to_vec();
     let mut count = 0;
@@ -140,11 +139,9 @@ impl Transaction {
         let current = slide.speaker_notes()?;
         let owner = Owner::Slide(Position::new(index));
         let source = records::owner_record(&self.working, owner)?;
-        super::order::document(self.working.document.bytes())?;
-        super::order::page(&source)?;
         let atom =
             blank::find_nested(&source, &[T::SlideAtom.as_u16()])?.ok_or_else(unsupported)?;
-        if atom.len() != 32 || atom[..2] != [2, 0] {
+        if atom.len() != 32 || atom[..2] != [2, 0] || source.get(8..40) != Some(atom) {
             return Err(unsupported());
         }
         let old_id = super::read_payload_u32(atom, 24)?;
@@ -179,7 +176,6 @@ impl Transaction {
             (None, Some(page))
                 if old_id == page.notes_id() && page.slide_id_ref() == projected.slide_id() =>
             {
-                super::order::page(&super::persisted_record(&self.working, page.persist_id())?)?;
                 (old_id, page.persist_id())
             },
             _ => return Err(unsupported()),
@@ -187,9 +183,6 @@ impl Transaction {
         for (i, other) in reader.slides()?.iter().enumerate() {
             if i == index {
                 continue;
-            }
-            if other.record().children.first().map(|r| r.record_type) != Some(T::SlideAtom) {
-                return Err(unsupported());
             }
             let mut atoms = other.record().find_children(T::SlideAtom).into_iter();
             let sibling = atoms.next().ok_or_else(unsupported)?;

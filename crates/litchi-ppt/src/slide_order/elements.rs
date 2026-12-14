@@ -37,7 +37,6 @@ impl Transaction {
         use crate::{RecordType, record_wire as wire};
         self.stage_records(Some(position), false, |view| {
             let slide = view.slide.ok_or_else(missing_record)?.bytes;
-            super::order::page(slide)?;
             let unsupported = || Error::Refused(Refusal::UnsupportedSlideAdvance { position });
             let mut children = wire::children(slide)?;
             let first = children.next().transpose()?.ok_or_else(unsupported)?;

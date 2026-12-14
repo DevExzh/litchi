@@ -46,98 +46,43 @@ fn ordered(mut allowed: &[u16], types: &[u16]) -> Result<()> {
     Ok(())
 }
 
-/// Check the physical directory used to locate pages and allocate drawings.
-pub(super) fn document(record: &[u8]) -> Result<()> {
-    let mut last = 0;
-    for (index, child) in wire::children(record)?.enumerate() {
-        let child = child?;
-        let rank = match T::from(wire::record_type(child)?) {
-            T::DocumentAtom if index == 0 => 1,
-            T::DocumentAtom => return Err(misplaced()),
-            T::Environment => 2,
-            T::PPDrawingGroup => 3,
-            T::SlideListWithText => match wire::record_instance(child)? {
-                1 => 4,
-                0 => 5,
-                2 => 6,
-                _ => return Err(misplaced()),
-            },
-            T::EndDocument => 7,
-            _ => continue,
-        };
-        // An empty deck may omit both the slide and notes lists.
-        if rank != last + 1 && !(matches!(last, 4 | 5) && rank == 7) {
-            return Err(misplaced());
-        }
-        last = rank;
-    }
-    if last != 7 {
-        return Err(misplaced());
-    }
-    Ok(())
-}
-
-pub(super) fn drawing_group(group: &[u8]) -> Result<()> {
-    let [0xf000] = fields(group)? else {
-        return Err(misplaced());
-    };
-    let container = wire::payload(group)?;
-    let [0xf006, tail @ ..] = fields::<7>(container)? else {
-        return Err(misplaced());
-    };
-    ordered(&[0xf001, 0xf00b, 0xf121, 0xf122, 0xf11a, 0xf11e], &tail)
-}
-
-/// The page atom precedes the drawing. The active scheme immediately follows
-/// it. A main master may have a separate palette and text styles up front.
-pub(crate) fn page(record: &[u8]) -> Result<()> {
-    let kind = T::from(wire::record_type(record)?);
-    let master = kind == T::MainMaster;
+/// Only the active scheme, drawing, and direct background of this page
+/// determine its background. Ordinary shapes are opaque to this edit.
+pub(super) fn background(record: &[u8]) -> Result<()> {
     let mut children = wire::children(record)?;
-    if kind != T::Handout {
-        let first = children.next().transpose()?.ok_or_else(misplaced)?;
-        let expected = match kind {
-            T::Notes => T::NotesAtom,
-            T::MainMaster | T::Slide => T::SlideAtom,
-            _ => return Err(misplaced()),
-        };
-        if wire::record_type(first)? != expected.as_u16() {
-            return Err(misplaced());
-        }
-    }
-    let mut timing = false;
-    let mut headers = false;
-    let mut styles = false;
-    loop {
-        let child = children.next().transpose()?.ok_or_else(misplaced)?;
-        match wire::record_type(child)? {
-            2032 if master && !styles && !headers && wire::record_instance(child)? == 6 => {},
-            4003 | 1059 if master && !headers => styles = true,
-            1017 if (master || kind == T::Slide) && !timing && !headers => timing = true,
-            4057 if kind != T::Handout && !headers => headers = true,
-            1036 => {
-                drawing(child)?;
-                break;
-            },
-            _ => return Err(misplaced()),
-        }
-    }
-    let scheme = children.next().transpose()?.ok_or_else(misplaced)?;
-    if wire::record_type(scheme)? != 2032 || wire::record_instance(scheme)? != 1 {
+    let first = children.next().transpose()?.ok_or_else(misplaced)?;
+    if wire::record_type(first)? != T::SlideAtom.as_u16() {
         return Err(misplaced());
     }
-    for child in children {
-        if matches!(
-            wire::record_type(child?)?,
-            1007 | 1009 | 1017 | 1036 | 2032 | 4003 | 4057
-        ) {
+    while let Some(child) = children.next() {
+        let child = child?;
+        if wire::record_type(child)? != T::PPDrawing.as_u16() {
+            continue;
+        }
+        let scheme = children.next().transpose()?.ok_or_else(misplaced)?;
+        if wire::record_type(scheme)? != 2032 || wire::record_instance(scheme)? != 1 {
             return Err(misplaced());
         }
+        return drawing(child, |shapes| {
+            let patriarch = wire::children(shapes)?
+                .next()
+                .transpose()?
+                .ok_or_else(misplaced)?;
+            if wire::record_type(patriarch)? != 0xf004 || fields(patriarch)? != [0xf009, 0xf00a] {
+                return Err(misplaced());
+            }
+            Ok(())
+        });
     }
-    Ok(())
+    Err(misplaced())
 }
 
-fn drawing(pp: &[u8]) -> Result<()> {
+/// A copy remaps every FSP and its linked shape properties.
+pub(super) fn copied_drawing(pp: &[u8]) -> Result<()> {
+    drawing(pp, |shapes| group(shapes, 0))
+}
+
+fn drawing(pp: &[u8], check_shapes: impl Fn(&[u8]) -> Result<()>) -> Result<()> {
     if fields(pp)? != [0xf002] {
         return Err(misplaced());
     }
@@ -150,7 +95,7 @@ fn drawing(pp: &[u8]) -> Result<()> {
     for child in wire::children(dg)? {
         let child = child?;
         match wire::record_type(child)? {
-            0xf003 => group(child, 0)?,
+            0xf003 => check_shapes(child)?,
             0xf004 => {
                 // Only this direct sibling of the patriarch is a background.
                 // In particular a property table before FSP is ignored.
@@ -180,7 +125,7 @@ fn group(record: &[u8], depth: usize) -> Result<()> {
     if depth == 0 && rest[0] != 0 {
         return Err(misplaced());
     }
-    shape_tail(header, &rest)?;
+    shape_tail(&rest)?;
     // Native table cells use a ChildAnchor before their property table.
     // Recognize this layout only under the table's own group properties.
     let table = rest == [0xf122, 0xf010, 0, 0, 0, 0]
@@ -202,7 +147,7 @@ fn group(record: &[u8], depth: usize) -> Result<()> {
                 if table && tail == [0xf00f, 0xf00b, 0xf00d, 0, 0, 0] {
                     tail.swap(0, 1);
                 }
-                shape_tail(child, &tail)?;
+                shape_tail(&tail)?;
             },
             _ => return Err(misplaced()),
         }
@@ -210,21 +155,36 @@ fn group(record: &[u8], depth: usize) -> Result<()> {
     Ok(())
 }
 
-fn shape_tail(record: &[u8], tail: &[u16]) -> Result<()> {
+fn shape_tail(tail: &[u16]) -> Result<()> {
     if tail.contains(&0xf010) && tail.contains(&0xf00f) {
         return Err(misplaced());
     }
     ordered(
         &[0xf00b, 0xf121, 0xf122, 0xf00f, 0xf010, 0xf011, 0xf00d],
         tail,
-    )?;
-    for field in wire::children(record)? {
-        let field = field?;
-        match wire::record_type(field)? {
-            0xf011 => client_data(field)?,
-            0xf00d => text(wire::payload(field)?)?,
-            _ => {},
-        }
+    )
+}
+
+/// Verify the cell itself, without applying the cell grammar to siblings
+/// outside the table being resized.
+pub(super) fn cell(record: &[u8]) -> Result<()> {
+    match fields::<4>(record)? {
+        [0xf00a, 0xf00f, 0xf00b, 0xf00d]
+        | [0xf00a, 0xf00b, 0xf00f, 0xf00d]
+        | [0xf00a, 0xf00f, 0xf00d, 0] => {},
+        _ => return Err(misplaced()),
+    }
+    let textbox = super::blank::find_nested(record, &[0xf00d])?.ok_or_else(misplaced)?;
+    text(wire::payload(textbox)?)
+}
+
+pub(super) fn placeholder(record: &[u8]) -> Result<()> {
+    let [0xf00a, tail @ ..] = fields::<7>(record)? else {
+        return Err(misplaced());
+    };
+    shape_tail(&tail)?;
+    if let Some(data) = super::blank::find_nested(record, &[0xf011])? {
+        client_data(data)?;
     }
     Ok(())
 }
@@ -251,7 +211,7 @@ fn client_data(field: &[u8]) -> Result<()> {
 
 /// Check the leading record and text atom before any optional formatting.
 /// An outline reference stands alone except for an optional ruler.
-fn text(mut bytes: &[u8]) -> Result<()> {
+pub(super) fn text(mut bytes: &[u8]) -> Result<()> {
     let first = T::from(wire::record_type(bytes)?);
     if !matches!(first, T::OutlineTextRefAtom | T::TextHeaderAtom) {
         return Err(misplaced());
@@ -315,24 +275,6 @@ pub(super) fn outline(snapshot: &super::Snapshot, index: usize) -> Result<()> {
     }
     if slide.text_count() != ordinal {
         return Err(misplaced());
-    }
-    Ok(())
-}
-
-/// Existing timing edits only use these two records. A slideshow atom
-/// cannot be moved past a header, drawing or extension.
-pub(super) fn timing(slide: &[u8]) -> Result<()> {
-    let mut children = wire::children(slide)?;
-    let first = children.next().transpose()?.ok_or_else(misplaced)?;
-    if wire::record_type(first)? != T::SlideAtom.as_u16() {
-        return Err(misplaced());
-    }
-    for (index, child) in children.enumerate() {
-        match T::from(wire::record_type(child?)?) {
-            T::SlideAtom => return Err(misplaced()),
-            T::SSSlideInfoAtom if index != 0 => return Err(misplaced()),
-            _ => {},
-        }
     }
     Ok(())
 }
