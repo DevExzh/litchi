@@ -14,7 +14,7 @@
 //!
 //! [`BytesStartExt::checked_attributes`] yields what quick-xml's checked
 //! iterator (`BytesStart::attributes`) yields up to and including its first
-//! error, and nothing after it. Short tags keep their name spans inline.
+//! error, and nothing after it. Short tags keep their name offsets inline.
 //! Longer tags use quick-xml's linear check up to 32 names and an ordered
 //! map thereafter. This costs `O(n log n)` name comparisons for a tag with
 //! `n` attributes and preserves the first error and its byte positions.
@@ -38,9 +38,9 @@ use quick_xml::events::attributes::{AttrError, Attribute, Attributes};
 /// module turns its check off there and checks the names itself.
 const QUICK_XML_LINEAR_NAMES: usize = 32;
 
-// Two bytes per name plus one for the count and one for the discriminant.
+// One byte per name plus one for the count and one for the discriminant.
 // Keep Phase within two machine words, including on 32-bit targets.
-const INLINE_NAMES: usize = size_of::<usize>() - 1;
+const INLINE_NAMES: usize = 2 * size_of::<usize>() - 2;
 
 /// Bounded attribute iteration for quick-xml start tags.
 pub trait BytesStartExt {
@@ -88,11 +88,8 @@ pub struct CheckedAttributes<'a> {
 
 #[derive(Clone, Debug)]
 enum Phase<'a> {
-    /// Start and length of each name in a short tag, in bytes.
-    Inline {
-        used: u8,
-        names: [(u8, u8); INLINE_NAMES],
-    },
+    /// Byte offset of each name in a short tag.
+    Inline { used: u8, names: [u8; INLINE_NAMES] },
     /// quick-xml checks the names; this many have been yielded.
     QuickXml(usize),
     /// quick-xml's check is off; this iterator checks the names.
@@ -119,7 +116,7 @@ impl<'a> CheckedAttributes<'a> {
             attributes: tag.unchecked_attributes(),
             phase: Phase::Inline {
                 used: 0,
-                names: [(0, 0); INLINE_NAMES],
+                names: [0; INLINE_NAMES],
             },
         }
     }
@@ -253,20 +250,27 @@ impl<'a> Iterator for CheckedAttributes<'a> {
             };
             let name = attr.key.into_inner();
             let start = offset_in(self.tag, name);
-            let (Ok(position), Ok(length)) = (u8::try_from(start), u8::try_from(name.len())) else {
+            let Ok(position) = u8::try_from(start) else {
                 return self.next_slow();
             };
             if count == INLINE_NAMES {
                 return self.next_slow();
             }
-            for &(pos, len) in &names[..count] {
+            for &pos in &names[..count] {
                 let at = usize::from(pos);
-                if len == length && &self.tag[at..at + name.len()] == name {
+                let rest = &self.tag[at..];
+                // A matching prefix is the full name only when followed by
+                // a key delimiter. quick-xml has already lexed this key.
+                if rest
+                    .get(name.len())
+                    .is_some_and(|&b| b == b'=' || is_whitespace(b))
+                    && rest.starts_with(name)
+                {
                     self.phase = Phase::Done;
                     return Some(Err(AttrError::Duplicated(start, at)));
                 }
             }
-            names[count] = (position, length);
+            names[count] = position;
             *used += 1;
             return Some(Ok(attr));
         }

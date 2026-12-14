@@ -481,6 +481,15 @@ fn inline_names_preserve_positions_and_malformed_duplicate_precedence() {
             assert_same(&format!("{prefix}{tail}"));
         }
     }
+    for content in [
+        "e a='x' ab='y' a='z'",
+        "e ab='x' a='y' ab='z'",
+        "e ab  = 'x' a = 'y' ab='z'",
+        "e == 'x' =a = 'y' == 'z'",
+        "e a:b='x' a='y' a:b='z'",
+    ] {
+        assert_same(content);
+    }
     for n in [254, 255, 256, 300] {
         let key = "x".repeat(n);
         assert_same(&format!("e {key}='1' {key}='2'"));
