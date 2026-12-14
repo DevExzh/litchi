@@ -329,7 +329,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- Document conversion, the CLI and Python bindings no longer pull in the AVIF encoder. The `images` feature and the default `litchi-imgconv` build retain AVIF output for bitmap conversion.
 - Spreadsheet formula evaluation and YAML export build with fewer dependencies. Keynote edits and compressed RTF now use the same CRC32 library as ZIP archives.
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
