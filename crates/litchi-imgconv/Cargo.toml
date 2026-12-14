@@ -21,8 +21,14 @@ ryu          = { workspace = true }
 xml-minifier = { workspace = true, features = ["macros"] }
 zerocopy     = { workspace = true, features = ["derive"] }
 
+# Match fontdb's target and preserve its existing resolution of include
+# directories and relative paths. Font selection affects rasterized text.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
+fontconfig-parser = { version = "=0.5.8", default-features = false }
+
 [dev-dependencies]
 quick-xml = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
