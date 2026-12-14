@@ -71,7 +71,12 @@ pub(crate) fn without_invalid_run_flags(xml: &str, limits: &Limits) -> Option<St
             Event::End(_) => depth = depth.checked_sub(1)?,
             Event::Eof => return String::from_utf8(projection?).ok(),
             Event::DocType(_) => return None,
-            _ => {},
+            Event::Text(_)
+            | Event::CData(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::PI(_)
+            | Event::GeneralRef(_) => {},
         }
     }
 }

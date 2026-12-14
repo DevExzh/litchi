@@ -1953,13 +1953,6 @@ fn existing_binary_chart_edits_follow_single_owner_opc_aliases() {
                     .unwrap(),
                 bytes
             );
-            let titled = book
-                .set(chart, props! {Key::wire("title")=>"Forecast"})
-                .unwrap();
-            assert_eq!(
-                property(&reopen(&titled, mode), chart, "title").as_deref(),
-                Some("Forecast")
-            );
             let ranged = book
                 .set(
                     VALUE_AXIS,
@@ -2045,4 +2038,39 @@ fn ignoring_an_invalid_run_flag_keeps_other_drawing_checks() {
         litchi_ops::open_bytes_with(bytes, &OpenOptions::new().source_mode(SourceMode::Eager))
             .is_err()
     );
+}
+
+#[test]
+fn existing_binary_chart_titles_accept_single_owner_aliases() {
+    use litchi_opc::{OpcPackage, PackURI};
+    let input = include_bytes!("../../../test-data/poi/test-data/spreadsheet/testVarious.xlsb");
+    for target in [
+        "../Charts/chart1.xml",
+        "../charts/./chart1.xml",
+        "/XL/CHARTS/chart1.xml",
+    ] {
+        let mut package = OpcPackage::from_bytes(input, Default::default()).unwrap();
+        package
+            .get_part_mut(&PackURI::new(DRAWING).unwrap())
+            .unwrap()
+            .rels_mut()
+            .retarget("rId2", target.to_owned())
+            .unwrap();
+        let mut bytes = Vec::new();
+        package.write_to(&mut bytes).unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let book =
+                litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            let path = "/sheet[1]/chart[1]";
+            let titled = book
+                .set(path, props! {Key::wire("title")=>"Forecast"})
+                .unwrap();
+            assert_eq!(
+                property(&reopen(&titled, mode), path, "title").as_deref(),
+                Some("Forecast")
+            );
+            assert_eq!(book.to_bytes().unwrap(), bytes);
+        }
+    }
 }
