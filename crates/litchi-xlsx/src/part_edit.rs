@@ -26,6 +26,27 @@ use crate::Package;
 use crate::error::{Error, Result, invalid};
 use crate::workbook::EditOptions;
 
+/// An in-place change is safe only for parts reached through one internal
+/// relationship each. Check the whole graph, including other worksheets
+/// whose objects have not been loaded by the selected sheet.
+pub(crate) fn exclusively_owned<const N: usize>(
+    package: &OpcPackage,
+    targets: [&PackURI; N],
+) -> Result<bool> {
+    let mut seen = [false; N];
+    for source in package.iter_parts() {
+        for link in source.rels().iter().filter(|r| !r.is_external()) {
+            let target = link.target_partname()?;
+            for (index, expected) in targets.iter().enumerate() {
+                if target == **expected && std::mem::replace(&mut seen[index], true) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(seen.into_iter().all(|found| found))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Relationship {
     id: String,

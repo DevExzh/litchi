@@ -36,6 +36,27 @@ use crate::package::Package;
 use crate::package::error::{Error, Result};
 use crate::raw::{Kind, Records, kind};
 
+/// An in-place change is safe only for parts reached through one internal
+/// relationship each. Check the whole graph, including other worksheets
+/// whose objects have not been loaded by the selected sheet.
+pub(crate) fn exclusively_owned<const N: usize>(
+    package: &OpcPackage,
+    targets: [&PackURI; N],
+) -> Result<bool> {
+    let mut seen = [false; N];
+    for source in package.iter_parts() {
+        for link in source.rels().iter().filter(|r| !r.is_external()) {
+            let target = link.target_partname()?;
+            for (index, expected) in targets.iter().enumerate() {
+                if target == **expected && std::mem::replace(&mut seen[index], true) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(seen.into_iter().all(|found| found))
+}
+
 pub(crate) fn invalid(message: &'static str) -> Error {
     Error::InvalidFormat(message)
 }
@@ -1854,6 +1875,26 @@ impl SheetLayout {
             return Err(invalid("worksheet stream has no cell table"));
         }
         Err(invalid("worksheet stream has no BrtEndSheet"))
+    }
+
+    /// Does an alternate branch hide a record required for this edit?
+    pub(crate) fn alternate_contains(
+        &self,
+        data: &[u8],
+        limits: crate::raw::Limits,
+        wanted: Kind,
+    ) -> Result<bool> {
+        for unit in self
+            .units_of(kind::AC_BEGIN)
+            .chain(self.units_of(kind::FRT_BEGIN))
+        {
+            for record in Records::new(&data[unit.span.clone()], limits) {
+                if record?.kind() == wanted {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The units whose first record is `kind`, in stream order.

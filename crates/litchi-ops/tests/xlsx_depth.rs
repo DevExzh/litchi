@@ -944,3 +944,85 @@ fn strict_conversion_detects_alternate_print_text() {
             .is_err()
     );
 }
+
+#[test]
+fn moving_a_note_requires_exclusive_comments_and_vml_parts() {
+    use litchi_opc::{OpcPackage, PackURI};
+    for format in EXCEL {
+        let source = litchi_ops::create(format)
+            .unwrap()
+            .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Tab"))
+            .unwrap()
+            .file
+            .add(
+                "/Sheet1",
+                NewNode::wire("comment")
+                    .prop(Key::wire("ref"), "A1")
+                    .prop(Key::wire("text"), "Keep"),
+            )
+            .unwrap()
+            .file;
+        let suffix = if format == FileFormat::Xlsb {
+            "bin"
+        } else {
+            "xml"
+        };
+        for (comments, vml) in [(true, true), (false, true), (true, false)] {
+            let mut package =
+                OpcPackage::from_bytes(&source.to_bytes().unwrap(), Default::default()).unwrap();
+            let first = PackURI::new(&format!("/xl/worksheets/sheet1.{suffix}")).unwrap();
+            let second = PackURI::new(&format!("/xl/worksheets/sheet2.{suffix}")).unwrap();
+            let owner = package.get_part(&first).unwrap();
+            let blob = owner.blob().to_vec();
+            let links = owner
+                .rels()
+                .iter()
+                .filter(|r| {
+                    (comments && r.reltype().ends_with("/comments"))
+                        || (vml && r.reltype().ends_with("/vmlDrawing"))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(links.len(), usize::from(comments) + usize::from(vml));
+            let other = package.get_part_mut(&second).unwrap();
+            for link in links {
+                other
+                    .rels_mut()
+                    .try_add_relationship(
+                        link.reltype().to_owned(),
+                        link.target_ref().to_owned(),
+                        link.r_id().to_owned(),
+                        link.target_mode(),
+                    )
+                    .unwrap();
+            }
+            // Include the actual legacy-drawing reference as well as its relationship.
+            if vml {
+                other.set_blob(blob);
+            }
+            let mut bytes = Vec::new();
+            package.write_to(&mut bytes).unwrap();
+            for mode in [SourceMode::Auto, SourceMode::Eager] {
+                let file = litchi_ops::open_bytes_with(
+                    bytes.clone(),
+                    &OpenOptions::new().source_mode(mode),
+                )
+                .unwrap();
+                let path = "/Sheet1/comment[1]";
+                assert_eq!(
+                    property(&file, path, "anchoredTo").as_deref(),
+                    Some("/Sheet1/A1")
+                );
+                let err = file
+                    .set(path, props! {Key::wire("anchoredTo")=>"/Sheet1/B2"})
+                    .unwrap_err();
+                assert_eq!(
+                    err.code(),
+                    litchi_ops::Code::UnsupportedCapability,
+                    "{format:?} {err}"
+                );
+                assert_eq!(file.to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}

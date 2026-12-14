@@ -71,13 +71,8 @@ fn unsupported_drawing() -> Error {
 }
 
 fn ensure_unshared(package: &OpcPackage, target: &PackURI) -> Result<()> {
-    let mut seen = false;
-    for source in package.iter_parts() {
-        for link in source.rels().iter().filter(|r| !r.is_external()) {
-            if link.target_partname()? == *target && std::mem::replace(&mut seen, true) {
-                return Err(unsupported_drawing());
-            }
-        }
+    if !crate::part_edit::exclusively_owned(package, [target])? {
+        return Err(unsupported_drawing());
     }
     Ok(())
 }

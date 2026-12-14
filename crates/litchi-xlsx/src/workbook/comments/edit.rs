@@ -616,6 +616,10 @@ impl Edit {
         }
         let part = load_from_worksheet(self.staged.opc(), &worksheet)?.ok_or_else(unsupported)?;
         let name = PackURI::new(&part.part_name).map_err(|_| unsupported())?;
+        let (_, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
+        if !crate::part_edit::exclusively_owned(self.staged.opc(), [&worksheet, &name, &vml_uri])? {
+            return Err(unsupported());
+        }
         let xml = self.staged.blob(&name)?;
         let layout = scan(xml)?;
         let source = from.a1();
@@ -639,10 +643,12 @@ impl Edit {
         let new = tag.replacen(&needle, &format!(" ref=\"{target}\""), 1);
         let mut updated = xml.to_vec();
         updated.splice(opening.clone(), new.into_bytes());
-        let (_, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
         let drawing = self.staged.blob(&vml_uri)?;
         let limits = VmlLimits::from_source_limits(self.staged.opc().read_limits());
         let boxes = shapes(drawing, &limits)?;
+        if !unambiguous_note_names(drawing) {
+            return Err(unsupported());
+        }
         let moved = litchi_sheet::note::retarget_vml(
             drawing,
             boxes.into_iter().map(|s| (s.span, s.note)),
@@ -1049,6 +1055,36 @@ fn set_attribute(tag: &str, name: &str, value: &str) -> Result<String> {
     let mut out = String::new();
     let _ = write!(out, "{} {name}=\"{value}\"{}", &tag[..close], &tag[close..]);
     Ok(out)
+}
+
+// The VML splicer supports the ordinary Excel ClientData spelling.
+// Resolve every binding first, including declarations inside the shape.
+fn unambiguous_note_names(drawing: &[u8]) -> bool {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    let mut reader = NsReader::from_reader(drawing);
+    loop {
+        match reader.read_resolved_event() {
+            Ok((ns, Event::Start(e) | Event::Empty(e))) => {
+                let expected: &[u8] = match e.local_name().as_ref() {
+                    b"AlternateContent" => return false,
+                    b"shape" => b"urn:schemas-microsoft-com:vml",
+                    b"ClientData" | b"Row" | b"Column" => {
+                        if !e.name().as_ref().starts_with(b"x:") {
+                            return false;
+                        }
+                        b"urn:schemas-microsoft-com:office:excel"
+                    },
+                    _ => continue,
+                };
+                if !matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()==expected) {
+                    return false;
+                }
+            },
+            Ok((_, Event::Eof)) => return true,
+            Err(_) | Ok((_, Event::DocType(_))) => return false,
+            Ok(_) => {},
+        }
+    }
 }
 
 #[cfg(test)]
