@@ -308,14 +308,16 @@ fn removals_have_the_same_survivors_with_escaped_identifiers() {
     }
 }
 
-// Project the saved XML with a literal binding as an independent check
-// on the selected edit. The document reader intentionally does not expand
-// character references when matching a namespace.
-fn inspect_edit(bytes: &[u8]) -> File {
-    open_bytes(edit_part(bytes, SLIDE, |xml| {
-        xml.replace("ma&#x69;n", "main")
-    }))
-    .unwrap()
+fn literal_bindings(bytes: &[u8]) -> Vec<u8> {
+    edit_part(bytes, SLIDE, |xml| xml.replace("ma&#x69;n", "main"))
+}
+
+fn refuses_invisible_owner(bytes: &[u8], path: &str, key: &str, new: &str) {
+    for file in owners(bytes) {
+        let err = file.set(path, props! {Key::wire(key)=>new}).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty, "{path} {key}");
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
 }
 
 #[test]
@@ -354,7 +356,16 @@ fn local_and_inherited_bindings_select_the_same_property_and_grid_column() {
                     &format!(r#"<a:noFill/><{prefix}ln{declare} w="25400"/></p:spPr>"#),
                 )
             });
-            for original in owners(&bytes) {
+            for (path, key, new) in [
+                (CELL, "padding.left", "4pt"),
+                (CELL, "border.left", "3pt solid FF0000"),
+                (SHAPE, "lineWidth", "4pt"),
+                (SHAPE, "fontScale", "55%"),
+                (TABLE, "colWidths", "1in,1in,1in"),
+            ] {
+                refuses_invisible_owner(&bytes, path, key, new);
+            }
+            for original in owners(&literal_bindings(&bytes)) {
                 let mut file = original;
                 for (path, key, old, new, expected) in [
                     (CELL, "padding.left", "2pt", "4pt", "4pt"),
@@ -376,7 +387,7 @@ fn local_and_inherited_bindings_select_the_same_property_and_grid_column() {
                     ),
                 ] {
                     assert_eq!(
-                        value(&inspect_edit(&file.to_bytes().unwrap()), path, key).as_deref(),
+                        value(&file, path, key).as_deref(),
                         Some(old),
                         "{key} {decl}"
                     );
@@ -391,10 +402,7 @@ fn local_and_inherited_bindings_select_the_same_property_and_grid_column() {
                         );
                     }
                     file = file.set(path, props! {Key::wire(key)=>new}).unwrap();
-                    assert_eq!(
-                        value(&inspect_edit(&file.to_bytes().unwrap()), path, key).as_deref(),
-                        Some(expected)
-                    );
+                    assert_eq!(value(&file, path, key).as_deref(), Some(expected));
                 }
                 let output = file.to_bytes().unwrap();
                 let pkg = litchi_opc::OpcPackage::from_bytes(&output, Default::default()).unwrap();
@@ -460,38 +468,15 @@ fn local_rebindings_and_undeclarations_do_not_select_foreign_namesakes() {
             r#"<q:tcPr xmlns:q="urn:other" marL="123"/><q:tcPr marL="25400"/>"#,
         )
     });
-    for file in owners(&bytes) {
-        let changed = file
-            .set(
-                SHAPE,
-                props! {Key::wire("lineWidth")=>"4pt",Key::wire("fontScale")=>"80%"},
-            )
-            .unwrap()
-            .set(CELL, props! {Key::wire("padding.left")=>"4pt"})
-            .unwrap()
-            .to_bytes()
-            .unwrap();
-        let package = litchi_opc::OpcPackage::from_bytes(&changed, Default::default()).unwrap();
-        let part = package
-            .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
-            .unwrap();
-        let slide = std::str::from_utf8(part.blob()).unwrap();
-        for foreign in [
-            r#"<q:ln xmlns:q="urn:other" w="123"/>"#,
-            r#"<normAutofit xmlns="" fontScale="45000"/>"#,
-            r#"<q:tcPr xmlns:q="urn:other" marL="123"/>"#,
-        ] {
-            assert!(slide.contains(foreign), "lost {foreign}");
-        }
-        let after = inspect_edit(&changed);
-        assert_eq!(value(&after, SHAPE, "lineWidth").as_deref(), Some("4pt"));
-        assert_eq!(value(&after, SHAPE, "fontScale").as_deref(), Some("80%"));
-        assert_eq!(value(&after, CELL, "padding.left").as_deref(), Some("4pt"));
+    for source in [&bytes, &literal_bindings(&bytes)] {
+        refuses_invisible_owner(source, SHAPE, "lineWidth", "4pt");
+        refuses_invisible_owner(source, SHAPE, "fontScale", "80%");
+        refuses_invisible_owner(source, CELL, "padding.left", "4pt");
     }
 }
 
 #[test]
-fn crop_and_run_properties_keep_one_physical_owner_with_referenced_bindings() {
+fn crop_and_run_properties_require_visible_owners() {
     for (prefix, decl) in [("q:", "xmlns:q"), ("", "xmlns")] {
         for inherited in [false, true] {
             let binding =
@@ -514,7 +499,9 @@ fn crop_and_run_properties_keep_one_physical_owner_with_referenced_bindings() {
                     &format!(r#"<{prefix}srcRect{local} l="-20000"/><a:stretch>"#),
                 )
             });
-            for file in owners(&bytes) {
+            refuses_invisible_owner(&bytes, PICTURE, "cropLeft", "11");
+            refuses_invisible_owner(&bytes, SHAPE, "font.ea", "Face");
+            for file in owners(&literal_bindings(&bytes)) {
                 let formatted = file
                     .set(SHAPE, props! {Key::wire("bold")=>"false"})
                     .unwrap();

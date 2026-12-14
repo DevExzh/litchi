@@ -718,12 +718,11 @@ fn a_referenced_row_namespace_cannot_publish_a_different_table() {
             .then(|| xml.replacen("<a:tr ", &format!("<a:tr {binding} "), 1))
     });
     for file in owners(&bytes) {
-        // Compacting the changed XML would make a previously invisible
-        // row visible. Publication rejects the changed semantic shape.
+        // A row invisible to navigation is refused before compaction.
         let err = file
             .set("/slide[1]/table[1]", props! {Key::wire("rowHeight")=>"1in"})
             .unwrap_err();
-        assert_eq!(err.code(), Code::CorruptFile);
+        assert_eq!(err.code(), Code::UnsupportedProperty);
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
@@ -2275,3 +2274,6 @@ fn cell_text_warnings_keep_the_callers_spelling_and_order() {
         );
     }
 }
+
+#[path = "pptx_set_admission/property_guards.rs"]
+mod property_guards;

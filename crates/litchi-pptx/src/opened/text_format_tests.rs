@@ -1366,6 +1366,19 @@ fn cell_edits_skip_foreign_table_rows_and_cells() -> Result<()> {
         target,
         TextProperties::default().with_cell_anchor(Some(litchi_drawingml::text::Anchor::Bottom)),
     );
+    assert!(matches!(
+        stage_text_properties_with_limits(
+            xml.as_bytes(),
+            &[edit],
+            4096,
+            1 << 22,
+            Default::default()
+        ),
+        Err(Error::Refused(_))
+    ));
+    let foreign = r#"<v:other xmlns:v="urn:vendor"><v:tr><v:tc><v:tcPr/></v:tc></v:tr></v:other>"#;
+    let mut xml = source;
+    xml.insert_str(table, foreign);
     let (after, _) = stage_text_properties_with_limits(
         xml.as_bytes(),
         &[edit],
@@ -1475,6 +1488,21 @@ fn cell_properties_leave_foreign_namesakes_intact() -> Result<()> {
         },
         TextProperties::default().with_fill(Some(CellFill::Rgb(Rgb([1, 2, 3])))),
     );
+    assert!(matches!(
+        super::stage_text_properties_with_limits(
+            xml.as_bytes(),
+            &[edit],
+            4096,
+            1 << 22,
+            Default::default()
+        ),
+        Err(Error::Refused(_))
+    ));
+    let xml = xml
+        .replace("v:tcPr", "v:custom")
+        .replace("v:solidFill", "v:paint");
+    let foreign = r#"<v:custom xmlns:v="urn:vendor"><v:lnL/></v:custom>"#;
+    let paint = r#"<v:paint xmlns:v="urn:vendor"/>"#;
     let (after, _) = super::stage_text_properties_with_limits(
         xml.as_bytes(),
         &[edit],
