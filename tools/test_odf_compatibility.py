@@ -10,8 +10,8 @@ files and directories are accepted. --pairs adds a JSON list of [path, target]
 pairs, for example when testing a private corpus or generated cases.
 
 Both verification settings are tested on strict ODF routes. Every successful
-strict spreadsheet export must retain the main package bytes and produce
-the same cell values, errors, displayed strings, effective backgrounds,
+strict spreadsheet export must also pass the reference strict path and retain
+cell values, errors, displayed strings, font families and sizes, backgrounds,
 page count and per-page printed text in three separate Calc processes.
 """
 
@@ -93,6 +93,8 @@ def convert(cli, source, output, *options):
     assert output.read_bytes() == SEED, (source, options, call.stderr)
     code = re.search(r"error\[([a-z_]+)\]", call.stderr)
     assert call.returncode > 0 and code, (source, output, call.returncode, call.stderr[:300])
+    if "--fail-on-loss" in options and "conversion refused a loss:" in call.stderr:
+        return call.returncode, code[1], call.stderr.split("conversion refused a loss:", 1)[1].strip()
     return call.returncode, code[1]
 
 
@@ -139,20 +141,26 @@ def check(baseline, cli, work, index, case, inspect_ordinary=False):
 
     publish = False
     if source.suffix.lower() in (".ods", ".odp", ".fods", ".fodp") or target in ("ods", "odp"):
-        strict = folder / f"strict.{target}"
+        outputs = [folder / f"strict-{i}.{target}" for i in range(2)]
         outcomes = []
-        for flags in [(), ("--no-verify-output",)]:
+        for strict, flags in zip(outputs, [(), ("--no-verify-output",)], strict=True):
+            reference = convert(baseline, source, strict, "--fail-on-loss", *flags)
             rejection = convert(cli, source, strict, "--fail-on-loss", *flags)
             outcomes.append(rejection)
+            if target == "ods" and reference:
+                assert rejection == reference, (source, target, flags, reference, rejection)
             if rejection:
-                assert actual or rejection[0] == 5, (source, target, rejection)
+                assert actual or reference or rejection[0] == 5, (source, target, rejection)
             else:
-                assert not actual and target == "ods", (source, target)
-                assert filecmp.cmp(result, strict, shallow=False), (source, target, flags)
+                assert not reference and not actual and target == "ods", (source, target)
                 publish = True
         assert outcomes[0] == outcomes[1], (source, target, outcomes)
         counts["strict" if publish else "refused"] += 1
-        strict.unlink()
+        if publish:
+            assert filecmp.cmp(*outputs, shallow=False), (source, target, "verification")
+        else:
+            outputs[0].unlink()
+        outputs[1].unlink()
 
     render = target == "ods" and not actual and (publish or inspect_ordinary)
     record = dict(source=str(source), target=target, counts=counts, refusal=actual)
@@ -160,6 +168,9 @@ def check(baseline, cli, work, index, case, inspect_ordinary=False):
         with result.open("rb") as stream:
             record["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     if render:
+        if publish:
+            result.unlink()
+            result = outputs[0]
         return record, [str(source), str(result), publish]
     result.unlink()
     folder.rmdir()
@@ -191,14 +202,8 @@ def start_calc(office, profile, language):
 
 def printed_cells(doc, prop, pdf):
     """Keep the page boundaries, including empty pages and clipped numbers."""
-    # Suppress page furniture on the in-memory copies. In particular, Calc
-    # adds a sheet name and localized page numbers when loading an ODS.
-    # Leave the fonts, column widths, print areas and scaling untouched.
-    styles = doc.StyleFamilies.getByName("PageStyles")
-    for name in styles.ElementNames:
-        style = styles.getByName(name)
-        style.HeaderIsOn = False
-        style.FooterIsOn = False
+    # Use the imported page style unchanged. Calc supplies a sheet name
+    # and page numbers when an ODS omits its default master page.
     try:
         doc.storeToURL(pdf.as_uri(), (prop("FilterName", "calc_pdf_Export"),
                                      prop("Overwrite", True)))
@@ -232,7 +237,10 @@ def cell_display(calc, path, language, pdf):
                 for row in range(area.StartRow, area.EndRow + 1):
                     for column in range(area.StartColumn, area.EndColumn + 1):
                         cell = sheet.getCellByPosition(column, row)
-                        cells[row, column] = (cell.String, cell.Value, cell.Error)
+                        value = (cell.String, cell.Value, cell.Error)
+                        if pdf:
+                            value += (cell.CharFontName, cell.CharHeight)
+                        cells[row, column] = value
             result[sheet.Name] = cells
             if pdf:
                 # Include the blank space within the admitted table. A fill
@@ -264,6 +272,7 @@ def display_batch(office, manifest, language):
                     source, language, "background", address, fills.get(address), exported_fills.get(address))
             counts["pages"] += len(before)
             counts["backgrounds"] += len(fills)
+            counts["fonts"] += sum(map(len, original.values()))
             counts["printed"] += 1
             counts["published"] += 1
         counts["files"] += 1

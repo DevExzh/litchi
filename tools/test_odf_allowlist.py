@@ -70,7 +70,7 @@ def books(folder, positive):
     with ZipFile(template(folder)) as book:
         parts = {key: book.read(key).decode() for key in book.namelist()}
 
-    def create(key, body, style, defined="", extra=""):
+    def create(key, body, style, defined="", extra="", alias=""):
         path = folder / (key + ".xlsx")
         names = f'<definedNames>{defined}</definedNames>' if defined else ""
         workbook = parts["xl/workbook.xml"].replace("</workbook>", f"{names}</workbook>")
@@ -108,19 +108,20 @@ def books(folder, positive):
                     content = style
                 if part == "xl/worksheets/sheet1.xml":
                     content = f'<worksheet xmlns="{NS}">{body}</worksheet>'
+                if alias and part == "xl/_rels/workbook.xml.rels":
+                    part = alias
                 out.writestr(part, content)
             if extra:
                 out.writestr(extra, '<unknown/>')
         return path
 
     plain = styles("")
+    # Every XF shape with both row heights. A band of explicit column
+    # widths must preserve the reference Dimensions refusal.
+    for height, mode in product((False, True), ("", "left", "center", "right", "font", "general", "integer")):
+        yield create(f"fit-{int(not positive)}-{int(height)}-{mode or 'base'}",
+                     ("" if positive else WIDTH) + grid(3, 16, mode, height), styles(mode))
     if positive:
-        # Cross every cell XF shape with both dimension choices at the
-        # largest admitted extent. Include the direct user-name grammar.
-        for width, height, mode in product(
-                (False, True), (False, True), ("", "left", "center", "right", "font", "general", "integer")):
-            yield create(f"fit-{int(width)}-{int(height)}-{mode or 'base'}",
-                         (WIDTH if width else "") + grid(3, 16, mode, height), styles(mode))
         yield create("name", grid(2, 2, ""), plain, '<definedName name="AB">$AB$2</definedName>')
         yield create("metadata", grid(1, 1, "general"), plain)
         yield create("sparse", '<sheetData><row r="16"><c r="C16"><v>9999999</v></c></row></sheetData>',
@@ -154,6 +155,22 @@ def books(folder, positive):
         yield create(f"background-{i}", data, colored.replace(xf, changed))
     yield create("unknown-row", data.replace('row r="1"', 'row r="1" spans="1:3"'), plain)
     yield create("unknown-part", data, plain, extra="xl/notes.xml")
+
+    # Use the default width here so the width loss cannot mask a broken
+    # XML declaration, malformed style record or hidden ZIP member.
+    for i, declaration in enumerate(('unknown="1"', 'standalone="maybe"', 'encoding="UTF-8"standalone="no"')):
+        yield create(f"declaration-{i}", data, f'<?xml version="1.0" {declaration}?>' + plain)
+    for i, separator in enumerate(("", "\f")):
+        yield create(f"font-attributes-{i}", data, plain.replace(' fontId=', separator + 'fontId='))
+    for i, member in enumerate((
+        "xl/worksheets/_rels/sheet1.xml.rels", "xl/worksheets/_rels/sheet1.xml.RELS",
+        "xl/worksheets/_rels/sheet2.xml.rels", "xl/worksheets/_rels/Sheet1.xml.rels",
+        "xl/_rels/Workbook.xml.RELS", "xl/worksheets/_RELS/sheet1.xml.rels",
+    )):
+        yield create(f"relationship-{i}", data, plain, extra=member)
+    for i, alias in enumerate(("xl/_rels/./workbook.xml.rels", "xl\\_rels\\workbook.xml.rels",
+                               "xl/dummy/../_rels/workbook.xml.rels")):
+        yield create(f"alias-{i}", data, plain, alias=alias)
 
 
 def main():
