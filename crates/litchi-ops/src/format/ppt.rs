@@ -156,7 +156,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Set title separately using one nonempty line without outer whitespace",
-        reason: "A slide title requires a single, unambiguous top-level title placeholder with editable text. Subtitles are separate.",
+        reason: "The title placeholder must match its layout slot, master and text role. Its text body must belong to that shape alone.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -166,7 +166,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Use an opaque RGB color on a slide with a solid background",
-        reason: "The slide needs one local background shape with a solid, opaque fill. Changing the color overrides the master background on this slide.",
+        reason: "The slide needs a unique local background shape with a solid, opaque fill. Reads show its local color. Setting a different color from the visible fill overrides background inheritance.",
     },
     stacking_gap("shape"),
     stacking_gap("placeholder"),

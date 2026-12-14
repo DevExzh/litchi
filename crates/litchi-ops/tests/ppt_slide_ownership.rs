@@ -256,3 +256,50 @@ fn background_refuses_a_shared_shape_id_or_a_second_background_owner() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn master_reassignment_uses_the_new_master_for_color_and_title() {
+    for (color, inherit) in [("#CCFFCC", false), ("#CCECFF", true)] {
+        let file = litchi_ops::open_bytes(MASTERS.to_vec()).unwrap();
+        let background = format!("background={color}");
+        let committed = file
+            .edit(|edit| {
+                edit.set(
+                    PATH,
+                    wire_entries(&[background.as_str(), "masterId=2147483650"][..]),
+                )?;
+                edit.set(PATH, wire_entries(&["title=One title only"][..]))
+            })
+            .unwrap();
+        let bytes = committed.file().to_bytes().unwrap();
+        let package = Package::from_bytes(&bytes).unwrap();
+        let reader = package.presentation().unwrap();
+        let page = reader.slide_at(0).unwrap().unwrap();
+        let layout = page.layout().unwrap();
+        assert_eq!(layout.master_id, 2147483650);
+        assert_eq!(layout.master_background, inherit);
+        assert_eq!(
+            page.title_placeholder().unwrap().unwrap().1.text().unwrap(),
+            TITLE
+        );
+        let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert!(
+            reopened
+                .set(PATH, wire_entries(&[background.as_str()][..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+        assert!(
+            committed
+                .patch()
+                .inverse()
+                .apply(committed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == MASTERS
+        );
+    }
+}
