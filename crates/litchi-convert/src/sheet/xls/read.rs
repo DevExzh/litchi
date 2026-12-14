@@ -31,6 +31,7 @@ fn sheet_kind_finding(kind: SheetKind, target: FileFormat, has_grid: bool) -> bo
 pub(crate) struct ReadWorkbook {
     pub(crate) workbook: Workbook,
     pub(crate) objects: litchi_xlsx::authoring::ObjectParts,
+    pub(in crate::sheet) drawing_hosts: Vec<String>,
     pub(crate) indexed_operands: Vec<(usize, String)>,
 }
 
@@ -40,6 +41,27 @@ pub(crate) fn read(
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<ReadWorkbook> {
+    read_with_drawings(package, target, recorder, false)
+}
+
+pub(in crate::sheet) fn read_with_drawings(
+    package: &Package,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+    binary_drawings: bool,
+) -> Result<ReadWorkbook> {
+    let mut drawing_hosts = Vec::new();
+    if target == FileFormat::Xlsb {
+        for _ in 0..package.legacy_pivot_table_count() {
+            recorder.dropped(
+                Category::Pivots,
+                Location::Document,
+                Reason::PivotTable {
+                    detail: "pre-BIFF8 PivotTable view and cache",
+                },
+            )?;
+        }
+    }
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
@@ -160,6 +182,7 @@ pub(crate) fn read(
         .any(|t| t.parsed_worksheet_index().is_some())
         .then(|| package.sheet_feature_reader().ok())
         .flatten();
+    let sheet_spelling = std::cell::OnceCell::new();
     let mut omitted_ods_charts = false;
     let mut images = super::drawings::Images::default();
     let digit = super::drawings::digit_width(&workbook.styles);
@@ -182,16 +205,37 @@ pub(crate) fn read(
             && let Ok(records) = reader_view.worksheet(index)
         {
             has_chart |= records.has_chart();
-            let selection = if target == FileFormat::Xlsb {
+            let selection = if target == FileFormat::Xlsb && !binary_drawings {
                 F::NOTES | F::HYPERLINKS | F::AUTO_FILTER | F::PAGE_BREAKS | F::DRAWINGS
-            } else if target == FileFormat::Xlsx {
+            } else if target == FileFormat::Xlsx || binary_drawings {
                 F::NOTES | F::HYPERLINKS | F::AUTO_FILTER | F::PAGE_BREAKS
             } else {
                 F::ALL
             };
             features = records.features(selection).unwrap_or_default();
-            if target == FileFormat::Xlsx {
+            if target == FileFormat::Xlsx || binary_drawings {
                 let mut drawing = records.drawing_content();
+                if binary_drawings {
+                    for item in &drawing.drawings {
+                        let category = if item.drawing.kind
+                            == litchi_xls::sheet_features::DrawingKind::Picture
+                        {
+                            Category::Images
+                        } else {
+                            Category::Shapes
+                        };
+                        // The XLSB grid can use different widths and font
+                        // metrics. The drawing retains converted EMU offsets.
+                        recorder.degraded(
+                            category,
+                            Location::SheetObject {
+                                sheet: index,
+                                index: item.order,
+                            },
+                            Reason::Approximated,
+                        )?;
+                    }
+                }
                 anchors = std::mem::take(&mut drawing.chart_anchors);
                 objects = super::drawings::add(
                     reader_view,
@@ -218,11 +262,39 @@ pub(crate) fn read(
                 }
             }
         }
+        for link in features.hyperlinks.drain(..) {
+            // A BIFF document link exposes its location through address()
+            // too. A resolved local cell needs only the location field in
+            // SpreadsheetML and BrtHLink, with no external relationship.
+            let internal = matches!(target, FileFormat::Xlsx | FileFormat::Xlsb)
+                && link.moniker().is_none()
+                && link.location().is_some_and(|location| {
+                    let names = sheet_spelling
+                        .get_or_init(|| sheet_names.iter().map(String::as_str).collect());
+                    local_destination(location, names)
+                });
+            let range = link.range();
+            sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
+                range: Range::new(
+                    u32::from(range.first_row()),
+                    u32::from(range.first_column()),
+                    u32::from(range.last_row()),
+                    u32::from(range.last_column()),
+                ),
+                target: link
+                    .address()
+                    .filter(|address| !internal && !address.is_empty())
+                    .map(str::to_owned),
+                location: link.location().map(str::to_owned),
+                display: link.display_name().map(str::to_owned),
+                tooltip: link.tooltip().map(str::to_owned),
+            });
+        }
         read_features(
             features, formats, target, index, sheet, &mut parts, recorder,
         )?;
         if has_chart {
-            if target == FileFormat::Xlsx {
+            if target == FileFormat::Xlsx || binary_drawings {
                 let chart_names = OperandContext {
                     book: &context,
                     surface: litchi_sheet::names::NameUse::Chart,
@@ -233,6 +305,7 @@ pub(crate) fn read(
                     index,
                     &workbook,
                     &anchors,
+                    binary_drawings,
                     &chart_names,
                     recorder,
                 )?;
@@ -263,8 +336,14 @@ pub(crate) fn read(
             }
         }
         objects.sort_by_key(|(order, _)| *order);
+        let host = if binary_drawings && !objects.is_empty() {
+            drawing_hosts.push(workbook.sheets[index].name.clone());
+            drawing_hosts.len() - 1
+        } else {
+            index
+        };
         for (_, drawing) in objects {
-            parts.add_drawing(index, drawing);
+            parts.add_drawing(host, drawing);
         }
     }
     if omitted_ods_charts {
@@ -329,6 +408,7 @@ pub(crate) fn read(
     Ok(ReadWorkbook {
         workbook,
         objects: parts,
+        drawing_hosts,
         indexed_operands,
     })
 }
@@ -1187,8 +1267,8 @@ fn read_sheet(
     {
         recorder.dropped(Category::Scenarios, location, Reason::NotYetSupported)?;
     }
-    if target == FileFormat::Xlsb && !worksheet.pivot_tables().is_empty() {
-        recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
+    if target == FileFormat::Xlsb {
+        super::pivots::binary_losses(worksheet, sheet_index, recorder)?;
     }
     if !worksheet.list_objects().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
@@ -1634,7 +1714,28 @@ fn read_validations(
     Ok(())
 }
 
-/// The notes, hyperlinks, data validations, conditional formats, filter
+fn local_destination(location: &str, sheets: &std::collections::HashSet<&str>) -> bool {
+    let Some((qualifier, address)) = location.rsplit_once('!') else {
+        return false;
+    };
+    let Ok(cell) = litchi_sheet::Cell::from_a1(address) else {
+        return false;
+    };
+    if cell.row().get() > 65_535 || cell.column().get() > 255 {
+        return false;
+    }
+    if let Some(quoted) = qualifier
+        .strip_prefix('\'')
+        .and_then(|name| name.strip_suffix('\''))
+    {
+        let name = quoted.replace("''", "'");
+        name.replace('\'', "''") == quoted && sheets.contains(name.as_str())
+    } else {
+        !qualifier.contains(['[', ']', '!', '\'']) && sheets.contains(qualifier)
+    }
+}
+
+/// The notes, data validations, conditional formats, filter
 /// and page breaks of one sheet.
 fn read_features(
     features: litchi_xls::sheet_features::Features,
@@ -1652,6 +1753,19 @@ fn read_features(
     use litchi_xls::sheet_features::RuleType;
     let location = Location::Sheet { sheet: index };
     for note in features.notes {
+        if target == FileFormat::Xlsb {
+            // The VML host reproduces show/hide state with a default box.
+            // Original OfficeArt shape dimensions and styling can differ.
+            recorder.degraded(
+                Category::Comments,
+                Location::Cell {
+                    sheet: index,
+                    row: note.row.into(),
+                    column: note.column.into(),
+                },
+                Reason::Approximated,
+            )?;
+        }
         sheet.comments.push(crate::sheet::model::Comment {
             row: u32::from(note.row),
             column: u32::from(note.column),
@@ -1660,24 +1774,6 @@ fn read_features(
             author: note.author.unwrap_or_default(),
             text: note.text,
             visible: note.visible,
-        });
-    }
-    for link in features.hyperlinks {
-        let range = link.range();
-        sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
-            range: Range::new(
-                u32::from(range.first_row()),
-                u32::from(range.first_column()),
-                u32::from(range.last_row()),
-                u32::from(range.last_column()),
-            ),
-            target: link
-                .address()
-                .map(str::to_owned)
-                .filter(|address| !address.is_empty()),
-            location: link.location().map(str::to_owned),
-            display: link.display_name().map(str::to_owned),
-            tooltip: link.tooltip().map(str::to_owned),
         });
     }
     for validation in features.validations {

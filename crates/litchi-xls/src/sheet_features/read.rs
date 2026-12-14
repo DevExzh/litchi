@@ -48,6 +48,8 @@ pub struct DrawingObject {
     pub order: usize,
     /// One-based reference into the workbook picture store.
     pub picture_id: Option<u32>,
+    /// OfficeArt identifies the picture as the preview of an OLE object.
+    pub ole_preview: bool,
     /// Freeform geometry, if present.
     pub geometry: Option<CustomGeometry>,
 }
@@ -637,6 +639,7 @@ pub(super) fn drawing_content(stream: &[u8], layout: &Sheet) -> DrawingContent {
                 drawing,
                 order,
                 picture_id: object.prop(0x0104).map(|p| p.value),
+                ole_preview: object.ole.is_some() || object.flags & 0x10 != 0,
                 geometry: object.prop(0x0145).and_then(|_| custom_geometry(object)),
             });
         } else if let Some((5, id)) = object.obj {

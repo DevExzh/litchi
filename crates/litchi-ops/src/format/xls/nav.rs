@@ -24,13 +24,18 @@ use crate::query::inspect::{HeaderBinding, HeaderKey, Inspect};
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Nav<'f> {
     file: &'f Xls,
+    // The owner is immutable. Cache its storage mode, never a source
+    // version, so a memory-only walk need not follow the package pointer
+    // on every advance.
+    positional: bool,
     coordinates_only: bool,
 }
 
 impl<'f> Nav<'f> {
-    pub(crate) const fn new(file: &'f Xls) -> Self {
+    pub(crate) fn new(file: &'f Xls) -> Self {
         Self {
             file,
+            positional: file.owner().source().is_some(),
             coordinates_only: false,
         }
     }
@@ -40,10 +45,10 @@ impl<'f> Nav<'f> {
     /// row or column named by its number carries no grid (the
     /// layout writer reads only its sheet and index, and building the grid
     /// read every cell of the worksheet per call on a positional owner).
-    pub(super) const fn coordinates(file: &'f Xls) -> Self {
+    pub(super) fn coordinates(file: &'f Xls) -> Self {
         Self {
-            file,
             coordinates_only: true,
+            ..Self::new(file)
         }
     }
 
@@ -175,7 +180,7 @@ impl<'f> Nav<'f> {
                 if self.coordinates_only {
                     CellSource::Stub
                 } else {
-                    CellSource::Direct(sheet.handle.cell(at)?)
+                    sheet.handle.cell(at)?
                 },
             )));
         }
@@ -387,8 +392,13 @@ impl<'f> Navigate<'f> for Nav<'f> {
     const FORMAT: FileFormat = FileFormat::Xls;
     const ABSENT: &'static [&'static str] = &["slicer", "sparkline", "ole", "run"];
 
+    #[inline(always)]
     fn check_source(&self) -> Result<()> {
-        self.file.check_source()
+        if self.positional {
+            self.file.check_source()
+        } else {
+            Ok(())
+        }
     }
 
     fn fence_key(&self) -> usize {

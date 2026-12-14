@@ -9,7 +9,7 @@ use serde::ser::{SerializeMap, Serializer};
 
 use super::Xls;
 use super::node::{cell_type, display_value};
-use super::owner::{Grid, SheetHandle};
+use super::owner::{Grid, Positioned, SheetHandle};
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::Label;
 use crate::path::vocabulary::Case;
@@ -120,6 +120,12 @@ fn visit_rows(
     Ok(())
 }
 
+/// Consecutive cells of a stored row, including blanks. The sheet
+/// projection has already sorted and resolved duplicate coordinates.
+fn text_rows(cells: &[Positioned<CellValue>]) -> impl Iterator<Item = &[Positioned<CellValue>]> {
+    cells.chunk_by(|((a, _), _), ((b, _), _)| a == b)
+}
+
 fn text(file: &Xls, options: &Options, out: &mut impl fmt::Write) -> Result<()> {
     let sheets = worksheets(file)?;
     let clip = options.range.as_ref();
@@ -129,35 +135,33 @@ fn text(file: &Xls, options: &Options, out: &mut impl fmt::Write) -> Result<()> 
             continue;
         }
         writeln!(out, "=== Sheet: {} ===", sheet.name).map_err(sink)?;
-        let grid = sheet.grid()?;
-        let rows = row_indices(&grid);
-        let total = rows.len();
-        let mut stop = false;
-        visit_rows(&grid, &rows, |row, ordinal, grid| {
+        let cells = sheet.handle.text_cells()?;
+        for (ordinal, selected) in text_rows(&cells).enumerate() {
+            let ((row, _), _) = selected[0];
+            let ordinal = u32::try_from(ordinal).unwrap_or(u32::MAX);
             if options
                 .start
                 .is_some_and(|start| ordinal.saturating_add(1) < start)
             {
-                return Ok(ControlFlow::Continue(()));
+                continue;
             }
             if options
                 .end
                 .is_some_and(|end| ordinal.saturating_add(1) > end)
             {
-                return Ok(ControlFlow::Break(()));
+                break;
             }
             if clip.is_some_and(|range| row < range.first.1 || row > range.last.1) {
-                return Ok(ControlFlow::Continue(()));
+                continue;
             }
             if options.max_lines.is_some_and(|max| emitted >= max) {
-                truncation(out, emitted, total).map_err(sink)?;
-                stop = true;
-                return Ok(ControlFlow::Break(()));
+                truncation(out, emitted, text_rows(&cells).count()).map_err(sink)?;
+                return Ok(());
             }
             write!(out, "[/sheet[{}]/row[{}]] ", sheet.position + 1, row + 1).map_err(sink)?;
             let mut first = true;
-            for ((cell_row, column), cell) in grid.cells_in((row, 0, row, u32::MAX)) {
-                if matches!(&cell.value, CellValue::Empty)
+            for &((cell_row, column), ref value) in selected {
+                if matches!(value, CellValue::Empty)
                     || !options.shows_column(column)
                     || clip.is_some_and(|range| column < range.first.0 || column > range.last.0)
                 {
@@ -171,16 +175,12 @@ fn text(file: &Xls, options: &Options, out: &mut impl fmt::Write) -> Result<()> 
                     out,
                     "{}={}",
                     Label::cell(column, cell_row).as_str(),
-                    display_value(&cell.value)
+                    display_value(value)
                 )
                 .map_err(sink)?;
             }
             out.write_char('\n').map_err(sink)?;
             emitted = emitted.saturating_add(1);
-            Ok(ControlFlow::Continue(()))
-        })?;
-        if stop {
-            return Ok(());
         }
         if sheet_index + 1 < sheets.len() {
             out.write_char('\n').map_err(sink)?;
@@ -456,42 +456,43 @@ fn text_json(file: &Xls, options: &Options) -> Result<TextJson> {
         if clip.is_some_and(|range| !same_sheet(&sheet.name, &range.sheet)) {
             continue;
         }
-        let grid = sheet.grid()?;
-        let rows = row_indices(&grid);
+        let cells = sheet.handle.text_cells()?;
         let mut selected = Vec::new();
         let mut stop = false;
-        visit_rows(&grid, &rows, |row, ordinal, grid| {
+        for (ordinal, stored) in text_rows(&cells).enumerate() {
+            let ((row, _), _) = stored[0];
+            let ordinal = u32::try_from(ordinal).unwrap_or(u32::MAX);
             if options
                 .start
                 .is_some_and(|start| ordinal.saturating_add(1) < start)
             {
-                return Ok(ControlFlow::Continue(()));
+                continue;
             }
             if options
                 .end
                 .is_some_and(|end| ordinal.saturating_add(1) > end)
             {
-                return Ok(ControlFlow::Break(()));
+                break;
             }
             if clip.is_some_and(|range| row < range.first.1 || row > range.last.1) {
-                return Ok(ControlFlow::Continue(()));
+                continue;
             }
             if options.max_lines.is_some_and(|max| emitted >= max) {
                 stop = true;
-                return Ok(ControlFlow::Break(()));
+                break;
             }
-            let cells = grid
-                .cells_in((row, 0, row, u32::MAX))
+            let cells = stored
+                .iter()
                 .filter(|((_, column), cell)| {
-                    !matches!(&cell.value, CellValue::Empty)
+                    !matches!(cell, CellValue::Empty)
                         && options.shows_column(*column)
                         && clip
                             .is_none_or(|range| *column >= range.first.0 && *column <= range.last.0)
                 })
                 .map(|((cell_row, column), cell)| {
                     (
-                        Label::cell(column, cell_row).as_str().to_owned(),
-                        display_value(&cell.value).into_owned(),
+                        Label::cell(*column, *cell_row).as_str().to_owned(),
+                        display_value(cell).into_owned(),
                     )
                 })
                 .collect();
@@ -500,8 +501,7 @@ fn text_json(file: &Xls, options: &Options) -> Result<TextJson> {
                 cells: Cells(cells),
             });
             emitted = emitted.saturating_add(1);
-            Ok(ControlFlow::Continue(()))
-        })?;
+        }
         sheets_json.push(TextSheet {
             name: sheet.name,
             rows: selected,
@@ -564,5 +564,56 @@ fn is_error(value: &CellValue) -> bool {
             ..
         } => is_error(value),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_text_rows_match_the_full_grid_and_obey_line_limits() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/ole/xls");
+        for name in [
+            "SimpleWithFormula.xls",
+            "SimpleWithComments.xls",
+            "SimpleWithImages.xls",
+        ] {
+            let path = dir.join(name);
+            for input in [
+                crate::open(&path).unwrap(),
+                crate::open_bytes(std::fs::read(&path).unwrap()).unwrap(),
+            ] {
+                let crate::File::Xls(file) = input else {
+                    unreachable!()
+                };
+                let sheets = worksheets(&file).unwrap();
+                for sheet in &sheets {
+                    let grid = sheet.grid().unwrap();
+                    let expected = grid
+                        .cells_in((0, 0, u32::MAX, u32::MAX))
+                        .map(|(at, c)| (at, c.value.clone()))
+                        .collect::<Vec<_>>();
+                    let actual = sheet.handle.text_cells().unwrap();
+                    assert_eq!(actual, expected);
+                    assert_eq!(text_rows(&actual).count(), grid.row_indices().len());
+                }
+                if name == "SimpleWithComments.xls" {
+                    let options = Options {
+                        start: Some(2),
+                        max_lines: Some(1),
+                        ..Options::default()
+                    };
+                    let mut output = String::new();
+                    view_to(&file, Mode::Text, &options, &mut output).unwrap();
+                    let total = sheets[0].grid().unwrap().row_indices().len();
+                    assert!(output.contains("[/sheet[1]/row[2]]"));
+                    assert!(output.contains(&format!("showed 1 rows, {total} total in sheet")));
+                    let json = text_json(&file, &options).unwrap();
+                    assert_eq!(json.sheets[0].rows.len(), 1);
+                    assert_eq!(json.sheets[0].rows[0].row, 2);
+                }
+            }
+        }
     }
 }

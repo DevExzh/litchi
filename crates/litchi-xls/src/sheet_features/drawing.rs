@@ -576,6 +576,133 @@ impl Block {
         }))
     }
 
+    /// The sole ClientAnchor of an object, verified against both the
+    /// OfficeArt shape and its BIFF Obj. Reject duplicate atoms even if the
+    /// tolerant read projection was able to display one of them.
+    pub(super) fn anchor_offset(
+        &self,
+        object_id: u16,
+        picture_shape: Option<u32>,
+    ) -> Option<usize> {
+        if object_id == 0 {
+            return None;
+        }
+        let mut matches = self
+            .objects
+            .iter()
+            .filter(|o| o.obj.is_some_and(|(_, id)| id == object_id));
+        let object = matches.next()?;
+        if matches.next().is_some()
+            || object.shape_id == 0
+            || object.group
+            || object.ole.is_some()
+            || self
+                .objects
+                .iter()
+                .filter(|o| o.shape_id == object.shape_id)
+                .count()
+                != 1
+        {
+            return None;
+        }
+        // OLE controls can carry picture previews. OfficeArtFSP can
+        // indicate an OLE shape even when the object has no OleLink.
+        if let Some(shape_id) = picture_shape {
+            if !self.canonical
+                || object.shape_id != shape_id
+                || object.obj != Some((8, object_id))
+                || object.shape_type != 75
+                || object.flags & 0x10 != 0
+                || object.prop(0x0104).is_none()
+            {
+                return None;
+            }
+        } else if object.obj != Some((5, object_id)) {
+            return None;
+        }
+        // Group Shape Boolean Properties ([MS-ODRAW] 2.3.4.44). A script
+        // anchor is imported independently of the picture positioning flags.
+        const NON_DISPLAY: u32 = 0x0100 | 0x0080 | 0x0002; // fReallyHidden, fScriptAnchor, fHidden
+        if object
+            .props
+            .iter()
+            .any(|p| p.id == 0x03bf && p.value & (p.value >> 16) & NON_DISPLAY != 0)
+        {
+            return None;
+        }
+        let mut at = object.span.0 + 8;
+        let mut shape = None;
+        let mut anchor = None;
+        while at < object.span.1 {
+            let atom = header(&self.ds, at).ok()?;
+            at += 8;
+            match atom.kind {
+                FSP if shape.is_none() && atom.length == 8 => shape = Some(at),
+                CLIENT_ANCHOR
+                    if anchor.is_none()
+                        && atom.length == 18
+                        && atom.version == 0
+                        && atom.instance == 0 =>
+                {
+                    anchor = Some(at)
+                },
+                FSP | CLIENT_ANCHOR => return None,
+                _ => {},
+            }
+            at = at.checked_add(atom.length)?;
+        }
+        if at != object.span.1
+            || shape.is_none()
+            || shape != object.fsp_at
+            || anchor != object.anchor_at
+        {
+            return None;
+        }
+        let bytes = object.anchor.as_ref()?;
+        crate::AnchorBehavior::from_wire_flags(u16_at(bytes, 0)).ok()?;
+        super::read::sheet_anchor(bytes)?;
+        anchor
+    }
+
+    /// Locate the unique simple property in the main FOPT. A second
+    /// occurrence in a secondary or tertiary table is ambiguous.
+    pub(super) fn property_offset(&self, object_id: u16, opid: u16) -> Option<usize> {
+        let mut objects = self
+            .objects
+            .iter()
+            .filter(|o| o.obj.is_some_and(|(_, id)| id == object_id));
+        let object = objects.next()?;
+        if objects.next().is_some() || object.group || !self.canonical {
+            return None;
+        }
+        let mut offset = None;
+        let mut at = object.span.0 + 8;
+        while at < object.span.1 {
+            let atom = header(&self.ds, at).ok()?;
+            let end = (at + 8).checked_add(atom.length)?;
+            if end > object.span.1 || end > self.ds.len() {
+                return None;
+            }
+            if matches!(atom.kind, FOPT | 0xf121 | TERTIARY_FOPT) {
+                if usize::from(atom.instance) * 6 > atom.length {
+                    return None;
+                }
+                for index in 0..usize::from(atom.instance) {
+                    let field = at + 8 + index * 6;
+                    let id = u16_at(&self.ds, field);
+                    if id & 0x3fff == opid & 0x3fff {
+                        if offset.is_some() || atom.kind != FOPT || id != opid {
+                            return None;
+                        }
+                        offset = Some(field + 2);
+                    }
+                }
+            }
+            at = end;
+        }
+        offset
+    }
+
     /// The drawing-stream offset of the patriarch group's header.
     pub(super) const fn children_start_of_spgr(&self) -> usize {
         self.spgr_start
@@ -841,5 +968,59 @@ pub(super) const fn content_type(win: u8) -> &'static str {
         7 => "image/bmp",
         0x11 => "image/tiff",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+
+    fn block(bytes: &[u8], sheet: usize) -> Block {
+        let package = crate::Package::from_bytes(bytes).unwrap();
+        let stream = package.workbook_stream().unwrap();
+        let start = stream::Globals::parse(&stream)
+            .unwrap()
+            .worksheet(sheet)
+            .unwrap();
+        let sheet = Sheet::parse(&stream, start).unwrap();
+        Block::parse(&stream, &sheet).unwrap().unwrap()
+    }
+
+    #[test]
+    fn rejects_script_anchors_ole_previews_and_duplicate_shape_ids() {
+        let mut block = block(
+            include_bytes!("../../../../test-data/ole/xls/SimpleWithImages.xls"),
+            0,
+        );
+        let (kind, id) = block.objects[0].obj.unwrap();
+        let shape = block.objects[0].shape_id;
+        assert_eq!(kind, 8);
+        assert!(block.anchor_offset(id, Some(shape)).is_some());
+        block.objects[0].props.push(Property {
+            id: 0x03bf,
+            value: 0x0080_0080,
+            complex: None,
+        });
+        assert!(block.anchor_offset(id, Some(shape)).is_none());
+        block.objects[0].props.pop();
+        block.objects[0].flags |= 0x10;
+        assert!(block.anchor_offset(id, Some(shape)).is_none());
+        block.objects[0].flags &= !0x10;
+        block.objects[1].shape_id = shape;
+        assert!(block.anchor_offset(id, Some(shape)).is_none());
+    }
+
+    #[test]
+    fn zero_height_charts_are_not_visible_hosts() {
+        let mut block = block(
+            include_bytes!("../../../../test-data/poi/test-data/spreadsheet/external_name.xls"),
+            1,
+        );
+        let (kind, id) = block.objects[0].obj.unwrap();
+        assert_eq!(kind, 5);
+        assert!(block.anchor_offset(id, None).is_some());
+        let anchor = block.objects[0].anchor.as_mut().unwrap();
+        anchor.copy_within(6..10, 14);
+        assert!(block.anchor_offset(id, None).is_none());
     }
 }

@@ -687,3 +687,45 @@ fn inline_cache_fields_describe_their_values_without_saving_shared_items() {
     assert!(!types.integer && !types.text && !types.date);
     assert!(raw.contains(r#"<cacheField name="Sales"><sharedItems containsString="0" containsSemiMixedTypes="0" containsNumber="1"/></cacheField>"#));
 }
+
+#[test]
+fn binary_target_reports_each_xls_view_sharing_a_cache_at_its_output_range() {
+    let source = workbook_with_shared_snapshot();
+    let options = Options::new();
+    let result = litchi_convert::sheet::xls_to_xlsb(&source, &options).unwrap();
+    let locations = result
+        .report
+        .findings()
+        .iter()
+        .filter(|f| f.category == Category::Pivots)
+        .map(|f| f.location)
+        .collect::<Vec<_>>();
+    let reader = source.reader_ref().unwrap();
+    let mut count = 0;
+    for (sheet, tab) in reader.sheets().iter().enumerate() {
+        let Some(index) = tab.parsed_worksheet_index() else {
+            continue;
+        };
+        for table in reader.xls_worksheet(index).unwrap().pivot_tables() {
+            let view = &table.view;
+            let at = litchi_convert::Location::Range {
+                sheet,
+                first_row: view.first_row.into(),
+                last_row: view.last_row.into(),
+                first_column: view.first_col.into(),
+                last_column: view.last_col.into(),
+            };
+            assert!(locations.contains(&at));
+            count += 1;
+        }
+    }
+    assert!(count >= 2);
+    assert_eq!(count, locations.len());
+    assert!(matches!(
+        litchi_convert::sheet::xls_to_xlsb(
+            &source,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+        ),
+        Err(litchi_convert::Error::LossRefused { .. })
+    ));
+}

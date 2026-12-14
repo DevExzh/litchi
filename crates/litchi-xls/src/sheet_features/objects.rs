@@ -966,6 +966,85 @@ impl Edit {
         Ok((layout, block, position, note_index))
     }
 
+    /// Set the visibility of an existing comment in both Note and its
+    /// OfficeArt text box. The cell and object id must identify the same note.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an ambiguous, hidden-by-script or noncanonical shape, a missing
+    /// property, or disagreeing visibility bits.
+    pub fn set_note_visible(
+        &mut self,
+        sheet: usize,
+        object_id: u16,
+        cell: (u16, u16),
+        visible: bool,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let invalid = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the comment needs a unique matching Note, object and visibility property",
+            )
+        };
+        let (_, layout) = self.sheet(sheet)?;
+        let mut notes = layout
+            .tail()
+            .filter(|(_, r)| r.kind == NOTE)
+            .filter(|(_, r)| {
+                let bytes = r.payload(&self.stream);
+                (u16_at(bytes, 0), u16_at(bytes, 2)) == cell || u16_at(bytes, 6) == object_id
+            });
+        let (_, note) = notes.next().ok_or_else(invalid)?;
+        let bytes = note.payload(&self.stream);
+        if notes.next().is_some()
+            || object_id == 0
+            || bytes.len() < 12
+            || (u16_at(bytes, 0), u16_at(bytes, 2)) != cell
+            || u16_at(bytes, 6) != object_id
+        {
+            return Err(invalid());
+        }
+        let block = Block::parse(&self.stream, &layout)?.ok_or_else(invalid)?;
+        let at = block
+            .property_offset(object_id, 0x03bf)
+            .ok_or_else(invalid)?;
+        let shape = block
+            .objects
+            .iter()
+            .find(|o| o.obj == Some((0x19, object_id)))
+            .ok_or_else(invalid)?;
+        if shape.ole.is_some()
+            || shape.shape_id == 0
+            || block
+                .objects
+                .iter()
+                .filter(|o| o.shape_id == shape.shape_id)
+                .count()
+                != 1
+        {
+            return Err(invalid());
+        }
+        let flags = self
+            .drawing_offset(&layout, &block, object_id, at, 4)
+            .ok_or_else(invalid)?;
+        let old = u32_at(&self.stream, flags);
+        let note_flags = u16_at(bytes, 4);
+        if old & 0x0002_0000 == 0
+            || old & (old >> 16) & 0x0180 != 0
+            || (old & 2 == 0) != (note_flags & 2 != 0)
+        {
+            return Err(invalid());
+        }
+        let next = (old & !2) | (u32::from(!visible) << 1);
+        let show = (note_flags & !2) | (u16::from(visible) << 1);
+        let at = note.start + 8;
+        self.operations = self.next_operation()?;
+        self.stream[flags..flags + 4].copy_from_slice(&next.to_le_bytes());
+        self.stream[at..at + 2].copy_from_slice(&show.to_le_bytes());
+        Ok(())
+    }
+
     /// Change the author, text and cell of the note on a cell.
     ///
     /// # Errors
@@ -1043,6 +1122,112 @@ impl Edit {
                 self.patch_drawing(sheet, anchor_at, &bytes)?;
             }
         }
+        Ok(())
+    }
+
+    /// Reassign a note to another cell of its worksheet, leaving its text
+    /// runs, author, and floating box unchanged. The sheet, source cell
+    /// and target cell are zero-based. Pass the object identifier returned
+    /// by [`crate::sheet_features::Note`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses an absent or ambiguous source, an occupied target, a note
+    /// without body text and an invalid cell. The note and its matching
+    /// Obj must both be present.
+    pub fn set_note_anchor(
+        &mut self,
+        sheet: usize,
+        object_id: u16,
+        cell: (u16, u16),
+        target: (u16, u16),
+    ) -> Result<()> {
+        let column = u8::try_from(target.1).map_err(|_| {
+            refused(
+                RefusalKind::InvalidValue,
+                "the target cell is outside the BIFF8 grid",
+            )
+        })?;
+        self.ensure_ready()?;
+        let (_, layout) = self.sheet(sheet)?;
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the note needs an unambiguous cell and matching comment object",
+            )
+        };
+        let mut source = None;
+        let mut objects = 0;
+        for (_, record) in layout.tail() {
+            let payload = record.payload(&self.stream);
+            if record.kind == OBJ && u16_at(payload, 6) == object_id {
+                if u16_at(payload, 0) != 0x15 || u16_at(payload, 4) != 0x19 {
+                    return Err(unsupported());
+                }
+                objects += 1;
+            }
+            if record.kind != NOTE {
+                continue;
+            }
+            let position = (u16_at(payload, 0), u16_at(payload, 2));
+            let id = u16_at(payload, 6);
+            if position == cell || id == object_id {
+                if source.is_some() || position != cell || id != object_id || payload.len() < 12 {
+                    return Err(unsupported());
+                }
+                source = Some(record.start + 4);
+            } else if position == target {
+                return Err(refused(
+                    RefusalKind::InvalidValue,
+                    "the target cell already has a note",
+                ));
+            }
+        }
+        let start = source
+            .filter(|_| object_id != 0 && objects == 1)
+            .ok_or_else(unsupported)?;
+        let operations = self.next_operation()?;
+        if cell != target {
+            // Calc omits notes containing only the author caption. Check
+            // the staged TXO as it may already have changed in this edit.
+            let notes = self.features(sheet, super::FeatureSet::NOTES)?.notes;
+            let note = notes
+                .iter()
+                .find(|n| n.object_id == object_id)
+                .ok_or_else(unsupported)?;
+            let text = note.text.trim();
+            if text.is_empty()
+                || note
+                    .author
+                    .as_deref()
+                    .is_some_and(|author| text.strip_suffix(':') == Some(author))
+            {
+                return Err(refused(
+                    RefusalKind::UnsupportedContent,
+                    "the note needs body text before it can be moved",
+                ));
+            }
+            // Feature edits cannot change row or column visibility. Use the
+            // original sheet's effective layout for NoteSh ([MS-XLS] 2.5.186).
+            let reader = self.base.reader_ref()?;
+            let index = reader
+                .sheets()
+                .get(sheet)
+                .and_then(crate::SheetMetadata::parsed_worksheet_index)
+                .ok_or_else(unsupported)?;
+            let ws = reader.xls_worksheet(index)?;
+            let row_hidden = ws
+                .row_layout(target.0)
+                .map_or(ws.layout().empty_rows_hidden(), |row| row.is_hidden());
+            let column_hidden = ws.column_layout(column).is_some_and(|col| col.is_hidden());
+            let flags = (u16_at(&self.stream, start + 4) & !0x0180)
+                | (u16::from(row_hidden) << 7)
+                | (u16::from(column_hidden) << 8);
+            self.stream[start..start + 2].copy_from_slice(&target.0.to_le_bytes());
+            self.stream[start + 2..start + 4].copy_from_slice(&target.1.to_le_bytes());
+            self.stream[start + 4..start + 6].copy_from_slice(&flags.to_le_bytes());
+        }
+        self.operations = operations;
         Ok(())
     }
 
@@ -1242,6 +1427,15 @@ impl Edit {
     /// Add (or share) a blip in the drawing group's store; returns its
     /// one-based index.
     fn add_blip(&mut self, kind: litchi_odraw::image::Kind, data: &[u8]) -> Result<u32> {
+        self.put_blip(kind, data, None)
+    }
+
+    fn put_blip(
+        &mut self,
+        kind: litchi_odraw::image::Kind,
+        data: &[u8],
+        replace: Option<usize>,
+    ) -> Result<u32> {
         let mut store = litchi_odraw::image::builder::StoreBuilder::new();
         let blip = litchi_odraw::image::builder::BlipBuilder::bitmap(kind, data)
             .map_err(|_| refused(RefusalKind::InvalidValue, "the image cannot be stored"))?;
@@ -1268,7 +1462,7 @@ impl Edit {
             ))?;
         // Ensure a drawing group exists.
         let globals = Globals::parse(&self.stream)?;
-        if Self::group(&self.stream, &globals)?.is_none() {
+        if replace.is_none() && Self::group(&self.stream, &globals)?.is_none() {
             self.put_group(empty_group(), None, stream::CONTINUE)?;
         }
         let globals = Globals::parse(&self.stream)?;
@@ -1283,6 +1477,56 @@ impl Edit {
         let mut bytes = group.bytes.clone();
         let (pib, grown) = match group.store()? {
             Some((store_at, entries)) => {
+                if let Some(offset) = replace {
+                    let unsupported = || {
+                        refused(
+                            RefusalKind::UnsupportedContent,
+                            "the picture needs an unambiguous embedded image store",
+                        )
+                    };
+                    if offset < range.1
+                        || entries.len() != usize::from(u16_at(&bytes, store_at) >> 4)
+                    {
+                        return Err(unsupported());
+                    }
+                    let old = u32_at(&self.stream, offset);
+                    let current = old
+                        .checked_sub(1)
+                        .and_then(|id| entries.get(id as usize))
+                        .filter(|e| e.fbse && e.win != 0)
+                        .ok_or_else(unsupported)?;
+                    let same_data = |bse: &Bse| -> Result<bool> {
+                        let limits = litchi_odraw::image::Limits::default();
+                        let (record, _) = litchi_odraw::Record::parse(
+                            &group.bytes,
+                            bse.at,
+                            limits.record_limits(),
+                        )
+                        .map_err(|_| unsupported())?;
+                        let file = litchi_odraw::image::record(&record, limits)
+                            .map_err(|_| unsupported())?;
+                        Ok(file.data().map_err(|_| unsupported())? == data)
+                    };
+                    if same_data(current)? {
+                        return Ok(old);
+                    }
+                    // An existing UID must identify exactly the requested bytes.
+                    for existing in entries
+                        .iter()
+                        .filter(|e| e.fbse && e.win != 0 && e.uid == uid)
+                    {
+                        if !same_data(existing)? {
+                            return Err(unsupported());
+                        }
+                    }
+                    // Keep all earlier picture indices stable, even when the
+                    // old entry now has no references.
+                    let refs_at = current.at + 8 + 24;
+                    let refs = u32_at(&bytes, refs_at)
+                        .checked_sub(1)
+                        .ok_or_else(unsupported)?;
+                    bytes[refs_at..refs_at + 4].copy_from_slice(&refs.to_le_bytes());
+                }
                 if let Some(index) = entries
                     .iter()
                     .position(|bse| bse.fbse && bse.uid == uid && bse.win != 0)
@@ -1313,6 +1557,12 @@ impl Edit {
                     (count, entry.len())
                 }
             },
+            None if replace.is_some() => {
+                return Err(refused(
+                    RefusalKind::UnsupportedContent,
+                    "the picture store is missing",
+                ));
+            },
             None => {
                 let fdgg_end = 16 + u32_at(&bytes, 12) as usize;
                 let mut store_bytes = Vec::with_capacity(entry.len() + 8);
@@ -1335,8 +1585,16 @@ impl Edit {
             .and_then(|grown| u32_at(&bytes, 4).checked_add(grown))
             .ok_or_else(group_overflow)?;
         bytes[4..8].copy_from_slice(&container.to_le_bytes());
+        let pib = u32::try_from(pib).map_err(|_| group_overflow())?;
+        // The splice precedes all worksheet data. Distance from the end
+        // keeps the resolved property address stable across that splice.
+        let tail = replace.map(|at| self.stream.len() - at);
         self.put_group(bytes, Some(range), group.continuation)?;
-        u32::try_from(pib).map_err(|_| group_overflow())
+        if let Some(tail) = tail {
+            let at = self.stream.len() - tail;
+            self.stream[at..at + 4].copy_from_slice(&pib.to_le_bytes());
+        }
+        Ok(pib)
     }
 
     /// Release one reference to blip `pib`; the last blip of the store goes
@@ -1402,6 +1660,154 @@ impl Edit {
             bytes[refs_at..refs_at + 4].copy_from_slice(&refs.to_le_bytes());
         }
         self.put_group(bytes, Some(range), group.continuation)
+    }
+
+    /// Check that the selected visible host owns the chart substream
+    /// containing this title.
+    pub(super) fn check_chart_host(
+        &self,
+        sheet: usize,
+        object_id: u16,
+        title_at: usize,
+    ) -> Result<()> {
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the embedded chart needs one visible host with a nonempty cell anchor",
+            )
+        };
+        let (_, layout) = self.sheet(sheet)?;
+        let block = Block::parse(&self.stream, &layout)?.ok_or_else(unsupported)?;
+        block
+            .anchor_offset(object_id, None)
+            .ok_or_else(unsupported)?;
+        let mut owners = layout.records.windows(2).filter(|pair| {
+            pair[0].kind == OBJ && u16_at(pair[0].payload(&self.stream), 6) == object_id
+        });
+        let pair = owners.next().ok_or_else(unsupported)?;
+        if owners.next().is_some()
+            || pair[1].kind != stream::BOF
+            || !(pair[1].start..pair[1].end).contains(&title_at)
+        {
+            return Err(unsupported());
+        }
+        Ok(())
+    }
+
+    /// Change only the movement and resizing flags of a picture. Supply the
+    /// sheet index and both identifiers from [`crate::sheet_features::Drawing`].
+    /// The two anchor points retain all sub-cell offsets.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous identifiers, hidden shapes, script anchors,
+    /// OLE previews, noncanonical drawings and invalid anchors.
+    pub fn set_picture_anchor_behavior(
+        &mut self,
+        sheet: usize,
+        shape_id: u32,
+        object_id: u16,
+        behavior: crate::AnchorBehavior,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let (_, layout) = self.sheet(sheet)?;
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the picture needs one unambiguous OfficeArt shape, object and cell anchor",
+            )
+        };
+        let block = Block::parse(&self.stream, &layout)?.ok_or_else(unsupported)?;
+        let at = block
+            .anchor_offset(object_id, Some(shape_id))
+            .ok_or_else(unsupported)?;
+        let offset = self
+            .drawing_offset(&layout, &block, object_id, at, 18)
+            .ok_or_else(unsupported)?;
+        self.operations = self.next_operation()?;
+        self.stream[offset..offset + 2].copy_from_slice(&behavior.wire_flags().to_le_bytes());
+        Ok(())
+    }
+
+    fn drawing_offset(
+        &self,
+        layout: &Sheet,
+        block: &Block,
+        object_id: u16,
+        at: usize,
+        width: usize,
+    ) -> Option<usize> {
+        let mut cursor = 0;
+        let mut offset = None;
+        let mut owners = 0;
+        for (i, record) in layout.records.iter().enumerate() {
+            if record.kind == OBJ && u16_at(record.payload(&self.stream), 6) == object_id {
+                owners += 1;
+            }
+            if record.kind != MSO_DRAWING {
+                continue;
+            }
+            if !(block.first..block.end).contains(&i) {
+                return None;
+            }
+            let len = record.payload(&self.stream).len();
+            if at >= cursor && at + width <= cursor + len {
+                offset = Some(record.start + 4 + at - cursor);
+            }
+            cursor += len;
+        }
+        offset.filter(|_| owners == 1)
+    }
+
+    /// Replace one embedded picture with a PNG. Other shapes referencing
+    /// the original picture keep their image, as do any unused store entries.
+    /// The image is stored verbatim without decoding its pixels.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a linked picture, OLE preview, ambiguous identity, or
+    /// incomplete PNG framing.
+    pub fn set_picture_source(
+        &mut self,
+        sheet: usize,
+        shape_id: u32,
+        object_id: u16,
+        data: &[u8],
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        if !png_frame(data) {
+            return Err(refused(
+                RefusalKind::InvalidValue,
+                "an embedded replacement needs a complete PNG image",
+            ));
+        }
+        let (_, layout) = self.sheet(sheet)?;
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "expected one embedded picture with an unambiguous image reference",
+            )
+        };
+        let block = Block::parse(&self.stream, &layout)?.ok_or_else(unsupported)?;
+        block
+            .anchor_offset(object_id, Some(shape_id))
+            .ok_or_else(unsupported)?;
+        let at = block
+            .property_offset(object_id, 0x4104)
+            .ok_or_else(unsupported)?;
+        if block.objects.iter().any(|o| {
+            o.shape_id == shape_id
+                && (o.prop(0x0106).is_some_and(|p| p.value & 0xe != 0) || o.prop(0x010b).is_some())
+        }) {
+            return Err(unsupported());
+        }
+        let offset = self
+            .drawing_offset(&layout, &block, object_id, at, 4)
+            .ok_or_else(unsupported)?;
+        let operations = self.next_operation()?;
+        self.put_blip(litchi_odraw::image::Kind::Png, data, Some(offset))?;
+        self.operations = operations;
+        Ok(())
     }
 
     /// Change a picture or shape.
@@ -1744,4 +2150,45 @@ fn image_kind(data: &[u8]) -> Option<litchi_odraw::image::Kind> {
     } else {
         None
     }
+}
+
+/// Check chunk framing and checksums without inflating untrusted pixels.
+fn png_frame(data: &[u8]) -> bool {
+    let Some(mut rest) = data.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+        return false;
+    };
+    let mut first = true;
+    let mut pixels = false;
+    while rest.len() >= 12 {
+        let number = |p: &[u8]| u32::from_be_bytes([p[0], p[1], p[2], p[3]]);
+        let len = number(rest) as usize;
+        if len > rest.len() - 12 {
+            return false;
+        }
+        let chunk = &rest[4..8 + len];
+        let mut crc = u32::MAX;
+        for &byte in chunk {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ ((crc & 1).wrapping_neg() & 0xedb88320);
+            }
+        }
+        if !crc != number(&rest[8 + len..]) {
+            return false;
+        }
+        rest = &rest[12 + len..];
+        match &chunk[..4] {
+            b"IHDR"
+                if first && len == 13 && number(&chunk[4..]) != 0 && number(&chunk[8..]) != 0 =>
+            {
+                first = false
+            },
+            _ if first => return false,
+            b"IHDR" => return false,
+            b"IDAT" => pixels |= len != 0,
+            b"IEND" => return len == 0 && pixels && rest.is_empty(),
+            _ => {},
+        }
+    }
+    false
 }
