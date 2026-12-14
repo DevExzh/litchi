@@ -51,7 +51,7 @@ pub const DRAWING_NAMESPACE: &str = "http://schemas.microsoft.com/office/drawing
 /// One content node of an [`Outline`], in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// The point's `modelId` as written, or its normalized form during rebuild.
+    /// The point's `modelId`, as written.
     pub id: String,
     /// The node's text: its paragraphs joined with `\n`.
     pub text: String,
@@ -87,7 +87,7 @@ impl Outline {
     /// model, a model without a document point, or exceeded bounds.
     pub fn read(xml: &[u8], limits: &Limits) -> Result<Self> {
         limits.validate()?;
-        Ok(Parsed::parse(xml, limits, false)?.outline)
+        Ok(Parsed::read(xml, limits)?.outline)
     }
 
     /// Resolve point and connection identities for an edit. A structural
@@ -97,7 +97,7 @@ impl Outline {
     /// Rejects invalid diagram XML, unresolved declarations and exceeded limits.
     pub fn for_edit(xml: &[u8], limits: &Limits) -> Result<Self> {
         limits.validate()?;
-        Ok(Parsed::read(xml, limits)?.outline)
+        Ok(Parsed::for_edit(xml, limits)?.outline)
     }
 
     /// Read an outline for a layout change. An incomplete tree can still
@@ -109,7 +109,9 @@ impl Outline {
     /// Returns the same parse and limit errors as [`Self::read`].
     pub fn for_rebuild(xml: &[u8], limits: &Limits) -> Result<Option<Self>> {
         limits.validate()?;
-        let parsed = Parsed::read(xml, limits)?;
+        // Rebuilding the whole diagram has no positional target. Only
+        // this operation can recover otherwise disconnected content.
+        let parsed = Parsed::parse(xml, limits, true)?;
         let mut ids = HashSet::new();
         let mut roots = 0;
         let mut content = 0;
@@ -258,19 +260,14 @@ fn attributes(element: &BytesStart<'_>, editing: bool) -> Result<Vec<(String, St
             continue;
         }
         let name = std::str::from_utf8(raw).map_err(xml_error)?.to_owned();
-        let value = if editing {
-            let value = crate::lexical::decode(
-                element.local_name().as_ref(),
-                &attribute,
-                element.decoder(),
-            )?
+        let value = std::str::from_utf8(attribute.value.as_ref()).map_err(xml_error)?;
+        let value = quick_xml::escape::unescape(value)
+            .map_err(xml_error)?
             .into_owned();
+        let value = if editing {
             super::attribute_identity(raw, value)
         } else {
-            let value = std::str::from_utf8(attribute.value.as_ref()).map_err(xml_error)?;
-            quick_xml::escape::unescape(value)
-                .map_err(xml_error)?
-                .into_owned()
+            value
         };
         values.push((name, value));
     }
@@ -653,7 +650,33 @@ enum RootPhase {
 
 impl Parsed {
     fn read(xml: &[u8], limits: &Limits) -> Result<Self> {
-        Self::parse(xml, limits, true)
+        Self::parse(xml, limits, false)
+    }
+
+    /// The lexical outline is the only source of node positions. Additional
+    /// identity checks can veto an edit but cannot supply a different point.
+    fn for_edit(xml: &[u8], limits: &Limits) -> Result<Self> {
+        let source = Self::read(xml, limits)?;
+        let check = Self::parse(xml, limits, true)?;
+        let mut unique = HashSet::new();
+        if source.points.len() != check.points.len()
+            || source.points.iter().zip(&check.points).any(|(a, b)| {
+                a.span != b.span
+                    || super::model_id(&a.id) != b.id
+                    || b.id.is_empty()
+                    || !unique.insert(b.id.as_str())
+            })
+            || source.outline.entries.len() != check.outline.entries.len()
+            || source
+                .outline
+                .entries
+                .iter()
+                .zip(&check.outline.entries)
+                .any(|(a, b)| a.parent != b.parent || super::model_id(&a.id) != b.id)
+        {
+            return Err(Error::PatchConflict);
+        }
+        Ok(source)
     }
 
     fn parse(xml: &[u8], limits: &Limits, editing: bool) -> Result<Self> {
@@ -807,7 +830,7 @@ impl Parsed {
                                 .unwrap_or_default()
                                 .to_owned(),
                             order: attribute(&values, "srcOrd")
-                                .and_then(|value| crate::lexical::integer(value).ok())
+                                .and_then(|value| value.trim().parse().ok())
                                 .unwrap_or(0),
                         });
                     } else if dgm && local == b"extLst" && depth == 1 {
@@ -1299,10 +1322,10 @@ fn rename_element(raw: &str, from: &str, to: &str) -> String {
 pub fn set_text(xml: &[u8], id: &str, text: &str, limits: &Limits) -> Result<Vec<u8>> {
     limits.validate()?;
     check_text(text, limits)?;
-    let parsed = Parsed::read(xml, limits)?;
+    let parsed = Parsed::for_edit(xml, limits)?;
     let index = parsed
         .outline
-        .position(&super::model_id(id))
+        .position(id)
         .ok_or_else(|| invalid(format!("diagram node {id} was not found")))?;
     if parsed.outline.entries[index].text == text.replace("\r\n", "\n") {
         ensure_output(
@@ -1314,7 +1337,7 @@ pub fn set_text(xml: &[u8], id: &str, text: &str, limits: &Limits) -> Result<Vec
         return Ok(xml.to_vec());
     }
     let point = parsed
-        .point(&parsed.outline.entries[index].id)
+        .point(id)
         .ok_or_else(|| invalid(format!("diagram node {id} was not found")))?;
     let a_namespace = parsed.a_namespace();
     let dgm_prefix = parsed.root_prefix.clone();
@@ -1467,7 +1490,7 @@ pub fn set_text(xml: &[u8], id: &str, text: &str, limits: &Limits) -> Result<Vec
         limits,
         crate::LimitKind::DiagramDataModelBytes,
     )?;
-    let check = Parsed::read(&out, limits)?.outline;
+    let check = Outline::read(&out, limits)?;
     let expected = text.replace("\r\n", "\n");
     if check.entries.get(index).map(|entry| entry.text.as_str()) != Some(expected.as_str()) {
         return Err(invalid("the edited diagram text did not read back"));
@@ -1496,7 +1519,7 @@ fn read_drawing(xml: &[u8], limits: &Limits) -> Result<(Vec<DrawnShape>, bool)> 
             max_input,
         ));
     }
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
     let mut shapes = Vec::new();
@@ -1581,7 +1604,7 @@ fn read_drawing(xml: &[u8], limits: &Limits) -> Result<(Vec<DrawnShape>, bool)> 
                             max_shapes,
                         ));
                     }
-                    let values = attributes(element, true)?;
+                    let values = attributes(element, false)?;
                     models.push(attribute(&values, "modelId").map(str::to_owned));
                 } else {
                     models.push(models.last().cloned().flatten());
@@ -1708,11 +1731,10 @@ pub fn drawing_text(
 ) -> Result<Option<Vec<u8>>> {
     limits.validate()?;
     check_text(text, limits)?;
-    let parsed = Parsed::read(data, limits)?;
-    let Some(index) = parsed.outline.position(&super::model_id(id)) else {
+    let parsed = Parsed::for_edit(data, limits)?;
+    let Some(index) = parsed.outline.position(id) else {
         return Ok(None);
     };
-    let id = parsed.outline.entries[index].id.as_str();
     let current = parsed.outline.entries[index].text.clone();
     let presented: HashSet<&str> = parsed
         .connections
@@ -1944,7 +1966,7 @@ pub fn set_drawing_reference(
         limits,
         crate::LimitKind::DiagramDataModelBytes,
     )?;
-    let check = Parsed::read(&out, limits)?.outline;
+    let check = Outline::read(&out, limits)?;
     if check.drawing_relationship.as_deref() != relationship {
         return Err(invalid("the drawing reference did not read back"));
     }

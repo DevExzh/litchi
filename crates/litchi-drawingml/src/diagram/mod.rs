@@ -36,7 +36,7 @@ pub mod model;
 // ST_ModelId is an integer or a braced GUID. Preserve other producer
 // identifiers as opaque strings, without treating them as numeric aliases.
 fn model_id(value: &str) -> String {
-    let value = crate::lexical::scalar(value);
+    let value = value.trim();
     Id::try_from(value).map_or_else(|_| value.to_owned(), |id| id.to_string())
 }
 

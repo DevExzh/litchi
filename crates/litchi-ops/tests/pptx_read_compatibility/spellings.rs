@@ -585,3 +585,87 @@ fn optional_descriptors_never_hide_the_original_node() {
         }
     }
 }
+
+#[test]
+fn smartart_unicode_order_addresses_the_same_point_for_get_set_and_batch() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    const DATA: &str = "ppt/diagrams/data1.xml";
+    const NODE: &str = "/slide[1]/smartart[1]/node[1]";
+    for order in [
+        "4",
+        " 4 ",
+        "&#160;4",
+        "4&#160;",
+        "&#x2003;4&#x2003;",
+        "\u{a0}4",
+    ] {
+        let bytes = variant("ooxml/pptx/SmartArt.pptx", DATA, |xml| {
+            let mut xml = xml.replacen(r#"srcOrd="4""#, &format!(r#"srcOrd="{order}""#), 1);
+            for (prefix, label) in [("EC0D1448", "First"), ("B6892F9D", "Fifth")] {
+                let start = xml
+                    .find(&format!(r#"<dgm:pt modelId="{{{prefix}"#))
+                    .unwrap();
+                let end = start + xml[start..].find("</dgm:pt>").unwrap();
+                let point = xml[start..end]
+                    .replace(r#"phldr="1""#, r#"phldr="0""#)
+                    .replacen("<a:p>", &format!("<a:p><a:r><a:t>{label}</a:t></a:r>"), 1);
+                xml.replace_range(start..end, &point);
+            }
+            xml
+        });
+        for file in owners(&bytes) {
+            assert_eq!(
+                file.get(NODE).unwrap().view().text().unwrap().as_deref(),
+                Some("First"),
+                "{order}"
+            );
+            let fields = Props::new().with(Key::wire("text"), "MOD");
+            let direct = file.set(NODE, fields.clone()).unwrap();
+            let mut item = BatchItem::new("set");
+            item.path = Some(NODE.into());
+            item.props = Some(fields);
+            let batch = file.batch([item], BatchMode::Atomic).unwrap();
+            for output in [&direct, batch.file()] {
+                let mut archive =
+                    zip::ZipArchive::new(Cursor::new(output.to_bytes().unwrap())).unwrap();
+                let mut data = String::new();
+                archive
+                    .by_name(DATA)
+                    .unwrap()
+                    .read_to_string(&mut data)
+                    .unwrap();
+                let marked = data
+                    .split("<dgm:pt ")
+                    .filter(|point| point.contains(">MOD<"))
+                    .collect::<Vec<_>>();
+                assert_eq!(marked.len(), 1);
+                assert!(marked[0].starts_with(r#"modelId="{EC0D1448-"#), "{order}");
+                assert!(data.contains(">Fifth<"));
+            }
+            assert!(file.to_bytes().unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
+fn a_second_interpretation_of_the_smartart_parent_cannot_retarget_nodes() {
+    let root = "{A7EA3B7F-5B3F-4C63-9F69-E81A4AD882F8}";
+    let bytes = variant("ooxml/pptx/SmartArt.pptx", "ppt/diagrams/data1.xml", |s| {
+        s.replacen(
+            &format!(r#"srcId="{root}""#),
+            &format!(r#"srcId=" {root} ""#),
+            1,
+        )
+    });
+    for file in owners(&bytes) {
+        let err = file
+            .set(
+                "/slide[1]/smartart[1]/node[1]",
+                litchi_ops::props! { litchi_ops::Key::wire("text")=>"MOD"},
+            )
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}

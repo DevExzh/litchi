@@ -226,7 +226,16 @@ fn apply(
         Outline::for_rebuild(&parts.data,&limits).map_err(corrupt)?.ok_or_else(||
             error(Code::UnsupportedCapability, "a SmartArt rebuild requires a unique document root and all content points in its outline"))?
     } else {
-        Outline::read(&parts.data, &limits).map_err(corrupt)?
+        Outline::for_edit(&parts.data, &limits).map_err(|e| {
+            if matches!(e, litchi_drawingml::Error::PatchConflict) {
+                error(
+                    Code::UnsupportedCapability,
+                    "SmartArt validation and navigation select different points",
+                )
+            } else {
+                corrupt(e)
+            }
+        })?
     };
     let authored =
         Spec::recognize(&outline, &parts.data, &parts.layout, &limits).map_err(corrupt)?;
