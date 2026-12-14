@@ -1375,7 +1375,6 @@ fn equivalent_drawing_numbers_preserve_the_original_bytes() {
 
 #[test]
 fn note_move_splices_only_the_unqualified_ref_and_agrees_with_vml() {
-    use litchi_opc::{OpcPackage, PackURI};
     let input = litchi_ops::create(FileFormat::Xlsx)
         .unwrap()
         .add(
@@ -1388,18 +1387,7 @@ fn note_move_splices_only_the_unqualified_ref_and_agrees_with_vml() {
         .unwrap()
         .file;
     let comments = "/xl/comments1.xml";
-    let blob = |book: &File, uri: &str| {
-        let package =
-            OpcPackage::from_bytes(&book.to_bytes().unwrap(), Default::default()).unwrap();
-        String::from_utf8(
-            package
-                .get_part(&PackURI::new(uri).unwrap())
-                .unwrap()
-                .blob()
-                .to_vec(),
-        )
-        .unwrap()
-    };
+    let blob = |book: &File, uri: &str| String::from_utf8(part_bytes(book, uri)).unwrap();
     for reference in ["ref='A1'", r#"ref = "A1""#, r#"ref="A1""#] {
         let extension = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:local="urn:custom" mc:Ignorable="local" local:note='old ref="A1"'"#;
         let link = format!("{extension} {reference}");
@@ -1426,4 +1414,95 @@ fn note_move_splices_only_the_unqualified_ref_and_agrees_with_vml() {
             assert_eq!(file.to_bytes().unwrap(), input.to_bytes().unwrap());
         }
     }
+}
+
+fn chart_with_extra_relationship(format: FileFormat) -> File {
+    use litchi_opc::{
+        BlobPart, OpcPackage, PackURI, TargetMode, constants::relationship_type as rt,
+    };
+    let mut pkg =
+        OpcPackage::from_bytes(&chart_book(format).to_bytes().unwrap(), Default::default())
+            .unwrap();
+    let chart = pkg
+        .get_part(&PackURI::new("/xl/charts/chart1.xml").unwrap())
+        .unwrap();
+    let hidden = BlobPart::new(
+        PackURI::new("/xl/charts/hidden.xml").unwrap(),
+        chart.content_type().to_owned(),
+        std::str::from_utf8(chart.blob())
+            .unwrap()
+            .replace("SERIES_A_013", "SERIES_DECOY")
+            .into_bytes(),
+    );
+    pkg.try_add_part(Box::new(hidden)).unwrap();
+    pkg.get_part_mut(&PackURI::new(DRAWING).unwrap())
+        .unwrap()
+        .rels_mut()
+        .try_add_relationship(
+            rt::CHART.to_owned(),
+            "../charts/hidden.xml".to_owned(),
+            "rId2".to_owned(),
+            TargetMode::Internal,
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    pkg.write_to(&mut bytes).unwrap();
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+#[test]
+fn chart_writes_require_the_real_graphic_data_relationship() {
+    for format in EXCEL {
+        let control = chart_with_extra_relationship(format);
+        let updated = control
+            .set(VALUE_AXIS, props! {Key::wire("majorUnit")=>20})
+            .unwrap();
+        assert_eq!(
+            property(&reopen(&updated, SourceMode::Auto), VALUE_AXIS, "majorUnit").as_deref(),
+            Some("20")
+        );
+        let hidden_before = part_bytes(&control, "/xl/charts/hidden.xml");
+        assert_eq!(part_bytes(&updated, "/xl/charts/hidden.xml"), hidden_before);
+        let extension = change_xml(&control, DRAWING, |xml| {
+            xml.replacen("</a:extLst>",
+            r#"<a:ext uri="{91BE5CF5-F6C1-4E24-831C-929A39629629}"><r:extra xmlns:r="urn:other" r:id="rId2"/></a:ext></a:extLst>"#,1)
+        });
+        let shadow = change_xml(&control, DRAWING, |xml| {
+            xml.replacen(
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1""#,
+            r#"xmlns:r="urn:other" xmlns:link="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId2" link:id="rId1""#,1)
+        });
+        for source in [extension, shadow] {
+            for mode in [SourceMode::Auto, SourceMode::Eager] {
+                let file = reopen(&source, mode);
+                let original = file.to_bytes().unwrap();
+                assert!(
+                    file.set(VALUE_AXIS, props! {Key::wire("majorUnit")=>20})
+                        .is_err()
+                );
+                assert!(
+                    file.set(LINE, props! {Key::wire("marker")=>"diamond"})
+                        .is_err()
+                );
+                if format == FileFormat::Xlsb {
+                    for key in ["axisMin", "title"] {
+                        assert!(
+                            file.set("/Line_013/chart[1]", props! {Key::wire(key)=>"123"})
+                                .is_err()
+                        );
+                    }
+                }
+                assert_eq!(file.to_bytes().unwrap(), original);
+            }
+        }
+    }
+}
+
+fn part_bytes(book: &File, uri: &str) -> Vec<u8> {
+    let opc =
+        litchi_opc::OpcPackage::from_bytes(&book.to_bytes().unwrap(), Default::default()).unwrap();
+    opc.get_part(&litchi_opc::PackURI::new(uri).unwrap())
+        .unwrap()
+        .blob()
+        .to_vec()
 }

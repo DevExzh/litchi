@@ -469,6 +469,35 @@ impl Edit {
         Ok(drawing)
     }
 
+    // The public projection is intentionally unchanged. Require it to
+    // agree with the chart elements before using a chart path for writing.
+    fn checked_charts(&self, sheet: usize) -> Result<Vec<PackURI>> {
+        let drawing = self.checked_drawing(sheet)?;
+        let part = self.staged.opc().get_part(&drawing)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let ids = drawing_layout(part.blob(), &limits, false)?
+            .chart_relationships()
+            .map_err(|_error| unsupported_drawing())?;
+        let projected = objects::chart_frames(part.blob(), part.rels(), &limits)?;
+        if ids.len() != projected.len() {
+            return Err(unsupported_drawing());
+        }
+        let mut targets = Vec::with_capacity(ids.len());
+        for (id, frame) in ids.iter().zip(projected) {
+            let link = part
+                .rels()
+                .get(id)
+                .filter(|r| !r.is_external() && matches!(r.reltype(), rt::CHART | rt::STRICT_CHART))
+                .ok_or_else(unsupported_drawing)?;
+            let target = link.target_partname()?;
+            if target != frame.target {
+                return Err(unsupported_drawing());
+            }
+            targets.push(target);
+        }
+        Ok(targets)
+    }
+
     /// Set the appearance of the worksheet object identified by its unique
     /// non-visual drawing ID. A linked shape, an ambiguous ID or unsupported
     /// formatting is refused before the drawing part is replaced.
@@ -494,17 +523,11 @@ impl Edit {
 
     fn matching_chart(&self, sheet: usize, digest: [u8; 32]) -> Result<PackURI> {
         use sha2::{Digest, Sha256};
-        let drawing = self.checked_drawing(sheet)?;
-        let part = self.staged.opc().get_part(&drawing)?;
-        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
-        drawing_layout(part.blob(), &limits, false)?
-            .check_edit()
-            .map_err(|_error| unsupported_drawing())?;
         let mut matched = None;
-        for frame in objects::chart_frames(part.blob(), part.rels(), &limits)? {
-            let xml = self.staged.blob(&frame.target)?;
+        for target in self.checked_charts(sheet)? {
+            let xml = self.staged.blob(&target)?;
             let hash: [u8; 32] = Sha256::digest(xml).into();
-            if hash == digest && matched.replace(frame.target).is_some() {
+            if hash == digest && matched.replace(target).is_some() {
                 return Err(unsupported_drawing());
             }
         }
@@ -620,14 +643,12 @@ impl Edit {
         index: usize,
         change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
     ) -> Result<bool> {
-        let drawing = self.existing_drawing(sheet)?;
-        let part = self.staged.opc().get_part(&drawing)?;
-        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
-        let target = objects::chart_frames(part.blob(), part.rels(), &limits)?
+        let target = self
+            .checked_charts(sheet)?
             .into_iter()
             .nth(index)
-            .ok_or_else(|| invalid("chart index outside the worksheet drawing"))?
-            .target;
+            .ok_or_else(|| invalid("chart index outside the worksheet drawing"))?;
+        ensure_unshared(self.staged.opc(), &target)?;
         self.update_chart_part(target, change)
     }
 

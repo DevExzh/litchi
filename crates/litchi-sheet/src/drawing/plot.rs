@@ -414,6 +414,59 @@ impl Layout {
         root.required("c:chart")?.required("c:plotArea")
     }
 
+    /// Resolve the relationship on each top-level chart frame, in drawing order.
+    /// Extension attributes and IDs on other descendants never identify a chart.
+    pub fn chart_relationships(mut self) -> Result<Vec<String>> {
+        self.check_edit()?;
+        let root = self.root.as_ref().ok_or(Unsupported)?;
+        if root.name != "xdr:wsDr" {
+            return Err(Unsupported);
+        }
+        let mut ids = Vec::new();
+        for anchor in &root.children {
+            if !matches!(
+                anchor.name.as_str(),
+                "xdr:oneCellAnchor" | "xdr:twoCellAnchor" | "xdr:absoluteAnchor"
+            ) {
+                continue;
+            }
+            let Some(frame) = anchor.child("xdr:graphicFrame")? else {
+                continue;
+            };
+            let graphic = frame.child("a:graphic")?.ok_or(Unsupported)?;
+            let data = graphic.child("a:graphicData")?.ok_or(Unsupported)?;
+            let Some(chart) = data.child("c:chart")? else {
+                continue;
+            };
+            if data.attr("uri") != Some("http://schemas.openxmlformats.org/drawingml/2006/chart") {
+                return Err(Unsupported);
+            }
+            let mut id = None;
+            for (key, value) in &chart.attrs {
+                let Some((prefix, "id")) = key.split_once(':') else {
+                    continue;
+                };
+                // Declarations apply to their own start tag and shadow ancestors.
+                let declaration = format!("xmlns:{prefix}");
+                let binding = [chart, data, graphic, frame, anchor, root]
+                    .into_iter()
+                    .find_map(|node| node.attr(&declaration));
+                if matches!(
+                    binding,
+                    Some(
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                            | "http://purl.oclc.org/ooxml/officeDocument/relationships"
+                    )
+                ) && id.replace(value).is_some()
+                {
+                    return Err(Unsupported);
+                }
+            }
+            ids.push(id.filter(|v| !v.is_empty()).ok_or(Unsupported)?.clone());
+        }
+        Ok(ids)
+    }
+
     /// Read local chart properties without changing the chart summary.
     pub fn plot_properties(mut self) -> Result<Properties> {
         Properties::read(self.plot()?)
