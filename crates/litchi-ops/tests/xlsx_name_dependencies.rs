@@ -185,3 +185,29 @@ fn a_fallback_consolidation_still_depends_on_its_source_name() {
         });
     }
 }
+
+#[test]
+fn vml_relationship_aliases_keep_the_owning_sheets_name_scope() {
+    use litchi_opc::{OpcPackage, PackURI};
+    let input = patch(
+        include_bytes!("../../../test-data/ooxml/defined-names/vml-br.xlsx"),
+        "/xl/drawings/vmlDrawing1.vml",
+        "</x:ClientData>",
+        "<x:FmlaLink>Unused</x:FmlaLink></x:ClientData>",
+    );
+    let mut package = OpcPackage::from_bytes(&input, Default::default()).unwrap();
+    package
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap()
+        .rels_mut()
+        .retarget("rIdV", "../Drawings/./VMLDRAWING1.vml".to_owned())
+        .unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    exercise(&bytes, |file| {
+        let error = file
+            .set("/namedrange[2]", props! {Key::wire("name")=>"Fresh"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument, "{error}");
+    });
+}

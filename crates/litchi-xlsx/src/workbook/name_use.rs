@@ -157,6 +157,9 @@ impl<'a> CatalogChange<'a> {
         parts: impl Iterator<Item = (PackURI, Surface)>,
     ) -> Result<Option<String>> {
         let tabs = &catalog.sheets;
+        // PackURI's Hash and Eq retain the spelling. Use the same ASCII
+        // case folding as PackURI::is_equivalent_to for graph keys.
+        let part_key = |uri: &PackURI| uri.as_str().to_ascii_lowercase();
         let mut owners = std::collections::HashMap::new();
         let index = |name: &str| {
             tabs.iter()
@@ -173,7 +176,10 @@ impl<'a> CatalogChange<'a> {
             let uri = rel.target_partname()?;
             for link in related(&uri)?.iter().filter(|link| !link.is_external()) {
                 let target = link.target_partname()?;
-                owners.entry(target).or_insert(i);
+                let owner = owners.entry(part_key(&target)).or_insert(Some(i));
+                if *owner != Some(i) {
+                    *owner = None;
+                }
             }
             if !matches!(
                 rel.reltype(),
@@ -240,7 +246,7 @@ impl<'a> CatalogChange<'a> {
             }));
         for rel in caches {
             let uri = rel.target_partname()?;
-            if !visited.insert(uri.clone()) {
+            if !visited.insert(part_key(&uri)) {
                 continue;
             }
             if let Some(payload) = read(&uri, false)?
@@ -266,7 +272,8 @@ impl<'a> CatalogChange<'a> {
             .map(|entry| entry.formula_spelling().to_lowercase())
             .collect();
         for (uri, surface) in parts {
-            if visited.contains(&uri) {
+            let key = part_key(&uri);
+            if visited.contains(&key) {
                 continue;
             }
             if surface == Surface::Opaque {
@@ -288,7 +295,15 @@ impl<'a> CatalogChange<'a> {
                     changed(NameScope::Workbook, NameScope::Workbook, f)
                 })?
             } else {
-                let scope = NameScope::from_sheet(owners.get(&uri).copied());
+                let scope = match owners.get(&key) {
+                    Some(Some(index)) => NameScope::Sheet(*index),
+                    Some(None) => {
+                        return Err(refused(
+                            "cannot resolve a shared part's worksheet name scope",
+                        ));
+                    },
+                    None => NameScope::Workbook,
+                };
                 parts::changed(self, surface, payload.as_bytes(), scope, index, |s, f| {
                     changed(s, s, f)
                 })?
