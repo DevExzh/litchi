@@ -1856,3 +1856,23 @@ fn equation_insertion_reserves_the_explicit_canonical_program_id() {
         );
     }
 }
+
+#[test]
+fn explicit_table_dimensions_consume_their_canonical_digit_counts() {
+    for dimensions in [
+        vec![("rows", "10"), ("cols", "10")],
+        vec![("cols", "0010")],
+        vec![("rows", "010")],
+    ] {
+        let mut fields = vec![
+            ("x", "1in"),
+            ("y", "1in"),
+            ("width", "3in"),
+            ("height", "3in"),
+            ("name", "H"),
+        ];
+        let cost = 32 + 1 + 2 * dimensions.len();
+        fields.extend(dimensions);
+        insertion_boundary("table", &fields, cost);
+    }
+}

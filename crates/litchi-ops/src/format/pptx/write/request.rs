@@ -374,13 +374,26 @@ impl Request {
                 }
                 continue;
             }
+            if kind == Kind::Table && matches!(field.key, "rows" | "cols") {
+                TABLE_WRITE_TABLE.resolve(field.key)?.1.prepare(
+                    Operation::Add,
+                    field.value,
+                    |_, value| {
+                        if let Some(crate::value::Scalar::Int(count)) = value {
+                            self.add(Owner::Body, count.to_string().len());
+                        }
+                        Ok(())
+                    },
+                )?;
+                continue;
+            }
             let bytes = field.bytes()?;
             if matches!(
                 kind,
                 Kind::Chart | Kind::Table | Kind::Media | Kind::SmartArt | Kind::Placeholder
             ) {
                 match field.key {
-                    "x" | "y" | "width" | "height" | "rows" | "cols" => {},
+                    "x" | "y" | "width" | "height" => {},
                     "src" | "poster" if kind == Kind::Media => {},
                     "name" => self.add(Owner::Frame, bytes),
                     _ => self.add(Owner::Body, bytes),
