@@ -84,6 +84,7 @@ struct Node {
     changed: bool,
     removed: bool,
     replacement: Option<String>,
+    text: Option<String>,
 }
 
 impl Layout {
@@ -146,6 +147,26 @@ impl Layout {
         }
     }
 
+    /// Supply one decoded text or character-reference event. Only text runs
+    /// need a separate semantic value for comparisons before replacement.
+    pub fn characters(&mut self, text: &str) {
+        if let Some(tag) = self.stack.last_mut()
+            && tag.name.rsplit(':').next() == Some("t")
+        {
+            tag.text.get_or_insert_with(String::new).push_str(text);
+        }
+    }
+
+    /// Validate the namespace scope of a drawing or chart before modification.
+    /// Existing projections keep their original lexical names and parser.
+    pub fn check_edit(&mut self) -> Result<()> {
+        if !self.stack.is_empty() {
+            return Err(Unsupported);
+        }
+        let root = self.root.as_mut().ok_or(Unsupported)?;
+        root.resolve(&mut Vec::new(), None)
+    }
+
     /// Index the end tag paired by the host reader.
     pub fn close(&mut self, span: Range<usize>) -> Result<()> {
         if span.start < self.cursor || span.end <= span.start {
@@ -179,8 +200,10 @@ impl Layout {
         if !self.stack.is_empty() || bytes.len() > maximum || self.cursor > bytes.len() || id == 0 {
             return Err(Unsupported);
         }
-        let mut root = self.root.ok_or(Unsupported)?;
-        if root.name != "xdr:wsDr" || !self.drawing || root.matches_id(id) != 1 {
+        let mut layout = self;
+        layout.check_edit()?;
+        let mut root = layout.root.ok_or(Unsupported)?;
+        if root.name != "xdr:wsDr" || !layout.drawing || root.matches_id(id) != 1 {
             return Err(Unsupported);
         }
         for anchor in &mut root.children {
@@ -191,7 +214,7 @@ impl Layout {
             {
                 continue;
             }
-            if !self.main && !anchor.attrs.iter().any(|(key, _)| key == "xmlns:a") {
+            if !layout.main && !anchor.attrs.iter().any(|(key, _)| key == "xmlns:a") {
                 return Err(Unsupported);
             }
             let picture = change.title.is_some() || change.anchor_mode.is_some();
@@ -249,6 +272,76 @@ impl Layout {
 }
 
 impl Node {
+    // Resolve names against the decoded declarations at each start tag.
+    // The splice writer inserts conventional qualified names. Reject aliases
+    // on chart/drawing vocabulary where a separate lexical reader or editor
+    // would disagree, instead of treating that element as missing.
+    fn resolve<'a>(
+        &'a mut self,
+        bindings: &mut Vec<(&'a str, &'a str)>,
+        parent: Option<&str>,
+    ) -> Result<()> {
+        let outer = bindings.len();
+        for (key, value) in &self.attrs {
+            if key == "xmlns" {
+                bindings.push(("", value));
+            } else if let Some(prefix) = key.strip_prefix("xmlns:") {
+                bindings.push((prefix, value));
+            }
+        }
+        let (prefix, local) = self.name.split_once(':').unwrap_or(("", &self.name));
+        let uri = bindings
+            .iter()
+            .rev()
+            .find(|(p, _)| *p == prefix)
+            .map(|(_, v)| *v);
+        let canonical = match uri {
+            Some("http://schemas.openxmlformats.org/drawingml/2006/main") => Some("a"),
+            Some("http://schemas.openxmlformats.org/drawingml/2006/chart") => Some("c"),
+            Some("http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing") => {
+                Some("xdr")
+            },
+            Some("http://schemas.openxmlformats.org/markup-compatibility/2006")
+                if local == "AlternateContent" =>
+            {
+                // Excel emits an unrelated chart style choice at the root.
+                // Any other choice can hide a frame, series or style child.
+                if parent != Some("c:chartSpace")
+                    || self.children.iter().any(|branch| {
+                        !matches!(branch.name.rsplit(':').next(), Some("Choice" | "Fallback"))
+                            || branch.children.iter().any(|child| {
+                                child.name.rsplit(':').next() != Some("style")
+                                    || !child.children.is_empty()
+                            })
+                    })
+                {
+                    return Err(Unsupported);
+                }
+                None
+            },
+            None if !prefix.is_empty() => return Err(Unsupported),
+            _ => None,
+        };
+        if let Some(key) = canonical {
+            if prefix != key {
+                // Shape text is replaced in the original start/end pair.
+                // Canonicalizing its lookup key cannot alter either tag.
+                if key == "a" && local == "t" && parent == Some("a:r") {
+                    self.name = "a:t".into();
+                } else {
+                    return Err(Unsupported);
+                }
+            }
+        } else if matches!(prefix, "a" | "c" | "xdr") {
+            return Err(Unsupported);
+        }
+        for child in &mut self.children {
+            child.resolve(bindings, Some(&self.name))?;
+        }
+        bindings.truncate(outer);
+        Ok(())
+    }
+
     fn coordinate(&self, key: &str, positive: bool) -> Result<i64> {
         let value = self.attr(key).ok_or(Unsupported)?;
         if !value.bytes().all(|b| b.is_ascii_digit()) {
@@ -336,8 +429,8 @@ impl Node {
         self.changed = true;
     }
     fn matches_id(&self, id: u32) -> usize {
-        let found = self.name.rsplit(':').next() == Some("cNvPr")
-            && self.attr("id").is_some_and(|s| s.parse::<u32>() == Ok(id));
+        let found =
+            self.name == "xdr:cNvPr" && self.attr("id").is_some_and(|s| s.parse::<u32>() == Ok(id));
         usize::from(found)
             + self
                 .children
@@ -469,8 +562,14 @@ impl Node {
         }
         let fill = self.ensure(tag, before)?;
         if let Some([r, g, b]) = color {
-            fill.ensure("a:srgbClr", &[])?
-                .set("val", format!("{r:02X}{g:02X}{b:02X}"));
+            let rgb = fill.ensure("a:srgbClr", &[])?;
+            let spelling = format!("{r:02X}{g:02X}{b:02X}");
+            if !rgb
+                .attr("val")
+                .is_some_and(|v| v.eq_ignore_ascii_case(&spelling))
+            {
+                rgb.set("val", spelling);
+            }
         }
         Ok(())
     }
@@ -638,7 +737,7 @@ impl Appearance {
                 return Err(Unsupported);
             }
             let current = bytes.get(t.content..t.close).ok_or(Unsupported)?;
-            if current != escape_xml(value).as_bytes() {
+            if t.text.as_deref() != Some(value) && current != escape_xml(value).as_bytes() {
                 t.replacement = Some(value.clone());
             }
         } else if t.content == t.close {

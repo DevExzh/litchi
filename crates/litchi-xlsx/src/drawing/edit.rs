@@ -79,12 +79,16 @@ fn ensure_unshared(package: &OpcPackage, target: &PackURI) -> Result<()> {
 
 /// Read the explicit series and axis settings of an ordinary chart part.
 pub fn plot_properties(xml: &[u8]) -> Result<litchi_sheet::drawing::plot::Properties> {
-    drawing_layout(xml, &Limits::DEFAULT)?
+    drawing_layout(xml, &Limits::DEFAULT, false)?
         .plot_properties()
         .map_err(|_error| unsupported_drawing())
 }
 
-fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::Layout> {
+fn drawing_layout(
+    xml: &[u8],
+    limits: &Limits,
+    read_text: bool,
+) -> Result<litchi_sheet::drawing::Layout> {
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
     use quick_xml::XmlVersion;
     use quick_xml::events::Event;
@@ -126,12 +130,24 @@ fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::
                 .map_err(|_error| unsupported_drawing())?,
             Event::DocType(_) => return Err(unsupported_drawing()),
             Event::Eof => break,
+            Event::Text(value) if read_text => layout.characters(
+                &value
+                    .xml_content(XmlVersion::Implicit1_0)
+                    .map_err(|_| unsupported_drawing())?,
+            ),
+            Event::CData(value) if read_text => {
+                layout.characters(&value.decode().map_err(|_| unsupported_drawing())?)
+            },
+            Event::GeneralRef(value) if read_text => layout.characters(
+                &litchi_ooxml_common::xml::decode_xml_reference(&value)
+                    .map_err(|_| unsupported_drawing())?,
+            ),
             Event::Text(_)
             | Event::CData(_)
+            | Event::GeneralRef(_)
             | Event::Comment(_)
             | Event::Decl(_)
-            | Event::PI(_)
-            | Event::GeneralRef(_) => {},
+            | Event::PI(_) => {},
         }
     }
     Ok(layout)
@@ -405,7 +421,7 @@ impl Edit {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let xml = self.staged.blob(&drawing)?;
         ensure_unshared(self.staged.opc(), &drawing)?;
-        let layout = drawing_layout(xml, &limits)?;
+        let layout = drawing_layout(xml, &limits, true)?;
         let Some(updated) = layout
             .apply(xml, id, change, limits.max_drawing_bytes)
             .map_err(|_error| unsupported_drawing())?
@@ -430,6 +446,9 @@ impl Edit {
         ensure_unshared(self.staged.opc(), &drawing)?;
         let part = self.staged.opc().get_part(&drawing)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        drawing_layout(part.blob(), &limits, false)?
+            .check_edit()
+            .map_err(|_| unsupported_drawing())?;
         let mut matched = None;
         for frame in objects::chart_frames(part.blob(), part.rels(), &limits)? {
             let xml = self.staged.blob(&frame.target)?;
@@ -441,7 +460,7 @@ impl Edit {
         let chart = matched.ok_or_else(unsupported_drawing)?;
         ensure_unshared(self.staged.opc(), &chart)?;
         let xml = self.staged.blob(&chart)?;
-        let Some(updated) = drawing_layout(xml, &limits)?
+        let Some(updated) = drawing_layout(xml, &limits, false)?
             .edit_plot(xml, change, limits.max_drawing_bytes)
             .map_err(|_error| unsupported_drawing())?
         else {

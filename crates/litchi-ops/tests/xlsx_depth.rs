@@ -1063,3 +1063,108 @@ fn chart_intervals_require_whole_subdivisions_including_stored_values() {
         assert_eq!(book.to_bytes().unwrap(), original);
     }
 }
+
+fn change_xml(file: &File, part: &str, update: impl FnOnce(&str) -> String) -> File {
+    let bytes = replace_blob(file, part, |data| {
+        let before = std::str::from_utf8(data).unwrap();
+        let after = update(before);
+        assert_ne!(before, after);
+        after.into_bytes()
+    });
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+fn plain_shape(format: FileFormat) -> File {
+    litchi_ops::create(format)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("anchor"), "A1:C4")
+                .prop(Key::wire("text"), "Test & 1")
+                .prop(Key::wire("fill"), "123456"),
+        )
+        .unwrap()
+        .file
+}
+
+const DRAWING: &str = "/xl/drawings/drawing1.xml";
+
+#[test]
+fn alternative_text_and_color_spellings_are_byte_identical_noops() {
+    for format in EXCEL {
+        let source = change_xml(&plain_shape(format), DRAWING, |xml| {
+            xml.replace("Test &amp; 1", "Test &#38; 1")
+                .replace("123456", "abcdef")
+        });
+        let path = "/Sheet1/shape[1]";
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let read = reopen(&source, mode);
+            let before = read.to_bytes().unwrap();
+            for assignment in [
+                props! {Key::wire("text")=>"Test & 1"},
+                props! {Key::wire("fill")=>"#ABCDEF"},
+            ] {
+                assert_eq!(
+                    read.set(path, assignment).unwrap().to_bytes().unwrap(),
+                    before
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn drawing_aliases_never_produce_a_second_text_or_marker() {
+    for format in EXCEL {
+        let shape = plain_shape(format);
+        let path = "/Sheet1/shape[1]";
+        for ns in ["main", "m&#97;in"] {
+            let file = change_xml(&shape, DRAWING, |xml| {
+                xml.replace("<a:t>",&format!(r#"<alias:t xmlns:alias="http://schemas.openxmlformats.org/drawingml/2006/{ns}">"#)).replace("</a:t>","</alias:t>")
+            });
+            for mode in [SourceMode::Eager, SourceMode::Auto] {
+                let read = reopen(&file, mode);
+                let result = read.set(path, props! {Key::wire("text")=>"Updated"});
+                match result {
+                    Ok(changed) => assert_eq!(
+                        property(&reopen(&changed, mode), path, "text").as_deref(),
+                        Some("Updated")
+                    ),
+                    Err(e) => assert!(
+                        matches!(
+                            e.code(),
+                            litchi_ops::Code::InvalidValue
+                                | litchi_ops::Code::UnsupportedCapability
+                        ),
+                        "{e}"
+                    ),
+                }
+            }
+        }
+        let chart = change_xml(&chart_book(format), "/xl/charts/chart1.xml", |xml| {
+            xml.replacen("<c:marker>",r#"<alt:marker xmlns:alt="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,1)
+            .replacen("</c:marker>","</alt:marker>",1)
+        });
+        let before = chart.to_bytes().unwrap();
+        assert!(
+            chart
+                .set(LINE, props! {Key::wire("marker")=>"diamond"})
+                .is_err()
+        );
+        assert_eq!(chart.to_bytes().unwrap(), before);
+        for update in [
+            r#"<a:t xmlns:a="urn:misbound">Test &amp; 1</a:t>"#,
+            r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/200&#54;"><m:Choice xmlns:f="urn:future" Requires="f"><a:t>Other</a:t></m:Choice><m:Fallback><a:t>Test &amp; 1</a:t></m:Fallback></m:AlternateContent>"#,
+        ] {
+            let unsafe_shape = change_xml(&shape, DRAWING, |xml| {
+                xml.replace("<a:t>Test &amp; 1</a:t>", update)
+            });
+            assert!(
+                unsafe_shape
+                    .set(path, props! {Key::wire("text")=>"Updated"})
+                    .is_err()
+            );
+        }
+    }
+}

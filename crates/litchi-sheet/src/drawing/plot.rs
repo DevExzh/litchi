@@ -423,6 +423,7 @@ impl Layout {
         change: &Change,
         maximum: usize,
     ) -> Result<Option<Vec<u8>>> {
+        self.check_edit()?;
         let main = self.main;
         let plot = self.plot()?;
         let mut target = None;
