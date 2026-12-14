@@ -245,6 +245,51 @@ fn picture_title_and_anchor_keep_the_original_image() {
             )
             .unwrap()
             .file;
+        // Spanning four columns requires real font and grid metrics. The
+        // stored transform is not reliable, even with the default widths.
+        assert!(
+            file.set(path, props! {Key::wire("anchorMode")=>"oneCell"})
+                .is_err()
+        );
+        if format == FileFormat::Xlsx {
+            let wide = change_xml(&file, "/xl/worksheets/sheet1.xml", |xml| {
+                xml.replacen(
+                    "<sheetData",
+                    r#"<cols><col min="1" max="3" width="50" customWidth="1"/></cols><sheetData"#,
+                    1,
+                )
+            });
+            assert!(
+                wide.set(path, props! {Key::wire("anchorMode")=>"absolute"})
+                    .is_err()
+            );
+        }
+        let file = change_xml(&file, DRAWING, |xml| {
+            let a = xml.find("<xdr:from>").unwrap();
+            let b = xml.find("<xdr:pic>").unwrap();
+            let mut changed = xml.to_owned();
+            changed.replace_range(a..b,concat!(
+                "<xdr:from><xdr:col>0</xdr:col><xdr:colOff>36000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>18000</xdr:rowOff></xdr:from>",
+                "<xdr:to><xdr:col>0</xdr:col><xdr:colOff>396000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>162000</xdr:rowOff></xdr:to>"));
+            let a = changed.find("<a:xfrm>").unwrap();
+            let b = changed.find("</a:xfrm>").unwrap();
+            changed.replace_range(
+                a..b,
+                r#"<a:xfrm><a:off x="36000" y="18000"/><a:ext cx="360000" cy="144000"/>"#,
+            );
+            changed
+        });
+        for (old, bad) in [
+            (r#"cx="360000""#, r#"cx="12700""#),
+            (r#"x="36000""#, r#"x="0""#),
+        ] {
+            let inconsistent = change_xml(&file, DRAWING, |xml| xml.replace(old, bad));
+            assert!(
+                inconsistent
+                    .set(path, props! {Key::wire("anchorMode")=>"oneCell"})
+                    .is_err()
+            );
+        }
         let mut current = file.clone();
         for mode in ["oneCell", "absolute"] {
             current = current

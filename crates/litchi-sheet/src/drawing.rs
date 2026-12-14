@@ -12,8 +12,8 @@ use std::ops::Range;
 pub struct Appearance {
     /// The non-visual title of a picture.
     pub title: Option<String>,
-    /// Picture anchoring using the stored frame dimensions. Moving to a
-    /// two-cell frame requires an explicit terminal cell via the placement API.
+    /// Picture anchoring where marker offsets alone prove the frame geometry.
+    /// A change across grid cells needs an explicit placement instead.
     pub anchor_mode: Option<String>,
     /// Preset shape geometry.
     pub geometry: Option<String>,
@@ -253,7 +253,7 @@ impl Layout {
                     identity.set("title", title.clone());
                 }
                 if let Some(mode) = &change.anchor_mode {
-                    anchor.picture_mode(mode)?;
+                    anchor.picture_mode(mode, bytes)?;
                 }
             } else {
                 change.apply(object, bytes)?;
@@ -354,9 +354,28 @@ impl Node {
         Ok(number)
     }
 
-    // A stored transform supplies exact EMUs. Never infer physical dimensions
-    // from cell counts or synthesize a terminal grid marker.
-    fn picture_mode(&mut self, mode: &str) -> Result<()> {
+    // A1 is the only origin independent of row heights and rendered column
+    // widths. Within that cell a marker is an exact distance in EMUs.
+    fn origin_offset(&mut self, bytes: &[u8]) -> Result<(i64, i64)> {
+        let mut component = |name| -> Result<i64> {
+            let tag = self.required(name)?;
+            let raw = bytes.get(tag.content..tag.close).ok_or(Unsupported)?;
+            if !raw.iter().all(u8::is_ascii_digit) {
+                return Err(Unsupported);
+            }
+            std::str::from_utf8(raw)
+                .map_err(|_| Unsupported)?
+                .parse::<u32>()
+                .map(i64::from)
+                .map_err(|_| Unsupported)
+        };
+        if component("xdr:col")? != 0 || component("xdr:row")? != 0 {
+            return Err(Unsupported);
+        }
+        Ok((component("xdr:colOff")?, component("xdr:rowOff")?))
+    }
+
+    fn picture_mode(&mut self, mode: &str, bytes: &[u8]) -> Result<()> {
         let name = match mode {
             "twoCell" => "xdr:twoCellAnchor",
             "oneCell" => "xdr:oneCellAnchor",
@@ -375,19 +394,28 @@ impl Node {
             .required("a:xfrm")?;
         let ext = transform.required("a:ext")?;
         let (cx, cy) = (ext.coordinate("cx", true)?, ext.coordinate("cy", true)?);
-        let position = if mode == "absolute" {
-            let off = transform.required("a:off")?;
-            Some((off.coordinate("x", false)?, off.coordinate("y", false)?))
-        } else {
-            None
-        };
-        self.required("xdr:from")?;
+        let off = transform.required("a:off")?;
+        let origin = (off.coordinate("x", false)?, off.coordinate("y", false)?);
+        // A stored transform can be stale after resizing the grid. Never
+        // substitute it for the coordinates the renderer obtains from markers.
+        let (x, y) = self.required("xdr:from")?.origin_offset(bytes)?;
+        if origin != (x, y) {
+            return Err(Unsupported);
+        }
         if self.name == "xdr:twoCellAnchor" {
-            self.required("xdr:to")?.removed = true;
+            let to = self.required("xdr:to")?;
+            let (right, bottom) = to.origin_offset(bytes)?;
+            if (right - x, bottom - y) != (cx, cy) {
+                return Err(Unsupported);
+            }
+            to.removed = true;
             if self.position("xdr:ext")?.is_some() {
                 return Err(Unsupported);
             }
         } else {
+            if self.position("xdr:to")?.is_some() {
+                return Err(Unsupported);
+            }
             let old = self.required("xdr:ext")?;
             if (cx, cy) != (old.coordinate("cx", true)?, old.coordinate("cy", true)?) {
                 return Err(Unsupported);
@@ -396,7 +424,7 @@ impl Node {
         if self.position("xdr:pos")?.is_some() {
             return Err(Unsupported);
         }
-        if let Some((x, y)) = position {
+        if mode == "absolute" {
             self.required("xdr:from")?.removed = true;
             let pos = self.ensure("xdr:pos", &["xdr:ext", "xdr:pic"])?;
             pos.set("x", x.to_string());
