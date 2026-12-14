@@ -1837,3 +1837,70 @@ fn run_flags_compare_decoded_xml_booleans_before_editing() {
         }
     }
 }
+
+#[test]
+fn an_edit_cannot_rely_on_an_object_link_that_calc_does_not_render() {
+    use litchi_opc::{OpcPackage, PackURI};
+    for format in EXCEL {
+        for target in ["../DRAWINGS/drawing1.xml", "../drawings/./drawing1.xml"] {
+            let bytes = aliased_drawing(format, target, false);
+            let book = litchi_ops::open_bytes(bytes).unwrap();
+            book.get("/Sheet1/shape[1]").unwrap();
+            let result = book.set("/Sheet1/shape[1]", props! {Key::wire("fill")=>"#123478"});
+            assert_eq!(
+                result.unwrap_err().code(),
+                litchi_ops::Code::UnsupportedCapability
+            );
+        }
+        let mut package =
+            OpcPackage::from_bytes(&chart_book(format).to_bytes().unwrap(), Default::default())
+                .unwrap();
+        let drawing = PackURI::new(DRAWING).unwrap();
+        package
+            .get_part_mut(&drawing)
+            .unwrap()
+            .rels_mut()
+            .retarget("rId1", "../Charts/chart1.xml".into())
+            .unwrap();
+        let mut bytes = Vec::new();
+        package.write_to(&mut bytes).unwrap();
+        let book = litchi_ops::open_bytes(bytes).unwrap();
+        assert!(
+            book.set(LINE, props! {Key::wire("marker")=>"diamond"})
+                .is_err()
+        );
+    }
+    let book = litchi_ops::create(FileFormat::Xlsb)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("comment")
+                .prop(Key::wire("ref"), "A1")
+                .prop(Key::wire("text"), "Keep"),
+        )
+        .unwrap()
+        .file;
+    let mut package =
+        OpcPackage::from_bytes(&book.to_bytes().unwrap(), Default::default()).unwrap();
+    let links = package
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
+        .unwrap()
+        .rels_mut();
+    let id = links
+        .iter()
+        .find(|r| r.reltype().ends_with("/comments"))
+        .unwrap()
+        .r_id()
+        .to_owned();
+    links.retarget(&id, "../Comments1.bin".to_owned()).unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    let book = litchi_ops::open_bytes(bytes).unwrap();
+    assert!(
+        book.set(
+            "/Sheet1/comment[1]",
+            props! {Key::wire("anchoredTo")=>"/Sheet1/B2"}
+        )
+        .is_err()
+    );
+}
