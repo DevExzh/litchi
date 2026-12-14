@@ -286,10 +286,10 @@ pub(super) fn parse_edges(
     xml: &[u8],
     slide: bool,
 ) -> Result<Vec<(String, String, Option<PackURI>, String)>> {
-    use crate::namespace::NsReader;
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
     use quick_xml::events::Event;
     use quick_xml::name::{Namespace, ResolveResult};
+    use quick_xml::reader::NsReader;
     crate::source_limits::validate_xml_limits(xml, package.owner.limits)?;
     let amount = xml
         .len()
@@ -310,7 +310,7 @@ pub(super) fn parse_edges(
                 })
         })
         .transpose()?;
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     let mut layout = false;
     let mut edges = Vec::new();
     loop {

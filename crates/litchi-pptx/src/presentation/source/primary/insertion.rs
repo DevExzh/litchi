@@ -10,13 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::Arc;
 
-use crate::namespace::NsReader;
 use litchi_core::Position;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, PackURI, Part, SourceLimits, TargetMode};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::topology_wire::{Change, PartImage};
 use super::{Package, allocation, limit};
@@ -461,7 +461,7 @@ fn add_workspace_bytes(total: &mut usize, relationships: &litchi_opc::Relationsh
 }
 
 fn strict_presentation(xml: &[u8]) -> Result<bool> {
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     loop {
         let (namespace, event) = reader
             .read_resolved_event()
@@ -644,7 +644,7 @@ fn reserve_relationship_targets(
     owner: &PackURI,
     used: &mut HashSet<usize>,
 ) -> Result<()> {
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     loop {
         let (_namespace, event) = reader
@@ -823,7 +823,7 @@ fn next_relationship_id(package: &Package, root: &[u8]) -> Result<String> {
 
 fn root_relationship_ids(root: &[u8]) -> Result<HashSet<String>> {
     let mut output = HashSet::new();
-    let mut reader = NsReader::strict(root);
+    let mut reader = NsReader::from_reader(root);
     reader.config_mut().trim_text(false);
     loop {
         let (_namespace, event) = reader

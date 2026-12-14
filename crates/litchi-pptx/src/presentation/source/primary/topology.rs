@@ -620,7 +620,12 @@ fn released_ids(
     let edges = super::topology_admission::parse_edges(package, slide, relationships, false)?;
     let ids: HashSet<&str> = edges.iter().map(|edge| edge.0.as_str()).collect();
     let named_before = named_identifiers(before, &ids)?;
-    let named_after = named_identifiers(after, &ids)?;
+    let mut named_after = named_identifiers(after, &ids)?;
+    // A remaining picture can spell its link with character references.
+    // Protect an otherwise released ID without selecting any new edges.
+    if !named_before.is_empty() && memchr::memchr(b'&', after).is_some() {
+        retain_referenced_ids(after, &named_before, &mut named_after)?;
+    }
     let mut released: Vec<String> = named_before
         .difference(&named_after)
         .map(|id| (*id).to_owned())
@@ -699,15 +704,7 @@ fn attribute_values(xml: &[u8], local: &[u8], attribute: &[u8]) -> Result<Vec<St
                 for candidate in element.unchecked_attributes() {
                     let candidate = candidate.map_err(|e| Error::Xml(e.to_string()))?;
                     if candidate.key.local_name().as_ref() == attribute {
-                        values.push(
-                            candidate
-                                .decoded_and_normalized_value(
-                                    quick_xml::XmlVersion::Explicit1_0,
-                                    element.decoder(),
-                                )
-                                .map_err(|e| Error::Xml(e.to_string()))?
-                                .into_owned(),
-                        );
+                        values.push(String::from_utf8_lossy(candidate.value.as_ref()).into_owned());
                     }
                 }
             },
@@ -755,6 +752,37 @@ fn effective_part_bytes(package: &Package, part: &PackURI) -> Result<Option<Vec<
     )
 }
 
+fn retain_referenced_ids<'a>(
+    xml: &[u8],
+    candidates: &HashSet<&'a str>,
+    retained: &mut HashSet<&'a str>,
+) -> Result<()> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        match reader.read_event()? {
+            Event::Start(element) | Event::Empty(element) => {
+                for attr in element.unchecked_attributes() {
+                    let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+                    if attr.key.as_namespace_binding().is_none()
+                        && attr.value.contains(&b'&')
+                        && let Ok(value) = attr.decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Explicit1_0,
+                            element.decoder(),
+                        )
+                        && let Some(id) = candidates.get(value.as_ref())
+                    {
+                        retained.insert(*id);
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}
+
 /// The identifiers in `ids` that an attribute of `xml` holds.
 fn named_identifiers<'a>(xml: &[u8], ids: &HashSet<&'a str>) -> Result<HashSet<&'a str>> {
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -769,13 +797,9 @@ fn named_identifiers<'a>(xml: &[u8], ids: &HashSet<&'a str>) -> Result<HashSet<&
             Event::Start(element) | Event::Empty(element) => {
                 for attribute in element.unchecked_attributes() {
                     let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
-                    let value = attribute
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Explicit1_0,
-                            element.decoder(),
-                        )
-                        .map_err(|e| Error::Xml(e.to_string()))?;
-                    if let Some(id) = ids.get(value.as_ref()) {
+                    if let Ok(value) = std::str::from_utf8(attribute.value.as_ref())
+                        && let Some(id) = ids.get(value)
+                    {
                         found.insert(*id);
                     }
                 }
@@ -929,20 +953,13 @@ fn without_relationships(xml: &[u8], ids: &[String]) -> Result<Vec<u8>> {
             && element.local_name().as_ref() == b"Relationship"
             && removing.is_none()
         {
-            let mut named = false;
-            for attr in element.unchecked_attributes() {
-                let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
-                if attr.key.as_ref() == b"Id" {
-                    let value = attr
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Explicit1_0,
-                            element.decoder(),
-                        )
-                        .map_err(|e| Error::Xml(e.to_string()))?;
-                    named = ids.iter().any(|id| id == value.as_ref());
-                    break;
-                }
-            }
+            let named = element.unchecked_attributes().any(|attribute| {
+                attribute.is_ok_and(|attribute| {
+                    attribute.key.as_ref() == b"Id"
+                        && std::str::from_utf8(attribute.value.as_ref())
+                            .is_ok_and(|value| ids.iter().any(|id| id == value))
+                })
+            });
             if named {
                 output.extend_from_slice(&xml[copied..start]);
                 if empty {
@@ -2900,15 +2917,7 @@ fn relationship_ids(xml: &[u8]) -> Result<Vec<String>> {
                 for attribute in element.unchecked_attributes() {
                     let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
                     if attribute.key.as_ref() == b"Id" {
-                        ids.push(
-                            attribute
-                                .decoded_and_normalized_value(
-                                    quick_xml::XmlVersion::Explicit1_0,
-                                    element.decoder(),
-                                )
-                                .map_err(|e| Error::Xml(e.to_string()))?
-                                .into_owned(),
-                        );
+                        ids.push(String::from_utf8_lossy(attribute.value.as_ref()).into_owned());
                     }
                 }
             },
@@ -2957,13 +2966,7 @@ fn parse_relationship_edges(slide: &PackURI, xml: &[u8]) -> Result<Vec<(String, 
                 let (mut id, mut target, mut external) = (None, None, false);
                 for attribute in element.unchecked_attributes() {
                     let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
-                    let value = attribute
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Explicit1_0,
-                            element.decoder(),
-                        )
-                        .map_err(|e| Error::Xml(e.to_string()))?
-                        .into_owned();
+                    let value = String::from_utf8_lossy(attribute.value.as_ref()).into_owned();
                     match attribute.key.as_ref() {
                         b"Id" => id = Some(value),
                         b"Target" => target = Some(value),

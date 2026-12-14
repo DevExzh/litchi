@@ -306,6 +306,18 @@ fn paragraph_deck() -> Package {
 }
 
 fn rewrite_slides(input: &[u8], rewrite: impl Fn(&str) -> String) -> Package {
+    rewrite_parts(
+        input,
+        |name| name.starts_with("ppt/slides/slide") && name.ends_with(".xml"),
+        rewrite,
+    )
+}
+
+fn rewrite_parts(
+    input: &[u8],
+    select: impl Fn(&str) -> bool,
+    rewrite: impl Fn(&str) -> String,
+) -> Package {
     use soapberry_zip::office::{
         ArchiveLimits, ArchiveReader, StreamingArchiveLimits, StreamingArchiveWriter,
     };
@@ -313,7 +325,7 @@ fn rewrite_slides(input: &[u8], rewrite: impl Fn(&str) -> String) -> Package {
     let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
     for name in archive.file_names() {
         let mut bytes = archive.read(name).unwrap();
-        if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
+        if select(name) {
             bytes = rewrite(std::str::from_utf8(&bytes).unwrap()).into_bytes();
         }
         writer.write_stored(name, &bytes).unwrap();
@@ -356,6 +368,12 @@ fn edit_step(edit: &mut Edit, operation: &str) -> litchi_pptx::Result<()> {
         },
         "bounds chunks" => {
             edit.set_shape_property_chunks(0, &[&bounds])?;
+        },
+        "remove first" => {
+            edit.remove_shape(0, 0usize)?;
+        },
+        "remove second" => {
+            edit.remove_shape(0, 1usize)?;
         },
         "remove" => {
             edit.remove_shape(0, 2usize)?;
@@ -695,5 +713,34 @@ fn local_transition_and_structural_change_must_be_replayable_before_commit() {
             RefusalKind::UnsupportedOperation
         );
         assert!(source.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn unused_relationship_bindings_cannot_block_durable_removal() {
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    for uri in [
+        "urn:&missing;",
+        "urn:&#0;",
+        "urn:&#42",
+        "urn:&#x110000;",
+        "urn:&#117;nused",
+        "urn:&amp;missing;",
+        "urn:unused",
+        "",
+    ] {
+        let source = rewrite_parts(
+            input,
+            |name| name == "ppt/slides/_rels/slide1.xml.rels",
+            |xml| {
+                xml.replacen(
+                    "<Relationships ",
+                    &format!(r#"<Relationships xmlns:unused="{uri}" "#),
+                    1,
+                )
+            },
+        );
+        check_sequence(&source, &["remove first"]);
+        check_sequence(&source, &["first", "remove second"]);
     }
 }
