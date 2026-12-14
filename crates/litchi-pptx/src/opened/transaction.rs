@@ -25,10 +25,10 @@ pub use smartart::SmartArtParts;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock, Weak};
 
-use crate::namespace::NsReader;
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, TargetMode};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 pub use litchi_core::edit::Diagnostics;
 
@@ -1714,12 +1714,11 @@ impl Edit {
                 &shape_id_mapping,
                 &relationship_mapping,
             )?;
-            // The copy route controls remapping and validation only.
-            // All new drawings belong before the trailing extension list.
-            xml = super::xml::append_shape_with_limit(
+            xml = super::xml::append_with_placement(
                 &xml,
                 &fragment,
                 self.semantic_limits().shape().output_bytes(),
+                plain,
             )?;
         }
         if plain {
@@ -3524,15 +3523,16 @@ fn scan_shape_ids(
     mut reference: impl FnMut(u32),
 ) -> Result<Option<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
-    let mut reader = if decoded {
-        NsReader::strict(xml)
-    } else {
-        NsReader::from_reader(xml)
-    };
+    let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut maximum = None;
     loop {
-        let (namespace, event) = reader.read_resolved_event()?;
+        let event = if decoded {
+            crate::namespace::reader::identity_event(&mut reader)?
+        } else {
+            reader.read_event()?
+        };
+        let (namespace, event) = reader.resolver().resolve_event(event);
         let (Event::Start(element) | Event::Empty(element)) = event else {
             if matches!(event, Event::Eof) {
                 break;

@@ -10,13 +10,13 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::Position;
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::coordinate::{Coordinate, Extent};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use crate::{Error, Result};
 
@@ -509,7 +509,7 @@ fn same_shape_identity(before: &crate::shape::Scene<'_>, after: &crate::shape::S
 }
 
 fn scan_geometry(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let origin = ReaderOrigin::of(xml);
     let mut stack: Vec<ElementFrame> = Vec::new();

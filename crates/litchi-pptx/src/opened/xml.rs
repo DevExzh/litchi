@@ -8,7 +8,6 @@ pub(crate) use single_text::SingleTextCache;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
 use quick_xml::Reader;
@@ -16,6 +15,7 @@ use quick_xml::encoding::Decoder;
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::model::{Slide, invalid};
 use crate::{Error, Result};
@@ -1382,7 +1382,7 @@ pub(crate) fn insert_run_into_empty_text(
     if elements.iter().any(|group| !group.slots.is_empty()) {
         return Ok(None);
     }
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
     // The open paragraph's name and depth, then the open `endParaRPr`'s
@@ -2027,7 +2027,11 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
 }
 
 pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)> {
-    let mut reader = NsReader::strict(xml);
+    scan_shape_tree(xml, true)
+}
+
+fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize, Decoder)> {
+    let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
@@ -2037,25 +2041,20 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)>
     let mut insertion = None;
     loop {
         let start = position(&reader, origin)?;
-        let (namespace, event) = reader.read_resolved_event()?;
+        let (namespace, event) = if before_extensions {
+            let event = crate::namespace::reader::identity_event(&mut reader)?;
+            reader.resolver().resolve_event(event)
+        } else {
+            reader.read_resolved_event()?
+        };
         let pml_namespace = is_presentation_namespace(&namespace);
-        if tree_depth == Some(depth)
+        if before_extensions
+            && tree_depth == Some(depth)
             && pml_namespace
             && let Event::Start(element) | Event::Empty(element) = &event
+            && element.local_name().as_ref() == b"extLst"
         {
-            // No direct PresentationML element may follow the tree's
-            // extension list. In particular, an append before the list
-            // must never move an existing drawing past the insertion.
-            if insertion.is_some() {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "append_shape",
-                    "the shape tree contains content after p:extLst; regenerate the slide with the extension list last",
-                ));
-            }
-            if element.local_name().as_ref() == b"extLst" {
-                insertion = Some((start, depth, reader.decoder()));
-            }
+            insertion.get_or_insert((start, depth, reader.decoder()));
         }
         match event {
             Event::Start(element) => {
@@ -2143,6 +2142,15 @@ pub(crate) fn append_shape_with_limit(
     fragment: &[u8],
     max_output_bytes: usize,
 ) -> Result<Vec<u8>> {
+    append_with_placement(xml, fragment, max_output_bytes, true)
+}
+
+pub(super) fn append_with_placement(
+    xml: &[u8],
+    fragment: &[u8],
+    max_output_bytes: usize,
+    before_extensions: bool,
+) -> Result<Vec<u8>> {
     let output_len = xml.len().checked_add(fragment.len()).ok_or(Error::Limit {
         kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
         observed: usize::MAX,
@@ -2155,7 +2163,12 @@ pub(crate) fn append_shape_with_limit(
             maximum: max_output_bytes,
         });
     }
-    let output = append_shape(xml, fragment)?;
+    let output = if before_extensions {
+        append_shape(xml, fragment)?
+    } else {
+        // The original transfer route appends at the closing tag.
+        append_shape_at(xml, fragment, scan_shape_tree(xml, false)?.0)?
+    };
     if output.len() != output_len {
         return Err(invalid(
             "native shape append changed the preflighted output size",
@@ -2306,7 +2319,7 @@ pub(crate) fn remap_shape_fragment(
     shape_ids: &HashMap<u32, u32>,
     relationships: &HashMap<String, String>,
 ) -> Result<Vec<u8>> {
-    let mut reader = NsReader::strict(source);
+    let mut reader = NsReader::from_reader(source);
     reader.config_mut().trim_text(false);
     let mut output = Vec::with_capacity(source.len());
     let mut depth = 0usize;
@@ -2601,7 +2614,7 @@ pub(crate) fn validate_shape_removal_dependencies(
 /// one owner. Unknown identity-bearing markup is an explicit removal boundary.
 pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
-    let mut reader = NsReader::strict(source);
+    let mut reader = NsReader::from_reader(source);
     reader.config_mut().trim_text(false);
     let decoder = reader.decoder();
     let mut references = BTreeSet::new();
@@ -3092,13 +3105,8 @@ fn parse_slide_id(
     let id = value
         .parse::<u32>()
         .map_err(|_err| invalid("opened-presentation slide ID is invalid"))?;
-    let relationship_id = crate::namespace::relationship_attribute_value(
-        element,
-        b"id",
-        reader.decoder(),
-        reader.resolver(),
-    )?
-    .ok_or_else(|| invalid("opened-presentation slide ID lacks r:id"))?;
+    let relationship_id = crate::parts::relationship_attribute(element, reader)?
+        .ok_or_else(|| invalid("opened-presentation slide ID lacks r:id"))?;
     let mut relationship_attribute_name = None;
     let mut relationship_namespace = None;
     for attribute in element.checked_attributes() {
@@ -3176,7 +3184,7 @@ fn drawing_text_elements_for_owners(
     xml: &[u8],
     owners: &[Range<usize>],
 ) -> Result<Vec<TextLayout>> {
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
     let mut spans = Vec::new();
@@ -3431,7 +3439,7 @@ pub(super) fn is_presentation_namespace(namespace: &ResolveResult<'_>) -> bool {
     )
 }
 
-pub(super) fn position(reader: &Reader<&[u8]>, origin: ReaderOrigin) -> Result<usize> {
+pub(super) fn position(reader: &NsReader<&[u8]>, origin: ReaderOrigin) -> Result<usize> {
     origin
         .offset(reader.buffer_position())
         .ok_or_else(|| invalid("opened-presentation XML position exceeds usize"))

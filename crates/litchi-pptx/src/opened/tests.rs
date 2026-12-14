@@ -6259,7 +6259,7 @@ fn transferred_namespace_references_select_original_route_even_on_unselected_sib
 }
 
 #[test]
-fn transfers_and_subsequent_boxes_share_the_shape_tree_boundary() -> Result<()> {
+fn transfers_keep_their_original_placement_and_text_boxes_precede_the_extension() -> Result<()> {
     for extension in [
         "<p:extLst/>",
         r#"<x:extLst xmlns:x="http://schemas.openxmlformats.org/presentationml/2006/ma&#105;n"/>"#,
@@ -6280,11 +6280,10 @@ fn transfers_and_subsequent_boxes_share_the_shape_tree_boundary() -> Result<()> 
         let (after, patch) = edit.commit()?.into_parts();
         let part = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
         let expected = after.opc.get_part(&part)?.blob();
-        assert!(
-            std::str::from_utf8(expected)
-                .unwrap()
-                .contains(&format!("{extension}</p:spTree>"))
-        );
+        let xml = std::str::from_utf8(expected).unwrap();
+        let boundary = xml.find(extension).unwrap();
+        assert!(xml[..boundary].contains(">New<"));
+        assert!(xml[boundary..].contains("<p:sp>"));
         let decoded = Patch::from_bytes(&patch.to_bytes()?, Limits::default())?;
         let inverse = Patch::from_bytes(&patch.inverse().to_bytes()?, Limits::default())?;
         let replay = destination.apply(&decoded)?.into_package();

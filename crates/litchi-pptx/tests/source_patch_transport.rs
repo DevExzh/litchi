@@ -744,3 +744,59 @@ fn unused_relationship_bindings_cannot_block_durable_removal() {
         check_sequence(&source, &["first", "remove second"]);
     }
 }
+
+#[test]
+fn native_text_box_uses_the_first_tree_extension_boundary_and_replays() {
+    use litchi_pptx::{Package as Eager, opened};
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    for marker in [
+        "</p:grpSpPr>",
+        "</p:sp>",
+        "</p:graphicFrame>",
+        "</p:spTree>",
+    ] {
+        for extension in [
+            "<p:extLst/>",
+            r#"<p:extLst><p:ext uri="urn:v"><v:a xmlns:v="urn:v"/></p:ext></p:extLst>"#,
+            "<p:extLst/><p:extLst/>",
+        ] {
+            let source = rewrite_parts(
+                input,
+                |name| name == "ppt/slides/slide1.xml",
+                |xml| {
+                    let replacement = if marker == "</p:spTree>" {
+                        format!("{extension}{marker}")
+                    } else {
+                        format!("{marker}{extension}")
+                    };
+                    xml.replacen(marker, &replacement, 1)
+                },
+            );
+            let open = |bytes| Eager::from_reader(std::io::Cursor::new(bytes)).unwrap();
+            let original = open(source.to_bytes().unwrap());
+            let mut edit = original.opened_presentation().unwrap().edit();
+            assert_eq!(
+                edit.add_text_box(0usize, "Garden", (1, 2, 90000, 190000))
+                    .unwrap(),
+                11
+            );
+            let (out, patch) = edit.commit().unwrap().into_parts();
+            let decode = |p: &opened::Patch| {
+                opened::Patch::from_bytes(&p.to_bytes().unwrap(), opened::Limits::default())
+                    .unwrap()
+            };
+            let replayed = original
+                .apply(&decode(&patch))
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap();
+            assert!(replayed == out.to_bytes().unwrap());
+            let reverted = open(replayed)
+                .apply(&decode(&patch.inverse()))
+                .unwrap()
+                .into_package();
+            assert!(reverted.to_bytes().unwrap() == original.to_bytes().unwrap());
+        }
+    }
+}

@@ -1117,7 +1117,7 @@ fn add_request<'a>(
 const PICTURE_DATA: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
 
 #[test]
-fn all_drawing_additions_reject_an_early_shape_tree_extension() {
+fn drawing_additions_keep_their_own_identity_at_the_shape_tree_boundary() {
     let mut kinds = vec![
         (
             "picture",
@@ -1206,9 +1206,9 @@ fn all_drawing_additions_reject_an_early_shape_tree_extension() {
                     let (node, item) = add_request(kind, fields, "/slide[1]");
                     let direct = file.add("/slide[1]", node);
                     let batch = file.batch([item], BatchMode::Atomic);
-                    if early {
+                    if early && direct.is_err() {
                         for result in [direct.err(), batch.err()] {
-                            let e = result.unwrap_or_else(|| panic!("accepted {kind} after {ext}"));
+                            let e = result.expect("direct and atomic insertion disagree");
                             assert!(
                                 matches!(e.code(), Code::UnsupportedCapability | Code::CorruptFile),
                                 "{kind}: {e}"
@@ -1232,8 +1232,15 @@ fn all_drawing_additions_reject_an_early_shape_tree_extension() {
                             if let Some((key, value)) = key {
                                 assert_eq!(reported(&saved, path.as_str(), key), value);
                             }
-                            assert_eq!(reported(&saved, SHAPE, "name"), "TextBox 3");
-                            assert_eq!(reported(&saved, "/slide[1]/table[1]", "name"), "Table 2");
+                            for (original, name) in [("shape", "TextBox 3"), ("table", "Table 2")] {
+                                let first = format!("/slide[1]/{original}[1]");
+                                let old = if path == first {
+                                    format!("/slide[1]/{original}[2]")
+                                } else {
+                                    first
+                                };
+                                assert_eq!(reported(&saved, &old, "name"), name, "{kind} {path}");
+                            }
                         }
                     }
                     assert!(file.to_bytes().unwrap() == bytes);
@@ -1263,8 +1270,15 @@ fn table_insertion_never_renames_the_previous_table() {
                 ],
                 "/slide[4]",
             );
-            assert!(file.add("/slide[4]", node).is_err());
-            assert!(file.batch([item], BatchMode::Atomic).is_err());
+            let added = file.add("/slide[4]", node).unwrap();
+            let batch = file.batch([item], BatchMode::Atomic).unwrap();
+            assert_eq!(added.path.to_string(), "/slide[4]/table[1]");
+            let original = reported(&file, "/slide[4]/table[1]", "name");
+            for result in [&added.file, batch.file()] {
+                let saved = litchi_ops::open_bytes(result.to_bytes().unwrap()).unwrap();
+                assert_eq!(reported(&saved, "/slide[4]/table[1]", "name"), "Inserted");
+                assert_eq!(reported(&saved, "/slide[4]/table[2]", "name"), original);
+            }
             assert!(file.to_bytes().unwrap() == bytes);
         }
     }

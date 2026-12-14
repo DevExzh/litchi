@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::transform::Transform;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::geometry::{Replacement, emit_replacements, is_dml, raw_attribute_value_span};
 use crate::shape::{Bounds, Scene, Shape};
@@ -299,7 +299,7 @@ fn append_edits(
     groups: &BTreeMap<usize, Fit>,
     edits: &mut Vec<Replacement>,
 ) -> Result<()> {
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut stack = Vec::new();
     let mut edited = BTreeMap::<usize, u8>::new();
