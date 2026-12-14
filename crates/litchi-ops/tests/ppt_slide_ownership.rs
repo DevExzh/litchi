@@ -303,3 +303,40 @@ fn master_reassignment_uses_the_new_master_for_color_and_title() {
         );
     }
 }
+
+#[test]
+fn inline_titles_must_agree_with_an_unassigned_blank_layout() {
+    const TEXT: &[u8] =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    let package = Package::from_bytes(TEXT).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.set_slide_title(Position::new(0), TITLE).unwrap();
+    let after = edit.commit().unwrap().into_package();
+    let reader = after.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    assert_eq!(
+        slide
+            .title_placeholder()
+            .unwrap()
+            .unwrap()
+            .1
+            .text()
+            .unwrap(),
+        TITLE
+    );
+    // A body header inside the title textbox, or an assigned slot in a
+    // layout with no slots, invalidates the binding.
+    rejected(patched(TEXT, &[(57204, 6, 1)]));
+    rejected(patched(TEXT, &[(57102, u32::MAX, 0)]));
+}
+
+#[test]
+fn a_missing_master_fill_color_defaults_to_white_even_with_a_colored_scheme() {
+    const WHITE: &[u8] = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    let bytes = patched(WHITE, &[(21520, 0x00ffffff, 0x000000ff)]);
+    let package = Package::from_bytes(&bytes).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.set_slide_background(Position::new(1), [255; 3])
+        .unwrap();
+    assert!(edit.commit().unwrap().patch().is_noop());
+}

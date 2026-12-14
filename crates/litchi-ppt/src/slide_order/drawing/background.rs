@@ -92,7 +92,13 @@ fn solid(shape: &[u8], limits: Limits) -> Result<Option<ColorRef>> {
             && props.get_int(Id::FillOpacity).unwrap_or(65536) == 65536
             && props.get_bool(Id::Filled) != Some(false)
         {
-            color = props.get_color(Id::FillColor);
+            // OfficeArt fillColor defaults to white. An omitted color is
+            // independent of changes to the slide's scheme.
+            color = Some(
+                props
+                    .get_color(Id::FillColor)
+                    .unwrap_or(ColorRef::from_raw(0x00ff_ffff)),
+            );
         }
     }
     Ok(color)

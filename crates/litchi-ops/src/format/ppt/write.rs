@@ -2025,12 +2025,8 @@ fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<Slide
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide title"));
                     };
-                    if text.trim() != text || text.is_empty() || text.chars().any(char::is_control)
-                    {
-                        return Err(invalid_geometry(
-                            "use a single nonempty title line without outer whitespace",
-                        ));
-                    }
+                    // The native owner checks the spelling after proving
+                    // identity, so an existing empty title can be reapplied.
                     values.title = Some(text.to_owned());
                     Ok(())
                 },

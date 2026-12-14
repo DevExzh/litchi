@@ -52,7 +52,15 @@ fn check_master(snapshot: &Snapshot, layout: super::SlideLayout, reference: u32)
             if ph.kind != role || ph.position != 0 {
                 return Err(ambiguous());
             }
-        } else if shape.placeholder.is_some_and(|p| p.position == 0) {
+        } else if shape.placeholder.is_some_and(|p| {
+            // A footer, date or page number can use zero independently
+            // of the layout's title and body slots.
+            p.position == 0
+                && matches!(
+                    p.kind,
+                    P::MasterTitle | P::MasterCenterTitle | P::MasterBody | P::MasterSubTitle
+                )
+        }) {
             return Err(ambiguous());
         }
         Ok(())
@@ -136,9 +144,16 @@ impl TextOwner {
 
 fn check_owner(snapshot: &Snapshot, slide: &crate::Slide<'_>, id: u32) -> Result<()> {
     let layout = slide.layout().ok_or_else(ambiguous)?;
-    if !layout
+    // Some producers pair a normal title with a subtitle, or put inline
+    // placeholders on a blank layout with no assigned slots. A missing
+    // slot is only consistent in the latter case and never for an outline.
+    let unslotted = layout.geometry == Geometry::Blank && layout.placeholders == [0; 8];
+    let title_and_subtitle = layout.geometry == Geometry::TitleSlide
+        && layout.placeholders == [P::Title as u8, P::SubTitle as u8, 0, 0, 0, 0, 0, 0];
+    if !(layout
         .geometry
         .accepts_slide_placeholders(&layout.placeholders)
+        || title_and_subtitle)
         || !slide.tolerance_report()?.is_clean()
     {
         return Err(ambiguous());
@@ -146,7 +161,7 @@ fn check_owner(snapshot: &Snapshot, slide: &crate::Slide<'_>, id: u32) -> Result
     let bytes = persisted_record(snapshot, slide.persist_id())?;
     let mut text = TextOwner::default();
     let mut title = None;
-    drawing(
+    let placeholders = drawing(
         &bytes,
         PlaceholderContext::PresentationSlide,
         snapshot.limits,
@@ -159,11 +174,12 @@ fn check_owner(snapshot: &Snapshot, slide: &crate::Slide<'_>, id: u32) -> Result
                 placeholder.kind,
                 P::Title | P::CenterTitle | P::VerticalTitle
             ) {
-                if shape.id != id
-                    || placeholder.position != 0
-                    || layout.placeholders[0] != placeholder.kind as u8
-                    || title.is_some()
-                {
+                let matches_slot = if unslotted {
+                    placeholder.position == -1 && text.outline.is_none()
+                } else {
+                    placeholder.position == 0 && layout.placeholders[0] == placeholder.kind as u8
+                };
+                if shape.id != id || !matches_slot || title.is_some() {
                     return Err(ambiguous());
                 }
                 let flags = title_flags(&shape)?;
@@ -176,6 +192,9 @@ fn check_owner(snapshot: &Snapshot, slide: &crate::Slide<'_>, id: u32) -> Result
             Ok(())
         },
     )?;
+    if unslotted && placeholders.occupied != [0; 8] {
+        return Err(ambiguous());
+    }
     let (kind, reference) = title.ok_or_else(ambiguous)?;
     text.verify(slide, kind)?;
     check_master(snapshot, layout, reference)
@@ -184,12 +203,6 @@ fn check_owner(snapshot: &Snapshot, slide: &crate::Slide<'_>, id: u32) -> Result
 impl Transaction {
     pub(crate) fn set_slide_title(&mut self, position: Position, title: &str) -> Result<()> {
         self.require_position(position)?;
-        if title.trim() != title || title.is_empty() || title.chars().any(char::is_control) {
-            return Err(Error::Refused(Refusal::InvalidElementValue {
-                element: "slide title",
-                reason: "use a nonempty single line without surrounding whitespace",
-            }));
-        }
         let persist = self.document.slides()?[position.get()].persist_id();
         let original = self
             .working
@@ -209,6 +222,12 @@ impl Transaction {
         reader.shared_shape_text_runs(original, id)?;
         if shape.text()? == title {
             return Ok(());
+        }
+        if title.trim() != title || title.is_empty() || title.chars().any(char::is_control) {
+            return Err(Error::Refused(Refusal::InvalidElementValue {
+                element: "slide title",
+                reason: "use a nonempty single line without surrounding whitespace",
+            }));
         }
         self.set_shape_text(Target::new(position, Position::new(index)), title)?;
         let updated = self.working_presentation()?;
