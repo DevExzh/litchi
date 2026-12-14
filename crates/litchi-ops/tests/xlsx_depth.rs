@@ -1445,12 +1445,14 @@ fn note_move_splices_only_the_unqualified_ref_and_agrees_with_vml() {
 }
 
 fn chart_with_extra_relationship(format: FileFormat) -> File {
+    add_chart_relationship(&chart_book(format).to_bytes().unwrap(), "rId2")
+}
+
+fn add_chart_relationship(input: &[u8], id: &str) -> File {
     use litchi_opc::{
         BlobPart, OpcPackage, PackURI, TargetMode, constants::relationship_type as rt,
     };
-    let mut pkg =
-        OpcPackage::from_bytes(&chart_book(format).to_bytes().unwrap(), Default::default())
-            .unwrap();
+    let mut pkg = OpcPackage::from_bytes(input, Default::default()).unwrap();
     let chart = pkg
         .get_part(&PackURI::new("/xl/charts/chart1.xml").unwrap())
         .unwrap();
@@ -1469,7 +1471,7 @@ fn chart_with_extra_relationship(format: FileFormat) -> File {
         .try_add_relationship(
             rt::CHART.to_owned(),
             "../charts/hidden.xml".to_owned(),
-            "rId2".to_owned(),
+            id.to_owned(),
             TargetMode::Internal,
         )
         .unwrap();
@@ -2151,6 +2153,10 @@ fn a_single_chart_target_inside_compatibility_markup_still_supports_legend_edits
 #[test]
 fn existing_binary_chart_edits_index_only_direct_frames() {
     let base = chart_with_extra_relationship(FileFormat::Xlsb);
+    let title_book = add_chart_relationship(
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/testVarious.xlsb"),
+        "rId9",
+    );
     let path = "/Line_013/chart[1]";
     let target = "/xl/charts/chart1.xml";
     let hidden = "/xl/charts/hidden.xml";
@@ -2175,6 +2181,10 @@ fn existing_binary_chart_edits_index_only_direct_frames() {
         // Put the nested frame first so counting it would select the wrong chart.
         let input = change_xml(&base, DRAWING, |xml| {
             xml.replace(anchor, &format!("{extra}{anchor}"))
+        });
+        let with_title = change_xml(&title_book, DRAWING, |xml| {
+            let sibling = extra.replace("rId2", "rId9");
+            xml.replace("</xdr:wsDr>", &format!("{sibling}</xdr:wsDr>"))
         });
         for mode in [SourceMode::Auto, SourceMode::Eager] {
             let book = reopen(&input, mode);
@@ -2206,6 +2216,17 @@ fn existing_binary_chart_edits_index_only_direct_frames() {
                 Some("100")
             );
             assert_eq!(part_bytes(&ranged, hidden), part_bytes(&book, hidden));
+            let titled = reopen(&with_title, mode)
+                .set(
+                    "/sheet[1]/chart[1]",
+                    props! {Key::wire("title")=>"Forecast"},
+                )
+                .unwrap();
+            assert_eq!(
+                property(&reopen(&titled, mode), "/sheet[1]/chart[1]", "title").as_deref(),
+                Some("Forecast")
+            );
+            assert_eq!(part_bytes(&titled, hidden), part_bytes(&with_title, hidden));
             assert!(
                 book.set(LINE, props! {Key::wire("marker")=>"diamond"})
                     .is_err()
