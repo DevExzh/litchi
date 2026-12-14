@@ -47,7 +47,7 @@ odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 
 [dependencies]
 base64          = { workspace = true, optional = true }
-image           = { workspace = true }
+image           = { workspace = true, features = ["gif", "png"] }
 litchi-cfb      = { workspace = true }
 litchi-core     = { workspace = true }
 litchi-doc      = { workspace = true, optional = true }
