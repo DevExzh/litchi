@@ -532,6 +532,7 @@ dependencies = [
  "litchi-codepage",
  "litchi-core",
  "quick-xml",
+ "xml-minifier",
 ]
 
 [[package]]
@@ -558,6 +559,7 @@ dependencies = [
  "subtle",
  "thiserror",
  "x509-cert",
+ "xml-minifier",
  "zeroize",
 ]
 
@@ -1094,6 +1096,23 @@ dependencies = [
  "der",
  "spki",
  "tls_codec",
+]
+
+[[package]]
+name = "xml-minifier"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "xml-minifier-macros",
+]
+
+[[package]]
+name = "xml-minifier-macros"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

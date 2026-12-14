@@ -347,6 +347,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC readers decode single text pieces directly, build compact character-position indexes on demand and share repeated paragraph formatting.
 - DOC Markdown compacts stray control characters in place across embedded images. DOC-to-DOCX conversion reuses source paragraphs already decoded for tables and copies ordinary text runs directly when they contain no anchors or control characters.
 - Spreadsheet formula evaluation and YAML export build with fewer dependencies. Keynote edits and compressed RTF now use the same CRC32 library as ZIP archives.
+- XML readers check for duplicate attributes in one pass and keep short name lists inline. OLE and OPC retain distinct `CheckedAttributes` types and `BytesStartExt` traits. Reading OOXML application properties skips the layout used for edits.
+- ODF signature verification avoids copying package entries that need no transformation. Signing APIs and XML template macros remain available with default features disabled.
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals

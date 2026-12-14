@@ -627,7 +627,15 @@ pub struct PackageWriter<W: Write = io::Cursor<Vec<u8>>> {
     preserved_manifest: Option<PreservedManifest>,
     phase: WriterPhase,
     encryption: Option<WriterEncryption>,
-    document_signer: Option<crate::signature::DocumentSigner>,
+    document_signer: Option<PendingSignature>,
+}
+
+// Install the signing operation only when a caller supplies a signer.
+// Unsigned writers can then link without XML canonicalization and signing
+// code, even when the application uses the in-memory finish method.
+struct PendingSignature {
+    signer: crate::signature::DocumentSigner,
+    sign: fn(&[u8], &crate::signature::DocumentSigner) -> Result<Vec<u8>>,
 }
 
 /// How far a [`PackageWriter`] has published its package.
@@ -799,7 +807,10 @@ impl<W: Write> PackageWriter<W> {
     /// Returns an error when payload entries have already been written.
     pub fn set_document_signer(&mut self, signer: crate::signature::DocumentSigner) -> Result<()> {
         self.require_no_payload("ODF signing must be configured before payload entries")?;
-        self.document_signer = Some(signer);
+        self.document_signer = Some(PendingSignature {
+            signer,
+            sign: crate::signature::sign_package,
+        });
         Ok(())
     }
 
@@ -2113,7 +2124,7 @@ impl<W: Write> PackageWriter<W> {
 
     fn finish_into_writer_with_progress(
         mut self,
-    ) -> PackageWriterResult<(W, Option<crate::signature::DocumentSigner>)> {
+    ) -> PackageWriterResult<(W, Option<PendingSignature>)> {
         self.validate_finish_publication()?;
 
         // Select and write the manifest only after every staged entry has been
@@ -2163,7 +2174,7 @@ impl<W: Write> PackageWriter<W> {
     /// Returns an error if:
     /// - No MIME type has been set
     /// - Writing to the ZIP archive fails
-    fn finish_into_writer(self) -> Result<(W, Option<crate::signature::DocumentSigner>)> {
+    fn finish_into_writer(self) -> Result<(W, Option<PendingSignature>)> {
         self.finish_into_writer_with_progress()
             .map_err(PackageWriterError::into_core_error)
     }
@@ -2200,8 +2211,8 @@ impl PackageWriter<io::Cursor<Vec<u8>>> {
     pub fn finish(self) -> Result<Vec<u8>> {
         let (cursor, document_signer) = self.finish_into_writer()?;
         let bytes = cursor.into_inner();
-        if let Some(signer) = &document_signer {
-            crate::signature::sign_package(&bytes, signer)
+        if let Some(pending) = document_signer {
+            (pending.sign)(&bytes, &pending.signer)
         } else {
             Ok(bytes)
         }

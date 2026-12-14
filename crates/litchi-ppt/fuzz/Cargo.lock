@@ -484,6 +484,7 @@ dependencies = [
  "litchi-codepage",
  "litchi-core",
  "quick-xml",
+ "xml-minifier",
 ]
 
 [[package]]

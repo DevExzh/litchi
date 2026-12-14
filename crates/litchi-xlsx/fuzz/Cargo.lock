@@ -492,6 +492,7 @@ dependencies = [
  "memchr",
  "quick-xml",
  "thiserror",
+ "xml-minifier",
 ]
 
 [[package]]

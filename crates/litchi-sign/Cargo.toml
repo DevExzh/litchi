@@ -21,6 +21,7 @@ signature   = { workspace = true }
 subtle      = { workspace = true }
 thiserror   = { workspace = true }
 x509-cert   = { workspace = true }
+xml-minifier = { workspace = true }
 zeroize     = { workspace = true }
 
 [dev-dependencies]

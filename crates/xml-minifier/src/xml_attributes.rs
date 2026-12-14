@@ -14,14 +14,11 @@
 //!
 //! [`BytesStartExt::checked_attributes`] yields what quick-xml's checked
 //! iterator (`BytesStart::attributes`) yields up to and including its first
-//! error, and nothing after it. quick-xml checks the first 32 names with its
-//! linear scan, exactly as before; from the 33rd on its check is off and this
-//! iterator checks each name itself, in an ordered map: `O(log n)` name
-//! comparisons per attribute and no hashing, so a tag of `n` attributes costs
-//! `O(n log n)` comparisons whatever its names are. The first error is the one
-//! quick-xml reports, at the same attribute, with the same positions, so a
-//! reader that stops at an attribute's error (`?` on each item) behaves as it
-//! did with quick-xml's iterator.
+//! error, and nothing after it. Short tags keep their name spans inline.
+//! Larger lists use borrowed names, first in a vector and then in an
+//! ordered map once there are more than 32 names. This costs `O(n log n)`
+//! name comparisons for a tag with `n` attributes and preserves the first
+//! error and its byte positions.
 //!
 //! A reader that skips attribute errors and reads on uses
 //! `litchi_ooxml_common::xml::attributes::first_wins` instead, and a reader
@@ -31,15 +28,13 @@
 //! OOXML and OLE2 XML, so a new call site has to choose one of the three.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::{AttrError, Attribute, Attributes};
 
-/// Names quick-xml checks with a linear scan of the names before them. From
-/// the next name on it would hash names with its unkeyed hasher, so this
-/// module turns its check off there and checks the names itself.
+/// Match the linear scan limit of quick-xml's checked iterator.
 const QUICK_XML_LINEAR_NAMES: usize = 32;
 
 /// Bounded attribute iteration for quick-xml start tags.
@@ -51,7 +46,7 @@ pub trait BytesStartExt {
     /// including `AttrError::Duplicated(position, first_position)` at the
     /// first repeated name, and a repeated name whose value is malformed is
     /// reported as a duplicate, as quick-xml checks a name before reading its
-    /// value. The cost is quick-xml's linear check for the first 32 names and
+    /// value. The cost is a linear check for the first 32 names and
     /// `O(log n)` name comparisons for each later one; no name is hashed.
     fn checked_attributes(&self) -> CheckedAttributes<'_>;
 
@@ -86,121 +81,95 @@ pub struct CheckedAttributes<'a> {
     phase: Phase<'a>,
 }
 
+// One word of key spans, leaving room for the count, next offset and
+// discriminant in a second word. A name's start and length both fit in
+// one byte whenever the end of its value does.
+const INLINE_NAMES: usize = size_of::<usize>() / 2;
+const INLINE_TAG_BYTES: usize = u8::MAX as usize;
+
 #[derive(Clone, Debug)]
 enum Phase<'a> {
-    /// quick-xml checks the names; this many have been yielded.
-    QuickXml(usize),
-    /// quick-xml's check is off; this iterator checks the names.
-    Own(Box<OwnCheck<'a>>),
-    /// An error or the end has been yielded.
+    Inline {
+        names: [(u8, u8); INLINE_NAMES],
+        used: u8,
+        next: u8,
+    },
+    Large(Box<NameIndex<'a>>),
     Done,
 }
 
-/// This iterator's check of the names, from the 33rd on.
-#[derive(Clone, Debug)]
-struct OwnCheck<'a> {
-    /// Every name yielded so far, with its position.
-    names: BTreeMap<Name<'a>, usize>,
-    /// Where quick-xml starts to look for the next attribute: just after the
-    /// last one yielded.
-    next_start: usize,
+#[derive(Clone, Debug, Default)]
+struct NameIndex<'a> {
+    linear: Vec<&'a [u8]>,
+    ordered: BTreeMap<Name<'a>, usize>,
+    next: usize,
+}
+
+impl<'a> NameIndex<'a> {
+    fn insert(&mut self, tag: &[u8], key: &'a [u8]) -> Option<usize> {
+        if self.ordered.is_empty() {
+            if self.linear.len() < QUICK_XML_LINEAR_NAMES {
+                if let Some(seen) = self.linear.iter().find(|&&old| old == key) {
+                    return Some(offset_in(tag, seen));
+                }
+                self.linear.push(key);
+                return None;
+            }
+            for name in self.linear.drain(..) {
+                self.ordered.insert(Name(name), offset_in(tag, name));
+            }
+        }
+        match self.ordered.entry(Name(key)) {
+            Entry::Occupied(first) => Some(*first.get()),
+            Entry::Vacant(entry) => {
+                entry.insert(offset_in(tag, key));
+                None
+            },
+        }
+    }
 }
 
 impl<'a> CheckedAttributes<'a> {
-    // quick-xml's checked iterator, used for the first 32 names only.
-    #[allow(clippy::disallowed_methods)]
     #[inline]
     fn new(tag: &'a BytesStart<'a>) -> Self {
         Self {
             tag,
-            attributes: tag.attributes(),
-            phase: Phase::QuickXml(0),
-        }
-    }
-
-    /// Everything after quick-xml's 32 names: the switch to this iterator's
-    /// own check, its check of each later name, and the end.
-    #[cold]
-    #[inline(never)]
-    fn next_after_quick_xml(&mut self) -> Option<Result<Attribute<'a>, AttrError>> {
-        match self.phase {
-            Phase::Done => return None,
-            // quick-xml would hash the next name: turn its check off first.
-            Phase::QuickXml(_) => self.take_over(),
-            Phase::Own(_) => {},
-        }
-        let Some(item) = self.attributes.next() else {
-            self.phase = Phase::Done;
-            return None;
-        };
-        let checked = if let Phase::Own(check) = &mut self.phase {
-            check.check(self.tag, item)
-        } else {
-            let mut check = OwnCheck::after_quick_xml(self.tag);
-            let checked = check.check(self.tag, item);
-            self.phase = Phase::Own(Box::new(check));
-            checked
-        };
-        if checked.is_err() {
-            self.phase = Phase::Done;
-        }
-        Some(checked)
-    }
-
-    // Turning quick-xml's check off before its hashed check can run.
-    #[allow(clippy::disallowed_methods)]
-    fn take_over(&mut self) {
-        self.attributes.with_checks(false);
-    }
-}
-
-impl<'a> OwnCheck<'a> {
-    /// The 32 names quick-xml has checked, with their positions, and where
-    /// the attribute after them starts. Reading them again without the check
-    /// yields the same attributes: the check never changes what is read.
-    fn after_quick_xml(tag: &'a BytesStart<'a>) -> Self {
-        let mut check = Self {
-            names: BTreeMap::new(),
-            next_start: 0,
-        };
-        for attribute in tag
-            .unchecked_attributes()
-            .take(QUICK_XML_LINEAR_NAMES)
-            .flatten()
-        {
-            let name = attribute.key.into_inner();
-            check.names.insert(Name(name), offset_in(tag, name));
-            check.next_start = end_of(tag, &attribute);
-        }
-        debug_assert_eq!(check.names.len(), QUICK_XML_LINEAR_NAMES);
-        check
-    }
-
-    fn check(
-        &mut self,
-        tag: &'a BytesStart<'a>,
-        item: Result<Attribute<'a>, AttrError>,
-    ) -> Result<Attribute<'a>, AttrError> {
-        let attribute = match item {
-            Ok(attribute) => attribute,
-            Err(error) => return Err(self.duplicate_before_value(tag, error)),
-        };
-        let name = attribute.key.into_inner();
-        let position = offset_in(tag, name);
-        match self.names.entry(Name(name)) {
-            Entry::Occupied(first) => Err(AttrError::Duplicated(position, *first.get())),
-            Entry::Vacant(entry) => {
-                entry.insert(position);
-                self.next_start = end_of(tag, &attribute);
-                Ok(attribute)
+            attributes: tag.unchecked_attributes(),
+            phase: Phase::Inline {
+                names: [(0, 0); INLINE_NAMES],
+                used: 0,
+                next: 0,
             },
         }
     }
 
-    /// quick-xml checks a name once it has read the name and the `=` after
-    /// it, before the value: a repeated name followed by a malformed value is
-    /// reported as a duplicate, not as the value's error.
-    fn duplicate_before_value(&self, tag: &[u8], error: AttrError) -> AttrError {
+    // Convert the saved spans directly to slices of the original start tag.
+    // The lexer stays at the next attribute throughout both index changes.
+    #[inline]
+    fn check_indexed(&mut self, key: &'a [u8], end: usize) -> Option<usize> {
+        if let Phase::Inline { names, used, .. } = &self.phase {
+            let tag = self.tag;
+            let mut index = Box::<NameIndex<'_>>::default();
+            // Allow the list to double without a second allocation.
+            index.linear.reserve(2 * INLINE_NAMES);
+            for &(offset, length) in &names[..usize::from(*used)] {
+                let pos = usize::from(offset);
+                index.linear.push(&tag[pos..pos + usize::from(length)]);
+            }
+            self.phase = Phase::Large(index);
+        }
+        let Phase::Large(index) = &mut self.phase else {
+            unreachable!("only an active attribute iterator can add a name");
+        };
+        index.next = end;
+        index.insert(self.tag, key)
+    }
+
+    // quick-xml checks the name after the '=' and before the value. Recover
+    // just the failing key when its value is malformed.
+    #[cold]
+    fn failure(&mut self, error: AttrError) -> AttrError {
+        let phase = std::mem::replace(&mut self.phase, Phase::Done);
         if !matches!(
             error,
             AttrError::UnquotedValue(_)
@@ -209,34 +178,71 @@ impl<'a> OwnCheck<'a> {
         ) {
             return error;
         }
-        let Some((position, name)) = name_at(tag, self.next_start) else {
+        let next = match &phase {
+            Phase::Inline { next, .. } => usize::from(*next),
+            Phase::Large(index) => index.next,
+            Phase::Done => return error,
+        };
+        if next == 0 {
+            return error;
+        }
+        let Some((at, key)) = name_at(self.tag, next) else {
             return error;
         };
-        match self.names.get(&Name(name)) {
-            Some(first) => AttrError::Duplicated(position, *first),
-            None => error,
-        }
+        let first = match phase {
+            Phase::Inline { names, used, .. } => {
+                names[..usize::from(used)].iter().find_map(|&(pos, len)| {
+                    let pos = usize::from(pos);
+                    (&self.tag[pos..pos + usize::from(len)] == key).then_some(pos)
+                })
+            },
+            Phase::Large(index) => index.ordered.get(&Name(key)).copied().or_else(|| {
+                index
+                    .linear
+                    .iter()
+                    .find(|&&n| n == key)
+                    .map(|n| offset_in(self.tag, n))
+            }),
+            Phase::Done => None,
+        };
+        first.map_or(error, |first| AttrError::Duplicated(at, first))
     }
 }
 
 impl<'a> Iterator for CheckedAttributes<'a> {
     type Item = Result<Attribute<'a>, AttrError>;
 
-    /// The first 32 names are quick-xml's checked iterator plus a counter.
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        if let Phase::QuickXml(yielded) = &mut self.phase
-            && *yielded < QUICK_XML_LINEAR_NAMES
-        {
-            let item = self.attributes.next();
-            if matches!(item, Some(Ok(_))) {
-                *yielded += 1;
-            } else {
-                self.phase = Phase::Done;
-            }
-            return item;
+        if matches!(self.phase, Phase::Done) {
+            return None;
         }
-        self.next_after_quick_xml()
+        let attr = match self.attributes.next()? {
+            Ok(attr) => attr,
+            Err(error) => return Some(Err(self.failure(error))),
+        };
+        let key = attr.key.into_inner();
+        let at = offset_in(self.tag, key);
+        let end = end_of(self.tag, &attr);
+        if let Phase::Inline { names, used, next } = &mut self.phase
+            && usize::from(*used) < INLINE_NAMES
+            && end <= INLINE_TAG_BYTES
+        {
+            for &(pos, len) in &names[..usize::from(*used)] {
+                let pos = usize::from(pos);
+                if usize::from(len) == key.len() && &self.tag[pos..pos + key.len()] == key {
+                    self.phase = Phase::Done;
+                    return Some(Err(AttrError::Duplicated(at, pos)));
+                }
+            }
+            names[usize::from(*used)] = (at as u8, key.len() as u8);
+            *used += 1;
+            *next = end as u8;
+        } else if let Some(first) = self.check_indexed(key, end) {
+            self.phase = Phase::Done;
+            return Some(Err(AttrError::Duplicated(at, first)));
+        }
+        Some(Ok(attr))
     }
 }
 
@@ -301,6 +307,72 @@ impl Ord for Name<'_> {
         #[cfg(test)]
         tests::count_comparison();
         self.0.cmp(other.0)
+    }
+}
+
+/// A set of one tag's names, for a caller that checks names of its own
+/// making (for example expanded names) for duplicates as it reads them.
+///
+/// Membership costs a linear scan while the set holds at most 32 names and
+/// `O(log n)` comparisons after that, so checking every attribute of a tag
+/// costs `O(n log n)` rather than the `O(n²)` of scanning a list.
+#[derive(Clone, Debug)]
+pub struct SeenNames<K> {
+    linear: Vec<K>,
+    ordered: BTreeSet<K>,
+}
+
+impl<K> Default for SeenNames<K> {
+    fn default() -> Self {
+        Self {
+            linear: Vec::new(),
+            ordered: BTreeSet::new(),
+        }
+    }
+}
+
+impl<K: Ord> SeenNames<K> {
+    /// An empty set.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether `key` has been inserted.
+    #[must_use]
+    pub fn contains(&self, key: &K) -> bool {
+        if self.ordered.is_empty() {
+            self.linear.contains(key)
+        } else {
+            self.ordered.contains(key)
+        }
+    }
+
+    /// Insert `key`; `false` when it was already present.
+    pub fn insert(&mut self, key: K) -> bool {
+        if self.ordered.is_empty() {
+            if self.linear.contains(&key) {
+                return false;
+            }
+            if self.linear.len() < QUICK_XML_LINEAR_NAMES {
+                self.linear.push(key);
+                return true;
+            }
+            self.ordered.extend(self.linear.drain(..));
+        }
+        self.ordered.insert(key)
+    }
+
+    /// The number of names inserted.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.linear.len() + self.ordered.len()
+    }
+
+    /// Whether no name has been inserted.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 

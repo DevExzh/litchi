@@ -23,6 +23,7 @@ litchi-cfb = { workspace = true }
 litchi-codepage = { workspace = true }
 litchi-core = { workspace = true }
 quick-xml = { workspace = true }
+xml-minifier = { workspace = true }
 
 [lints]
 workspace = true

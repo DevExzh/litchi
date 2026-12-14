@@ -25,11 +25,10 @@ pub mod olapproof;
 mod codec;
 mod limits;
 mod model;
-mod seen_names;
 mod semantic;
 mod tabular_paths;
 mod validation;
-mod xml_attributes;
+use xml_minifier::xml_attributes;
 
 #[cfg(test)]
 mod tests;

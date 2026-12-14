@@ -1620,6 +1620,7 @@ dependencies = [
  "base64",
  "bytes",
  "flate2 1.1.10",
+ "fontconfig-parser",
  "image",
  "litchi-codepage",
  "litchi-core",
@@ -1981,6 +1982,7 @@ dependencies = [
  "litchi-codepage",
  "litchi-core",
  "quick-xml 0.41.0",
+ "xml-minifier",
 ]
 
 [[package]]
@@ -2202,6 +2204,7 @@ dependencies = [
  "subtle",
  "thiserror",
  "x509-cert",
+ "xml-minifier",
  "zeroize",
 ]
 
@@ -2243,6 +2246,7 @@ dependencies = [
  "memchr",
  "quick-xml 0.41.0",
  "thiserror",
+ "xml-minifier",
 ]
 
 [[package]]
