@@ -8,7 +8,6 @@ use super::{
 use crate::rel::Relationships;
 use crate::source_backed::escaped_xml_attribute_len;
 use crate::xml_attributes::BytesStartExt as _;
-use crate::xml_namespace::NsReader;
 use crate::{
     OpcError, OwnedElementEdit, OwnedElementUpdate, OwnedXmlPart, PackURI, Result, SourceLimitKind,
     SourceLimits, TargetMode,
@@ -17,6 +16,7 @@ use litchi_core::xml::ReaderOrigin;
 use quick_xml::{
     events::Event,
     name::{Namespace, ResolveResult},
+    reader::NsReader,
 };
 use std::collections::HashSet;
 use std::ops::Range;
@@ -1020,7 +1020,7 @@ impl OwnedRelationships {
                 resource: "OPC relationship removal updates",
                 source,
             })?;
-        let mut reader = NsReader::strict(self.bytes());
+        let mut reader = NsReader::from_reader(self.bytes());
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = true;
         let origin = ReaderOrigin::of(self.bytes());
@@ -1150,7 +1150,7 @@ impl OwnedRelationships {
                 return Err(invalid("relationship ID already exists"));
             }
         }
-        let mut reader = NsReader::strict(self.bytes());
+        let mut reader = NsReader::from_reader(self.bytes());
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = true;
         let origin = ReaderOrigin::of(self.bytes());

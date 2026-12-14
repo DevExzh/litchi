@@ -915,7 +915,6 @@ fn stage_admitted_text_edits(
         })?;
     let mut cursor = 0;
     for (_, span, bytes) in &elements {
-        super::xml::preserve_text_extensions(&xml[span.clone()], bytes)?;
         candidate.extend_from_slice(&xml[cursor..span.start]);
         candidate.extend_from_slice(bytes);
         cursor = span.end;
