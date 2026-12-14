@@ -56,7 +56,7 @@ class InlineTitleTests(unittest.TestCase):
                     self.assertEqual(report["results"][0]["warnings"], [diagnostic])
                     expected = file.set(SLIDE, {"hidden": True}) if hide else file
                     self.assertEqual(output.read_bytes(), expected.to_bytes())
-                    self.assertEqual(L.open(str(output)).get(SLIDE, 0)["preview"], ORIGINAL)
+                    self.assertEqual(L.open(str(output)).get(SLIDE, 0).get("preview"), ORIGINAL)
                 else:
                     self.assertEqual(report, diagnostic)
                     self.assertFalse(output.exists())

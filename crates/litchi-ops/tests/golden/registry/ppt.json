@@ -4264,7 +4264,7 @@
       "context": "title-placeholder",
       "code": "unsupported_capability",
       "followUp": "Set title separately using one nonempty line without outer whitespace",
-      "reason": "Changing the title requires a unique placeholder in the first layout slot, a matching master and an exclusive first outline body. Outline references, header positions and text roles must agree. Inline titles are read-only."
+      "reason": "Changing the title requires an exclusive first outline body matching its placeholder, layout, master and text role. Inline titles return unsupported_property. Title text must fit 65,534 encoded bytes or 32,767 UTF-16 units."
     },
     {
       "subject": "operation",
@@ -4273,7 +4273,7 @@
       "context": "background-fill",
       "code": "unsupported_capability",
       "followUp": "Use an opaque RGB color on a slide with a solid background",
-      "reason": "The slide needs a unique local background shape with a solid, opaque fill. Reads show its local color. Setting a different color from the visible fill overrides background inheritance."
+      "reason": "The background needs a unique rectangle, a solid opaque fill and a direct RGB color or valid scheme slot. Reads show the local color. A change to the visible color overrides background inheritance."
     },
     {
       "subject": "operation",
@@ -4381,7 +4381,7 @@
       "context": "notes-page",
       "code": "unsupported_capability",
       "followUp": "Supply one nonempty text line without surrounding whitespace",
-      "reason": "A new notes page needs an existing notes master and an unused notes identifier. Use set for an existing page. A newly attached notes page supports in-memory undo only."
+      "reason": "A new notes page needs an existing notes master, an unused notes identifier and at most 32,767 UTF-16 units. Use set for an existing page. A newly attached notes page supports in-memory undo only."
     },
     {
       "subject": "operation",
