@@ -12,6 +12,7 @@ mod package;
 mod tests;
 
 pub use codec::parse_hlink_record;
+pub(crate) use codec::parse_tooltip;
 pub use model::{
     FileMoniker, Hyperlink, HyperlinkMoniker, HyperlinkRange, HyperlinkTargetKind, ItemMoniker,
     RECORD_TYPE, TOOLTIP_RECORD_TYPE, UrlMoniker,

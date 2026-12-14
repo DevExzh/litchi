@@ -34,7 +34,10 @@ pub use objects::{
     PictureSpec as Picture, ShapeGeometry, ShapeSpec as Shape,
 };
 
+mod choices;
+mod links;
 mod names;
+mod priority;
 
 #[path = "objects.rs"]
 mod objects;
@@ -320,6 +323,17 @@ impl Edit {
         Ok(())
     }
 
+    fn next_operation(&self) -> Result<usize> {
+        if self.operations >= MAX_OPERATIONS {
+            return Err(Error::Limit {
+                kind: LimitKind::Operations,
+                observed: self.operations + 1,
+                maximum: MAX_OPERATIONS,
+            });
+        }
+        Ok(self.operations + 1)
+    }
+
     fn step(&mut self) -> Result<()> {
         self.operations += 1;
         if self.operations > MAX_OPERATIONS {
@@ -357,6 +371,64 @@ impl Edit {
             select,
             &limits,
         )?)
+    }
+
+    /// Update the unique linear value axis of a chart. The scale fields
+    /// are checked together before the ValueRange record is changed.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous or logarithmic axes, invalid bounds, nonpositive
+    /// intervals and embedded charts without a visible host.
+    pub fn set_chart_value_axis(
+        &mut self,
+        location: &crate::chart::Location,
+        change: crate::chart::ValueAxisChange,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let (at, bytes) = crate::chart::scale_replacement(&self.stream, location, change)?;
+        if let crate::chart::Location::Embedded {
+            sheet_index,
+            object_id,
+        } = location
+        {
+            self.check_chart_host(*sheet_index, *object_id, at)?;
+        }
+        self.operations = self.next_operation()?;
+        self.stream[at..at + bytes.len()].copy_from_slice(&bytes);
+        Ok(())
+    }
+
+    /// Change an existing plain, literal title on a chart sheet or an
+    /// embedded chart. Use the location from [`Package::sheet_charts`].
+    /// Other chart records, including series data, stay byte-identical.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous charts, invisible embedded hosts,
+    /// linked, rich or automatic titles, empty titles, control characters
+    /// and titles longer than 255 UTF-16
+    /// code units. Returns an error on malformed input or a resource limit.
+    pub fn set_chart_title(
+        &mut self,
+        location: &crate::chart::Location,
+        title: &str,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let replacement = crate::chart::title_replacement(&self.stream, location, title)?;
+        let operations = self.next_operation()?;
+        if let Some((range, bytes)) = replacement {
+            if let crate::chart::Location::Embedded {
+                sheet_index,
+                object_id,
+            } = location
+            {
+                self.check_chart_host(*sheet_index, *object_id, range.start)?;
+            }
+            stream::splice(&mut self.stream, range.start, range.end, &bytes)?;
+        }
+        self.operations = operations;
+        Ok(())
     }
 
     /// Replace records `[first, end)` of the current sheet layout with

@@ -571,6 +571,20 @@
           "set": false,
           "get": true
         },
+        "link": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tooltip": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -974,7 +988,13 @@
         "anchoredTo": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "visible": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -992,7 +1012,7 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1022,7 +1042,7 @@
         "title": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "seriesCount": {
@@ -1090,7 +1110,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1110,13 +1130,25 @@
         "min": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "max": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -1168,6 +1200,42 @@
         },
         "fieldCount": {
           "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheRecordCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheSaved": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheFields": {
+          "type": "list",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sourceSheet": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sourceRange": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sourceName": {
+          "type": "string",
           "add": false,
           "set": false,
           "get": true
@@ -1336,6 +1404,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "choices": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1381,7 +1455,7 @@
         "priority": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "stopIfTrue": {
@@ -1873,7 +1947,7 @@
         "anchorMode": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -1903,7 +1977,7 @@
         "src": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "anchor": {

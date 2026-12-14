@@ -7,6 +7,7 @@
 
 use super::external_link::{Links, NameBody};
 use std::fmt::{self, Write as _};
+use std::sync::{Arc, Mutex};
 
 const MAX_FORMULA_TOKEN_BYTES: usize = 1024 * 1024;
 const MAX_FORMULA_STACK_ENTRIES: usize = 16 * 1024;
@@ -58,7 +59,7 @@ fn render_text(arguments: fmt::Arguments<'_>) -> Result<String, ()> {
 }
 
 /// Workbook-global context needed to resolve BIFF `ixti` sheet references.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct FormulaContext {
     sup_books: Vec<SupBookKind>,
     extern_sheets: Vec<ExternSheetRef>,
@@ -539,6 +540,38 @@ impl NumberText {
             self.bits = Some(bits);
         }
         Ok(&self.text)
+    }
+}
+
+/// The immutable inputs needed to render a shared formula after opening.
+/// The cached decimal spelling is optional, so concurrent readers never
+/// need to wait for another cell to finish rendering.
+#[derive(Debug)]
+pub(crate) struct SharedRendering {
+    pub(crate) tokens: Vec<u8>,
+    context: Option<Arc<FormulaContext>>,
+    numbers: Mutex<NumberText>,
+}
+
+impl SharedRendering {
+    pub(crate) fn new(tokens: Vec<u8>, context: Option<&Arc<FormulaContext>>) -> Self {
+        Self {
+            tokens,
+            context: context.cloned(),
+            numbers: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn render(&self, row: u16, column: u16) -> Option<Arc<str>> {
+        let mut cache = self.numbers.try_lock().ok();
+        render_shared_with_numbers(
+            &self.tokens,
+            self.context.as_deref(),
+            row,
+            column,
+            cache.as_deref_mut(),
+        )
+        .map(Arc::from)
     }
 }
 

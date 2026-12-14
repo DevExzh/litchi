@@ -192,6 +192,8 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
         | CellKey::Formula
         | CellKey::CachedValue
         | CellKey::Empty
+        | CellKey::Link
+        | CellKey::Tooltip
         | CellKey::Display => None,
     }
 }

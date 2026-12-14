@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_xls::SourceBackedWorksheet::visit_cell_hyperlinks` visits readable links without loading the entire Workbook stream. XLS cell queries index links on demand and skip malformed links.
+- XLS supports editing single-cell links and tooltips, PNG picture replacement, note visibility, linear chart scales, inline validation choices and the order of single-rule classic conditional formats. Pivot tables expose source and cache details.
+- XLS to XLSB conversion can retain drawings, images, charts, note visibility and conditional formatting styles. XLS reads render formula text on demand.
+- XLS can change plain chart titles, set picture `anchorMode` without moving the picture, and move a note to another cell on the same sheet with `anchoredTo` while preserving its text runs.
+- `litchi_xls::Worksheet::stored_cell_views` visits stored positions without expanding packed blank ranges. XLS cell queries borrow eager cells and shared formulas render on demand.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
   In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
@@ -625,6 +630,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Single-cell XLS lookups reuse hyperlink locations found during worksheet validation, avoiding a second scan of large sheets.
+- XLS text views use less memory on large sheets. Picture `anchorMode` changes accept mixed case, and invalid hyperlink schemes are reported before checks for unsupported moniker fields.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
 - PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.
