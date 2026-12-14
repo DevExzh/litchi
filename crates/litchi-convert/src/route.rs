@@ -18,7 +18,7 @@ use litchi_core::FileFormat;
 use crate::convert::Family;
 use crate::error::Result;
 #[cfg(not(all(feature = "word", feature = "sheet", feature = "slide")))]
-use crate::error::{Error, Unsupported};
+use crate::error::Unsupported;
 use crate::options::Options;
 use crate::report::Converted;
 
@@ -88,7 +88,7 @@ fn through_ir(
         #[cfg(feature = "slide")]
         Family::Slide => crate::slide::ir::convert(source, target, input, options),
         #[cfg(not(all(feature = "word", feature = "sheet", feature = "slide")))]
-        _ => Err(Error::Unsupported {
+        _ => Err(crate::Error::Unsupported {
             from: source,
             to: target,
             reason: Unsupported::FeatureDisabled,
