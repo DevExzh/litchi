@@ -634,6 +634,19 @@ impl Edit {
         self.stage(1, |inner| inner.insert_transfer(position, plan))
     }
 
+    /// Replace the single title of an existing slide.
+    ///
+    /// The physical placeholder, its layout slot, the master and the
+    /// text body must agree. The title cannot share an outline body.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous owners, protected text and values other than a
+    /// nonempty single line without surrounding whitespace.
+    pub fn set_slide_title(&mut self, position: Position, value: &str) -> Result<()> {
+        self.stage_with(1, true, |inner| inner.set_slide_title(position, value))
+    }
+
     /// Set one existing shape's text.
     pub fn set_shape_text(&mut self, target: Target, value: impl Into<String>) -> Result<()> {
         self.stage_with(1, true, move |inner| {

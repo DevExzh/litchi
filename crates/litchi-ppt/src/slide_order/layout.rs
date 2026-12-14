@@ -4,6 +4,8 @@ use crate::record_wire as wire;
 use crate::writer::spec::SlideLayoutType as Geometry;
 use crate::{PlaceholderAtom, PlaceholderContext, PlaceholderKind as P, RecordType, SourceLimits};
 
+mod title;
+
 /// The layout and inheritance fields of a presentation slide's `SlideAtom`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlideLayout {
@@ -185,13 +187,21 @@ fn master_field(shape: &[u8]) -> Result<Option<(usize, u32)>> {
     Ok(field)
 }
 
+struct DrawingShape<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    depth: usize,
+    id: u32,
+    placeholder: Option<PlaceholderAtom>,
+}
+
 /// Walk each shape once, retaining offsets relative to the same persisted
 /// record. Only direct client data owns a placeholder.
 fn drawing(
     record: &[u8],
     context: PlaceholderContext,
     limits: SourceLimits,
-    mut visit: impl FnMut(&[u8], usize) -> Result<()>,
+    mut visit: impl FnMut(DrawingShape<'_>) -> Result<()>,
 ) -> Result<Placeholders> {
     let mut result = Placeholders::default();
     let mut stack = Vec::new();
@@ -259,7 +269,13 @@ fn drawing(
                     if let Some(atom) = placeholder {
                         result.insert(id, atom, context)?;
                     }
-                    visit(child, offset)?;
+                    visit(DrawingShape {
+                        bytes: child,
+                        offset,
+                        depth,
+                        id,
+                        placeholder,
+                    })?;
                 },
                 _ => {},
             }
@@ -269,7 +285,11 @@ fn drawing(
     Ok(result)
 }
 
-fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholders> {
+pub(super) fn master_record(
+    snapshot: &super::Snapshot,
+    id: u32,
+    title: bool,
+) -> Result<(Vec<u8>, PlaceholderContext)> {
     let mut matches = snapshot
         .document
         .masters()
@@ -299,7 +319,12 @@ fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholde
     if atom.len() != 32 || atom[..2] != [2, 0] || super::read_payload_u32(atom, 8)? != expected {
         return Err(ambiguous());
     }
-    drawing(&bytes, context, snapshot.limits, |_, _| Ok(()))
+    Ok((bytes, context))
+}
+
+fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholders> {
+    let (bytes, context) = master_record(snapshot, id, title)?;
+    drawing(&bytes, context, snapshot.limits, |_| Ok(()))
 }
 
 impl Transaction {
@@ -359,9 +384,9 @@ impl Transaction {
                 source,
                 PlaceholderContext::PresentationSlide,
                 view.snapshot.limits,
-                |shape, at| {
+                |shape| {
                     if let Some((before, after)) = &remap
-                        && let Some((pos, reference)) = master_field(shape)?
+                        && let Some((pos, reference)) = master_field(shape.bytes)?
                         && reference != 0
                     {
                         let role = before
@@ -370,7 +395,8 @@ impl Transaction {
                             .position(|&value| value == Some(reference))
                             .ok_or_else(ambiguous)?;
                         let new_id = after.roles[role].ok_or_else(ambiguous)?;
-                        output[at + pos..at + pos + 4].copy_from_slice(&new_id.to_le_bytes());
+                        output[shape.offset + pos..shape.offset + pos + 4]
+                            .copy_from_slice(&new_id.to_le_bytes());
                     }
                     Ok(())
                 },

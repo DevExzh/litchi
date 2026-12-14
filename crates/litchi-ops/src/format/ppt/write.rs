@@ -152,7 +152,7 @@ struct SlidePlan {
 }
 
 #[derive(Debug, Clone)]
-struct NotesPlan {
+struct SlideTextPlan {
     position: Position,
     text: String,
 }
@@ -174,7 +174,8 @@ enum Plan {
     Dimensions(litchi_ppt::DocumentDimensions),
     Shape(ShapePlan),
     Slide(SlidePlan),
-    Notes(NotesPlan),
+    Title(SlideTextPlan),
+    Notes(SlideTextPlan),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -448,7 +449,7 @@ fn admit_plans(
                 None
             },
             Plan::Shape(shape) => shape.text.as_ref(),
-            Plan::Notes(notes) => Some(&notes.text),
+            Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
             Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
             Plan::Element(Action::CellText(_, _, _, text)) => Some(text),
@@ -910,6 +911,12 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         else {
             return Ok(u128::MAX);
         };
+        // The title projection is descriptive. Only the native editor can
+        // prove that it names a unique, editable title body, even for no-ops.
+        if kind == Kind::Slide && spec.name == "title" {
+            mask |= 1 << i;
+            continue;
+        }
         if spec.name == "level" {
             level = Some(i);
         } else if super::spec::is_character_key(spec.name) {
@@ -1621,32 +1628,9 @@ fn build_plans(
                     .ok_or_else(|| unsupported_target("slide target has no position"))?,
             );
             if let Some(title) = &values.title {
-                let slide = node
-                    .file()
-                    .reader()?
-                    .slide_at(position.get())?
-                    .ok_or_else(|| unsupported_target("slide not found"))?;
-                let missing =
-                    || unsupported_target("the slide needs one identifiable title placeholder");
-                let (index, shape) = slide.title_placeholder()?.ok_or_else(missing)?;
-                if !slide.tolerance_report()?.is_clean()
-                    || shape.source_index() != Some(index)
-                    || slide
-                        .shapes()?
-                        .iter()
-                        .filter(|s| s.id() == shape.id())
-                        .count()
-                        != 1
-                {
-                    return Err(missing());
-                }
-                check_shape_text(node.file(), position.get(), shape.id())?;
-                plans.push(Plan::Shape(ShapePlan {
-                    target: NativeTarget::new(position, Position::new(index)),
-                    text: Some(title.clone()),
-                    drawing: Vec::new(),
-                    flips: [None; 2],
-                    anchor: None,
+                plans.push(Plan::Title(SlideTextPlan {
+                    position,
+                    text: title.clone(),
                 }));
                 continue;
             }
@@ -1716,7 +1700,7 @@ fn build_plans(
                 }
             }
             if let Some(text) = &values.notes {
-                plans.push(Plan::Notes(NotesPlan {
+                plans.push(Plan::Notes(SlideTextPlan {
                     position,
                     text: text.clone(),
                 }));
@@ -1817,7 +1801,7 @@ fn build_notes_plans(
         let position = node
             .slide_position()
             .ok_or_else(|| unsupported_target("notes target has no slide"))?;
-        plans.push(Plan::Notes(NotesPlan {
+        plans.push(Plan::Notes(SlideTextPlan {
             position: Position::new(position),
             text: text.clone(),
         }));
@@ -2342,7 +2326,8 @@ fn stage_plans(
                     + usize::from(plan.visual.is_some())
             },
             Plan::Paragraphs { .. } => 1,
-            Plan::Notes(_)
+            Plan::Title(_)
+            | Plan::Notes(_)
             | Plan::Dimensions(_)
             | Plan::Preferences(_)
             | Plan::Ruler { .. }
@@ -2494,6 +2479,9 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::Title(plan) => edit
+                .set_slide_title(plan.position, &plan.text)
+                .map_err(native_edit_error)?,
             Plan::Notes(plan) => edit
                 .set_notes_text(plan.position, plan.text)
                 .map_err(native_edit_error)?,
