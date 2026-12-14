@@ -11,7 +11,7 @@ rust-version.workspace = true
 
 [dependencies]
 # Hardware-accelerated CRC32 (uses SIMD/PCLMULQDQ when available)
-crc32fast = "1.5.6"
+crc32fast = { workspace = true }
 # Keep runtime CPU dispatch enabled with the Rust-only Deflate backend.
 flate2 = { workspace = true }
 # Parallel processing for multi-threaded decompression

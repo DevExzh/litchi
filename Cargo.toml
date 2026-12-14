@@ -78,8 +78,8 @@ bumpalo       = { version = "3.20.4", features = ["collections"] }
 bytes         = { version = "1.12.2", features = ["serde"] }
 caseless      = "0.2.2"
 cbc           = { version = "0.2.1", features = ["alloc"] }
-chrono        = { version = "0.4.45", features = ["serde"] }
-crc-fast      = { version = "1.10.0", features = ["optimize_crc32_auto"] }
+chrono        = { version = "0.4.45", default-features = false, features = ["serde", "std"] }
+crc32fast     = "1.5.6"
 criterion     = "0.8.2"
 encoding_rs   = "0.8.44"
 fast-float2   = "0.2.4"
@@ -159,7 +159,6 @@ memchr        = "2.8.3"
 num-complex   = "0.4.6"
 once_cell     = "1.21.4"
 p256          = { version = "0.14.0", features = ["ecdsa", "pem", "pkcs8"] }
-parking_lot   = "0.13.0"
 pbkdf2        = "0.13.0"
 phf           = { version = "0.14.0", features = ["macros"] }
 plist         = "1.10.4"
@@ -176,7 +175,7 @@ rsa           = { version = "0.10.0", features = ["pkcs1v15", "sha1"] }
 ryu           = "1.0.23"
 same-file     = "1.0.6"
 serde         = { version = "1.0.229", features = ["derive"] }
-serde-saphyr  = "2.2.0"
+serde-saphyr  = { version = "2.2.0", default-features = false, features = ["serialize"] }
 # `float_roundtrip`: correctly rounded decimal-to-f64 parsing, so a JSON number
 # (batch payloads, property values) round-trips exactly.
 serde_json    = { version = "1.0.154", features = ["float_roundtrip"] }
@@ -187,14 +186,14 @@ siphasher     = { version = "1.0.4", default-features = false }
 smallvec      = "1.16.6"
 snap          = "1.1.2"
 soapberry-zip       = { version = "0.1.0", path = "crates/soapberry-zip" }
-statrs        = "0.19.1"
+statrs        = { version = "0.19.1", default-features = false }
 subtle        = "2.6.1"
 sxd-document  = "0.3.2"
 sxd-xpath     = "0.4.2"
 tempfile      = "3.27.0"
 thiserror     = "2.0.21"
 tiny-skia     = { version = "0.12.0", default-features = false, features = ["std", "png-format"] }
-tokio         = { version = "1.54.1", features = ["full"] }
+tokio         = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 unicode-normalization = "0.1.26"
 url           = "2.5.9"
 urlencoding   = "2.1.3"

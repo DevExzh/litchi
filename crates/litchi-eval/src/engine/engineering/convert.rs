@@ -1,318 +1,55 @@
 use crate::engine::{EvalCtx, evaluate_expression, to_number, to_text};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
-use once_cell::sync::Lazy;
-use std::collections::HashMap;
 
 struct UnitInfo {
     category: &'static str,
     factor: f64,
 }
 
-static UNITS: Lazy<HashMap<&'static str, UnitInfo>> = Lazy::new(|| {
-    let mut m = HashMap::new();
-    // Weight and mass
-    m.insert(
-        "g",
-        UnitInfo {
-            category: "weight",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "kg",
-        UnitInfo {
-            category: "weight",
-            factor: 1000.0,
-        },
-    );
-    m.insert(
-        "mg",
-        UnitInfo {
-            category: "weight",
-            factor: 0.001,
-        },
-    );
-    m.insert(
-        "lbm",
-        UnitInfo {
-            category: "weight",
-            factor: 453.59237,
-        },
-    );
-    m.insert(
-        "ozm",
-        UnitInfo {
-            category: "weight",
-            factor: 28.349523125,
-        },
-    );
-
-    // Distance
-    m.insert(
-        "m",
-        UnitInfo {
-            category: "distance",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "km",
-        UnitInfo {
-            category: "distance",
-            factor: 1000.0,
-        },
-    );
-    m.insert(
-        "cm",
-        UnitInfo {
-            category: "distance",
-            factor: 0.01,
-        },
-    );
-    m.insert(
-        "mm",
-        UnitInfo {
-            category: "distance",
-            factor: 0.001,
-        },
-    );
-    m.insert(
-        "in",
-        UnitInfo {
-            category: "distance",
-            factor: 0.0254,
-        },
-    );
-    m.insert(
-        "ft",
-        UnitInfo {
-            category: "distance",
-            factor: 0.3048,
-        },
-    );
-    m.insert(
-        "yd",
-        UnitInfo {
-            category: "distance",
-            factor: 0.9144,
-        },
-    );
-    m.insert(
-        "mi",
-        UnitInfo {
-            category: "distance",
-            factor: 1609.344,
-        },
-    );
-
-    // Time
-    m.insert(
-        "yr",
-        UnitInfo {
-            category: "time",
-            factor: 31536000.0,
-        },
-    );
-    m.insert(
-        "day",
-        UnitInfo {
-            category: "time",
-            factor: 86400.0,
-        },
-    );
-    m.insert(
-        "hr",
-        UnitInfo {
-            category: "time",
-            factor: 3600.0,
-        },
-    );
-    m.insert(
-        "mn",
-        UnitInfo {
-            category: "time",
-            factor: 60.0,
-        },
-    );
-    m.insert(
-        "sec",
-        UnitInfo {
-            category: "time",
-            factor: 1.0,
-        },
-    );
-
-    // Pressure
-    m.insert(
-        "Pa",
-        UnitInfo {
-            category: "pressure",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "atm",
-        UnitInfo {
-            category: "pressure",
-            factor: 101325.0,
-        },
-    );
-    m.insert(
-        "mmHg",
-        UnitInfo {
-            category: "pressure",
-            factor: 133.322368,
-        },
-    );
-
-    // Force
-    m.insert(
-        "N",
-        UnitInfo {
-            category: "force",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "dyn",
-        UnitInfo {
-            category: "force",
-            factor: 0.00001,
-        },
-    );
-    m.insert(
-        "lbf",
-        UnitInfo {
-            category: "force",
-            factor: 4.4482216152605,
-        },
-    );
-
-    // Energy
-    m.insert(
-        "J",
-        UnitInfo {
-            category: "energy",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "e",
-        UnitInfo {
-            category: "energy",
-            factor: 1e-7,
-        },
-    );
-    m.insert(
-        "cal",
-        UnitInfo {
-            category: "energy",
-            factor: 4.1868,
-        },
-    );
-    m.insert(
-        "BTU",
-        UnitInfo {
-            category: "energy",
-            factor: 1055.05585,
-        },
-    );
-
-    // Power
-    m.insert(
-        "W",
-        UnitInfo {
-            category: "power",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "HP",
-        UnitInfo {
-            category: "power",
-            factor: 745.69987158227,
-        },
-    );
-
-    // Magnetism
-    m.insert(
-        "T",
-        UnitInfo {
-            category: "magnetism",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "ga",
-        UnitInfo {
-            category: "magnetism",
-            factor: 0.0001,
-        },
-    );
-
-    // Temperature (Special handling)
-    m.insert(
-        "C",
-        UnitInfo {
-            category: "temp",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "F",
-        UnitInfo {
-            category: "temp",
-            factor: 1.0,
-        },
-    );
-    m.insert(
-        "K",
-        UnitInfo {
-            category: "temp",
-            factor: 1.0,
-        },
-    );
-
-    // Volume
-    m.insert(
-        "l",
-        UnitInfo {
-            category: "volume",
-            factor: 0.001,
-        },
-    );
-    m.insert(
-        "L",
-        UnitInfo {
-            category: "volume",
-            factor: 0.001,
-        },
-    );
-    m.insert(
-        "gal",
-        UnitInfo {
-            category: "volume",
-            factor: 0.003785411784,
-        },
-    );
-    m.insert(
-        "qt",
-        UnitInfo {
-            category: "volume",
-            factor: 0.000946352946,
-        },
-    );
-    m.insert(
-        "pt",
-        UnitInfo {
-            category: "volume",
-            factor: 0.000473176473,
-        },
-    );
-
-    m
-});
+fn unit(name: &str) -> Option<UnitInfo> {
+    let (category, factor) = match name {
+        "g" => ("weight", 1.0),
+        "kg" => ("weight", 1000.0),
+        "mg" => ("weight", 0.001),
+        "lbm" => ("weight", 453.59237),
+        "ozm" => ("weight", 28.349523125),
+        "m" => ("distance", 1.0),
+        "km" => ("distance", 1000.0),
+        "cm" => ("distance", 0.01),
+        "mm" => ("distance", 0.001),
+        "in" => ("distance", 0.0254),
+        "ft" => ("distance", 0.3048),
+        "yd" => ("distance", 0.9144),
+        "mi" => ("distance", 1609.344),
+        "yr" => ("time", 31536000.0),
+        "day" => ("time", 86400.0),
+        "hr" => ("time", 3600.0),
+        "mn" => ("time", 60.0),
+        "sec" => ("time", 1.0),
+        "Pa" => ("pressure", 1.0),
+        "atm" => ("pressure", 101325.0),
+        "mmHg" => ("pressure", 133.322368),
+        "N" => ("force", 1.0),
+        "dyn" => ("force", 0.00001),
+        "lbf" => ("force", 4.4482216152605),
+        "J" => ("energy", 1.0),
+        "e" => ("energy", 1e-7),
+        "cal" => ("energy", 4.1868),
+        "BTU" => ("energy", 1055.05585),
+        "W" => ("power", 1.0),
+        "HP" => ("power", 745.69987158227),
+        "T" => ("magnetism", 1.0),
+        "ga" => ("magnetism", 0.0001),
+        "C" | "F" | "K" => ("temp", 1.0),
+        "l" | "L" => ("volume", 0.001),
+        "gal" => ("volume", 0.003785411784),
+        "qt" => ("volume", 0.000946352946),
+        "pt" => ("volume", 0.000473176473),
+        _ => return None,
+    };
+    Some(UnitInfo { category, factor })
+}
 
 pub(crate) fn eval_convert(
     ctx: EvalCtx<'_>,
@@ -331,12 +68,12 @@ pub(crate) fn eval_convert(
     let from_unit = to_text(&evaluate_expression(ctx, current_sheet, &args[1])?);
     let to_unit = to_text(&evaluate_expression(ctx, current_sheet, &args[2])?);
 
-    let from_info = match UNITS.get(from_unit.as_str()) {
+    let from_info = match unit(&from_unit) {
         Some(i) => i,
         None => return Ok(CellValue::Error("#N/A".to_string())),
     };
 
-    let to_info = match UNITS.get(to_unit.as_str()) {
+    let to_info = match unit(&to_unit) {
         Some(i) => i,
         None => return Ok(CellValue::Error("#N/A".to_string())),
     };

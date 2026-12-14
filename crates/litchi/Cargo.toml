@@ -293,7 +293,7 @@ litchi-sign = { workspace = true, optional = true } # Office signature support
 litchi-xls = { workspace = true, optional = true } # Legacy Excel BIFF support
 litchi-xlsb = { workspace = true, optional = true } # BIFF12 support
 litchi-xlsx = { workspace = true, optional = true } # SpreadsheetML support
-serde-saphyr = { version = "2.2.0", optional = true } # YAML metadata serialization
+serde-saphyr = { workspace = true, optional = true } # YAML metadata serialization
 
 [build-dependencies]
 # (none) — `build.rs` derives `cfg(litchi_unified)` from the format features
