@@ -457,7 +457,7 @@ fn comparisons_grow_by_about_the_factor_of_names() {
 }
 
 #[test]
-fn quick_xml_checks_the_first_names_and_this_iterator_the_rest() {
+fn the_ordered_index_starts_after_the_linear_limit() {
     // Up to 32 names the map is never touched.
     let (items, comparisons) = comparisons_for(&format!("e {}", names(32).join(" ")));
     assert_eq!((items, comparisons), (32, 0));
@@ -469,4 +469,33 @@ fn quick_xml_checks_the_first_names_and_this_iterator_the_rest() {
         "{comparisons}"
     );
     assert_eq!(QUICK_XML_LINEAR_NAMES, 32);
+}
+
+#[test]
+fn inline_names_preserve_positions_and_malformed_duplicate_precedence() {
+    assert_eq!(size_of::<super::Phase<'_>>(), 2 * size_of::<usize>());
+    let count = super::INLINE_NAMES;
+    for n in [count - 1, count, count + 1] {
+        let prefix = format!("e {}", names(n).join(" "));
+        for tail in ["", " n0='again'", " n0=bad", " z='open", " n0"] {
+            assert_same(&format!("{prefix}{tail}"));
+        }
+    }
+    for n in [254, 255, 256, 300] {
+        let key = "x".repeat(n);
+        assert_same(&format!("e {key}='1' {key}='2'"));
+        assert_same(&format!("e a='{}' b='1' a=bad", "x".repeat(n)));
+        assert_same(&format!("e{}a='1' a='2'", " ".repeat(n)));
+    }
+}
+
+#[test]
+fn short_attribute_lists_stay_inline() {
+    let tag = tag("e a='1' b='2' c='3'");
+    let mut iter = tag.checked_attributes();
+    for used in 1..=3 {
+        iter.next().unwrap().unwrap();
+        assert!(matches!(iter.phase, super::Phase::Inline { used: n, .. } if n == used));
+    }
+    assert!(iter.next().is_none());
 }
