@@ -127,8 +127,9 @@ Cells must have explicit addresses and short, plain decimal values. Supported
 styles include General, the built-in integer format for integers, and
 selected direct Calibri font or horizontal alignment settings on a neutral
 Normal style. Rows can have the default height or an explicit height of
-18 points. Columns can use the default width or one band of width 12 over
-A through C. Built-in names, other print settings and unverified parts or
+18 points. Columns must use the default width. Strict exports set an
+explicit default master page with headers and footers disabled.
+Built-in names, other print settings and unverified parts or
 style fields cause a typed loss. `Reason::UnmappedSourceItem` names the
 source item outside the supported subset. Strict XLS and XLSB exports to
 ODS are refused because the binary style and print records are unverified.

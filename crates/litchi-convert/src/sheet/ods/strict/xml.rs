@@ -109,6 +109,11 @@ pub(super) fn parse(xml: &[u8]) -> Check<Element> {
     if xml.len() > 64 * 1024 {
         return Err(Item::new("XML part larger than 64 KiB"));
     }
+    // The source auditor checks the complete XML 1.0 document and its
+    // namespaces. Tokenization alone accepts malformed declarations and
+    // adjacent attributes. Keep the lexical pass to inspect raw cell text.
+    let _ = xml_minifier::audit::verify_source(xml, xml_minifier::audit::Limits::default())
+        .map_err(|error| Item::new(format!("invalid XML ({error})")))?;
     let mut reader = Reader::from_reader(xml);
     let mut stack = Vec::<Element>::new();
     let mut root = None;
@@ -169,6 +174,42 @@ pub(super) fn parse(xml: &[u8]) -> Check<Element> {
             parent.children.push(node);
         } else if root.replace(node).is_some() {
             return Err(Item::new("multiple XML roots"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn every_part_requires_well_formed_xml() {
+        for good in [
+            "<a/>",
+            "<?xml version='1.0'?><a/>",
+            "<?xml version='1.0' encoding='utf-8' standalone='no'?><a x='1' y='2'/>",
+            "<?xml version='1.0' standalone='yes'?><a>\n\t</a>",
+        ] {
+            assert!(parse(good.as_bytes()).is_ok(), "{good}");
+        }
+        for bad in [
+            "<?xml version='1.0' unknown='1'?><a/>",
+            "<?xml version='1.0' standalone='true'?><a/>",
+            "<?xml version='1.0' standalone='yes' encoding='UTF-8'?><a/>",
+            "<?xml version='1.0'encoding='UTF-8'?><a/>",
+            "<?xml version='1.0' standaloneExtra='yes'?><a/>",
+            "<?xml version='1.0'?><?xml version='1.0'?><a/>",
+            " <?xml version='1.0'?><a/>",
+            "<?xml version='1.0'?><?xml\tversion='1.0'?><a/>",
+            "<a x='1'y='2'/>",
+            "<a x='1' x='2'/>",
+            "<a\x0cx='a'/>",
+            "<a x='\x0b'/>",
+            "<a>\u{ffff}</a>",
+            "<x:a/>",
+            "<a></b>",
+        ] {
+            assert!(parse(bad.as_bytes()).is_err(), "{bad}");
         }
     }
 }

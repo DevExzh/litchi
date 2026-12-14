@@ -5,6 +5,7 @@
 
 use litchi_convert::{Error, FileFormat, OnLoss, Options, convert};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+use litchi_opc::phys_pkg::{PhysPkgReader, PhysPkgWriter};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter};
 
 fn part(package: &mut OpcPackage, path: &str, content_type: &str, xml: String) {
@@ -295,9 +296,39 @@ fn strict_ods_checks_numeric_text_before_trimming_or_resolving_references() {
     .unwrap();
 }
 
+fn assert_only_master_page_changes(ordinary: &[u8], strict: &[u8]) {
+    let original = PhysPkgReader::new(ordinary, Default::default()).unwrap();
+    let printed = PhysPkgReader::new(strict, Default::default()).unwrap();
+    let names = original.member_names().unwrap();
+    assert_eq!(names, printed.member_names().unwrap());
+    for name in names {
+        let before = original.read_member(&name).unwrap();
+        let after = printed.read_member(&name).unwrap();
+        if name == "styles.xml" {
+            let expected = String::from_utf8(before).unwrap()
+                .replace("<office:automatic-styles/>",
+                    r#"<office:automatic-styles><style:page-layout style:name="pm1"/></office:automatic-styles>"#)
+                .replace("<office:master-styles/>", concat!(
+                    r#"<office:master-styles><style:master-page style:name="Default" style:page-layout-name="pm1">"#,
+                    r#"<style:header style:display="false"/><style:footer style:display="false"/>"#,
+                    "</style:master-page></office:master-styles>"
+                ));
+            assert!(expected.contains("<style:master-page "));
+            assert_eq!(expected, String::from_utf8(after).unwrap());
+        } else {
+            assert_eq!(before, after, "{name}");
+        }
+    }
+}
+
 fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
     let opts = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
     match convert(bytes, target, &opts) {
+        Ok(c) if target == FileFormat::Ods => {
+            let ordinary = convert(bytes, target, &Options::new()).unwrap();
+            assert_only_master_page_changes(&ordinary.output, &c.output);
+            fingerprint(&ordinary.output)
+        },
         Ok(c) => fingerprint(&c.output),
         Err(Error::LossRefused { finding })
             if matches!(
@@ -353,7 +384,11 @@ fn strict_exports_use_the_original_bytes_or_refuse_unverified_displays() {
             }
             for verify in [true, false] {
                 let actual = outcome(&input, target, verify);
-                if expected != actual && !(target == FileFormat::Ods && actual == "unverified") {
+                if expected != actual
+                    && !(target == FileFormat::Ods
+                        && actual == "unverified"
+                        && !expected.starts_with("loss:"))
+                {
                     failures.push(format!("line {} {case} {parameter:?} to {target:?}, verify={verify}, expected {expected}, got {actual}",i+1));
                 }
                 count += 1;
@@ -440,17 +475,26 @@ fn a_column_label_matching_the_defined_name_is_a_range_not_a_cycle() {
     )
     .unwrap();
     assert_eq!(fingerprint(&ordinary.output), "2457:3887a852f16fd167");
-    assert_eq!(strict.output, ordinary.output);
+    assert_only_master_page_changes(&ordinary.output, &strict.output);
 }
 
 fn replace_xml(path: &str, original: &str, replacement: &str) -> Vec<u8> {
-    let mut pkg =
-        OpcPackage::from_bytes(&workbook("number", "9876543", ""), Default::default()).unwrap();
-    let part = pkg.get_part_mut(&PackURI::new(path).unwrap()).unwrap();
-    let xml = std::str::from_utf8(part.blob()).unwrap();
-    assert!(xml.contains(original));
-    part.set_blob(xml.replacen(original, replacement, 1).into_bytes());
-    PackageWriter::to_bytes(&pkg).unwrap()
+    // The OPC authoring writer validates authored XML itself. Use physical
+    // members here so malformed input reaches the conversion boundary.
+    let bytes = workbook("number", "9876543", "");
+    let source = PhysPkgReader::new(&bytes, Default::default()).unwrap();
+    let mut writer = PhysPkgWriter::new();
+    for member in source.member_names().unwrap() {
+        let uri = PackURI::new(format!("/{member}")).unwrap();
+        let mut blob = source.read_member(&member).unwrap();
+        if uri.as_str() == path {
+            let xml = std::str::from_utf8(&blob).unwrap();
+            assert!(xml.contains(original));
+            blob = xml.replacen(original, replacement, 1).into_bytes();
+        }
+        writer.write(&uri, &blob).unwrap();
+    }
+    writer.finish().unwrap()
 }
 
 fn require_item(input: &[u8], name: &str) {
@@ -552,7 +596,24 @@ fn strict_print_admission_names_the_unverified_source_item() {
             r#"<row r="1" customFormat="1">"#,
         ),
     ] {
-        require_item(&replace_xml(path, before, after), name);
+        let input = replace_xml(path, before, after);
+        if matches!(name, "_xlnm.Print_Titles" | "pageMargins" | "pageSetup") {
+            for verify in [true, false] {
+                let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+                let Err(Error::LossRefused { finding }) =
+                    convert(&input, FileFormat::Ods, &options)
+                else {
+                    panic!("expected a print refusal for {name}");
+                };
+                assert_eq!(finding.category, litchi_convert::Category::PrintSettings);
+                assert!(matches!(
+                    finding.reason,
+                    litchi_convert::Reason::NotYetSupported
+                ));
+            }
+        } else {
+            require_item(&input, name);
+        }
     }
 }
 
@@ -569,7 +630,7 @@ fn strict_print_admission_checks_parts_outside_the_workbook_relationships() {
 }
 
 #[test]
-fn a_reader_refusal_keeps_the_cell_location_and_names_the_source_item() {
+fn a_reader_refusal_keeps_its_original_reason_and_cell_location() {
     let bytes = include_bytes!("../../../test-data/biff8/workbook-builtins.xlsx");
     for verify in [true, false] {
         let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
@@ -586,7 +647,84 @@ fn a_reader_refusal_keeps_the_cell_location_and_names_the_source_item() {
         );
         assert!(matches!(
             finding.reason,
-            litchi_convert::Reason::UnmappedSourceItem { ref name } if name.contains("sheet2.xml")
+            litchi_convert::Reason::CachedValueOnly
         ));
+    }
+}
+
+#[test]
+fn explicit_width_keeps_the_writer_refusal_even_for_unverified_xml() {
+    let cols = r#"<cols><col min="1" max="3" width="12" customWidth="1"/></cols>"#;
+    for value in ["42", " 42"] {
+        let input = workbook("default_height", value, cols);
+        for verify in [true, false] {
+            let opts = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+            let Err(Error::LossRefused { finding }) = convert(&input, FileFormat::Ods, &opts)
+            else {
+                panic!("an explicit column width must be refused");
+            };
+            assert_eq!(finding.category, litchi_convert::Category::Dimensions);
+            assert_eq!(
+                finding.location,
+                litchi_convert::Location::Sheet { sheet: 0 }
+            );
+            assert!(matches!(
+                finding.reason,
+                litchi_convert::Reason::Approximated
+            ));
+        }
+    }
+}
+
+#[test]
+fn malformed_xml_is_refused_even_without_explicit_dimensions() {
+    for decl in [
+        r#"<?xml version="1.0" unknown="1"?>"#,
+        r#"<?xml version="1.0" standalone="1"?>"#,
+    ] {
+        for (path, root) in [
+            ("/xl/worksheets/sheet1.xml", "<worksheet "),
+            ("/xl/styles.xml", "<styleSheet "),
+        ] {
+            require_item(
+                &replace_xml(path, root, &format!("{decl}{root}")),
+                "invalid XML",
+            );
+        }
+    }
+    for separator in ["", "\x0c"] {
+        require_item(
+            &replace_xml(
+                "/xl/styles.xml",
+                r#"numFmtId="0" fontId"#,
+                &format!(r#"numFmtId="0"{separator}fontId"#),
+            ),
+            "styles.xml",
+        );
+    }
+}
+
+#[test]
+fn relationship_members_must_have_canonical_owners_and_names() {
+    let bytes = workbook("number", "42", "");
+    let original = PhysPkgReader::new(&bytes, Default::default()).unwrap();
+    for extra in [
+        "xl/worksheets/_rels/sheet1.xml.rels",
+        "xl/worksheets/_rels/sheet1.xml.RELS",
+        "xl/worksheets/_rels/sheet2.xml.rels",
+        "xl/worksheets/_rels/Sheet1.xml.rels",
+    ] {
+        let mut writer = PhysPkgWriter::new();
+        for member in original.member_names().unwrap() {
+            writer
+                .write(
+                    &PackURI::new(format!("/{member}")).unwrap(),
+                    &original.read_member(&member).unwrap(),
+                )
+                .unwrap();
+        }
+        let uri = PackURI::new(format!("/{extra}")).unwrap();
+        writer.write(&uri, br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#).unwrap();
+        require_item(&writer.finish().unwrap(), extra);
     }
 }

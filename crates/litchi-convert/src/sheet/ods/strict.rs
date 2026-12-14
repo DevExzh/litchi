@@ -48,31 +48,32 @@ impl Item {
 
 #[cold]
 pub(in crate::sheet) fn admit(
-    pkg: &litchi_opc::OpcPackage,
-    projection: crate::Result<crate::sheet::model::Workbook>,
-) -> crate::Result<crate::sheet::model::Workbook> {
-    // A reader refusal can already identify an exact formula consumer or
-    // name binding. Preserve that location and describe the independently
-    // verified source violation as well. Propagate hard read errors intact.
-    match projection {
-        Ok(book) => {
-            package::inspect(pkg).map_err(Item::error)?;
-            Ok(book)
-        },
-        Err(Error::LossRefused { mut finding }) => {
-            if let Err(item) = package::inspect(pkg) {
-                finding.reason = Reason::UnmappedSourceItem {
-                    name: format!("{} (reader reported {:?})", item.name, finding.reason),
-                };
-            }
-            Err(Error::LossRefused { finding })
-        },
-        Err(error) => Err(error),
+    source: crate::FileFormat,
+    input: &[u8],
+    options: &crate::Options,
+) -> crate::Result<crate::shared::odf::package::StylesXml> {
+    if source != crate::FileFormat::Xlsx {
+        return Err(Item::new(format!("{source:?} binary workbook")).error());
     }
-}
+    // The OPC part graph omits orphan relationship files. Open the physical
+    // inventory under the same archive limits and inspect the original XML.
+    let pkg = super::super::opc_source_limits(options)
+        .and_then(|limits| litchi_opc::phys_pkg::PhysPkgReader::new(input, limits))
+        .map_err(|_| Item::new("XLSX package inventory").error())?;
+    package::inspect(&pkg, input).map_err(Item::error)?;
 
-pub(in crate::sheet) fn binary(source: crate::FileFormat) -> Error {
-    Item::new(format!("{source:?} binary workbook")).error()
+    // The worksheet grammar excludes headerFooter. An ODS without a
+    // master page would acquire the sheet name and page number in Calc.
+    Ok(crate::shared::odf::package::StylesXml {
+        automatic_styles: r#"<style:page-layout style:name="pm1"/>"#.into(),
+        master_styles: concat!(
+            r#"<style:master-page style:name="Default" style:page-layout-name="pm1">"#,
+            r#"<style:header style:display="false"/><style:footer style:display="false"/>"#,
+            "</style:master-page>",
+        )
+        .into(),
+        ..Default::default()
+    })
 }
 
 fn sheet_root(root: &Element, tag: &str) -> Check<()> {
@@ -147,25 +148,7 @@ struct CellFormats {
 
 fn worksheet(root: &Element) -> Check<CellFormats> {
     sheet_root(root, "worksheet")?;
-    if root.children.first().is_some_and(|c| c.name == "cols") {
-        root.children_are(&["cols", "sheetData"])?;
-        let cols = &root.children[0];
-        cols.exact(&[])?;
-        cols.children_are(&["col"])?;
-        cols.children[0]
-            .leaf(&[
-                ("min", "1"),
-                ("max", "3"),
-                ("width", "12"),
-                ("customWidth", "1"),
-            ])
-            .map_err(|mut e| {
-                e.category = Category::Dimensions;
-                e
-            })?;
-    } else {
-        root.children_are(&["sheetData"])?;
-    }
+    root.children_are(&["sheetData"])?;
     let data = root.children.last().ok_or_else(|| Item::new("sheetData"))?;
     data.exact(&[])?;
     if data.children.is_empty() {

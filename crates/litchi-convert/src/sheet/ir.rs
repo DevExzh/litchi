@@ -77,13 +77,10 @@ pub(crate) fn convert(
     let mut recorder = Recorder::new(options);
     #[cfg(feature = "ods")]
     if target == FileFormat::Ods {
-        if options.on_loss == crate::OnLoss::Fail && source != FileFormat::Xlsx {
-            return Err(super::ods::strict::binary(source));
-        }
         recorder.track_dropped_categories();
     }
     let workbook = read(source, target, input, &mut recorder)?;
-    write(workbook, source, target, recorder)
+    write(workbook, source, target, recorder, input)
 }
 
 /// Reads `input` as `source` into the workbook model, recording what the
@@ -119,14 +116,8 @@ fn read(
                 let mut iso_dates = std::collections::HashSet::new();
                 let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
                     iso_dates.insert(id);
-                });
-                let opc = package.into_plain_opc();
-                let workbook = if recorder.options().on_loss == crate::OnLoss::Fail {
-                    super::ods::strict::admit(&opc, workbook)?
-                } else {
-                    workbook?
-                };
-                super::ods::source::opc(&opc, source, &workbook, recorder)?;
+                })?;
+                super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
                     external_links: Vec::new(),
                     indexed_operands: Vec::new(),
@@ -161,6 +152,7 @@ fn write(
     source: FileFormat,
     target: FileFormat,
     mut recorder: Recorder<'_>,
+    _input: &[u8],
 ) -> Result<Converted<Vec<u8>>> {
     let workbook = model.workbook;
     let options = recorder.options();
@@ -183,7 +175,18 @@ fn write(
                     &mut recorder,
                 )?;
             }
-            let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            // Complete the ordinary writer's loss checks, limits and reopen
+            // audit first. Strict admission may only narrow this result and
+            // must never replace an existing refusal or its source location.
+            let mut bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            if options.on_loss == crate::OnLoss::Fail {
+                drop(bytes);
+                let page = super::ods::strict::admit(source, _input, options)?;
+                let mut checked = Recorder::new(options);
+                checked.track_dropped_categories();
+                bytes =
+                    super::ods::write_with_page(&workbook, &model.iso_dates, &mut checked, page)?;
+            }
             Ok(recorder.finish(bytes))
         },
         FileFormat::Xlsx => {

@@ -6,8 +6,9 @@ use super::{
     xml,
 };
 use litchi_opc::{
-    OpcPackage, PackURI,
+    PackURI,
     constants::{content_type as ct, relationship_type as rt},
+    phys_pkg::PhysPkgReader,
 };
 use std::collections::BTreeSet;
 
@@ -29,10 +30,10 @@ fn part_type(part: &str) -> Check<&'static str> {
     }
 }
 
-fn read(pkg: &OpcPackage, path: &str) -> Check<Element> {
+fn read(pkg: &PhysPkgReader<'_>, path: &str) -> Check<Element> {
     let uri = PackURI::new(path).map_err(|_| Item::new(path))?;
-    let raw = pkg.get_part(&uri).map_err(|_| Item::new(path))?;
-    xml::parse(raw.blob()).map_err(|e| {
+    let raw = pkg.blob_for(&uri).map_err(|_| Item::new(path))?;
+    xml::parse(&raw).map_err(|e| {
         e.in_part(
             path,
             if path == SHEET {
@@ -44,10 +45,10 @@ fn read(pkg: &OpcPackage, path: &str) -> Check<Element> {
     })
 }
 
-fn content_types(pkg: &OpcPackage, parts: &BTreeSet<&str>) -> Check<()> {
+fn content_types(pkg: &PhysPkgReader<'_>, parts: &BTreeSet<&str>) -> Check<()> {
     let bytes = pkg
-        .content_types_source_bytes()
-        .ok_or_else(|| Item::new("missing content types"))?;
+        .content_types_xml()
+        .map_err(|_| Item::new("missing content types"))?;
     let root = xml::parse(&bytes)?;
     root.root("Types", TYPES_NS)?;
     root.exact(&[("xmlns", TYPES_NS)])?;
@@ -76,18 +77,20 @@ fn content_types(pkg: &OpcPackage, parts: &BTreeSet<&str>) -> Check<()> {
             _ => return Err(Item::new(&entry.name)),
         }
     }
+    for required in parts.iter().copied().chain(["rels"]) {
+        if !seen.contains(required) {
+            return Err(Item::new(format!("missing content type for {required}")));
+        }
+    }
     Ok(())
 }
 
-fn relationships(pkg: &OpcPackage, owner: &str, parts: &BTreeSet<&str>) -> Check<String> {
+fn relationships(pkg: &PhysPkgReader<'_>, owner: &str, parts: &BTreeSet<&str>) -> Check<String> {
     let uri = PackURI::new(owner).map_err(|_| Item::new(owner))?;
-    let (bytes, true) = pkg
-        .retained_relationships_xml(&uri)
+    let bytes = pkg
+        .rels_xml_for(&uri)
         .map_err(|_| Item::new(owner))?
-        .ok_or_else(|| Item::new("missing relationships"))?
-    else {
-        return Err(Item::new(owner));
-    };
+        .ok_or_else(|| Item::new("missing relationships"))?;
     let root = xml::parse(&bytes)?;
     root.root("Relationships", REL_NS)?;
     root.exact(&[("xmlns", REL_NS)])?;
@@ -177,31 +180,51 @@ fn metadata(root: &Element, path: &str) -> Check<()> {
     root.leaf(&fields)
 }
 
-pub(super) fn inspect(pkg: &OpcPackage) -> Check<()> {
-    if let Some(member) = pkg.non_part_members().first() {
-        return Err(Item::new(member.name()));
+pub(super) fn inspect(pkg: &PhysPkgReader<'_>, input: &[u8]) -> Check<()> {
+    // Only canonical ASCII names are admitted. Match OPC identities
+    // case-insensitively, then require their exact physical spelling. This
+    // also excludes percent escapes, dot segments and separator aliases.
+    const MEMBERS: [&str; 9] = [
+        "/[Content_Types].xml",
+        "/_rels/.rels",
+        "/xl/_rels/workbook.xml.rels",
+        WORKBOOK,
+        SHEET,
+        STYLES,
+        STRINGS,
+        CORE,
+        APP,
+    ];
+    // PhysPkgReader has already enforced the ZIP budgets. Its lookup
+    // names are normalized, so compare the original central and local
+    // names before using any of them as lookup keys.
+    let archive =
+        soapberry_zip::ZipArchive::from_slice(input).map_err(|_| Item::new("ZIP inventory"))?;
+    let mut parts = BTreeSet::new();
+    for entry in archive.entries() {
+        let entry = entry.map_err(|_| Item::new("ZIP central directory"))?;
+        let raw = entry.file_path().as_bytes();
+        let name = std::str::from_utf8(raw).map_err(|_| Item::new("ZIP name encoding"))?;
+        let Some(&path) = MEMBERS.iter().find(|p| p[1..].eq_ignore_ascii_case(name)) else {
+            return Err(Item::new(name));
+        };
+        let local = archive
+            .get_entry(entry.wayfinder())
+            .map_err(|_| Item::new(name))?;
+        if &path[1..] != name || local.file_path().as_bytes() != raw || !parts.insert(path) {
+            return Err(Item::new(format!("alias or duplicate {name}")));
+        }
     }
-    let parts = pkg
-        .iter_parts()
-        .map(|p| p.partname().as_str())
-        .collect::<BTreeSet<_>>();
-    for required in [WORKBOOK, SHEET, STYLES] {
+    if parts.len() != pkg.len() {
+        return Err(Item::new("inconsistent ZIP inventory"));
+    }
+    for required in &MEMBERS[..6] {
         if !parts.contains(required) {
             return Err(Item::new(format!("missing {required}")));
         }
     }
-    for &path in &parts {
-        let ty = part_type(path)?;
-        let uri = PackURI::new(path).map_err(|_| Item::new(path))?;
-        if pkg
-            .part_metadata(&uri)
-            .is_none_or(|p| p.content_type() != ty)
-        {
-            return Err(Item::new(format!("{path} content type")));
-        }
-        if path != WORKBOOK && pkg.has_retained_relationship_member(&uri) {
-            return Err(Item::new(format!("{path} relationships")));
-        }
+    for member in &MEMBERS[..3] {
+        parts.remove(member);
     }
     content_types(pkg, &parts).map_err(|e| e.in_part("[Content_Types].xml", Category::Other))?;
     relationships(pkg, "/", &parts).map_err(|e| e.in_part("_rels/.rels", Category::Other))?;

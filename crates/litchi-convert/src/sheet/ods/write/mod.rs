@@ -26,6 +26,15 @@ pub(in crate::sheet) fn write(
     iso_dates: &std::collections::HashSet<u32>,
     rec: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
+    write_with_page(book, iso_dates, rec, StylesXml::default())
+}
+
+pub(in crate::sheet) fn write_with_page(
+    book: &Workbook,
+    iso_dates: &std::collections::HashSet<u32>,
+    rec: &mut Recorder<'_>,
+    page: StylesXml,
+) -> Result<Vec<u8>> {
     let options = rec.options();
     let err = |e| Error::write(FileFormat::Ods, e);
     let styles = styles::Styles::new(book, rec)?;
@@ -52,7 +61,7 @@ pub(in crate::sheet) fn write(
             "styles.xml",
             StylesXml {
                 styles: styles.data.clone(),
-                ..StylesXml::default()
+                ..page
             }
             .to_xml()
             .as_bytes(),
@@ -281,16 +290,7 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
                 rec.dropped(cat, loc, Reason::NotYetSupported)?;
             }
         }
-        // Strict publication has already checked the source grid and
-        // dimensions against the rendered subset. Ordinary exports keep
-        // reporting the character-unit to physical-width approximation.
-        if s.default_column_width.is_some()
-            || s.columns.iter().any(|column| {
-                column.width.is_some_and(|width| {
-                    rec.options().on_loss != crate::OnLoss::Fail || width != 12.0
-                })
-            })
-        {
+        if s.columns.iter().any(|c| c.width.is_some()) || s.default_column_width.is_some() {
             rec.degraded(Category::Dimensions, loc, Reason::Approximated)?;
         }
     }
