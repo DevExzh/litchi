@@ -16,6 +16,10 @@ macros = ["dep:xml-minifier-macros"]
 quick-xml = { workspace = true }
 xml-minifier-macros = { workspace = true, optional = true }
 
+[[example]]
+name = "minify_file"
+required-features = ["macros"]
+
 [[test]]
 name = "ooxml_assets"
 required-features = ["macros"]
