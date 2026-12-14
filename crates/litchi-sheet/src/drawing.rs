@@ -706,11 +706,18 @@ impl Appearance {
         }
         for (key, value) in [("b", self.bold), ("i", self.italic)] {
             if let Some(v) = value {
-                let same = matches!(
-                    (v, style.attr(key)),
-                    (true, Some("1" | "true")) | (false, Some("0" | "false"))
-                );
-                if !same {
+                // xsd:boolean collapses XML whitespace. Numeric-looking
+                // spellings such as 01 and +1 are outside its lexical space.
+                let stored = match style
+                    .attr(key)
+                    .map(|s| s.trim_matches([' ', '\t', '\r', '\n']))
+                {
+                    Some("1" | "true") => Some(true),
+                    Some("0" | "false") => Some(false),
+                    None => None,
+                    Some(_) => return Err(Unsupported),
+                };
+                if stored != Some(v) {
                     style.set(key, u8::from(v).to_string());
                 }
             }

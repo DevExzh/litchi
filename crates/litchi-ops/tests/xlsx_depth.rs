@@ -1775,3 +1775,65 @@ fn chart_relationship_case_aliases_are_shared_for_series_and_axis_edits() {
         }
     }
 }
+
+#[test]
+fn run_flags_compare_decoded_xml_booleans_before_editing() {
+    use litchi_ops::Code;
+    let path = "/Sheet1/shape[1]";
+    for format in EXCEL {
+        let shape = plain_shape(format);
+        for (attr, key) in [("b", "bold"), ("i", "italic")] {
+            for (lexical, requested) in [
+                (" 1 ", Some(true)),
+                ("&#x9;true&#xA;", Some(true)),
+                ("&#49;", Some(true)),
+                (" 0 ", Some(false)),
+                ("&#xD;false ", Some(false)),
+                ("01", None),
+                ("+1", None),
+            ] {
+                let bytes = replace_blob(&shape, DRAWING, |xml| {
+                    let xml = std::str::from_utf8(xml).unwrap();
+                    assert!(xml.contains("<a:rPr "));
+                    xml.replacen("<a:rPr ", &format!(r#"<a:rPr {attr}="{lexical}" "#), 1)
+                        .into_bytes()
+                });
+                for mode in [SourceMode::Auto, SourceMode::Eager] {
+                    let opened = litchi_ops::open_bytes_with(
+                        bytes.clone(),
+                        &OpenOptions::new().source_mode(mode),
+                    );
+                    if let Some(flag) = requested {
+                        let file = opened.unwrap();
+                        let patch = file
+                            .edit(|e| e.set(path, props! {Key::wire(key)=>flag}))
+                            .unwrap();
+                        assert_eq!(
+                            patch.file().to_bytes().unwrap(),
+                            bytes,
+                            "{format:?} {key} {lexical:?}"
+                        );
+                        let changed = file.set(path, props! {Key::wire(key)=>!flag}).unwrap();
+                        assert_eq!(
+                            property(&reopen(&changed, mode), path, key),
+                            Some((!flag).to_string())
+                        );
+                    } else {
+                        // The binary reader can already reject the malformed
+                        // attribute during eager loading.
+                        let error = opened
+                            .and_then(|f| f.set(path, props! {Key::wire(key)=>true}))
+                            .unwrap_err();
+                        assert!(
+                            matches!(
+                                error.code(),
+                                Code::InvalidValue | Code::UnsupportedCapability
+                            ),
+                            "{format:?} {error}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
