@@ -263,7 +263,7 @@ litchi-drawingml = { workspace = true, optional = true } # Shared DrawingML voca
 litchi-equation = { workspace = true, optional = true } # Math equation conversion
 litchi-eval = { workspace = true, optional = true } # Formula evaluation
 litchi-fonts = { workspace = true, optional = true } # Font support
-litchi-imgconv = { workspace = true, default-features = true, optional = true } # Legacy image conversion
+litchi-imgconv = { workspace = true, optional = true } # Legacy image conversion
 litchi-iwa-detect = { workspace = true, optional = true } # Bounded iWork package detection
 litchi-keynote = { workspace = true, optional = true } # Apple Keynote support
 litchi-markdown = { workspace = true, optional = true } # Markdown emission

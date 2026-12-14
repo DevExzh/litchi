@@ -65,10 +65,6 @@ to the unified API and shared OpenDocument support; open it through
 | `yaml` | YAML output of document metadata (`litchi::MetadataYaml`). |
 | `sheet-text` | Delimited (CSV, TSV, PRN), SYLK, DIF and fixed-width text workbooks; enables `sheet`. |
 
-The standalone `litchi-imgconv` crate enables its `avif` feature by default for
-AVIF output from bitmap conversion. The `images` feature includes this encoder.
-Document conversion alone does not require it.
-
 ## Shared building blocks
 
 These are enabled by the formats that need them. Enable one directly only to

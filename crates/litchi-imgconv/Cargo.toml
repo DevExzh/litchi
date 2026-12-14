@@ -8,33 +8,11 @@ license.workspace      = true
 repository.workspace   = true
 rust-version.workspace = true
 
-[features]
-# The public bitmap converter accepts arbitrary image output formats.
-# Document conversion needs the decoders but never encodes AVIF.
-default = ["avif"]
-avif = ["image/avif"]
-
 [dependencies]
 base64       = { workspace = true }
 bytes        = { workspace = true }
 flate2       = { workspace = true }
-image        = { workspace = true, features = [
-    "bmp",
-    "dds",
-    "exr",
-    "ff",
-    "gif",
-    "hdr",
-    "ico",
-    "jpeg",
-    "png",
-    "pnm",
-    "qoi",
-    "rayon",
-    "tga",
-    "tiff",
-    "webp",
-] }
+image        = { workspace = true }
 litchi-codepage = { workspace = true }
 litchi-core  = { workspace = true }
 litchi-odraw = { workspace = true }

@@ -1904,8 +1904,7 @@ mod tests {
         assert!(decode_data(&blip, &limits).is_err());
     }
 
-    #[test]
-    fn bitmap_decode_honors_pixel_and_output_limits() {
+    fn png_blip() -> Vec<u8> {
         let image = DynamicImage::new_rgba8(4, 4);
         let mut png = Cursor::new(Vec::new());
         image.write_to(&mut png, ImageFormat::Png).unwrap();
@@ -1913,7 +1912,20 @@ mod tests {
         let mut body = vec![0; 16];
         body.push(0xFF);
         body.extend_from_slice(&png);
-        let bytes = record(0x6E0, 0xF01E, &body);
+        record(0x6E0, 0xF01E, &body)
+    }
+
+    #[test]
+    fn bitmap_converts_to_avif() {
+        let bytes = png_blip();
+        let blip = Blip::parse(&bytes, Default::default()).unwrap();
+        let avif = convert(&blip, ImageFormat::Avif, Options::default()).unwrap();
+        assert_eq!(&avif[4..12], b"ftypavif");
+    }
+
+    #[test]
+    fn bitmap_decode_honors_pixel_and_output_limits() {
+        let bytes = png_blip();
         let blip = Blip::parse(&bytes, Default::default()).unwrap();
         let limits = Limits {
             max_pixels: 15,
