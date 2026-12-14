@@ -296,7 +296,8 @@
     "litchi-ole-common": [
       "litchi-cfb",
       "litchi-codepage",
-      "litchi-core"
+      "litchi-core",
+      "xml-minifier"
     ],
     "litchi-ooxml-common": [
       "litchi-core",
@@ -416,7 +417,8 @@
     ],
     "litchi-sign": [
       "litchi-cfb",
-      "soapberry-zip"
+      "soapberry-zip",
+      "xml-minifier"
     ],
     "litchi-slide": [
       "litchi-core"
@@ -432,7 +434,9 @@
       "litchi-codepage"
     ],
     "litchi-word": [],
-    "litchi-xldm": [],
+    "litchi-xldm": [
+      "xml-minifier"
+    ],
     "litchi-xls": [
       "litchi-biff",
       "litchi-cfb",

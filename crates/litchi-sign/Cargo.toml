@@ -22,6 +22,7 @@ subtle      = { workspace = true }
 thiserror   = { workspace = true }
 x509-cert   = { workspace = true }
 zeroize     = { workspace = true }
+xml-minifier = { workspace = true }
 
 [dev-dependencies]
 rand          = { workspace = true }
