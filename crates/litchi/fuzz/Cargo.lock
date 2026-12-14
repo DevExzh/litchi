@@ -1747,6 +1747,7 @@ dependencies = [
 name = "litchi-keynote"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "libc",
  "litchi-core",
  "litchi-iwa-archive",
