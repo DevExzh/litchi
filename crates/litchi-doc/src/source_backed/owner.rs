@@ -3291,9 +3291,10 @@ mod tests {
         // three, the GovDocs1 Word for MS-DOS set four, the GovDocs1 Word for
         // Macintosh 4/5 set three, the GovDocs1 fast-saved paragraph-mark
         // set two and the GovDocs1 special-character and table-layout set
-        // two, the anchored-text and advisory edit fixtures five, and the
-        // generated picture and revision edit fixture one.
-        assert_eq!(files.len(), 101);
+        // two, the anchored-text and advisory edit fixtures five, the
+        // generated picture and revision edit fixture one, and the
+        // Writer underline fixture one.
+        assert_eq!(files.len(), 102);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");
@@ -3312,10 +3313,10 @@ mod tests {
             }
         }
         // Sixteen native documents, the equation corpus, the GovDocs1 edit
-        // fixture, the GovDocs1 fast-saved Word 97 fixture and the generated
-        // edit fixture are plaintext; the password specimen is refused before
-        // protection metadata is read, as the older ones are.
-        assert_eq!(compared, 75);
+        // fixture, the GovDocs1 fast-saved Word 97 fixture, the generated
+        // edit fixture and the Writer underline fixture are plaintext.
+        // Password-protected and older inputs are refused before this check.
+        assert_eq!(compared, 76);
     }
 
     /// Crafted DOP mutations: every `DopBase` lock, the password hash, their

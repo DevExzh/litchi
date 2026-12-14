@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS to XLSB conversion can retain drawings, images, charts, note visibility and conditional formatting styles. XLS reads render formula text on demand.
 - XLS can change plain chart titles, set picture `anchorMode` without moving the picture, and move a note to another cell on the same sheet with `anchoredTo` while preserving its text runs.
 - `litchi_xls::Worksheet::stored_cell_views` visits stored positions without expanding packed blank ranges. XLS cell queries borrow eager cells and shared formulas render on demand.
+- Binary Word sections support editing page-number starts and formats, reading direction, right-side gutters and column separators. DOCX-to-DOC conversion stores restarts from 0 through 32766 and defaults an omitted format to decimal. LibreOffice can render some stored page formats differently on DOC import, including `decimalZero` (`07` in DOCX, `7` in DOC). Word conversion preserves hyperlink bases and representable custom timestamps.
+- When a DOC section setting appears more than once in a request, the last value wins. Section edits check the original text, formatting pages and section records against the declared WordDocument length, including attached glossaries. Mixed edits can apply paragraph or character formatting before or after changing a section. The editor checks the final stream before publication.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
   In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
@@ -337,6 +339,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC readers decode single text pieces directly, build compact character-position indexes on demand and share repeated paragraph formatting.
+- DOC Markdown compacts stray control characters in place across embedded images. DOC-to-DOCX conversion reuses source paragraphs already decoded for tables and copies ordinary text runs directly when they contain no anchors or control characters.
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
@@ -379,7 +383,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC reads end a section-marked paragraph before a table on its own and recover table marks from malformed PAPX runs. Some files therefore get different `/body/p[N]` addresses, paragraph counts and table boundaries.
 - PPT to PPTX conversion preserves source application and user-defined properties, print masters, literal and marked footer text, embedded OLE documents and previews, supported Microsoft Graph charts and freeform paths. PPTX slide notes can be read when the notes master contains a picture.
 - `litchi_ppt::Presentation::live_document_ref` and `litchi_ppt::text_metachar::metachars_from_records` expose live presentation records and text field positions. `litchi_ppt::chart::graph_plot` and `litchi_ograph::chart::Ref::graph_plot` return `litchi_ograph::chart::Plot`. `litchi_odraw::image::File::owned_file_data_within` decodes an image within a byte limit, and `litchi_pptx::authoring::assemble` builds an OPC package. **Breaking for PPTX authoring struct literals and exhaustive matches.** Use struct defaults for new optional settings, set `Layout::hide_master_shapes`, construct shapes with `Shape::new`, and handle `ShapeKind::Chart` and `FieldKind::DateTimeFormat`.
-- Legacy Word reads, Markdown exports and conversions share repeated formatting. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
+- Legacy Word reads, Markdown exports and conversions reuse validated table bounds and repeated formatting. Text extraction reads character positions and piece descriptors in place. Opening a document skips absent comment and bookmark tables and still checks for incomplete bookmark sets. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
 
 - `litchi_convert::Error::UnknownSource` now says “the source is not a recognized document of a format this build converts”.
 - DOCX, XLSX and PPTX readers spend less time and retain less buffer capacity
@@ -637,6 +641,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Binary PowerPoint wildcard queries skip animation extensions. Inserting a slide or notes page now checks all live drawing and shape identifiers and rejects conflicting ownership. Slide insertion includes the supplied property values in its staging limit. Strict PPT-to-PPTX conversion reports cover direction and three-slot layout substitutions.
 - Single-cell XLS lookups reuse hyperlink locations found during worksheet validation, avoiding a second scan of large sheets.
 - XLS text views use less memory on large sheets. Picture `anchorMode` changes accept mixed case, and invalid hyperlink schemes are reported before checks for unsupported moniker fields.
+- DOCX-to-DOC conversion preserves the even-page setting and checks each section’s header and footer slots individually. It reports unsupported page-number formats and invalid starts. Strict conversion refuses these settings.
+- Binary Word stores header and footer flags separately from the section’s page-number format.
+- For supported custom property types, Word conversion reports reserved names that cannot be transferred as ordinary values. The application hyperlink base takes precedence over a conflicting custom property. Strict conversion refuses the conflict.
+- DOC-to-DOCX conversion can preserve different underline patterns within one run. Strict conversion refuses a character style selection that follows a direct underline setting or a formatting reset in the same group of modifiers. Consecutive character styles can still lose an inherited underline without a finding. Ordinary conversion can render underlines differently from the source. Conversion also reports unresolved legacy font-size changes and retains the last known size until a later absolute size overrides it.
+- DOC-to-DOCX conversion verifies embedded pictures directly in the output package, avoiding a second copy of their image data.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
 - PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.

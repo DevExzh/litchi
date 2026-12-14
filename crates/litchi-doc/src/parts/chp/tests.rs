@@ -504,3 +504,25 @@ mod chpx_position_hresi_effect_tests {
         assert!(CharacterProperties::from_sprm(&grpprl).is_err());
     }
 }
+
+#[test]
+fn conversion_and_writer_agree_on_underline_codes() {
+    use super::model::UnderlineStyle::*;
+    for (style, expected) in [
+        (None, 0),
+        (Single, 1),
+        (WordsOnly, 2),
+        (Double, 3),
+        (Dotted, 4),
+        (Thick, 6),
+        (Dashed, 7),
+        (DashDot, 9),
+        (DashDotDot, 10),
+        (Wavy, 11),
+    ] {
+        assert_eq!(style.wire_code(), expected);
+        let (properties, _) =
+            CharacterProperties::for_conversion(&[0x3e, 0x2a, style.wire_code()]).unwrap();
+        assert_eq!(properties.underline, style);
+    }
+}
