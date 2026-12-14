@@ -395,7 +395,7 @@ dependencies = [
  "bit_field",
  "half",
  "lebe",
- "miniz_oxide",
+ "miniz_oxide 0.8.9",
  "multiversion",
  "rayon-core",
  "smallvec",
@@ -434,7 +434,18 @@ name = "flate2"
 version = "1.1.10"
 dependencies = [
  "crc32fast",
- "zlib-rs",
+ "zlib-rs 0.6.8",
+]
+
+[[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide 0.9.1",
+ "zlib-rs 0.6.9",
 ]
 
 [[package]]
@@ -693,7 +704,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "bytes",
- "flate2",
+ "flate2 1.1.10",
  "image",
  "litchi-codepage",
  "litchi-core",
@@ -720,7 +731,7 @@ name = "litchi-odraw"
 version = "0.1.0"
 dependencies = [
  "bitflags",
- "flate2",
+ "flate2 1.1.10",
  "litchi-core",
  "zerocopy",
  "zerocopy-derive",
@@ -762,6 +773,16 @@ name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
@@ -918,8 +939,8 @@ dependencies = [
  "bitflags",
  "crc32fast",
  "fdeflate",
- "flate2",
- "miniz_oxide",
+ "flate2 1.1.11",
+ "miniz_oxide 0.8.9",
 ]
 
 [[package]]
@@ -1421,7 +1442,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
 dependencies = [
  "fax",
- "flate2",
+ "flate2 1.1.11",
  "half",
  "quick-error",
  "weezl",
@@ -1710,6 +1731,12 @@ dependencies = [
 [[package]]
 name = "zlib-rs"
 version = "0.6.8"
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
 
 [[package]]
 name = "zmij"

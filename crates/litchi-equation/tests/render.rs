@@ -11,6 +11,23 @@ fn is_png(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n")
 }
 
+// Building alongside ZIP writers can select a different DEFLATE backend.
+// The golden check runs this test with only the equation renderer enabled.
+#[test]
+#[ignore = "requires an isolated litchi-equation build with the render feature"]
+fn standalone_png_bytes() {
+    let picture = latex_to_png("x^2", &PngOptions::DEFAULT, &Limits::DEFAULT).unwrap();
+    assert_eq!(
+        picture.bytes(),
+        include_bytes!("../../../test-data/equations/x-squared.png")
+    );
+    let placed = picture.placed(128, 128, 2.0, 3.0, 1.0).unwrap();
+    assert_eq!(
+        placed.bytes(),
+        include_bytes!("../../../test-data/equations/x-squared-placed.png")
+    );
+}
+
 #[test]
 fn latex_renders_as_a_png_sized_by_the_font_size() {
     let small = latex_to_png(

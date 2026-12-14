@@ -116,7 +116,3 @@ lto = "thin"
 overflow-checks = true
 
 [workspace]
-
-# Match the workspace decoder for transitive image dependencies.
-[patch.crates-io]
-flate2 = { path = "../../../vendor/flate2" }
