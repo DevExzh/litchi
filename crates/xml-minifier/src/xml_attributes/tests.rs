@@ -500,11 +500,13 @@ fn inline_names_preserve_positions_and_malformed_duplicate_precedence() {
 
 #[test]
 fn short_attribute_lists_stay_inline() {
-    let tag = tag("e a='1' b='2' c='3'");
+    let tag = tag(&format!("e {}", names(super::INLINE_NAMES).join(" ")));
     let mut iter = tag.checked_attributes();
-    for used in 1..=3 {
+    for used in 1..=super::INLINE_NAMES {
         iter.next().unwrap().unwrap();
-        assert!(matches!(iter.phase, super::Phase::Inline { used: n, .. } if n == used));
+        assert!(
+            matches!(iter.phase, super::Phase::Inline { used: n, .. } if usize::from(n) == used)
+        );
     }
     assert!(iter.next().is_none());
 }
@@ -536,16 +538,45 @@ fn a_small_set_stays_linear() {
 }
 
 #[test]
-fn long_tags_start_with_the_bounded_linear_check() {
+fn a_long_value_promotes_the_index_when_its_end_does_not_fit() {
     for length in [super::INLINE_TAG_BYTES, super::INLINE_TAG_BYTES + 1] {
         let content = format!("e a='{}'", "x".repeat(length - 6));
         let tag = tag(&content);
         assert_eq!(tag.len(), length);
+        let mut attributes = tag.checked_attributes();
+        attributes.next().unwrap().unwrap();
         assert_eq!(
-            matches!(tag.checked_attributes().phase, super::Phase::Inline { .. }),
+            matches!(attributes.phase, super::Phase::Inline { .. }),
             length <= super::INLINE_TAG_BYTES
         );
         assert_same(&format!("{content} a=bad"));
         assert_same(&format!("{content} {} n4='again'", names(40).join(" ")));
+    }
+}
+
+#[test]
+fn duplicate_precedence_survives_both_index_changes() {
+    for count in [super::INLINE_NAMES, super::INLINE_NAMES + 1, 32, 33] {
+        let prefix = names(count).join(" ");
+        for tail in [
+            "n0='again'",
+            "n0=bad",
+            "n0='unfinished",
+            "n0=",
+            "n0",
+            "fresh=x",
+        ] {
+            let content = format!("e {prefix} {tail}");
+            let element = tag(&content);
+            let mut attrs = element.checked_attributes();
+            for _ in 0..count {
+                attrs.next().unwrap().unwrap();
+            }
+            let mut cloned = attrs.clone();
+            assert_eq!(attrs.next(), cloned.next());
+            assert!(attrs.next().is_none());
+            assert!(cloned.next().is_none());
+            assert_same(&content);
+        }
     }
 }
