@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - With the corresponding OpenDocument features enabled, `litchi-convert` reports `Reason::IndependentSourceVerificationUnavailable` for strict ODS imports and strict conversions to or from ODP.
-- Strict XLSX to ODS export accepts a single worksheet within A1:C16 with short numeric values and a limited set of verified styles and dimensions. `Reason::UnmappedSourceItem` identifies unsupported source items. Strict XLS and XLSB exports to ODS are refused. These checks apply even with output verification disabled. See the [conversion guide](docs/guide/converting.md).
+- Strict Excel to ODS export preserves existing loss findings and checks the original XLSX package and XML before publication. It accepts a [limited single-sheet subset](docs/guide/converting.md) with default column widths and disables printed headers and footers for those exports. Strict XLS and XLSB exports to ODS are refused. These checks also apply when output verification is disabled.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
   In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
