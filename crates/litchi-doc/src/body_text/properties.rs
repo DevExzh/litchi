@@ -1112,19 +1112,22 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     }) {
         return Err(Error::Refused(Refusal::TrackedText));
     }
-    let mut encoded = Vec::with_capacity(values.len());
+    // Choose the last occurrence of each setting before inspecting defaults
+    // or comparing against the stored value. Page starts encode as a pair
+    // of modifiers, so deduplicate the setting, not the encoded opcodes.
+    let mut selected = Vec::new();
+    for value in values.iter().rev() {
+        if !selected
+            .iter()
+            .any(|prior| std::mem::discriminant(prior) == std::mem::discriminant(value))
+        {
+            selected.push(*value);
+        }
+    }
+    let mut encoded = Vec::with_capacity(selected.len());
     let mut replace_start = false;
-    for &value in values {
+    for value in selected.into_iter().rev() {
         if let SectionValue::PageNumberStart(start) = value {
-            if replace_start {
-                encoded.retain(|(op, _)| {
-                    !matches!(
-                        *op,
-                        SPRM_S_PGN_START | SPRM_S_PGN_START97 | SPRM_S_F_PGN_RESTART
-                    )
-                });
-                replace_start = false;
-            }
             if start.is_some_and(|n| n > SectionValue::MAX_PAGE_START) {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }

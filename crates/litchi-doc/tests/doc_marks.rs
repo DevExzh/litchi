@@ -437,3 +437,34 @@ fn same_column_count_preserves_sepx_when_mixed_with_page_setup() {
     assert_eq!(mixed.to_bytes().unwrap(), page_only.to_bytes().unwrap());
     assert_eq!(mixed.document().sections()[1].columns.count(), 3);
 }
+
+#[test]
+fn duplicate_section_values_use_the_last_assignment_even_for_implicit_defaults() {
+    use SectionValue::*;
+    use litchi_doc::NumberFormat;
+    let source = fixture("NoHeadFoot.doc");
+    let apply = |package: &Package, values: &[SectionValue]| {
+        let mut edit = package.edit().unwrap();
+        edit.set_section_values(Position::new(0), values).unwrap();
+        edit.commit().unwrap().into_package().to_bytes().unwrap()
+    };
+    for (first, last) in [
+        (RightToLeft(true), RightToLeft(false)),
+        (RightToLeftGutter(true), RightToLeftGutter(false)),
+        (ColumnSeparator(true), ColumnSeparator(false)),
+        (
+            PageNumberFormat(NumberFormat::UpperRoman),
+            PageNumberFormat(NumberFormat::Arabic),
+        ),
+        (PageNumberStart(Some(12)), PageNumberStart(None)),
+        (Columns(3), Columns(1)),
+        (MarginLeft(360), MarginLeft(720)),
+    ] {
+        for request in [[first, last], [last, first]] {
+            let once = apply(&source, &request);
+            assert!(once == apply(&source, &request[1..]), "{request:?}");
+            let reopened = Package::from_bytes(&once).unwrap();
+            assert!(once == apply(&reopened, &request), "{request:?}");
+        }
+    }
+}

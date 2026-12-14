@@ -977,6 +977,8 @@ pub(crate) struct RevisionEditor {
     pieces: Vec<RawPiece>,
     chpx: Vec<FcRun>,
     chpx_dirty: bool,
+    // Section edits append SEPX records and can precede other deferred writes.
+    section_rewritten: bool,
     papx: Vec<PapxRun>,
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
@@ -1197,6 +1199,7 @@ impl RevisionEditor {
             pieces,
             chpx,
             chpx_dirty: false,
+            section_rewritten: false,
             papx,
             authors,
             cp_tables,
@@ -4105,7 +4108,15 @@ impl RevisionEditor {
     fn publish_streams(&mut self, consuming: bool) -> Result<()> {
         self.flush_pending_chpx()?;
         self.protection_policy.authorize(self.protection)?;
+        // Deferred CHPX pages may have grown the stream since the SEPX
+        // was appended. Both FIBs must describe the final stream.
+        if self.section_rewritten {
+            self.patch_sizes()?;
+        }
         self.sync_attached_glossary_fib()?;
+        if self.section_rewritten {
+            properties::validate_section_streams(&self.word, &self.table)?;
+        }
         self.release_retained_render();
 
         let share = |stream: &mut Vec<u8>| -> Arc<[u8]> {

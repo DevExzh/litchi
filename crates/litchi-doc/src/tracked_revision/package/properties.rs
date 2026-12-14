@@ -103,153 +103,6 @@ impl RevisionEditor {
         Ok(())
     }
 
-    /// Whether this character closes its physical paragraph-property run.
-    /// Used for joined paragraphs separated by a section mark.
-    pub(crate) fn papx_ends_at_cp(&self, cp: u32) -> Result<bool> {
-        let piece = containing_piece(&self.pieces, cp)
-            .ok_or_else(|| corrupted("paragraph mark has no text piece"))?;
-        let end = self
-            .fc_at_cp(cp)?
-            .checked_add(if piece.unicode { 2 } else { 1 })
-            .ok_or_else(|| corrupted("paragraph end offset overflow"))?;
-        Ok(self.paragraph_papx_at(cp)?.end == end)
-    }
-
-    /// Only an outer row's actual cell/row mark owns its row defaults. A
-    /// recovered trailing paragraph may have a range but no such mark.
-    pub(crate) fn row_end_papx(&self, cp: u32) -> Result<Option<&[u8]>> {
-        if cp >= self.main_ccp {
-            return Ok(None);
-        }
-        let Some(piece) = containing_piece(&self.pieces, cp) else {
-            return Ok(None);
-        };
-        let fc = usize::try_from(self.fc_at_cp(cp)?)
-            .map_err(|_overflow| corrupted("row-end offset exceeds usize"))?;
-        let is_mark =
-            self.word.get(fc) == Some(&7) && (!piece.unicode || self.word.get(fc + 1) == Some(&0));
-        if !is_mark {
-            return Ok(None);
-        }
-        let run = self.paragraph_papx_at(cp)?;
-        Ok((run.in_table() && run.row_end()).then_some(run.grpprl.as_slice()))
-    }
-
-    /// Borrow the PrcData of a row-table indirection ([MS-DOC] 2.9.210).
-    pub(crate) fn row_data_group(&self, fc: u32) -> Result<&[u8]> {
-        let pos = usize::try_from(fc)
-            .map_err(|_overflow| corrupted("DOC row property offset exceeds usize"))?;
-        let bytes = self
-            .data()
-            .get(pos..)
-            .ok_or_else(|| corrupted("missing DOC row property data"))?;
-        let len = u32::from(u16_at(bytes, 0)?);
-        if !(10..=0x3fa2).contains(&len) {
-            return Err(corrupted("invalid DOC row property data length"));
-        }
-        slice(bytes, 2, len, "row property data")
-    }
-
-    /// Replace just the paragraph marks that carry table row defaults. Split
-    /// their physical PAPX intervals in one pass and publish one FKP rebuild.
-    pub(crate) fn set_row_end_grpprls(
-        &mut self,
-        edits: Vec<crate::formatting::RowEdit>,
-        max_data: usize,
-    ) -> Result<()> {
-        let mut marks = Vec::with_capacity(edits.len());
-        let mut candidate = self.clone();
-        let mut written = std::collections::HashMap::<Vec<u8>, u32>::new();
-        for crate::formatting::RowEdit {
-            mark: cp,
-            papx: mut grpprl,
-            indirect,
-        } in edits
-        {
-            if let Some((pointer, body)) = indirect {
-                let offset = if let Some(&offset) = written.get(&body) {
-                    offset
-                } else {
-                    let source = candidate.data();
-                    let total = source
-                        .len()
-                        .checked_add(2)
-                        .and_then(|n| n.checked_add(body.len()))
-                        .ok_or_else(|| corrupted("row property stream overflow"))?;
-                    if total > max_data {
-                        return Err(crate::Error::Limit {
-                            kind: crate::package::SourceLimitKind::EntryBytes,
-                            observed: total as u64,
-                            maximum: max_data as u64,
-                        });
-                    }
-                    let offset = u32::try_from(source.len())
-                        .map_err(|_overflow| corrupted("DOC row property offset exceeds u32"))?;
-                    let size = u16::try_from(body.len()).map_err(|_overflow| {
-                        corrupted("DOC row properties exceed PrcData limits")
-                    })?;
-                    let data = candidate.data_mut();
-                    data.extend_from_slice(&size.to_le_bytes());
-                    data.extend_from_slice(&body);
-                    written.insert(body, offset);
-                    offset
-                };
-                grpprl
-                    .get_mut(pointer..pointer + 4)
-                    .ok_or_else(|| corrupted("missing row property pointer"))?
-                    .copy_from_slice(&offset.to_le_bytes());
-            }
-
-            if cp >= self.main_ccp {
-                return Err(corrupted("table row end is outside the main story"));
-            }
-            let start = self.fc_at_cp(cp)?;
-            let width =
-                containing_piece(&self.pieces, cp).map_or(2, |p| if p.unicode { 2 } else { 1 });
-            let end = start
-                .checked_add(width)
-                .ok_or_else(|| corrupted("table row-end offset overflow"))?;
-            let state = papx_table_state(&grpprl)?;
-            if !state.row_end() || !state.in_table() {
-                return Err(corrupted("table row has no editable row-end mark"));
-            }
-            marks.push((start, end, grpprl, state));
-        }
-        marks.sort_by_key(|m| m.0);
-        let mut marks = marks.into_iter().peekable();
-        let mut runs = std::mem::take(&mut candidate.papx);
-        runs.sort_by_key(|r| r.start);
-        for mut run in runs {
-            while marks.peek().is_some_and(|m| m.0 < run.end) {
-                let (start, end, grpprl, state) = marks
-                    .next()
-                    .ok_or_else(|| corrupted("missing row-end edit"))?;
-                if start < run.start || end > run.end || !run.row_end() {
-                    return Err(corrupted("row-end edits overlap or miss their PAPX run"));
-                }
-                if run.start < start {
-                    let mut prefix = run.clone();
-                    prefix.end = start;
-                    candidate.papx.push(prefix);
-                }
-                candidate
-                    .papx
-                    .push(PapxRun::new(start, end, grpprl, state, run.phe));
-                run.start = end;
-            }
-            if run.start < run.end {
-                candidate.papx.push(run);
-            }
-        }
-        if marks.next().is_some() {
-            return Err(corrupted("table row end has no PAPX run"));
-        }
-        candidate.rewrite_papx()?;
-        candidate.commit()?;
-        *self = candidate;
-        Ok(())
-    }
-
     /// Insert `runs` (text units with the CHPX of each) at main-story CP
     /// `at` and the field markers `fields` (CP, `FLD` bytes), shifting every
     /// modeled CP table, rebuilding the CHPX FKPs and the CLX.
@@ -601,6 +454,12 @@ impl RevisionEditor {
     /// Append the native SEPX and the directory of CP tables in their historical
     /// order. Callers either discard this editor on failure or work on a clone.
     pub(crate) fn append_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
+        // Extending cbMac must not make previously ignored formatting
+        // or text visible. Validate the source before its first extension.
+        if !self.section_rewritten && !self.changed {
+            validate_section_streams(&self.word, &self.table)?;
+        }
+        self.section_rewritten = true;
         let _ = papx_grpprl(grpprl)?;
         let length = u16::try_from(grpprl.len()).map_err(|_error| corrupted("SEPX too long"))?;
         let fc = align2(self.word.len())?;
@@ -678,4 +537,112 @@ fn remove_entries(table: &mut CpTable, start: u32, end: u32, record_size: usize)
         }
     }
     Ok(())
+}
+
+/// Check the serialized references against the meaningful prefix of
+/// WordDocument ([MS-DOC] 2.5.4), independently of the editor's cached runs.
+pub(super) fn validate_section_streams(word: &[u8], table: &[u8]) -> Result<()> {
+    use crate::parts::piece_table::PieceTable;
+    use crate::tracked_revision::codec::{
+        CLX, FIB_CCP_TEXT, PLCFBTE_CHPX, PLCFBTE_PAPX, parse_bte,
+    };
+
+    let limit = u32_at(word, 64)?;
+    let stream = slice(word, 0, limit, "cbMac")?;
+    let glossary = usize::from(u16_at(stream, 8)?) * 512;
+    for offset in std::iter::once(0).chain((glossary != 0).then_some(glossary)) {
+        let fib = stream
+            .get(offset..)
+            .ok_or_else(|| corrupted("FIB exceeds cbMac"))?;
+        if u32_at(fib, 64)? != limit {
+            return Err(corrupted("attached glossary has a different cbMac"));
+        }
+        for index in [PLCFBTE_CHPX, PLCFBTE_PAPX] {
+            let (_, pages) = parse_bte(fib, table, index)?;
+            if pages.iter().any(|&page| page >= limit / 512) {
+                return Err(corrupted("formatting page exceeds cbMac"));
+            }
+        }
+        let (start, size) = fib_pair(fib, CLX)?;
+        let text = PieceTable::parse(slice(table, start, size, "CLX")?)
+            .ok_or_else(|| corrupted("section edit requires a valid piece table"))?;
+        let mut end = 0;
+        for piece in text.pieces() {
+            if piece.cp_start != end || piece.cp_to_fc(piece.cp_end).is_none_or(|fc| fc > limit) {
+                return Err(corrupted("piece is discontinuous or exceeds cbMac"));
+            }
+            end = piece.cp_end;
+        }
+        let main = u32_at(fib, FIB_CCP_TEXT)?;
+        let mut count = main;
+        for slot in [1, 2, 4, 5, 6, 7] {
+            count = count
+                .checked_add(u32_at(fib, FIB_CCP_TEXT + slot * 4)?)
+                .ok_or_else(|| corrupted("story count overflow"))?;
+        }
+        // A document with subdocuments has one extra terminal character.
+        if count.checked_add(u32::from(count > main)) != Some(end) {
+            return Err(corrupted(
+                "piece table does not cover the declared story lengths",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod section_bounds_tests {
+    use super::*;
+    use crate::tracked_revision::{
+        Limits,
+        codec::{CLX, PLCFBTE_CHPX, PLCFBTE_PAPX, put_u32},
+    };
+
+    fn editor() -> RevisionEditor {
+        RevisionEditor::open(
+            include_bytes!("../../../../../test-data/ole/doc/NoHeadFoot.doc").to_vec(),
+            Limits::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn section_publication_checks_both_page_tables_and_the_piece_table() {
+        for index in [PLCFBTE_CHPX, PLCFBTE_PAPX, CLX] {
+            let mut edit = editor();
+            edit.append_section_grpprl(0, &[0x0a, 0x30, 1]).unwrap();
+            let (offset, len) = fib_pair(&edit.word, index).unwrap();
+            if index == CLX {
+                // The beginning of the first uncompressed piece is inside
+                // WordDocument but its last complete code unit is outside.
+                let first_fc = offset + 5 + 4 * ((len - 9) / 12 + 1) + 2;
+                put_u32(
+                    &mut edit.table,
+                    first_fc as usize,
+                    edit.word.len() as u32 - 1,
+                )
+                .unwrap();
+            } else {
+                put_u32(
+                    &mut edit.table,
+                    (offset + len - 4) as usize,
+                    edit.word.len() as u32 / 512,
+                )
+                .unwrap();
+            }
+            assert!(edit.commit().is_err(), "table {index}");
+        }
+    }
+
+    #[test]
+    fn section_size_includes_character_pages_flushed_after_the_section() {
+        let mut edit = editor();
+        edit.append_section_grpprl(0, &[0x0a, 0x30, 1]).unwrap();
+        let previous = edit.word.len();
+        edit.set_character_bold_override(0, 1, Some(true)).unwrap();
+        edit.commit().unwrap();
+        assert!(edit.word.len() > previous);
+        assert_eq!(u32_at(&edit.word, 64).unwrap() as usize, edit.word.len());
+        validate_section_streams(&edit.word, &edit.table).unwrap();
+    }
 }

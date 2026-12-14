@@ -843,7 +843,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         self.inner_mut()?.remove_bookmark(name).map_err(Error::from)
     }
 
-    /// Set page-setup values on one section.
+    /// Set page-setup values on one section. When a property occurs more
+    /// than once, its last assignment takes effect.
     pub fn set_section_values(
         &mut self,
         section: Position,
