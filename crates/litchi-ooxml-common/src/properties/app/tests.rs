@@ -37,6 +37,28 @@ fn decodes_every_scalar_and_ignores_vectors() {
 }
 
 #[test]
+fn read_and_splice_match_only_the_root_namespace() {
+    let xml = format!(
+        r#"<p:Properties xmlns:p="{STRICT_NAMESPACE}" xmlns:t="{NAMESPACE}" xmlns:q="{STRICT_NAMESPACE}"><Company/><t:Company>foreign</t:Company><q:Company>one<![CDATA[&]]>two&#13;</q:Company></p:Properties>"#
+    );
+    assert_eq!(
+        decode(xml.as_bytes()).unwrap(),
+        Props::new().company("one&two\r")
+    );
+    let changed = splice(xml.as_bytes(), &Props::new().company("new"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        changed,
+        xml.replace("one<![CDATA[&]]>two&#13;", "new").as_bytes()
+    );
+
+    let repeated = xml.replace("</p:Properties>", "<p:Company/></p:Properties>");
+    assert!(decode(repeated.as_bytes()).is_err());
+    assert!(splice(repeated.as_bytes(), &Props::new()).is_err());
+}
+
+#[test]
 fn splice_changes_only_the_edited_elements() {
     let target = Props {
         company: Some("New <Co>".into()),
