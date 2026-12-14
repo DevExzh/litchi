@@ -27,7 +27,13 @@ fn missing() -> Error {
 fn background(page: &[u8], limits: crate::SourceLimits) -> Result<&[u8]> {
     let shape = find_nested(page, PATH)?.ok_or_else(missing)?;
     let sp = find_nested(shape, &[RecordKind::Sp.raw()])?.ok_or_else(missing)?;
-    if sp.len() != 16 || wire::record_version(sp)? != 2 || read_payload_u32(sp, 8)? == 0 {
+    // The background flag alone does not make a picture frame or an
+    // untyped shape a background. Importers require msosptRectangle.
+    if sp.len() != 16
+        || wire::record_version(sp)? != 2
+        || wire::record_instance(sp)? != 1
+        || read_payload_u32(sp, 8)? == 0
+    {
         return Err(missing());
     }
     let flags = read_payload_u32(sp, 12)?;
@@ -54,9 +60,33 @@ fn background(page: &[u8], limits: crate::SourceLimits) -> Result<&[u8]> {
     Ok(shape)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FillColor {
+    Rgb([u8; 3]),
+    Scheme(u8),
+}
+
+impl FillColor {
+    fn parse(value: ColorRef) -> Result<Self> {
+        if let Some((r, g, b)) = value.rgb() {
+            return Ok(Self::Rgb([r, g, b]));
+        }
+        // A PPT scheme reference has eight possible values. In particular
+        // bits 8..23 cannot be discarded to manufacture a valid index.
+        match value.raw() {
+            raw @ 0x0800_0000..=0x0800_0007 => Ok(Self::Scheme(raw.to_le_bytes()[0])),
+            _ => Err(unsupported(
+                "the background uses an unresolved color reference",
+            )),
+        }
+    }
+}
+
 /// Return a solid, opaque color only when its property ownership is clear.
-fn solid(shape: &[u8], limits: Limits) -> Result<Option<ColorRef>> {
-    let mut color = None;
+fn solid(shape: &[u8], limits: Limits) -> Result<Option<FillColor>> {
+    // OfficeArt fillColor defaults to white, independently of the scheme.
+    let default = FillColor::Rgb([255; 3]);
+    let mut color = Some(default);
     let mut primary = false;
     for child in wire::children(shape)? {
         let child = child?;
@@ -88,22 +118,15 @@ fn solid(shape: &[u8], limits: Limits) -> Result<Option<ColorRef>> {
             return Err(missing());
         }
         primary = true;
-        if props.get_int(Id::FillType).unwrap_or(0) == 0
+        let fill = props
+            .get_color(Id::FillColor)
+            .map(FillColor::parse)
+            .transpose()?
+            .unwrap_or(default);
+        color = (props.get_int(Id::FillType).unwrap_or(0) == 0
             && props.get_int(Id::FillOpacity).unwrap_or(65536) == 65536
-            && props.get_bool(Id::Filled) != Some(false)
-        {
-            // OfficeArt fillColor defaults to white. An omitted color is
-            // independent of changes to the slide's scheme.
-            color = Some(
-                props
-                    .get_color(Id::FillColor)
-                    .unwrap_or(ColorRef::from_raw(0x00ff_ffff)),
-            );
-        }
-    }
-    if !primary {
-        // With no primary property set the same default fillColor applies.
-        return Ok(Some(ColorRef::from_raw(0x00ff_ffff)));
+            && props.get_bool(Id::Filled) != Some(false))
+        .then_some(fill);
     }
     Ok(color)
 }
@@ -133,7 +156,7 @@ fn effective(
     snapshot: &Snapshot,
     source: &[u8],
     atom: &[u8],
-    local: ColorRef,
+    local: FillColor,
     limits: Limits,
 ) -> Result<Option<[u8; 3]>> {
     let mut fill_source = source;
@@ -141,7 +164,9 @@ fn effective(
     let flags = atom[28];
     let master;
     let main;
-    if flags & FOLLOW_BACKGROUND != 0 || (flags & FOLLOW_SCHEME != 0 && local.flags() == 8) {
+    if flags & FOLLOW_BACKGROUND != 0
+        || (flags & FOLLOW_SCHEME != 0 && matches!(local, FillColor::Scheme(_)))
+    {
         let (parent, context) = master_record(
             snapshot,
             read_payload_u32(atom, 20)?,
@@ -181,14 +206,9 @@ fn effective(
     } else {
         local
     };
-    if let Some((r, g, b)) = color.rgb() {
-        Ok(Some([r, g, b]))
-    } else if color.flags() == 8 {
-        scheme_rgb(scheme_source, color.raw() as u8).map(Some)
-    } else {
-        Err(unsupported(
-            "the background uses an unresolved indirect color",
-        ))
+    match color {
+        FillColor::Rgb(rgb) => Ok(Some(rgb)),
+        FillColor::Scheme(slot) => scheme_rgb(scheme_source, slot).map(Some),
     }
 }
 
@@ -220,8 +240,7 @@ impl Transaction {
             let mut layout = wire::payload(atom)?.to_vec();
             layout[20] &= !FOLLOW_BACKGROUND;
             let slide = replace_nested(&updated, ATOM, &layout)?;
-            let actual = solid(&result, limits)?.and_then(ColorRef::rgb);
-            if actual != Some((rgb[0], rgb[1], rgb[2])) {
+            if solid(&result, limits)? != Some(FillColor::Rgb(rgb)) {
                 return Err(missing());
             }
             Ok(Replacement {

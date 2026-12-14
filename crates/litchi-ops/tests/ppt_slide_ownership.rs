@@ -472,3 +472,58 @@ fn a_malformed_anchor_cannot_publish_a_title_change() {
     assert_eq!(error.code(), Code::CorruptFile);
     assert!(file.to_bytes().unwrap() == bytes);
 }
+
+fn reject_background(source: &[u8], position: usize) {
+    let package = Package::from_bytes(source).unwrap();
+    let file = litchi_ops::open_bytes(source.to_vec()).unwrap();
+    let path = format!("/slide[{}]", position + 1);
+    for (rgb, prop) in [
+        ([255; 3], "background=#FFFFFF"),
+        ([18, 52, 86], "background=#123456"),
+    ] {
+        let mut edit = package.edit().unwrap();
+        assert!(matches!(
+            edit.set_slide_background(Position::new(position), rgb),
+            Err(litchi_ppt::package::edit::Error::Native(
+                litchi_ppt::slide_order::Error::Refused(_)
+            ))
+        ));
+        assert_eq!(edit.operation_count(), 0);
+        assert!(edit.commit().unwrap().patch().is_noop());
+        assert_eq!(
+            file.set(path.as_str(), wire_entries(&[prop][..]))
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+        assert!(file.to_bytes().unwrap() == source);
+    }
+}
+
+#[test]
+fn only_a_rectangle_can_own_a_slide_or_master_background() {
+    // Keep the FSP version, record type, ID and fBackground flag intact.
+    for (slide, offset) in [(0, 9401), (0, 4746), (2, 8845)] {
+        for header in [0xf00a0002, 0xf00a04b2] {
+            reject_background(&patched(MASTERS, &[(offset, 0xf00a0012, header)]), slide);
+        }
+    }
+}
+
+#[test]
+fn scheme_color_validation_checks_every_bit_at_each_inheritance_level() {
+    for color in [
+        0x08000100, 0x0800ff00, 0x08000101, 0x08010000, 0x08000008, 0x09000000,
+    ] {
+        // The first case also covers the dormant local fill, which an
+        // override would otherwise silently reinterpret.
+        for fields in [
+            &[(9427, 0x08000000, color)][..],
+            &[(9057, 0x300c0007, 0x300c0001), (9427, 0x08000000, color)],
+            &[(4772, 0x00ccffcc, color)],
+        ] {
+            reject_background(&patched(MASTERS, fields), 0);
+        }
+        reject_background(&patched(MASTERS, &[(8871, 0x00ffeccc, color)]), 2);
+    }
+}
