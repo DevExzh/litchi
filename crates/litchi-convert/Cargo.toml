@@ -32,7 +32,13 @@ slide = [
     "dep:litchi-slide",
 ]
 # OpenDocument Text and Rich Text Format within the word family.
-odt = ["word", "dep:litchi-odt", "dep:litchi-odf-common"]
+odt = [
+    "word",
+    "dep:roxmltree",
+    "dep:base64",
+    "dep:litchi-odt",
+    "dep:litchi-odf-common",
+]
 rtf = ["word", "dep:litchi-rtf"]
 # OpenDocument Spreadsheet within the sheet family.
 ods = ["sheet", "dep:litchi-ods", "dep:litchi-odf-common", "dep:quick-xml"]
@@ -40,6 +46,7 @@ ods = ["sheet", "dep:litchi-ods", "dep:litchi-odf-common", "dep:quick-xml"]
 odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 
 [dependencies]
+base64          = { workspace = true, optional = true }
 image           = { workspace = true }
 litchi-cfb      = { workspace = true }
 litchi-core     = { workspace = true }
@@ -63,6 +70,7 @@ litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
 quick-xml       = { workspace = true, optional = true }
+roxmltree       = { workspace = true, optional = true }
 serde           = { workspace = true }
 thiserror       = { workspace = true }
 xml-minifier    = { workspace = true }

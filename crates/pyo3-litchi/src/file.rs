@@ -1197,6 +1197,9 @@ impl File {
 
     /// Convert this immutable snapshot to another supported Office format in memory.
     ///
+    /// The target can be a ``FileFormat`` member or a name accepted by
+    /// ``FileFormat.parse``, such as ``"rtf"``.
+    ///
     /// The returned ``Converted`` contains target bytes and a typed fidelity
     /// report. ``on_loss=OnLoss.Fail`` refuses the first degraded or dropped
     /// construct. Resource limits are applied while the target is serialized.
@@ -1207,7 +1210,7 @@ impl File {
     fn convert_to(
         &self,
         py: Python<'_>,
-        target: FileFormat,
+        #[pyo3(from_py_with = conversion::target)] target: FileFormat,
         on_loss: OnLoss,
         verify_output: bool,
         #[pyo3(from_py_with = ints::max_input_bytes)] max_input_bytes: Option<u64>,
@@ -1227,7 +1230,7 @@ impl File {
         )
         .upgrade_biff8(upgrade_biff8);
         let converted = py.detach(|| {
-            file.convert_to_with(conversion::target(target), &options)
+            file.convert_to_with(target.to_core(), &options)
                 .map_err(|error| Failure::read(&error))
         })?;
         Ok(Converted::from_core(converted)?)

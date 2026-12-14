@@ -83,42 +83,60 @@ impl StoryWriter<'_, '_, '_> {
         if paragraph.props.style.is_some() && paragraph.props.style == default_style {
             paragraph_props.to_mut().style = None;
         }
+        let mark_id = paragraph
+            .mark
+            .revision
+            .as_ref()
+            .map(|_| self.writer.next_drawing_id());
         let mut context = self.context();
         props::paragraph(
             xml,
             &paragraph_props,
             &paragraph.mark,
+            mark_id,
             section,
             &mut context,
         )?;
-        let inlines = &paragraph.inlines;
-        let mut index = 0;
-        while index < inlines.len() {
-            if let Some((target, result, end)) = hyperlink_at(inlines, index) {
-                let attribute = match target {
-                    HyperlinkTarget::Url(url) => {
-                        let id = self.rels.add(
-                            litchi_opc::constants::relationship_type::HYPERLINK,
-                            &url,
-                            true,
-                        );
-                        ("r:id", id)
-                    },
-                    HyperlinkTarget::Anchor(anchor) => ("w:anchor", anchor),
-                };
-                xml.open(
-                    "w:hyperlink",
-                    &[(attribute.0, &attribute.1), ("w:history", "1")],
-                );
-                for inline in result {
-                    self.inline(xml, inline)?;
-                }
-                xml.close("w:hyperlink");
-                index = end;
+        for range in paragraph.revision_ranges() {
+            let inlines = range.inlines;
+            if inlines.is_empty() {
                 continue;
             }
-            self.inline(xml, &inlines[index])?;
-            index += 1;
+            let mut index = 0;
+            while index < inlines.len() {
+                if let Some((target, result, end)) = hyperlink_at(inlines, index) {
+                    let attribute = match target {
+                        HyperlinkTarget::Url(url) => {
+                            let id = self.rels.add(
+                                litchi_opc::constants::relationship_type::HYPERLINK,
+                                &url,
+                                true,
+                            );
+                            ("r:id", id)
+                        },
+                        HyperlinkTarget::Anchor(anchor) => ("w:anchor", anchor),
+                    };
+                    xml.open(
+                        "w:hyperlink",
+                        &[(attribute.0, &attribute.1), ("w:history", "1")],
+                    );
+                    for inline in result {
+                        self.inline(xml, inline)?;
+                    }
+                    xml.close("w:hyperlink");
+                    index = end;
+                    continue;
+                }
+                // Preserve the writer's stable per-run revision identifiers.
+                let tag = range
+                    .owner
+                    .map(|owner| props::revision(xml, owner, self.writer.next_drawing_id(), false));
+                self.inline(xml, &inlines[index])?;
+                if let Some(tag) = tag {
+                    xml.close(tag);
+                }
+                index += 1;
+            }
         }
         xml.close("w:p");
         self.paragraphs += 1;
@@ -126,24 +144,6 @@ impl StoryWriter<'_, '_, '_> {
     }
 
     fn run_open(&mut self, xml: &mut Xml, props: &RunProps) -> Result<()> {
-        if let Some(revision) = &props.revision {
-            let element = match revision.kind {
-                RevisionKind::Inserted => "w:ins",
-                RevisionKind::Deleted => "w:del",
-            };
-            let id = self.writer.next_drawing_id().to_string();
-            let author = if revision.author.is_empty() {
-                "Unknown"
-            } else {
-                revision.author.as_str()
-            };
-            let date = revision.date.map(super::parts::iso_date);
-            let mut attributes = vec![("w:id", id.as_str()), ("w:author", author)];
-            if let Some(date) = &date {
-                attributes.push(("w:date", date.as_str()));
-            }
-            xml.open(element, &attributes);
-        }
         xml.open("w:r", &[]);
         let mut context = self.context();
         props::run(xml, props, &mut context)
@@ -157,17 +157,12 @@ impl StoryWriter<'_, '_, '_> {
     ) -> Result<()> {
         self.run_open(xml, props)?;
         content(xml);
-        self.run_close(xml, props);
+        self.run_close(xml);
         Ok(())
     }
 
-    fn run_close(&mut self, xml: &mut Xml, props: &RunProps) {
+    fn run_close(&mut self, xml: &mut Xml) {
         xml.close("w:r");
-        match props.revision.as_ref().map(|revision| revision.kind) {
-            Some(RevisionKind::Inserted) => xml.close("w:ins"),
-            Some(RevisionKind::Deleted) => xml.close("w:del"),
-            None => {},
-        }
     }
 
     fn inline(&mut self, xml: &mut Xml, inline: &Inline) -> Result<()> {
@@ -348,10 +343,22 @@ impl StoryWriter<'_, '_, '_> {
             }
         }
         let description = picture.description.as_deref().unwrap_or("");
-        xml.empty(
-            "wp:docPr",
-            &[("id", &id_text), ("name", &name), ("descr", description)],
-        );
+        if let Some(title) = self.writer.resources.picture_titles.get(&picture.image) {
+            xml.empty(
+                "wp:docPr",
+                &[
+                    ("id", &id_text),
+                    ("name", &name),
+                    ("descr", description),
+                    ("title", title),
+                ],
+            );
+        } else {
+            xml.empty(
+                "wp:docPr",
+                &[("id", &id_text), ("name", &name), ("descr", description)],
+            );
+        }
         xml.open("wp:cNvGraphicFramePr", &[]);
         xml.empty("a:graphicFrameLocks", &[("noChangeAspect", "1")]);
         xml.close("wp:cNvGraphicFramePr");
@@ -392,7 +399,7 @@ impl StoryWriter<'_, '_, '_> {
             "wp:inline"
         });
         xml.close("w:drawing");
-        self.run_close(xml, &picture.props);
+        self.run_close(xml);
         Ok(())
     }
 
@@ -420,6 +427,7 @@ impl StoryWriter<'_, '_, '_> {
         }
         xml.close("w:tblGrid");
         for row in &table.rows {
+            self.writer.table_cells = self.writer.table_cells.saturating_add(row.cells.len());
             xml.open("w:tr", &[]);
             props::row(xml, &row.props);
             if row.cells.is_empty() {

@@ -1,7 +1,7 @@
+use super::ceiling;
 use super::{
-    BookmarkSpan, ControlWord, Cow, CustomXmlSpan, Destination, MAX_BOOKMARK_NAME_BYTES,
-    MAX_BOOKMARKS, OpenBookmark, OpenCustomXmlTag, ParsedBodyStoryEvent, Parser, Token,
-    control_symbol_text,
+    BookmarkSpan, ControlWord, Cow, CustomXmlSpan, Destination, OpenBookmark, OpenCustomXmlTag,
+    ParsedBodyStoryEvent, Parser, Token, control_symbol_text,
 };
 
 fn decode_move_hex(value: &str) -> crate::Result<(u16, u32)> {
@@ -108,11 +108,7 @@ impl Parser<'_> {
                 _ => {},
             }
             self.pos += 1;
-            if name.len() > MAX_BOOKMARK_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF bookmark name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::BOOKMARK_NAME.check(name.len())?;
         }
         if depth != 0 {
             return Err(crate::Error::UnexpectedEof);
@@ -123,11 +119,7 @@ impl Parser<'_> {
         }
 
         if is_start {
-            if self.next_bookmark_order >= MAX_BOOKMARKS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF bookmark count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::BOOKMARK_COUNT.check(self.next_bookmark_order + 1)?;
             let bookmark = OpenBookmark {
                 name: bookmark_name.clone(),
                 position: self.body_text_len,
@@ -278,11 +270,7 @@ impl Parser<'_> {
                                 .to_string(),
                         ));
                     }
-                    if attributes.len() >= crate::smart_tag::MAX_SMART_TAG_ATTRIBUTES_PER_TAG {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF SmartTag attribute count exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::SMARTTAG_ATTRIBUTE_COUNT.check(attributes.len() + 1)?;
                     attributes.push(self.parse_smart_tag_attribute_group()?);
                 },
                 _ => {
@@ -300,20 +288,13 @@ impl Parser<'_> {
                 "RTF SmartTag xmlopen lacks required xmlnsN".to_string(),
             ));
         }
-        if self.next_smart_tag_order >= crate::smart_tag::MAX_SMART_TAGS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag count exceeds the safety limit".to_string(),
-            ));
-        }
-        if self.open_smart_tags.len() >= crate::smart_tag::MAX_SMART_TAG_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::SMARTTAG_COUNT.check(self.next_smart_tag_order + 1)?;
+        ceiling::SMARTTAG_NESTING_DEPTH.check(self.open_smart_tags.len().saturating_add(1))?;
         let order = self.next_smart_tag_order;
-        self.next_smart_tag_order = self.next_smart_tag_order.checked_add(1).ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF SmartTag order overflow".to_string())
-        })?;
+        self.next_smart_tag_order = self
+            .next_smart_tag_order
+            .checked_add(1)
+            .ok_or_else(|| ceiling::SMARTTAG_COUNT.exceeded(usize::MAX))?;
         self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
             crate::BodyStoryEvent::SmartTagOpen(order),
         ));
@@ -483,7 +464,7 @@ impl Parser<'_> {
     /// group, so leave it for `parse_smart_tag_attribute_group` to consume.
     fn collect_smart_tag_direct_attribute_value(
         &mut self,
-        context: &str,
+        context: &'static str,
         max_bytes: usize,
     ) -> crate::Result<String> {
         let mut value = String::new();
@@ -580,11 +561,10 @@ impl Parser<'_> {
                 "RTF move-bookmark destination has invalid fields".to_string(),
             ));
         }
-        if tag.len() > crate::move_bookmark::MAX_MOVE_BOOKMARK_TAG_BYTES
-            || !tag.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        {
+        ceiling::MOVE_BOOKMARK_TAG_BYTES.check(tag.len())?;
+        if !tag.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return Err(crate::Error::MalformedDocument(
-                "RTF move-bookmark tag must be alphanumeric and at most 20 bytes".to_string(),
+                "RTF move-bookmark tag must be alphanumeric".to_string(),
             ));
         }
         if !is_start && payload.is_some() {
@@ -611,17 +591,11 @@ impl Parser<'_> {
             })?;
             let (author, date) = decode_move_hex(payload)?;
             let order = self.next_move_bookmark_order;
-            if order >= crate::move_bookmark::MAX_MOVE_BOOKMARKS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF move-bookmark count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::MOVE_BOOKMARK_COUNT.check(order + 1)?;
             self.next_move_bookmark_order = self
                 .next_move_bookmark_order
                 .checked_add(1)
-                .ok_or_else(|| {
-                    crate::Error::MalformedDocument("RTF move-bookmark order overflow".to_string())
-                })?;
+                .ok_or_else(|| ceiling::MOVE_BOOKMARK_COUNT.exceeded(usize::MAX))?;
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::MoveBookmarkStart(order),
             ));
@@ -661,7 +635,7 @@ impl Parser<'_> {
         value: &mut String,
         unicode_skip: &mut usize,
         fallback_skip: &mut usize,
-        context: &str,
+        context: &'static str,
     ) -> crate::Result<bool> {
         self.consume_destination_text_token_bounded(
             value,
@@ -678,7 +652,7 @@ impl Parser<'_> {
         unicode_skip: &mut usize,
         fallback_skip: &mut usize,
         max_bytes: usize,
-        context: &str,
+        context: &'static str,
     ) -> crate::Result<bool> {
         match self.tokens.get(self.pos).cloned() {
             Some(Token::Text(text)) => {
@@ -741,19 +715,9 @@ impl Parser<'_> {
         current: usize,
         incoming: usize,
         max_bytes: usize,
-        context: &str,
+        context: &'static str,
     ) -> crate::Result<()> {
-        let observed = current.checked_add(incoming).ok_or_else(|| {
-            crate::Error::MalformedDocument(format!(
-                "RTF {context} destination exceeds the safety limit"
-            ))
-        })?;
-        if observed > max_bytes {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF {context} destination exceeds the safety limit"
-            )));
-        }
-        Ok(())
+        ceiling::Ceiling::new(context, max_bytes).check(current.saturating_add(incoming))
     }
 
     /// Collect the plain-text payload of a custom XML destination group.
@@ -762,7 +726,7 @@ impl Parser<'_> {
     /// binary, or active control content is rejected.
     pub(super) fn collect_custom_xml_destination_text(
         &mut self,
-        context: &str,
+        context: &'static str,
         max_bytes: usize,
     ) -> crate::Result<String> {
         let mut value = String::new();
@@ -810,11 +774,7 @@ impl Parser<'_> {
                     "RTF custom XML attribute name cannot be empty".to_string(),
                 ));
             }
-            if text.len() > crate::custom_xml::MAX_CUSTOM_XML_ATTRIBUTE_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF custom XML attribute name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::CUSTOM_XML_ATTRIBUTE_NAME.check(text.len())?;
             *pending = Some(text);
             return Ok(());
         }
@@ -823,11 +783,7 @@ impl Parser<'_> {
                 "RTF custom XML attribute value has no name".to_string(),
             )
         })?;
-        if attributes.len() >= crate::custom_xml::MAX_CUSTOM_XML_ATTRIBUTES_PER_TAG {
-            return Err(crate::Error::MalformedDocument(
-                "RTF custom XML attribute count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::CUSTOM_XML_ATTRIBUTE_COUNT.check(attributes.len() + 1)?;
         if attributes.iter().any(|(existing, _)| *existing == name) {
             return Err(crate::Error::MalformedDocument(
                 "RTF custom XML attribute names must be unique within a tag".to_string(),
@@ -937,11 +893,7 @@ impl Parser<'_> {
                             "RTF custom XML {context} destination contains grouped, binary, or active data"
                         )));
                     }
-                    if name.len() > crate::custom_xml::MAX_CUSTOM_XML_NAME_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF custom XML tag name exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::CUSTOM_XML_TAG_NAME.check(name.len())?;
                 },
             }
         }
@@ -963,16 +915,9 @@ impl Parser<'_> {
         }
 
         if is_open {
-            if self.open_custom_xml_tags.len() >= crate::custom_xml::MAX_CUSTOM_XML_DEPTH {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF custom XML nesting depth exceeds the safety limit".to_string(),
-                ));
-            }
-            if self.next_custom_xml_order >= crate::custom_xml::MAX_CUSTOM_XML_TAGS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF custom XML tag count exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::CUSTOM_XML_NESTING_DEPTH
+                .check(self.open_custom_xml_tags.len().saturating_add(1))?;
+            ceiling::CUSTOM_XML_TAG_COUNT.check(self.next_custom_xml_order + 1)?;
             self.custom_xml_text_bytes = self
                 .custom_xml_text_bytes
                 .saturating_add(tag_name.len())
@@ -984,11 +929,7 @@ impl Parser<'_> {
                         })
                         .sum::<usize>(),
                 );
-            if self.custom_xml_text_bytes > crate::custom_xml::MAX_CUSTOM_XML_TOTAL_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF custom XML aggregate text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::CUSTOM_XML_AGGREGATE_TEXT.check(self.custom_xml_text_bytes)?;
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::CustomXmlOpen(self.next_custom_xml_order),
             ));
@@ -1113,11 +1054,7 @@ impl Parser<'_> {
         if self.smart_tag_spans.is_empty() {
             return Ok(());
         }
-        if self.smart_tag_spans.len() > crate::smart_tag::MAX_SMART_TAGS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::SMARTTAG_COUNT.check(self.smart_tag_spans.len())?;
 
         self.smart_tag_spans
             .sort_unstable_by_key(|span| span.tag.order);
@@ -1130,11 +1067,9 @@ impl Parser<'_> {
                         "SmartTag does not align to body text".to_string(),
                     )
                 })?;
-                let total = total.checked_add(span.tag.name.len()).ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF SmartTag aggregate text exceeds the safety limit".to_string(),
-                    )
-                })?;
+                let total = total
+                    .checked_add(span.tag.name.len())
+                    .ok_or_else(|| ceiling::SMARTTAG_AGGREGATE_TEXT.exceeded(usize::MAX))?;
                 let total = span
                     .tag
                     .attributes
@@ -1143,24 +1078,13 @@ impl Parser<'_> {
                         total
                             .checked_add(attribute.name.len())
                             .and_then(|total| total.checked_add(attribute.value.len()))
-                            .ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF SmartTag aggregate text exceeds the safety limit"
-                                        .to_string(),
-                                )
-                            })
+                            .ok_or_else(|| ceiling::SMARTTAG_AGGREGATE_TEXT.exceeded(usize::MAX))
                     })?;
-                total.checked_add(content_len).ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF SmartTag aggregate text exceeds the safety limit".to_string(),
-                    )
-                })
+                total
+                    .checked_add(content_len)
+                    .ok_or_else(|| ceiling::SMARTTAG_AGGREGATE_TEXT.exceeded(usize::MAX))
             })?;
-        if total_bytes > crate::smart_tag::MAX_SMART_TAG_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::SMARTTAG_AGGREGATE_TEXT.check(total_bytes)?;
         let mut body = String::with_capacity(self.body_text_len);
         for block in &self.blocks {
             body.push_str(block.text.as_ref());
@@ -1173,7 +1097,7 @@ impl Parser<'_> {
             let index = self.smart_tags.len();
             let Some(mapped) = order_to_index.get_mut(span.tag.order) else {
                 return Err(crate::Error::MalformedDocument(
-                    "SmartTag source order exceeds the parser bound".to_string(),
+                    "SmartTag source order has no corresponding entry".to_string(),
                 ));
             };
             *mapped = Some(index);
@@ -1219,11 +1143,7 @@ impl Parser<'_> {
             .open_move_bookmarks
             .values()
             .any(|spans| !spans.is_empty());
-        if self.move_bookmark_spans.len() > crate::move_bookmark::MAX_MOVE_BOOKMARKS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF move-bookmark count exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MOVE_BOOKMARK_COUNT.check(self.move_bookmark_spans.len())?;
         self.move_bookmark_spans
             .sort_unstable_by_key(|span| span.bookmark.order);
         let total_bytes = self
@@ -1241,17 +1161,9 @@ impl Parser<'_> {
                 total
                     .checked_add(span.bookmark.tag.len())
                     .and_then(|total| total.checked_add(content_len))
-                    .ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF move-bookmark aggregate text exceeds the safety limit".to_string(),
-                        )
-                    })
+                    .ok_or_else(|| ceiling::MOVE_BOOKMARK_AGGREGATE_TEXT.exceeded(usize::MAX))
             })?;
-        if total_bytes > crate::move_bookmark::MAX_MOVE_BOOKMARK_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF move-bookmark aggregate text exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MOVE_BOOKMARK_AGGREGATE_TEXT.check(total_bytes)?;
         let mut body = String::with_capacity(self.body_text_len);
         for block in &self.blocks {
             body.push_str(block.text.as_ref());
@@ -1266,7 +1178,7 @@ impl Parser<'_> {
             let index = self.move_bookmarks.len();
             let Some(mapped) = order_to_index.get_mut(span.bookmark.order) else {
                 return Err(crate::Error::MalformedDocument(
-                    "move-bookmark source order exceeds the parser bound".to_string(),
+                    "move-bookmark source order has no corresponding entry".to_string(),
                 ));
             };
             *mapped = Some(index);

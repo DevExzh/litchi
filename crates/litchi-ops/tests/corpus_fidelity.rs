@@ -1067,18 +1067,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         Refusal::Fuzzed,
         "binary garbage after an opening brace",
     ),
-    (
-        "rtf/test10001Encoding.rtf",
-        "unsupported_capability",
-        Refusal::Gap,
-        "\\ansicpg10001 (Mac Japanese) has no exact codec; refused as unsupported",
-    ),
-    (
-        "rtf/test10007Encoding.rtf",
-        "unsupported_capability",
-        Refusal::Gap,
-        "\\ansicpg10007 (Mac Cyrillic) has no exact codec; refused as unsupported",
-    ),
 ];
 
 /// POI's date-windowing workbooks name their only FAT sector in the header

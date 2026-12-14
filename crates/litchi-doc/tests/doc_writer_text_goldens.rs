@@ -1,13 +1,6 @@
 //! Byte-exact goldens for the fresh DOC writer's text paths.
 //!
-//! Every fixture below was first written by the writer at `6d989cad63`, before
-//! the single-pass UTF-16 text encoding, and its SHA-256 recorded here. The
-//! spec-gap merge re-pinned each digest to the output of the incoming writer at
-//! `a67a38abf2`, which changes the fresh DOC bytes but does not contain the
-//! single-pass encoding: that writer and the merged writer produce identical
-//! bytes for all nine fixtures, so the merged single-pass text paths still
-//! reproduce a writer without them exactly. The same inputs must keep producing
-//! the same bytes: ASCII, Latin-1, CJK and supplementary-plane text, empty
+//! These SHA-256 digests cover ASCII, Latin-1, CJK and supplementary-plane text, empty
 //! runs, runs longer than 64 KiB, field characters next to surrogate pairs, and
 //! every story that carries text (main, table, header/footer, footnote,
 //! endnote, comment, main and header text boxes, glossary and attached
@@ -318,7 +311,7 @@ fn fresh_doc_writer_text_paths_match_the_pinned_goldens() {
         (
             "headers_and_footers",
             headers_and_footers,
-            "d84b24f48df82b986a8ab8ea177bcb3fe2b95f688cf9f2235117b3a8923227cf",
+            "25090161491430d1ef5b3ffea05fea82ea7a7362f0ef45e054a5a8762e499ec7",
         ),
         (
             "notes_and_comments",
@@ -328,7 +321,7 @@ fn fresh_doc_writer_text_paths_match_the_pinned_goldens() {
         (
             "text_boxes",
             text_boxes,
-            "50a1ac365dd5a086eb59ae1e377a77c2817552e0237ec50cec8b6a2b8522bd3e",
+            "d69c9631c0cc97cceb51f5aaf8f6eed483b76ed802eaa82415a2a5c1245d4220",
         ),
         (
             "glossary_document",

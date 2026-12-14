@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyModule, PyString};
 
 use crate::enums::{
     Category, ChartFeature, FileFormat, ImageKind, LocationKind, OnLoss, PropertyGroup, ReasonKind,
@@ -274,7 +274,7 @@ pub struct ConversionReason {
     value: Option<u64>,
     /// The largest value accepted by the target.
     maximum: Option<u64>,
-    /// The producer field whose optional value was ignored.
+    /// The ignored producer field or qualified unmapped source item.
     field: Option<String>,
     /// The unreadable property-set stream or the omitted compound-file entry.
     stream: Option<String>,
@@ -327,6 +327,7 @@ impl ConversionReason {
                 result.field = Some((*field).to_owned());
                 result.value = Some(u64::from(*value));
             },
+            Core::AssumedImageDpi { dpi } => result.value = Some(u64::from(*dpi)),
             Core::UnmappedSourceItem { name } => result.field = Some(name.clone()),
             Core::OmittedCompoundEntry { name } => result.stream = Some(name.clone()),
             Core::UnreadableStream { stream, dropped } => {
@@ -538,7 +539,12 @@ pub(crate) fn options(
         .limits(limits)
 }
 
-/// Convert a Python target and options into a Rust options tuple.
-pub(crate) fn target(target: FileFormat) -> litchi::FileFormat {
-    target.to_core()
+/// Accept a format member or parse a textual conversion target with the public enum.
+pub(crate) fn target(object: &Bound<'_, PyAny>) -> PyResult<FileFormat> {
+    if let Ok(name) = object.cast::<PyString>() {
+        return FileFormat::class(object.py())?
+            .call_method1("parse", (name,))?
+            .extract();
+    }
+    object.extract()
 }

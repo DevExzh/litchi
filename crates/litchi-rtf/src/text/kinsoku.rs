@@ -31,11 +31,9 @@ impl DocumentKinsoku<'_> {
                 "RTF {kind} kinsoku character set cannot be empty"
             )));
         }
-        if characters.len() > MAX_KINSOKU_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF {kind} kinsoku character set exceeds the safety limit"
-            )));
-        }
+        crate::error::Ceiling::new("RTF kinsoku bytes", MAX_KINSOKU_BYTES)
+            .check(characters.len())?;
+
         if characters.contains(['\0', '\r', '\n']) {
             return Err(crate::Error::MalformedDocument(format!(
                 "RTF {kind} kinsoku character set contains a forbidden control character"

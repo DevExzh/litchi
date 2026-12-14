@@ -38,11 +38,9 @@ impl<'a> NoteSeparator<'a> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.elements.len() > MAX_NOTE_SEPARATOR_ELEMENTS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note separator contains too many elements".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF note separator elements", MAX_NOTE_SEPARATOR_ELEMENTS)
+            .check(self.elements.len())?;
+
         let text_bytes = self
             .elements
             .iter()
@@ -57,13 +55,15 @@ impl<'a> NoteSeparator<'a> {
                 })
             })
             .ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF note-separator size overflow".to_string())
+                crate::error::Ceiling::new("RTF note-separator size", MAX_NOTE_SEPARATOR_TEXT_BYTES)
+                    .exceeded(usize::MAX)
             })?;
-        if text_bytes > MAX_NOTE_SEPARATOR_TEXT_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note-separator text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new(
+            "RTF note separator text bytes",
+            MAX_NOTE_SEPARATOR_TEXT_BYTES,
+        )
+        .check(text_bytes)?;
+
         let story = self.text();
         let order = self.drawing_order();
         crate::shape::validate_story_drawings(

@@ -423,11 +423,9 @@ pub struct ShapeHyperlink<'a> {
 
 impl ShapeHyperlink<'_> {
     fn validate_string(kind: &str, value: &str) -> crate::Result<()> {
-        if value.len() > MAX_SHAPE_HYPERLINK_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF shape-hyperlink {kind} string exceeds the safety limit"
-            )));
-        }
+        crate::error::Ceiling::new("RTF shape hyperlink bytes", MAX_SHAPE_HYPERLINK_BYTES)
+            .check(value.len())?;
+
         if value.contains(['\0', '\r', '\n']) {
             return Err(crate::Error::MalformedDocument(format!(
                 "RTF shape-hyperlink {kind} string contains a forbidden control character"
@@ -544,9 +542,14 @@ impl<'a> ShapeProperty<'a> {
                     "RTF shape property cannot contain scalar and binary values".to_string(),
                 ));
             }
-            if value.is_empty() || value.len() > MAX_SHAPE_PROPERTY_BINARY_BYTES {
+            crate::error::Ceiling::new(
+                "RTF shape property binary bytes",
+                MAX_SHAPE_PROPERTY_BINARY_BYTES,
+            )
+            .check(value.len())?;
+            if value.is_empty() {
                 return Err(crate::Error::MalformedDocument(
-                    "RTF svb payload is empty or exceeds the safety limit".to_string(),
+                    "RTF svb payload is empty".to_string(),
                 ));
             }
         }
@@ -893,11 +896,9 @@ impl<'a> Shape<'a> {
             "shape text",
         )?;
         shape.validate()?;
-        if self.text_shapes.len() >= 65_536 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape-text shape count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shapes", 65_536)
+            .check(self.text_shapes.len().saturating_add(1))?;
+
         self.text_destination_present = true;
         self.text_drawing_order
             .push(StoryDrawing::Shape(self.text_shapes.len()));
@@ -921,11 +922,9 @@ impl<'a> Shape<'a> {
             "shape text",
         )?;
         group.validate()?;
-        if self.text_shape_groups.len() >= 16_384 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape-text shape-group count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shape groups", 16_384)
+            .check(self.text_shape_groups.len().saturating_add(1))?;
+
         self.text_destination_present = true;
         self.text_drawing_order
             .push(StoryDrawing::ShapeGroup(self.text_shape_groups.len()));
@@ -1041,11 +1040,9 @@ impl<'a> Shape<'a> {
         property: ShapeProperty<'a>,
     ) -> crate::Result<Option<ShapeProperty<'a>>> {
         property.validate()?;
-        if property.name.len().saturating_add(property.value.len()) > 1_048_576 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape property exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shape property bytes", 1_048_576)
+            .check(property.name.len().saturating_add(property.value.len()))?;
+
         if let Some(index) = self
             .properties
             .iter()
@@ -1058,11 +1055,9 @@ impl<'a> Shape<'a> {
             })?;
             return Ok(Some(std::mem::replace(current, property)));
         }
-        if self.properties.len() >= 65_536 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape-property count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shape properties", 65_536)
+            .check(self.properties.len().saturating_add(1))?;
+
         self.properties.push(property);
         Ok(None)
     }
@@ -1085,19 +1080,14 @@ impl<'a> Shape<'a> {
     }
 
     pub(crate) fn validate_at_depth(&self, depth: usize) -> crate::Result<()> {
-        if depth >= MAX_SHAPE_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape story nesting exceeds the safety limit".to_string(),
-            ));
-        }
-        if self.properties.len() > 65_536
-            || self.text.len() > 16 * 1_048_576
-            || self.info.len() > 32
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shape nesting depth", MAX_SHAPE_NESTING_DEPTH)
+            .check(depth.saturating_add(1))?;
+
+        crate::error::Ceiling::new("RTF shape properties", 65_536).check(self.properties.len())?;
+        crate::error::Ceiling::new("RTF shape text bytes", 16 * 1_048_576)
+            .check(self.text.len())?;
+        crate::error::Ceiling::new("RTF shape information entries", 32).check(self.info.len())?;
+
         self.geometry
             .x
             .checked_add(self.geometry.width)
@@ -1114,11 +1104,8 @@ impl<'a> Shape<'a> {
             })?;
         for property in &self.properties {
             property.validate()?;
-            if property.name.len().saturating_add(property.value.len()) > 1_048_576 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF shape property exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new("RTF shape property bytes", 1_048_576)
+                .check(property.name.len().saturating_add(property.value.len()))?;
         }
         if let Some(result) = &self.result {
             result.validate()?;
@@ -1375,13 +1362,11 @@ impl<'a> ShapeGroup<'a> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn add_shape(&mut self, shape: Shape<'a>) -> crate::Result<usize> {
-        if self.shapes.len() >= MAX_SHAPES_PER_GROUP
-            || self.child_order.len() >= MAX_SHAPE_GROUP_CHILDREN
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape group child count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shapes per group", MAX_SHAPES_PER_GROUP)
+            .check(self.shapes.len().saturating_add(1))?;
+        crate::error::Ceiling::new("RTF shape group children", MAX_SHAPE_GROUP_CHILDREN)
+            .check(self.child_order.len().saturating_add(1))?;
+
         validate_grouped_shape_at_depth(&shape, 1)?;
         crate::error::try_reserve_one(&mut self.shapes, "shape-group shapes")?;
         crate::error::try_reserve_one(&mut self.child_order, "shape-group child order")?;
@@ -1397,13 +1382,11 @@ impl<'a> ShapeGroup<'a> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn add_group(&mut self, group: ShapeGroup<'a>) -> crate::Result<usize> {
-        if self.groups.len() >= MAX_GROUPS_PER_GROUP
-            || self.child_order.len() >= MAX_SHAPE_GROUP_CHILDREN
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape group child count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF groups per group", MAX_GROUPS_PER_GROUP)
+            .check(self.groups.len().saturating_add(1))?;
+        crate::error::Ceiling::new("RTF shape group children", MAX_SHAPE_GROUP_CHILDREN)
+            .check(self.child_order.len().saturating_add(1))?;
+
         validate_nested_group_at_depth(&group, 1)?;
         crate::error::try_reserve_one(&mut self.groups, "shape-group nested groups")?;
         crate::error::try_reserve_one(&mut self.child_order, "shape-group child order")?;
@@ -1615,21 +1598,18 @@ impl<'a> ShapeGroup<'a> {
     }
 
     pub(crate) fn validate_at_depth(&self, depth: usize, root: bool) -> crate::Result<()> {
-        if depth >= MAX_SHAPE_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape group nesting exceeds the safety limit".to_string(),
-            ));
-        }
-        if self.shapes.len() > MAX_SHAPES_PER_GROUP
-            || self.groups.len() > MAX_GROUPS_PER_GROUP
-            || self.child_order.len() > MAX_SHAPE_GROUP_CHILDREN
-            || self.info.len() > 32
-            || self.properties.len() > 65_536
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF shape group count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shape nesting depth", MAX_SHAPE_NESTING_DEPTH)
+            .check(depth.saturating_add(1))?;
+
+        crate::error::Ceiling::new("RTF shapes per group", MAX_SHAPES_PER_GROUP)
+            .check(self.shapes.len())?;
+        crate::error::Ceiling::new("RTF groups per group", MAX_GROUPS_PER_GROUP)
+            .check(self.groups.len())?;
+        crate::error::Ceiling::new("RTF shape group children", MAX_SHAPE_GROUP_CHILDREN)
+            .check(self.child_order.len())?;
+        crate::error::Ceiling::new("RTF shape information entries", 32).check(self.info.len())?;
+        crate::error::Ceiling::new("RTF shape properties", 65_536).check(self.properties.len())?;
+
         if !root && self.result.is_some() {
             return Err(crate::Error::MalformedDocument(
                 "RTF shprslt is allowed only on a root shape group".to_string(),
@@ -1656,11 +1636,8 @@ impl<'a> ShapeGroup<'a> {
             })?;
         for property in &self.properties {
             property.validate()?;
-            if property.name.len().saturating_add(property.value.len()) > 1_048_576 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF shape group property exceeds the safety limit".to_string(),
-                ));
-            }
+            crate::error::Ceiling::new("RTF shape property bytes", 1_048_576)
+                .check(property.name.len().saturating_add(property.value.len()))?;
         }
         let mut saw_shapes = vec![false; self.shapes.len()];
         let mut saw_groups = vec![false; self.groups.len()];
@@ -1685,9 +1662,8 @@ impl<'a> ShapeGroup<'a> {
             ));
         }
         let child_depth = depth.checked_add(1).ok_or_else(|| {
-            crate::Error::MalformedDocument(
-                "RTF shape group nesting exceeds the safety limit".to_string(),
-            )
+            crate::error::Ceiling::new("RTF shape nesting depth", MAX_SHAPE_NESTING_DEPTH)
+                .exceeded(usize::MAX)
         })?;
         for shape in &self.shapes {
             validate_grouped_shape_at_depth(shape, child_depth)?;
@@ -1765,13 +1741,13 @@ fn validate_story_drawings_at_depth(
     story: &str,
     depth: usize,
 ) -> crate::Result<()> {
-    if depth >= MAX_SHAPE_NESTING_DEPTH
-        || shapes.len() > MAX_SHAPES_PER_GROUP
-        || groups.len() > MAX_GROUPS_PER_GROUP
-        || order.len() != shapes.len().saturating_add(groups.len())
-    {
+    crate::error::Ceiling::new("RTF shape nesting depth", MAX_SHAPE_NESTING_DEPTH)
+        .check(depth.saturating_add(1))?;
+    crate::error::Ceiling::new("RTF shapes per group", MAX_SHAPES_PER_GROUP).check(shapes.len())?;
+    crate::error::Ceiling::new("RTF groups per group", MAX_GROUPS_PER_GROUP).check(groups.len())?;
+    if order.len() != shapes.len().saturating_add(groups.len()) {
         return Err(crate::Error::MalformedDocument(format!(
-            "RTF {story} drawing nesting or count exceeds the safety limit"
+            "RTF {story} drawing order length does not match its entries"
         )));
     }
     let mut previous_shape = None;

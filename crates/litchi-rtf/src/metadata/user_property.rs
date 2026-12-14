@@ -274,11 +274,12 @@ impl<'a> UserPropertyValue<'a> {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.lexical().len() > MAX_USER_PROPERTY_VALUE_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF user-property value exceeds {MAX_USER_PROPERTY_VALUE_BYTES} bytes"
-            )));
-        }
+        crate::error::Ceiling::new(
+            "RTF user property value bytes",
+            MAX_USER_PROPERTY_VALUE_BYTES,
+        )
+        .check(self.lexical().len())?;
+
         match self {
             Self::Integer { value, lexical } if lexical.parse::<i32>().ok() != Some(*value) => {
                 Err(crate::Error::MalformedDocument(
@@ -384,19 +385,15 @@ impl<'a> UserProperty<'a> {
                 "RTF user-property name cannot be empty".to_string(),
             ));
         }
-        if self.name.len() > MAX_USER_PROPERTY_NAME_BYTES {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF user-property name exceeds {MAX_USER_PROPERTY_NAME_BYTES} bytes"
-            )));
-        }
-        if self
-            .link_value
-            .as_ref()
-            .is_some_and(|link| link.len() > MAX_USER_PROPERTY_VALUE_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(format!(
-                "RTF user-property link exceeds {MAX_USER_PROPERTY_VALUE_BYTES} bytes"
-            )));
+        crate::error::Ceiling::new("RTF user property name bytes", MAX_USER_PROPERTY_NAME_BYTES)
+            .check(self.name.len())?;
+
+        if let Some(v) = self.link_value.as_ref() {
+            crate::error::Ceiling::new(
+                "RTF user property value bytes",
+                MAX_USER_PROPERTY_VALUE_BYTES,
+            )
+            .check(v.len())?;
         }
         self.value.validate()
     }

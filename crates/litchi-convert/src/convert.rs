@@ -732,27 +732,14 @@ mod tests {
         ));
     }
 
-    /// An `OpenDocument` source is unknown without its feature, and refused
-    /// as not implemented with it until its reader lands.
     #[test]
     fn odf_sources_follow_their_feature() {
         let input = include_bytes!("../../../test-data/odf/odt/table-cell-column-span.odt");
-        let error = convert(input, FileFormat::Docx, &Options::new()).unwrap_err();
-        if cfg!(feature = "odt") {
-            assert!(
-                matches!(
-                    error,
-                    Error::Unsupported {
-                        from: FileFormat::Odt,
-                        to: FileFormat::Docx,
-                        reason: Unsupported::NotImplemented,
-                    }
-                ),
-                "{error}"
-            );
-        } else {
-            assert!(matches!(error, Error::UnknownSource), "{error}");
-        }
+        let result = convert(input, FileFormat::Docx, &Options::new());
+        #[cfg(feature = "odt")]
+        litchi_docx::Package::from_bytes(&result.unwrap().output).unwrap();
+        #[cfg(not(feature = "odt"))]
+        assert!(matches!(result, Err(Error::UnknownSource)));
     }
 
     #[test]
