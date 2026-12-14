@@ -10,7 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 litchi-core = { workspace = true }
-litchi-odf-common = { workspace = true }
+litchi-odf-common = { workspace = true, features = ["sign"] }
 quick-xml = { workspace = true }
 serde_json = { workspace = true }
 

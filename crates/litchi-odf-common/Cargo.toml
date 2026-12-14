@@ -8,32 +8,36 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["sign"]
+sign = ["dep:bergshamra-c14n", "dep:p256", "dep:rsa", "dep:signature", "dep:x509-cert"]
+
 [dependencies]
 aes = { workspace = true }
 aes-gcm = { workspace = true }
 argon2 = { workspace = true }
 base64 = { workspace = true }
-bergshamra-c14n = { workspace = true }
+bergshamra-c14n = { workspace = true, optional = true }
 blowfish = { workspace = true }
 cbc = { workspace = true }
 chrono = { workspace = true }
 flate2 = { workspace = true }
 litchi-core = { workspace = true }
 memchr = { workspace = true }
-p256 = { workspace = true }
+p256 = { workspace = true, optional = true }
 pbkdf2 = { workspace = true }
 phf = { workspace = true }
 quick-xml = { workspace = true }
 rand = { workspace = true }
-rsa = { workspace = true }
+rsa = { workspace = true, optional = true }
 serde_json = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
-signature = { workspace = true }
+signature = { workspace = true, optional = true }
 soapberry-zip = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
-x509-cert = { workspace = true }
+x509-cert = { workspace = true, optional = true }
 xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 

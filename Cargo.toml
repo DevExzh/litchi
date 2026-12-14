@@ -123,7 +123,7 @@ litchi-numbers      = { version = "0.1.0", path = "crates/litchi-numbers" }
 litchi-numbers-wire = { version = "0.1.0", path = "crates/litchi-numbers-wire" }
 litchi-odb          = { version = "0.1.0", path = "crates/litchi-odb" }
 litchi-odc          = { version = "0.1.0", path = "crates/litchi-odc" }
-litchi-odf-common   = { version = "0.1.0", path = "crates/litchi-odf-common" }
+litchi-odf-common   = { version = "0.1.0", path = "crates/litchi-odf-common", default-features = false }
 litchi-odf-formula  = { version = "0.1.0", path = "crates/litchi-odf-formula" }
 litchi-odg          = { version = "0.1.0", path = "crates/litchi-odg" }
 litchi-odi          = { version = "0.1.0", path = "crates/litchi-odi" }

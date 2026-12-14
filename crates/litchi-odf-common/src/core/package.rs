@@ -2195,6 +2195,7 @@ impl OwnedPackage {
         self.package()?.digital_signatures()
     }
 
+    #[cfg(feature = "sign")]
     /// Cryptographically verify document signatures without making any PKI trust claim.
     ///
     /// # Errors

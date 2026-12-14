@@ -14,7 +14,7 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 fast-float2 = { workspace = true }
 litchi-core = { workspace = true }
-litchi-odf-common = { workspace = true }
+litchi-odf-common = { workspace = true, features = ["sign"] }
 memchr = { workspace = true }
 phf = { workspace = true }
 quick-xml = { workspace = true }

@@ -1,3 +1,5 @@
+#![cfg(feature = "sign")]
+
 use litchi_odf_common::{
     core::{OwnedPackage, PackageWriter, Profile},
     signature::{CanonicalizationAlgorithm, DocumentSigner, SignatureAlgorithm, SignatureValidity},

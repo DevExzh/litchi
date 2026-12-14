@@ -633,10 +633,14 @@ pub struct PackageWriter<W: Write = io::Cursor<Vec<u8>>> {
 // Install the signing operation only when a caller supplies a signer.
 // Unsigned writers can then link without XML canonicalization and signing
 // code, even when the application uses the in-memory finish method.
+#[cfg(feature = "sign")]
 struct PendingSignature {
     signer: crate::signature::DocumentSigner,
     sign: fn(&[u8], &crate::signature::DocumentSigner) -> Result<Vec<u8>>,
 }
+
+#[cfg(not(feature = "sign"))]
+type PendingSignature = std::convert::Infallible;
 
 /// How far a [`PackageWriter`] has published its package.
 ///
@@ -800,6 +804,7 @@ impl<W: Write> PackageWriter<W> {
         }
     }
 
+    #[cfg(feature = "sign")]
     /// Configure a document signature generated after every other package entry is final.
     ///
     /// # Errors
@@ -814,6 +819,7 @@ impl<W: Write> PackageWriter<W> {
         Ok(())
     }
 
+    #[cfg(feature = "sign")]
     /// Clear document signing before any payload entry is written.
     ///
     /// # Errors
@@ -2211,10 +2217,10 @@ impl PackageWriter<io::Cursor<Vec<u8>>> {
     pub fn finish(self) -> Result<Vec<u8>> {
         let (cursor, document_signer) = self.finish_into_writer()?;
         let bytes = cursor.into_inner();
-        if let Some(pending) = document_signer {
-            (pending.sign)(&bytes, &pending.signer)
-        } else {
-            Ok(bytes)
+        match document_signer {
+            #[cfg(feature = "sign")]
+            Some(pending) => (pending.sign)(&bytes, &pending.signer),
+            None => Ok(bytes),
         }
     }
 
