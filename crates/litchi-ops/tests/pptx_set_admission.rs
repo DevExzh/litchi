@@ -1734,3 +1734,61 @@ fn frame_additions_keep_the_requested_kind_and_identity_in_a_rebound_drawing_sco
 fn frame_additions_expose_children_in_a_rebound_relationship_scope() {
     frame_additions(false);
 }
+
+#[test]
+fn optional_theme_limits_do_not_hide_root_metadata() {
+    let original = fixture("ooxml/pptx/shapes.pptx");
+    for (case, payload) in [
+        (
+            "depth",
+            format!("{}{}", "<v:a>".repeat(130), "</v:a>".repeat(130)),
+        ),
+        ("nodes", "<v:a/>".repeat(100_001)),
+        (
+            "attribute",
+            format!(r#"<v:a val="{}"/>"#, "Y".repeat(1_048_577)),
+        ),
+    ] {
+        let bytes = rewrite(&original, |part, xml| {
+            if !part.starts_with("ppt/theme/theme") || !part.ends_with(".xml") {
+                return None;
+            }
+            let ext = format!(
+                r#"<a:ext uri="{{40CEEC86-5BF2-4721-BD9E-B9EE48614735}}"><v:root xmlns:v="urn:vendor">{payload}</v:root></a:ext>"#
+            );
+            Some(if xml.contains("</a:extLst></a:theme>") {
+                xml.replace(
+                    "</a:extLst></a:theme>",
+                    &format!("{ext}</a:extLst></a:theme>"),
+                )
+            } else {
+                xml.replace(
+                    "</a:theme>",
+                    &format!("<a:extLst>{ext}</a:extLst></a:theme>"),
+                )
+            })
+        });
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let opts = OpenOptions::new().source_mode(mode);
+            let file = open_bytes_with(bytes.clone(), &opts).unwrap();
+            for (key, expected) in [
+                ("author", "yegor"),
+                ("title", "PowerPoint Presentation"),
+                ("slideWidth", "720pt"),
+                ("slideHeight", "540pt"),
+            ] {
+                assert_eq!(reported(&file, "/", key), expected, "{case} {mode:?}");
+            }
+            if case == "attribute" && mode == SourceMode::Eager {
+                assert_eq!(reported(&file, "/theme", "accent1"), "#4F81BD");
+            } else {
+                assert_eq!(
+                    file.get("/theme").err().unwrap().code(),
+                    Code::LimitExceeded,
+                    "{case} {mode:?}"
+                );
+            }
+            assert_eq!(reported(&file, "/", "author"), "yegor");
+        }
+    }
+}

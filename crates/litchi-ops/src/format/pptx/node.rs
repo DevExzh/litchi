@@ -1408,14 +1408,16 @@ impl<'f> Node<'f> {
                     PropKind::Root {
                         size: (width, height),
                         // The root's optional theme fields cannot make
-                        // metadata depend on a malformed theme part.
+                        // metadata depend on parsing a theme within limits.
                         // Direct theme reads still return the parse error.
                         theme: match self.file.presentation_theme() {
                             Ok(theme) => theme.map(AsRef::as_ref),
                             Err(e)
                                 if matches!(
                                     e.code(),
-                                    crate::Code::InvalidValue | crate::Code::CorruptFile
+                                    crate::Code::InvalidValue
+                                        | crate::Code::CorruptFile
+                                        | crate::Code::LimitExceeded
                                 ) =>
                             {
                                 None
