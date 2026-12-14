@@ -82,6 +82,7 @@
       "litchi-xls",
       "litchi-xlsb",
       "litchi-xlsx",
+      "soapberry-zip",
       "xml-minifier"
     ],
     "litchi-core": [
