@@ -47,6 +47,135 @@ fn xlsx_to_xlsb_keeps_frozen_pane_axes() {
 }
 
 #[test]
+fn repeating_headers_and_footers_survive_both_excel_packages() {
+    let mut text = litchi_sheet::print::Settings::default();
+    text.header = Some("&LQuarterly && yearly&R&D".into());
+    text.footer = Some("&CPage &P / &N".into());
+    text.landscape = Some(false);
+    let source = litchi_xlsx::Package::new().unwrap();
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    edit.set_print_settings(0, &text).unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let binary = convert(&bytes, FileFormat::Xlsb, &strict).unwrap();
+    let workbook = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+    assert_eq!(
+        workbook
+            .workbook()
+            .unwrap()
+            .sheet_print_settings(0)
+            .unwrap(),
+        text
+    );
+    let back = convert(&binary.output, FileFormat::Xlsx, &strict).unwrap();
+    let workbook = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+    let sheet = workbook.workbook_ref().sheet(0usize).unwrap().unwrap();
+    assert_eq!(sheet.print_settings().unwrap(), text);
+}
+
+#[test]
+fn landscape_keeps_the_orientation_flag_and_reports_the_print_layout_difference() {
+    let mut print = litchi_sheet::print::Settings::default();
+    print.landscape = Some(true);
+    let source = litchi_xlsx::Package::new().unwrap();
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    edit.set_print_settings(0, &print).unwrap();
+    let mut bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for target in [FileFormat::Xlsb, FileFormat::Xlsx] {
+        let converted = convert(&bytes, target, &Options::new()).unwrap();
+        let expected = litchi_convert::Finding::degraded(
+            Category::PrintSettings,
+            litchi_convert::Location::Sheet { sheet: 0 },
+            Reason::Approximated,
+        );
+        assert!(converted.report.findings().contains(&expected));
+        assert!(
+            matches!(convert(&bytes, target, &strict), Err(Error::LossRefused { finding }) if *finding == expected)
+        );
+        bytes = converted.output;
+    }
+    let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+    let sheet = package.workbook_ref().sheet(0usize).unwrap().unwrap();
+    assert_eq!(sheet.print_settings().unwrap().landscape, Some(true));
+}
+
+#[test]
+fn xlsb_alternate_print_sections_are_reported() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/spreadsheet/testVarious.xlsb");
+    let result = convert(bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|finding| finding.category == Category::HeadersFooters
+                && finding.reason == Reason::NotYetSupported)
+    );
+}
+
+fn xlsx_with_pane(pane: litchi_xlsx::authoring::Pane) -> Vec<u8> {
+    use litchi_xlsx::authoring::{self, Sheet, Workbook, Xf};
+    let mut sheet = Sheet::new("Data");
+    sheet.view.pane = Some(pane);
+    let mut workbook = Workbook {
+        sheets: vec![sheet],
+        ..Workbook::default()
+    };
+    workbook.styles.cell_xfs.push(Xf::default());
+    authoring::write(&workbook, &authoring::Options::default()).unwrap()
+}
+
+#[test]
+fn xlsx_to_xlsb_distinguishes_scroll_origin_from_frozen_counts() {
+    for (rows, columns, top_row, left_column) in [(2, 1, 10, 4), (2, 0, 10, 0), (0, 1, 0, 4)] {
+        let input = xlsx_with_pane(litchi_xlsx::authoring::Pane::Frozen {
+            rows,
+            columns,
+            top_row,
+            left_column,
+        });
+        let source = litchi_xlsx::Package::from_bytes(&input).unwrap();
+        let expected = xlsx_pane(&source, "Data");
+        let options = Options::new().on_loss(OnLoss::Fail);
+        let converted = convert(&input, FileFormat::Xlsb, &options).unwrap();
+        let binary =
+            litchi_xlsb::SourceBackedWorkbook::from_reader(converted.output.as_slice()).unwrap();
+        let features = binary
+            .worksheet_by_name("Data")
+            .unwrap()
+            .unwrap()
+            .features(litchi_xlsb::sheet::FeatureSet::VIEW)
+            .unwrap();
+        assert_eq!(features.view.unwrap().pane, Some(expected));
+        let back = convert(&converted.output, FileFormat::Xlsx, &options).unwrap();
+        let xml = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+        assert_eq!(xlsx_pane(&xml, "Data"), expected);
+    }
+}
+
+#[test]
+fn xlsx_to_xlsb_reports_split_panes_and_refuses_strict_loss() {
+    let input = xlsx_with_pane(litchi_xlsx::authoring::Pane::Split {
+        x: 2000.0,
+        y: 750.0,
+        top_row: 4,
+        left_column: 3,
+    });
+    let converted = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    let expected = litchi_convert::Finding::dropped(
+        Category::SheetViews,
+        litchi_convert::Location::Sheet { sheet: 0 },
+        Reason::NotYetSupported,
+    );
+    assert_eq!(converted.report.findings(), std::slice::from_ref(&expected));
+    assert!(matches!(
+        convert(&input, FileFormat::Xlsb, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding }) if *finding == expected
+    ));
+}
+
+#[test]
 fn xlsb_to_xlsx_keeps_frozen_pane_axes() {
     let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsb");
     let source = litchi_xlsb::Package::open(path).unwrap();

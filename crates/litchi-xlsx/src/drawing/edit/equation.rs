@@ -862,14 +862,7 @@ impl Edit {
         self.staged.touch(drawing);
         for target in targets {
             let opc = self.staged.opc_mut()?;
-            let referenced = opc.iter_parts().any(|part| {
-                part.rels().iter().any(|relationship| {
-                    !relationship.is_external()
-                        && relationship.target_partname().ok().as_ref() == Some(&target)
-                })
-            });
-            if !referenced {
-                opc.remove_part(&target);
+            if crate::part_edit::remove_unreferenced(opc, &target) {
                 self.staged.touch(&target);
             }
         }

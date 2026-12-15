@@ -160,6 +160,14 @@ impl SourceBackedWorksheet {
         Ok(features)
     }
 
+    /// Printed page orientation and odd-page text without decoding cells.
+    pub fn print_settings(&self) -> Result<litchi_sheet::print::Settings> {
+        self.fenced(|| {
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            crate::sheet::settings::print::read(part.data()?.as_bytes(), self.inner.raw_limits)
+        })
+    }
+
     /// The notes of this worksheet, in stream order.
     ///
     /// # Errors

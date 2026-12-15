@@ -430,7 +430,9 @@ impl Edit {
         if layout.notes.len() == 1 {
             let opc = self.staged.opc_mut()?;
             opc.get_part_mut(&worksheet)?.rels_mut().remove(&id);
-            self.staged.remove_part(&name)?;
+            if !crate::part_edit::is_referenced(opc, &name) {
+                self.staged.remove_part(&name)?;
+            }
             self.staged.touch(&worksheet);
         } else {
             let (span, _) = &layout.notes[index];
@@ -522,6 +524,111 @@ impl Edit {
         Ok(())
     }
 
+    /// Move an existing note to an unoccupied cell on its worksheet.
+    /// Preserve its text, formatting, author, identifiers and VML box.
+    pub fn move_note(
+        &mut self,
+        sheet: usize,
+        from: litchi_sheet::Cell,
+        to: litchi_sheet::Cell,
+    ) -> Result<bool> {
+        let worksheet = self.staged.worksheet(sheet)?;
+        let unsupported = || {
+            PackageError::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "move_note",
+                "the note or its VML box cannot be addressed unambiguously",
+            )
+        };
+        if self
+            .staged
+            .opc()
+            .get_part(&worksheet)?
+            .rels()
+            .iter()
+            .any(|r| r.reltype().ends_with("/threadedComment"))
+        {
+            return Err(unsupported());
+        }
+        let (_, name) = self.part(&worksheet)?.ok_or_else(unsupported)?;
+        let (_, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
+        if !crate::part_edit::exclusively_owned(
+            self.staged.opc(),
+            [&worksheet, &name, &vml_uri],
+            crate::part_edit::LinkPolicy::Renderable,
+        )? {
+            return Err(unsupported());
+        }
+        let bytes = self.staged.blob(&name)?;
+        let limits = self.staged.raw_limits();
+        let sheet_bytes = self.staged.blob(&worksheet)?;
+        let sheet_layout = SheetLayout::scan_with_limits(sheet_bytes, limits)?;
+        if sheet_layout.units_of(kind::LEGACY_DRAWING).count() != 1
+            || sheet_layout.alternate_contains(sheet_bytes, limits, kind::LEGACY_DRAWING)?
+            || Records::new(bytes, limits)
+                .any(|record| record.is_ok_and(|r| r.kind() == kind::AC_BEGIN))
+        {
+            return Err(unsupported());
+        }
+        let layout = layout(bytes, limits)?;
+        let at = |cell: litchi_sheet::Cell| (cell.row().get(), cell.column().get());
+        let mut selected = layout.notes.iter().filter(|(_, cell)| *cell == at(from));
+        let (span, _) = selected.next().ok_or_else(unsupported)?;
+        if selected.next().is_some() {
+            return Err(unsupported());
+        }
+        if from == to {
+            return Ok(false);
+        }
+        if layout.notes.iter().any(|(_, cell)| *cell == at(to)) {
+            return Err(invalid("the destination already has a note"));
+        }
+        let mut updated = bytes.to_vec();
+        let mut records = Records::new(&bytes[span.clone()], limits);
+        let start = loop {
+            let record = records.next().transpose()?.ok_or_else(unsupported)?;
+            if record.kind() == kind::BEGIN_COMMENT {
+                break span.start + records.offset() - record.payload().len();
+            }
+        };
+        for (i, (old, new)) in [
+            (from.row().get(), to.row().get()),
+            (from.row().get(), to.row().get()),
+            (from.column().get(), to.column().get()),
+            (from.column().get(), to.column().get()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let offset = start + 4 + i * 4;
+            let slot = updated
+                .get_mut(offset..offset + 4)
+                .ok_or_else(unsupported)?;
+            if slot != old.to_le_bytes() {
+                return Err(unsupported());
+            }
+            slot.copy_from_slice(&new.to_le_bytes());
+        }
+        let drawing = self.staged.blob(&vml_uri)?;
+        let limits = vml::Limits::from_source_limits(self.staged.opc().read_limits());
+        let boxes = vml::shapes(drawing, &limits)?;
+        if !unambiguous_note_names(drawing) {
+            return Err(unsupported());
+        }
+        let moved = litchi_sheet::note::retarget_vml(
+            drawing,
+            boxes.into_iter().map(|s| (s.span, s.note)),
+            from,
+            to,
+        )
+        .ok_or_else(unsupported)?;
+        let mut candidate = self.staged.clone();
+        candidate.replace_blob(&vml_uri, moved)?;
+        candidate.replace_blob(&name, updated)?;
+        self.staged = candidate;
+        Ok(true)
+    }
+
     fn remove_note_shape(&mut self, worksheet: &PackURI, row: u32, col: u32) -> Result<()> {
         let Some((id, name)) = self.vml(worksheet)? else {
             return Ok(());
@@ -550,13 +657,7 @@ impl Edit {
         self.staged.replace_worksheet(worksheet, updated)?;
         let opc = self.staged.opc_mut()?;
         opc.get_part_mut(worksheet)?.rels_mut().remove(&id);
-        let referenced = opc.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship.target_partname().ok().as_ref() == Some(&name)
-            })
-        });
-        if !referenced {
+        if !crate::part_edit::is_referenced(opc, &name) {
             self.staged.remove_part(&name)?;
         }
         self.staged.touch(worksheet);
@@ -592,6 +693,36 @@ fn header_offset(bytes: &[u8], span: Range<usize>, limits: crate::raw::Limits) -
         }
     }
     Err(invalid("a note has no header"))
+}
+
+// The VML splicer supports the ordinary Excel ClientData spelling.
+// Resolve every binding first, including declarations inside the shape.
+fn unambiguous_note_names(drawing: &[u8]) -> bool {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    let mut reader = NsReader::from_reader(drawing);
+    loop {
+        match reader.read_resolved_event() {
+            Ok((ns, Event::Start(e) | Event::Empty(e))) => {
+                let expected: &[u8] = match e.local_name().as_ref() {
+                    b"AlternateContent" => return false,
+                    b"shape" => b"urn:schemas-microsoft-com:vml",
+                    b"ClientData" | b"Row" | b"Column" => {
+                        if !e.name().as_ref().starts_with(b"x:") {
+                            return false;
+                        }
+                        b"urn:schemas-microsoft-com:office:excel"
+                    },
+                    _ => continue,
+                };
+                if !matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()==expected) {
+                    return false;
+                }
+            },
+            Ok((_, Event::Eof)) => return true,
+            Err(_) | Ok((_, Event::DocType(_))) => return false,
+            Ok(_) => {},
+        }
+    }
 }
 
 #[cfg(test)]

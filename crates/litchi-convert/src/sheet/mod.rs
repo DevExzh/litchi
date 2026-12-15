@@ -187,7 +187,7 @@ pub fn xlsx_to_xlsb(
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
     let model = xlsx::read::read(source, FileFormat::Xlsb, &mut recorder)?;
-    let package = xlsb::write::write(&model.workbook, &[], &mut recorder)?;
+    let package = xlsb::write::write_xlsx(&model.workbook, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 

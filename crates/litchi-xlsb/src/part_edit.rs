@@ -36,6 +36,86 @@ use crate::package::Package;
 use crate::package::error::{Error, Result};
 use crate::raw::{Kind, Records, kind};
 
+// Compare resolved OPC targets, never the relative spelling on the wire.
+// Include package relationships as well as relationships from other parts.
+fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Relationship> {
+    package
+        .rels()
+        .iter()
+        .chain(package.iter_parts().flat_map(|owner| owner.rels().iter()))
+        .filter(|link| !link.is_external())
+}
+
+pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
+    internal_links(package).any(|link| {
+        link.target_partname()
+            .is_ok_and(|name| name.is_equivalent_to(target))
+    })
+}
+
+// Ownership uses OPC equivalence. Separately, Calc may show an empty
+// frame or omit the object when a directory name changes case or the
+// relationship includes a literal current-directory component.
+fn renderable_link(
+    package: &OpcPackage,
+    link: &litchi_opc::Relationship,
+    target: &PackURI,
+) -> bool {
+    use litchi_opc::constants::relationship_type as rt;
+    if !matches!(
+        link.reltype(),
+        rt::DRAWING
+            | rt::STRICT_DRAWING
+            | rt::CHART
+            | rt::STRICT_CHART
+            | rt::COMMENTS
+            | rt::STRICT_COMMENTS
+    ) {
+        return true;
+    }
+    if link.target_path().split('/').any(|segment| segment == ".") {
+        return false;
+    }
+    let Some(stored) = package.part_metadata(target) else {
+        return false;
+    };
+    // Calc also requires the exact filename of the binary comments stream.
+    if matches!(link.reltype(), rt::COMMENTS | rt::STRICT_COMMENTS) {
+        return stored.partname().as_str() == target.as_str();
+    }
+    stored.partname().base_uri() == target.base_uri()
+}
+
+/// Existing chart edits operate on the uniquely resolved OPC member. The
+/// additional appearance setters also require a link Calc can render.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkPolicy {
+    Exclusive,
+    Renderable,
+}
+
+/// Count incoming links from every owner, even for unloaded worksheets.
+pub(crate) fn exclusively_owned<const N: usize>(
+    package: &OpcPackage,
+    targets: [&PackURI; N],
+    policy: LinkPolicy,
+) -> Result<bool> {
+    let mut seen = [false; N];
+    for link in internal_links(package) {
+        let target = link.target_partname()?;
+        for (index, expected) in targets.iter().enumerate() {
+            if target.is_equivalent_to(expected)
+                && (std::mem::replace(&mut seen[index], true)
+                    || (policy == LinkPolicy::Renderable
+                        && !renderable_link(package, link, &target)))
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(seen.into_iter().all(|found| found))
+}
+
 pub(crate) fn invalid(message: &'static str) -> Error {
     Error::InvalidFormat(message)
 }
@@ -1368,7 +1448,16 @@ impl Staged {
     }
 
     pub(crate) fn touch(&mut self, name: &PackURI) {
-        self.touched.insert(name.as_str().to_owned());
+        // Record the physical member name for patch replay, even when a
+        // relationship uses different case or the member was just removed.
+        let stored = self
+            .opc()
+            .part_metadata(name)
+            .or_else(|| self.source.opc_package().part_metadata(name))
+            .map_or(name, |part| part.partname())
+            .as_str()
+            .to_owned();
+        self.touched.insert(stored);
     }
 
     /// Run one whole-graph operation on a copy of the staged graph; the copy
@@ -1435,10 +1524,11 @@ impl Staged {
     }
 
     pub(crate) fn remove_part(&mut self, name: &PackURI) -> Result<bool> {
-        if self.opc().get_part(name).is_err() {
+        let Ok(part) = self.opc().get_part(name) else {
             return Ok(false);
-        }
-        let removed = self.opc_mut()?.remove_part(name);
+        };
+        let stored = part.partname().clone();
+        let removed = self.opc_mut()?.remove_part(&stored);
         if removed {
             self.touch(name);
         }
@@ -1854,6 +1944,26 @@ impl SheetLayout {
             return Err(invalid("worksheet stream has no cell table"));
         }
         Err(invalid("worksheet stream has no BrtEndSheet"))
+    }
+
+    /// Does an alternate branch hide a record required for this edit?
+    pub(crate) fn alternate_contains(
+        &self,
+        data: &[u8],
+        limits: crate::raw::Limits,
+        wanted: Kind,
+    ) -> Result<bool> {
+        for unit in self
+            .units_of(kind::AC_BEGIN)
+            .chain(self.units_of(kind::FRT_BEGIN))
+        {
+            for record in Records::new(&data[unit.span.clone()], limits) {
+                if record?.kind() == wanted {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The units whose first record is `kind`, in stream order.

@@ -26,6 +26,85 @@ use crate::Package;
 use crate::error::{Error, Result, invalid};
 use crate::workbook::EditOptions;
 
+// Compare resolved OPC targets, never the relative spelling on the wire.
+// Include package relationships as well as relationships from other parts.
+fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Relationship> {
+    package
+        .rels()
+        .iter()
+        .chain(package.iter_parts().flat_map(|owner| owner.rels().iter()))
+        .filter(|link| !link.is_external())
+}
+
+pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
+    internal_links(package).any(|link| {
+        link.target_partname()
+            .is_ok_and(|name| name.is_equivalent_to(target))
+    })
+}
+
+/// Removal uses the stored member name, not an alias from a relationship.
+pub(crate) fn remove_unreferenced(package: &mut OpcPackage, target: &PackURI) -> bool {
+    if is_referenced(package, target) {
+        return false;
+    }
+    let Some(part) = package.part_metadata(target) else {
+        return false;
+    };
+    let stored = part.partname().clone();
+    package.remove_part(&stored)
+}
+
+// Ownership uses OPC equivalence. Separately, Calc may show an empty
+// frame or omit the object when a directory name changes case or the
+// relationship includes a literal current-directory component.
+fn renderable_link(
+    package: &OpcPackage,
+    link: &litchi_opc::Relationship,
+    target: &PackURI,
+) -> bool {
+    use litchi_opc::constants::relationship_type as rt;
+    if !matches!(
+        link.reltype(),
+        rt::DRAWING
+            | rt::STRICT_DRAWING
+            | rt::CHART
+            | rt::STRICT_CHART
+            | rt::COMMENTS
+            | rt::STRICT_COMMENTS
+    ) {
+        return true;
+    }
+    if link.target_path().split('/').any(|segment| segment == ".") {
+        return false;
+    }
+    let Some(stored) = package.part_metadata(target) else {
+        return false;
+    };
+    stored.partname().base_uri() == target.base_uri()
+}
+
+/// An in-place edit requires one renderable link per part. Count incoming
+/// links from every owner, including worksheets that have not been loaded.
+pub(crate) fn exclusively_owned<const N: usize>(
+    package: &OpcPackage,
+    targets: [&PackURI; N],
+) -> Result<bool> {
+    let mut seen = [false; N];
+    for link in internal_links(package) {
+        let target = link.target_partname()?;
+        for (index, expected) in targets.iter().enumerate() {
+            if target.is_equivalent_to(expected)
+                && (std::mem::replace(&mut seen[index], true)
+                    || !renderable_link(package, link, &target))
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(seen.into_iter().all(|found| found))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Relationship {
     id: String,
@@ -906,7 +985,16 @@ impl Staged {
     }
 
     pub(crate) fn touch(&mut self, name: &PackURI) {
-        self.touched.insert(name.as_str().to_owned());
+        // Record the physical member name for patch replay, even when a
+        // relationship uses different case or the member was just removed.
+        let stored = self
+            .opc()
+            .part_metadata(name)
+            .or_else(|| self.source.opc().part_metadata(name))
+            .map_or(name, |part| part.partname())
+            .as_str()
+            .to_owned();
+        self.touched.insert(stored);
     }
 
     /// Run one whole-graph operation on a copy of the staged graph; the copy
@@ -1391,6 +1479,94 @@ const WORKSHEET_CHILDREN: &[&[u8]] = &[
 const RELATIONSHIP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const STRICT_RELATIONSHIP_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 const STRICT_MAIN_NS: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
+
+/// Check expanded names before passing selected spans to a lexical splicer.
+/// The reader keeps namespace declaration values in their source spelling.
+/// A reference in a selected binding is therefore refused if unresolved.
+pub(crate) fn core_edit_names(xml: &[u8], selected: &[&[u8]]) -> Result<Option<String>> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::{NsReader, XmlVersion, events::Event, name::ResolveResult};
+    let refused = || {
+        Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "edit_worksheet",
+            "cannot establish an unambiguous worksheet element or relationship",
+        )
+    };
+    let mut reader = NsReader::from_reader(xml);
+    let mut relationship = None;
+    let mut depth = 0usize;
+    let mut alternate = None;
+    loop {
+        let (namespace, event) = reader.read_resolved_event().map_err(|_error| refused())?;
+        let start = matches!(event, Event::Start(_));
+        match event {
+            Event::Empty(tag) | Event::Start(tag) => {
+                let local = tag.local_name();
+                let name = local.as_ref();
+                if name == b"AlternateContent" && start && alternate.is_none() {
+                    alternate = Some(depth);
+                }
+                if depth == 0 || selected.contains(&name) {
+                    let ResolveResult::Bound(ns) = namespace else {
+                        return Err(refused());
+                    };
+                    if alternate.is_some()
+                        || !matches!(
+                            ns.as_ref(),
+                            b"http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                                | STRICT_MAIN_NS
+                        )
+                    {
+                        return Err(refused());
+                    }
+                    if matches!(name, b"drawing" | b"legacyDrawing") {
+                        if depth != 1 || relationship.is_some() {
+                            return Err(refused());
+                        }
+                        for attr in tag.checked_attributes() {
+                            let attr = attr.map_err(|_error| refused())?;
+                            let (ns, key) = reader.resolver().resolve_attribute(attr.key);
+                            if key.as_ref() != b"id" {
+                                continue;
+                            }
+                            let ResolveResult::Bound(ns) = ns else {
+                                return Err(refused());
+                            };
+                            if relationship.is_some()
+                                || !(ns.as_ref() == RELATIONSHIP_NS.as_bytes()
+                                    || ns.as_ref() == STRICT_RELATIONSHIP_NS.as_bytes())
+                            {
+                                return Err(refused());
+                            }
+                            relationship = Some(
+                                attr.decoded_and_normalized_value(
+                                    XmlVersion::Implicit1_0,
+                                    reader.decoder(),
+                                )
+                                .map_err(|_error| refused())?
+                                .into_owned(),
+                            );
+                        }
+                        if relationship.is_none() {
+                            return Err(refused());
+                        }
+                    }
+                }
+                depth += usize::from(start);
+            },
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or_else(refused)?;
+                if alternate == Some(depth) {
+                    alternate = None;
+                }
+            },
+            Event::Eof if depth == 0 => return Ok(relationship),
+            Event::Eof | Event::DocType(_) => return Err(refused()),
+            _ => {},
+        }
+    }
+}
 
 /// One direct child of a worksheet root: its local name, its byte span and
 /// its `r:id` (any prefix bound to a relationships namespace).

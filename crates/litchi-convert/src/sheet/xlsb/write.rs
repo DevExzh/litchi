@@ -324,6 +324,19 @@ pub(crate) fn write(
     indexed_operands: &[(usize, String)],
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
+    write_workbook(workbook, indexed_operands, false, recorder)
+}
+
+pub(crate) fn write_xlsx(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<Package> {
+    write_workbook(workbook, &[], true, recorder)
+}
+
+fn write_workbook(
+    workbook: &Workbook,
+    indexed_operands: &[(usize, String)],
+    from_xlsx: bool,
+    recorder: &mut Recorder<'_>,
+) -> Result<Package> {
     let names: Vec<String> = workbook
         .sheets
         .iter()
@@ -558,17 +571,37 @@ pub(crate) fn write(
                 )?;
             }
         }
-        if let Some(Pane::Frozen { rows, columns, .. }) = sheet.view.pane
-            && (rows > 0 || columns > 0)
-            && target.freeze_panes(rows, columns).is_err()
-        {
-            recorder.degraded(
-                Category::SheetViews,
-                Location::Sheet { sheet: sheet_index },
-                Reason::NotYetSupported,
-            )?;
-        }
         let location = Location::Sheet { sheet: sheet_index };
+        match sheet.view.pane {
+            Some(Pane::Frozen {
+                rows,
+                columns,
+                top_row,
+                left_column,
+            }) if rows > 0 || columns > 0 => {
+                // SpreadsheetML can scroll independently of the freeze
+                // boundary. Keep the old anchor for a missing or inconsistent
+                // origin, but account for a position we cannot represent.
+                if from_xlsx && (top_row, left_column) != (rows, columns) {
+                    let applied = litchi_sheet::Cell::at(top_row, left_column)
+                        .is_ok_and(|cell| target.freeze_panes_at(rows, columns, cell).is_ok());
+                    if !applied {
+                        let _ = target.freeze_panes(rows, columns);
+                        recorder.degraded(
+                            Category::SheetViews,
+                            location,
+                            Reason::NotRepresentable,
+                        )?;
+                    }
+                } else if target.freeze_panes(rows, columns).is_err() {
+                    recorder.degraded(Category::SheetViews, location, Reason::NotYetSupported)?;
+                }
+            },
+            Some(_) if from_xlsx => {
+                recorder.dropped(Category::SheetViews, location, Reason::NotYetSupported)?;
+            },
+            _ => {},
+        }
         if let Some(color) = &sheet.tab_color {
             match argb(workbook, color) {
                 Some(value) => {
@@ -661,11 +694,23 @@ pub(crate) fn write(
                 fit_to_page: setup.fit_to_page,
             });
             recorder.converted(Category::PrintSettings, 1);
-            if setup.header.is_some()
-                || setup.footer.is_some()
-                || !setup.row_breaks.is_empty()
-                || !setup.column_breaks.is_empty()
+            // Calc imports the XLSB landscape flag but can keep the portrait
+            // paper dimensions. Never set BrtPageSetup's reserved bit to
+            // force a size swap ([MS-XLSB] 2.4.722).
+            if from_xlsx && setup.landscape == Some(true) {
+                recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
+            }
+            let mut missing_text = setup.header.is_some() || setup.footer.is_some();
+            if from_xlsx
+                && missing_text
+                && target
+                    .set_header_footer(setup.header.as_deref(), setup.footer.as_deref())
+                    .is_ok()
             {
+                recorder.converted(Category::HeadersFooters, 1);
+                missing_text = false;
+            }
+            if missing_text || !setup.row_breaks.is_empty() || !setup.column_breaks.is_empty() {
                 recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
             }
         }

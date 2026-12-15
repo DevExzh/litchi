@@ -9,7 +9,7 @@ mod reader;
 pub mod writer;
 
 pub use model::*;
-pub use reader::read;
+pub use reader::{read, read_ignoring_invalid_run_flags};
 
 #[cfg(test)]
 mod tests;
