@@ -15,15 +15,31 @@ use std::sync::{Arc, OnceLock};
 /// Each substitution preserves UTF-16 character positions.
 #[must_use]
 pub fn plain_text_breaks(text: &str) -> std::borrow::Cow<'_, str> {
-    let Some(start) = text.find(['\x0b', '\x0c', '\x0e']) else {
+    fn is_break(byte: u8) -> bool {
+        matches!(byte, 0x0b | 0x0c | 0x0e)
+    }
+
+    // Only ASCII separators match, so every cut is at a UTF-8 boundary.
+    // Reduce a fixed-size block at once to vectorize the common no-break case.
+    let (blocks, tail) = text.as_bytes().as_chunks::<32>();
+    let first = blocks
+        .iter()
+        .position(|block| block.iter().fold(false, |found, &b| found | is_break(b)));
+    let start = first.map_or(text.len() - tail.len(), |index| index * 32);
+    let mut marks = text.as_bytes()[start..]
+        .iter()
+        .enumerate()
+        .filter(|&(_, &byte)| is_break(byte))
+        .peekable();
+    if marks.peek().is_none() {
         return std::borrow::Cow::Borrowed(text);
-    };
+    }
     let mut output = String::with_capacity(text.len());
     let mut copied = 0;
-    for (offset, mark) in text[start..].match_indices(['\x0b', '\x0c', '\x0e']) {
+    for (offset, &mark) in marks {
         let at = start + offset;
         output.push_str(&text[copied..at]);
-        output.push(if mark == "\x0b" { '\n' } else { '\r' });
+        output.push(if mark == 0x0b { '\n' } else { '\r' });
         copied = at + 1;
     }
     output.push_str(&text[copied..]);
@@ -856,6 +872,26 @@ mod tests {
         assert_eq!(extractor.text_at_range(1, 2), "");
         assert_eq!(extractor.text_at_range(2, 3), "");
         assert_eq!(extractor.text_at_range(99, 100), "");
+    }
+
+    #[test]
+    fn plain_text_borrows_clean_blocks_and_only_maps_word_break_bytes() {
+        for clean in ["x".repeat(299_439), "é中🦀\t\n\r".repeat(100)] {
+            assert!(matches!(
+                plain_text_breaks(&clean),
+                std::borrow::Cow::Borrowed(_)
+            ));
+        }
+        for offset in 0..65 {
+            let prefix = "é".to_owned() + &"a".repeat(offset);
+            for sep in ['\x0b', '\x0c', '\x0e'] {
+                let text = format!("{prefix}{sep}🦀\x0b\x0c\x0e\r\n");
+                assert_eq!(
+                    plain_text_breaks(&text),
+                    text.replace('\x0b', "\n").replace(['\x0c', '\x0e'], "\r")
+                );
+            }
+        }
     }
 
     #[test]
