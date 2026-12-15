@@ -56,7 +56,7 @@ pub(super) fn verify(before: &Field<'_>, after: &Field<'_>, edits: &[(Operand, S
 
 fn unsupported() -> Error {
     Error::unsupported_source(
-        "RTF hyperlink requires simple operands with the address before any switches",
+        "RTF hyperlink edits require the address first, lowercase switches and any screen tip last",
     )
 }
 
@@ -118,13 +118,18 @@ pub(super) fn splices(
     while let Some((word, span)) = words.next()? {
         let prior = last;
         last = span.end;
-        if word.eq_ignore_ascii_case(r"\\n") {
+        // Readers can interpret an uppercase switch's operand as a
+        // destination, or consume everything following a tip as tip text.
+        if before_tip.is_some() {
+            return Err(unsupported());
+        }
+        if word == r"\\n" {
             continue;
         }
         let (operand, value) = if word.starts_with(r"\\") {
             let operand = OPERANDS
                 .into_iter()
-                .find(|op| word.eq_ignore_ascii_case(op.switch()))
+                .find(|op| word == op.switch())
                 .ok_or_else(unsupported)?;
             let (_, value) = words.next()?.ok_or_else(unsupported)?;
             if operand == Operand::Tip {

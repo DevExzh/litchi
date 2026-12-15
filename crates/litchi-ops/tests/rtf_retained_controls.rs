@@ -310,13 +310,13 @@ fn hyperlink_switch_order_cannot_redirect_an_unrelated_edit() {
 
 #[test]
 fn editing_one_hyperlink_operand_leaves_empty_operands_and_spelling_intact() {
-    let instruction = r#"{ HYPERLINK   "old" \\T ""  \\n   \\o "" \\l "Here" }"#;
+    let instruction = r#"{ HYPERLINK   "old" \\t ""  \\n   \\l "Here" \\o "" }"#;
     let input = source(1252, "").replace(r#"HYPERLINK "old""#, instruction);
     let file = open_bytes(input.as_bytes().to_vec()).unwrap();
     for (key, value, from, to) in [
         ("url", "new", r#""old""#, r#""new""#),
         ("anchor", "There", r#""Here""#, r#""There""#),
-        ("tgtFrame", "", r#"\\T """#, ""),
+        ("tgtFrame", "", r#"\\t """#, ""),
         ("tooltip", "", r#"\\o """#, ""),
         ("tooltip", "Tip", r#"\\o """#, r#"\\o "Tip""#),
     ] {
@@ -366,4 +366,77 @@ fn editing_a_link_preserves_unicode_fallbacks_in_untouched_operands() {
     let reopened = open_bytes(bytes).unwrap();
     check(&reopened, LINK, "anchor", "Aα");
     check(&reopened, LINK, "tooltip", "café");
+}
+
+#[test]
+fn uppercase_switches_are_ambiguous_for_every_operand_edit() {
+    for switch in ["O", "T", "L", "N"] {
+        let operand = if switch == "N" {
+            ""
+        } else {
+            r#" "https://old.example/test""#
+        };
+        let instruction = format!(r#"HYPERLINK "https://old.example/test" \\{switch}{operand}"#);
+        let input = source(1252, "").replace(r#"HYPERLINK "old""#, &instruction);
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for &(path, key, value) in EDITS.iter().filter(|(path, _, _)| *path == LINK) {
+            let error = file
+                .set(path, Props::new().with(Key::wire(key), value))
+                .unwrap_err();
+            assert_eq!(
+                error.code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{switch} {key}"
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn screen_tips_must_be_last_in_quoted_and_unquoted_switch_orders() {
+    for quote in ["", "\""] {
+        let switches = [
+            format!(r"\\l {quote}Mark{quote}"),
+            format!(r"\\o {quote}Keep{quote}"),
+            format!(r"\\t {quote}Frame{quote}"),
+            r"\\n".to_owned(),
+        ];
+        let mut tried = 0;
+        for a in &switches {
+            for b in switches.iter().filter(|b| *b != a) {
+                for c in switches.iter().filter(|c| *c != a && *c != b) {
+                    let d = switches
+                        .iter()
+                        .find(|d| *d != a && *d != b && *d != c)
+                        .unwrap();
+                    let instruction =
+                        format!("HYPERLINK {quote}https://old.example/test{quote} {a} {b} {c} {d}");
+                    let input = source(1252, "").replace(r#"HYPERLINK "old""#, &instruction);
+                    let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+                    let result = file.set(LINK, Props::new().with(Key::wire("anchor"), "New"));
+                    if d.starts_with(r"\\o") {
+                        let after = open_bytes(result.unwrap().to_bytes().unwrap()).unwrap();
+                        for (key, value) in [
+                            ("anchor", "New"),
+                            ("url", "https://old.example/test"),
+                            ("tooltip", "Keep"),
+                            ("tgtFrame", "Frame"),
+                        ] {
+                            check(&after, LINK, key, value);
+                        }
+                    } else {
+                        assert_eq!(
+                            result.unwrap_err().code(),
+                            litchi_ops::Code::UnsupportedCapability,
+                            "{instruction}"
+                        );
+                    }
+                    assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+                    tried += 1;
+                }
+            }
+        }
+        assert_eq!(tried, 24);
+    }
 }
