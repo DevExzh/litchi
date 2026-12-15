@@ -74,7 +74,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         Vec<(DocumentElement, Option<ListItemInfo>)>,
     > = std::collections::BTreeMap::new();
     #[cfg(feature = "docx")]
-    let docx_bundle = docx_document(view)?
+    let mut docx_bundle = docx_document(view)?
         .map(|document| super::docx::Bundle::build(&elements, &document))
         .transpose()?;
     if resolved_lists.is_empty() {
@@ -115,9 +115,12 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
                     resolved_list.as_ref(),
                     None,
                     #[cfg(feature = "docx")]
+                    // Release the encoded images and field text of this paragraph
+                    // as soon as the writer has appended them to the output.
                     docx_bundle
-                        .as_ref()
-                        .and_then(|bundle| bundle.paragraphs[_element_index].as_ref()),
+                        .as_mut()
+                        .and_then(|bundle| bundle.paragraphs[_element_index].take())
+                        .as_ref(),
                     #[cfg(feature = "doc")]
                     doc_context.as_ref(),
                     #[cfg(feature = "rtf")]
