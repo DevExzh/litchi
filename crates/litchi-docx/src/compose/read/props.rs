@@ -24,7 +24,7 @@ pub(super) struct Ids {
 }
 
 /// An on/off property: present without `w:val`, or with a true value.
-pub(super) fn toggle(node: &Node, name: &str) -> Option<bool> {
+pub(super) fn toggle(node: Node<'_>, name: &str) -> Option<bool> {
     let element = node.child(name)?;
     Some(!matches!(element.attr("val"), Some("0" | "false" | "off")))
 }
@@ -41,7 +41,7 @@ fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
 }
 
 /// A border element.
-pub(super) fn border(node: Option<&Node>) -> Option<Border> {
+pub(super) fn border(node: Option<Node<'_>>) -> Option<Border> {
     let node = node?;
     let style = vocab::parse_border(node.attr("val")?)?;
     if style == crate::compose::model::BorderStyle::None {
@@ -57,7 +57,7 @@ pub(super) fn border(node: Option<&Node>) -> Option<Border> {
 }
 
 /// A `w:shd` element.
-pub(super) fn shading(node: Option<&Node>) -> Option<Shading> {
+pub(super) fn shading(node: Option<Node<'_>>) -> Option<Shading> {
     let node = node?;
     Some(Shading {
         color: color(node.attr("color")).flatten(),
@@ -70,7 +70,7 @@ pub(super) fn shading(node: Option<&Node>) -> Option<Shading> {
 }
 
 /// A `w:rPr`.
-pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
+pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
     let Some(node) = node else {
         return RunProps::default();
     };
@@ -143,7 +143,7 @@ pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
 }
 
 /// A `w:pPr`.
-pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
+pub(super) fn paragraph(node: Option<Node<'_>>, ids: &Ids) -> ParaProps {
     let Some(node) = node else {
         return ParaProps::default();
     };
@@ -271,7 +271,7 @@ pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
     props
 }
 
-fn width(node: Option<&Node>) -> Option<Width> {
+fn width(node: Option<Node<'_>>) -> Option<Width> {
     let node = node?;
     let value: i32 = number(node.attr("w")).unwrap_or(0);
     Some(match node.attr("type").unwrap_or("dxa") {
@@ -281,14 +281,14 @@ fn width(node: Option<&Node>) -> Option<Width> {
     })
 }
 
-fn twips_width(node: Option<&Node>) -> Option<i32> {
+fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
     match width(node)? {
         Width::Twips(value) => Some(value),
         Width::Auto | Width::Percent(_) => None,
     }
 }
 
-fn table_borders(node: Option<&Node>) -> TableBorders {
+fn table_borders(node: Option<Node<'_>>) -> TableBorders {
     let Some(node) = node else {
         return TableBorders::default();
     };
@@ -302,7 +302,7 @@ fn table_borders(node: Option<&Node>) -> TableBorders {
     }
 }
 
-fn margins(node: Option<&Node>) -> CellMargins {
+fn margins(node: Option<Node<'_>>) -> CellMargins {
     let Some(node) = node else {
         return CellMargins::default();
     };
@@ -315,7 +315,7 @@ fn margins(node: Option<&Node>) -> CellMargins {
 }
 
 /// A `w:tblPr`.
-pub(super) fn table(node: Option<&Node>, ids: &Ids) -> TableProps {
+pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
     let Some(node) = node else {
         return TableProps::default();
     };
@@ -343,7 +343,7 @@ pub(super) fn table(node: Option<&Node>, ids: &Ids) -> TableProps {
 }
 
 /// A `w:trPr`.
-pub(super) fn row(node: Option<&Node>) -> RowProps {
+pub(super) fn row(node: Option<Node<'_>>) -> RowProps {
     let Some(node) = node else {
         return RowProps::default();
     };
@@ -361,7 +361,7 @@ pub(super) fn row(node: Option<&Node>) -> RowProps {
 }
 
 /// A `w:tcPr`.
-pub(super) fn cell(node: Option<&Node>) -> CellProps {
+pub(super) fn cell(node: Option<Node<'_>>) -> CellProps {
     let Some(node) = node else {
         return CellProps {
             grid_span: 1,
@@ -404,7 +404,7 @@ fn text_direction(value: &str) -> Option<CellTextDirection> {
 
 /// A `w:sectPr`, without its header and footer references.
 pub(super) fn section(
-    node: &Node,
+    node: Node<'_>,
     index: usize,
     recorder: &mut Recorder,
 ) -> crate::Result<SectionProps> {
