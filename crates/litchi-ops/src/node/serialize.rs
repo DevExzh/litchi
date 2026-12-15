@@ -195,7 +195,7 @@ impl Serialize for NodeOut<'_, '_, '_> {
         // leave a partial node, as permitted by serialize_into.
         let text = node.text().map_err(|error| walk.fail::<S::Error>(error))?;
         let preview = node
-            .preview()
+            .preview_with_text(text.as_deref())
             .map_err(|error| walk.fail::<S::Error>(error))?;
         let style = node.style().map_err(|error| walk.fail::<S::Error>(error))?;
         let child_count = node

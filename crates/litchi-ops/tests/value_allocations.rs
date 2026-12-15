@@ -817,6 +817,10 @@ fn flat_paragraph_json_resolves_each_automatic_style_once() {
         json.clear();
         let count = allocations(|| serde_json::to_writer(&mut json, &node.view()).unwrap());
         let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(
+            value["preview"],
+            node.view().preview().unwrap().unwrap().to_string()
+        );
         if seen % 2 == 0 {
             assert_eq!(value["text"], "AB");
             assert_eq!(value["style"], "Body");

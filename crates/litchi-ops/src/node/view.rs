@@ -187,6 +187,12 @@ pub(crate) trait Project<'f> {
         Ok(None)
     }
 
+    /// Preview when the serializer has already read the node's text.
+    /// Adapters whose preview is a prefix of that text can borrow it.
+    fn preview_with_text<'n>(&'n self, _text: Option<&'n str>) -> Result<Option<Preview<'n>>> {
+        self.preview()
+    }
+
     /// The `style` member, set for Word paragraphs only.
     fn style(&self) -> Result<Option<Cow<'_, str>>> {
         Ok(None)

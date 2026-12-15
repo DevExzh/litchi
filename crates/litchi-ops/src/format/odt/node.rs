@@ -351,6 +351,13 @@ impl<'f> Project<'f> for Node<'f> {
         Ok(Node::text(self)?.map(Preview::Prefix))
     }
 
+    fn preview_with_text<'n>(&'n self, text: Option<&'n str>) -> Result<Option<Preview<'n>>> {
+        if matches!(self.target, Target::Style(_)) {
+            return self.preview();
+        }
+        Ok(text.map(|s| Preview::Prefix(Cow::Borrowed(s))))
+    }
+
     fn style(&self) -> Result<Option<Cow<'_, str>>> {
         Ok(match self.kind {
             Kind::Paragraph | Kind::Heading => self.common_style(),
