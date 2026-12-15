@@ -7,3 +7,13 @@
 //! protobuf value.
 
 pub use litchi_iwa_text::storage::{Run, Storage};
+
+/// Text-bearing content attached to a replacement character in the body.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Attachment {
+    /// An inline text box.
+    TextBox(String),
+    /// A sparse body table.
+    Table(crate::table::read::TableRead),
+}

@@ -7,7 +7,13 @@
 //! intentionally shared by several logical slots; all aliases are read back
 //! before publication.
 
-use std::{fmt, mem::size_of, ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    mem::size_of,
+    ops::Range,
+    sync::Arc,
+};
 
 use litchi_iwa_archive::package::EntryEdit;
 use litchi_iwa_core::{RawMessage, SnappyStream};
@@ -820,15 +826,13 @@ struct MetadataMatch<'a> {
 
 struct MetadataOwnership<'a> {
     source: &'a Package,
-    records: &'a [SlotRecord],
+    records: HashMap<u64, &'a SlotRecord>,
     unsupported: bool,
 }
 
 impl MetadataOwnership<'_> {
     fn contains(&self, identifier: u64) -> bool {
-        self.records
-            .iter()
-            .any(|record| record.resolved.storage_id == identifier)
+        self.records.contains_key(&identifier)
     }
 }
 
@@ -837,11 +841,7 @@ impl package_metadata_codec::PackageMetadataVisitor for MetadataOwnership<'_> {
         &mut self,
         binding: package_metadata_codec::ObjectUuidDescriptor<'_>,
     ) -> Result<(), package_metadata_codec::RewriteError> {
-        let Some(record) = self
-            .records
-            .iter()
-            .find(|record| record.resolved.storage_id == binding.object_identifier())
-        else {
+        let Some(record) = self.records.get(&binding.object_identifier()) else {
             return Ok(());
         };
         let Some(component) = self
@@ -1054,7 +1054,7 @@ impl Package {
         }
         let source_previews = source_preview_count(self);
         let target_previews = source_preview_count(&candidate);
-        let mut touched_components = std::collections::HashSet::new();
+        let mut touched_components = HashSet::new();
         let selected_component =
             component_name_for_object(self, patch.selector.storage_id, &mut budget)?;
         touched_components.insert(selected_component.clone());
@@ -1256,7 +1256,7 @@ fn publish_rewrite(
     let source_bytes: Arc<[u8]> = source.state.source.shared_source();
     let source_fingerprint = fingerprint(&source_bytes);
     let target_fingerprint = fingerprint(&target_bytes);
-    let mut changed_components = std::collections::HashSet::new();
+    let mut changed_components = HashSet::new();
     changed_components.insert(selected_component.as_str());
     changed_components.insert(metadata.member.as_str());
     Ok(Commit {
@@ -1291,9 +1291,37 @@ fn discover_slots(
 ) -> Result<Vec<SlotRecord>, Error> {
     charge_catalog_census(source, budget)?;
     let section_ids = rooted_section_ids(source, budget)?;
+    // Build once per walk. Only duplicate identifiers that the walk
+    // actually selects can make a slot ambiguous.
+    let components = source.state.source.components();
+    let mut objects = HashMap::new();
+    objects
+        .try_reserve(source.state.object_count)
+        .map_err(|_| Error::Allocation {
+            amount: source.state.object_count,
+        })?;
+    for (index, component) in components.iter().enumerate() {
+        for object in &component.archive().objects {
+            if let Some(id) = object.archive_info.identifier {
+                objects
+                    .entry(id)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some((index, object)));
+            }
+        }
+    }
+    let lookup = |id, budget: &mut TransactionBudget| {
+        budget.charge(LimitKind::Components, components.len())?;
+        budget.charge(LimitKind::WireWork, components.len())?;
+        objects
+            .get(&id)
+            .copied()
+            .flatten()
+            .ok_or(Error::InvalidSource)
+    };
     let mut records = Vec::new();
     for (section_index, section_id) in section_ids.into_iter().enumerate() {
-        let section_object = unique_object(source, section_id, budget)?;
+        let (_, section_object) = lookup(section_id, budget)?;
         let section_payload = unique_message(section_object, SECTION_MESSAGE_TYPE)?;
         let archive_limits = source
             .state
@@ -1337,7 +1365,7 @@ fn discover_slots(
             };
             let template_id = template_ref.identifier().get();
             validate_declared_reference(section_object, template_id, section_field, budget)?;
-            let template_object = unique_object(source, template_id, budget)?;
+            let (_, template_object) = lookup(template_id, budget)?;
             let template_payload = unique_message(template_object, SECTION_TEMPLATE_MESSAGE_TYPE)?;
             let template_options = template_decode_options(source, template_payload, budget)?;
             budget.observe(
@@ -1367,7 +1395,7 @@ fn discover_slots(
                         template_field,
                         budget,
                     )?;
-                    let storage_object = unique_object(source, storage_id, budget)?;
+                    let (component_index, storage_object) = lookup(storage_id, budget)?;
                     let payload =
                         super::unique_text_payload(&storage_object.messages, nonzero(storage_id)?)
                             .map_err(map_package_error)?;
@@ -1392,6 +1420,9 @@ fn discover_slots(
                     if !allow_markers {
                         validate_authored(&text)?;
                     }
+                    // Preserve the component lookup charges of the selector.
+                    budget.charge(LimitKind::Components, components.len())?;
+                    budget.charge(LimitKind::WireWork, components.len())?;
                     let public = HeaderFooterSelector::new(
                         SectionSelector::index(section_index),
                         template,
@@ -1408,7 +1439,7 @@ fn discover_slots(
                             section_id,
                             template_id,
                             storage_id,
-                            component_index: component_index(source, storage_id, budget)?,
+                            component_index,
                         },
                         text,
                     });
@@ -1573,24 +1604,6 @@ fn unique_object<'source>(
     found.ok_or(Error::InvalidSource)
 }
 
-fn component_index(
-    source: &Package,
-    identifier: u64,
-    budget: &mut TransactionBudget,
-) -> Result<usize, Error> {
-    let mut found = None;
-    for (index, component) in source.state.source.components().iter().enumerate() {
-        budget.charge(LimitKind::Components, 1)?;
-        budget.charge(LimitKind::WireWork, 1)?;
-        if component.archive().object(identifier).is_some() {
-            if found.replace(index).is_some() {
-                return Err(Error::InvalidSource);
-            }
-        }
-    }
-    found.ok_or(Error::InvalidSource)
-}
-
 fn component_name_for_object(
     source: &Package,
     identifier: u64,
@@ -1692,52 +1705,32 @@ fn reject_unattributed_storage_owners(
     records: &[SlotRecord],
     budget: &mut TransactionBudget,
 ) -> Result<(), Error> {
+    let storages: HashSet<_> = records.iter().map(|r| r.resolved.storage_id).collect();
+    let edges: HashSet<_> = records
+        .iter()
+        .map(|r| (r.resolved.template_id, r.resolved.storage_id))
+        .collect();
     for component in source.state.source.components().iter() {
         for object in &component.archive().objects {
             let owner = object.archive_info.identifier.unwrap_or(0);
-            for message_info in &object.archive_info.message_infos {
-                for target in &message_info.object_references {
-                    budget.charge(LimitKind::WireWork, records.len())?;
-                    let allowed = records
-                        .iter()
-                        .any(|record| record.resolved.storage_id == *target);
-                    let expected = records.iter().any(|record| {
-                        record.resolved.template_id == owner
-                            && record.resolved.storage_id == *target
-                    });
-                    if allowed && !expected {
-                        return Err(Error::Refused(Refusal::UnsupportedDependency));
-                    }
-                }
-                for target in &message_info.data_references {
-                    budget.charge(LimitKind::WireWork, records.len())?;
-                    if records
-                        .iter()
-                        .any(|record| record.resolved.storage_id == *target)
-                    {
-                        return Err(Error::Refused(Refusal::UnsupportedDependency));
-                    }
-                }
-                for field in &message_info.field_infos {
-                    for target in &field.object_references {
-                        budget.charge(LimitKind::WireWork, records.len())?;
-                        let allowed = records
+            for message in &object.archive_info.message_infos {
+                let references =
+                    std::iter::once((&message.object_references, &message.data_references)).chain(
+                        message
+                            .field_infos
                             .iter()
-                            .any(|record| record.resolved.storage_id == *target);
-                        let expected = records.iter().any(|record| {
-                            record.resolved.template_id == owner
-                                && record.resolved.storage_id == *target
-                        });
-                        if allowed && !expected {
+                            .map(|field| (&field.object_references, &field.data_references)),
+                    );
+                for (objects, data) in references {
+                    for target in objects {
+                        budget.charge(LimitKind::WireWork, records.len())?;
+                        if storages.contains(target) && !edges.contains(&(owner, *target)) {
                             return Err(Error::Refused(Refusal::UnsupportedDependency));
                         }
                     }
-                    for target in &field.data_references {
+                    for target in data {
                         budget.charge(LimitKind::WireWork, records.len())?;
-                        if records
-                            .iter()
-                            .any(|record| record.resolved.storage_id == *target)
-                        {
+                        if storages.contains(target) {
                             return Err(Error::Refused(Refusal::UnsupportedDependency));
                         }
                     }
@@ -1773,7 +1766,10 @@ fn reject_metadata_storage_owners(
     )?;
     let mut visitor = MetadataOwnership {
         source,
-        records,
+        records: records
+            .iter()
+            .map(|record| (record.resolved.storage_id, record))
+            .collect(),
         unsupported: false,
     };
     let inspection = package_metadata_codec::inspect_package_metadata_with_visitor(

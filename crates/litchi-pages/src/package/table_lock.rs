@@ -692,6 +692,7 @@ fn native_body_table_targets_with_budget_mode(
         budget,
         allow_empty,
         Some(package),
+        None,
     )
 }
 
@@ -706,8 +707,32 @@ pub(crate) fn body_table_targets_from_components_with_budget(
     budget: &mut WireBudget,
 ) -> Result<Vec<BodyTableTarget>, Error> {
     native_body_table_targets_from_components_with_budget_mode(
-        components, limits, budget, false, None,
+        components, limits, budget, false, None, None,
     )
+}
+
+/// The mixed-content read knows which attachment positions own tables.
+/// Still validate all attachment declarations and marker positions before
+/// selecting any table. Editing retains its stricter table-only contract.
+pub(super) fn inline_tables(
+    package: &Package,
+    budget: &mut WireBudget,
+    positions: &std::collections::HashSet<usize>,
+) -> Result<Vec<BodyTableTarget>, Error> {
+    let source = physical_source(package)?;
+    budget.charge_source_catalog(source)?;
+    let targets = native_body_table_targets_from_components_with_budget_mode(
+        source.components(),
+        source.limits(),
+        budget,
+        true,
+        Some(package),
+        Some(positions),
+    )?;
+    if targets.len() != positions.len() {
+        return Err(Error::InvalidSource);
+    }
+    Ok(targets)
 }
 
 fn native_body_table_targets_from_components_with_budget_mode(
@@ -716,6 +741,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
     budget: &mut WireBudget,
     allow_empty: bool,
     package: Option<&Package>,
+    positions: Option<&std::collections::HashSet<usize>>,
 ) -> Result<Vec<BodyTableTarget>, Error> {
     let object_index = index_objects(components, budget)?;
     let root_component_index = components
@@ -901,21 +927,21 @@ fn native_body_table_targets_from_components_with_budget_mode(
         .map_err(|_| Error::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_attachments = Vec::new();
+    let mut seen_attachments = std::collections::HashSet::new();
     budget.charge_payload_items(entries.len())?;
     seen_attachments
         .try_reserve(entries.len())
         .map_err(|_| Error::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_drawables = Vec::new();
+    let mut seen_drawables = std::collections::HashSet::new();
     budget.charge_payload_items(entries.len())?;
     seen_drawables
         .try_reserve(entries.len())
         .map_err(|_| Error::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_models = Vec::new();
+    let mut seen_models = std::collections::HashSet::new();
     budget.charge_payload_items(entries.len())?;
     seen_models
         .try_reserve(entries.len())
@@ -929,6 +955,9 @@ fn native_body_table_targets_from_components_with_budget_mode(
         validate_body_placeholders_from_wire(body_payload, &entries, body_validation, budget)?;
     }
     for entry in entries {
+        if positions.is_some_and(|set| !set.contains(&entry.character_index)) {
+            continue;
+        }
         let Some(attachment_location) = object_index.get(&entry.identifier.get()).copied() else {
             return Err(Error::InvalidSource);
         };
@@ -942,7 +971,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         {
             return Err(Error::InvalidSource);
         }
-        seen_attachments.push(entry.identifier);
+        seen_attachments.insert(entry.identifier);
         let Some((attachment_message_index, attachment_message)) = unique_message_index(
             attachment_location.object.messages.as_slice(),
             DRAWABLE_ATTACHMENT_MESSAGE_TYPE,
@@ -966,7 +995,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         {
             return Err(Error::InvalidSource);
         }
-        seen_drawables.push(drawable_identifier);
+        seen_drawables.insert(drawable_identifier);
         let Some((message_index, message)) =
             unique_table_info(drawable_location.object.messages.as_slice(), budget)?
         else {
@@ -1006,7 +1035,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         {
             return Err(Error::InvalidSource);
         }
-        seen_models.push(model_identifier);
+        seen_models.insert(model_identifier);
         let (table_name, table_rows, table_columns) =
             decode_table_model_facts(budget, &model_message.data)?;
         let table_position = targets.len();

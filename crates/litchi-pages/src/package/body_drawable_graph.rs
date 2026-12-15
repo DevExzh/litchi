@@ -1090,7 +1090,7 @@ pub(crate) fn map_core_error(error: litchi_iwa_core::Error) -> GraphError {
 
 const IMAGE_MESSAGE_TYPE: u32 = 3_005;
 const MOVIE_MESSAGE_TYPE: u32 = 3_007;
-const SHAPE_INFO_MESSAGE_TYPE: u32 = 2_011;
+pub(super) const SHAPE_INFO_MESSAGE_TYPE: u32 = 2_011;
 const WRAPPED_DRAWABLE_FIELD: u32 = 1;
 const DRAWABLE_PARENT_FIELD: u32 = 2;
 const DRAWABLE_PENCIL_ANNOTATIONS_FIELD: u32 = 9;
@@ -1205,6 +1205,28 @@ pub(crate) fn select_drawable<'a>(
         }));
     }
     Ok(None)
+}
+
+/// Require the same storage and parent links as the text-box selector.
+pub(super) fn inline_text_storage(
+    payload: &[u8],
+    body: NonZeroU64,
+    budget: &mut Budget,
+) -> GraphResult<Option<NonZeroU64>> {
+    let Some(storage) = shape_storage(payload, true, budget)? else {
+        return Ok(None);
+    };
+    let drawable = drawable_payload(
+        DrawableSelector::TextBox(litchi_core::Position::new(0)),
+        payload,
+        budget,
+    )?;
+    let view = budget.parse(drawable, 3)?;
+    let parent = unique_field(&view, DRAWABLE_PARENT_FIELD, 2)?.ok_or(GraphError::InvalidSource)?;
+    if parse_reference(parent.payload(), budget)? != body {
+        return Err(GraphError::InvalidSource);
+    }
+    Ok(Some(storage))
 }
 
 /// The `TSD.DrawableArchive` of a drawable message: field 1 of an

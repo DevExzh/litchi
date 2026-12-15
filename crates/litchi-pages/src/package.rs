@@ -61,6 +61,7 @@ mod locale;
 pub(crate) mod metadata_edit;
 mod movie_playback;
 pub(crate) mod page_layout;
+mod projection;
 mod save;
 pub(crate) mod section_background;
 pub(crate) mod section_lifecycle;
@@ -973,14 +974,16 @@ impl Package {
         directory::save_bundle(&self.state.source, path.as_ref())
     }
 
-    /// Render all native Pages text through the immutable semantic snapshot.
+    /// Render body text, keeping the original markers and including readable
+    /// inline tables, text boxes, notes and header/footer slots. Unsupported
+    /// attachment graphs do not hide the independently readable body.
     ///
     /// # Errors
     ///
     /// This infallible projection is retained in a result for uniform
     /// document-reader ergonomics across formats.
     pub fn text(&self) -> PackageResult<String> {
-        Ok(self.state.document.plain_text())
+        Ok(self.project_text())
     }
 
     /// Borrow semantic Pages sections in stable source order.
@@ -1968,24 +1971,41 @@ fn project_body_footnotes_with_budget(
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_references = Vec::new();
+    let mut seen_references = std::collections::HashSet::new();
     seen_references
-        .try_reserve_exact(entries.len())
+        .try_reserve(entries.len())
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_storages = Vec::new();
+    let mut seen_storages = std::collections::HashSet::new();
     seen_storages
-        .try_reserve_exact(entries.len())
+        .try_reserve(entries.len())
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_markers = Vec::new();
+    let mut seen_markers = std::collections::HashSet::new();
     seen_markers
-        .try_reserve_exact(entries.len())
+        .try_reserve(entries.len())
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
+    if entries.is_empty() {
+        return Ok(footnotes);
+    }
+    // Reference, storage and marker lookups share one source-order index.
+    let mut objects = std::collections::HashMap::new();
+    for component in components.iter() {
+        let count = component.archive().objects.len();
+        objects
+            .try_reserve(count)
+            .map_err(|_| PackageError::Allocation { amount: count })?;
+        for object in &component.archive().objects {
+            if let Some(id) = object.archive_info.identifier {
+                objects.entry(id).or_insert(object);
+            }
+        }
+    }
+    let mut units = body_storage.text().encode_utf16().enumerate();
     let mut previous_position = None;
     for entry in entries {
         if previous_position.is_some_and(|previous| previous >= entry.character_index) {
@@ -2002,10 +2022,15 @@ fn project_body_footnotes_with_budget(
             ))
             .into());
         }
-        seen_references.push(entry.identifier);
-        validate_body_footnote_anchor(body_storage.text(), body_identifier, entry.character_index)?;
+        seen_references.insert(entry.identifier);
+        let at = entry.character_index as usize;
+        if units.find(|(offset, _)| *offset == at) != Some((at, FOOTNOTE_ANCHOR_UNIT)) {
+            return Err(PackageError::InvalidFormat(format!(
+                "Pages body object {body_identifier} has no U+000E footnote anchor at UTF-16 index {at}"
+            )).into());
+        }
         let (footnote, storage_identifier, marker_identifier) =
-            project_one_body_footnote(components, limits, max_text_bytes, entry, semantic_budget)?;
+            project_one_body_footnote(&objects, limits, max_text_bytes, entry, semantic_budget)?;
         if entry.identifier == storage_identifier
             || entry.identifier == marker_identifier
             || seen_storages.contains(&storage_identifier)
@@ -2016,8 +2041,8 @@ fn project_body_footnotes_with_budget(
             )
             .into());
         }
-        seen_storages.push(storage_identifier);
-        seen_markers.push(marker_identifier);
+        seen_storages.insert(storage_identifier);
+        seen_markers.insert(marker_identifier);
         footnotes.push(footnote);
     }
     Ok(footnotes)
@@ -2080,13 +2105,13 @@ fn footnote_table_entries(
 }
 
 fn project_one_body_footnote(
-    components: &ComponentCatalog,
+    objects: &std::collections::HashMap<u64, &litchi_iwa_core::ArchiveObject>,
     limits: Limits,
     max_text_bytes: usize,
     entry: NativeFootnoteReference,
     semantic_budget: &mut FootnoteSemanticBudget,
 ) -> Result<(Footnote, NonZeroU64, NonZeroU64), BodyStorageDecodeError> {
-    let reference_object = find_object(components, entry.identifier.get()).ok_or_else(|| {
+    let reference_object = objects.get(&entry.identifier.get()).ok_or_else(|| {
         PackageError::InvalidFormat(format!(
             "Pages footnote reference object {} is missing",
             entry.identifier
@@ -2126,7 +2151,7 @@ fn project_one_body_footnote(
                 entry.identifier
             ))
         })?;
-    let storage_object = find_object(components, storage_identifier.get()).ok_or_else(|| {
+    let storage_object = objects.get(&storage_identifier.get()).ok_or_else(|| {
         PackageError::InvalidFormat(format!(
             "Pages footnote storage object {} is missing",
             storage_identifier
@@ -2142,7 +2167,7 @@ fn project_one_body_footnote(
     let storage_payload = unique_text_payload(&storage_object.messages, storage_identifier)?;
     let marker_identifier =
         footnote_marker_identifier(storage_payload, storage_identifier, limits)?;
-    let marker_object = find_object(components, marker_identifier.get()).ok_or_else(|| {
+    let marker_object = objects.get(&marker_identifier.get()).ok_or_else(|| {
         PackageError::InvalidFormat(format!(
             "Pages footnote marker object {} is missing",
             marker_identifier
