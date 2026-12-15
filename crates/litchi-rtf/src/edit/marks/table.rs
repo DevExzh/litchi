@@ -123,10 +123,10 @@ impl Rows {
                 },
                 Token::Control(ControlWord::TableRow) => {
                     let mut def = current.take().ok_or_else(refuse)?;
-                    if depth != 1 || def.cells.is_empty() {
-                        return Err(refuse());
-                    }
-                    def.controls.end = index;
+                    // The terminator can have its own character formatting
+                    // group. The row definition ends at its final cell edge,
+                    // before any of the cell stories and the row terminator.
+                    def.controls.end = *def.cells.last().ok_or_else(refuse)?;
                     definitions.push(def);
                 },
                 _ => {},

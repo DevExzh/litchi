@@ -177,3 +177,22 @@ fn a_late_refusal_discards_earlier_edits() {
     assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
     assert_eq!(file.to_bytes().unwrap(), before.as_bytes());
 }
+
+#[test]
+fn producer_wrappers_and_document_defaults_stay_outside_the_splices() {
+    let before = source(1252, "")
+        .replace(r"\sectd", r"\ltrsect\pgndec\sectd\ltrsect\pgndec")
+        .replace(r"{\field", r"{{\field")
+        .replace(r"{\pict", r"}{\pict")
+        .replace(r"\row", r"{\fs20 \row }");
+    let file = open_bytes(before.as_bytes().to_vec()).unwrap();
+    for &(path, key, value) in EDITS {
+        let edited = file
+            .set(path, Props::new().with(Key::wire(key), value))
+            .unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        assert!(bytes.starts_with(br"{\rtf1\ansi\ansicpg1252\ltrsect\pgndec\sectd"));
+        assert!(String::from_utf8_lossy(&bytes).contains(r"{\fs20 \row }"));
+        check(&open_bytes(bytes).unwrap(), path, key, value);
+    }
+}

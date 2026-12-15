@@ -1132,26 +1132,31 @@ fn section_splices(
     let mut inserts = String::new();
     for value in values {
         let (control, family) = section_control(*value);
-        if matches!(
+        let explicit = matches!(
             value,
             SectionValue::ColumnSeparator(_)
                 | SectionValue::PageStart(_)
                 | SectionValue::Direction(_)
                 | SectionValue::PageNumberFormat(_)
-        ) {
+        );
+        // A producer may put document defaults before the section reset.
+        // New per-section settings must leave those defaults alone.
+        let controls = if explicit {
+            controls
+                .split_at(controls.partition_point(|(_, span)| span.start < anchor))
+                .1
+        } else {
+            controls.as_slice()
+        };
+        if explicit {
             let mut starts = 0;
             let mut others = 0;
-            for (name, span) in &controls {
+            for (name, _) in controls {
                 if family.contains(&name.as_slice()) {
                     if name == b"pgnstarts" {
                         starts += 1;
                     } else {
                         others += 1;
-                    }
-                    if span.start < anchor {
-                        return Err(Error::unsupported_source(
-                            "RTF section controls precede their definition",
-                        ));
                     }
                 }
             }
@@ -1162,7 +1167,7 @@ fn section_splices(
             }
         }
         let mut placed = false;
-        for (name, range) in &controls {
+        for (name, range) in controls {
             if family.contains(&name.as_slice()) {
                 let spaced = bytes.get(range.end.wrapping_sub(1)) == Some(&b' ');
                 let replacement = if placed || control.is_empty() {

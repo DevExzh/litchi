@@ -3,6 +3,19 @@
 use super::{Error, Group, Mark, Package, Source, Splice};
 
 impl Source<'_> {
+    /// A field can have an extra pair of braces between it and the body.
+    /// Only whitespace and opening braces may precede it in that wrapper.
+    fn plain_body_wrapper(&self, group: &Group) -> bool {
+        if group.depth == 1 {
+            return true;
+        }
+        self.groups
+            .iter()
+            .find(|outer| outer.depth == 1 && outer.open < group.open && group.close < outer.close)
+            .and_then(|outer| self.bytes().get(outer.range.start + 1..group.range.start))
+            .is_some_and(|prefix| prefix.iter().all(|b| b.is_ascii_whitespace() || *b == b'{'))
+    }
+
     /// Require a bijection with the retained collection. In particular, a
     /// lookalike inside a skipped destination must never shift an ordinal.
     fn body_group(&self, name: &[u8], count: usize, index: usize) -> Result<&Group, Error> {
@@ -17,8 +30,8 @@ impl Source<'_> {
         selected
             .filter(|group| {
                 seen == count
-                    && group.depth == 1
                     && group.open < group.close
+                    && self.plain_body_wrapper(group)
                     && group.word_span.start == group.range.start + 1
             })
             .ok_or(Error::unsupported_source(
