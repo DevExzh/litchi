@@ -519,6 +519,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
             );
         },
         MutationTargets::Destination(targets) => {
+            if props.get(crate::Key::wire("valign")).is_some() {
+                return marks::set_cells(file, targets.as_slice(), &props, limits);
+            }
             return destination::publish_texts(file, targets.as_slice(), &props, limits);
         },
         MutationTargets::Picture(_) => {
@@ -700,7 +703,8 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
         super::Kind::Paragraph if node.body_paragraph().is_some() => Some(MutationKind::Paragraph),
         super::Kind::Run => Some(MutationKind::Run),
         super::Kind::Picture => Some(MutationKind::Picture),
-        super::Kind::Section
+        super::Kind::Row
+        | super::Kind::Section
         | super::Kind::Bookmark
         | super::Kind::Field
         | super::Kind::Toc

@@ -16,6 +16,9 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
+mod table;
+pub use table::RowPatch;
+
 use std::ops::Range;
 
 use bumpalo::Bump;
@@ -276,6 +279,17 @@ impl super::Edit {
 /// One staged mark edit.
 #[derive(Debug, Clone)]
 pub(super) enum Mark {
+    Row {
+        table: usize,
+        row: usize,
+        patch: RowPatch,
+    },
+    Cell {
+        table: usize,
+        row: usize,
+        cell: usize,
+        alignment: crate::table::TableCellVerticalAlignment,
+    },
     FieldInstruction {
         field: usize,
         instruction: String,
@@ -303,15 +317,19 @@ pub(super) enum Mark {
 
 impl Mark {
     /// The entry the mark edits, so two marks of one entry conflict.
-    fn key(&self) -> (u8, usize) {
+    fn key(&self) -> (u8, usize, usize, usize) {
         match self {
-            Self::FieldInstruction { field, .. } => (0, *field),
+            Self::FieldInstruction { field, .. } => (0, *field, 0, 0),
             Self::BookmarkName { bookmark, .. } | Self::RemoveBookmark { bookmark } => {
-                (1, *bookmark)
+                (1, *bookmark, 0, 0)
             },
-            Self::InsertBookmark { paragraph, .. } => (2, *paragraph),
-            Self::ParagraphTabs { paragraph, .. } => (3, *paragraph),
-            Self::SectionValues { section, .. } => (4, *section),
+            Self::InsertBookmark { paragraph, .. } => (2, *paragraph, 0, 0),
+            Self::ParagraphTabs { paragraph, .. } => (3, *paragraph, 0, 0),
+            Self::SectionValues { section, .. } => (4, *section, 0, 0),
+            Self::Row { table, row, .. } => (5, *table, *row, 0),
+            Self::Cell {
+                table, row, cell, ..
+            } => (6, *table, *row, *cell),
         }
     }
 
@@ -323,6 +341,8 @@ impl Mark {
                 name.len().saturating_mul(2)
             },
             Self::RemoveBookmark { .. } => 0,
+            Self::Row { .. } => 32,
+            Self::Cell { .. } => 12,
             Self::ParagraphTabs { stops, .. } => stops.len().saturating_mul(24),
             Self::SectionValues { values, .. } => values.len().saturating_mul(16),
         }
@@ -347,6 +367,26 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
     }
     let model = source.model();
     match mark {
+        Mark::Row { table, row, patch } => {
+            table::row(source, *table, *row)?;
+            if patch
+                .height
+                .is_some_and(|value| !(1..=31680).contains(&value))
+                || *patch == RowPatch::default()
+            {
+                return Err(Error::unsupported_source(
+                    "RTF row layout needs a property and heights from 1 to 31680 twips",
+                ));
+            }
+        },
+        Mark::Cell {
+            table, row, cell, ..
+        } => {
+            table::row(source, *table, *row)?
+                .cells()
+                .get(*cell)
+                .ok_or(Error::DestinationOutOfRange("table cell"))?;
+        },
         Mark::FieldInstruction { field, instruction } => {
             if source.fields().get(*field).is_none() {
                 return Err(Error::DestinationOutOfRange("field"));
@@ -538,6 +578,62 @@ impl<'s> Source<'s> {
 
     fn bytes(&self) -> &'s [u8] {
         self.input.as_bytes()
+    }
+
+    /// Change one direct control in a bounded group or definition. Child
+    /// destinations and binary tokens are opaque, even when they contain
+    /// control-like bytes. The anchor lies immediately before another control.
+    fn control_splice(
+        &self,
+        tokens: Range<usize>,
+        anchor: usize,
+        family: &[&[u8]],
+        mut value: String,
+        out: &mut Vec<Splice>,
+    ) -> Result<(), Error> {
+        let mut depth = 0usize;
+        let mut found = None;
+        for index in tokens {
+            match &self.tokens[index] {
+                Token::OpenBrace => depth += 1,
+                Token::CloseBrace => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or(Error::unsupported_source("unbalanced RTF definition"))?
+                },
+                Token::Control(_) if depth == 0 => {
+                    let span = &self.spans[index];
+                    let raw = &self.bytes()[span.clone()];
+                    if family.contains(&control_name(raw)) && found.replace(span.clone()).is_some()
+                    {
+                        return Err(Error::unsupported_source(
+                            "repeated RTF controls make the edit ambiguous",
+                        ));
+                    }
+                },
+                _ => {},
+            }
+        }
+        if depth != 0 {
+            return Err(Error::unsupported_source(
+                "RTF definition crosses a group boundary",
+            ));
+        }
+        let range = found.unwrap_or(anchor..anchor);
+        if !value.is_empty()
+            && (self.bytes()[range.clone()].ends_with(b" ")
+                || self
+                    .bytes()
+                    .get(range.end)
+                    .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-'))
+        {
+            value.push(' ');
+        }
+        out.push(Splice {
+            range,
+            bytes: value,
+        });
+        Ok(())
     }
 
     /// The groups whose first control word is `word`, in source order.
@@ -1132,8 +1228,16 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let source = Source::new(package, input, &arena)?;
     let mut splices = Vec::new();
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
+    let mut rows = None;
     for mark in marks {
         match mark {
+            Mark::Row { .. } | Mark::Cell { .. } => {
+                let rows = match &rows {
+                    Some(rows) => rows,
+                    None => rows.insert(table::Rows::locate(&source, package)?),
+                };
+                rows.splice(&source, package, mark, &mut splices)?;
+            },
             Mark::FieldInstruction { field, instruction } => {
                 let group = field_group(&source, package, *field)?;
                 splices.push(Splice {
@@ -1374,12 +1478,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("an RTF section does not read back as staged");
         }
     }
-    let same_tables = source.tables().len() == candidate.tables().len()
-        && source
-            .tables()
-            .iter()
-            .zip(candidate.tables())
-            .all(|(left, right)| format!("{left:?}") == format!("{right:?}"));
+    let same_tables = table::verify(source, candidate, marks);
     let same = same_tables
         && source.pictures().len() == candidate.pictures().len()
         && source.shapes().len() == candidate.shapes().len()

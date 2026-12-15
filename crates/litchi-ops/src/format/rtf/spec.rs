@@ -631,17 +631,16 @@ pub(crate) const TABLE_PROPS: &[PropSpec] = &[
 
 /// Row properties, in node property-table order.
 pub(crate) const ROW_PROPS: &[PropSpec] = &[
-    prop("header", ValueType::Bool, Access::READ),
-    prop("cantSplit", ValueType::Bool, Access::READ),
-    prop("height", ValueType::Length(SPACING), Access::READ),
+    prop("header", ValueType::Bool, READ_SET),
+    prop("cantSplit", ValueType::Bool, READ_SET),
+    prop("height", ValueType::Length(SPACING), READ_SET),
 ];
 
-/// Cell properties, in node property-table order. Only the text is writable:
-/// the native destination editor replaces the cell's text story exactly.
+/// Cell properties, in node property-table order.
 pub(crate) const CELL_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET),
     prop("width", ValueType::Length(SIGNED_POINTS), Access::READ),
-    prop("valign", ValueType::Token(&VALIGN), Access::READ),
+    prop("valign", ValueType::Token(&VALIGN), READ_SET),
     prop("vmerge", ValueType::Token(&MERGE), Access::READ),
     prop("hmerge", ValueType::Token(&MERGE), Access::READ),
 ];
@@ -1292,8 +1291,8 @@ const fn read_gap(element: &'static str) -> GapSpec {
 /// Elements the unified RTF writer sets: main-story paragraphs and runs, and
 /// the text of retained destination stories.
 pub(crate) const SETTABLE: &[&str] = &[
-    "p", "r", "tc", "header", "footer", "footnote", "endnote", "comment", "section", "bookmark",
-    "field", "toc", "tab",
+    "p", "r", "tr", "tc", "header", "footer", "footnote", "endnote", "comment", "section",
+    "bookmark", "field", "toc", "tab",
 ];
 /// Elements the unified RTF writer creates: paragraphs (under the body)
 /// and runs. The body itself is a parent, never added.
@@ -1429,7 +1428,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "cell",
         "native-source-closure",
         TABLE_EDITOR,
-        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell properties other than `text` are read-only",
+        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat row with explicit cell boundaries",
     ),
     operation_gap(
         "add",
@@ -1450,7 +1449,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "table",
         "native-table-structure",
         TABLE_EDITOR,
-        "table and row properties are read-only",
+        "table dimensions are read-only. Row layout requires a single flat definition with explicit cell boundaries",
     ),
     operation_gap(
         "add",

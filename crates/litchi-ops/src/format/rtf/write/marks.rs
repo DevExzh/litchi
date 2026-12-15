@@ -27,6 +27,7 @@ use crate::value::Scalar;
 /// One native entry selected by a mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Target {
+    Row(usize, usize),
     Section(usize),
     Bookmark(usize),
     Field(usize),
@@ -39,6 +40,7 @@ impl Target {
     /// The native entry `node` stands for, if any.
     pub(super) fn of(node: &Node<'_>) -> Option<Self> {
         Some(match node.item {
+            Item::Row { table, row, .. } => Self::Row(table, row),
             Item::Section { index, .. } => Self::Section(index),
             Item::Bookmark { index, .. } => Self::Bookmark(index),
             Item::Field { index, .. } if node.element_kind() == Kind::Toc => Self::Toc(index),
@@ -54,6 +56,7 @@ impl Target {
             Self::Bookmark(_) => 1,
             Self::Field(_) | Self::Toc(_) => 2,
             Self::Tab(..) => 3,
+            Self::Row(..) => 4,
         }
     }
 }
@@ -62,7 +65,7 @@ pub(super) fn append(targets: &mut Vec<Target>, node: &Node<'_>, maximum: usize)
     let target = Target::of(node).ok_or_else(|| {
         Error::new(
             Code::UnsupportedType,
-            "RTF mark mutations target sections, bookmarks, fields, tables of contents and tab stops",
+            "the RTF element has no editable source controls",
         )
         .with_format(FileFormat::Rtf)
     })?;
@@ -71,7 +74,7 @@ pub(super) fn append(targets: &mut Vec<Target>, node: &Node<'_>, maximum: usize)
     {
         return Err(Error::new(
             Code::UnsupportedType,
-            "RTF mutations cannot mix section, bookmark, field and tab targets",
+            "RTF mutations cannot mix different kinds of source controls",
         )
         .with_format(FileFormat::Rtf));
     }
@@ -470,6 +473,71 @@ fn publish(
     })
 }
 
+pub(super) fn set_cells(
+    file: &Rtf,
+    targets: &[super::destination::Target],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    use litchi_rtf::table::TableCellVerticalAlignment as Alignment;
+    if props.len() != 1
+        || targets
+            .iter()
+            .any(|target| !matches!(target, super::destination::Target::Cell(..)))
+    {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "set RTF cell alignment separately from story text",
+        )
+        .with_format(FileFormat::Rtf));
+    }
+    let value = props
+        .get(crate::Key::wire("valign"))
+        .ok_or_else(|| invalid("valign", "missing cell alignment"))?;
+    let alignment = match token(spec::CELL_PROPS, "valign", value)? {
+        "center" => Alignment::Center,
+        "bottom" => Alignment::Bottom,
+        _ => Alignment::Top,
+    };
+    publish(file, targets.len(), limits, |edit| {
+        for &target in targets {
+            if let super::destination::Target::Cell(table, row, cell) = target {
+                edit.set_cell_alignment(table, row, cell, alignment)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn row_patch(props: &Props<'_>) -> Result<litchi_rtf::edit::RowPatch> {
+    let specs = spec::ROW_PROPS;
+    admit_keys(props, specs, false)?;
+    let flag = |key| {
+        props
+            .get(crate::Key::wire(key))
+            .map(|value| boolean(specs, key, value))
+            .transpose()
+    };
+    let height = props
+        .get(crate::Key::wire("height"))
+        .map(|value| {
+            let height = twips(specs, "height", value)?;
+            if !(1..=litchi_rtf::table::MAX_TABLE_GEOMETRY_TWIPS).contains(&height) {
+                return Err(invalid(
+                    "height",
+                    "RTF row height must be between 1 and 31680 twips",
+                ));
+            }
+            Ok(height as u16)
+        })
+        .transpose()?;
+    Ok(litchi_rtf::edit::RowPatch {
+        header: flag("header")?,
+        keep_together: flag("cantSplit")?,
+        height,
+    })
+}
+
 /// Set `props` on every selected entry in one native edit.
 pub(super) fn set(
     file: &Rtf,
@@ -504,6 +572,17 @@ pub(super) fn set(
             publish(file, plans.len(), limits, |edit| {
                 for (paragraph, stops) in &plans {
                     edit.set_paragraph_tab_stops(*paragraph, stops)?;
+                }
+                Ok(())
+            })
+        },
+        Some(Target::Row(..)) => {
+            let patch = row_patch(props)?;
+            publish(file, targets.len(), limits, |edit| {
+                for &target in targets {
+                    if let Target::Row(table, row) = target {
+                        edit.set_row_layout(table, row, patch)?;
+                    }
                 }
                 Ok(())
             })

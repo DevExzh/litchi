@@ -377,8 +377,15 @@ pub(crate) fn direct_candidate(target: &TargetArg<'_>, props: &Props<'_>) -> Res
     let Some(target) = direct_target(path) else {
         return Ok(false);
     };
-    let _ = (target, props);
-    Ok(true)
+    Ok(!layout_edit(target, props))
+}
+
+// A change to the row definition must flush any pending story text edits.
+fn layout_edit(target: Target, props: &Props<'_>) -> bool {
+    matches!(
+        target,
+        Target::DestinationPath(super::destination::DirectPath::Cell(..))
+    ) && props.get(crate::Key::wire("valign")).is_some()
 }
 
 impl Run {
@@ -444,6 +451,9 @@ impl Run {
         let Some(target) = direct_target(path) else {
             return Ok(None);
         };
+        if layout_edit(target, props) {
+            return Ok(None);
+        }
         if self.limits.max_expanded_targets() < 1 {
             return Err(TransactionError::Limit {
                 kind: LimitKind::ExpandedTargets,

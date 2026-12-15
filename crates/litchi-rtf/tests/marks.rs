@@ -272,3 +272,30 @@ fn section_numbering_replaces_one_family_and_leaves_destinations_intact() {
             .is_err()
     );
 }
+
+#[test]
+fn flat_row_and_cell_splices_preserve_exact_height_mode_and_siblings() {
+    use litchi_rtf::edit::RowPatch;
+    use litchi_rtf::table::TableCellVerticalAlignment;
+    let package = Package::from_bytes(br"{\rtf1\ansi\trowd\trhdr\trrh-240\cellx1000\clvertalt\cellx2000\pard\intbl a\cell b\cell\row}").unwrap();
+    let mut edit = package.edit();
+    edit.set_row_layout(
+        0,
+        0,
+        RowPatch {
+            header: Some(false),
+            keep_together: Some(true),
+            height: Some(360),
+        },
+    )
+    .unwrap();
+    edit.set_cell_alignment(0, 0, 1, TableCellVerticalAlignment::Center)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_one_splice(
+        &bytes(&package),
+        &bytes(commit.package()),
+        r"\trhdr\trrh-240\cellx1000\clvertalt",
+        r"\trkeep\trrh-360\cellx1000\clvertalc",
+    );
+}

@@ -314,7 +314,7 @@ fn unsupported_story_writes_are_typed_refusals() {
     assert_eq!(
         refusal(source.set(
             "/body/tbl[1]/tr[1]/tc[1]",
-            props! {litchi_ops::Key::wire("valign") => "top"}
+            props! {litchi_ops::Key::wire("width") => "12pt"}
         )),
         Code::UnsupportedCapability
     );
@@ -685,4 +685,46 @@ fn picture_removal_runs_split_at_the_native_cap() {
         commit.file().to_bytes().unwrap(),
         sequential.to_bytes().unwrap()
     );
+}
+
+#[test]
+fn table_layout_survives_text_edits_and_undo() {
+    let file = file();
+    let row = "/body/tbl[1]/tr[2]";
+    let cell = "/body/tbl[1]/tr[2]/tc[1]";
+    let commit = file.edit(|edit| {
+        edit.set(row, props! { litchi_ops::Key::wire("header") => true, litchi_ops::Key::wire("cantSplit") => true, litchi_ops::Key::wire("height") => "24pt" })?;
+        edit.set(cell, props! { litchi_ops::Key::wire("text") => "new" })?;
+        edit.set(cell, props! { litchi_ops::Key::wire("valign") => "bottom" })?;
+        Ok(())
+    }).unwrap();
+    let after = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&after, cell), "new");
+    assert_eq!(property(&after, cell, "valign").unwrap(), "bottom");
+    assert_eq!(property(&after, row, "height").unwrap(), "24pt");
+    for key in ["header", "cantSplit"] {
+        assert_eq!(property(&after, row, key).unwrap(), "true");
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        input().as_bytes()
+    );
+    for (path, key, value) in [
+        (row, "height", "0pt"),
+        (row, "height", "1585pt"),
+        (row, "header", "maybe"),
+        (row, "cantSplit", "maybe"),
+        (cell, "valign", "left"),
+    ] {
+        let error = file
+            .set(path, props! {litchi_ops::Key::wire(key) => value})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{key}: {error}");
+    }
 }
