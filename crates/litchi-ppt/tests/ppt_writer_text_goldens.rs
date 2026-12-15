@@ -223,6 +223,25 @@ fn mixed_slide_children() -> Vec<u8> {
     written(writer)
 }
 
+#[test]
+fn slide_show_and_header_records_precede_the_drawing() {
+    use litchi_ppt::RecordType::{HeadersFooters, PPDrawing, SSSlideInfoAtom, SlideAtom};
+    let package = litchi_ppt::Package::from_bytes(&mixed_slide_children()).unwrap();
+    let presentation = package.presentation().unwrap();
+    for (position, prefix) in [
+        &[SlideAtom, SSSlideInfoAtom, HeadersFooters, PPDrawing][..],
+        &[SlideAtom, SSSlideInfoAtom, PPDrawing],
+        &[SlideAtom, PPDrawing],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let slide = presentation.slide_at(position).unwrap().unwrap();
+        let kinds = slide.record().children.iter().map(|r| r.record_type);
+        assert!(kinds.take(prefix.len()).eq(prefix.iter().copied()));
+    }
+}
+
 static NEXT_FILE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn saved_with_notes() -> Vec<u8> {
@@ -304,7 +323,7 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "mixed_slide_children",
             mixed_slide_children,
-            "19dd1180f48e89b4f63828224bc42fef341f0b7d02e103e3352279319c164b1b",
+            "512ca3b65734f6f5368928f6bdbb1212d1a08116f75de670a8c89a69e9677ea6",
         ),
         (
             "saved_with_notes",

@@ -1,6 +1,7 @@
 //! Strict decoding, lossless splicing and canonical encoding of the
 //! extended-properties part.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use litchi_core::xml::ReaderOrigin;
@@ -58,7 +59,8 @@ enum RootEnd {
 /// its lexical space, [`Error::Xml`] for malformed XML, and [`Error::Limit`]
 /// when a bound is exceeded.
 pub(crate) fn decode(xml: &[u8]) -> Result<Props> {
-    Ok(scan(xml)?.props)
+    let (props, _, _) = scan(xml, None)?;
+    Ok(props)
 }
 
 /// Rewrite `xml` so it decodes to `target`, touching only the scalar
@@ -98,10 +100,17 @@ impl SplicePlan {
 }
 
 pub(crate) fn plan_splice(xml: &[u8], target: &Props) -> Result<Option<SplicePlan>> {
-    let layout = scan(xml)?;
-    if layout.props == *target {
+    let mut elements = Vec::new();
+    let (props, root, root_end) = scan(xml, Some(&mut elements))?;
+    if props == *target {
         return Ok(None);
     }
+    let layout = Layout {
+        props,
+        elements,
+        root_name: root.name().as_ref().to_vec(),
+        root_end,
+    };
     let output_len = splice_len_from_layout(xml, &layout, target)?.ok_or(Error::Internal(
         "application-properties prepared-size invariant failed",
     ))?;
@@ -499,25 +508,27 @@ fn is_xml_char(character: char) -> bool {
         || matches!(u32::from(character), 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
-/// One reader event, detached from the reader's buffer.
-enum Scanned {
-    /// A start tag (`empty` for `<x/>`): whether it is in the root's
-    /// namespace (or, for the root, in an extended-properties namespace),
-    /// its local name and its qualified name.
+/// Keep the original tag until its source offsets are known. Only the two
+/// extended-properties namespaces can contribute scalar values.
+enum Scanned<'a> {
     Element {
         empty: bool,
-        namespace: Option<Vec<u8>>,
-        local: Vec<u8>,
-        name: Vec<u8>,
+        namespace: Option<&'static [u8]>,
+        tag: BytesStart<'a>,
     },
     End,
-    Text(String),
+    Text(Cow<'a, str>),
     Other,
     DocType,
     Eof,
 }
 
-fn scan(xml: &[u8]) -> Result<Layout> {
+/// Reading needs the typed values alone. Splicing also records the source
+/// spans and spelling of each scalar element.
+fn scan<'a>(
+    xml: &'a [u8],
+    mut elements: Option<&mut Vec<Element>>,
+) -> Result<(Props, BytesStart<'a>, RootEnd)> {
     if xml.len() > MAX_XML_BYTES {
         return Err(Error::Limit {
             kind: crate::LimitKind::ExtendedPropertiesXmlBytes,
@@ -534,14 +545,12 @@ fn scan(xml: &[u8]) -> Result<Layout> {
     reader.config_mut().trim_text(false);
     let origin = ReaderOrigin::of(xml);
     let mut props = Props::new();
-    let mut elements: Vec<Element> = Vec::new();
-    // The root's qualified name and namespace once read.
-    let mut root: Option<(Vec<u8>, Vec<u8>)> = None;
+    let mut root: Option<(BytesStart<'_>, &'static [u8])> = None;
     let mut root_end = None;
     let mut depth = 0usize;
     // The scalar element being read: field, start offset, start-tag end,
-    // qualified name, decoded text.
-    let mut active: Option<(Field, usize, usize, Vec<u8>, String)> = None;
+    // original start tag, decoded text.
+    let mut active: Option<(Field, usize, usize, BytesStart<'_>, String)> = None;
     let mut events = 0usize;
 
     loop {
@@ -559,8 +568,13 @@ fn scan(xml: &[u8]) -> Result<Layout> {
                 .read_resolved_event()
                 .map_err(|error| Error::Xml(format!("extended properties XML error: {error}")))?;
             let namespace = match namespace {
-                ResolveResult::Bound(Namespace(value)) => Some(value.to_vec()),
-                ResolveResult::Unbound => None,
+                ResolveResult::Bound(Namespace(value)) if value == NAMESPACE.as_bytes() => {
+                    Some(NAMESPACE.as_bytes())
+                },
+                ResolveResult::Bound(Namespace(value)) if value == STRICT_NAMESPACE.as_bytes() => {
+                    Some(STRICT_NAMESPACE.as_bytes())
+                },
+                ResolveResult::Bound(_) | ResolveResult::Unbound => None,
                 ResolveResult::Unknown(prefix) => {
                     return Err(Error::Invalid(format!(
                         "extended properties use the undeclared prefix '{}'",
@@ -568,23 +582,14 @@ fn scan(xml: &[u8]) -> Result<Layout> {
                     )));
                 },
             };
+            let empty = matches!(event, Event::Empty(_));
             match event {
-                Event::Start(element) => {
-                    validate_source_attributes(&element, reader.decoder())?;
+                Event::Start(tag) | Event::Empty(tag) => {
+                    validate_source_attributes(&tag, reader.decoder())?;
                     Scanned::Element {
-                        empty: false,
+                        empty,
                         namespace,
-                        local: element.local_name().as_ref().to_vec(),
-                        name: element.name().as_ref().to_vec(),
-                    }
-                },
-                Event::Empty(element) => {
-                    validate_source_attributes(&element, reader.decoder())?;
-                    Scanned::Element {
-                        empty: true,
-                        namespace,
-                        local: element.local_name().as_ref().to_vec(),
-                        name: element.name().as_ref().to_vec(),
+                        tag,
                     }
                 },
                 Event::End(_) => Scanned::End,
@@ -592,24 +597,26 @@ fn scan(xml: &[u8]) -> Result<Layout> {
                     let decoded = text
                         .xml_content(XmlVersion::Explicit1_0)
                         .map_err(|error| Error::Xml(error.to_string()))?;
-                    let decoded = quick_xml::escape::unescape(&decoded)
-                        .map_err(|error| Error::Xml(error.to_string()))?;
-                    let decoded = decoded.into_owned();
+                    let decoded = match quick_xml::escape::unescape(&decoded)
+                        .map_err(|error| Error::Xml(error.to_string()))?
+                    {
+                        Cow::Borrowed(_) => decoded,
+                        Cow::Owned(value) => Cow::Owned(value),
+                    };
                     validate_source_chars(&decoded, "extended properties XML text")?;
                     Scanned::Text(decoded)
                 },
                 Event::CData(text) => {
                     let decoded = text
                         .xml_content(XmlVersion::Explicit1_0)
-                        .map_err(|error| Error::Xml(error.to_string()))?
-                        .into_owned();
+                        .map_err(|error| Error::Xml(error.to_string()))?;
                     validate_source_chars(&decoded, "extended properties XML text")?;
                     Scanned::Text(decoded)
                 },
                 Event::GeneralRef(reference) => {
                     let decoded = decode_xml_reference(&reference)?;
                     validate_source_chars(&decoded, "extended properties XML text")?;
-                    Scanned::Text(decoded)
+                    Scanned::Text(Cow::Owned(decoded))
                 },
                 Event::DocType(_) => Scanned::DocType,
                 Event::Eof => Scanned::Eof,
@@ -649,18 +656,14 @@ fn scan(xml: &[u8]) -> Result<Layout> {
             Scanned::Element {
                 empty,
                 namespace,
-                local,
-                name,
+                tag,
             } if root.is_none() => {
-                let Some(namespace) = namespace.filter(|value| {
-                    value.as_slice() == NAMESPACE.as_bytes()
-                        || value.as_slice() == STRICT_NAMESPACE.as_bytes()
-                }) else {
+                let Some(namespace) = namespace else {
                     return Err(Error::Invalid(
                         "expected Properties in the extended-properties namespace".to_owned(),
                     ));
                 };
-                if local != b"Properties" {
+                if tag.local_name().as_ref() != b"Properties" {
                     return Err(Error::Invalid(
                         "expected Properties in the extended-properties namespace".to_owned(),
                     ));
@@ -670,13 +673,12 @@ fn scan(xml: &[u8]) -> Result<Layout> {
                 } else {
                     depth = 1;
                 }
-                root = Some((name, namespace));
+                root = Some((tag, namespace));
             },
             Scanned::Element {
                 empty,
                 namespace,
-                local,
-                name,
+                tag,
             } => {
                 if root_end.is_some() {
                     return Err(Error::Invalid(
@@ -688,12 +690,11 @@ fn scan(xml: &[u8]) -> Result<Layout> {
                         "an extended property holds element content".to_owned(),
                     ));
                 }
-                let field = (depth == 1
-                    && namespace.as_deref() == root.as_ref().map(|(_, root)| root.as_slice()))
-                .then(|| Field::from_local_name(&local))
-                .flatten();
+                let field = (depth == 1 && namespace == root.as_ref().map(|(_, root)| *root))
+                    .then(|| Field::from_local_name(tag.local_name().as_ref()))
+                    .flatten();
                 if let Some(field) = field {
-                    if elements.iter().any(|element| element.field == field) {
+                    if field.get(&props).is_some() {
                         return Err(Error::Invalid(format!(
                             "extended property {} is repeated",
                             field.local_name()
@@ -701,14 +702,16 @@ fn scan(xml: &[u8]) -> Result<Layout> {
                     }
                     if empty {
                         field.set_lexical(&mut props, String::new())?;
-                        elements.push(Element {
-                            field,
-                            span: start..end,
-                            content: None,
-                            name,
-                        });
+                        if let Some(elements) = &mut elements {
+                            elements.push(Element {
+                                field,
+                                span: start..end,
+                                content: None,
+                                name: tag.name().as_ref().to_vec(),
+                            });
+                        }
                     } else {
-                        active = Some((field, start, end, name, String::new()));
+                        active = Some((field, start, end, tag, String::new()));
                         depth += 1;
                     }
                 } else if !empty {
@@ -723,14 +726,16 @@ fn scan(xml: &[u8]) -> Result<Layout> {
                 }
             },
             Scanned::End => {
-                if let Some((field, element_start, content_start, name, text)) = active.take() {
+                if let Some((field, element_start, content_start, tag, text)) = active.take() {
                     field.set_lexical(&mut props, text)?;
-                    elements.push(Element {
-                        field,
-                        span: element_start..end,
-                        content: Some(content_start..start),
-                        name,
-                    });
+                    if let Some(elements) = &mut elements {
+                        elements.push(Element {
+                            field,
+                            span: element_start..end,
+                            content: Some(content_start..start),
+                            name: tag.name().as_ref().to_vec(),
+                        });
+                    }
                     depth -= 1;
                     continue;
                 }
@@ -759,7 +764,7 @@ fn scan(xml: &[u8]) -> Result<Layout> {
             Scanned::Other => {},
         }
     }
-    let (Some((root_name, _)), Some(root_end)) = (root, root_end) else {
+    let (Some((tag, _)), Some(root_end)) = (root, root_end) else {
         return Err(Error::Invalid(
             "unterminated or missing Properties root element".to_owned(),
         ));
@@ -769,12 +774,7 @@ fn scan(xml: &[u8]) -> Result<Layout> {
             "unterminated extended-properties element".to_owned(),
         ));
     }
-    Ok(Layout {
-        props,
-        elements,
-        root_name,
-        root_end,
-    })
+    Ok((props, tag, root_end))
 }
 
 fn validate_source_attributes(element: &BytesStart<'_>, decoder: Decoder) -> Result<()> {

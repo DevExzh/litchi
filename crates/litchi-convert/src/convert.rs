@@ -92,9 +92,10 @@ fn variant_for_extension(extension: &str) -> Option<FileFormat> {
 /// Whether this build can convert `from` into `to`.
 ///
 /// `false` for a pair outside one family, for the same format twice and for
-/// a pair whose Cargo feature is disabled. A pair whose converter is not
-/// implemented yet still reports `true`; it fails with
-/// [`Unsupported::NotImplemented`]. A pair involving `odt`, `rtf`, `ods` or
+/// a pair whose Cargo feature is disabled. A pair awaiting an adapter still
+/// reports `true`. Ordinary conversion returns [`Unsupported::NotImplemented`].
+/// With [`crate::OnLoss::Fail`], enabled ODS imports and conversions to or
+/// from ODP return [`Error::LossRefused`]. A pair involving `odt`, `rtf`, `ods` or
 /// `odp` needs that format's Cargo feature as well as its family's.
 #[must_use]
 pub fn is_supported(from: FileFormat, to: FileFormat) -> bool {

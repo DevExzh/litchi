@@ -69,6 +69,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hex_guid_obfuscation_matches_reversed_key_bytes() {
+        for (guid, key) in [
+            ("10101010-1010-1010-1010-101010101010", [0x10; 16]),
+            (
+                "00112233-4455-6677-8899-aaBBccDDeeFF",
+                core::array::from_fn(|i| i as u8 * 17),
+            ),
+        ] {
+            let mut data = [0x5a; 40];
+            let mut expected = data;
+            for (i, byte) in expected[..32].iter_mut().enumerate() {
+                *byte ^= key[15 - i % 16];
+            }
+            apply(&mut data, guid).expect("valid GUID");
+            assert_eq!(data, expected);
+        }
+    }
+
+    #[test]
     fn guid_api_round_trips_and_rejects_invalid_input() {
         let original = [0x5a; 32];
         let mut data = original;

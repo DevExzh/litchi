@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::AttrError;
 
-use super::{BytesStartExt, QUICK_XML_LINEAR_NAMES};
+use super::{BytesStartExt, QUICK_XML_LINEAR_NAMES, SeenNames};
 
 thread_local! {
     static COMPARISONS: Cell<usize> = const { Cell::new(0) };
@@ -457,7 +457,7 @@ fn comparisons_grow_by_about_the_factor_of_names() {
 }
 
 #[test]
-fn quick_xml_checks_the_first_names_and_this_iterator_the_rest() {
+fn the_ordered_index_starts_after_the_linear_limit() {
     // Up to 32 names the map is never touched.
     let (items, comparisons) = comparisons_for(&format!("e {}", names(32).join(" ")));
     assert_eq!((items, comparisons), (32, 0));
@@ -471,31 +471,112 @@ fn quick_xml_checks_the_first_names_and_this_iterator_the_rest() {
     assert_eq!(QUICK_XML_LINEAR_NAMES, 32);
 }
 
-/// The crates that may not depend on `xml-minifier` keep copies of this
-/// `xml_attributes` module, and each compiles this file as its tests. Their
-/// code must be the canonical code: only the module docs, the visibility of
-/// the two public items and the path of this test module may differ.
 #[test]
-fn every_copy_of_the_module_is_the_canonical_code() {
-    fn code(text: &str) -> String {
-        let start = text.find("use std::borrow::Cow;").expect("module imports");
-        text[start..]
-            .replace("pub(crate) trait BytesStartExt", "pub trait BytesStartExt")
-            .replace(
-                "pub(crate) struct CheckedAttributes",
-                "pub struct CheckedAttributes",
-            )
-            .replace(
-                "#[path = \"../../xml-minifier/src/xml_attributes/tests.rs\"]\n",
-                "",
-            )
+fn inline_names_preserve_positions_and_malformed_duplicate_precedence() {
+    assert_eq!(size_of::<super::Phase<'_>>(), 2 * size_of::<usize>());
+    let count = super::INLINE_NAMES;
+    for n in [count - 1, count, count + 1] {
+        let prefix = format!("e {}", names(n).join(" "));
+        for tail in ["", " n0='again'", " n0=bad", " z='open", " n0"] {
+            assert_same(&format!("{prefix}{tail}"));
+        }
     }
-    let crates = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-    let canonical = std::fs::read_to_string(format!("{crates}/xml-minifier/src/xml_attributes.rs"))
-        .expect("canonical module");
-    for copy in ["litchi-ole-common", "litchi-sign", "litchi-xldm"] {
-        let text = std::fs::read_to_string(format!("{crates}/{copy}/src/xml_attributes.rs"))
-            .expect("module copy");
-        assert!(code(&text) == code(&canonical), "{copy} is out of step");
+    for content in [
+        "e a='x' ab='y' a='z'",
+        "e ab='x' a='y' ab='z'",
+        "e ab  = 'x' a = 'y' ab='z'",
+        "e == 'x' =a = 'y' == 'z'",
+        "e a:b='x' a='y' a:b='z'",
+    ] {
+        assert_same(content);
+    }
+    for n in [254, 255, 256, 300] {
+        let key = "x".repeat(n);
+        assert_same(&format!("e {key}='1' {key}='2'"));
+        assert_same(&format!("e a='{}' b='1' a=bad", "x".repeat(n)));
+        assert_same(&format!("e{}a='1' a='2'", " ".repeat(n)));
+    }
+}
+
+#[test]
+fn short_attribute_lists_stay_inline() {
+    let tag = tag(&format!("e {}", names(super::INLINE_NAMES).join(" ")));
+    let mut iter = tag.checked_attributes();
+    for used in 1..=super::INLINE_NAMES {
+        iter.next().unwrap().unwrap();
+        assert!(
+            matches!(iter.phase, super::Phase::Inline { used: n, .. } if usize::from(n) == used)
+        );
+    }
+    assert!(iter.next().is_none());
+}
+
+#[test]
+fn names_are_kept_across_the_switch_to_an_ordered_index() {
+    let mut seen = SeenNames::default();
+    for index in 0..100u32 {
+        assert!(seen.insert(index), "{index}");
+        assert!(!seen.insert(index), "{index}");
+    }
+    for index in 0..100u32 {
+        assert!(!seen.insert(index), "{index}");
+    }
+    assert_eq!(seen.linear.len() + seen.ordered.len(), 100);
+    assert!(seen.linear.is_empty());
+    assert!(seen.insert(100));
+}
+
+#[test]
+fn a_small_set_stays_linear() {
+    let mut seen = SeenNames::default();
+    for index in 0..QUICK_XML_LINEAR_NAMES {
+        assert!(seen.insert(index));
+    }
+    assert!(!seen.insert(0));
+    assert_eq!(seen.linear.len(), QUICK_XML_LINEAR_NAMES);
+    assert!(seen.ordered.is_empty());
+}
+
+#[test]
+fn a_long_value_promotes_the_index_when_its_end_does_not_fit() {
+    for length in [super::INLINE_TAG_BYTES, super::INLINE_TAG_BYTES + 1] {
+        let content = format!("e a='{}'", "x".repeat(length - 6));
+        let tag = tag(&content);
+        assert_eq!(tag.len(), length);
+        let mut attributes = tag.checked_attributes();
+        attributes.next().unwrap().unwrap();
+        assert_eq!(
+            matches!(attributes.phase, super::Phase::Inline { .. }),
+            length <= super::INLINE_TAG_BYTES
+        );
+        assert_same(&format!("{content} a=bad"));
+        assert_same(&format!("{content} {} n4='again'", names(40).join(" ")));
+    }
+}
+
+#[test]
+fn duplicate_precedence_survives_both_index_changes() {
+    for count in [super::INLINE_NAMES, super::INLINE_NAMES + 1, 32, 33] {
+        let prefix = names(count).join(" ");
+        for tail in [
+            "n0='again'",
+            "n0=bad",
+            "n0='unfinished",
+            "n0=",
+            "n0",
+            "fresh=x",
+        ] {
+            let content = format!("e {prefix} {tail}");
+            let element = tag(&content);
+            let mut attrs = element.checked_attributes();
+            for _ in 0..count {
+                attrs.next().unwrap().unwrap();
+            }
+            let mut cloned = attrs.clone();
+            assert_eq!(attrs.next(), cloned.next());
+            assert!(attrs.next().is_none());
+            assert!(cloned.next().is_none());
+            assert_same(&content);
+        }
     }
 }

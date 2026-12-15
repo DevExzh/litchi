@@ -9,16 +9,17 @@
 //! with pair-specific steps (the DOC text audits, the XLS pivot caches, the
 //! XLSB name rules), so their output never depends on this routing. Every
 //! other pair of a family reads the source into the family IR and writes
-//! the target out of it; a pair whose reader or writer has not landed yet
-//! is refused with [`Unsupported::NotImplemented`](crate::Unsupported)
-//! before the source is read.
+//! the target out of it. Ordinary conversion without an adapter returns
+//! [`Unsupported::NotImplemented`](crate::Unsupported). Strict ODS imports and
+//! conversions to or from ODP return [`crate::Error::LossRefused`] before the
+//! source is read.
 
 use litchi_core::FileFormat;
 
 use crate::convert::Family;
 use crate::error::Result;
 #[cfg(not(all(feature = "word", feature = "sheet", feature = "slide")))]
-use crate::error::{Error, Unsupported};
+use crate::error::Unsupported;
 use crate::options::Options;
 use crate::report::Converted;
 
@@ -71,6 +72,15 @@ fn through_ir(
     input: &[u8],
     options: &Options,
 ) -> Result<Converted<Vec<u8>>> {
+    // No independent source check is available for Calc imports or either
+    // direction of Impress conversion. Refuse before parsing values, even
+    // when the caller has disabled output verification.
+    #[cfg(any(feature = "ods", feature = "odp"))]
+    if options.on_loss == crate::OnLoss::Fail
+        && (matches!(source, FileFormat::Ods | FileFormat::Odp) || target == FileFormat::Odp)
+    {
+        return Err(unverified(source, target, crate::Category::Other));
+    }
     match family {
         #[cfg(feature = "word")]
         Family::Word => word::convert(source, target, input, options),
@@ -79,11 +89,29 @@ fn through_ir(
         #[cfg(feature = "slide")]
         Family::Slide => crate::slide::ir::convert(source, target, input, options),
         #[cfg(not(all(feature = "word", feature = "sheet", feature = "slide")))]
-        _ => Err(Error::Unsupported {
+        _ => Err(crate::Error::Unsupported {
             from: source,
             to: target,
             reason: Unsupported::FeatureDisabled,
         }),
+    }
+}
+
+#[cfg(any(feature = "ods", feature = "odp"))]
+pub(crate) fn unverified(
+    source: FileFormat,
+    target: FileFormat,
+    category: crate::Category,
+) -> crate::Error {
+    crate::Error::LossRefused {
+        finding: Box::new(crate::Finding::degraded(
+            category,
+            crate::Location::Document,
+            crate::Reason::IndependentSourceVerificationUnavailable {
+                source: format!("{source:?}"),
+                target: format!("{target:?}"),
+            },
+        )),
     }
 }
 

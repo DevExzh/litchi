@@ -58,6 +58,22 @@ impl Slide<'_> {
         self.parsed_shapes().map(|(shapes, _)| shapes.as_ref())
     }
 
+    /// Return the unique top-level title placeholder and its zero-based shape
+    /// position for use with [`crate::text_edit::Target`]. A subtitle has a
+    /// separate role. If titles are absent or ambiguous this returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same parsing errors as [`Self::shapes`].
+    pub fn title_placeholder(&self) -> Result<Option<(usize, &ShapeEnum<'static>)>> {
+        use crate::shapes::PlaceholderType::{CenterTitle, Title, VerticalTextTitle};
+        let mut titles = self.shapes()?.iter().enumerate().filter(|(_, shape)| {
+            matches!(shape, ShapeEnum::Placeholder(p) if matches!(p.placeholder_type(), Title | CenterTitle | VerticalTextTitle))
+        });
+        let first = titles.next();
+        Ok(first.filter(|_| titles.next().is_none()))
+    }
+
     /// Share the cached native shape array without cloning shapes or text.
     ///
     /// The array owns its payloads and can outlive this slide. All handles

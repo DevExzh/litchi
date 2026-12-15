@@ -1,4 +1,4 @@
-use crate::simd::fmt::hex_encode_to_string;
+use litchi_simd::fmt::hex_encode_to_string;
 use rand::RngExt;
 
 /// Generate a random RFC4122 v4 GUID as raw 16 bytes

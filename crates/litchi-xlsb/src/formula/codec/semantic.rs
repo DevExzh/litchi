@@ -5,10 +5,10 @@
 )]
 
 //! Formula token-to-text compiler and host-resolution seam.
-use super::super::model::column_index_to_name;
 use super::super::model::*;
 use super::super::{Error, Result};
 use super::validation::builtin_function_by_index;
+use litchi_core::text_output::format_cell_reference;
 
 /// Context-dependent name and relationship resolution supplied by a host.
 ///
@@ -60,8 +60,8 @@ impl Compiler {
 
         for token in tokens {
             match token {
-                Token::Number(n) => stack.push(format!("{}", n)),
-                Token::Int(i) => stack.push(format!("{}", i)),
+                Token::Number(n) => stack.push(n.to_string()),
+                Token::Int(i) => stack.push(i.to_string()),
                 Token::MissingArg => stack.push(String::new()),
                 Token::Parenthesis => {
                     let Some(expression) = stack.pop() else {
@@ -131,10 +131,12 @@ impl Compiler {
                     let row = (*row)
                         .checked_add(1)
                         .ok_or(Error::InvalidFormula("cell row index overflow"))?;
-                    let col_str = column_index_to_name(col);
-                    let col_prefix = if *col_relative { "" } else { "$" };
-                    let row_prefix = if *row_relative { "" } else { "$" };
-                    stack.push(format!("{}{}{}{}", col_prefix, col_str, row_prefix, row));
+                    stack.push(format_cell_reference(
+                        row,
+                        col,
+                        !*row_relative,
+                        !*col_relative,
+                    ));
                 },
                 Token::AreaRef {
                     row_first,
@@ -158,7 +160,7 @@ impl Compiler {
                         *row_last_relative,
                         *col_last_relative,
                     )?;
-                    stack.push(format!("{}:{}", first, last));
+                    stack.push([first.as_str(), ":", &last].concat());
                 },
                 Token::CellRef3d {
                     sheet_index,
@@ -218,7 +220,7 @@ impl Compiler {
                     let right = stack.pop().expect("length checked");
                     let left = stack.pop().expect("length checked");
                     let op_str = Self::binary_op_to_string(*op);
-                    stack.push(format!("({}{}{})", left, op_str, right));
+                    stack.push(["(", &left, op_str, &right, ")"].concat());
                 },
                 Token::UnaryOp(op) => {
                     let Some(operand) = stack.pop() else {
@@ -315,13 +317,11 @@ impl Compiler {
         let row = row
             .checked_add(1)
             .ok_or(Error::InvalidFormula("cell row index overflow"))?;
-        let col_str = column_index_to_name(col);
-        Ok(format!(
-            "{}{}{}{}",
-            if col_relative { "" } else { "$" },
-            col_str,
-            if row_relative { "" } else { "$" },
-            row
+        Ok(format_cell_reference(
+            row,
+            col,
+            !row_relative,
+            !col_relative,
         ))
     }
 

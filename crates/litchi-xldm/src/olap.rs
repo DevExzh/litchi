@@ -14,9 +14,8 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 
 use super::metadata::{MetadataFileKind, MetadataModel};
-use super::seen_names::SeenNames;
 use super::{GeneratedNameKind, Storage, classify_generated_path};
-use crate::xml_attributes::BytesStartExt as _;
+use crate::xml_attributes::{BytesStartExt as _, SeenNames};
 
 const MAX_OLAP_XML_BYTES: usize = 32 * 1024 * 1024;
 const MAX_OLAP_NODES: usize = 750_000;

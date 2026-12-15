@@ -288,25 +288,20 @@ impl BindingTracker {
     /// cheap raw-attribute prefilter keeps declaration-free elements on the
     /// fast path.
     ///
-    /// A declaration-free raw attribute slice shorter than `xmlns` cannot
-    /// contain a namespace declaration.  The out-of-line scan also avoids
-    /// putting its iterator and substring search on the common bare-tag path.
+    /// Only a candidate declaration needs the attribute iterator.
     #[inline]
     pub fn push(&mut self, element: &BytesStart<'_>) -> Result<(), BindingTrackerError> {
         self.level = self
             .level
             .checked_add(1)
             .ok_or(BindingTrackerError::DepthOverflow)?;
-        if element.attributes_raw().len() < b"xmlns".len() {
+        if !contains_xmlns(element.attributes_raw()) {
             return Ok(());
         }
         self.push_scanned(element)
     }
 
     fn push_scanned(&mut self, element: &BytesStart<'_>) -> Result<(), BindingTrackerError> {
-        if !contains_xmlns(element.attributes_raw()) {
-            return Ok(());
-        }
         let mut count = 0usize;
         for attribute in element.unchecked_attributes() {
             let Ok(attribute) = attribute else {
@@ -640,10 +635,12 @@ pub fn split_qualified_name(name: &[u8]) -> (Option<&[u8]>, &[u8]) {
 /// declaration's key starts with.
 ///
 /// Every key is a slice of the raw attribute bytes, so when this is false no
-/// attribute can declare a namespace. A plain window scan with no searcher to
-/// prepare, linear in the tag's length for any input.
+/// attribute can declare a namespace. Most tags have no `x` at all.
+/// The fixed-size suffix comparison keeps even dense matches linear.
+#[inline]
 fn contains_xmlns(raw: &[u8]) -> bool {
-    raw.windows(b"xmlns".len()).any(|window| window == b"xmlns")
+    raw.len() >= b"xmlns".len()
+        && memchr::memchr_iter(b'x', raw).any(|at| raw[at..].starts_with(b"xmlns"))
 }
 
 /// Every namespace binding in scope in one quick-xml resolver, innermost first
@@ -1300,6 +1297,28 @@ mod tests {
             b" w:val=\"x\" w:x=\"xmlnx\"",
         ] {
             assert!(!contains_xmlns(raw), "{}", String::from_utf8_lossy(raw));
+        }
+    }
+
+    #[test]
+    fn namespace_candidates_match_the_window_scan_at_every_alignment() {
+        let mut bytes = [b'x'; 321];
+        for start in 0..64 {
+            for len in 0..=257 {
+                let raw = &mut bytes[start..start + len];
+                raw.fill(b'x');
+                if len >= 5 {
+                    let offset = (start * 31 + len) % (len - 4);
+                    raw[offset..offset + 5].copy_from_slice(b"xmlns");
+                }
+                for n in [len, len.saturating_sub(1), len / 2] {
+                    let prefix = &raw[..n];
+                    assert_eq!(
+                        contains_xmlns(prefix),
+                        prefix.windows(5).any(|s| s == b"xmlns")
+                    );
+                }
+            }
         }
     }
 

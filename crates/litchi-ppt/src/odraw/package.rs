@@ -38,6 +38,7 @@ impl<'data> RawRecords<'data> {
 impl<'data> Iterator for RawRecords<'data> {
     type Item = Result<RawRecord<'data>>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.failed || self.offset == self.data.len() {
             return None;
@@ -138,6 +139,7 @@ pub(super) fn visit_host_record(records: &mut u32, max_records: u32) -> Result<(
     Ok(())
 }
 
+#[cold]
 fn event_limit(observed: usize, maximum: u32) -> Error {
     Error::Limit {
         kind: SourceLimitKind::Events,
@@ -146,6 +148,7 @@ fn event_limit(observed: usize, maximum: u32) -> Error {
     }
 }
 
+#[cold]
 pub(super) fn corrupted(message: &str) -> Error {
     Error::Corrupted(message.to_owned())
 }

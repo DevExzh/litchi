@@ -507,3 +507,367 @@ fn an_unreadable_graph_uses_its_frame_preview_and_a_chart_finding() {
     );
     assert_eq!(converted.report.converted(Category::Charts), 0);
 }
+
+#[test]
+fn a_native_blank_layout_has_only_header_footer_slots() {
+    let (package, _) = reopen(FOOTERS);
+    let layout = xml(package.opc().unwrap(), "/ppt/slideLayouts/slideLayout1.xml");
+    assert!(layout.contains("type=\"blank\""));
+    assert!(!layout.contains("<p:ph type=\"title\""));
+    assert!(!layout.contains("<p:ph type=\"body\""));
+    assert!(layout.contains("<p:ph type=\"ftr\""));
+}
+
+#[test]
+fn a_title_slide_without_a_title_master_keeps_both_placeholder_roles() {
+    let bytes =
+        include_bytes!("../../../test-data/poi/test-data/slideshow/basic_test_ppt_file.ppt");
+    let converted = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let opc = package.opc().unwrap();
+    let title = xml(opc, "/ppt/slideLayouts/slideLayout1.xml");
+    let slide = xml(opc, "/ppt/slides/slide1.xml");
+    for part in [title, slide] {
+        assert!(part.contains("<p:ph type=\"ctrTitle\""));
+        assert!(part.contains("<p:ph type=\"subTitle\" idx=\"1\""));
+    }
+    assert!(!title.contains("This is a test subtitle"));
+    assert!(slide.contains("This is a test subtitle"));
+    assert!(xml(opc, "/ppt/slideLayouts/slideLayout2.xml").contains("<p:ph type=\"body\""));
+    assert!(
+        converted
+            .report
+            .findings_in(Category::MastersLayouts)
+            .next()
+            .is_some()
+    );
+    assert!(
+        convert(
+            bytes,
+            FileFormat::Pptx,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn click_entrance_and_exit_keep_their_target_timing_and_behavior() {
+    use litchi_pptx::animations::{Duration, Effect, EffectInstance, Sequence};
+    use litchi_pptx::authoring::{self, Deck, Shape, ShapeKind, Slide, TextBody, Xfrm};
+    for (entrance, id, filter) in [
+        (Effect::Appear, 1, None),
+        (Effect::Custom("entr:9".into()), 9, Some("dissolve")),
+        (Effect::Fade, 10, Some("fade")),
+        (Effect::Wipe, 22, Some("wipe(right)")),
+    ] {
+        let mut shape = Shape::new(7, ShapeKind::Shape { text_box: true });
+        shape.text = Some(TextBody::plain("Click twice"));
+        shape.xfrm = Some(Xfrm {
+            cx: 2_500_000,
+            cy: 1_000_000,
+            ..Default::default()
+        });
+        let mut slide = Slide::new(vec![shape]);
+        let mut timing = Sequence::new();
+        for (effect, ms, delay) in [
+            (entrance, 700, 75),
+            (Effect::Custom(format!("exit:{id}")), 850, 125),
+        ] {
+            timing.add(
+                EffectInstance::new(7, effect)
+                    .with_duration_ms(ms)
+                    .with_delay(delay),
+            );
+        }
+        slide.timing = Some(timing);
+        let deck = Deck {
+            width: 9_144_000,
+            height: 6_858_000,
+            slides: vec![slide],
+            ..Default::default()
+        };
+        let source = authoring::write(&deck).unwrap();
+        let binary = litchi_convert::slide::pptx_to_ppt(&source, &Options::new())
+            .unwrap()
+            .output;
+        let result = litchi_convert::slide::ppt_to_pptx(&binary, &Options::new()).unwrap();
+        let reopened =
+            litchi_pptx::Package::from_bytes(&result.output.to_bytes().unwrap()).unwrap();
+        let model = authoring::read(&reopened).unwrap();
+        let slide = &model.slides[0];
+        let effects = &slide.timing.as_ref().unwrap().animations;
+        assert_eq!(effects.len(), 2);
+        for (i, (class, ms, delay)) in [("entr", 700, 75), ("exit", 850, 125)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(effects[i].shape_id, slide.shapes[0].id);
+            assert_eq!(effects[i].effect.preset_class(), class);
+            assert_eq!(effects[i].effect.preset_id(), id);
+            assert_eq!(effects[i].duration, Duration::Finite(ms));
+            assert_eq!(effects[i].delay, delay);
+        }
+        let data = xml(reopened.opc().unwrap(), "/ppt/slides/slide1.xml");
+        if let Some(filter) = filter {
+            for transition in ["in", "out"] {
+                assert!(data.contains(&format!(
+                    "<p:animEffect transition=\"{transition}\" filter=\"{filter}\""
+                )));
+            }
+        } else {
+            for ms in [700, 850] {
+                assert!(data.split("<p:set>").skip(1).any(|part| {
+                    part.split("</p:set>")
+                        .next()
+                        .unwrap()
+                        .contains(&format!("dur=\"{ms}\""))
+                }));
+            }
+            assert!(data.contains("val=\"hidden\""));
+        }
+        assert!(
+            result
+                .report
+                .findings_in(Category::Animations)
+                .next()
+                .is_some()
+        );
+        assert!(
+            litchi_convert::slide::ppt_to_pptx(
+                &binary,
+                &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_legacy_preset_substitution_is_a_loss_even_without_extended_timing() {
+    use litchi_ppt::animation::{
+        AnimationInfo, LegacyAnimationAtom, LegacyAnimationBuild, LegacyAnimationEffect,
+    };
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 20, 100, 40, "Build").unwrap();
+    let mut effect = AnimationInfo::new();
+    effect.legacy_atom = Some(LegacyAnimationAtom {
+        build_type: LegacyAnimationBuild::OneBuild,
+        effect: LegacyAnimationEffect::Blinds,
+        play: true,
+        ..Default::default()
+    });
+    writer.set_shape_animation(slide, 0, effect).unwrap();
+    let bytes = writer.build().unwrap().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Animations)
+            .any(|f| f.reason == litchi_convert::Reason::Approximated)
+    );
+    assert!(
+        convert(
+            &bytes,
+            FileFormat::Pptx,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn inserted_timing_and_a_native_merged_table_survive_conversion() {
+    use litchi_ppt::slide_order::{Position, SlideAdvance, SlideTransitionVisual, TableChange};
+    use litchi_ppt::{TransitionDirection, TransitionSpeed, TransitionType};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut table = litchi_ppt::writer::Table::new(3, 3).unwrap();
+    table.set_cell_text(1, 1, "Combined").unwrap();
+    writer.add_table(slide, 50, 50, table).unwrap();
+    let source = writer.build().unwrap();
+    let pos = Position::new(0);
+    let mut edit = source.edit().unwrap();
+    edit.change_table(
+        litchi_ppt::text_edit::Target::new(pos, pos),
+        TableChange::Merge {
+            row: Position::new(1),
+            column: Position::new(1),
+            rows: 2,
+            columns: 2,
+        },
+    )
+    .unwrap();
+    let visual = SlideTransitionVisual::new(
+        TransitionType::Wipe,
+        TransitionDirection::FromLeft,
+        TransitionSpeed::Fast,
+    )
+    .unwrap();
+    edit.insert_slide_timing(
+        pos,
+        SlideAdvance::automatic(5000).unwrap(),
+        Some(visual),
+        false,
+    )
+    .unwrap();
+    let binary = edit.commit().unwrap().into_package();
+    let converted = convert(
+        &binary.to_bytes().unwrap(),
+        FileFormat::Pptx,
+        &Options::new(),
+    )
+    .unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&package).unwrap();
+    let slide = &deck.slides[0];
+    let transition = slide.transition.as_ref().unwrap();
+    assert_eq!(transition.after_ms, Some(5000));
+    assert!(!transition.on_click);
+    let litchi_pptx::authoring::ShapeKind::Table(table) = &slide.shapes[0].kind else {
+        panic!("expected an editable table")
+    };
+    assert_eq!((table.rows.len(), table.columns.len()), (3, 3));
+    let cell = &table.rows[1].1[1];
+    assert_eq!(cell.text.text(), "Combined");
+    assert_eq!((cell.grid_span, cell.row_span), (2, 2));
+}
+
+#[test]
+fn a_new_notes_page_converts_on_the_selected_slide_only() {
+    use litchi_ppt::slide_order::Position;
+    let original = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let package = litchi_ppt::Package::from_bytes(original).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.add_notes_page(Position::new(0), "Speaker 123")
+        .unwrap();
+    let binary = edit.commit().unwrap().into_package();
+    let result = convert(
+        &binary.to_bytes().unwrap(),
+        FileFormat::Pptx,
+        &Options::new(),
+    )
+    .unwrap();
+    let package = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let model = litchi_pptx::authoring::read(&package).unwrap();
+    assert_eq!(
+        model.slides[0].notes.as_ref().unwrap().text(),
+        "Speaker 123"
+    );
+    assert!(model.slides[1].notes.is_none());
+}
+
+#[test]
+fn strict_conversion_reports_unmatched_layout_slots_and_cover_direction() {
+    use litchi_ppt::slide_order::{Position, SlideAdvance, SlideTransitionVisual};
+    use litchi_ppt::{
+        TransitionDirection, TransitionSpeed, TransitionType, writer::spec::SlideLayoutType,
+    };
+    let bytes = include_bytes!("../../../test-data/ole/ppt/text_shapes.ppt");
+    for category in [Category::MastersLayouts, Category::Transitions] {
+        let source = litchi_ppt::Package::from_bytes(bytes).unwrap();
+        let mut edit = source.edit().unwrap();
+        let pos = Position::new(0);
+        if category == Category::MastersLayouts {
+            edit.set_slide_layout(pos, Some(SlideLayoutType::TwoColumnsRow), None)
+                .unwrap();
+        } else {
+            let cover = SlideTransitionVisual::new(
+                TransitionType::Cover,
+                TransitionDirection::FromLeft,
+                TransitionSpeed::Medium,
+            )
+            .unwrap();
+            edit.insert_slide_timing(pos, SlideAdvance::on_click(), Some(cover), false)
+                .unwrap();
+        }
+        let data = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        let output = convert(&data, FileFormat::Pptx, &Options::new()).unwrap();
+        assert!(
+            output
+                .report
+                .findings_in(category)
+                .any(|f| f.reason == litchi_convert::Reason::Approximated)
+        );
+        let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+        assert!(
+            matches!(convert(&data,FileFormat::Pptx,&strict),Err(litchi_convert::Error::LossRefused{finding}) if finding.category==category)
+        );
+    }
+}
+
+#[test]
+fn moving_a_drawing_object_changes_the_pptx_shape_tree_order() {
+    use litchi_ppt::{slide_order::Position, text_edit::Target};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    for text in ["First box", "Second box"] {
+        writer.add_textbox(slide, 10, 20, 100, 40, text).unwrap();
+    }
+    let source = writer.build().unwrap();
+    let mut edit = source.edit().unwrap();
+    let first = Position::new(0);
+    edit.set_shape_order(Target::new(first, first), Position::new(1))
+        .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let slide = xml(package.opc().unwrap(), "/ppt/slides/slide1.xml");
+    assert!(slide.find("Second box").unwrap() < slide.find("First box").unwrap());
+}
+
+#[test]
+fn a_local_background_survives_the_pptx_master_assignment() {
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/slide_master.ppt"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_slide_background(
+        litchi_ppt::slide_order::Position::new(0),
+        [0x12, 0x34, 0x56],
+    )
+    .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let slide = xml(package.opc().unwrap(), "/ppt/slides/slide1.xml");
+    let bg = slide
+        .split_once("<p:bg>")
+        .unwrap()
+        .1
+        .split_once("</p:bg>")
+        .unwrap()
+        .0;
+    assert!(bg.contains("<a:srgbClr val=\"123456\""), "{bg}");
+    let other = xml(package.opc().unwrap(), "/ppt/slides/slide2.xml");
+    assert!(!other.contains("123456"));
+}
+
+#[test]
+fn title_edit_converts_as_a_title_placeholder() {
+    use litchi_ppt::{slide_order::Position, text_edit::Target};
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/ole/ppt/text_shapes.ppt"
+    ))
+    .unwrap();
+    let reader = source.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let (title, _) = slide.title_placeholder().unwrap().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_shape_text(
+        Target::new(Position::new(0), Position::new(title)),
+        "Annual review",
+    )
+    .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let slide = xml(package.opc().unwrap(), "/ppt/slides/slide1.xml");
+    let title = slide
+        .split("</p:sp>")
+        .find(|shape| shape.contains("Annual review"))
+        .unwrap();
+    assert!(title.contains("type=\"title\""), "{title}");
+}

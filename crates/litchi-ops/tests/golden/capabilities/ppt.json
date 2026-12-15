@@ -166,7 +166,7 @@
         },
         {
           "element": "slideMaster",
-          "pathSegment": "slidemaster"
+          "pathSegment": "slideMaster"
         },
         {
           "element": "theme",
@@ -467,6 +467,10 @@
         {
           "element": "noteSlide",
           "pathSegment": "noteSlide"
+        },
+        {
+          "element": "animation",
+          "pathSegment": "animation"
         }
       ],
       "properties": {
@@ -485,11 +489,35 @@
         "background": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
+        },
+        "duplicateFrom": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
         },
         "hidden": {
           "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "layout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "layoutType": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "masterId": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -504,6 +532,12 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": true
         },
         "transition": {
@@ -565,10 +599,6 @@
         {
           "element": "hyperlink",
           "pathSegment": "hyperlink"
-        },
-        {
-          "element": "animation",
-          "pathSegment": "animation"
         }
       ],
       "properties": {
@@ -921,6 +951,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1212,6 +1248,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1368,6 +1410,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1457,6 +1505,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1475,11 +1529,11 @@
         "row"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1684,7 +1738,7 @@
         "colspan": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -1760,7 +1814,7 @@
         "rowspan": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
@@ -1863,10 +1917,6 @@
         {
           "element": "axis",
           "pathSegment": "axis"
-        },
-        {
-          "element": "animation",
-          "pathSegment": "animation"
         }
       ],
       "properties": {
@@ -1894,6 +1944,30 @@
           "set": true,
           "type": "string"
         },
+        "objectId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "persistId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "progId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "seriesCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "title": {
           "type": "string",
           "add": false,
@@ -1914,6 +1988,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -2067,6 +2147,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -2246,6 +2332,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2355,6 +2447,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -2691,11 +2789,11 @@
       "element": "notes",
       "parent": "slide",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2705,7 +2803,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }
@@ -2843,6 +2941,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2910,6 +3014,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2974,6 +3084,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -3135,70 +3251,65 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
         "positional": [
-          "/slidemaster[N]"
+          "/slideMaster[N]"
         ]
       },
-      "children": [
-        {
-          "element": "shape",
-          "pathSegment": "shape"
+      "properties": {
+        "bodySizePt": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "placeholder",
-          "pathSegment": "placeholder"
+        "masterId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "picture",
-          "pathSegment": "picture"
+        "masterType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "table",
-          "pathSegment": "table"
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "chart",
-          "pathSegment": "chart"
+        "parentMasterId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "group",
-          "pathSegment": "group"
+        "persistId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
-        {
-          "element": "connector",
-          "pathSegment": "connector"
-        },
-        {
-          "element": "smartart",
-          "pathSegment": "smartart"
-        },
-        {
-          "element": "ole",
-          "pathSegment": "ole"
-        },
-        {
-          "element": "video",
-          "pathSegment": "video"
-        },
-        {
-          "element": "audio",
-          "pathSegment": "audio"
-        },
-        {
-          "element": "media",
-          "pathSegment": "media"
+        "titleSizePt": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         }
-      ],
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "PPT main and title masters as nodes",
-        "reason": "legacy PPT master records are not exposed as navigable nodes"
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3523,30 +3634,84 @@
     {
       "format": "ppt",
       "element": "animation",
-      "parent": [
-        "shape",
-        "chart"
-      ],
+      "parent": "slide",
       "elementAliases": [
         "animate"
       ],
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
         "positional": [
-          "/slide[N]/shape[N]/animation[N]"
+          "/slide[N]/animation[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "PPT animation nodes",
-        "reason": "the leaf animation codec reads the timing tree and the per-shape AnimationInfo atoms; they are not projected as per-shape nodes"
+      "properties": {
+        "buildId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "class": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "delay": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effect": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "order": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "presetId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "recordKind": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shapeId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trigger": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3556,8 +3721,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3565,11 +3730,32 @@
           "/slide[N]/chart[N]/series[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "PPT chart series and axes",
-        "reason": "the MS-OGRAPH chart model reads series, but the unified layer projects a chart node only (type, title, frame)"
+      "properties": {
+        "categoryCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "valueCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3592,7 +3778,7 @@
       "gap": {
         "code": "unsupported_capability",
         "followUp": "PPT chart series and axes",
-        "reason": "the MS-OGRAPH chart model reads axes, but the unified layer projects a chart node only (type, title, frame)"
+        "reason": "the MS-OGRAPH chart model reads axes, but the unified layer does not expose individual axis nodes"
       }
     },
     {
@@ -3603,11 +3789,11 @@
         "column"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3660,8 +3846,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3669,11 +3855,26 @@
           "/notesMaster"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy PPT notes masters are not exposed as navigable nodes"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "persistId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     }
   ],
@@ -3728,13 +3929,6 @@
     },
     {
       "subject": "element",
-      "element": "slideMaster",
-      "code": "unsupported_capability",
-      "followUp": "PPT main and title masters as nodes",
-      "reason": "legacy PPT master records are not exposed as navigable nodes"
-    },
-    {
-      "subject": "element",
       "element": "slideLayout",
       "code": "unsupported_capability",
       "followUp": "PPT layouts as nodes",
@@ -3756,24 +3950,10 @@
     },
     {
       "subject": "element",
-      "element": "animation",
-      "code": "unsupported_capability",
-      "followUp": "PPT animation nodes",
-      "reason": "the leaf animation codec reads the timing tree and the per-shape AnimationInfo atoms; they are not projected as per-shape nodes"
-    },
-    {
-      "subject": "element",
-      "element": "series",
-      "code": "unsupported_capability",
-      "followUp": "PPT chart series and axes",
-      "reason": "the MS-OGRAPH chart model reads series, but the unified layer projects a chart node only (type, title, frame)"
-    },
-    {
-      "subject": "element",
       "element": "axis",
       "code": "unsupported_capability",
       "followUp": "PPT chart series and axes",
-      "reason": "the MS-OGRAPH chart model reads axes, but the unified layer projects a chart node only (type, title, frame)"
+      "reason": "the MS-OGRAPH chart model reads axes, but the unified layer does not expose individual axis nodes"
     },
     {
       "subject": "element",
@@ -3781,13 +3961,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "legacy PPT notes slides are not exposed as navigable nodes"
-    },
-    {
-      "subject": "element",
-      "element": "notesMaster",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "legacy PPT notes masters are not exposed as navigable nodes"
     },
     {
       "subject": "property",
@@ -3803,6 +3976,159 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "slide",
+      "context": "title-placeholder",
+      "code": "unsupported_capability",
+      "followUp": "Set title separately using one nonempty line without outer whitespace",
+      "reason": "Changing the title requires an exclusive first outline body matching its placeholder, layout, master and text role. Inline titles return unsupported_property. Title text must fit 65,534 encoded bytes or 32,767 UTF-16 units."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "slide",
+      "context": "background-fill",
+      "code": "unsupported_capability",
+      "followUp": "Use an opaque RGB color on a slide with a solid background",
+      "reason": "The background needs a unique rectangle, a solid opaque fill and a direct RGB color or valid scheme slot. Reads show the local color. A change to the visible color overrides background inheritance."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "shape",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "placeholder",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "picture",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "table",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "chart",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "group",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "connector",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "ole",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "video",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "audio",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "media",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "notes",
+      "context": "notes-page",
+      "code": "unsupported_capability",
+      "followUp": "Supply one nonempty text line without surrounding whitespace",
+      "reason": "A new notes page needs an existing notes master, an unused notes identifier and at most 32,767 UTF-16 units. Use set for an existing page. A newly attached notes page supports in-memory undo only."
+    },
+    {
+      "subject": "operation",
+      "verb": "remove",
+      "element": "notes",
+      "context": "notes-page",
+      "code": "unsupported_capability",
+      "followUp": "Select one notes page",
+      "reason": "A page with a shared or unresolved slide reference cannot be detached. Removing the reference retains the original revision history."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "slide",
+      "context": "layout-inheritance",
+      "code": "unsupported_capability",
+      "followUp": "Use a compatible layout and a masterId from this presentation",
+      "reason": "Layout changes keep existing shapes in place. Positioned placeholders must fit the new layout and inherited shapes need matching master placeholders. Slides with a PowerPoint 2007 layout binding require editing in PowerPoint."
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "slide",
+      "context": "blank-layout",
+      "code": "unsupported_capability",
+      "followUp": "Add a blank slide, then set layout or layoutType",
+      "reason": "New slides start blank. To duplicate a self-contained slide, supply its one-based number in duplicateFrom alone. Speaker notes, pictures, animations, comments and external object dependencies prevent duplication."
     },
     {
       "code": "unsupported_capability",
@@ -3927,8 +4253,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "a legacy table is a group of positioned cell shapes and border lines; inserting a row would re-lay out every later cell, line and the group anchor, which the leaf does not model"
+      "followUp": "Insert one empty row or column at a position, start or end",
+      "reason": "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster."
     },
     {
       "subject": "operation",
@@ -3936,8 +4262,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "a legacy table is a group of positioned cell shapes and border lines; inserting a column would re-lay out every later cell, line and the group anchor, which the leaf does not model"
+      "followUp": "Insert one empty row or column at a position, start or end",
+      "reason": "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster."
     },
     {
       "subject": "operation",
@@ -3945,8 +4271,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "removing a row would re-lay out the table group's later cells and border lines, which the leaf does not model"
+      "followUp": "Select a single row or column of an unmerged rectangular table",
+      "reason": "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal."
     },
     {
       "subject": "operation",
@@ -3954,8 +4280,17 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "removing a column would re-lay out the table group's later cells and border lines, which the leaf does not model"
+      "followUp": "Select a single row or column of an unmerged rectangular table",
+      "reason": "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "tc",
+      "context": "table-merge",
+      "code": "unsupported_capability",
+      "followUp": "Set rowspan and colspan on one top-left cell",
+      "reason": "Merging requires empty covered cells in a plain rectangular table. Each grid edge must remain identifiable. Set content and formatting separately."
     },
     {
       "subject": "operation",
@@ -3990,8 +4325,8 @@
       "element": "slide",
       "context": "native-visibility-record",
       "code": "unsupported_capability",
-      "followUp": "PPT timing record insertion",
-      "reason": "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom."
+      "followUp": "Use one valid timing record per slide",
+      "reason": "Missing slide timing is created when needed. Duplicate or malformed timing records cannot be edited. A speed requires a transition effect."
     },
     {
       "subject": "operation",

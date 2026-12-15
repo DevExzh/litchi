@@ -3418,6 +3418,7 @@ pub(crate) fn replace_notes_text(
     let atom = inspect_slide(&original, shape_id)?;
     let after_kind = replacement_kind(replacement, atom.kind);
     let encoded_len = encoded_replacement_len(replacement, after_kind)?;
+    check_slide_text_bytes(encoded_len)?;
     require_batch_text_budget(replacement.len(), encoded_len, max_output_bytes)?;
     let encoded = encode_replacement(replacement, after_kind)?;
     let mut report = check_replacement(
@@ -4233,6 +4234,42 @@ fn check_change(
         }
     }
     Ok(report)
+}
+
+// PowerPoint readers can truncate a text atom beyond 65,534 payload
+// bytes. A TextCharsAtom uses two bytes per UTF-16 code unit.
+const MAX_SLIDE_TEXT_BYTES: usize = 65_534;
+
+pub(crate) fn check_slide_text_bytes(bytes: usize) -> PackageResult<()> {
+    if bytes > MAX_SLIDE_TEXT_BYTES {
+        return Err(PackageError::ResourceLimit(
+            "PPT titles and notes allow 65,534 encoded bytes or 32,767 UTF-16 units".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Preflight the encoding the outline writer will select. In particular a
+/// TextCharsAtom stays UTF-16 even if its new text fits in one byte per unit.
+pub(crate) fn check_title_size(body: &crate::OutlineTextBody, value: &str) -> Result<()> {
+    // Each UTF-8 byte contributes at most one UTF-16 code unit.
+    if value.len() <= MAX_SLIDE_TEXT_BYTES / 2 {
+        return Ok(());
+    }
+    let mut source = None;
+    for record in crate::record_wire::sequence(body.records())? {
+        let kind = match RecordType::from(record_type(record)?) {
+            RecordType::TextBytesAtom => TextKind::Bytes,
+            RecordType::TextCharsAtom => TextKind::Chars,
+            _ => continue,
+        };
+        if source.replace(kind).is_some() {
+            return Err(Error::Refused(Refusal::MultipleTextAtoms));
+        }
+    }
+    let kind = replacement_kind(value, source.unwrap_or(TextKind::Chars));
+    check_slide_text_bytes(encoded_replacement_len(value, kind)?)?;
+    Ok(())
 }
 
 /// The encoding a replacement is written in: the source atom's, or

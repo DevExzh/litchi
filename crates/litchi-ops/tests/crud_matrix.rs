@@ -250,6 +250,7 @@ const SPECS: &[Spec] = &[
             "poi/test-data/slideshow/sound.ppt",
             // POI's sound frame rewritten to play a movie.
             "unified-ops/acceptance-fixtures/video.ppt",
+            "poi/test-data/slideshow/bug58144-headers-footers-2003.ppt",
         ],
     },
     Spec {
@@ -519,6 +520,15 @@ const RECIPES: &[Recipe] = &[
         fixture: "ole/doc/Lists.doc",
         parent: "/body/p[2]",
         props: &[("latex", r"\frac{a}{b}")],
+        start: false,
+    },
+    // The first slide has a notes master and no attached notes page.
+    Recipe {
+        format: "ppt",
+        element: "notes",
+        fixture: "poi/test-data/slideshow/bug58144-headers-footers-2003.ppt",
+        parent: "/slide[1]",
+        props: &[("text", "Speaker notes")],
         start: false,
     },
     // A PPT comment needs its author; a hyperlink its target.

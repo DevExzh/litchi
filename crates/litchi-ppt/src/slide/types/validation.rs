@@ -28,6 +28,7 @@ pub(super) fn is_ppt10_tag_name(record: &Record) -> bool {
 /// container, encryption, allocation, and resource-limit failures are never
 /// confined to one shape. Several legacy parsers report an exceeded resource
 /// bound as `Corrupted("... limit")`; those stay fatal too.
+#[cold]
 pub(crate) fn is_isolatable_shape_error(error: &crate::package::Error) -> bool {
     use crate::package::Error;
     match error {

@@ -45,7 +45,10 @@
     ],
     "litchi-bench": [
       "litchi",
-      "litchi-docx"
+      "litchi-core",
+      "litchi-docx",
+      "litchi-simd",
+      "xml-minifier"
     ],
     "litchi-biff": [],
     "litchi-cfb": [
@@ -79,9 +82,12 @@
       "litchi-xls",
       "litchi-xlsb",
       "litchi-xlsx",
+      "soapberry-zip",
       "xml-minifier"
     ],
-    "litchi-core": [],
+    "litchi-core": [
+      "litchi-simd"
+    ],
     "litchi-crypto": [
       "litchi-cfb",
       "litchi-core",
@@ -296,7 +302,8 @@
     "litchi-ole-common": [
       "litchi-cfb",
       "litchi-codepage",
-      "litchi-core"
+      "litchi-core",
+      "xml-minifier"
     ],
     "litchi-ooxml-common": [
       "litchi-core",
@@ -416,8 +423,10 @@
     ],
     "litchi-sign": [
       "litchi-cfb",
-      "soapberry-zip"
+      "soapberry-zip",
+      "xml-minifier"
     ],
+    "litchi-simd": [],
     "litchi-slide": [
       "litchi-core"
     ],
@@ -432,7 +441,9 @@
       "litchi-codepage"
     ],
     "litchi-word": [],
-    "litchi-xldm": [],
+    "litchi-xldm": [
+      "xml-minifier"
+    ],
     "litchi-xls": [
       "litchi-biff",
       "litchi-cfb",
@@ -591,6 +602,7 @@
     "litchi-sheet",
     "litchi-sheet-text",
     "litchi-sign",
+    "litchi-simd",
     "litchi-slide",
     "litchi-spreadsheet-drawing",
     "litchi-vba",

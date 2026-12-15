@@ -4,8 +4,10 @@
 //! features `odt` and `rtf` (word), `ods` (sheet) and `odp` (slide) add the
 //! `OpenDocument` and RTF formats to the recognized sources, targets and
 //! pairs of their family. With `odt`, DOC and DOCX can be converted to ODT,
-//! and with `ods`, XLS, XLSX and XLSB to ODS. A pair awaiting an adapter
-//! returns [`Unsupported::NotImplemented`]. A converter
+//! and with `ods`, XLS, XLSX and XLSB to ODS. Ordinary conversions awaiting
+//! an adapter return [`Unsupported::NotImplemented`]. With [`OnLoss::Fail`],
+//! enabled ODS imports and conversions to or from ODP instead return
+//! [`Error::LossRefused`] before reading the document. A converter
 //! reads the typed source package of its leaf crate and builds the target
 //! from scratch with the target crate's writer. Constructs that the
 //! target cannot represent exactly are recorded as [`Finding`] values in the

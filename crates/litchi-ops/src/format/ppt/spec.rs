@@ -145,7 +145,7 @@ impl ElementKind for Kind {
             "slidezoom" | "zoom" => Self::Zoom,
             "3dmodel" | "model3d" => Self::Model3d,
             "layout" | "slidelayout" => Self::SlideLayout,
-            "slidemaster" => Self::SlideMaster,
+            "slidemaster" | "slideMaster" => Self::SlideMaster,
             "theme" => Self::Theme,
             "modern-comment" | "moderncomment" | "thread" | "threadedcomment" => {
                 Self::ModernComment
@@ -157,7 +157,7 @@ impl ElementKind for Kind {
             "axis" => Self::Axis,
             "col" | "column" => Self::Col,
             "noteslide" => Self::NoteSlide,
-            "notesmaster" => Self::NotesMaster,
+            "notesmaster" | "notesMaster" => Self::NotesMaster,
             _ => return None,
         })
     }
@@ -364,6 +364,10 @@ const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("advanceClick", ValueType::Bool),
     PropSpec::new("transitionSpeed", ValueType::Token(&SPEED)),
     PropSpec::new("notes", ValueType::Text),
+    PropSpec::new("layout", ValueType::Text),
+    PropSpec::new("layoutType", ValueType::Text),
+    PropSpec::new("masterId", ValueType::Int),
+    PropSpec::new("title", ValueType::Text),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -415,6 +419,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
     RUN_PROPS[7],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -458,6 +463,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     RUN_PROPS[7],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -483,6 +489,7 @@ const PICTURE_PROPS: &[PropSpec] = &[
     PropSpec::new("contrast", ValueType::Int),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const TABLE_PROPS: &[PropSpec] = &[
@@ -496,6 +503,7 @@ const TABLE_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const GROUP_PROPS: &[PropSpec] = &[
@@ -513,6 +521,7 @@ const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("keepAspect", ValueType::Bool),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -536,6 +545,7 @@ const CONNECTOR_PROPS: &[PropSpec] = &[
     PropSpec::new("rotation", ValueType::Number),
     PropSpec::new("flipH", ValueType::Bool),
     PropSpec::new("flipV", ValueType::Bool),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const TREE: &[Kind] = &[
@@ -612,6 +622,7 @@ const OLE_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 /// A media frame: a picture frame playing a movie (`video`) or
@@ -624,6 +635,7 @@ const MEDIA_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 /// An embedded chart: a Microsoft Graph or Excel chart object
@@ -639,6 +651,11 @@ const CHART_PROPS: &[PropSpec] = &[
     PropSpec::new("chartType", ValueType::Text),
     PropSpec::new("title", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("progId", ValueType::Text),
+    PropSpec::new("objectId", ValueType::Int),
+    PropSpec::new("persistId", ValueType::Int),
+    PropSpec::new("seriesCount", ValueType::Int),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
@@ -922,11 +939,15 @@ static MODEL3D_GAP: GapSpec = element_gap(
     "wontfix: PPTX-only",
     "3D models are PowerPoint 2019 OOXML objects; the legacy binary format has no 3D-model record",
 );
-static MASTER_GAP: GapSpec = element_gap(
-    "slideMaster",
-    "PPT main and title masters as nodes",
-    "legacy PPT master records are not exposed as navigable nodes",
-);
+const MASTER_PROPS: &[PropSpec] = &[
+    PropSpec::new("masterId", ValueType::Int),
+    PropSpec::new("masterType", ValueType::Text),
+    PropSpec::new("parentMasterId", ValueType::Int),
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("persistId", ValueType::Int),
+    PropSpec::new("titleSizePt", ValueType::Int),
+    PropSpec::new("bodySizePt", ValueType::Int),
+];
 static LAYOUT_GAP: GapSpec = element_gap(
     "slideLayout",
     "PPT layouts as nodes",
@@ -942,31 +963,36 @@ static REPLY_GAP: GapSpec = element_gap(
     "wontfix: PPTX-only",
     "threaded-comment replies are a PowerPoint 2019 OOXML part; legacy PPT comments have no replies",
 );
-static ANIMATION_GAP: GapSpec = element_gap(
-    "animation",
-    "PPT animation nodes",
-    "the leaf animation codec reads the timing tree and the per-shape AnimationInfo atoms; they are not projected as per-shape nodes",
-);
-static SERIES_GAP: GapSpec = element_gap(
-    "series",
-    "PPT chart series and axes",
-    "the MS-OGRAPH chart model reads series, but the unified layer projects a chart node only (type, title, frame)",
-);
+const ANIMATION_PROPS: &[PropSpec] = &[
+    PropSpec::new("recordKind", ValueType::Text),
+    PropSpec::new("shapeId", ValueType::Int),
+    PropSpec::new("class", ValueType::Text),
+    PropSpec::new("effect", ValueType::Text),
+    PropSpec::new("presetId", ValueType::Int),
+    PropSpec::new("trigger", ValueType::Text),
+    PropSpec::new("order", ValueType::Int),
+    PropSpec::new("delay", ValueType::Int),
+    PropSpec::new("buildId", ValueType::Int),
+];
+const SERIES_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("valueCount", ValueType::Int),
+    PropSpec::new("categoryCount", ValueType::Int),
+];
 static AXIS_GAP: GapSpec = element_gap(
     "axis",
     "PPT chart series and axes",
-    "the MS-OGRAPH chart model reads axes, but the unified layer projects a chart node only (type, title, frame)",
+    "the MS-OGRAPH chart model reads axes, but the unified layer does not expose individual axis nodes",
 );
 static NOTE_SLIDE_GAP: GapSpec = element_gap(
     "noteSlide",
     "not supported yet",
     "legacy PPT notes slides are not exposed as navigable nodes",
 );
-static NOTES_MASTER_GAP: GapSpec = element_gap(
-    "notesMaster",
-    "not supported yet",
-    "legacy PPT notes masters are not exposed as navigable nodes",
-);
+const NOTES_MASTER_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("persistId", ValueType::Int),
+];
 
 static PICTURE_MEDIA_GAP: GapSpec = property_gap(
     "picture",
@@ -1026,6 +1052,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 Kind::Model3d,
                 Kind::ModernComment,
                 Kind::NoteSlide,
+                Kind::Animation,
             ],
             &[],
             &["/slide[N]"],
@@ -1036,7 +1063,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "shape",
             &["shape", "textbox", "title"],
             TREE_PARENTS,
-            &[Kind::Paragraph, Kind::Hyperlink, Kind::Animation],
+            &[Kind::Paragraph, Kind::Hyperlink],
             SHAPE_IDS,
             &["/slide[N]/shape[N]"],
             SHAPE_PROPS,
@@ -1096,7 +1123,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "chart",
             &["chart"],
             TREE_PARENTS,
-            &[Kind::Series, Kind::Axis, Kind::Animation],
+            &[Kind::Series, Kind::Axis],
             &[],
             &["/slide[N]/chart[N]"],
             CHART_PROPS,
@@ -1248,14 +1275,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/slide[N]/model3d[N]"],
             &MODEL3D_GAP,
         ),
-        gap(
+        element(
             Kind::SlideMaster,
             "slideMaster",
             &["slidemaster"],
             &[Kind::Presentation],
-            TREE,
-            &["/slidemaster[N]"],
-            &MASTER_GAP,
+            &[],
+            &[],
+            &["/slideMaster[N]"],
+            MASTER_PROPS,
         ),
         gap(
             Kind::SlideLayout,
@@ -1312,23 +1340,25 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             ],
             HYPERLINK_PROPS,
         ),
-        gap(
+        element(
             Kind::Animation,
             "animation",
             &["animate", "animation"],
-            &[Kind::Shape, Kind::Chart],
+            &[Kind::Slide],
             &[],
-            &["/slide[N]/shape[N]/animation[N]"],
-            &ANIMATION_GAP,
+            &[],
+            &["/slide[N]/animation[N]"],
+            ANIMATION_PROPS,
         ),
-        gap(
+        element(
             Kind::Series,
             "series",
             &["series"],
             &[Kind::Chart],
             &[],
+            &[],
             &["/slide[N]/chart[N]/series[N]"],
-            &SERIES_GAP,
+            SERIES_PROPS,
         ),
         gap(
             Kind::Axis,
@@ -1358,14 +1388,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/slide[N]/noteSlide"],
             &NOTE_SLIDE_GAP,
         ),
-        gap(
+        element(
             Kind::NotesMaster,
             "notesMaster",
             &["notesmaster"],
             &[Kind::Presentation],
             &[],
+            &[],
             &["/notesMaster"],
-            &NOTES_MASTER_GAP,
+            NOTES_MASTER_PROPS,
         ),
     ],
     gaps: &[
@@ -1388,6 +1419,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 /// Setter keys shared by the PPT shape and placeholder registries.
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
+    Order,
     Drawing,
     Text,
     FlipH,
@@ -1401,6 +1433,11 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Title,
+    Background,
+    DuplicateFrom,
+    Layout,
+    MasterId,
     Speed,
     Notes,
     Hidden,
@@ -1526,6 +1563,8 @@ const fn shape_write_entries<const N: usize>(
             || (matches!(kind, Kind::Table) && same_name(readable[index].name, "alt"));
         let setter = if label_read_only {
             None
+        } else if same_name(readable[index].name, "zorder") {
+            Some(ShapeSetter::Order)
         } else if drawing_key(readable[index].name)
             || matches!(kind, Kind::Connector) && same_name(readable[index].name, "color")
         {
@@ -1552,7 +1591,12 @@ const fn shape_write_entries<const N: usize>(
         if let Some(setter) = setter {
             entries[index].access = WriteAccess::Set(setter);
             entries[index].constraint = drawing_constraint(readable[index].name);
-            if matches!(setter, ShapeSetter::Width | ShapeSetter::Height) {
+            if matches!(setter, ShapeSetter::Order) {
+                entries[index].constraint = Constraint::Int {
+                    min: 1,
+                    max: u32::MAX as i64,
+                };
+            } else if matches!(setter, ShapeSetter::Width | ShapeSetter::Height) {
                 entries[index].constraint = Constraint::Length {
                     min: crate::value::Length::from_emu(0),
                     max: crate::value::Length::from_emu(i64::MAX),
@@ -1683,7 +1727,7 @@ pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
 pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] =
     &link_capabilities(PICTURE_WRITE_TABLE.readable());
 
-const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
+const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 1;
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
     use crate::registry::{Access as WriteAccess, Entry};
 
@@ -1693,6 +1737,20 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         entries[index] = Entry::read(SLIDE_PROPS[index]);
         if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+        } else if same_name(SLIDE_PROPS[index].name, "title") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Title);
+        } else if same_name(SLIDE_PROPS[index].name, "background") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Background);
+        } else if same_name(SLIDE_PROPS[index].name, "layout") {
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Layout);
+        } else if same_name(SLIDE_PROPS[index].name, "layoutType") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Layout);
+        } else if same_name(SLIDE_PROPS[index].name, "masterId") {
+            entries[index].access = WriteAccess::Set(SlideSetter::MasterId);
+            entries[index].constraint = crate::registry::Constraint::Int {
+                min: 0x8000_0000,
+                max: u32::MAX as i64,
+            };
         } else if same_name(SLIDE_PROPS[index].name, "advanceClick") {
             entries[index].access = WriteAccess::Set(SlideSetter::AdvanceClick);
         } else if same_name(SLIDE_PROPS[index].name, "advanceTime") {
@@ -1711,6 +1769,17 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         }
         index += 1;
     }
+    let mut source = PropSpec::new("duplicateFrom", ValueType::Int);
+    source.access.get = false;
+    entries[SLIDE_PROPS.len()] = Entry {
+        spec: source,
+        access: WriteAccess::Add(SlideSetter::DuplicateFrom),
+        constraint: crate::registry::Constraint::Int {
+            min: 1,
+            max: u32::MAX as i64,
+        },
+        clear: false,
+    };
     entries
 }
 
@@ -1733,7 +1802,11 @@ const fn text_write_entries(readable: bool) -> [crate::registry::Entry<TextSette
     spec.access.get = readable;
     [Entry {
         spec,
-        access: WriteAccess::Set(TextSetter::Text),
+        access: if readable {
+            WriteAccess::SetAndAdd(TextSetter::Text)
+        } else {
+            WriteAccess::Set(TextSetter::Text)
+        },
         constraint: Constraint::None,
         clear: true,
     }]
@@ -1773,9 +1846,15 @@ const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUN
     while index < CELL_PROPS.len() {
         if same_name(CELL_PROPS[index].name, "textDirection") {
             entries[index] = crate::registry::Entry::read(CELL_PROPS[index]);
-        } else if !same_name(CELL_PROPS[index].name, "colspan")
-            && !same_name(CELL_PROPS[index].name, "rowspan")
+        } else if same_name(CELL_PROPS[index].name, "colspan")
+            || same_name(CELL_PROPS[index].name, "rowspan")
         {
+            entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
+            entries[index].constraint = crate::registry::Constraint::Int {
+                min: 1,
+                max: litchi_ppt::writer::MAX_TABLE_DIMENSION as i64,
+            };
+        } else {
             entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
             entries[index].constraint = drawing_constraint(CELL_PROPS[index].name);
         }

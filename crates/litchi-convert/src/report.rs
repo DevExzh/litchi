@@ -509,6 +509,13 @@ pub enum Reason {
     NotYetSupported,
     /// Mapped to the nearest construct the target offers.
     Approximated,
+    /// The route lacks an independent check against the source document.
+    IndependentSourceVerificationUnavailable {
+        /// Source format.
+        source: String,
+        /// Requested output format.
+        target: String,
+    },
     /// The source context has no verified rendering contract for the target.
     UnverifiedRendering,
     /// Strict readback found unequal or unresolved effective properties.
@@ -643,7 +650,7 @@ pub enum Reason {
         /// The cache, view or layout feature that prevented conversion.
         detail: &'static str,
     },
-    /// An explicit source item was not consumed by the Word projection.
+    /// An explicit source item is outside the verified conversion subset.
     UnmappedSourceItem {
         /// Qualified element, attribute or RTF control with its source context.
         name: String,
@@ -707,6 +714,12 @@ impl Finding {
 
 impl fmt::Display for Finding {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Reason::IndependentSourceVerificationUnavailable { source, target } = &self.reason {
+            return write!(
+                formatter,
+                "independent source verification is unavailable for {source} to {target}"
+            );
+        }
         write!(
             formatter,
             "{:?} {:?} at {:?}: {:?}",

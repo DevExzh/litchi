@@ -15,7 +15,6 @@ use super::super::generated::{SystemGeneratedData, SystemGeneratedFile, SystemGe
 use super::super::native::{
     DictionaryBody, DictionaryType, NativeData, NativeFile, StringPageData,
 };
-use super::super::seen_names::SeenNames;
 use super::super::{GeneratedNameKind, Limits, Storage, classify_generated_path};
 use super::model::{
     ColumnPolicy, DictionaryPolicy, HierarchyPolicy, MetadataClass, MetadataCollection,
@@ -24,7 +23,7 @@ use super::model::{
     RelationshipPolicy,
 };
 use super::model::{hybrid_width, no_split_width};
-use crate::xml_attributes::BytesStartExt as _;
+use crate::xml_attributes::{BytesStartExt as _, SeenNames};
 
 pub(crate) const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_XML_NODES: usize = 500_000;

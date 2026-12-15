@@ -27,8 +27,9 @@
 //! worst case grows with the square of the tag even for readers that stop at
 //! the first error.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use litchi_opc::xml_attributes::SeenNames as SharedNames;
 pub use litchi_opc::xml_attributes::{BytesStartExt, CheckedAttributes};
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::{AttrError, Attribute, Attributes};
@@ -166,18 +167,22 @@ impl<'a> FirstSeen<'a> {
 ///
 /// Membership costs a linear scan while the set holds at most 32 names and
 /// `O(log n)` comparisons after that, so checking every attribute of a tag
-/// costs `O(n log n)` rather than the `O(n²)` of scanning a list.
-#[derive(Clone, Debug)]
+/// costs `O(n log n)` overall.
+#[derive(Clone)]
 pub struct SeenNames<K> {
-    linear: Vec<K>,
-    ordered: BTreeSet<K>,
+    inner: SharedNames<K>,
+}
+
+impl<K: std::fmt::Debug> std::fmt::Debug for SeenNames<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inner.fmt(f)
+    }
 }
 
 impl<K> Default for SeenNames<K> {
     fn default() -> Self {
         Self {
-            linear: Vec::new(),
-            ordered: BTreeSet::new(),
+            inner: SharedNames::default(),
         }
     }
 }
@@ -192,38 +197,24 @@ impl<K: Ord> SeenNames<K> {
     /// Whether `key` has been inserted.
     #[must_use]
     pub fn contains(&self, key: &K) -> bool {
-        if self.ordered.is_empty() {
-            self.linear.contains(key)
-        } else {
-            self.ordered.contains(key)
-        }
+        self.inner.contains(key)
     }
 
-    /// Insert `key`; `false` when it was already present.
+    /// Insert `key`, returning false if it was already present.
     pub fn insert(&mut self, key: K) -> bool {
-        if self.ordered.is_empty() {
-            if self.linear.contains(&key) {
-                return false;
-            }
-            if self.linear.len() < LINEAR_NAMES {
-                self.linear.push(key);
-                return true;
-            }
-            self.ordered.extend(self.linear.drain(..));
-        }
-        self.ordered.insert(key)
+        self.inner.insert(key)
     }
 
     /// The number of names inserted.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.linear.len() + self.ordered.len()
+        self.inner.len()
     }
 
     /// Whether no name has been inserted.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.inner.is_empty()
     }
 }
 

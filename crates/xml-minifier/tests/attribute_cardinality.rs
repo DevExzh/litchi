@@ -630,3 +630,58 @@ impl BufRead for Chunked<'_> {
         }
     }
 }
+
+#[test]
+fn distinct_keys_collisions_and_space_keep_the_first_failure() {
+    // "ab" and "cb" share a length and final byte. Only the exact
+    // duplicate should fail. A bound reached earlier wins over either.
+    for names in [
+        "a b c d",
+        "ab cb d e",
+        "ab cb d ab",
+        "a b xml:space c",
+        "a b a xml:space",
+    ] {
+        let mut input = String::from("<r");
+        for key in names.split(' ') {
+            input.push_str(&format!(" {key}=\"x\""));
+        }
+        input.push_str("/>");
+        let bytes = input.as_bytes();
+        for bound in 0..=4 {
+            let limits = limits_with_attributes(bytes, bound);
+            let mut seen = Vec::new();
+            let mut expected = None;
+            for key in names.split(' ') {
+                if seen.contains(&key) {
+                    expected = Some("duplicate");
+                } else if seen.len() == bound {
+                    expected = Some("limit");
+                } else if key == "xml:space" {
+                    expected = Some("xml:space");
+                }
+                if expected.is_some() {
+                    break;
+                }
+                seen.push(key);
+            }
+            for verify in [authored_slice, compact_slice, source_slice] {
+                let actual = verify(bytes, limits);
+                match expected {
+                    None => assert_eq!(actual.unwrap().attributes(), 4),
+                    Some("limit") => {
+                        assert_limit(&actual.unwrap_err(), Resource::Attributes, bound, bound + 1)
+                    },
+                    Some("xml:space") => {
+                        assert_malformed(&actual.unwrap_err(), "xml:space");
+                    },
+                    Some(_) => {
+                        assert!(matches!(actual, Err(Error::Malformed { .. })));
+                    },
+                }
+            }
+            assert_authored_stream_matches(bytes, limits);
+            assert_compact_stream_matches(bytes, limits);
+        }
+    }
+}
