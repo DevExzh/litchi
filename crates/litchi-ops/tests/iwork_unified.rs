@@ -668,3 +668,40 @@ fn keynote_markdown_reads_shapes_and_table_values_once() {
     assert_eq!(md.matches("migration verification").count(), 1);
     assert_eq!(md, file.presentation().unwrap().to_markdown().unwrap());
 }
+
+#[cfg(all(feature = "numbers", feature = "markdown"))]
+#[test]
+fn numbers_markdown_preserves_merges_and_suppresses_covered_text() {
+    use litchi_numbers::table::merge::Region;
+    use litchi_ops::markdown::ToMarkdown;
+    let source = include_bytes!("../../../test-data/iwork/numbers/table-merges-native.numbers");
+    let package = litchi_numbers::Package::from_bytes(source).unwrap();
+    let mut edit = package.edit_table_merges(0usize, 0usize).unwrap();
+    edit.merge(Region::new(1, 1, 1, 2).unwrap()).unwrap();
+    let commit = edit.commit().unwrap();
+    let mut data = Vec::new();
+    commit.package().write_to(&mut data).unwrap();
+    let file = open_bytes(data).unwrap();
+    let md = file.to_markdown().unwrap();
+    assert!(md.contains("colspan=\"2\">42.5</td>"), "{md}");
+    assert!(md.contains("rowspan=\"2\""), "{md}");
+    assert_eq!(md.matches("Text Café").count(), 2, "{md}");
+    assert_eq!(file.workbook().unwrap().to_markdown().unwrap(), md);
+}
+
+#[cfg(all(feature = "pages", feature = "markdown"))]
+#[test]
+fn pages_markdown_respects_merged_headers_and_keeps_later_tables() {
+    use litchi_ops::markdown::ToMarkdown;
+    use litchi_pages::table::merge::Region;
+    let source = include_bytes!("../../../test-data/iwork/pages/body-table-merges-native.pages");
+    let package = litchi_pages::Package::from_bytes(source).unwrap();
+    let mut edit = package.edit_body_table_merges("Table 1").unwrap();
+    edit.merge(Region::new(0, 0, 1, 2).unwrap()).unwrap();
+    let commit = edit.commit().unwrap();
+    let file = open_bytes(commit.package().to_bytes().unwrap()).unwrap();
+    let md = file.to_markdown().unwrap();
+    assert!(md.contains("colspan=\"2\">Label</th>"), "{md}");
+    assert!(!md.contains(">Value</th>"), "{md}");
+    assert!(md.contains("1h 30m"));
+}

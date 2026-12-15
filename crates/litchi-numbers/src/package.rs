@@ -623,6 +623,8 @@ struct State {
     components: Components,
     index: Index,
     document: Workbook,
+    // The already validated rooted models, in sheet and table order.
+    model_ids: Box<[u64]>,
     options: Profile,
     /// The cell-format engines' package-level proofs.
     proofs: PackageProofs,
@@ -849,7 +851,7 @@ impl Package {
         let semantic = options.semantic();
         let index = Index::from_components(&components, semantic.max_objects())?;
         let root = Self::root_sheet_order(&components, semantic)?;
-        let sheets = Self::decode_sheets(&components, &index, &root, semantic, true)?;
+        let (sheets, model_ids) = Self::decode_sheets(&components, &index, &root, semantic, true)?;
         let document =
             Workbook::from_sheets_with_limits(sheets, semantic).map_err(Error::Semantic)?;
         Ok(Self {
@@ -858,6 +860,7 @@ impl Package {
                 components,
                 index,
                 document,
+                model_ids: model_ids.into_boxed_slice(),
                 options,
                 proofs,
             }),
@@ -1174,7 +1177,8 @@ impl Package {
         document: &numbers_sheet_order_codec::DocumentSheetOrderSnapshot,
         limits: SemanticLimits,
         retain_comments: bool,
-    ) -> Result<Vec<Sheet>> {
+    ) -> Result<(Vec<Sheet>, Vec<u64>)> {
+        let mut model_ids = Vec::new();
         if document.sheet_references().len() > limits.max_sheets() {
             return Err(Error::SemanticLimit {
                 kind: SemanticLimitKind::Sheets,
@@ -1262,7 +1266,7 @@ impl Package {
                         "Numbers {drawable_path} repeats an earlier rooted drawable"
                     )));
                 }
-                let Some(table) = Self::extract_table(
+                let Some((model_id, table)) = Self::extract_table(
                     components,
                     index,
                     drawable_identifier,
@@ -1274,11 +1278,17 @@ impl Package {
                 else {
                     continue;
                 };
+                if retain_comments {
+                    model_ids.try_reserve(1).map_err(|_| {
+                        allocation_error("Numbers rooted models", model_ids.len().saturating_add(1))
+                    })?;
+                    model_ids.push(model_id);
+                }
                 sheet.try_add_table(table)?;
             }
             sheets.push(sheet.into_semantic()?);
         }
-        Ok(sheets)
+        Ok((sheets, model_ids))
     }
 
     fn extract_table(
@@ -1289,7 +1299,7 @@ impl Package {
         path: SemanticPath,
         budget: &mut SemanticBudget,
         seen_models: &mut HashSet<u64>,
-    ) -> Result<Option<table::Table>> {
+    ) -> Result<Option<(u64, table::Table)>> {
         let resolved = index
             .resolve_ref_id(components, drawable_id)?
             .ok_or_else(|| Error::InvalidFormat(format!("Numbers {path} is missing")))?;
@@ -1344,7 +1354,7 @@ impl Package {
         );
         extractor
             .extract_reachable_table_from_object(&model, path)
-            .map(Some)
+            .map(|table| Some((model_id, table)))
     }
 }
 
@@ -1422,7 +1432,7 @@ pub(crate) fn semantic_document_from_prepared_source(
     let source_record_count = index.object_count();
     let root_payload = Package::root_document_payload(&components)?;
     let root = preflight_root_sheet_references(root_payload, semantic)?;
-    let sheets = Package::decode_sheets(&components, &index, &root, semantic, false)?;
+    let (sheets, _) = Package::decode_sheets(&components, &index, &root, semantic, false)?;
     let table_count = sheets
         .iter()
         .try_fold(0usize, |count, sheet| {

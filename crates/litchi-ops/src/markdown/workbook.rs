@@ -81,6 +81,16 @@ impl ToMarkdown for WorkbookView<'_> {
 
 #[cfg(feature = "numbers")]
 fn numbers(package: &litchi_numbers::Package, book: &mut Book<'_>) -> Result<()> {
+    use crate::format::iwork::{LeafError, leaf_error, numbers::EditError};
+    let mut merges = package
+        .workbook_merges()
+        .map_err(|error| {
+            leaf_error(
+                LeafError::NumbersEdit(EditError::Merges(error)),
+                litchi_core::FileFormat::Numbers,
+            )
+        })?
+        .into_iter();
     for sheet in package.sheets() {
         book.heading(sheet.name(), false)?;
         for table in sheet.tables() {
@@ -96,6 +106,14 @@ fn numbers(package: &litchi_numbers::Package, book: &mut Book<'_>) -> Result<()>
                 .map_err(byte_limit)?;
             }
             let mut grid = book.grid();
+            for region in merges.next().ok_or_else(missing_merges)? {
+                grid.iwork_merge(
+                    region.row(),
+                    region.column(),
+                    region.end_row(),
+                    region.end_column(),
+                )?;
+            }
             for cell in table.iter_cells() {
                 let at = cell.position();
                 let display = table
@@ -115,12 +133,21 @@ pub(super) fn pages_table(
     markdown: &mut String,
     options: &MarkdownOptions,
     table: &litchi_pages::table::read::TableRead,
+    merges: &[litchi_pages::table::merge::Region],
 ) -> Result<()> {
     let mut book = Book {
         options,
         out: Limited::new((DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize).saturating_sub(markdown.len())),
     };
     let mut grid = book.grid();
+    for region in merges {
+        grid.iwork_merge(
+            region.row(),
+            region.column(),
+            region.end_row(),
+            region.end_column(),
+        )?;
+    }
     for cell in table.iter_cells() {
         let at = cell.position();
         grid.cell(at.row(), at.column(), cell.display_text())?;
@@ -128,6 +155,11 @@ pub(super) fn pages_table(
     book.table(grid)?;
     markdown.push_str(&book.out.text);
     Ok(())
+}
+
+#[cfg(any(feature = "pages", feature = "numbers"))]
+pub(super) fn missing_merges() -> Error {
+    Error::new(Code::CorruptFile, "missing table merge inventory")
 }
 
 struct Limited {
@@ -398,13 +430,15 @@ impl Grid {
         Ok(())
     }
 
-    #[cfg(any(
-        test,
-        feature = "xls",
-        feature = "xlsx",
-        feature = "xlsb",
-        feature = "ods"
-    ))]
+    // Include empty anchors before trimming. Otherwise a stored value in a
+    // covered cell could become the first visible value of a clipped span.
+    #[cfg(any(feature = "numbers", feature = "pages"))]
+    fn iwork_merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
+        let rect = Rectangle { r, c, end_r, end_c };
+        self.bounds.get_or_insert(rect).include(rect)?;
+        self.merge(r, c, end_r, end_c)
+    }
+
     pub(crate) fn merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
         if self.merges.len() as u64 >= DEFAULT_MAX_TEXT_OUTPUT_CELLS {
             return Err(cell_limit());
@@ -843,6 +877,25 @@ mod tests {
         grid.cell(0, 0, "a")?;
         let error = grid.cell(1_048_575, 16_383, "b").unwrap_err();
         assert_eq!(error.code(), Code::LimitExceeded);
+        Ok(())
+    }
+
+    #[cfg(any(feature = "numbers", feature = "pages"))]
+    #[test]
+    fn an_empty_iwork_anchor_does_not_promote_a_covered_value() -> Result<()> {
+        let options = MarkdownOptions::new();
+        let mut book = Book {
+            options: &options,
+            out: Limited::new(256),
+        };
+        let mut grid = book.grid();
+        grid.iwork_merge(0, 0, 0, 1)?;
+        grid.cell(0, 1, "covered")?;
+        book.table(grid)?;
+        assert_eq!(
+            book.out.text,
+            "<table><tr><th colspan=\"2\"></th></tr></table>\n\n"
+        );
         Ok(())
     }
 

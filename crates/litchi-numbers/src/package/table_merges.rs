@@ -238,6 +238,30 @@ impl Package {
         )?;
         decode_model_merges(model, &mut budget)
     }
+
+    /// Read merged regions for every rooted table in sheet and table order.
+    /// Empty tables have an entry even if they have no merged cells.
+    ///
+    /// # Errors
+    ///
+    /// Malformed merge owners and aggregate resource limits fail the read.
+    pub fn workbook_merges(&self) -> Result<Vec<Vec<Region>>, Error> {
+        let mut budget = Budget::new(self)?;
+        let mut result = Vec::new();
+        let count = self.state.model_ids.len();
+        budget.charge_tables(count)?;
+        budget.charge_retained(count.saturating_mul(size_of::<Vec<Region>>()))?;
+        result
+            .try_reserve_exact(count)
+            .map_err(|_| Error::Allocation { amount: count })?;
+        for &id in &self.state.model_ids {
+            let model = resolve_object(&self.state.components, &self.state.index, id, &mut budget)?;
+            let (index, message) = unique_table_model(model, &mut budget)?;
+            validate_message_metadata(model, index, &mut budget)?;
+            result.push(decode_model_merges(&message.data, &mut budget)?);
+        }
+        Ok(result)
+    }
 }
 
 fn decode_model_merges(model: &[u8], budget: &mut Budget) -> Result<Vec<Region>, Error> {

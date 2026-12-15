@@ -231,6 +231,34 @@ impl Package {
             .map_err(map_lock_error)?;
         read_regions(self, &target, &mut budget)
     }
+
+    /// Read merged rectangles in the order of the tables in
+    /// [`Self::body_attachments`]. Non-table attachments have no entry.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed body attachments, ambiguous owners, invalid merge
+    /// formulas and resource limits across the complete set of tables.
+    pub fn inline_table_merges(&self) -> Result<Vec<Vec<Region>>, Error> {
+        let attachments = self.body_attachments().map_err(|_| Error::InvalidSource)?;
+        let positions = attachments
+            .iter()
+            .filter_map(|(at, item)| {
+                matches!(item, crate::body::Attachment::Table(_)).then_some(*at)
+            })
+            .collect::<std::collections::HashSet<_>>();
+        if positions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut budget =
+            table_lock::WireBudget::new(self.state.source.limits()).map_err(map_lock_error)?;
+        let targets =
+            table_lock::inline_tables(self, &mut budget, &positions).map_err(map_lock_error)?;
+        targets
+            .iter()
+            .map(|target| read_regions(self, target, &mut budget))
+            .collect()
+    }
 }
 
 fn read_regions(

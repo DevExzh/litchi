@@ -56,6 +56,18 @@ fn pages(
     use litchi_pages::header_footer::Kind;
     let error = |e| leaf_error(LeafError::Pages(e), FileFormat::Pages);
     let mut attachments = package.body_attachments().map_err(error)?.iter().peekable();
+    let mut merges = package
+        .inline_table_merges()
+        .map_err(|error| {
+            use litchi_pages::table::merge::transaction::Error as MergeError;
+            let code = match error {
+                MergeError::Limit { .. } => Code::LimitExceeded,
+                MergeError::Allocation { .. } => Code::InternalError,
+                _ => Code::CorruptFile,
+            };
+            Error::new(code, error.to_string())
+        })?
+        .into_iter();
     let regions = package.header_footer_regions().map_err(error)?;
     let mut regions = regions.iter().peekable();
     let mut utf16 = 0;
@@ -106,7 +118,9 @@ fn pages(
                             Attachment::TextBox(text) => paragraph(markdown, text, options),
                             Attachment::Table(table) => {
                                 paragraph(markdown, table.table().name(), options);
-                                super::workbook::pages_table(markdown, options, table)?;
+                                let regions =
+                                    merges.next().ok_or_else(super::workbook::missing_merges)?;
+                                super::workbook::pages_table(markdown, options, table, &regions)?;
                             },
                             _ => {},
                         }
