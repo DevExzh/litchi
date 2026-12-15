@@ -614,6 +614,15 @@ fn other_indexed_sheets_allow_font_edits_and_replay() {
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+        assert_eq!(
+            rendered(replay.file(), "/sheet[2]/A1", "font.name").as_deref(),
+            Some("Aptos Narrow")
+        );
+        assert_eq!(
+            rendered(replay.file(), "/sheet[2]/A1", "font.size").as_deref(),
+            Some("12pt")
+        );
         for path in ["/sheet[2]/A1", "/sheet[2]/B2"] {
             assert_eq!(text(replay.file(), path), text(&original, path));
             assert_eq!(

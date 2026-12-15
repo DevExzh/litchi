@@ -1084,6 +1084,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             "value", "formula", "type", "clear", "display", "link", "tooltip",
         ],
     )?;
+    #[cfg(feature = "xls")]
+    if let Some(xls) = cell.as_xls() {
+        props = xls.dump_font(props)?;
+    }
     // An explicit FORMAT record overrides the built-in code for its ID.
     #[cfg(feature = "xls")]
     if let Some(code) = builtin

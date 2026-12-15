@@ -289,3 +289,77 @@ pub(crate) fn builtin_format(format: &crate::node::Format<'_>) -> Option<&'stati
     };
     litchi_sheet::number_format::builtin(u32::try_from(id).ok()?)
 }
+
+/// A cell using font zero omits its face and size from the ordinary node
+/// view. Once a dump sets another font attribute, replay can create a new
+/// font and must retain those two fields from the source workbook.
+impl super::Node<'_> {
+    pub(crate) fn dump_font(
+        &self,
+        props: crate::Props<'static>,
+    ) -> crate::Result<crate::Props<'static>> {
+        use crate::value::{Length, LengthStyle};
+        use crate::{Key, PropValue, Props};
+        let is_attribute = |key: &str| {
+            matches!(
+                key,
+                "font.bold" | "font.italic" | "strike" | "underline" | "font.color"
+            )
+        };
+        let height = |twips: u16| {
+            Length::from_twips(twips.into())
+                .display(LengthStyle::Points)
+                .to_string()
+        };
+        let name = props
+            .get(Key::wire("font.name"))
+            .and_then(PropValue::as_text);
+        let size = props
+            .get(Key::wire("font.size"))
+            .and_then(PropValue::as_text);
+        let has_attribute = props.iter().any(|(k, _)| is_attribute(k.as_str()));
+        if !has_attribute {
+            if let (Some(name), Some(size)) = (name, size) {
+                // After omitting an off-palette color the only remaining
+                // assignments may already be the fresh workbook defaults.
+                let default = litchi_xls::writer::formatting::Font::default();
+                if name == default.name && size == height(default.height) {
+                    return Ok(props
+                        .into_iter()
+                        .filter(|(key, _)| !matches!(key.as_str(), "font.name" | "font.size"))
+                        .collect());
+                }
+            }
+            return Ok(props);
+        }
+        if name.is_some() || size.is_some() {
+            return Ok(props);
+        }
+        self.file().finish(|| {
+            let styles = super::node::styles(self.file())?;
+            let Some(font) = styles.font(0) else {
+                return Ok(props);
+            };
+            // Preserve registry order so replaying a dump yields the same batch.
+            let count = props
+                .iter()
+                .take_while(|(k, _)| is_attribute(k.as_str()))
+                .count();
+            let mut items = props.into_iter();
+            let mut result: Props<'_> = items.by_ref().take(count).collect();
+            if (20..=8191).contains(&font.height_twips()) {
+                result.push(Key::wire("font.size"), height(font.height_twips()));
+            }
+            if !font.name().trim().is_empty()
+                && !font.name().contains('\0')
+                && font.name().encode_utf16().count() <= 31
+            {
+                result.push(Key::wire("font.name"), font.name().to_owned());
+            }
+            for (key, value) in items {
+                result.push(key, value);
+            }
+            Ok(result)
+        })
+    }
+}
