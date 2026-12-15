@@ -8,7 +8,7 @@ use litchi_core::{Error, Metadata, Result};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::Reader;
-use std::{fs, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 const MAX_CONTENT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STYLES_BYTES: usize = 256 * 1024 * 1024;
@@ -94,7 +94,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> Result<Self> {
-        let file = fs::File::open(path)?;
+        let file = litchi_core::source::open_regular_file(path)?;
         Self::from_reader(file, mimetype, body_marker, family_name)
     }
 
@@ -126,7 +126,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> Result<Self> {
-        let file = fs::File::open(path)?;
+        let file = litchi_core::source::open_regular_file(path)?;
         Self::from_reader_with_zeroizing_password(
             file,
             limits,
@@ -394,7 +394,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> std::result::Result<Self, crate::Error> {
-        let file = fs::File::open(path).map_err(Error::from)?;
+        let file = litchi_core::source::open_regular_file(path).map_err(Error::from)?;
         Self::from_reader_with_options(file, options, mimetype, body_marker, family_name)
     }
 
@@ -412,7 +412,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> std::result::Result<Self, crate::Error> {
-        let file = fs::File::open(path).map_err(Error::from)?;
+        let file = litchi_core::source::open_regular_file(path).map_err(Error::from)?;
         let archive = OwnedPackage::from_reader_with_zeroizing_password(
             file,
             options.source_limits_value(),

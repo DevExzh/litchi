@@ -13,7 +13,6 @@ pub use litchi_odf_common::{LimitKind, OpenOptions};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -317,7 +316,7 @@ impl Package {
         path: impl AsRef<Path>,
         options: OpenOptions,
     ) -> Result<Self, PackageError> {
-        Self::from_reader_with_options(File::open(path)?, options)
+        Self::from_reader_with_options(litchi_core::source::open_regular_file(path)?, options)
     }
 
     /// Open a password-encrypted ODP package from a path.
@@ -344,7 +343,7 @@ impl Package {
     ) -> Result<Self, PackageError> {
         let password = zeroize::Zeroizing::new(password.into());
         let package = OwnedPackage::from_reader_with_password_and_options(
-            File::open(path)?,
+            litchi_core::source::open_regular_file(path)?,
             password.as_str(),
             options,
         )?;

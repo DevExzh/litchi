@@ -418,7 +418,7 @@ impl Package {
     /// Open a filesystem path under explicit policies.
     #[cfg(any(unix, windows))]
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions<'_>) -> Result<Self> {
-        let mut file = std::fs::File::open(path).map_err(Error::Io)?;
+        let mut file = litchi_core::source::open_regular_file(path).map_err(Error::Io)?;
         Self::from_reader_with_options(&mut file, options)
     }
 

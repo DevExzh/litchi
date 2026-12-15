@@ -42,7 +42,7 @@ impl Reader<File> {
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self> {
         let source_limits = options.source_limits_value();
         let path = path.as_ref();
-        let file = File::open(path)?;
+        let file = litchi_core::source::open_regular_file(path)?;
         let source_len = file.metadata()?.len();
         validate_package_size(source_len, source_limits)?;
         Reader::from_reader_with_options(file, options)
@@ -507,7 +507,7 @@ impl Package {
 
     /// Open an immutable DOC package under one merged options envelope.
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self> {
-        let mut file = File::open(path)?;
+        let mut file = litchi_core::source::open_regular_file(path)?;
         Self::from_reader_with_options(&mut file, options)
     }
 

@@ -134,7 +134,7 @@ impl Package {
         path: impl AsRef<std::path::Path>,
         options: OpenOptions,
     ) -> Result<Self, PackageError> {
-        let file = std::fs::File::open(path)?;
+        let file = litchi_core::source::open_regular_file(path)?;
         Self::from_reader_with_options(file, options)
     }
 
@@ -162,7 +162,7 @@ impl Package {
         options: OpenOptions,
     ) -> Result<Self, PackageError> {
         let password = zeroize::Zeroizing::new(password.into());
-        let file = std::fs::File::open(path)?;
+        let file = litchi_core::source::open_regular_file(path)?;
         let package = crate::core::OwnedPackage::from_reader_with_password_and_options(
             file,
             password.as_str(),

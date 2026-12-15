@@ -115,3 +115,30 @@ fn opendocument_and_rtf_formats_have_fixture_extensions() {
     assert_eq!(common::extension(FileFormat::Ods), "ods");
     assert_eq!(common::extension(FileFormat::Odp), "odp");
 }
+
+#[cfg(unix)]
+#[test]
+fn file_conversion_refuses_writerless_fifos() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.xls");
+    let output = dir.path().join("output.xlsx");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&input)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = litchi_convert::convert_file(input, output, &Options::new());
+        let refused = matches!(result, Err(Error::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::InvalidInput);
+        send.send(refused).unwrap();
+    });
+    assert!(
+        receive
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap()
+    );
+}

@@ -273,3 +273,34 @@ fn concurrent_version_checks_observe_each_change_and_stay_monotonic() {
         source.version().expect("stable")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn fifo_without_a_writer_is_rejected_before_reading() {
+    let directory = tempdir().unwrap();
+    let fifo = directory.path().join("input");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let link = directory.path().join("link");
+    std::os::unix::fs::symlink(&fifo, &link).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for path in [fifo, link] {
+            send.send(FileSource::open(path).unwrap_err().kind())
+                .unwrap();
+        }
+    });
+    for _ in 0..2 {
+        assert_eq!(
+            receive
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+}

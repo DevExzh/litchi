@@ -2630,3 +2630,36 @@ fn blank_ppt_slide_refusal_explains_the_drawing_conflict() {
     assert_eq!(json["error"], error.message());
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
+
+#[cfg(unix)]
+#[test]
+fn view_refuses_a_fifo_without_waiting_for_a_writer() {
+    use std::time::{Duration, Instant};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("input.pages");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut child = Command::new(BIN)
+        .args(["view", arg(&path), "--json"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(3) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("view blocked opening a FIFO");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let run = finish(child.wait_with_output().unwrap());
+    assert_eq!(run.status, 6);
+    let error: Value = serde_json::from_str(&run.stderr).unwrap();
+    assert_eq!(error["code"], "io_error");
+}

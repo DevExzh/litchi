@@ -1,6 +1,5 @@
 //! Optional managed `[MS-OFFCRYPTO]` package encryption.
 
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -42,7 +41,7 @@ impl Package {
         options: crate::OpenOptions,
     ) -> Result<Self> {
         options.check_owning()?;
-        let input = File::open(path)?;
+        let input = litchi_core::source::open_regular_file(path)?;
         Self::from_reader_with_password_and_options(input, password, options)
     }
 

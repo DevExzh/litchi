@@ -299,14 +299,20 @@ pub(crate) fn recalculate(args: &Recalculate, json: bool, out: &mut impl Write) 
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|error| {
-        let code = if error.kind() == std::io::ErrorKind::NotFound {
-            Code::FileNotFound
-        } else {
-            Code::IoError
-        };
-        Error::new(code, format!("reading the import source failed: {error}"))
-    })
+    litchi_core::source::open_regular_file(path)
+        .and_then(|mut file| {
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut bytes)?;
+            Ok(bytes)
+        })
+        .map_err(|error| {
+            let code = if error.kind() == std::io::ErrorKind::NotFound {
+                Code::FileNotFound
+            } else {
+                Code::IoError
+            };
+            Error::new(code, format!("reading the import source failed: {error}"))
+        })
 }
 
 fn tabbed(path: &Path) -> bool {

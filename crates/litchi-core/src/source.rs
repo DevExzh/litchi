@@ -14,6 +14,38 @@ mod file;
 #[cfg(any(unix, windows))]
 pub use file::{FileSource, FileVersionPolicy};
 
+/// Open the same kind of input as a positional source for the streaming
+/// format readers.
+///
+/// # Errors
+///
+/// Returns the filesystem error or `InvalidInput` for a non-regular file.
+#[doc(hidden)]
+pub fn open_regular_file(path: impl AsRef<std::path::Path>) -> io::Result<std::fs::File> {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Opening a FIFO for reading waits for a writer even before metadata
+        // is available. Check the opened handle so symlinks and pathname
+        // replacement cannot change the object between validation and use.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    regular_file(options.open(path)?)
+}
+
+fn regular_file(file: std::fs::File) -> io::Result<std::fs::File> {
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "positional filesystem source must be a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Opaque identity and revision for one stable source snapshot.

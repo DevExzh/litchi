@@ -140,7 +140,7 @@ impl Document {
         path: impl AsRef<Path>,
         options: OpenOptions,
     ) -> std::result::Result<Self, Error> {
-        Self::from_reader_with_options(std::fs::File::open(path)?, options)
+        Self::from_reader_with_options(litchi_core::source::open_regular_file(path)?, options)
     }
 
     /// Reads and validates a flat ODT document with the default

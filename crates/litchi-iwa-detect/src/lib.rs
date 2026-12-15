@@ -1029,22 +1029,28 @@ fn marker_outcome(markers: DirectoryMarkers) -> Outcome {
     classify(markers.pages(), markers.keynote(), markers.numbers())
 }
 
-fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
-    let _checked = archive_limits(limits)?;
+fn open_package_file(path: &Path) -> Result<(File, FileSnapshot)> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
     }
-    let mut file = options.open(path)?;
+    let file = options.open(path)?;
     let before = FileSnapshot::from_metadata(&file.metadata()?);
     if !before.is_regular_file() {
         return Err(Error::InvalidFormat(
             "iWork source path is not a regular file".to_owned(),
         ));
     }
+    Ok((file, before))
+}
+
+fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
+    let _checked = archive_limits(limits)?;
+    let (mut file, before) = open_package_file(path)?;
     if before.len > limits.max_input_bytes {
         return Err(Error::LimitExceeded {
             kind: LimitKind::InputBytes,
@@ -1755,7 +1761,7 @@ pub fn reader<R: Read + Seek>(value: &mut R, limits: Limits) -> Result<Option<Fo
 pub fn path(value: impl AsRef<Path>, limits: Limits) -> Result<Option<Format>> {
     let path = value.as_ref();
     match kind(path)? {
-        Kind::File => reader(&mut File::open(path)?, limits),
+        Kind::File => reader(&mut open_package_file(path)?.0, limits),
         Kind::Dir => directory(path, limits),
         Kind::Missing => Ok(None),
     }
@@ -1775,7 +1781,7 @@ fn directory(root: &Path, limits: Limits) -> Result<Option<Format>> {
 
     let index_zip = root.join("Index.zip");
     evidence = evidence.merge(match kind(&index_zip)? {
-        Kind::File => match reader(&mut File::open(&index_zip)?, limits)? {
+        Kind::File => match reader(&mut open_package_file(&index_zip)?.0, limits)? {
             Some(format) => Outcome::Found(format),
             None => Outcome::Conflict,
         },
