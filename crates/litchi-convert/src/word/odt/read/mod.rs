@@ -183,6 +183,7 @@ pub(in crate::word) fn read_model(
             Some(&source),
             rec,
             rendering,
+            target,
         )
     } else {
         let source = litchi_odt::flat::Document::from_bytes_with_options(bytes, options)
@@ -195,11 +196,13 @@ pub(in crate::word) fn read_model(
             None,
             rec,
             rendering,
+            target,
         )
     }
 }
 
 struct Reader<'a, 'r, 'o> {
+    target: FileFormat,
     doc: Document,
     rendering: Rendering,
     resources: CompositionResources,
@@ -241,8 +244,9 @@ fn lower<'a>(
     package: Option<&'a litchi_odt::Document>,
     rec: &mut Recorder<'_>,
     rendering: Rendering,
+    target: FileFormat,
 ) -> Result<(Composition, crate::word::equivalence::SourceDefaults)> {
-    let mut reader = Reader::new(metadata, package, rec);
+    let mut reader = Reader::new(metadata, package, rec, target);
     reader.rendering = rendering;
     reader
         .budget
@@ -287,8 +291,10 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
         metadata: Metadata,
         package: Option<&'a litchi_odt::Document>,
         rec: &'r mut Recorder<'o>,
+        target: FileFormat,
     ) -> Self {
         Self {
+            target,
             rendering: Default::default(),
             resources: Default::default(),
             doc: Document {
@@ -467,6 +473,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn frame_breaks_match_the_reopened_word_story() {
+        let options = crate::Options::new();
+        let mut rec = Recorder::new(&options);
+        let source = include_bytes!("../../../../../../test-data/odf/odt/frame-content.fodt");
+        let (doc, _) = read(source, FileFormat::Docx, &mut rec).unwrap();
+        let package = write(&doc).unwrap().package;
+        let (reopened, _) = litchi_docx::compose::read(&package).unwrap();
+        let content = |document: &Document| {
+            crate::word::compose_story_content_as(document, Story::Main, crate::word::Form::Written)
+        };
+        assert_eq!(content(&doc), content(&reopened));
+        assert!(content(&doc).contains("Host\rBefore after\rNested caption"));
+    }
+
+    #[test]
     fn node_ceiling_reports_the_first_excess_semantic_unit() {
         assert!(parse_bounded("<p><span/></p>", 3).is_ok());
         let error = parse_bounded("<p><span>X</span></p>", 3).err().unwrap();
@@ -493,7 +514,7 @@ mod tests {
             let dom = parse(&xml).unwrap();
             let options = crate::Options::new();
             let mut rec = Recorder::new(&options);
-            let mut reader = Reader::new(Metadata::default(), None, &mut rec);
+            let mut reader = Reader::new(Metadata::default(), None, &mut rec, FileFormat::Docx);
             let table = reader.table(dom.root_element()).unwrap();
             assert_eq!(table.rows[0].cells.len(), 2);
             let mut codes = Vec::new();
@@ -523,7 +544,7 @@ mod tests {
         let dom = parse(&xml).unwrap();
         let options = crate::Options::new();
         let mut rec = Recorder::new(&options);
-        let mut reader = Reader::new(Metadata::default(), None, &mut rec);
+        let mut reader = Reader::new(Metadata::default(), None, &mut rec, FileFormat::Docx);
         let blocks = reader.blocks(dom.root_element(), None).unwrap();
         let Block::Table(table) = &blocks[0] else {
             panic!()

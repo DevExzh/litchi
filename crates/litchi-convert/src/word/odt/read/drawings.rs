@@ -3,11 +3,22 @@ use super::*;
 use base64::Engine as _;
 
 impl<'a> Reader<'a, '_, '_> {
+    // The DOCX writer emits w:br for either line ending. Use the same
+    // character as the composition reader so frame boundaries match
+    // directly when the written story is compared with its source.
+    pub(super) fn frame_separator(&self) -> char {
+        if self.target == FileFormat::Docx {
+            '\r'
+        } else {
+            '\n'
+        }
+    }
+
     fn frame_text(&mut self, blocks: &[Block], text: &mut String) -> Result<()> {
         for (i, b) in blocks.iter().enumerate() {
             if i > 0 {
                 self.budget.reserve_text(text, 1)?;
-                text.push('\n');
+                text.push(self.frame_separator());
             }
             if let Block::Paragraph(p) = b {
                 if p.props != ParaProps::default() {
@@ -29,7 +40,7 @@ impl<'a> Reader<'a, '_, '_> {
                         },
                         Inline::Break { .. } => {
                             self.budget.reserve_text(text, 1)?;
-                            text.push('\n');
+                            text.push(self.frame_separator());
                         },
                         Inline::Tab(_) => {
                             self.budget.reserve_text(text, 1)?;
@@ -45,7 +56,7 @@ impl<'a> Reader<'a, '_, '_> {
                         && !inner.is_empty()
                     {
                         self.budget.reserve_text(text, 1 + inner.len())?;
-                        text.push('\n');
+                        text.push(self.frame_separator());
                         text.push_str(inner);
                     }
                 }
@@ -54,7 +65,7 @@ impl<'a> Reader<'a, '_, '_> {
                 for (row_index, row) in table.rows.iter().enumerate() {
                     if row_index > 0 {
                         self.budget.reserve_text(text, 1)?;
-                        text.push('\n');
+                        text.push(self.frame_separator());
                     }
                     for (column, cell) in row.cells.iter().enumerate() {
                         if column > 0 {

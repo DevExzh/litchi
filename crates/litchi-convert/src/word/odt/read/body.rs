@@ -50,7 +50,7 @@ impl Line {
 
 // The Word writer flattens text boxes into runs. Bound the complete
 // story on both sides, including when the following run is in a span.
-fn separate_frames(items: &mut [Inline], budget: &mut Budget) -> Result<()> {
+fn separate_frames(items: &mut [Inline], budget: &mut Budget, separator: char) -> Result<()> {
     for index in 0..items.len() {
         let before = index > 0 && !matches!(items[index - 1], Inline::Break { .. });
         let after = index + 1 < items.len()
@@ -62,11 +62,11 @@ fn separate_frames(items: &mut [Inline], budget: &mut Budget) -> Result<()> {
             && !text.is_empty()
         {
             budget.reserve_text(text, usize::from(before) + usize::from(after))?;
-            if before && !text.starts_with('\n') {
-                text.insert(0, '\n');
+            if before && !text.starts_with(['\n', '\r']) {
+                text.insert(0, separator);
             }
-            if after && !text.ends_with('\n') {
-                text.push('\n');
+            if after && !text.ends_with(['\n', '\r']) {
+                text.push(separator);
             }
         }
     }
@@ -169,8 +169,11 @@ impl<'a> Reader<'a, '_, '_> {
                         Marker::None => {},
                     }
                     self.inlines(n, &run, &mut line)?;
-                    if self.story != Story::TextBox {
-                        separate_frames(&mut line.inlines, &mut self.budget)?;
+                    if self.story != Story::TextBox
+                        && !(self.target == FileFormat::Doc && self.story == Story::Main)
+                    {
+                        let separator = self.frame_separator();
+                        separate_frames(&mut line.inlines, &mut self.budget, separator)?;
                     }
                     // Writer includes one collapsed end space in line
                     // alignment. It has no corresponding run in our output.
