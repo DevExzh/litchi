@@ -870,6 +870,14 @@ impl Presentation {
     /// copy cannot be allocated.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.check_source()?;
+        if let Some(source) = self.inner.shared.owned_bytes() {
+            let mut output = Vec::new();
+            output
+                .try_reserve_exact(source.len())
+                .map_err(|_| Error::AllocationFailed("legacy presentation output"))?;
+            output.extend_from_slice(source);
+            return Ok(output);
+        }
         crate::package::exact_bytes(&self.inner.shared)
     }
 
@@ -879,6 +887,9 @@ impl Presentation {
     ///
     /// As [`Self::to_bytes`], and the sink's I/O error.
     pub fn write_to<W: Write>(&self, sink: &mut W) -> Result<()> {
+        if let Some(source) = self.inner.shared.owned_bytes() {
+            return sink.write_all(source).map_err(Error::Io);
+        }
         sink.write_all(&self.to_bytes()?).map_err(Error::Io)
     }
 }
@@ -1170,8 +1181,7 @@ fn read_masters(
     use crate::master::Kind;
     let mut masters = Vec::new();
     let mut read = |walk: &mut Walk<'_>, record: &Record, depth, kind| -> Result<()> {
-        let parts = walk.children(record, depth)?;
-        let page = Page::read(walk, record, &parts, depth + 1, decoder)?;
+        let (page, _) = Page::read(walk, record, depth, decoder)?;
         masters
             .try_reserve(1)
             .map_err(|_| Error::AllocationFailed("PowerPoint masters"))?;
@@ -1207,15 +1217,9 @@ fn read_slide(
     number: usize,
     text: &mut Decoder,
 ) -> Result<Slide> {
-    let children = walk.children(slide, 4)?;
-    let page = Page::read(walk, slide, &children, 5, text)?;
-    let mut note_records = children.iter().filter(|r| r.record_type == records::NOTES);
-    let notes = if let Some(record) = note_records.next() {
-        if note_records.next().is_some() {
-            return Err(records::corrupt(record.offset, "duplicate notes page"));
-        }
-        let parts = walk.children(record, 5)?;
-        Page::read(walk, record, &parts, 6, text)?
+    let (page, note_record) = Page::read(walk, slide, 4, text)?;
+    let notes = if let Some(record) = note_record {
+        Page::read(walk, &record, 5, text)?.0
     } else {
         Page::default()
     };
@@ -1238,20 +1242,28 @@ impl Page {
     fn read(
         walk: &mut Walk<'_>,
         owner: &Record,
-        parts: &[Record],
         depth: usize,
         text: &mut Decoder,
-    ) -> Result<Self> {
-        let mut drawings = parts.iter().filter(|r| r.record_type == records::DRAWING);
-        let drawing = drawings
-            .next()
-            .ok_or_else(|| records::corrupt(owner.offset, "missing page drawing"))?;
-        if drawings.next().is_some() {
-            return Err(records::corrupt(owner.offset, "duplicate page drawing"));
+    ) -> Result<(Self, Option<Record>)> {
+        let mut children = walk.cursor(owner, depth)?;
+        let mut drawing = None;
+        let mut notes = None;
+        while let Some(child) = children.next(walk)? {
+            match child.record_type {
+                records::DRAWING if drawing.replace(child).is_some() => {
+                    return Err(records::corrupt(owner.offset, "duplicate page drawing"));
+                },
+                records::NOTES if notes.replace(child).is_some() => {
+                    return Err(records::corrupt(owner.offset, "duplicate notes page"));
+                },
+                _ => {},
+            }
         }
+        let drawing =
+            drawing.ok_or_else(|| records::corrupt(owner.offset, "missing page drawing"))?;
         let mut page = Self::default();
-        page.read_drawing(walk, drawing, depth, text)?;
-        Ok(page)
+        page.read_drawing(walk, &drawing, depth + 1, text)?;
+        Ok((page, notes))
     }
 
     /// Read the shapes of a drawing, or of a group's shape list, at `depth`.

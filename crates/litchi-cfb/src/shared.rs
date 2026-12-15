@@ -865,6 +865,13 @@ impl SharedOleFile {
         self.sealed.is_some()
     }
 
+    /// Borrow the entire original file when this reader owns sealed bytes.
+    /// Positional sources have no immutable buffer and return `None`.
+    #[must_use]
+    pub fn owned_bytes(&self) -> Option<&[u8]> {
+        self.sealed.as_ref().map(SealedBytes::as_slice)
+    }
+
     /// Bytes retained by the sealed input buffer, including unused vector capacity.
     /// Caller-supplied positional sources have no owned buffer.
     #[must_use]
@@ -4507,6 +4514,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(file.owned_buffer_capacity(), Some(bytes.capacity()));
+        assert_eq!(file.owned_bytes(), Some(bytes.as_slice()));
         let stream = file.contiguous_stream(&["Large"]).unwrap().unwrap();
         let sector = file.find_entry(&["Large"]).unwrap().start_sector as usize;
         let start = (sector + 1) * file.index.sector_size;
@@ -4542,6 +4550,7 @@ mod tests {
         assert_eq!(file.open_stream(&["Large"]).unwrap(), fragmented_payload());
         let unsealed = shared(Arc::new(TestSource::new(sample_bytes())));
         assert_eq!(unsealed.owned_buffer_capacity(), None);
+        assert!(unsealed.owned_bytes().is_none());
         assert!(unsealed.contiguous_stream(&["Large"]).unwrap().is_none());
     }
 

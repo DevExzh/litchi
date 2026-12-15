@@ -100,21 +100,14 @@ pub(super) struct Record {
 impl Record {
     /// Read the header at `offset` of `stream`, whose payload must end by
     /// `end`.
+    #[inline]
     fn at(stream: &Walk<'_>, offset: usize, end: usize) -> Result<Self> {
         offset
             .checked_add(HEADER_BYTES)
             .filter(|header_end| *header_end <= end)
             .ok_or_else(|| corrupt(offset, "record header overruns its container"))?;
-        let header = stream.bytes(offset, HEADER_BYTES)?;
-        let field = |index: usize| {
-            let start = index * 4;
-            u32::from_le_bytes([
-                header[start],
-                header[start + 1],
-                header[start + 2],
-                header[start + 3],
-            ])
-        };
+        let header = stream.header(offset)?;
+        let field = |index: usize| u32::from_le_bytes(header.as_chunks::<4>().0[index]);
         let length = usize::try_from(field(2)).unwrap_or(usize::MAX);
         let body = offset + HEADER_BYTES;
         body.checked_add(length)
@@ -142,9 +135,8 @@ impl Record {
 /// The record walk's resource budget: every record read counts against the
 /// event limit and every container entered against the depth limit.
 pub(super) struct Walk<'a> {
-    stream: &'a [u8],
     fragments: Vec<(usize, &'a [u8])>,
-    current: std::cell::Cell<usize>,
+    current: std::cell::Cell<(usize, &'a [u8])>,
     length: usize,
     limits: SourceLimits,
     events: usize,
@@ -154,9 +146,8 @@ pub(super) struct Walk<'a> {
 impl<'a> Walk<'a> {
     pub(super) const fn new(stream: &'a [u8], limits: SourceLimits) -> Self {
         Self {
-            stream,
             fragments: Vec::new(),
-            current: std::cell::Cell::new(0),
+            current: std::cell::Cell::new((0, stream)),
             length: stream.len(),
             limits,
             events: 0,
@@ -175,28 +166,48 @@ impl<'a> Walk<'a> {
         walk
     }
 
+    /// A header usually falls within the current physical run. Copy its
+    /// fixed fields directly, reserving the slow path for a boundary.
+    #[inline]
+    fn header(&self, offset: usize) -> Result<[u8; HEADER_BYTES]> {
+        let (base, slice) = self.current.get();
+        if let Some((header, _)) = slice
+            .get(offset.wrapping_sub(base)..)
+            .and_then(<[u8]>::split_first_chunk::<HEADER_BYTES>)
+        {
+            return Ok(*header);
+        }
+        let bytes = self.fragment_bytes(offset, HEADER_BYTES)?;
+        bytes
+            .as_ref()
+            .try_into()
+            .map_err(|_| corrupt(offset, "incomplete record header"))
+    }
+
     #[inline]
     fn bytes(&self, offset: usize, size: usize) -> Result<Cow<'a, [u8]>> {
-        if self.fragments.is_empty() {
-            return Ok(Cow::Borrowed(&self.stream[offset..offset + size]));
+        let (base, slice) = self.current.get();
+        if let Some(data) = slice
+            .get(offset.wrapping_sub(base)..)
+            .and_then(|tail| tail.get(..size))
+        {
+            return Ok(Cow::Borrowed(data));
         }
         self.fragment_bytes(offset, size)
     }
 
+    #[cold]
     fn fragment_bytes(&self, offset: usize, size: usize) -> Result<Cow<'a, [u8]>> {
         if size == 0 {
             return Ok(Cow::Borrowed(&[]));
         }
-        let mut index = self.current.get();
+        let index = self
+            .fragments
+            .partition_point(|(start, _)| *start <= offset)
+            .checked_sub(1)
+            .ok_or_else(|| corrupt(offset, "missing stream fragment"))?;
         let (start, part) = self.fragments[index];
-        if offset < start || offset >= start + part.len() {
-            index = self
-                .fragments
-                .partition_point(|(start, _)| *start <= offset)
-                - 1;
-            self.current.set(index);
-        }
-        let (start, part) = self.fragments[index];
+        self.current.set((start, part));
         let tail = &part[offset - start..];
         if let Some(bytes) = tail.get(..size) {
             return Ok(Cow::Borrowed(bytes));
