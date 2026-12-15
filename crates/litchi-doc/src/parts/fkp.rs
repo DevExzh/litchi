@@ -133,6 +133,17 @@ impl ChpxFkp {
     pub(crate) fn parse_entries<'a, E: From<FkpEntryRef<'a>>>(
         page_data: &'a [u8],
     ) -> Option<Vec<E>> {
+        let mut entries = Vec::new();
+        Self::read_entries(page_data, &mut entries)?;
+        Some(entries)
+    }
+
+    /// Reuse page scratch. Only a fully validated page can contribute runs.
+    pub(crate) fn read_entries<'a, E: From<FkpEntryRef<'a>>>(
+        page_data: &'a [u8],
+        entries: &mut Vec<E>,
+    ) -> Option<()> {
+        entries.clear();
         if page_data.len() != FKP_PAGE_SIZE {
             return None;
         }
@@ -144,7 +155,7 @@ impl ChpxFkp {
             return None;
         }
 
-        let mut entries = Vec::with_capacity(crun);
+        entries.reserve(crun);
 
         // Parse BX array (1 byte each, crun entries)
         // Each BX is offset*2 from start of page to grpprl
@@ -215,7 +226,7 @@ impl ChpxFkp {
             );
         }
 
-        Some(entries)
+        Some(())
     }
 
     /// Get the number of entries in this FKP.
@@ -277,6 +288,17 @@ impl PapxFkp {
     pub(crate) fn parse_entries<'a, E: From<FkpEntryRef<'a>>>(
         page_data: &'a [u8],
     ) -> Option<Vec<E>> {
+        let mut entries = Vec::new();
+        Self::read_entries(page_data, &mut entries)?;
+        Some(entries)
+    }
+
+    /// Reuse page scratch. Only a fully validated page can contribute runs.
+    pub(crate) fn read_entries<'a, E: From<FkpEntryRef<'a>>>(
+        page_data: &'a [u8],
+        entries: &mut Vec<E>,
+    ) -> Option<()> {
+        entries.clear();
         if page_data.len() != FKP_PAGE_SIZE {
             return None;
         }
@@ -288,7 +310,7 @@ impl PapxFkp {
             return None;
         }
 
-        let mut entries = Vec::with_capacity(cpara);
+        entries.reserve(cpara);
 
         // Parse BX array (13 bytes each for PAPX)
         // Structure: [offset byte][12-byte ParagraphHeight]
@@ -353,7 +375,7 @@ impl PapxFkp {
             );
         }
 
-        Some(entries)
+        Some(())
     }
 
     /// Parse PAPX grpprl data at the given offset.

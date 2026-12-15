@@ -307,7 +307,7 @@ impl Document {
     pub(crate) fn character_groups(
         &self,
         run: &crate::Run,
-    ) -> impl Iterator<Item = (crate::CpRange, &[u8])> {
+    ) -> impl Iterator<Item = (crate::CpRange, &[u8])> + Clone {
         let range = run.cp_range();
         let groups = self
             .0

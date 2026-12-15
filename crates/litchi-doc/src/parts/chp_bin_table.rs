@@ -101,6 +101,7 @@ impl ChpBinTable {
         let mut all_runs = Vec::with_capacity(estimated_runs);
         let mut tolerance = ToleranceReport::default();
         let mut formats = FormatCache::new();
+        let mut entries = Vec::<FkpEntryRef<'_>>::new();
 
         // Parse each BTE entry
         for i in 0..n {
@@ -137,9 +138,9 @@ impl ChpBinTable {
             let fkp_page = &word_document[page_offset..page_offset + 512];
 
             // Parse CHPX FKP
-            if let Some(fkp) = ChpxFkp::parse_entries::<FkpEntryRef<'_>>(fkp_page) {
+            if ChpxFkp::read_entries(fkp_page, &mut entries).is_some() {
                 let mut page_formats = [const { None }; 256];
-                for entry in fkp {
+                for entry in &entries {
                     piece_table.visit_cp_ranges(
                         entry.fc,
                         entry.end_fc,
