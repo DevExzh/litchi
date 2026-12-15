@@ -183,11 +183,16 @@ impl Reader<'_> {
         let Ok(part) = self.opc.get_part(owner) else {
             return Vec::new();
         };
-        part.rels()
+        let mut names: Vec<_> = part
+            .rels()
             .iter()
             .filter(|rel| !rel.is_external() && rel.reltype().ends_with(suffix))
             .filter_map(|rel| rel.target_partname().ok())
-            .collect()
+            .collect();
+        // The relationship map has no traversal order. In particular, both
+        // legacy and modern comment parts can belong to the same slide.
+        names.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+        names
     }
 
     fn target(&self, owner: &PackURI, id: &str) -> Option<(String, bool, String)> {

@@ -40,13 +40,15 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<Ru
     let opc = package.clone().into_plain_opc();
     let read = |e| Error::read(FileFormat::Xlsx, litchi_xlsx::Error::from(e));
     let main = opc.main_document_part().map_err(read)?;
-    let sheets = || {
-        main.rels().iter().filter(|r| {
-            !r.is_external() && matches!(r.reltype(), rt::WORKSHEET | rt::STRICT_WORKSHEET)
-        })
-    };
+    let mut sheets: Vec<_> = main
+        .rels()
+        .iter()
+        .filter(|r| !r.is_external() && matches!(r.reltype(), rt::WORKSHEET | rt::STRICT_WORKSHEET))
+        .collect();
+    // Findings, including the first loss in strict mode, follow a stable order.
+    sheets.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
     // Use the admitted catalog to exclude unlisted worksheet relationships.
-    let linked = if sheets().count()
+    let linked = if sheets.len()
         > package
             .workbook_ref()
             .sheets()
@@ -64,7 +66,7 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<Ru
     } else {
         None
     };
-    for rel in sheets() {
+    for rel in sheets {
         if linked.as_ref().is_some_and(|ids| !ids.contains(rel.r_id())) {
             continue;
         }
