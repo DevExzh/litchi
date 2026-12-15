@@ -1,0 +1,104 @@
+//! Text-only Impress export for the two pre-97 presentation formats.
+
+use super::model::PlaceholderKind;
+use litchi_core::FileFormat::{Odp, Ppt};
+use litchi_ppt::powerpoint95::Presentation;
+
+use crate::convert::write_limited;
+use crate::report::Recorder;
+use crate::{Category, Converted, Error, Location, OnLoss, Options, Reason, Result};
+
+pub(crate) fn convert_bytes(input: &[u8], options: &Options) -> Result<Converted<Vec<u8>>> {
+    match Presentation::from_bytes_with_options(input, super::ppt_open_options(options)?) {
+        Ok(source) => convert(&source, options),
+        Err(litchi_ppt::Error::InvalidFormat(_)) => Err(Error::not_implemented(Ppt, Odp)),
+        Err(error) => Err(Error::read(Ppt, error)),
+    }
+}
+
+pub(crate) fn convert(source: &Presentation, options: &Options) -> Result<Converted<Vec<u8>>> {
+    if options.on_loss == OnLoss::Fail {
+        return Err(crate::route::unverified(Ppt, Odp, Category::Other));
+    }
+    let mut recorder = Recorder::new(options);
+    let deck = super::powerpoint95::read(source, Odp, &mut recorder)?;
+    let mut builder = litchi_odp::Builder::new();
+    if let Some(metadata) = deck.metadata {
+        builder.set_metadata(metadata);
+        recorder.degraded(Category::Metadata, Location::Document, Reason::Approximated)?;
+    }
+    for category in [Category::Shapes, Category::SlideSize] {
+        recorder.degraded(category, Location::Document, Reason::Approximated)?;
+    }
+    for (index, slide) in deck.slides.into_iter().enumerate() {
+        let mut title = None;
+        let mut text = String::new();
+        for shape in slide.shapes {
+            let Some(body) = shape.text else { continue };
+            let value = body.text().replace('\x0b', "\n");
+            if value.trim().is_empty() {
+                continue;
+            }
+            if title.is_none()
+                && shape.placeholder.is_some_and(|p| {
+                    matches!(
+                        p.kind,
+                        PlaceholderKind::Title | PlaceholderKind::CenterTitle
+                    )
+                })
+            {
+                title = Some(value);
+            } else {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&value);
+            }
+        }
+        let notes = slide.notes.map(|body| body.text().replace('\x0b', "\n"));
+        builder
+            .add_slide_element(litchi_odp::Slide {
+                index,
+                title,
+                text,
+                notes,
+                shapes: Vec::new(),
+                transition: None,
+                animations: Vec::new(),
+                legacy_animation: None,
+            })
+            .map_err(|error| Error::write(Odp, error))?;
+    }
+    let output = builder.build().map_err(|error| Error::write(Odp, error))?;
+    let bytes = write_limited(
+        options,
+        |sink| output.write_to(sink),
+        |error| Error::write(Odp, error),
+    )?;
+    if options.verify_output {
+        let limits = options.reopen_limits;
+        let limits = litchi_odp::SourceLimits::builder()
+            .max_input_bytes(limits.max_input_bytes)
+            .and_then(|builder| builder.max_entry_bytes(limits.max_entry_bytes))
+            .and_then(|builder| builder.max_aggregate_bytes(limits.max_aggregate_bytes))
+            .and_then(litchi_odp::SourceLimitsBuilder::build)
+            .map_err(|error| Error::write(Odp, error))?;
+        let open = litchi_odp::OpenOptions::new().source_limits(limits);
+        let reopened = litchi_odp::Package::from_bytes_with_options(&bytes, open)
+            .map_err(|error| Error::write(Odp, error))?;
+        if reopened
+            .slides()
+            .map_err(|error| Error::write(Odp, error))?
+            .len()
+            != source.slide_count()
+        {
+            return Err(Error::write(
+                Odp,
+                litchi_core::Error::InvalidFormat(
+                    "the ODP slide count changed during export".into(),
+                ),
+            ));
+        }
+    }
+    Ok(recorder.finish(bytes))
+}

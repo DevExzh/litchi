@@ -6,10 +6,11 @@
 //! box on its slide, positioned by its rectangle when the rectangle lies on
 //! the slide and by its layout otherwise; the notes become the slide's
 //! notes. One master carries a title layout and a title-and-content layout.
-//! Formatting, pictures, embedded objects, drawings without text, the
+//! Paragraph styles, colors, pictures, embedded objects, drawings without text, the
 //! source masters, backgrounds, slide-show settings and field values are not
-//! decoded and are recorded as findings.
+//! preserved and are recorded as findings.
 
+use litchi_core::FileFormat;
 use litchi_ppt::powerpoint95::{Bounds, Presentation, ShapeText, SlideSize, TextRole};
 
 use super::model::{
@@ -40,7 +41,11 @@ const SUBTITLE_FRAME: Frame = [150, 567, 700, 256];
 
 /// Reads `source`, recording what the model leaves out and counting what
 /// it holds.
-pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result<Deck> {
+pub(super) fn read(
+    source: &Presentation,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Deck> {
     let size = source.slide_size();
     let width = master_to_emu(i64::from(size.width));
     let height = master_to_emu(i64::from(size.height));
@@ -114,7 +119,10 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
             if holds_field(text.text()) {
                 recorder.degraded(Category::Fields, location, Reason::NotYetSupported)?;
             }
-            shape.text = Some(body(text.text()));
+            shape.text = Some(body(text));
+            if target != FileFormat::Odp {
+                recorder.converted(Category::CharacterFormatting, text.runs().len() as u64);
+            }
             recorder.converted(Category::Shapes, 1);
             if placeholder.is_some() {
                 recorder.converted(Category::Placeholders, 1);
@@ -135,7 +143,15 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
                 Reason::NotYetSupported,
             )?;
         }
-        let notes = slide.notes_text().map(|notes| body(&notes));
+        let mut notes = None;
+        for text in slide.notes().iter().filter(|s| !s.text().trim().is_empty()) {
+            let page: &mut TextBody = notes.get_or_insert_with(TextBody::default);
+            page.paragraphs.extend(body(text).paragraphs);
+            if target != FileFormat::Odp {
+                recorder.converted(Category::CharacterFormatting, text.runs().len() as u64);
+            }
+            has_text = true;
+        }
         if notes.is_some() {
             recorder.converted(Category::SpeakerNotes, 1);
         }
@@ -153,9 +169,25 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
     }
 
     if has_text {
-        for category in [Category::CharacterFormatting, Category::ParagraphFormatting] {
-            recorder.dropped(category, Location::Document, Reason::NotYetSupported)?;
+        // Color, baseline and effects are outside the basic run projection.
+        if target == FileFormat::Odp {
+            recorder.dropped(
+                Category::CharacterFormatting,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
+        } else {
+            recorder.degraded(
+                Category::CharacterFormatting,
+                Location::Document,
+                Reason::Approximated,
+            )?;
         }
+        recorder.dropped(
+            Category::ParagraphFormatting,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     for index in 0..source.picture_count() {
         recorder.dropped(
@@ -241,40 +273,51 @@ fn frame_xfrm(frame: Frame, width: i64, height: i64) -> Xfrm {
     }
 }
 
-/// Unformatted paragraphs at line feeds, a vertical tab as a line break.
-/// The source font sizes are not decoded, so the text shrinks to its frame
-/// rather than overflow it.
-fn body(text: &str) -> TextBody {
-    let mut body = TextBody::plain("");
+/// Split styles across paragraphs and soft breaks in one forward pass.
+fn body(shape: &ShapeText) -> TextBody {
+    let mut body = TextBody::default();
     body.props.autofit = Some(Autofit::Normal);
-    body.paragraphs = text
-        .split('\n')
-        .map(|line| {
-            let mut runs = Vec::new();
-            for (index, piece) in line.split('\u{b}').enumerate() {
-                if index > 0 {
-                    runs.push(Run {
-                        text: String::new(),
-                        props: RunProps::default(),
-                        line_break: true,
-                        field: None,
-                    });
-                }
-                if !piece.is_empty() || index == 0 {
-                    runs.push(Run {
-                        text: piece.to_owned(),
-                        props: RunProps::default(),
-                        line_break: false,
-                        field: None,
-                    });
-                }
+    let mut paragraph = Paragraph::default();
+    let mut append = |text: &str, props: RunProps| {
+        for piece in text.split_inclusive(['\n', '\x0b']) {
+            let content = piece.trim_end_matches(['\n', '\x0b']);
+            if !content.is_empty() {
+                paragraph.runs.push(Run {
+                    text: content.to_owned(),
+                    props: props.clone(),
+                    line_break: false,
+                    field: None,
+                });
             }
-            Paragraph {
-                runs,
-                ..Paragraph::default()
+            if piece.ends_with('\x0b') {
+                paragraph.runs.push(Run {
+                    text: String::new(),
+                    props: props.clone(),
+                    line_break: true,
+                    field: None,
+                });
+            } else if piece.ends_with('\n') {
+                body.paragraphs.push(std::mem::take(&mut paragraph));
             }
-        })
-        .collect();
+        }
+    };
+    if shape.runs().is_empty() {
+        append(shape.text(), RunProps::default());
+    }
+    for run in shape.runs() {
+        append(
+            &shape.text()[run.range()],
+            RunProps {
+                bold: Some(run.bold()),
+                italic: Some(run.italic()),
+                underline: Some(run.underline()),
+                size: run.font_size().map(|points| u32::from(points) * 100),
+                latin: run.font_name().map(str::to_owned),
+                ..RunProps::default()
+            },
+        );
+    }
+    body.paragraphs.push(paragraph);
     body
 }
 

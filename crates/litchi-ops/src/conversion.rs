@@ -301,7 +301,10 @@ impl File {
                 }
                 Ok(Some((Package::Doc(doc), doc.source_len())))
             },
-            (Self::Ppt(handle), FileFormat::Pptx) => {
+            (Self::Ppt(handle), target)
+                if target == FileFormat::Pptx
+                    || (target == FileFormat::Odp && handle.powerpoint95().is_some()) =>
+            {
                 handle.check_source()?;
                 Ok(handle
                     .conversion_package()
@@ -310,7 +313,8 @@ impl File {
             },
             (Self::Ppt(handle), target)
                 if target != FileFormat::Ppt
-                    && !litchi_convert::is_supported(FileFormat::Ppt, target)
+                    && (target == FileFormat::Odp
+                        || !litchi_convert::is_supported(FileFormat::Ppt, target))
                     && options.budget.is_none() =>
             {
                 // A disabled target is refused before decoding the source.

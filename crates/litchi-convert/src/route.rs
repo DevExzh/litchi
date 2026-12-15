@@ -81,6 +81,10 @@ fn through_ir(
     {
         return Err(unverified(source, target, crate::Category::Other));
     }
+    #[cfg(feature = "odp")]
+    if (source, target) == (FileFormat::Ppt, FileFormat::Odp) {
+        return crate::slide::legacy_odp::convert_bytes(input, options);
+    }
     match family {
         #[cfg(feature = "word")]
         Family::Word => word::convert(source, target, input, options),

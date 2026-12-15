@@ -9,6 +9,8 @@ mod chart_preview;
 mod geometry;
 mod headers;
 pub(crate) mod ir;
+#[cfg(feature = "odp")]
+pub(crate) mod legacy_odp;
 mod metadata;
 mod model;
 mod objects;
@@ -102,7 +104,7 @@ pub fn ppt_to_pptx(
 
 /// Converts a `PowerPoint` 95 or `PowerPoint` 4.0 presentation into a PPTX
 /// package: the text
-/// of each slide and its notes; formatting, pictures, embedded objects,
+/// of each slide and its notes with basic font formatting. Other styles, pictures, embedded objects,
 /// drawings without text, the masters, backgrounds and transitions are
 /// recorded as findings.
 ///
@@ -115,7 +117,7 @@ pub fn powerpoint95_to_pptx(
     options: &Options,
 ) -> Result<Converted<litchi_pptx::Package>> {
     let mut recorder = Recorder::new(options);
-    let deck = powerpoint95::read(source, &mut recorder)?;
+    let deck = powerpoint95::read(source, FileFormat::Pptx, &mut recorder)?;
     let output = pptx::write(deck.into(), &mut recorder)?;
     Ok(recorder.finish(output))
 }

@@ -166,6 +166,10 @@ pub mod opened {
                 (Self::PowerPoint95(ppt), FileFormat::Pptx) => {
                     publish!(crate::slide::powerpoint95_to_pptx(ppt, options))
                 },
+                #[cfg(feature = "odp")]
+                (Self::PowerPoint95(ppt), FileFormat::Odp) => {
+                    crate::slide::legacy_odp::convert(ppt, options)
+                },
                 #[cfg(feature = "word")]
                 (Self::Docx(doc), FileFormat::Doc) => {
                     publish!(crate::word::docx_to_doc(doc, options))
