@@ -277,3 +277,15 @@ pub(crate) fn default_palette_color(color: Color) -> bool {
     rgb(Some(Scalar::Color(color)))
         .is_some_and(|rgb| Palette::default().palette_colors().contains(&rgb))
 }
+
+/// The format ID is raw metadata, hidden from ordinary property iteration.
+/// A dump can still use it to recover the display code for a built-in XF.
+pub(crate) fn builtin_format(format: &crate::node::Format<'_>) -> Option<&'static str> {
+    let index = super::spec::CELL_PROPS
+        .iter()
+        .position(|p| p.name == "numFmtId")?;
+    let Value::Int(id) = format.get(index)? else {
+        return None;
+    };
+    litchi_sheet::number_format::builtin(u32::try_from(id).ok()?)
+}

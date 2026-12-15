@@ -1049,7 +1049,14 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     let path = format!("/sheet[{sheet}]/{}", last_step(cell));
     let mut kind = None;
     let mut formula = None;
-    for prop in cell.view().format()? {
+    let format = cell.view().format()?;
+    #[cfg(feature = "xls")]
+    let builtin = if separate {
+        crate::format::xls::builtin_format(&format)
+    } else {
+        None
+    };
+    for prop in format {
         match prop.key() {
             "type" => kind = Some(prop.to_string()),
             "formula" => formula = Some(prop.to_string()),
@@ -1067,6 +1074,13 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             "value", "formula", "type", "clear", "display", "link", "tooltip",
         ],
     )?;
+    // An explicit FORMAT record overrides the built-in code for its ID.
+    #[cfg(feature = "xls")]
+    if let Some(code) = builtin
+        && props.get(crate::Key::wire("numberformat")).is_none()
+    {
+        props.push(crate::Key::wire("numberformat"), code);
+    }
     if props
         .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)

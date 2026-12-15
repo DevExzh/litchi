@@ -726,3 +726,61 @@ fn custom_font_color_warns_and_keeps_other_assignments_replayable() {
         assert_eq!(text(replay.file(), path), "12.5");
     }
 }
+
+#[test]
+fn replay_keeps_the_date_type_and_display_of_a_builtin_format() {
+    use litchi_ops::{BatchMode, Key, create};
+    let bytes =
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/1900DateWindowing.xls");
+    let path = "/sheet[1]/A1";
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager)
+            .set("/", Props::new().with(Key::wire("workbook.date1904"), true))
+            .unwrap();
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let saved = open_owner(&replay.file().to_bytes().unwrap(), !eager);
+        for book in [&file, &*saved] {
+            assert_eq!(property(book, path, "type").as_deref(), Some("Date"));
+            assert_eq!(property(book, path, "display").as_deref(), Some("1/2/2004"));
+            assert_eq!(text(book, path), "36526");
+            assert_eq!(
+                property(book, "/", "workbook.date1904").as_deref(),
+                Some("true")
+            );
+        }
+        assert_eq!(saved.dump().unwrap().items(), dump.items());
+    }
+}
+
+#[test]
+fn an_explicit_format_takes_precedence_over_its_builtin_id_in_a_dump() {
+    use litchi_ops::{BatchMode, create};
+    let mut book = appearance_book();
+    book.styles.number_formats.push((5, "0.000".into()));
+    book.styles.cell_xfs[0].number_format = 5;
+    let bytes = litchi_xls::writer::book::write(&book)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let source = open_owner(&bytes, true);
+    let dump = source.dump().unwrap();
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for file in [&*source, replay.file()] {
+        assert_eq!(
+            property(file, "/Data/A1", "display").as_deref(),
+            Some("12.500")
+        );
+        assert_eq!(
+            property(file, "/Data/A1", "numberformat").as_deref(),
+            Some("0.000")
+        );
+    }
+}
