@@ -1240,6 +1240,16 @@ impl SourceBackedWorkbook {
     /// with an execution context, and the eager workbook's own validation,
     /// limit and allocation errors otherwise.
     pub fn to_workbook(&self) -> Result<Workbook> {
+        self.materialize(false)
+    }
+
+    /// Materialize for editing while retaining invalid bold, italic and
+    /// underline values. Other validation and limits are unchanged.
+    pub fn to_editable_workbook(&self) -> Result<Workbook> {
+        self.materialize(true)
+    }
+
+    fn materialize(&self, preserve_run_flags: bool) -> Result<Workbook> {
         preflight_package(&self.inner.package)?;
         let package = match &self.metadata {
             Some(revision) => revision
@@ -1248,11 +1258,20 @@ impl SourceBackedWorkbook {
                 .to_opc_package()?,
             None => self.inner.package.to_opc_package()?,
         };
-        let mut workbook = Workbook::from_opc_package_with_external_link_limits(
-            package,
-            self.inner.external_link_limits,
-            self.inner.raw_limits,
-        )?;
+        let mut workbook = if preserve_run_flags {
+            Workbook::from_opc_package_with_external_link_limits_and_drawing_policy(
+                package,
+                self.inner.external_link_limits,
+                super::model::DrawingLoadPolicy::PreserveRunFlags,
+                self.inner.raw_limits,
+            )?
+        } else {
+            Workbook::from_opc_package_with_external_link_limits(
+                package,
+                self.inner.external_link_limits,
+                self.inner.raw_limits,
+            )?
+        };
         workbook.leniency = self.inner.leniency;
         postflight_package(&self.inner.package)?;
         Ok(workbook)

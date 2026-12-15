@@ -129,7 +129,7 @@ pub(super) struct RunItem {
 #[derive(Clone)]
 pub(crate) struct ChartItem {
     pub(super) chart: u32,
-    pub(super) part: Arc<crate::format::chart::LazySummary>,
+    pub(super) part: Arc<super::chart::plot::Part>,
     pub(super) child: u32,
 }
 
@@ -825,7 +825,7 @@ impl<'f> Node<'f> {
         file: &'f Xlsx,
         sheet: usize,
         index: usize,
-        part: Arc<crate::format::chart::LazySummary>,
+        part: Arc<super::chart::plot::Part>,
     ) -> Self {
         let item = Item::Chart(ChartItem {
             chart: position_u32(index),
@@ -1643,7 +1643,7 @@ pub(super) fn raw_value(cell: &xlsx::Cell) -> Value<'_> {
 pub(crate) enum Props<'a> {
     Workbook(&'a Xlsx, Option<u32>, Option<&'static str>),
     Sheet {
-        settings: Box<crate::format::workbook::settings::Settings>,
+        settings: Box<super::spec::print::Settings>,
         name: &'a str,
         visibility: &'a xlsx::Visibility,
     },

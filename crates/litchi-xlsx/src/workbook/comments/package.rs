@@ -188,9 +188,7 @@ pub(crate) fn remove_from_worksheet(
         .get_part_mut(worksheet_part)?
         .rels_mut()
         .remove(&relationship_id);
-    if !part_is_referenced(package, &part_name) {
-        package.remove_part(&part_name);
-    }
+    crate::part_edit::remove_unreferenced(package, &part_name);
     Ok(true)
 }
 
@@ -228,12 +226,13 @@ pub fn validate_graph(package: &OpcPackage) -> Result<()> {
             ));
         }
         let target = relationship.target_partname()?;
-        if !targets.insert(target.clone()) {
+        let comments = package.get_part(&target)?;
+        if !targets.insert(comments.partname()) {
             return Err(invalid(format!(
                 "classic comments part '{target}' is targeted more than once"
             )));
         }
-        validate_comments_part(package.get_part(&target)?)?;
+        validate_comments_part(comments)?;
     }
 
     for part in package
@@ -320,22 +319,6 @@ fn next_relationship_id(package: &OpcPackage, worksheet_part: &PackURI) -> Resul
         }
     }
     Err(invalid("no free classic comments relationship ID"))
-}
-
-fn part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name == *target)
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|name| name == *target)
-    })
 }
 
 #[cfg(test)]

@@ -339,7 +339,7 @@ impl Edit {
             opc.get_part_mut(&worksheet)?
                 .rels_mut()
                 .remove(&part.relationship_id);
-            opc.remove_part(&name);
+            crate::part_edit::remove_unreferenced(opc, &name);
             self.staged.touch(&name);
             self.staged.touch(&worksheet);
         } else {
@@ -588,6 +588,113 @@ impl Edit {
         Ok(())
     }
 
+    /// Move an existing note to an unoccupied cell on its worksheet.
+    /// Preserve its text, formatting, author, identifiers and VML box.
+    pub fn move_note(
+        &mut self,
+        sheet: usize,
+        from: litchi_sheet::Cell,
+        to: litchi_sheet::Cell,
+    ) -> Result<bool> {
+        let worksheet = self.staged.worksheet(sheet)?;
+        let unsupported = || {
+            Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "move_note",
+                "the note or its VML box cannot be addressed unambiguously",
+            )
+        };
+        if self
+            .staged
+            .opc()
+            .get_part(&worksheet)?
+            .rels()
+            .iter()
+            .any(|r| r.reltype().ends_with("/threadedComment"))
+        {
+            return Err(unsupported());
+        }
+        let part = load_from_worksheet(self.staged.opc(), &worksheet)?.ok_or_else(unsupported)?;
+        let name = PackURI::new(&part.part_name).map_err(|_| unsupported())?;
+        let id =
+            crate::part_edit::core_edit_names(self.staged.blob(&worksheet)?, &[b"legacyDrawing"])?;
+        let (legacy_id, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
+        if id.as_ref() != Some(&legacy_id) {
+            return Err(unsupported());
+        }
+        crate::part_edit::core_edit_names(self.staged.blob(&name)?, &[b"commentList", b"comment"])?;
+        if !crate::part_edit::exclusively_owned(self.staged.opc(), [&worksheet, &name, &vml_uri])? {
+            return Err(unsupported());
+        }
+        let xml = self.staged.blob(&name)?;
+        let layout = scan(xml)?;
+        let source = from.a1();
+        let target = to.a1();
+        let mut selected = layout.comments.iter().filter(|(r, _, _)| *r == source);
+        let (_, _, opening) = selected.next().ok_or_else(unsupported)?;
+        if selected.next().is_some() {
+            return Err(unsupported());
+        }
+        if from == to {
+            return Ok(false);
+        }
+        if part.comments.get(&target).is_some() {
+            return Err(invalid("the destination already has a note"));
+        }
+        // An extension value may contain text that looks exactly like a ref
+        // assignment. Only splice the parsed, unqualified attribute value.
+        let span = note_ref_span(xml, opening.clone(), &source).ok_or_else(unsupported)?;
+        let mut updated = xml.to_vec();
+        updated.splice(span, target.bytes());
+        let mut expected = part.comments;
+        let mut note = expected.comments.remove(&source).ok_or_else(unsupported)?;
+        if expected.comments.keys().any(|key| {
+            litchi_sheet::Cell::from_a1(key).is_ok_and(|cell| cell == from || cell == to)
+        }) {
+            return Err(unsupported());
+        }
+        note.cell_ref.clone_from(&target);
+        expected.comments.insert(target, note);
+        if super::codec::parse_comments(
+            std::str::from_utf8(&updated).map_err(|_error| unsupported())?,
+        )
+        .map_err(|_error| unsupported())?
+            != expected
+        {
+            return Err(unsupported());
+        }
+        let drawing = self.staged.blob(&vml_uri)?;
+        let limits = VmlLimits::from_source_limits(self.staged.opc().read_limits());
+        let boxes = shapes(drawing, &limits)?;
+        if !unambiguous_note_names(drawing) {
+            return Err(unsupported());
+        }
+        let moved = litchi_sheet::note::retarget_vml(
+            drawing,
+            boxes.iter().map(|s| (s.span.clone(), s.note)),
+            from,
+            to,
+        )
+        .ok_or_else(unsupported)?;
+        // Verify the same physical box changed, with every other binding intact.
+        let coordinate = |cell: litchi_sheet::Cell| Some((cell.row().get(), cell.column().get()));
+        let after = shapes(&moved, &limits).map_err(|_error| unsupported())?;
+        if !after.iter().map(|s| s.note).eq(boxes.iter().map(|s| {
+            if s.note == coordinate(from) {
+                coordinate(to)
+            } else {
+                s.note
+            }
+        })) {
+            return Err(unsupported());
+        }
+        let mut candidate = self.staged.clone();
+        candidate.replace_blob(&vml_uri, moved)?;
+        candidate.replace_blob(&name, updated)?;
+        self.staged = candidate;
+        Ok(true)
+    }
+
     fn remove_note_shape(&mut self, worksheet: &PackURI, row: u32, column: u32) -> Result<()> {
         let Some((id, name)) = self.vml(worksheet)? else {
             return Ok(());
@@ -617,15 +724,7 @@ impl Edit {
         let part = opc.get_part_mut(worksheet)?;
         part.set_blob(ws);
         part.rels_mut().remove(&id);
-        let referenced = opc.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship.target_partname().ok() == Some(name.clone())
-            })
-        });
-        if !referenced {
-            opc.remove_part(&name);
-        }
+        crate::part_edit::remove_unreferenced(opc, &name);
         self.staged.touch(&name);
         self.staged.touch(worksheet);
         Ok(())
@@ -980,6 +1079,55 @@ fn set_attribute(tag: &str, name: &str, value: &str) -> Result<String> {
     let mut out = String::new();
     let _ = write!(out, "{} {name}=\"{value}\"{}", &tag[..close], &tag[close..]);
     Ok(out)
+}
+
+fn note_ref_span(xml: &[u8], opening: Range<usize>, source: &str) -> Option<Range<usize>> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    let mut reader = quick_xml::Reader::from_reader(xml.get(opening)?);
+    let Event::Start(element) = reader.read_event().ok()? else {
+        return None;
+    };
+    let mut found = None;
+    for attr in element.checked_attributes() {
+        let attr = attr.ok()?;
+        if attr.key.as_ref() == b"ref" {
+            if found.is_some() || attr.value.as_ref() != source.as_bytes() {
+                return None;
+            }
+            found = Some(crate::source_attributes::value_span(xml, &attr.value).ok()?);
+        }
+    }
+    found
+}
+
+// The VML splicer supports the ordinary Excel ClientData spelling.
+// Resolve every binding first, including declarations inside the shape.
+fn unambiguous_note_names(drawing: &[u8]) -> bool {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    let mut reader = NsReader::from_reader(drawing);
+    loop {
+        match reader.read_resolved_event() {
+            Ok((ns, Event::Start(e) | Event::Empty(e))) => {
+                let expected: &[u8] = match e.local_name().as_ref() {
+                    b"AlternateContent" => return false,
+                    b"shape" => b"urn:schemas-microsoft-com:vml",
+                    b"ClientData" | b"Row" | b"Column" => {
+                        if !e.name().as_ref().starts_with(b"x:") {
+                            return false;
+                        }
+                        b"urn:schemas-microsoft-com:office:excel"
+                    },
+                    _ => continue,
+                };
+                if !matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()==expected) {
+                    return false;
+                }
+            },
+            Ok((_, Event::Eof)) => return true,
+            Err(_) | Ok((_, Event::DocType(_))) => return false,
+            Ok(_) => {},
+        }
+    }
 }
 
 #[cfg(test)]

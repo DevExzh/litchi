@@ -251,6 +251,65 @@ pub(crate) fn read(
         if let Some(setup) = page_features.page_setup {
             sheet.page_setup = page_setup(setup);
         }
+        if target == FileFormat::Xlsx {
+            let location = Location::Sheet { sheet: index };
+            // Calc can retain portrait paper dimensions on a landscape
+            // binary sheet, then swap them when opening the XML counterpart.
+            if sheet.page_setup.landscape == Some(true) {
+                recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
+            }
+            match source.sheet_print_content(index) {
+                Ok(content) => {
+                    if content.alternate_setup {
+                        recorder.dropped(
+                            Category::PrintSettings,
+                            location,
+                            Reason::NotYetSupported,
+                        )?;
+                    }
+                    if content.alternate_sections {
+                        recorder.dropped(
+                            Category::HeadersFooters,
+                            location,
+                            Reason::NotYetSupported,
+                        )?;
+                    }
+                    if let Some(sections) = content.sections {
+                        let header = sections.odd_header();
+                        let footer = sections.odd_footer();
+                        if sections.has_custom_layout()
+                            || !header
+                                .into_iter()
+                                .chain(footer)
+                                .all(litchi_sheet::print::Settings::valid_text)
+                        {
+                            recorder.dropped(
+                                Category::HeadersFooters,
+                                location,
+                                Reason::NotYetSupported,
+                            )?;
+                        } else if header.is_some() || footer.is_some() {
+                            sheet.page_setup.header = header.map(str::to_owned);
+                            sheet.page_setup.footer = footer.map(str::to_owned);
+                            recorder.converted(Category::HeadersFooters, 1);
+                        }
+                    }
+                },
+                Err(
+                    litchi_xlsb::package::PackageError::InvalidFormat(_)
+                    | litchi_xlsb::package::PackageError::Wire(
+                        litchi_xlsb::raw::Error::InvalidUtf16 { .. }
+                        | litchi_xlsb::raw::Error::Truncated { .. }
+                        | litchi_xlsb::raw::Error::Trailing { .. },
+                    ),
+                ) => recorder.dropped(
+                    Category::HeadersFooters,
+                    location,
+                    Reason::UnreadableSource,
+                )?,
+                Err(error) => return Err(Error::read(FileFormat::Xlsb, error)),
+            }
+        }
         for cell in worksheet.cells() {
             let Ok(cell) = cell else {
                 recorder.dropped(
@@ -467,6 +526,11 @@ pub(crate) fn read(
     let native_entries;
     let entries = if let Some(p) = &projection {
         for drawing in source.sheet_drawings() {
+            if target == FileFormat::Xlsx && drawing.drawing.anchors.iter().any(|anchor| {
+                !matches!(&anchor.object, litchi_xlsb::package::drawing::Object::GraphicFrame(frame) if frame.is_chart())
+            }) {
+                recorder.dropped(Category::Shapes, Location::Sheet {sheet: drawing.sheet_index}, Reason::NotYetSupported)?;
+            }
             for index in 0..drawing.charts.len() {
                 recorder.dropped(
                     Category::Charts,

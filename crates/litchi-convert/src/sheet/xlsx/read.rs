@@ -25,6 +25,7 @@ use crate::sheet::model::{
 /// false positive still takes the typed parser path.
 #[derive(Default)]
 struct RuleSources {
+    to_xlsb: bool,
     validations: bool,
     formats: bool,
     filters: bool,
@@ -177,6 +178,7 @@ fn read_workbook(
         workbook.protection.windows = protection.windows_locked();
     }
     let mut rules = audit_extensions(package, recorder)?;
+    rules.to_xlsb = target == FileFormat::Xlsb;
     if rules.formats {
         rules.dxfs = source
             .differential_formats()
@@ -1372,6 +1374,31 @@ fn read_features(
             recorder.degraded(Category::AutoFilters, location, Reason::NotYetSupported)?;
         }
     }
+    if rules.to_xlsb {
+        // BIFF12 receives one set of print records. Calc and the XML reader
+        // can choose different branches even for a known Requires namespace.
+        match worksheet.print_alternatives() {
+            Ok(alternatives) => {
+                if alternatives.headers_footers {
+                    recorder.degraded(
+                        Category::HeadersFooters,
+                        location,
+                        Reason::NotYetSupported,
+                    )?;
+                }
+                if alternatives.settings {
+                    recorder.degraded(
+                        Category::PrintSettings,
+                        location,
+                        Reason::NotYetSupported,
+                    )?;
+                }
+            },
+            Err(_) => {
+                recorder.degraded(Category::PrintSettings, location, Reason::UnreadableSource)?
+            },
+        }
+    }
     let setup = &mut sheet.page_setup;
     setup.fit_to_page = worksheet
         .sheet_properties()?
@@ -1401,6 +1428,16 @@ fn read_features(
         )?;
     }
     if let Some(page) = page {
+        // The binary writer does not emit the first-page override. Keeping
+        // the literal &P field alone would change the printed page number.
+        if rules.to_xlsb
+            && (page.use_first_page == Some(true)
+                || page
+                    .first_page
+                    .is_some_and(|n| n != litchi_xlsx::page_setup::FirstPage::DEFAULT))
+        {
+            recorder.dropped(Category::PrintSettings, location, Reason::NotYetSupported)?;
+        }
         setup.paper_size = page.paper.and_then(|paper| u16::try_from(paper.get()).ok());
         setup.scale = page
             .scale
@@ -1419,7 +1456,12 @@ fn read_features(
     if let Some(header_footer) = worksheet.header_footer()? {
         setup.header = header_footer.odd_header().map(|text| text.raw().to_owned());
         setup.footer = header_footer.odd_footer().map(|text| text.raw().to_owned());
-        if header_footer.different_first() || header_footer.different_odd_even() {
+        if header_footer.different_first()
+            || header_footer.different_odd_even()
+            || (rules.to_xlsb
+                && (setup.header.is_some() || setup.footer.is_some())
+                && (!header_footer.scale_with_document() || !header_footer.align_with_margins()))
+        {
             recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
         }
     }

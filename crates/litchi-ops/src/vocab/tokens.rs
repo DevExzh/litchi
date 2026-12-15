@@ -1335,6 +1335,7 @@ pub mod shape {
 }
 
 pub mod sheet {
+    pub use super::Orientation;
     pub use super::Visibility;
 }
 
