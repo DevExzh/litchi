@@ -578,7 +578,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -598,19 +598,19 @@
         "header": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "cantSplit": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -662,7 +662,7 @@
             "bottom"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vmerge": {
@@ -951,7 +951,7 @@
       "parent": "paragraph",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -971,25 +971,25 @@
         "url": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "anchor": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "tgtFrame": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -1011,7 +1011,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -1025,13 +1025,13 @@
         "width": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "type": {
@@ -1434,7 +1434,7 @@
         "columns.separator": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "titlePage": {
@@ -1446,13 +1446,13 @@
         "pageNumFmt": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "pageStart": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -1462,7 +1462,7 @@
             "rtl"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vAlign": {
@@ -1553,7 +1553,7 @@
         "fldLock": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "evaluated": {
@@ -2070,7 +2070,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell properties other than `text` are read-only"
+      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat row with explicit cell boundaries"
     },
     {
       "subject": "operation",
@@ -2097,7 +2097,7 @@
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table and row properties are read-only"
+      "reason": "table dimensions are read-only. Row layout requires a single flat definition with explicit cell boundaries"
     },
     {
       "subject": "operation",
@@ -2160,7 +2160,7 @@
       "context": "native-field-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "hyperlink targets and results are read-only field metadata"
+      "reason": "hyperlink operands require a standalone field with a simple instruction and known switches. Cached results are read-only"
     },
     {
       "subject": "operation",
@@ -2187,7 +2187,7 @@
       "context": "native-picture-properties",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF picture insertion",
-      "reason": "picture extent and format are read-only"
+      "reason": "picture format is read-only. Width and height require a standalone body picture and exact dimensions at its existing scale"
     },
     {
       "subject": "operation",
