@@ -368,6 +368,21 @@ pub struct Objects<'a> {
 }
 
 impl<'a> Objects<'a> {
+    /// The persist mapping already guarantees unique IDs. The presentation
+    /// filters out zero and sorts the index once before publishing it.
+    pub(super) fn from_index(index: &[(u32, usize)], records: &[&'a Record]) -> Self {
+        debug_assert!(index.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        Self {
+            entries: index
+                .iter()
+                .map(|&(id, position)| Object {
+                    id,
+                    record: records[position],
+                })
+                .collect(),
+        }
+    }
+
     /// Build a deterministic persist-object catalog from existing records.
     ///
     /// # Errors

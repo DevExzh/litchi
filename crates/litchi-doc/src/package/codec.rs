@@ -481,6 +481,35 @@ pub fn open_package(
     let source_limits = options.source_limits_value();
     Reader::<Cursor<Vec<u8>>>::validate_package_ole_file(&ole, source_limits)?;
     let leniency = options.leniency_value();
+    // Keep the mutable reader for the password handoff and older
+    // layouts. Probe the clear FIB only after charging all streams.
+    if options.share_streams && ole.file_size() >= 1024 * 1024 {
+        preflight_declared_streams(&ole, source_limits)?;
+        let capacity = ole.get_ref().get_ref().capacity();
+        let large = ["WordDocument", "Data"].iter().any(|name| {
+            ole.stream_len(&[name])
+                .is_ok_and(|len| len >= capacity.div_ceil(2) as u64)
+        });
+        let mut base = [0; 12];
+        if large
+            && ole
+                .read_stream_range(&["WordDocument"], 0, &mut base)
+                .is_ok()
+            && u16::from_le_bytes([base[2], base[3]]) >= crate::parts::fib::WORD_97_NFIB
+            && base[11] & 1 == 0
+        {
+            let shared = Package::seal(ole, source_limits)?;
+            let document = Document::from_sealed(&shared, options)?;
+            return Package::from_sealed(
+                shared,
+                document,
+                source_limits,
+                leniency,
+                leniency == Leniency::Strict,
+            )
+            .map(OpenOutcome::Opened);
+        }
+    }
     match Document::from_ole_with_options(&mut ole, options) {
         Ok(document) => Package::from_validated_ole(
             ole,
@@ -774,12 +803,19 @@ impl Package {
         leniency: Leniency,
         strict_parse: bool,
     ) -> Result<Self> {
-        let strict_document = strict_parse && !document.fib().is_encrypted();
         // The semantic document open has already charged these streams, but
         // adoption has a second metadata path through SharedOleFile. Repeat
         // the allocation-free directory preflight immediately before that
         // path so it cannot bypass the caller's entry or aggregate profile.
         preflight_declared_streams(&ole, source_limits)?;
+        let shared = Self::seal(ole, source_limits)?;
+        Self::from_sealed(shared, document, source_limits, leniency, strict_parse)
+    }
+
+    fn seal(
+        ole: OleFile<Cursor<Vec<u8>>>,
+        source_limits: SourceLimits,
+    ) -> Result<Arc<SharedOleFile>> {
         let version = OwnedSource::new(Vec::new()).version()?;
         let shared = Arc::new(SharedOleFile::from_owned_ole_file(
             ole,
@@ -788,6 +824,17 @@ impl Package {
                 u64::try_from(source_limits.max_input_bytes()).unwrap_or(u64::MAX),
             )?,
         )?);
+        Ok(shared)
+    }
+
+    fn from_sealed(
+        shared: Arc<SharedOleFile>,
+        document: Document,
+        source_limits: SourceLimits,
+        leniency: Leniency,
+        strict_parse: bool,
+    ) -> Result<Self> {
+        let strict_document = strict_parse && !document.fib().is_encrypted();
         // A property-set stream left unreadable by its container (its own
         // sector chain is broken) does not stop the open: LibreOffice opens
         // such a document, and the body never needs the stream. The metadata

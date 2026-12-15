@@ -943,6 +943,36 @@ fn rejects_grid_escape_duplicates_and_broken_shared_groups() {
 }
 
 #[test]
+fn formula_attributes_preserve_scalar_defaults_and_shared_index_checks() {
+    let sheet = |attrs: &str| {
+        format!(
+            r#"<worksheet xmlns="{S}" xmlns:future="urn:future"><sheetData><row r="1"><c r="A1"><f {attrs}>1+1</f><v>2</v></c></row></sheetData></worksheet>"#
+        )
+    };
+    for attrs in [
+        r#"ca="1""#,
+        r#"future:t="shared" future:bx="1" si="unused""#,
+        r#"t="nor&#109;al" bx="&#48;""#,
+    ] {
+        let store = parse(sheet(attrs).as_bytes(), || Ok(None)).unwrap();
+        assert!(
+            matches!(store.get(Address::from_a1("A1").unwrap()), Some(Cell::Formula(f)) if f.text() == "1+1")
+        );
+    }
+    for attrs in [
+        r#"ca="1" ca="0""#,
+        r#"ca="1" bx="invalid""#,
+        r#"ca="1" ref="bad""#,
+        r#"t="shared" si="bad""#,
+    ] {
+        assert!(
+            parse(sheet(attrs).as_bytes(), || Ok(None)).is_err(),
+            "{attrs}"
+        );
+    }
+}
+
+#[test]
 fn eager_cell_attributes_keep_fixed_fields_and_entity_decoding() {
     let xml = format!(
         r#"<worksheet xmlns="{S}" xmlns:future="urn:future"><sheetData><row r="1"><c r="A&#x31;" t="&#x73;" s="1" cm="2147483647" vm="2147483647" future:opaque="preserve"><v>0</v></c><c r="B1" t="s" s="&#x31;" cm="&#x32;147483647" vm="21474836&#x34;7"><v>0</v></c></row></sheetData></worksheet>"#

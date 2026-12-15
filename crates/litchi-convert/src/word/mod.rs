@@ -980,6 +980,35 @@ fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -
 }
 
 #[cfg(any(feature = "odt", feature = "rtf"))]
+fn doc_composition(
+    package: &litchi_doc::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<model::Composition> {
+    let document = read_doc(package, recorder)?;
+    // The DOC reader counts paragraphs, styles, lists and tables while
+    // lowering them. Include its field and drawing placements as well.
+    let mut counts = Recorder::new(recorder.options());
+    bridge::count(&document, &mut counts);
+    let counts = counts.finish(()).report;
+    for category in [Category::Fields, Category::Images, Category::Shapes] {
+        recorder.converted(category, counts.converted(category));
+    }
+    Ok((document, Default::default()))
+}
+
+#[cfg(any(feature = "odt", feature = "rtf"))]
+pub(crate) fn convert_open_doc(
+    package: &litchi_doc::Package,
+    target: FileFormat,
+    options: &Options,
+) -> Result<Converted<Vec<u8>>> {
+    let mut recorder = Recorder::new(options);
+    let document = doc_composition(package, &mut recorder)?;
+    let output = write_ir(document, FileFormat::Doc, target, &mut recorder)?;
+    Ok(recorder.finish(output))
+}
+
+#[cfg(any(feature = "odt", feature = "rtf"))]
 fn read_ir(
     source: FileFormat,
     target: FileFormat,
@@ -993,16 +1022,7 @@ fn read_ir(
                 doc_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            let document = read_doc(&package, recorder)?;
-            // The DOC reader counts paragraphs, styles, lists and tables while
-            // lowering them. Include its field and drawing placements as well.
-            let mut counts = Recorder::new(recorder.options());
-            bridge::count(&document, &mut counts);
-            let counts = counts.finish(()).report;
-            for category in [Category::Fields, Category::Images, Category::Shapes] {
-                recorder.converted(category, counts.converted(category));
-            }
-            Ok((document, Default::default()))
+            doc_composition(&package, recorder)
         },
         FileFormat::Docx => {
             let package = litchi_docx::Package::from_bytes_with_options(

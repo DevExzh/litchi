@@ -1,3 +1,4 @@
+use super::text::TextExtractor;
 use crate::leniency::{PieceDefect, ToleranceReport};
 use crate::plcf::Plcf;
 /// Piece Table parser for DOC files.
@@ -14,6 +15,7 @@ use crate::plcf::Plcf;
 /// - [MS-DOC] 2.4.1 Clx (Complex file information)
 /// - [MS-DOC] 2.9.179 Pcd (Piece Descriptor)
 use litchi_core::binary::{read_u16_le, read_u32_le};
+use std::sync::Arc;
 
 /// Bytes per character in a Unicode (UTF-16LE) text piece.
 const UNICODE_CHAR_BYTES: u32 = 2;
@@ -35,7 +37,7 @@ pub struct TextPiece {
     /// Whether the text is Unicode (true) or single-byte (false)
     pub is_unicode: bool,
     /// Additional fast-save SPRMs resolved from `Pcd.Prm`.
-    property_modifier: Vec<u8>,
+    property_modifier: Arc<[u8]>,
 }
 
 impl TextPiece {
@@ -131,6 +133,13 @@ struct PhysicalPiece {
     prefix_max_end_fc: u32,
 }
 
+/// Prm1 uses a 15-bit index into the CLX. Copy the group only on its
+/// first use, then share those immutable bytes across all referencing pieces.
+struct PropertyGroup<'a> {
+    bytes: &'a [u8],
+    retained: Option<Arc<[u8]>>,
+}
+
 impl PieceTable {
     /// Parse a piece table from CLX (Complex file information) data.
     ///
@@ -145,6 +154,15 @@ impl PieceTable {
     /// Parsed piece table or None if invalid
     #[must_use]
     pub fn parse(clx_data: &[u8]) -> Option<Self> {
+        Self::parse_with_text(clx_data, None).map(|(table, _)| table)
+    }
+
+    /// Decode the text in wire order before sorting for property lookups.
+    /// A missing text result asks the caller to use the tolerant text reader.
+    pub(crate) fn parse_with_text(
+        clx_data: &[u8],
+        word_document: Option<&[u8]>,
+    ) -> Option<(Self, Option<TextExtractor>)> {
         if clx_data.is_empty() {
             return None;
         }
@@ -172,7 +190,12 @@ impl PieceTable {
             if size > 0x3fa2 || offset + size > clx_data.len() {
                 return None;
             }
-            property_groups.push(clx_data[offset..offset + size].to_vec());
+            if property_groups.len() < 1 << 15 {
+                property_groups.push(PropertyGroup {
+                    bytes: &clx_data[offset..offset + size],
+                    retained: None,
+                });
+            }
             offset += size;
         }
 
@@ -202,7 +225,8 @@ impl PieceTable {
         // Each Pcd is 8 bytes (according to [MS-DOC])
         let plcf = Plcf::parse(plcpcd_data, 8)?;
 
-        let mut pieces = Vec::new();
+        let mut pieces = Vec::with_capacity(plcf.count());
+        let mut reserved_fc = false;
         let mut tolerance = ToleranceReport::default();
 
         // Extract TextPieces from PlcPcd
@@ -225,6 +249,9 @@ impl PieceTable {
             // - Bit 30 (0x40000000): if CLEAR (0), text is Unicode (UTF-16LE)
             // - If SET (1), text is single-byte (ANSI/codepage) and fc must be divided by 2
             // This is the actual file offset in the WordDocument stream
+            // The formatting reader masks the reserved high bit, while
+            // the text reader treats it as part of the physical offset.
+            reserved_fc |= fc_raw & 0x8000_0000 != 0;
             let is_unicode = (fc_raw & 0x40000000) == 0;
             let mut fc = fc_raw & 0x3FFFFFFF; // Clear bit 30
 
@@ -239,13 +266,13 @@ impl PieceTable {
             // and keep the piece's text and FKP formatting, recording the
             // piece index — never discard the whole table over one piece.
             let prm = read_u16_le(pcd_data, 6).unwrap_or(0);
-            let property_modifier = Self::resolve_property_modifier(prm, &property_groups)
+            let property_modifier = Self::resolve_property_modifier(prm, &mut property_groups)
                 .unwrap_or_else(|| {
                     tolerance.record(
                         PieceDefect::PropertyModifier,
                         u16::try_from(i).unwrap_or(u16::MAX),
                     );
-                    Vec::new()
+                    Arc::default()
                 });
 
             pieces.push(TextPiece {
@@ -257,17 +284,24 @@ impl PieceTable {
             });
         }
 
+        let text = word_document
+            .filter(|_| !reserved_fc)
+            .and_then(|word| TextExtractor::from_pieces(&pieces, word));
+
         // Sort pieces by CP (should already be sorted, but ensure it)
         pieces.sort_by_key(|p| p.cp_start);
 
         let physical_index = Self::build_physical_index(&pieces);
 
-        Some(Self {
-            disjoint_cps: Self::disjoint(&pieces),
-            pieces,
-            physical_index,
-            tolerance,
-        })
+        Some((
+            Self {
+                disjoint_cps: Self::disjoint(&pieces),
+                pieces,
+                physical_index,
+                tolerance,
+            },
+            text,
+        ))
     }
 
     /// Word-compatible repairs applied while the pieces were parsed.
@@ -328,21 +362,21 @@ impl PieceTable {
             .find(|piece| piece.cp_start <= cp && cp < piece.cp_end)
     }
 
-    fn resolve_property_modifier(prm: u16, property_groups: &[Vec<u8>]) -> Option<Vec<u8>> {
+    fn resolve_property_modifier(
+        prm: u16,
+        property_groups: &mut [PropertyGroup<'_>],
+    ) -> Option<Arc<[u8]>> {
         if prm & 1 != 0 {
-            return property_groups.get(usize::from(prm >> 1)).cloned();
+            let group = property_groups.get_mut(usize::from(prm >> 1))?;
+            let bytes = group.retained.get_or_insert_with(|| Arc::from(group.bytes));
+            return Some(Arc::clone(bytes));
         }
-
+        if prm == 0 {
+            return Some(Arc::default());
+        }
         let isprm = ((prm & 0x00fe) >> 1) as u8;
-        let value = (prm >> 8) as u8;
-        if isprm == 0 && value == 0 {
-            return Some(Vec::new());
-        }
-        let opcode = Self::prm0_opcode(isprm)?;
-        let mut grpprl = Vec::with_capacity(3);
-        grpprl.extend_from_slice(&opcode.to_le_bytes());
-        grpprl.push(value);
-        Some(grpprl)
+        let [low, high] = Self::prm0_opcode(isprm)?.to_le_bytes();
+        Some(Arc::from([low, high, (prm >> 8) as u8]))
     }
 
     /// Expand the compact `Prm0.isprm` table from [MS-DOC] 2.9.215.
@@ -525,7 +559,7 @@ mod tests {
                         cp_end,
                         fc: cp_start,
                         is_unicode: false,
-                        property_modifier: Vec::new(),
+                        property_modifier: Arc::default(),
                     })
                     .collect(),
             );
@@ -579,7 +613,7 @@ mod tests {
             cp_end: 200,
             fc: 500,
             is_unicode: true,
-            property_modifier: Vec::new(),
+            property_modifier: Arc::default(),
         };
 
         // CP 100 -> FC 500
@@ -600,7 +634,7 @@ mod tests {
             cp_end: 200,
             fc: 500,
             is_unicode: false, // Single-byte
-            property_modifier: Vec::new(),
+            property_modifier: Arc::default(),
         };
 
         // FC 500 -> CP 100
@@ -622,14 +656,14 @@ mod tests {
                 cp_end: 3,
                 fc: 100,
                 is_unicode: false,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             },
             TextPiece {
                 cp_start: 3,
                 cp_end: 5,
                 fc: 200,
                 is_unicode: true,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             },
         ]);
 
@@ -645,35 +679,35 @@ mod tests {
                 cp_end: 10,
                 fc: 100,
                 is_unicode: false,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             },
             TextPiece {
                 cp_start: 10,
                 cp_end: 20,
                 fc: 105,
                 is_unicode: false,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             },
             TextPiece {
                 cp_start: 20,
                 cp_end: 25,
                 fc: 102,
                 is_unicode: true,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             },
             TextPiece {
                 cp_start: 25,
                 cp_end: 27,
                 fc: u32::MAX - 2,
                 is_unicode: true,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             },
             TextPiece {
                 cp_start: 27,
                 cp_end: 27,
                 fc: 0,
                 is_unicode: false,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             },
         ]);
 
@@ -715,7 +749,7 @@ mod tests {
                 cp_end: cp_start + length,
                 fc,
                 is_unicode: next() & 1 == 0,
-                property_modifier: Vec::new(),
+                property_modifier: Arc::default(),
             });
             cp_start += length;
         }
@@ -738,16 +772,19 @@ mod tests {
     fn resolves_simple_and_complex_piece_modifiers() {
         let simple_bold = (1u16 << 8) | (0x55u16 << 1);
         assert_eq!(
-            PieceTable::resolve_property_modifier(simple_bold, &[]),
-            Some(vec![0x35, 0x08, 0x01])
+            PieceTable::resolve_property_modifier(simple_bold, &mut []).as_deref(),
+            Some(&[0x35, 0x08, 0x01][..])
         );
 
-        let groups = vec![vec![0x03, 0x24, 0x02]];
-        assert_eq!(
-            PieceTable::resolve_property_modifier(1, &groups),
-            Some(groups[0].clone())
-        );
-        assert!(PieceTable::resolve_property_modifier(3, &groups).is_none());
+        let mut groups = [PropertyGroup {
+            bytes: &[0x03, 0x24, 0x02],
+            retained: None,
+        }];
+        let first = PieceTable::resolve_property_modifier(1, &mut groups).unwrap();
+        let repeated = PieceTable::resolve_property_modifier(1, &mut groups).unwrap();
+        assert_eq!(first.as_ref(), groups[0].bytes);
+        assert!(Arc::ptr_eq(&first, &repeated));
+        assert!(PieceTable::resolve_property_modifier(3, &mut groups).is_none());
     }
 
     /// One unresolvable Prm costs only its own piece's modifier: the table
@@ -809,7 +846,7 @@ mod tests {
             cp_end: 100,
             fc: 0,
             is_unicode: true,
-            property_modifier: Vec::new(),
+            property_modifier: Arc::default(),
         };
         assert_eq!(piece.length(), 0);
     }
@@ -822,7 +859,7 @@ mod tests {
             cp_end: u32::MAX,
             fc: u32::MAX - 1,
             is_unicode: true,
-            property_modifier: Vec::new(),
+            property_modifier: Arc::default(),
         };
         // `fc + offset * 2` would wrap for any non-trivial offset.
         assert_eq!(piece.cp_to_fc(u32::MAX / 2), None);
@@ -838,7 +875,7 @@ mod tests {
             cp_end: u32::MAX,
             fc: 0,
             is_unicode: false,
-            property_modifier: Vec::new(),
+            property_modifier: Arc::default(),
         };
         assert_eq!(piece.fc_to_cp(10), None);
         assert_eq!(piece.fc_to_cp(0), Some(u32::MAX - 1));

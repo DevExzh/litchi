@@ -608,7 +608,7 @@ impl<'p> Reader<'p, '_> {
         sections: &mut Vec<Section>,
     ) -> Result<()> {
         for node in parent.elements() {
-            match node.name.as_str() {
+            match node.name.as_ref() {
                 "p" => {
                     let paragraph = self.paragraph(node, context)?;
                     blocks.push(Block::Paragraph(paragraph));
@@ -667,7 +667,7 @@ impl<'p> Reader<'p, '_> {
         let mut headers = HeaderFooterSet::default();
         let mut footers = HeaderFooterSet::default();
         for reference in node.elements() {
-            let (header, story) = match reference.name.as_str() {
+            let (header, story) = match reference.name.as_ref() {
                 "headerReference" => (true, StoryKind::Header),
                 "footerReference" => (false, StoryKind::Footer),
                 _ => continue,
@@ -752,7 +752,7 @@ impl<'p> Reader<'p, '_> {
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         for node in parent.elements() {
-            match node.name.as_str() {
+            match node.name.as_ref() {
                 "r" => self.run(node, context, location, inlines)?,
                 "hyperlink" => {
                     let code = match (
@@ -778,7 +778,7 @@ impl<'p> Reader<'p, '_> {
                     self.field(code, node, context, location, inlines)?;
                 },
                 "ins" | "moveTo" | "del" | "moveFrom" => {
-                    let kind = if matches!(node.name.as_str(), "ins" | "moveTo") {
+                    let kind = if matches!(node.name.as_ref(), "ins" | "moveTo") {
                         RevisionKind::Inserted
                     } else {
                         RevisionKind::Deleted
@@ -913,20 +913,31 @@ impl<'p> Reader<'p, '_> {
     ) -> Result<()> {
         let mut props = props::run(node.child("rPr"), &self.ids);
         props.revision = context.revision.cloned();
-        self.run_content(node, &props, context, location, inlines)
+        self.run_content(node, props, context, location, inlines)
     }
 
     fn run_content(
         &mut self,
         node: &Node,
-        props: &RunProps,
+        mut props: RunProps,
         context: Context<'_>,
         location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
-        for child in node.elements() {
-            let props = props.clone();
-            match child.name.as_str() {
+        // A usual run has one text child after its properties. Move the
+        // resolved formatting into the last content item, cloning only for
+        // earlier siblings that share the same formatting.
+        let mut content = node
+            .elements()
+            .filter(|child| child.name != "rPr")
+            .peekable();
+        while let Some(child) = content.next() {
+            let props = if content.peek().is_some() {
+                props.clone()
+            } else {
+                std::mem::take(&mut props)
+            };
+            match child.name.as_ref() {
                 "t" | "delText" => {
                     let text = child.text();
                     if !text.is_empty() {
@@ -1014,7 +1025,7 @@ impl<'p> Reader<'p, '_> {
                 "AlternateContent" => {
                     if let Some(choice) = child.child("Choice").or_else(|| child.child("Fallback"))
                     {
-                        self.run_content(choice, &props, context, location, inlines)?;
+                        self.run_content(choice, props, context, location, inlines)?;
                     }
                 },
                 _ => {},
@@ -1272,7 +1283,7 @@ fn collect_math_text(node: &Node, out: &mut String) {
 fn row_nodes(table: &Node) -> Vec<&Node> {
     let mut rows = Vec::new();
     for node in table.elements() {
-        match node.name.as_str() {
+        match node.name.as_ref() {
             "tr" => rows.push(node),
             "sdt" => {
                 if let Some(content) = node.child("sdtContent") {
@@ -1290,7 +1301,7 @@ fn row_nodes(table: &Node) -> Vec<&Node> {
 fn cell_nodes(row: &Node) -> Vec<&Node> {
     let mut cells = Vec::new();
     for node in row.elements() {
-        match node.name.as_str() {
+        match node.name.as_ref() {
             "tc" => cells.push(node),
             "sdt" => {
                 if let Some(content) = node.child("sdtContent") {

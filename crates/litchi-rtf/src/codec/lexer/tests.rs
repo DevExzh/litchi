@@ -760,3 +760,21 @@ fn test_tokenize_document_with_trailing_line_breaks() {
         Some(Token::CloseBrace)
     ));
 }
+
+#[test]
+fn binary_tokens_borrow_the_transport_across_non_ascii_gaps() {
+    let arena = Bump::new();
+    let bytes = b"\xE9\\bin3 \x80{}\xFF\\bin2 \xFF\0";
+    let view = bytes.iter().copied().map(char::from).collect::<String>();
+    let mut lexer = Lexer::new(&view, &arena).with_latin1_transport(bytes);
+    let actual = lexer.tokenize_with_spans().unwrap();
+    let mut reference = Lexer::new(&view, &arena);
+    let expected = reference.tokenize_with_spans().unwrap();
+    assert_eq!(actual, expected);
+    let Token::Binary(Cow::Borrowed(payload)) = &actual.0[1] else {
+        panic!("expected borrowed payload")
+    };
+    assert_eq!(payload.as_ptr(), bytes[7..].as_ptr());
+    let mut short = Lexer::new("\\bin2 x", &arena).with_latin1_transport(b"\\bin2 x");
+    assert!(matches!(short.tokenize(), Err(crate::Error::UnexpectedEof)));
+}

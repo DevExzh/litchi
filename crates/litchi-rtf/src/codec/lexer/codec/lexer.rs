@@ -19,6 +19,9 @@ pub(super) enum BinaryDestination {
 pub(crate) struct Lexer<'a> {
     /// Source input
     pub(super) input: &'a str,
+    /// Remaining original bytes and the corresponding UTF-8 offset in the
+    /// one-scalar-per-byte view, advanced after each binary payload.
+    pub(super) transport: Option<(&'a [u8], usize)>,
     /// Current position in bytes
     pub(in crate::codec::lexer) pos: usize,
     /// Arena allocator for temporary strings
@@ -54,6 +57,7 @@ impl<'a> Lexer<'a> {
     pub(crate) fn new_with_limits(input: &'a str, arena: &'a Bump, limits: SourceLimits) -> Self {
         Self {
             input,
+            transport: None,
             pos: 0,
             arena,
             limits,
@@ -64,6 +68,13 @@ impl<'a> Lexer<'a> {
             leniency: crate::leniency::Leniency::Strict,
             document: false,
         }
+    }
+
+    /// Supply the bytes used to build this lexer's Latin-1 view. Lexers
+    /// over arbitrary strings must validate each binary character instead.
+    pub(crate) fn with_latin1_transport(mut self, bytes: &'a [u8]) -> Self {
+        self.transport = Some((bytes, 0));
+        self
     }
 
     /// Apply `leniency`'s opt-in lexical repairs to a document fragment or a

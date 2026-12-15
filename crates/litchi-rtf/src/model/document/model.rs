@@ -499,6 +499,7 @@ impl<'a> Tree<'a> {
         let retain_ordinary_body_source_span = !is_compressed && ascii;
         let mut document = Self::parse_string(
             input_str.as_ref(),
+            input_bytes.as_ref(),
             options,
             retain_ordinary_body_source_span,
             visitor,
@@ -551,34 +552,26 @@ impl<'a> Tree<'a> {
     ///
     /// The parser applies the declared RTF code page after tokenization.  A
     /// Latin-1 view keeps that phase lossless, but high bytes can expand to
-    /// two UTF-8 bytes in the temporary string.  Reserve before every push
-    /// that could exhaust the current capacity so allocation failure becomes
-    /// a typed parser error instead of an abort.
+    /// two UTF-8 bytes in the temporary string. Reserve the exact encoded
+    /// size before writing so a failed allocation is reported by the parser.
     fn decode_latin1_transport(bytes: &[u8]) -> crate::Result<String> {
+        // Latin-1 needs exactly one extra UTF-8 byte per high byte.
+        // Reserve once, including for large binary picture destinations.
+        let requested = bytes.len() + bytes.iter().filter(|byte| !byte.is_ascii()).count();
         let mut text = String::new();
-        text.try_reserve(bytes.len())
+        text.try_reserve_exact(requested)
             .map_err(|_error| crate::Error::AllocationFailed {
                 resource: "RTF transport text",
-                requested: bytes.len(),
+                requested,
             })?;
-        for &byte in bytes {
-            let encoded_width = if byte.is_ascii() { 1 } else { 2 };
-            if text.capacity().saturating_sub(text.len()) < encoded_width {
-                text.try_reserve(encoded_width).map_err(|_error| {
-                    crate::Error::AllocationFailed {
-                        resource: "RTF transport text",
-                        requested: text.len().saturating_add(encoded_width),
-                    }
-                })?;
-            }
-            text.push(char::from(byte));
-        }
+        text.extend(bytes.iter().copied().map(char::from));
         Ok(text)
     }
 
     /// Parse an RTF document from a UTF-8 string (internal)
     fn parse_string(
         input: &str,
+        transport: &[u8],
         options: OpenOptions,
         retain_ordinary_body_source_span: bool,
         visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
@@ -588,8 +581,9 @@ impl<'a> Tree<'a> {
         let arena = Bump::new();
 
         // Lexer phase
-        let mut lexer =
-            Lexer::new_with_limits(input, &arena, limits).for_document(options.leniency_value());
+        let mut lexer = Lexer::new_with_limits(input, &arena, limits)
+            .with_latin1_transport(transport)
+            .for_document(options.leniency_value());
         let (tokens, token_spans) = lexer.tokenize_with_spans()?;
         let lexer_report = lexer.take_tolerance_report();
 
@@ -1127,34 +1121,38 @@ impl<'a> Tree<'a> {
     /// (or the last character for an unterminated final paragraph).
     #[must_use]
     pub fn paragraphs_with_content(&self) -> Vec<super::super::types::ParagraphContent<'_>> {
+        self.paragraph_contents().collect()
+    }
+
+    fn paragraph_contents(
+        &self,
+    ) -> impl Iterator<Item = super::super::types::ParagraphContent<'_>> {
         let mut block_index = 0;
         let mut block_start = 0;
-        self.paragraph_ranges()
-            .map(|(range, properties)| {
-                let mut runs = Vec::new();
-                while let Some(block) = self.blocks.get(block_index) {
-                    if block_start >= range.end {
-                        break;
-                    }
-                    let block_end = block_start + block.text.len();
-                    if block_end > range.start {
-                        let from = range.start.saturating_sub(block_start);
-                        let to = range.end.min(block_end) - block_start;
-                        if from < to
-                            && let Some(text) = block.text.get(from..to)
-                        {
-                            runs.push(Run::new(Cow::Borrowed(text), block.formatting));
-                        }
-                    }
-                    if block_end >= range.end {
-                        break;
-                    }
-                    block_index += 1;
-                    block_start = block_end;
+        self.paragraph_ranges().map(move |(range, properties)| {
+            let mut runs = Vec::new();
+            while let Some(block) = self.blocks.get(block_index) {
+                if block_start >= range.end {
+                    break;
                 }
-                super::super::types::ParagraphContent::new(properties, runs)
-            })
-            .collect()
+                let block_end = block_start + block.text.len();
+                if block_end > range.start {
+                    let from = range.start.saturating_sub(block_start);
+                    let to = range.end.min(block_end) - block_start;
+                    if from < to
+                        && let Some(text) = block.text.get(from..to)
+                    {
+                        runs.push(Run::new(Cow::Borrowed(text), block.formatting));
+                    }
+                }
+                if block_end >= range.end {
+                    break;
+                }
+                block_index += 1;
+                block_start = block_end;
+            }
+            super::super::types::ParagraphContent::new(properties, runs)
+        })
     }
 
     /// Get all runs in the document.
@@ -1273,19 +1271,16 @@ impl<'a> Tree<'a> {
     /// ```
     #[must_use]
     pub fn elements(&self) -> Vec<super::super::DocumentElement<'_>> {
-        let mut elements = Vec::new();
+        self.iter_elements().collect()
+    }
 
-        // Add all paragraphs first
-        for para in self.paragraphs_with_content() {
-            elements.push(super::super::DocumentElement::Paragraph(para));
-        }
-
-        // Add all tables
-        for table in &self.tables {
-            elements.push(super::super::DocumentElement::Table(table.clone()));
-        }
-
-        elements
+    /// Yield the same paragraphs and tables as [`Self::elements`], building
+    /// the formatted runs of each paragraph only as it is consumed.
+    pub fn iter_elements(&self) -> impl Iterator<Item = super::super::DocumentElement<'_>> {
+        use super::super::DocumentElement;
+        self.paragraph_contents()
+            .map(DocumentElement::Paragraph)
+            .chain(self.tables.iter().cloned().map(DocumentElement::Table))
     }
 
     /// Get the font table.

@@ -1,3 +1,59 @@
 //! The sheet converter's neutral model is owned by the XLSX authoring leaf.
 
 pub(crate) use litchi_xlsx::authoring::model::*;
+
+/// Supplemental storage indexed by position in the row-major cell list.
+#[derive(Default)]
+pub(crate) struct SheetStorage {
+    /// The first blank stays in the grid. Longer runs also record their last column.
+    pub(crate) blanks: Vec<(usize, u32)>,
+    /// Already rendered scalar formulas for the XLSB compiler.
+    pub(crate) binary_formulas: Vec<(usize, String)>,
+    #[cfg(feature = "ods")]
+    pub(crate) open_formulas: std::collections::HashMap<(u32, u32), String>,
+}
+
+impl SheetStorage {
+    pub(crate) fn push(&mut self, cells: &mut Vec<Cell>, row: u32, column: u32, xf: u32) {
+        if let Some(previous) = cells.last()
+            && previous.row == row
+            && previous.xf == xf
+            && previous.formula.is_none()
+            && previous.value == Value::Blank
+        {
+            let index = cells.len() - 1;
+            if let Some((_, end)) = self.blanks.last_mut().filter(|(i, _)| *i == index) {
+                if end.checked_add(1) == Some(column) {
+                    *end = column;
+                    return;
+                }
+            } else if previous.column.checked_add(1) == Some(column) {
+                self.blanks.push((index, column));
+                return;
+            }
+        }
+        cells.push(Cell {
+            row,
+            column,
+            xf,
+            value: Value::Blank,
+            formula: None,
+        });
+    }
+}
+
+pub(crate) fn spans<'a>(
+    cells: &'a [Cell],
+    runs: Option<&'a SheetStorage>,
+) -> impl Iterator<Item = (&'a Cell, u32)> {
+    let mut runs = runs
+        .map_or(&[][..], |r| r.blanks.as_slice())
+        .iter()
+        .peekable();
+    cells.iter().enumerate().map(move |(i, cell)| {
+        let last = runs
+            .next_if(|(at, _)| *at == i)
+            .map_or(cell.column, |&(_, last)| last);
+        (cell, last)
+    })
+}

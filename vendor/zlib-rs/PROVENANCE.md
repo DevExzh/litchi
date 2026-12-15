@@ -8,7 +8,8 @@ upstream repository is
 `https://github.com/trifectatechfoundation/zlib-rs`; the package is licensed
 under the Zlib license, retained in `LICENSE`.
 
-The only source adaptation adds the public `inflate_workspace_size` query. It
+Local changes cover Deflate literal runs and the public
+`inflate_workspace_size` query. The query
 returns the exact compiled backing-store request already used by zlib-rs's
 inflate allocator. The workspace `[patch.crates-io]` entry selects this path
 for the repository's `flate2_zlib-rs` build; it intentionally does not rewrite

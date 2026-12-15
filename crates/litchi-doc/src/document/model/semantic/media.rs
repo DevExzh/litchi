@@ -172,7 +172,7 @@ impl Document {
         if let Some(data_stream) = &self.0.data_stream
             && (offset as usize) < data_stream.len()
         {
-            return Some(data_stream.as_slice());
+            return Some(data_stream);
         }
         None
     }

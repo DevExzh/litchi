@@ -91,6 +91,9 @@ pub(crate) fn read(
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
     let mut indexed_operands = Vec::new();
+    #[cfg(feature = "ods")]
+    let mut storage = Vec::new();
+    let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let projection = match target {
         FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
         FileFormat::Xlsx | FileFormat::Ods => Some(source.spreadsheetml_formulas()),
@@ -182,6 +185,10 @@ pub(crate) fn read(
     let font_count = u32::try_from(workbook.styles.fonts.len()).unwrap_or(1);
     for tab in source.sheets() {
         let index = tab.position().get();
+        #[cfg(feature = "ods")]
+        if target == FileFormat::Ods {
+            storage.push(crate::sheet::model::SheetStorage::default());
+        }
         let mut sheet = Sheet::new(tab.name());
         sheet.visibility = match tab.state() {
             litchi_xlsb::sheet::State::Hidden => Visibility::Hidden,
@@ -418,6 +425,28 @@ pub(crate) fn read(
                     (value, None)
                 },
             };
+            let formula = if target == FileFormat::Xlsx {
+                if let Some(tree) = formula {
+                    objects.push_cell_formula(index, sheet.cells.len(), *tree);
+                }
+                None
+            } else {
+                formula
+            };
+            #[cfg(feature = "ods")]
+            let formula = if target == FileFormat::Ods {
+                let mut formula = formula;
+                crate::sheet::ods::prepare_formula(
+                    &mut storage[index],
+                    row,
+                    column,
+                    &value,
+                    &mut formula,
+                );
+                formula
+            } else {
+                formula
+            };
             sheet.cells.push(Cell {
                 row,
                 column,
@@ -599,5 +628,10 @@ pub(crate) fn read(
     }
     let mut model = crate::sheet::ir::Model::from(workbook);
     model.indexed_operands = indexed_operands;
+    #[cfg(feature = "ods")]
+    {
+        model.storage = storage;
+    }
+    model.objects = objects;
     Ok(model)
 }

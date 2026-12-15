@@ -283,6 +283,11 @@ impl Reader<'_> {
     ///
     /// Returns an error for an invalid sheet or unreadable selected records.
     pub fn read(&self, sheet: usize, select: FeatureSet) -> crate::package::Result<Features> {
+        if select == FeatureSet::DRAWINGS
+            && stream::has_no_drawings(&self.bytes, self.globals.worksheet(sheet)?)?
+        {
+            return Ok(Features::default());
+        }
         self.worksheet(sheet)?.features(select)
     }
 }

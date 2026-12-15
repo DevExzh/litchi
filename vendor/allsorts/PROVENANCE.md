@@ -23,10 +23,9 @@ snapshot (registry source revision `0254e07204884bfc902d6ebb68c8b703d0ea49cf`,
 checksum `b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112`).
 The upstream repository is
 `https://github.com/trifectatechfoundation/zlib-rs`, and its Zlib license is
-retained in `vendor/zlib-rs/LICENSE`. Only the public query exposing
-zlib-rs's compiled inflate workspace size is added. The workspace patch changes
-the zlib-rs source identity to this path when the `flate2_zlib-rs` feature is
-used; the integration owner must record that lock/source transition separately.
+retained in `vendor/zlib-rs/LICENSE`. The [local zlib-rs changes](../zlib-rs/PROVENANCE.md)
+cover Deflate literal runs and the public `inflate_workspace_size` query.
+The workspace patch selects this source for the `flate2_zlib-rs` feature.
 
 Source snapshot checksums before budget changes:
 

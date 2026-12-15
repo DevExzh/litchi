@@ -285,7 +285,10 @@ impl Doc {
         options: &OpenOptions,
         password: Option<&str>,
     ) -> Result<LegacyOpen<Self>> {
-        match litchi_doc::raw::open_package(ole, leaf_options(options, password))? {
+        match litchi_doc::raw::open_package(
+            ole,
+            leaf_options(options, password).share_streams(options.retain_source),
+        )? {
             litchi_doc::raw::OpenOutcome::Opened(package) => Ok(LegacyOpen::Opened(
                 Self::from_package(package, options.retain_source),
             )),

@@ -963,8 +963,7 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "rtf")]
             Inner::Rtf(rtf) => Ok(rtf
                 .document()
-                .elements()
-                .into_iter()
+                .iter_elements()
                 .map(|element| match element {
                     litchi_rtf::DocumentElement::Paragraph(paragraph) => {
                         DocumentElement::Paragraph(Box::new(Paragraph::Rtf(owned_rtf_paragraph(

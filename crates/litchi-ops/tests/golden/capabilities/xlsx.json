@@ -212,7 +212,7 @@
         "workbook.date1904": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "activeTab": {
@@ -242,37 +242,37 @@
         "extended.application": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.pages": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.words": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.characters": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.totalTime": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "firstSheet": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "calc.mode": {
@@ -283,7 +283,7 @@
             "autoExceptTables"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       }

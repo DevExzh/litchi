@@ -173,6 +173,8 @@ pub(crate) struct PresentationData {
     pub(crate) encryption: Option<EncryptionProfile>,
     /// The most recently parsed slide's shapes.
     pub(crate) shape_memo: crate::slide::ShapeMemo,
+    /// Persist IDs and matching record traversal positions for master lookups.
+    pub(crate) master_records: once_cell::sync::OnceCell<Vec<(u32, usize)>>,
     /// The `Equation Native` streams read so far, by persist identifier.
     pub(crate) equation_memo: crate::equation::Memo,
 }
@@ -869,14 +871,10 @@ impl Presentation {
         position: usize,
         shape_id: u32,
     ) -> Result<Option<crate::hyperlink::Click>> {
-        let Some(slide) = self.slide_at(position)? else {
+        let Some(entries) = self.slide_interactions(position)? else {
             return Ok(None);
         };
-        let Some(entry) = slide
-            .shape_interactions()?
-            .into_iter()
-            .find(|entry| entry.shape_id == shape_id)
-        else {
+        let Some(entry) = entries.iter().find(|entry| entry.shape_id == shape_id) else {
             return Ok(None);
         };
         let hyperlinks = self.hyperlinks()?;

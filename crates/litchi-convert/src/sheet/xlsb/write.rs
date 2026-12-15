@@ -5,7 +5,7 @@
 use litchi_core::sheet::CellValue;
 use litchi_core::{FileFormat, RGBColor};
 use litchi_xlsb::Package;
-use litchi_xlsb::builder::{Builder, ColumnSpan, Worksheet};
+use litchi_xlsb::builder::{Builder, CellData, ColumnSpan, Worksheet};
 use litchi_xlsb::cell_values::{BorderLine, Format, Reference};
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::package::styles::{
@@ -19,13 +19,13 @@ use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::text;
 use crate::sheet::model::{
-    Color, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, Underline, Value, Visibility,
-    Workbook, Xf,
+    Color, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, SheetStorage, Underline, Value,
+    Visibility, Workbook, Xf,
 };
 
 /// Formula text the XLSB compiler accepts: whole rows and columns become
 /// explicit areas.
-pub(super) fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
+pub(in crate::sheet) fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
     use crate::sheet::formula::{CellRef, Expr, MAX_COLUMN, MAX_ROW, Target};
     let mut whole_axis = false;
     expr.walk(&mut |node| {
@@ -321,18 +321,24 @@ pub(super) fn compile_names(
 /// Writes `workbook` as an XLSB package.
 pub(crate) fn write(
     workbook: &Workbook,
+    storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
-    write_workbook(workbook, indexed_operands, false, recorder)
+    write_workbook(workbook, storage, indexed_operands, false, recorder)
 }
 
-pub(crate) fn write_xlsx(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<Package> {
-    write_workbook(workbook, &[], true, recorder)
+pub(crate) fn write_xlsx(
+    workbook: &Workbook,
+    storage: &[SheetStorage],
+    recorder: &mut Recorder<'_>,
+) -> Result<Package> {
+    write_workbook(workbook, storage, &[], true, recorder)
 }
 
 fn write_workbook(
     workbook: &Workbook,
+    storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
     from_xlsx: bool,
     recorder: &mut Recorder<'_>,
@@ -425,7 +431,8 @@ fn write_workbook(
             comment.map(str::to_owned),
         );
     }
-    let mut styled: Vec<Vec<(u32, u32, u32)>> = Vec::new();
+    let mut styled = Vec::new();
+    let mut streams = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != crate::sheet::model::SheetKind::Worksheet {
             recorder.degraded(
@@ -436,64 +443,98 @@ fn write_workbook(
         }
         let mut target = Worksheet::new(sheet.name.clone());
         let mut cells_styled = Vec::new();
+        let mut style_count = 0u64;
+        let mut cell_count = 0u64;
         let mut arrays = Vec::new();
+        // Array groups replace existing caches over their entire rectangle.
+        // Only those sheets require the random-access builder.
+        let stream = !sheet.cells.iter().any(|c| {
+            c.formula
+                .as_ref()
+                .is_some_and(|f| matches!(f.kind, FormulaKind::Array(_)))
+        });
+        let mut formulas = Vec::new();
+        let mut bounds = None;
         let current = u32::try_from(sheet_index).unwrap_or(0);
-        for cell in &sheet.cells {
+        let extra = storage.get(sheet_index);
+        let mut rendered = extra
+            .into_iter()
+            .flat_map(|data| &data.binary_formulas)
+            .peekable();
+        for (i, (cell, last)) in crate::sheet::model::spans(&sheet.cells, extra).enumerate() {
+            let count = u64::from(last - cell.column) + 1;
+            cell_count += count;
+            if cell.xf != 0 {
+                style_count += count;
+                if style_count <= MAX_FORMATTED_CELLS as u64 {
+                    cells_styled.extend((cell.column..=last).map(|col| (cell.row, col, cell.xf)));
+                }
+            } else if cell.formula.is_none() && cell.value == Value::Blank {
+                continue;
+            }
             let location = Location::Cell {
                 sheet: sheet_index,
                 row: cell.row,
                 column: cell.column,
             };
-            let plain = cell_value(workbook, &cell.value);
-            if let Some(formula) = &cell.formula {
-                let text = xlsb_text(&formula.expr);
-                let compiled = compile_names(&context, &text, current, None)
+            let mut binary = None;
+            let body;
+            let formula = if let Some((_, text)) = rendered.next_if(|(index, _)| *index == i) {
+                Some((&FormulaKind::Normal, text.as_str()))
+            } else if let Some(formula) = &cell.formula {
+                body = xlsb_text(&formula.expr);
+                Some((&formula.kind, body.as_str()))
+            } else {
+                None
+            };
+            if let Some((kind, text)) = formula {
+                let compiled = compile_names(&context, text, current, None)
                     .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)));
                 if let Some((parsed, _)) = compiled {
-                    match &formula.kind {
+                    match kind {
                         FormulaKind::Normal => {
-                            target.set_cell_formula_binary(
-                                cell.row,
-                                cell.column,
-                                plain,
-                                parsed,
-                                matches!(cell.value, Value::Blank),
-                                0,
-                            );
+                            binary = Some(parsed);
                             recorder.converted(Category::Formulas, 1);
                         },
-                        FormulaKind::Array(range) => {
-                            // Install groups after their members have been written so every
-                            // original cache is available when the builder makes the group.
-                            target.set_cell(cell.row, cell.column, plain);
-                            arrays.push((*range, parsed, location));
-                        },
+                        FormulaKind::Array(range) => arrays.push((*range, parsed, location)),
                     }
                 } else {
                     crate::sheet::names::lost_formula(recorder, location, &cell.value)?;
-                    target.set_cell(cell.row, cell.column, plain);
                 }
-            } else if !matches!(cell.value, Value::Blank) {
-                if let Value::Text(index) = cell.value
-                    && workbook
-                        .strings
-                        .get(index as usize)
-                        .is_some_and(|text| !text.runs.is_empty())
-                {
-                    recorder.degraded(
-                        Category::CharacterFormatting,
-                        location,
-                        Reason::NotYetSupported,
-                    )?;
-                }
-                target.set_cell(cell.row, cell.column, plain);
-            } else if cell.xf != 0 {
-                target.set_cell(cell.row, cell.column, CellValue::Empty);
+            } else if let Value::Text(index) = cell.value
+                && workbook
+                    .strings
+                    .get(index as usize)
+                    .is_some_and(|text| !text.runs.is_empty())
+            {
+                recorder.degraded(
+                    Category::CharacterFormatting,
+                    location,
+                    Reason::NotYetSupported,
+                )?;
             }
-            if cell.xf != 0 {
-                cells_styled.push((cell.row, cell.column, cell.xf));
+            if stream {
+                let (_, max_col) = bounds.get_or_insert((0, 0u32));
+                bounds = Some((cell.row, (*max_col).max(last)));
+                if let Some(parsed) = binary {
+                    formulas.push(((cell.row, cell.column), parsed));
+                }
+            } else if let Some(parsed) = binary {
+                target.set_cell_formula_binary(
+                    cell.row,
+                    cell.column,
+                    cell_value(workbook, &cell.value),
+                    parsed,
+                    cell.value == Value::Blank,
+                    0,
+                );
+            } else {
+                for column in cell.column..=last {
+                    target.set_cell(cell.row, column, cell_value(workbook, &cell.value));
+                }
             }
         }
+        streams.push(bounds.map(|(row, column)| (row, column, formulas)));
         for (range, formula, location) in arrays {
             use litchi_xlsb::formula::{Group, GroupKind, Range};
             let binary_range = Range::new(
@@ -525,7 +566,7 @@ fn write_workbook(
                 recorder.degraded(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
             }
         }
-        recorder.converted(Category::Cells, sheet.cells.len() as u64);
+        recorder.converted(Category::Cells, cell_count);
         for merge in &sheet.merges {
             target.add_merged_cell(litchi_xlsb::merged_cells::MergedCell::new(
                 merge.first_row,
@@ -724,7 +765,10 @@ fn write_workbook(
         }
         recorder.converted(Category::Comments, sheet.comments.len() as u64);
         builder.add_worksheet(target);
-        styled.push(cells_styled);
+        if style_count > MAX_FORMATTED_CELLS as u64 {
+            cells_styled = Vec::new();
+        }
+        styled.push((style_count, cells_styled));
     }
     if workbook.protection.structure || workbook.protection.windows {
         recorder.dropped(
@@ -734,20 +778,58 @@ fn write_workbook(
         )?;
     }
     builder.set_active_tab(workbook.active_sheet);
-    let mut package = builder.build().map_err(write_error)?;
+    let mut package = builder
+        .build_with_cells(|index| {
+            let (row, column, formulas) = streams[index].take()?;
+            let mut formulas = formulas.into_iter().peekable();
+            let cells =
+                crate::sheet::model::spans(&workbook.sheets[index].cells, storage.get(index))
+                    .filter(|(cell, _)| {
+                        cell.xf != 0 || cell.formula.is_some() || cell.value != Value::Blank
+                    })
+                    .flat_map(|(cell, last)| (cell.column..=last).map(move |column| (cell, column)))
+                    .map(move |(cell, col)| {
+                        let plain = cell_value(workbook, &cell.value);
+                        let data = if let Some((_, parsed)) =
+                            formulas.next_if(|(at, _)| *at == (cell.row, col))
+                        {
+                            CellData {
+                                value: CellValue::Formula {
+                                    formula: String::new(),
+                                    cached_value: Some(Box::new(plain)),
+                                    is_array: false,
+                                    array_range: None,
+                                },
+                                style: 0,
+                                formula_binary: Some(parsed),
+                                formula_flags: if cell.value == Value::Blank { 2 } else { 0 },
+                            }
+                        } else {
+                            CellData {
+                                value: plain,
+                                style: 0,
+                                formula_binary: None,
+                                formula_flags: 0,
+                            }
+                        };
+                        (cell.row, col, data)
+                    });
+            Some((row, column, cells))
+        })
+        .map_err(write_error)?;
     // Cell formats. The package edit applies one cell at a time; past a
     // ceiling the formats are reported instead of applied.
-    for (sheet_index, cells) in styled.iter().enumerate() {
-        if cells.is_empty() {
+    for (sheet_index, (count, cells)) in styled.iter().enumerate() {
+        if *count == 0 {
             continue;
         }
-        if cells.len() > MAX_FORMATTED_CELLS {
+        if *count > MAX_FORMATTED_CELLS as u64 {
             recorder.degraded(
                 Category::CellStyles,
                 Location::Sheet { sheet: sheet_index },
                 Reason::ExceedsTargetLimit {
                     limit: crate::report::TargetLimit::CellFormats,
-                    value: cells.len() as u64,
+                    value: *count,
                     maximum: MAX_FORMATTED_CELLS as u64,
                 },
             )?;

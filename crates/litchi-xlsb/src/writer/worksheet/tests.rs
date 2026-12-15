@@ -5,6 +5,7 @@
 
 use super::model::{AutoFilter, ColumnInfo, RowInfo};
 use super::*;
+use crate::builder::Builder;
 use crate::comments::Record;
 use crate::conditional_formatting::Formatting;
 use crate::hyperlinks::Hyperlink;
@@ -813,4 +814,161 @@ fn classic_validation_preflight_encodes_once_across_repeated_publication() {
             .map(Result::unwrap)
             .any(|r| r.kind() == kind::D_VAL)
     );
+}
+
+fn scalar(value: CellValue) -> CellData {
+    CellData {
+        value,
+        style: 0,
+        formula_binary: None,
+        formula_flags: 0,
+    }
+}
+
+fn reject_streamed_cell(builder: &mut Builder, row: u32, col: u32, data: CellData) -> Error {
+    let cells = std::iter::once((row, col, data))
+        .chain(std::iter::from_fn(|| panic!("read past an invalid cell")));
+    let mut stream = Some((row, col, cells));
+    builder.build_with_cells(|_| stream.take()).unwrap_err()
+}
+
+#[test]
+fn streamed_bounds_errors_match_the_draft_binary_index_error() {
+    for (row, col) in [(litchi_sheet::ROWS, 0), (0, litchi_sheet::COLUMNS)] {
+        let mut sheet = Worksheet::new("Data");
+        sheet.set_cell(row, col, "T");
+        let mut draft = Builder::new();
+        draft.add_worksheet(sheet);
+        let Error::InvalidFormat(expected) = draft.build().unwrap_err() else {
+            panic!("expected the draft binary index error");
+        };
+        assert_eq!(expected, "unable to generate worksheet binary index");
+
+        let mut streamed = Builder::new();
+        streamed.add_worksheet(Worksheet::new("Data"));
+        let actual = reject_streamed_cell(&mut streamed, row, col, scalar("T".into()));
+        assert!(matches!(actual, Error::InvalidFormat(message) if message == expected));
+    }
+}
+
+#[test]
+fn streamed_scalars_reject_formula_metadata_and_allow_retry() {
+    let mut builder = Builder::new();
+    builder.add_worksheet(Worksheet::new("Data"));
+    let formula = ParsedFormula {
+        rgce: vec![0x1e, 1, 0],
+        rgcb: Vec::new(),
+    };
+    let mut with_tokens = scalar("T".into());
+    with_tokens.formula_binary = Some(formula.clone());
+    let mut with_flags = scalar(CellValue::Empty);
+    with_flags.formula_flags = 2;
+    for invalid in [with_tokens, with_flags] {
+        assert!(matches!(
+            reject_streamed_cell(&mut builder, 0, 0, invalid),
+            Error::InvalidFormula(_)
+        ));
+    }
+
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_cell_formula_binary(0, 0, CellValue::Float(1.0), formula.clone(), false, 0);
+    let mut draft = Builder::new();
+    draft.add_worksheet(sheet);
+    let valid = CellData {
+        value: CellValue::Formula {
+            formula: String::new(),
+            cached_value: Some(Box::new(CellValue::Float(1.0))),
+            is_array: false,
+            array_range: None,
+        },
+        style: 0,
+        formula_binary: Some(formula),
+        formula_flags: 0,
+    };
+    let mut stream = Some((0, 0, std::iter::once((0, 0, valid))));
+    let retried = builder.build_with_cells(|_| stream.take()).unwrap();
+    assert_eq!(
+        retried.to_bytes().unwrap(),
+        draft.build().unwrap().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn streamed_styles_must_fit_the_cell_header() {
+    let mut builder = Builder::new();
+    builder.add_worksheet(Worksheet::new("Data"));
+    for style in [0x0100_0000, u32::MAX] {
+        let mut cell = scalar("T".into());
+        cell.style = style;
+        assert!(matches!(
+            reject_streamed_cell(&mut builder, 0, 0, cell),
+            Error::Refused(reason) if reason.operation() == "build_xlsb"
+                && reason.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
+        ));
+    }
+}
+
+#[test]
+fn streamed_rows_match_draft_bytes_and_leave_the_builder_reusable() {
+    let rows = || {
+        [
+            (0, 3, CellValue::String("first".into())),
+            (0, 4, CellValue::Empty),
+            (0, 2048, CellValue::Float(2.5)),
+            (9, 0, CellValue::Bool(true)),
+            (9, 1, CellValue::String("first".into())),
+        ]
+        .into_iter()
+    };
+    let mut draft = Builder::new();
+    let mut streamed = Builder::new();
+    for (index, name) in ["A", "B"].into_iter().enumerate() {
+        let mut sheet = Worksheet::new(name);
+        sheet.set_row_hidden(9, true);
+        if index == 1 {
+            sheet.set_cell(0, 0, "last");
+        }
+        streamed.add_worksheet(sheet.clone());
+        if index == 0 {
+            for (row, col, value) in rows() {
+                sheet.set_cell(row, col, value);
+            }
+        }
+        draft.add_worksheet(sheet);
+    }
+    let expected = draft.build().unwrap().to_bytes().unwrap();
+    let cells = || rows().map(|(row, col, value)| (row, col, scalar(value)));
+    assert!(
+        streamed
+            .build_with_cells(|_| Some((9, 2048, cells().rev())))
+            .is_err()
+    );
+    assert!(
+        streamed
+            .build_with_cells(|_| Some((9, 2049, cells())))
+            .is_err()
+    );
+    assert!(
+        streamed
+            .build_with_cells(|_| Some((9, 2048, cells())))
+            .is_err()
+    );
+    let invalid = cells().chain(std::iter::once((
+        9,
+        litchi_sheet::COLUMNS,
+        scalar(CellValue::Empty),
+    )));
+    let mut invalid = Some((9, litchi_sheet::COLUMNS, invalid));
+    assert!(matches!(
+        streamed.build_with_cells(|_| invalid.take()),
+        Err(Error::InvalidFormat(
+            "unable to generate worksheet binary index"
+        ))
+    ));
+    for _ in 0..2 {
+        let package = streamed
+            .build_with_cells(|i| (i == 0).then(|| (9, 2048, cells())))
+            .unwrap();
+        assert_eq!(package.to_bytes().unwrap(), expected);
+    }
 }

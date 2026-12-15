@@ -19,7 +19,7 @@ pub(super) fn write_table(
     rec: &mut Recorder<'_>,
     mut send: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
-    let columns = columns(sheet, model.styles);
+    let columns = columns(sheet, model.styles, model.runs);
     let mut out = opening(&model, sheet, &columns);
     send(&out)?;
     let mut next = rows(&model, sheet, &columns);
@@ -116,7 +116,9 @@ pub(super) fn rows<'a>(
     if let Some((next, _)) = previous {
         bounds.insert(next);
     }
-    let row_style_width = row_style_width(sheet, styled_rows + preceding_rows.len());
+    let row_style_width = row_style_width(sheet, styled_rows + preceding_rows.len(), model.runs);
+    let mut runs = model.runs;
+    let mut expanded = Vec::new();
     let mut starts = starts.into_iter().peekable();
     let mut active = BTreeMap::<u32, Range>::new();
     let mut ends = BTreeSet::new();
@@ -154,6 +156,10 @@ pub(super) fn rows<'a>(
         while bounds.next_if(|v| *v <= row).is_some() {}
         let count = cells.partition_point(|c| c.row == row);
         let (this_row, rest) = cells.split_at(count);
+        let start = sheet.cells.len() - cells.len();
+        let (this_runs, remaining) =
+            runs.split_at(runs.partition_point(|(i, _)| *i < start + count));
+        runs = remaining;
         cells = rest;
         let boundary = bounds
             .peek()
@@ -175,16 +181,18 @@ pub(super) fn rows<'a>(
                 while end < stop && cells.first().is_some_and(|c| c.row == end) {
                     let n = cells.partition_point(|c| c.row == end);
                     let (candidate, rest) = cells.split_at(n);
-                    if candidate.len() != this_row.len()
-                        || !candidate.iter().zip(this_row).all(|(a, b)| {
-                            a.column == b.column
-                                && a.xf == b.xf
-                                && a.value == Value::Blank
-                                && a.formula.is_none()
-                        })
+                    let offset = sheet.cells.len() - cells.len();
+                    let (candidate_runs, remaining) =
+                        runs.split_at(runs.partition_point(|(i, _)| *i < offset + n));
+                    if !candidate
+                        .iter()
+                        .all(|c| c.value == Value::Blank && c.formula.is_none())
+                        || !blank_columns(candidate, candidate_runs, offset)
+                            .eq(blank_columns(this_row, this_runs, start))
                     {
                         break;
                     }
+                    runs = remaining;
                     cells = rest;
                     end += 1;
                 }
@@ -222,6 +230,24 @@ pub(super) fn rows<'a>(
         };
         default_style(out, defaults.row);
         out.push('>');
+        // Expand at most one physical row. The existing merge sweep can then
+        // split runs at anchors, covered cells and column style changes.
+        let this_row = if this_runs.is_empty() {
+            this_row
+        } else {
+            expanded.clear();
+            let mut ends = this_runs.iter().peekable();
+            for (i, cell) in this_row.iter().enumerate() {
+                expanded.push(cell.clone());
+                if let Some(&(_, last)) = ends.next_if(|(at, _)| *at == start + i) {
+                    expanded.extend((cell.column + 1..=last).map(|column| Cell {
+                        column,
+                        ..cell.clone()
+                    }));
+                }
+            }
+            &expanded
+        };
         if row_cells(out, model, row, this_row, &active, defaults, rec)? && !reported_partial_row {
             rec.degraded(
                 Category::CellStyles,
@@ -234,6 +260,20 @@ pub(super) fn rows<'a>(
         row = next;
         Ok(true)
     }
+}
+
+fn blank_columns<'a>(
+    row: &'a [Cell],
+    runs: &'a [(usize, u32)],
+    start: usize,
+) -> impl Iterator<Item = (u32, u32)> + 'a {
+    let mut ends = runs.iter().peekable();
+    row.iter().enumerate().flat_map(move |(i, cell)| {
+        let last = ends
+            .next_if(|(at, _)| *at == start + i)
+            .map_or(cell.column, |&(_, last)| last);
+        (cell.column..=last).map(move |column| (column, cell.xf))
+    })
 }
 
 fn default_style(out: &mut String, name: &str) {
@@ -261,7 +301,7 @@ struct ColumnSpan {
     xf: u32,
 }
 
-pub(super) fn columns(sheet: &Sheet, styles: &Styles) -> Columns {
+pub(super) fn columns(sheet: &Sheet, styles: &Styles, runs: &[(usize, u32)]) -> Columns {
     let default = |end| ColumnSpan {
         end,
         width: sheet.default_column_width,
@@ -303,7 +343,7 @@ pub(super) fn columns(sheet: &Sheet, styles: &Styles) -> Columns {
     {
         litchi_sheet::COLUMNS
     } else {
-        stored_columns(sheet)
+        stored_columns(sheet, runs)
     };
     if extent > pos {
         spans.push(default(extent));
@@ -311,12 +351,13 @@ pub(super) fn columns(sheet: &Sheet, styles: &Styles) -> Columns {
     Columns { spans, styled_end }
 }
 
-fn stored_columns(sheet: &Sheet) -> u32 {
+fn stored_columns(sheet: &Sheet, runs: &[(usize, u32)]) -> u32 {
     sheet
         .cells
         .iter()
         .map(|c| c.column)
         .chain(sheet.merges.iter().map(|r| r.last_column))
+        .chain(runs.iter().map(|&(_, last)| last))
         .max()
         .unwrap_or(0)
         .saturating_add(1)
@@ -324,19 +365,22 @@ fn stored_columns(sheet: &Sheet) -> u32 {
 
 /// The ODS reader charges styled blank repeats as logical cells. Reserve
 /// stored cells, merge spans and their covered cells before extending rows.
-fn row_style_width(sheet: &Sheet, styled_rows: usize) -> u32 {
+fn row_style_width(sheet: &Sheet, styled_rows: usize, runs: &[(usize, u32)]) -> u32 {
     if styled_rows == 0 {
         return 0;
     }
     let limit = litchi_ods::StreamingLimits::default().max_cells() as u64;
     let mut remaining = limit.saturating_sub(sheet.cells.len() as u64);
+    for &(index, last) in runs {
+        remaining = remaining.saturating_sub(u64::from(last - sheet.cells[index].column));
+    }
     for range in &sheet.merges {
         let rows = u64::from(range.last_row.saturating_sub(range.first_row)) + 1;
         let cols = u64::from(range.last_column.saturating_sub(range.first_column)) + 1;
         remaining = remaining.saturating_sub(rows.saturating_mul(cols).saturating_mul(2));
     }
     let width = (remaining / styled_rows as u64).min(u64::from(litchi_sheet::COLUMNS)) as u32;
-    if width < litchi_sheet::COLUMNS && width < stored_columns(sheet) {
+    if width < litchi_sheet::COLUMNS && width < stored_columns(sheet, runs) {
         // Some rows can already exceed this share. Keep their original extents.
         return 0;
     }
@@ -442,12 +486,13 @@ fn row_cells(
                 range.map_or(u32::MAX, |r| r.first_column)
             };
             let mut run = 1;
-            if cell.formula.is_none() {
+            if cell.formula.is_none() && model.prepared_formula(cell).is_none() {
                 for c in &cells[1..] {
                     if c.column >= end
                         || c.column != col + run
                         || c.xf != cell.xf
                         || c.formula.is_some()
+                        || model.prepared_formula(c).is_some()
                         || !model.equal_values(&cell.value, &c.value)
                     {
                         break;
