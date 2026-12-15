@@ -12,6 +12,58 @@ use litchi_docx::properties::{self as direct, Fonts, Indentation, Language};
 use crate::error::{Code, Error, Result};
 use crate::value::{Base, Length, LengthContext, Scalar, Scheme, parse_number};
 
+/// Scalar assignments for the guarded table and cell editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutKey {
+    Top,
+    Left,
+    Bottom,
+    Right,
+    Align,
+    Layout,
+    VerticalAlign,
+}
+
+impl LayoutKey {
+    pub(super) fn apply(
+        self,
+        update: &mut direct::TableLayoutUpdate,
+        value: Option<Scalar<'_>>,
+    ) -> Result<()> {
+        let bad = || invalid("invalid table layout value");
+        let padding = || match value {
+            Some(Scalar::Int(twips)) => Ok(direct::Twips(twips)),
+            _ => Err(bad()),
+        };
+        let token = || match value {
+            Some(Scalar::Token(raw)) => Ok(raw),
+            _ => Err(bad()),
+        };
+        let duplicate = match self {
+            Self::Top => update.top.replace(padding()?).is_some(),
+            Self::Bottom => update.bottom.replace(padding()?).is_some(),
+            Self::Left => update.left.replace(padding()?).is_some(),
+            Self::Right => update.right.replace(padding()?).is_some(),
+            Self::Align => update
+                .justification
+                .replace(direct::TableJustification::from_xml(token()?).ok_or_else(bad)?)
+                .is_some(),
+            Self::Layout => update
+                .layout
+                .replace(direct::TableLayout::from_xml(token()?).ok_or_else(bad)?)
+                .is_some(),
+            Self::VerticalAlign => update
+                .vertical_align
+                .replace(direct::VerticalJc::from_xml(token()?).ok_or_else(bad)?)
+                .is_some(),
+        };
+        if duplicate {
+            return Err(invalid("assign each table layout property once"));
+        }
+        Ok(())
+    }
+}
+
 /// A leaf-supported DOCX property operation.
 ///
 /// `ParagraphText` and `RunText` are write-only registry metadata.  They are
@@ -42,6 +94,7 @@ pub(crate) enum Setter {
     HyperlinkAnchor,
     /// A hyperlink's screen tip, `w:tooltip`.
     HyperlinkTooltip,
+    TableLayout(LayoutKey),
     /// A new table's row count.
     TableRows,
     /// A new table's column count.

@@ -2175,3 +2175,146 @@ fn best_effort_refuses_one_malformed_wire_value_per_item() {
         .unwrap_err();
     assert_eq!(error.item(), Some(1));
 }
+
+const TABLE_PATH: &str = "/body/tbl[1]";
+const CELL_PATH: &str = "/body/tbl[1]/tr[1]/tc[2]";
+
+fn layout_file(mode: SourceMode, cell_properties: &str) -> File {
+    let table = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2160"/><w:gridCol w:w="2160"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc><w:tc>{cell_properties}<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden</w:t></w:r><w:r><w:t>Shown</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+    );
+    let data = bytes_with_xml(&XML.replace("<w:sectPr/>", &table));
+    litchi_ops::open_bytes_with(data, &OpenOptions::new().source_mode(mode)).unwrap()
+}
+
+fn layout_value(file: &File, path: &str, key: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.value().to_string())
+}
+
+#[test]
+fn table_layout_reopens_repeats_and_rejects_invalid_values() {
+    use litchi_ops::Key;
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let source = layout_file(mode, "");
+        for (path, key, value, bad) in [
+            (TABLE_PATH, "align", "center", "both"),
+            (TABLE_PATH, "layout", "fixed", "auto"),
+            (TABLE_PATH, "padding.top", "120", "-1"),
+            (TABLE_PATH, "padding.left", "121", "31681"),
+            (TABLE_PATH, "padding.bottom", "122", "-1"),
+            (TABLE_PATH, "padding.right", "123", "31681"),
+            (CELL_PATH, "valign", "bottom", "right"),
+            (CELL_PATH, "padding.top", "0", "-1"),
+            (CELL_PATH, "padding.left", "161", "31681"),
+            (CELL_PATH, "padding.bottom", "162", "-1"),
+            (CELL_PATH, "padding.right", "31680", "31681"),
+        ] {
+            assert_eq!(layout_value(&source, path, key), None);
+            let set = |file: &File, text: &str| file.set(path, props! {Key::wire(key) => text});
+            let bytes = set(&source, value).unwrap().to_bytes().unwrap();
+            let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+            assert_eq!(layout_value(&reopened, path, key).as_deref(), Some(value));
+            assert_eq!(set(&reopened, value).unwrap().to_bytes().unwrap(), bytes);
+            assert_eq!(
+                set(&source, bad).unwrap_err().code(),
+                Code::InvalidValue,
+                "{key}"
+            );
+            if path == CELL_PATH {
+                assert_eq!(
+                    layout_value(&reopened, "/body/tbl[1]/tr[1]/tc[1]", key),
+                    None
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn table_layout_batch_transaction_and_inverse_agree() {
+    use litchi_ops::Key;
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/body/tbl[1]","props":{"layout":"fixed","align":"center","padding.top":43,"padding.left":44,"padding.bottom":45,"padding.right":46}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"valign":"center","padding.top":51,"padding.left":52,"padding.bottom":53,"padding.right":54}}
+    ]"#,
+    );
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, "<w:tcPr/>");
+        let expected = file
+            .edit(|edit| {
+                edit.set(
+                    TABLE_PATH,
+                    props! {
+                        Key::wire("align")=>"center", Key::wire("layout")=>"fixed",
+                        Key::wire("padding.left")=>44, Key::wire("padding.right")=>46,
+                        Key::wire("padding.top")=>43, Key::wire("padding.bottom")=>45
+                    },
+                )?;
+                edit.set(
+                    CELL_PATH,
+                    props! {
+                        Key::wire("valign")=>"center", Key::wire("padding.top")=>51,
+                        Key::wire("padding.left")=>52, Key::wire("padding.right")=>54,
+                        Key::wire("padding.bottom")=>53
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        for batch_mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch(&commands, batch_mode).unwrap();
+            assert!(commit.value().iter().all(|r| applied(r).changed));
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                expected.file().to_bytes().unwrap()
+            );
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            let repeated = commit.file().batch(&commands, batch_mode).unwrap();
+            assert!(repeated.value().iter().all(|r| !applied(r).changed));
+        }
+    }
+}
+
+#[test]
+fn table_layout_never_combines_replacement_text_or_commits_a_partial_update() {
+    use litchi_ops::Key;
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(
+            mode,
+            r#"<w:tcPr><w:vAlign w:val="top"><w:extLst/></w:vAlign></w:tcPr>"#,
+        );
+        let before = file.to_bytes().unwrap();
+        for props in [
+            props! {Key::wire("padding.top")=>32, Key::wire("text")=>"erase"},
+            props! {Key::wire("padding.top")=>32, Key::wire("valign")=>"center"},
+        ] {
+            assert_eq!(
+                file.set(CELL_PATH, props).unwrap_err().code(),
+                Code::UnsupportedCapability
+            );
+        }
+        let failed = file.edit(|edit| {
+            edit.set(TABLE_PATH, props! {Key::wire("layout")=>"fixed"})?;
+            edit.set(CELL_PATH, props! {Key::wire("valign")=>"center"})?;
+            Ok(())
+        });
+        assert_eq!(failed.unwrap_err().code(), Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}
