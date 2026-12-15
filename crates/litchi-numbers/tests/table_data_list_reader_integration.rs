@@ -991,7 +991,7 @@ fn assert_semantics(document: &Workbook) -> TestResult {
     ));
     assert_eq!(
         document.plain_text()?,
-        "Mixed table-data-list sheet\nMixed table-data-list table\nString segment two\n=203\nERROR: #VALUE!\nRich segment\n42"
+        "Mixed table-data-list sheet\nMixed table-data-list table\nString segment two\n=203\n0\nERROR: #VALUE!\nRich segment\n42"
     );
     Ok(())
 }

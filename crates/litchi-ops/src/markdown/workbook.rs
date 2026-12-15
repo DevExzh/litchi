@@ -44,7 +44,9 @@ impl ToMarkdown for WorkbookView<'_> {
                         #[cfg(feature = "ods")]
                         Inner::Ods(file) => file.metadata()?,
                         #[cfg(feature = "numbers")]
-                        Inner::Numbers { .. } => None,
+                        Inner::Numbers { package, .. } => {
+                            package.workbook_ref().metadata().cloned()
+                        },
                     };
                     if let Some(metadata) = metadata {
                         book.out
@@ -63,14 +65,39 @@ impl ToMarkdown for WorkbookView<'_> {
                 #[cfg(feature = "ods")]
                 Inner::Ods(file) => file.finish(|| file.write_markdown(&mut book))?,
                 #[cfg(feature = "numbers")]
-                Inner::Numbers { .. } => {
-                    return Err(super::unsupported_format(Some(self.format())));
-                },
+                Inner::Numbers { package, .. } => numbers(package, &mut book)?,
             }
             Ok(book.out.text)
         })();
         result.map_err(|error| super::in_format(error, self.format()))
     }
+}
+
+#[cfg(feature = "numbers")]
+fn numbers(package: &litchi_numbers::Package, book: &mut Book<'_>) -> Result<()> {
+    for sheet in package.sheets() {
+        book.heading(sheet.name(), false)?;
+        for table in sheet.tables() {
+            if !table.name().is_empty() {
+                write!(
+                    book.out,
+                    "## {}\n\n",
+                    litchi_markdown::escape::heading(
+                        litchi_markdown::escape::trim_block_breaks(table.name()),
+                        book.options.line_break_style,
+                    )
+                )
+                .map_err(byte_limit)?;
+            }
+            let mut grid = book.grid();
+            for cell in table.iter_cells() {
+                let at = cell.position();
+                grid.cell(at.row(), at.column(), cell.display_text())?;
+            }
+            book.table(grid)?;
+        }
+    }
+    Ok(())
 }
 
 struct Limited {
@@ -150,6 +177,7 @@ impl Book<'_> {
         }
     }
 
+    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)
     }
@@ -339,6 +367,13 @@ impl Grid {
         Ok(())
     }
 
+    #[cfg(any(
+        test,
+        feature = "xls",
+        feature = "xlsx",
+        feature = "xlsb",
+        feature = "ods"
+    ))]
     pub(crate) fn merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
         if self.merges.len() as u64 >= DEFAULT_MAX_TEXT_OUTPUT_CELLS {
             return Err(cell_limit());

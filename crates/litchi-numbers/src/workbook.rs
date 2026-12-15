@@ -282,6 +282,7 @@ pub struct Workbook {
 struct State {
     sheets: Arc<[Sheet]>,
     plain_text_len: usize,
+    include_display: bool,
     diagnostics: Option<SourceDiagnostics>,
 }
 
@@ -502,11 +503,14 @@ impl Workbook {
             }
         }
 
-        let plain_text_len = checked_plain_text_len(&sheets, max_text_bytes)?;
+        // Preserve the plain scalar projection under a caller's exact byte
+        // ceiling when the additional display lines would exceed it.
+        let (plain_text_len, include_display) = checked_plain_text_len(&sheets, max_text_bytes)?;
         Ok(Self {
             state: Arc::new(State {
                 sheets: Arc::from(sheets.into_boxed_slice()),
                 plain_text_len,
+                include_display,
                 diagnostics: None,
             }),
         })
@@ -525,6 +529,7 @@ impl Workbook {
             state: Arc::new(State {
                 sheets: Arc::clone(&document.state.sheets),
                 plain_text_len: document.state.plain_text_len,
+                include_display: document.state.include_display,
                 diagnostics: Some(SourceDiagnostics { metadata, stats }),
             }),
         }
@@ -620,7 +625,9 @@ impl Workbook {
     ///
     /// Sheets and tables retain source order; materialized cells retain
     /// row-major order. Non-empty sheet names, table names, and cell display
-    /// values are emitted with one newline between values. Headers, missing
+    /// values are emitted with one newline between values. A formula source
+    /// or a date or duration in seconds is followed by its readable result
+    /// when present and the complete projection fits the text budget. Headers, missing
     /// cells, auxiliary drawings, comments, charts, templates, and source
     /// storages are outside this rooted workbook projection.
     ///
@@ -634,7 +641,13 @@ impl Workbook {
             .map_err(|_allocation| ReadError::Allocation {
                 amount: self.state.plain_text_len,
             })?;
-        append_plain_text(&self.state.sheets, &mut text);
+        self.for_each_plain_text_line(|line| {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(line);
+            true
+        });
         debug_assert_eq!(text.len(), self.state.plain_text_len);
         Ok(text)
     }
@@ -671,6 +684,12 @@ impl Workbook {
                         },
                     };
                     if !line.is_empty() && !visit(line) {
+                        return;
+                    }
+                    if self.state.include_display
+                        && let Some(extra) = display_line(cell)
+                        && !visit(&extra)
+                    {
                         return;
                     }
                 }
@@ -729,7 +748,21 @@ fn checked_text_add(current: usize, added: usize, limit: usize) -> Result<usize>
     Ok(total)
 }
 
-fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<usize> {
+fn display_line(cell: &crate::Cell) -> Option<std::borrow::Cow<'_, str>> {
+    if matches!(cell.value(), Value::Date(_) | Value::Duration(_))
+        || (matches!(cell.value(), Value::Formula(s) if !s.is_empty())
+            && cell.formula_cache().is_some())
+    {
+        let display = cell.display_text();
+        if !display.is_empty() {
+            return Some(display);
+        }
+    }
+    None
+}
+
+fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<(usize, bool)> {
+    let mut extra = 0usize;
     let mut length = 0usize;
     let mut lines = 0usize;
     for sheet in sheets {
@@ -749,10 +782,16 @@ fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<usize> {
                     continue;
                 }
                 charge_plain_text_line(&mut length, &mut lines, value_len, limit)?;
+                if let Some(display) = display_line(cell) {
+                    extra = extra.saturating_add(display.len()).saturating_add(1);
+                }
             }
         }
     }
-    Ok(length)
+    Ok(match length.checked_add(extra) {
+        Some(total) if total <= limit => (total, extra != 0),
+        _ => (length, false),
+    })
 }
 
 fn charge_plain_text_line(
@@ -796,36 +835,6 @@ impl fmt::Write for CountingWriter {
     fn write_str(&mut self, value: &str) -> fmt::Result {
         self.bytes = self.bytes.checked_add(value.len()).ok_or(fmt::Error)?;
         Ok(())
-    }
-}
-
-fn append_plain_text(sheets: &[Sheet], output: &mut String) {
-    fn start_line(output: &mut String) {
-        if !output.is_empty() {
-            output.push('\n');
-        }
-    }
-    for sheet in sheets {
-        if !sheet.name().is_empty() {
-            start_line(output);
-            output.push_str(sheet.name());
-        }
-        for table in sheet.tables() {
-            if !table.name().is_empty() {
-                start_line(output);
-                output.push_str(table.name());
-            }
-            for cell in table.iter_cells() {
-                match cell.value() {
-                    Value::Empty => continue,
-                    Value::Text(text) | Value::Formula(text) if text.is_empty() => continue,
-                    value => {
-                        start_line(output);
-                        append_value_text(value, output);
-                    },
-                }
-            }
-        }
     }
 }
 

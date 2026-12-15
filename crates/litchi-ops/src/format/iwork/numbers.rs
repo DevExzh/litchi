@@ -875,6 +875,17 @@ impl Cells {
         path.push(PathStep::cell(position.column(), position.row()));
         let mut item = super::tree::Item::detached(spec, path.into_boxed_slice(), slot);
         let (kind, value, display) = cell_value(cell.value());
+        // The formula property and the node's text keep the expression.
+        let value = value.or_else(|| {
+            use litchi_numbers::table::FormulaCachedValue;
+            match cell.formula_cache()? {
+                FormulaCachedValue::Text(s) => text(Some(s)),
+                FormulaCachedValue::Boolean(b) => Some(Value::Bool(*b)),
+                FormulaCachedValue::Number(n)
+                | FormulaCachedValue::Date(n)
+                | FormulaCachedValue::Duration(n) => Value::number(n.get()),
+            }
+        });
         let formula = match cell.value() {
             CellValue::Formula(formula) => text(Some(formula)),
             _ => None,

@@ -28,10 +28,11 @@ mod rtf;
     feature = "xls",
     feature = "xlsx",
     feature = "xlsb",
-    feature = "ods"
+    feature = "ods",
+    feature = "numbers"
 ))]
 mod table;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 pub(crate) mod workbook;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod writer;
@@ -74,7 +75,8 @@ impl ToMarkdown for File {
             feature = "xls",
             feature = "xlsx",
             feature = "xlsb",
-            feature = "ods"
+            feature = "ods",
+            feature = "numbers"
         )),
         allow(
             clippy::only_used_in_recursion,
@@ -114,6 +116,8 @@ impl ToMarkdown for File {
             Self::Xlsb(file) => crate::WorkbookView::xlsb(file).to_markdown_with_options(options),
             #[cfg(feature = "ods")]
             Self::Ods(file) => crate::WorkbookView::ods(file).to_markdown_with_options(options),
+            #[cfg(feature = "numbers")]
+            Self::Numbers(_) => self.workbook()?.to_markdown_with_options(options),
             Self::Locked(locked) => Err(locked.read_error()),
             Self::Signed(signed) => signed.file().to_markdown_with_options(options),
             #[allow(
@@ -289,7 +293,8 @@ fn allocation(resource: &'static str, source: std::collections::TryReserveError)
             feature = "xls",
             feature = "xlsx",
             feature = "xlsb",
-            feature = "ods"
+            feature = "ods",
+            feature = "numbers"
         )
     )
 ))]
@@ -317,7 +322,8 @@ fn feature_required(what: &str, feature: &'static str) -> Error {
         feature = "xls",
         feature = "xlsx",
         feature = "xlsb",
-        feature = "ods"
+        feature = "ods",
+        feature = "numbers"
     )
 ))]
 fn yaml_required() -> Error {
@@ -340,7 +346,8 @@ fn yaml_required() -> Error {
         feature = "xls",
         feature = "xlsx",
         feature = "xlsb",
-        feature = "ods"
+        feature = "ods",
+        feature = "numbers"
     )
 ))]
 fn yaml_front_matter(metadata: &litchi_core::Metadata) -> Result<String> {
@@ -376,7 +383,8 @@ fn odt_error(error: litchi_core::Error) -> Error {
     feature = "xls",
     feature = "xlsx",
     feature = "xlsb",
-    feature = "ods"
+    feature = "ods",
+    feature = "numbers"
 ))]
 fn in_format(error: Error, format: FileFormat) -> Error {
     if error.format().is_some() {
