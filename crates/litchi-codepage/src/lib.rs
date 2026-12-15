@@ -320,7 +320,7 @@ impl Mbcs {
         self,
         chunks: impl IntoIterator<Item = &'a [u8]>,
     ) -> impl Iterator<Item = (String, bool)> {
-        let mut chunks = chunks.into_iter().peekable();
+        let mut chunks = chunks.into_iter().fuse().peekable();
         let mut decoder = self.0.codec().new_decoder_without_bom_handling();
         std::iter::from_fn(move || {
             let mut bytes = chunks.next()?;
@@ -718,6 +718,16 @@ mod tests {
                 ("�".into(), true)
             ]
         );
+    }
+
+    #[test]
+    fn chunk_recovery_ends_at_the_first_stream_boundary() {
+        let mut chunks = [Some(&b"abc"[..]), None, Some(&b"def"[..])].into_iter();
+        let input = std::iter::from_fn(move || chunks.next().flatten());
+        let mut decoded = Mbcs::SHIFT_JIS.recover_chunks(input);
+        assert_eq!(decoded.next(), Some(("abc".to_owned(), false)));
+        assert_eq!(decoded.next(), None);
+        assert_eq!(decoded.next(), None);
     }
 
     #[test]
