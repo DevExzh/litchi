@@ -1061,7 +1061,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     let mut formula = None;
     let format = cell.view().format()?;
     #[cfg(feature = "xls")]
-    let builtin = if separate {
+    let mut builtin = if separate {
         crate::format::xls::builtin_format(&format)
     } else {
         None
@@ -1070,6 +1070,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         match prop.key() {
             "type" => kind = Some(prop.to_string()),
             "formula" => formula = Some(prop.to_string()),
+            // An explicit FORMAT owns its ID even if write admission later
+            // drops the code. Substituting the built-in could change its meaning.
+            #[cfg(feature = "xls")]
+            "numberformat" => builtin = None,
             _ => {},
         }
     }
@@ -1088,11 +1092,8 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     if let Some(xls) = cell.as_xls() {
         props = xls.dump_font(props)?;
     }
-    // An explicit FORMAT record overrides the built-in code for its ID.
     #[cfg(feature = "xls")]
-    if let Some(code) = builtin
-        && props.get(crate::Key::wire("numberformat")).is_none()
-    {
+    if let Some(code) = builtin {
         props.push(crate::Key::wire("numberformat"), code);
     }
     if props

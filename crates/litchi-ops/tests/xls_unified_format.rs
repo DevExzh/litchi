@@ -883,3 +883,44 @@ fn malformed_codes_fail_atomically_and_dumps_report_unwritable_source_codes() {
         .unwrap();
     assert_eq!(text(replay.file(), "/Data/A1"), "12.5");
 }
+
+#[test]
+fn dropped_explicit_formats_do_not_reactivate_builtin_currency() {
+    use litchi_ops::{BatchMode, Key, create};
+    for id in [5, 8] {
+        let mut book = appearance_book();
+        book.styles.number_formats.push((id, "[foo]0".into()));
+        book.styles.cell_xfs[0].number_format = id;
+        book.sheets[0].cells[0].value = litchi_xls::writer::book::Value::Number(45250.0);
+        let bytes = litchi_xls::writer::book::write(&book)
+            .unwrap()
+            .package
+            .to_bytes()
+            .unwrap();
+        for eager in [true, false] {
+            let source = open_owner(&bytes, eager);
+            let dump = source.dump().unwrap();
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|warning| warning.property_wire() == Some("numberformat"))
+            );
+            assert!(dump.items().iter().all(|item| {
+                item.props
+                    .as_ref()
+                    .is_none_or(|props| props.get(Key::wire("numberformat")).is_none())
+            }));
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            for file in [&*source, replay.file()] {
+                assert_eq!(
+                    property(file, "/Data/A1", "display").as_deref(),
+                    Some("45250")
+                );
+            }
+            assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+        }
+    }
+}
