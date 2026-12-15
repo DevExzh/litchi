@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Binary Word (DOC) body paragraphs support setting alignment, indents, spacing, keep options and page breaks before paragraphs. Batch dumps preserve these settings.
+- Binary Word (DOC) supports alignment, indents, spacing, keep options and page breaks before ordinary body paragraphs with one text piece and a private formatting run.
+  Batch dumps preserve those settings and omit redundant defaults.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
