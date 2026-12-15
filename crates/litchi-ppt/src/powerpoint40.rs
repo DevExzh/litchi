@@ -329,20 +329,33 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
     entries
         .try_reserve_exact(count)
         .map_err(|_| Error::AllocationFailed("PowerPoint 4.0 object table"))?;
+    let mut aggregate = 0_usize;
+    let mut pictures = 0;
+    let mut last_end = 0;
+    let mut ordered = true;
     for at in (table..table_end).step_by(ENTRY_BYTES) {
         let packed = order.u32(stream, at).unwrap_or(0);
         let offset = usize::try_from(order.u32(stream, at + 4).unwrap_or(0)).unwrap_or(usize::MAX);
         let flags = packed.to_be_bytes()[0];
         let length = usize::try_from(packed & 0x00FF_FFFF).unwrap_or(usize::MAX);
-        if flags != 0
-            && offset
+        if flags != 0 {
+            crate::powerpoint95::check_size(limits, length, ENTRY_BYTES)?;
+            aggregate = aggregate.saturating_add(length);
+            crate::powerpoint95::check_aggregate(limits, aggregate)?;
+            let end = offset
                 .checked_add(length)
-                .is_none_or(|end| end > stream.len())
-        {
-            return Err(corrupt(format!(
-                "object {} does not lie within the stream",
-                entries.len()
-            )));
+                .filter(|end| *end <= stream.len())
+                .ok_or_else(|| {
+                    corrupt(format!(
+                        "object {} does not lie within the stream",
+                        entries.len()
+                    ))
+                })?;
+            if length != 0 {
+                ordered &= offset >= last_end;
+                last_end = end;
+            }
+            pictures += usize::from(flags == FLAG_PICTURE);
         }
         entries.push(Entry {
             flags,
@@ -350,22 +363,19 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
             length,
         });
     }
-    // Distinct IDs can alias the same bytes. Reject overlapping extents
-    // before following any links so a large text cannot be expanded once
-    // per slide through many different table entries.
-    let mut extents: Vec<_> = entries
-        .iter()
-        .filter(|e| e.flags != 0 && e.length != 0)
-        .map(|e| (e.offset, e.offset + e.length))
-        .collect();
-    extents.sort_unstable();
-    if extents.windows(2).any(|pair| pair[0].1 > pair[1].0) {
-        return Err(corrupt("overlapping objects in the object table"));
+    // Files in physical order already passed the overlap check. For other
+    // tables sort only an extent index, preserving the original object IDs.
+    if !ordered {
+        let mut extents: Vec<_> = entries
+            .iter()
+            .filter(|e| e.flags != 0 && e.length != 0)
+            .map(|e| (e.offset, e.offset + e.length))
+            .collect();
+        extents.sort_unstable();
+        if extents.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(corrupt("overlapping objects in the object table"));
+        }
     }
-    let pictures = entries
-        .iter()
-        .filter(|entry| entry.flags == FLAG_PICTURE)
-        .count();
     let mut texts_read = Vec::new();
     texts_read
         .try_reserve_exact(entries.len())

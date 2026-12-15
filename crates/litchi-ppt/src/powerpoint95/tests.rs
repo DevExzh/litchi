@@ -40,12 +40,19 @@ fn text_shape(placement: Option<u8>, bounds: [i32; 4], text: &[u8]) -> Vec<u8> {
     style[4] = 24;
     style[8] = 3;
     character_run.extend(atom(4066, &style));
+    let run_table = |reference, kind, payload| {
+        let mut data = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        data.extend(atom(kind, &vec![0; payload]));
+        container(2028, reference, &[record(2030, 0, reference, &data)])
+    };
     let runs = container(
         4064,
         0,
         &[
             record(2030, 0, 53, text),
             container(2028, 47, &[record(2030, 0, 47, &character_run)]),
+            run_table(48, 4067, 52),
+            run_table(49, 4065, 4),
             atom(4013, &[]),
         ],
     );
@@ -520,5 +527,47 @@ fn missing_and_duplicate_page_drawings_are_corrupt() {
             Presentation::from_bytes(&input),
             Err(Error::Corrupted(_))
         ));
+    }
+}
+
+#[test]
+fn recognized_text_bodies_require_containers_and_runs() {
+    for kind in [4002, 4068] {
+        for bad in [
+            atom(kind, &[0; 16]),
+            container(kind, 0, &[]),
+            container(kind, 0, &[container(4064, 0, &[])]),
+        ] {
+            let shape = container(3008, 19, &[container(4001, 30, &[bad])]);
+            let bytes = presentation_file(&document_stream(&[slide(&[shape], None)], 1));
+            assert!(matches!(
+                Presentation::from_bytes(&bytes),
+                Err(Error::Corrupted(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn each_run_table_has_a_typed_header_and_exact_coverage() {
+    let shape = text_shape(None, [0, 0, 1, 1], b"hello");
+    let original = document_stream(&[slide(&[shape], None)], 1);
+    for kind in [4065_u32, 4066, 4067] {
+        let start = original
+            .windows(4)
+            .position(|b| b == kind.to_le_bytes())
+            .unwrap()
+            - 4;
+        for (field, value) in [(0, 0_u32), (0, 4), (0, u32::MAX), (4, 0), (8, 1), (12, 1)] {
+            let mut bytes = original.clone();
+            bytes[start + field..start + field + 4].copy_from_slice(&value.to_le_bytes());
+            assert!(
+                matches!(
+                    Presentation::from_bytes(&presentation_file(&bytes)),
+                    Err(Error::Corrupted(_))
+                ),
+                "{kind} {field}"
+            );
+        }
     }
 }

@@ -54,6 +54,7 @@
 //! ```
 
 mod records;
+pub(crate) use records::{check_aggregate, check_size};
 mod runs;
 pub use runs::CharacterRun;
 pub(crate) use runs::{RichText, break_count};
@@ -613,6 +614,10 @@ impl Presentation {
                 text_code_page(&shared).mbcs(),
                 PowerPoint95Defect::MalformedText,
             );
+            let length = usize::try_from(shared.stream_len(DOCUMENT_STREAM)?).unwrap_or(usize::MAX);
+            let payload = length.saturating_sub(records::HEADER_BYTES);
+            check_size(limits, payload, records::HEADER_BYTES)?;
+            check_aggregate(limits, payload)?;
             let document = shared.open_stream(DOCUMENT_STREAM)?;
             let mut walk = Walk::new(&document, limits);
             let deck = read_deck(&mut walk, &mut decoder)?;
@@ -1176,12 +1181,14 @@ impl Page {
                 "drawing is not a container",
             ));
         }
-        for shape in walk.children(drawing, depth)? {
+        let mut shapes = walk.cursor(drawing, depth)?;
+        while let Some(shape) = shapes.next(walk)? {
             match shape.record_type {
                 records::LIST_COUNT => {},
                 records::GROUP if shape.is_container() => {
                     self.shapes += 1;
-                    for part in walk.children(&shape, depth + 1)? {
+                    let mut parts = walk.cursor(&shape, depth + 1)?;
+                    while let Some(part) = parts.next(walk)? {
                         if matches!(part.record_type, records::DRAWING | records::LIST) {
                             self.read_drawing(walk, &part, depth + 2, text)?;
                         }
@@ -1213,27 +1220,33 @@ fn read_shape_text<'a>(
     depth: usize,
     text: &mut Decoder,
 ) -> Result<Option<ShapeText>> {
-    let children = walk.children(shape, depth)?;
-    let Some(characters) = find_characters(walk, &children, depth + 1, text)? else {
+    let mut children = walk.cursor(shape, depth)?;
+    let mut placement = None;
+    let mut bounds = None;
+    let mut body = None;
+    while let Some(child) = children.next(walk)? {
+        match child.record_type {
+            records::SHAPE_BOUNDS => bounds = read_bounds(child.payload),
+            records::PLACEHOLDER_ATOM if shape.record_type == records::PLACEHOLDER => {
+                placement = child.payload.first().copied();
+            },
+            records::TEXT => {
+                if body.replace(child).is_some() {
+                    return Err(records::corrupt(child.offset, "duplicate shape text"));
+                }
+            },
+            _ => {},
+        }
+    }
+    let Some(body) = body else { return Ok(None) };
+    let Some(characters) = find_characters(walk, &body, depth + 1, text)? else {
         return Ok(None);
     };
-    let placement = (shape.record_type == records::PLACEHOLDER)
-        .then(|| {
-            children
-                .iter()
-                .find(|record| record.record_type == records::PLACEHOLDER_ATOM)
-                .and_then(|atom| atom.payload.first().copied())
-        })
-        .flatten();
     let role = match (shape.record_type, placement) {
         (records::PLACEHOLDER, Some(1 | 3 | TITLE | CENTRE_TITLE)) => TextRole::Title,
         (records::PLACEHOLDER, _) => TextRole::Body,
         _ => TextRole::TextBox,
     };
-    let bounds = children
-        .iter()
-        .find(|record| record.record_type == records::SHAPE_BOUNDS)
-        .and_then(|atom| read_bounds(atom.payload));
     Ok(Some(ShapeText {
         role,
         placement,
@@ -1251,35 +1264,28 @@ const CENTRE_TITLE: u8 = 15;
 /// The characters of the text body among a shape's `children`.
 fn find_characters<'a>(
     walk: &mut Walk<'a>,
-    children: &[Record<'a>],
+    text: &Record<'a>,
     depth: usize,
     decoder: &mut Decoder,
 ) -> Result<Option<RichText>> {
+    let mut parts = walk.cursor(text, depth)?;
     let mut result = None;
-    for text in children
-        .iter()
-        .filter(|record| record.record_type == records::TEXT)
-    {
-        if !text.is_container() {
-            return Err(records::corrupt(text.offset, "text is not a container"));
+    while let Some(body) = parts.next(walk)? {
+        if !records::TEXT_BODIES.contains(&body.record_type) {
+            continue;
         }
-        for body in walk.children(text, depth)? {
-            if !records::TEXT_BODIES.contains(&body.record_type) {
-                continue;
-            }
-            for runs in walk.children(&body, depth + 1)? {
-                if runs.record_type != records::TEXT_RUNS {
-                    continue;
-                }
-                if result.is_some() || !runs.is_container() {
-                    return Err(records::corrupt(
-                        runs.offset,
-                        "invalid or duplicate text runs",
-                    ));
-                }
-                result = runs::read(walk, &runs, depth + 2, decoder)?;
+        let mut children = walk.cursor(&body, depth + 1)?;
+        let mut runs = None;
+        while let Some(child) = children.next(walk)? {
+            if child.record_type == records::TEXT_RUNS && runs.replace(child).is_some() {
+                return Err(records::corrupt(child.offset, "duplicate text runs"));
             }
         }
+        if result.is_some() {
+            return Err(records::corrupt(body.offset, "duplicate text body"));
+        }
+        let runs = runs.ok_or_else(|| records::corrupt(body.offset, "text body without runs"))?;
+        result = Some(runs::read(walk, &runs, depth + 2, decoder)?);
     }
     Ok(result)
 }

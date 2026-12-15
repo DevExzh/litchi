@@ -142,63 +142,98 @@ pub(super) fn read<'a>(
     record: &Record<'a>,
     depth: usize,
     decoder: &mut Decoder,
-) -> Result<Option<RichText>> {
+) -> Result<RichText> {
     let mut chars = None;
-    let mut styles = None;
-    for child in walk.children(record, depth)? {
-        if child.record_type == records::TEXT_CHARS && chars.replace(child.payload).is_some() {
-            return Err(records::corrupt(child.offset, "duplicate character data"));
-        }
-        if child.record_type == records::RUN_TABLE && child.reference == records::CHARACTER_FORMAT {
-            let entries = walk.children(&child, depth + 1)?;
-            let [data] = entries.as_slice() else {
-                return Err(records::corrupt(child.offset, "invalid character table"));
-            };
-            if data.record_type != records::TEXT_CHARS || styles.replace(*data).is_some() {
-                return Err(records::corrupt(
-                    child.offset,
-                    "invalid character data table",
-                ));
-            }
+    let mut tables = [None; 3];
+    let mut children = walk.cursor(record, depth)?;
+    while let Some(child) = children.next(walk)? {
+        match child.record_type {
+            records::TEXT_CHARS => {
+                if child.instance != 0
+                    || child.reference != 53
+                    || chars.replace(child.payload).is_some()
+                {
+                    return Err(records::corrupt(
+                        child.offset,
+                        "invalid or duplicate text data",
+                    ));
+                }
+            },
+            records::RUN_TABLE => {
+                let index = match child.reference {
+                    records::CHARACTER_FORMAT => 0,
+                    records::PARAGRAPH_FORMAT => 1,
+                    records::FIELD_FORMAT => 2,
+                    _ => return Err(records::corrupt(child.offset, "unknown text run table")),
+                };
+                let mut entries = walk.cursor(&child, depth + 1)?;
+                let invalid = || records::corrupt(child.offset, "invalid text run table");
+                let data = entries.next(walk)?.ok_or_else(invalid)?;
+                if data.record_type != records::TEXT_CHARS
+                    || data.reference != child.reference
+                    || data.instance != 0
+                    || tables[index].replace(data).is_some()
+                    || entries.next(walk)?.is_some()
+                {
+                    return Err(invalid());
+                }
+            },
+            _ => {},
         }
     }
-    let Some(mut bytes) = chars else {
-        if styles.is_some() {
-            return Err(records::corrupt(
-                record.offset,
-                "character table without text",
-            ));
-        }
-        return Ok(None);
+    let missing = || records::corrupt(record.offset, "incomplete text or run tables");
+    let bytes = chars.ok_or_else(missing)?;
+    let [Some(styles), Some(paragraphs), Some(fields)] = tables else {
+        return Err(missing());
     };
-    // Each break may create a distinct paragraph or run in an export.
+    // Entries consist of a byte count and a typed atom. Each table covers
+    // the original bytes independently, even for an empty text body.
+    validate::<72>(walk, &paragraphs, records::PARAGRAPH_ATOM, bytes.len())?;
+    validate::<24>(walk, &fields, records::FIELD_ATOM, bytes.len())?;
+    validate::<44>(walk, &styles, records::CHARACTER_ATOM, bytes.len())?;
     walk.charge(break_count(bytes))?;
     let mut out = RichText::default();
-    if let Some(data) = styles {
-        // Each run is a length followed by a 16-byte record header and
-        // the 24-byte character properties atom.
-        let error = || records::corrupt(data.offset, "invalid character run or text coverage");
-        let entries = data.payload.chunks_exact(44);
-        if !entries.remainder().is_empty() {
-            return Err(error());
-        }
-        for entry in entries {
-            walk.charge(1)?;
-            let word = |at: usize| u16::from_le_bytes([entry[at], entry[at + 1]]);
-            let field = |at| u32::from(word(at)) | (u32::from(word(at + 2)) << 16);
-            if field(4) != records::CHARACTER_ATOM || field(12) != 24 {
-                return Err(error());
-            }
-            let length = usize::try_from(field(0)).map_err(|_| error())?;
-            let (run, rest) = bytes.split_at_checked(length).ok_or_else(error)?;
-            out.append(decoder, run, word(20), word(24), word(28))?;
-            bytes = rest;
-        }
-        if !bytes.is_empty() {
-            return Err(error());
-        }
-    } else {
-        out.append_text(decoder, bytes)?;
+    let mut start = 0;
+    for entry in styles.payload.as_chunks::<44>().0 {
+        let word = |at: usize| u16::from_le_bytes([entry[at], entry[at + 1]]);
+        let end = start + u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]) as usize;
+        out.append(decoder, &bytes[start..end], word(20), word(24), word(28))?;
+        start = end;
     }
-    Ok(Some(out.finish()))
+    Ok(out.finish())
+}
+
+#[inline]
+fn validate<const SIZE: usize>(
+    walk: &mut Walk<'_>,
+    table: &Record<'_>,
+    atom: u32,
+    length: usize,
+) -> Result<()> {
+    let bad = || records::corrupt(table.offset, "invalid text run header or coverage");
+    let (runs, remainder) = table.payload.as_chunks::<SIZE>();
+    if !remainder.is_empty() || runs.len() > length {
+        return Err(bad());
+    }
+    walk.charge(runs.len())?;
+    let mut remaining = length;
+    for entry in runs {
+        let field = |at: usize| {
+            u32::from_le_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]])
+        };
+        let covered = field(0) as usize;
+        if covered == 0
+            || covered > remaining
+            || field(4) != atom
+            || field(8) != 0
+            || field(12) as usize != SIZE - 20
+        {
+            return Err(bad());
+        }
+        remaining -= covered;
+    }
+    if remaining != 0 {
+        return Err(bad());
+    }
+    Ok(())
 }

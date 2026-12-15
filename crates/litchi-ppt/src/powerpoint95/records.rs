@@ -72,7 +72,11 @@ pub(super) const MAIN_MASTER: u32 = 1016;
 pub(super) const HANDOUT: u32 = 4041;
 pub(super) const RUN_TABLE: u32 = 2028;
 pub(super) const CHARACTER_FORMAT: u32 = 47;
+pub(super) const PARAGRAPH_FORMAT: u32 = 48;
+pub(super) const FIELD_FORMAT: u32 = 49;
 pub(super) const CHARACTER_ATOM: u32 = 4066;
+pub(super) const PARAGRAPH_ATOM: u32 = 4067;
+pub(super) const FIELD_ATOM: u32 = 4065;
 pub(super) const FONT_COLLECTION: u32 = 2005;
 pub(super) const FONT: u32 = 4022;
 pub(super) const FONT_ATOM: u32 = 4023;
@@ -139,6 +143,7 @@ pub(super) struct Walk<'a> {
     stream: &'a [u8],
     limits: SourceLimits,
     events: usize,
+    payload: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -147,6 +152,7 @@ impl<'a> Walk<'a> {
             stream,
             limits,
             events: 0,
+            payload: 0,
         }
     }
 
@@ -176,8 +182,21 @@ impl<'a> Walk<'a> {
         container: &Record<'a>,
         depth: usize,
     ) -> Result<Vec<Record<'a>>> {
+        let mut cursor = self.cursor(container, depth)?;
+        let mut children = Vec::new();
+        while let Some(child) = cursor.next(self)? {
+            children
+                .try_reserve(1)
+                .map_err(|_| Error::AllocationFailed("PowerPoint 95 records"))?;
+            children.push(child);
+        }
+        Ok(children)
+    }
+
+    /// Stream short, single-pass child lists without a temporary allocation.
+    pub(super) fn cursor(&self, container: &Record<'a>, depth: usize) -> Result<Cursor> {
         if !container.is_container() {
-            return Ok(Vec::new());
+            return Err(corrupt(container.offset, "expected a container record"));
         }
         if depth > self.limits.max_depth() {
             return Err(Error::Limit {
@@ -187,43 +206,20 @@ impl<'a> Walk<'a> {
             });
         }
         let start = container.offset + HEADER_BYTES;
-        let end = start + container.payload.len();
-        let mut children = Vec::new();
-        let mut offset = start;
-        while offset < end {
-            let child = Record::at(self.stream, offset, end)?;
-            self.admit(&child)?;
-            children
-                .try_reserve(1)
-                .map_err(|_| Error::AllocationFailed("PowerPoint 95 records"))?;
-            offset = offset + HEADER_BYTES + child.payload.len();
-            children.push(child);
-        }
-        Ok(children)
+        Ok(Cursor {
+            next: start,
+            end: start + container.payload.len(),
+        })
     }
 
     fn admit(&mut self, record: &Record<'_>) -> Result<()> {
-        let limits = self.limits;
-        for (kind, observed, maximum) in [
-            (
-                SourceLimitKind::RecordBytes,
-                record.payload.len() + HEADER_BYTES,
-                limits.max_record_bytes(),
-            ),
-            (
-                SourceLimitKind::RecordPayloadBytes,
-                record.payload.len(),
-                limits.max_record_payload_bytes(),
-            ),
-        ] {
-            if observed > maximum {
-                return Err(Error::Limit {
-                    kind,
-                    observed,
-                    maximum,
-                });
-            }
+        // The enclosing root is always the largest record, including its
+        // header. Nested records still count against the aggregate budget.
+        if record.offset == 0 {
+            check_size(self.limits, record.payload.len(), HEADER_BYTES)?;
         }
+        self.payload = self.payload.saturating_add(record.payload.len());
+        check_aggregate(self.limits, self.payload)?;
         self.charge(1)
     }
 
@@ -245,4 +241,58 @@ pub(super) fn corrupt(offset: usize, what: &str) -> Error {
     Error::Corrupted(format!(
         "PowerPoint 95 document stream at offset {offset}: {what}"
     ))
+}
+
+pub(super) struct Cursor {
+    next: usize,
+    end: usize,
+}
+
+impl Cursor {
+    #[inline]
+    pub(super) fn next<'a>(&mut self, walk: &mut Walk<'a>) -> Result<Option<Record<'a>>> {
+        if self.next == self.end {
+            return Ok(None);
+        }
+        let record = Record::at(walk.stream, self.next, self.end)?;
+        walk.admit(&record)?;
+        self.next += HEADER_BYTES + record.payload.len();
+        Ok(Some(record))
+    }
+}
+
+pub(crate) fn check_size(limits: SourceLimits, payload: usize, header: usize) -> Result<()> {
+    for (kind, observed, maximum) in [
+        (
+            SourceLimitKind::RecordBytes,
+            payload.saturating_add(header),
+            limits.max_record_bytes(),
+        ),
+        (
+            SourceLimitKind::RecordPayloadBytes,
+            payload,
+            limits.max_record_payload_bytes(),
+        ),
+    ] {
+        if observed > maximum {
+            return Err(Error::Limit {
+                kind,
+                observed,
+                maximum,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_aggregate(limits: SourceLimits, observed: usize) -> Result<()> {
+    let maximum = limits.max_aggregate_payload_bytes();
+    if observed > maximum {
+        return Err(Error::Limit {
+            kind: SourceLimitKind::AggregatePayloadBytes,
+            observed,
+            maximum,
+        });
+    }
+    Ok(())
 }

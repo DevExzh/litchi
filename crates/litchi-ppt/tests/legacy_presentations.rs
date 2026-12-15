@@ -83,3 +83,32 @@ fn a_real_dual_document_selects_the_97_copy() {
     assert!(native.text().unwrap().contains("HHS Procurement"));
     assert_eq!(package.to_bytes().unwrap(), source);
 }
+
+#[test]
+fn both_legacy_readers_enforce_record_and_payload_limits() {
+    use litchi_ppt::{Error, OpenOptions, SourceLimitKind, SourceLimits};
+    for name in ["435894.ppt", "922301.ppt", "405073.ppt"] {
+        let bytes = fixture(name);
+        for (limits, expected) in [
+            (
+                SourceLimits::builder().max_record_bytes(1),
+                SourceLimitKind::RecordBytes,
+            ),
+            (
+                SourceLimits::builder().max_record_payload_bytes(1),
+                SourceLimitKind::RecordPayloadBytes,
+            ),
+            (
+                SourceLimits::builder().max_aggregate_payload_bytes(1),
+                SourceLimitKind::AggregatePayloadBytes,
+            ),
+        ] {
+            let options = OpenOptions::new().source_limits(limits.unwrap().build().unwrap());
+            let err = Presentation::from_bytes_with_options(&bytes, options).unwrap_err();
+            assert!(
+                matches!(err, Error::Limit{kind, maximum: 1, ..} if kind == expected),
+                "{name} {err:?}"
+            );
+        }
+    }
+}
