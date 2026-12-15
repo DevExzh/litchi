@@ -660,6 +660,14 @@ fn shape_plan(
     let Some(kind) = super::request::target_kind(target) else {
         return Ok(None);
     };
+    // Nonvisual properties use the native frame editor, including when mixed with text.
+    if props.iter().any(|(key, _)| {
+        ["name", "alt"]
+            .iter()
+            .any(|s| key.as_str().eq_ignore_ascii_case(s))
+    }) {
+        return Ok(None);
+    }
     let request = super::Request::admit(kind, props, limits)?;
     if super::reapply::candidate(target, props) {
         // Reuse the same direct-shape cache that native admission uses.
@@ -717,14 +725,6 @@ fn shape_plan(
     };
     if let Some(text) = text {
         return text_plan(file, slide, kind, ordinal, text, props, limits, scene_cache);
-    }
-    // Nonvisual properties use the native frame editor, including when mixed with text.
-    if props.iter().any(|(key, _)| {
-        ["name", "alt"]
-            .iter()
-            .any(|s| key.as_str().eq_ignore_ascii_case(s))
-    }) {
-        return Ok(None);
     }
     let values = admit_shape_props(props, limits)?;
     if values.click {

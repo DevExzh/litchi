@@ -248,6 +248,32 @@ impl Pptx {
         if seen == 0 {
             return Ok(None);
         }
+        // The generic shape writer accepts names, coordinates and text
+        // color before checking the drawing kind. Preserve the distinction
+        // between an unavailable frame operation and an unsupported key.
+        let frame_only = matches!(
+            kind,
+            Kind::Group | Kind::Connector | Kind::Ole | Kind::Media | Kind::Audio | Kind::Video
+        );
+        let shape_operation = frame_only
+            && (name.is_some()
+                || axes.iter().any(Option::is_some)
+                || (kind == Kind::Connector && drawing.line_fill.is_some()));
+        let unavailable = |e: litchi_pptx::Error| {
+            if shape_operation
+                && e.refusal().is_some_and(|reason| {
+                    reason.kind() == litchi_core::edit::RefusalKind::UnsupportedProperty
+                })
+            {
+                error(
+                    Code::UnsupportedCapability,
+                    "the drawing does not have an unambiguous frame for this operation",
+                )
+            } else {
+                crate::Error::from(e)
+            }
+        };
+
         let mut targets = Vec::new();
         let mut selected = std::collections::HashSet::new();
         let independent_transforms = matches!(kind, Kind::Group)
@@ -322,11 +348,32 @@ impl Pptx {
             }
             Ok(())
         };
+        let unreadable = |err: crate::Error| {
+            // A duplicate nonvisual record can stop the scene reader
+            // before there is a handle for the guarded lookup.
+            if (frame_only || matches!(kind, Kind::Shape | Kind::Placeholder))
+                && !shape_operation
+                && (name.is_some() || alt.is_some())
+                && matches!(
+                    std::error::Error::source(&err)
+                        .and_then(|e| e.downcast_ref::<litchi_pptx::Error>()),
+                    Some(litchi_pptx::Error::Invalid(_))
+                )
+            {
+                error(
+                    Code::UnsupportedProperty,
+                    "this property has no readable drawing owner",
+                )
+            } else {
+                err
+            }
+        };
         let nav = Nav::new(self);
         if let Some(path) = target.path() {
-            collect(crate::path::resolve::get(&nav, path)?)?;
+            let target = crate::path::resolve::get(&nav, path).map_err(unreadable)?;
+            collect(target)?;
         } else if let Some(query) = target.query() {
-            let walk = crate::query::run(nav, query)?;
+            let walk = crate::query::run(nav, query).map_err(unreadable)?;
             if !walk.plan().diagnostics().is_empty() {
                 return Err(error(
                     Code::InvalidSelector,
@@ -334,7 +381,7 @@ impl Pptx {
                 ));
             }
             for node in walk {
-                collect(node?)?;
+                collect(node.map_err(unreadable)?)?;
             }
         }
         if targets.is_empty() {
@@ -361,7 +408,9 @@ impl Pptx {
         let count = targets.len();
         for (slide, shape, local) in targets {
             if let Some(name) = &name {
-                native.set_shape_name(slide, shape.get(), name)?;
+                native
+                    .set_shape_name(slide, shape.get(), name)
+                    .map_err(unavailable)?;
             }
             if let Some(alt) = &alt {
                 native.set_shape_description(slide, shape.get(), alt.as_deref())?;
@@ -379,19 +428,23 @@ impl Pptx {
                         })?;
                     local = geometry(&handle)?;
                 }
-                native.set_shape_properties(
-                    slide,
-                    &[ShapePropertiesReplacement::new(shape).with_bounds(local)],
-                )?;
+                native
+                    .set_shape_properties(
+                        slide,
+                        &[ShapePropertiesReplacement::new(shape).with_bounds(local)],
+                    )
+                    .map_err(unavailable)?;
             }
             if drawing != DrawingFormat::default() {
-                native.set_text_properties(
-                    Position::new(slide),
-                    &[TextAssignment::new(
-                        TextTarget::Shape { shape },
-                        TextProperties::default().with_drawing_format(drawing),
-                    )],
-                )?;
+                native
+                    .set_text_properties(
+                        Position::new(slide),
+                        &[TextAssignment::new(
+                            TextTarget::Shape { shape },
+                            TextProperties::default().with_drawing_format(drawing),
+                        )],
+                    )
+                    .map_err(unavailable)?;
             }
         }
         let mut next = file.commit_native(source, native)?;

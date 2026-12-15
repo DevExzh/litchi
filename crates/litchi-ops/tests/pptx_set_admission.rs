@@ -2196,14 +2196,19 @@ fn list_replacement_and_border_clearing_preserve_opaque_content() {
                     "<a:tcPr/>",
                     &format!(r#"<a:tcPr><a:{tag} w="12700"><a:solidFill><a:srgbClr val="778899"/></a:solidFill>{payload}</a:{tag}></a:tcPr>"#),1))
             });
-            for file in owners(&bytes) {
-                for key in [format!("border.{edge}"), "border.all".to_owned()] {
-                    refuses_position(
-                        &file,
-                        CELL,
-                        Some(Props::new().with(Key::wire(key.as_str()), PropValue::Null)),
-                    );
-                }
+            // A second fill conflicts before the outgoing value is checked.
+            let code = if payload.starts_with("<v:solidFill") {
+                Code::UnsupportedProperty
+            } else {
+                Code::UnsupportedCapability
+            };
+            for key in [format!("border.{edge}"), "border.all".to_owned()] {
+                property_guards::refused(
+                    &bytes,
+                    CELL,
+                    Props::new().with(Key::wire(key.as_str()), PropValue::Null),
+                    code,
+                );
             }
         }
     }

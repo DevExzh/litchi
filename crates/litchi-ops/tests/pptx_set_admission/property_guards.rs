@@ -14,7 +14,7 @@ fn variant(needle: &str, replacement: &str) -> Vec<u8> {
     })
 }
 
-fn refused(bytes: &[u8], path: &str, fields: Props<'_>, code: Code) {
+pub(super) fn refused(bytes: &[u8], path: &str, fields: Props<'_>, code: Code) {
     for file in owners(bytes) {
         let mut item = BatchItem::new("set");
         item.path = Some(path.into());
@@ -237,4 +237,59 @@ fn matching_a_shadow_property_does_not_skip_admission() {
         Props::from_wire([("wrap", "false")]),
         Code::UnsupportedProperty,
     );
+}
+
+#[test]
+fn competing_owners_are_rejected_before_decoding_the_selected_value() {
+    let duplicate = r#"<f:srgbClr xmlns:f="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n" val="112233"/>"#;
+    let color = format!(r#"<a:srgbClr val="ABCDEF"/>{duplicate}"#);
+    let run = variant(
+        RPR,
+        &format!("<a:rPr><a:highlight>{color}</a:highlight></a:rPr>"),
+    );
+    refused(
+        &run,
+        RUN,
+        Props::from_wire([("highlight", "FE4455")]),
+        Code::UnsupportedProperty,
+    );
+    let theme = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+        (part == "ppt/theme/theme1.xml")
+            .then(|| xml.replacen("<a:accent1>", &format!("<a:accent1>{duplicate}"), 1))
+    });
+    refused(
+        &theme,
+        "/",
+        Props::from_wire([("theme.color.accent1", "FE4455")]),
+        Code::UnsupportedProperty,
+    );
+
+    let group = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+        (part=="ppt/slides/slide3.xml").then(||xml.replacen(
+            r#"<a:off x="1524000""#,
+            r#"<f:off xmlns:f="http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n" x="1" y="2"/><a:off x="1524000""#,
+            1))
+    });
+    refused(
+        &group,
+        "/slide[3]/group[1]",
+        Props::from_wire([("x", "2in")]),
+        Code::UnsupportedCapability,
+    );
+}
+
+#[test]
+fn a_second_nonvisual_record_cannot_redirect_a_frame_assignment() {
+    let bytes = variant(
+        "<p:nvSpPr>",
+        r#"<p:nvSpPr><p:cNvPr id="888" name="Decoy"/>"#,
+    );
+    for key in ["name", "alt"] {
+        refused(
+            &bytes,
+            SHAPE,
+            Props::from_wire([(key, "Changed")]),
+            Code::UnsupportedProperty,
+        );
+    }
 }
