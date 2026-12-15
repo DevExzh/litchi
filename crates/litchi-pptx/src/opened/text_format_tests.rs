@@ -1839,12 +1839,18 @@ fn a_split_after_replacement_checks_the_original_run_markup() -> Result<()> {
 #[test]
 fn replacement_text_refuses_frame_drawing_and_border_formatting() -> Result<()> {
     let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
-    let mut wrap = super::TextFrameFormat::default();
-    wrap.wrap = Some(None);
-    let mut insets = super::TextFrameFormat::default();
-    insets.insets = Some(Some([1750, 1400, 1100, 1000]));
-    let mut rotation = super::DrawingFormat::default();
-    rotation.rotation = Some(5_400_000);
+    let wrap = super::TextFrameFormat {
+        wrap: Some(None),
+        ..Default::default()
+    };
+    let insets = super::TextFrameFormat {
+        insets: Some(Some([1750, 1400, 1100, 1000])),
+        ..Default::default()
+    };
+    let rotation = super::DrawingFormat {
+        rotation: Some(5_400_000),
+        ..Default::default()
+    };
     let borders = [(
         crate::table::CellEdge::Left,
         Some(crate::table::CellBorder::NoFill),
