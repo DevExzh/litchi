@@ -23,7 +23,7 @@ mod external;
 mod model;
 pub use external::ExternalLink;
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
 
 use litchi_core::RGBColor;
@@ -318,11 +318,41 @@ pub fn write_projected_with_rule_indices(
 }
 
 fn publish(
-    mut writer: Writer<'_>,
+    writer: Writer<'_>,
     options: crate::OpenOptions<'_>,
     property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
     indices: &mut Vec<usize>,
 ) -> Result<Written, WriteError> {
+    let book = writer.book;
+    prepare(writer, property_streams_override, indices)?.finish(book, options)
+}
+
+/// An internal BIFF8 image takes ownership of its legacy input. Once the
+/// stream is encoded, only the sheet features are needed for publication.
+/// Release the cell arrays before the container write and validation open.
+pub(crate) fn write_lowered(
+    mut book: Book,
+    options: crate::OpenOptions<'_>,
+) -> Result<Written, WriteError> {
+    let prepared = prepare(Writer::new(&book, None, &[]), None, &mut Vec::new())?;
+    for sheet in &mut book.sheets {
+        sheet.cells = Vec::new();
+    }
+    prepared.finish(&book, options)
+}
+
+struct Prepared {
+    ole: litchi_cfb::writer::OleWriter,
+    features: Vec<SheetFeatures>,
+    findings: Vec<Finding>,
+    summary: Summary,
+}
+
+fn prepare(
+    mut writer: Writer<'_>,
+    property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
+    indices: &mut Vec<usize>,
+) -> Result<Prepared, WriteError> {
     let book = writer.book;
     let features = writer.features(indices);
     let stream = writer.workbook_stream();
@@ -345,13 +375,9 @@ fn publish(
                 .map_err(WriteError::Container)?;
         }
     }
-    let mut output = std::io::Cursor::new(Vec::new());
-    ole.write_to(&mut output).map_err(WriteError::Container)?;
-    let package =
-        Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Reopen)?;
-    let package = writer.apply_features(package, features)?;
-    Ok(Written {
-        package,
+    Ok(Prepared {
+        ole,
+        features,
         findings: writer.findings,
         summary: writer.summary,
     })
@@ -747,27 +773,30 @@ struct XfLayout {
 /// first cell, in cell order, whose row is not below it. Cells are normally
 /// in row-major order; for any other order this is still the run the record
 /// describes, and the first such cell only moves forward as rows ascend.
-struct RowRuns<'c, 'b> {
-    cells: &'c [&'b Cell],
+struct RowRuns<'c, T> {
+    cells: &'c [T],
     position: usize,
 }
 
-impl<'c, 'b> RowRuns<'c, 'b> {
-    fn new(cells: &'c [&'b Cell]) -> Self {
+impl<'c, T: Borrow<Cell>> RowRuns<'c, T> {
+    fn new(cells: &'c [T]) -> Self {
         Self { cells, position: 0 }
     }
 
     /// The run of `row`; rows must be asked for in ascending order.
-    fn run(&mut self, row: u32) -> &'c [&'b Cell] {
+    fn run(&mut self, row: u32) -> &'c [T] {
         while self
             .cells
             .get(self.position)
-            .is_some_and(|cell| cell.row < row)
+            .is_some_and(|cell| cell.borrow().row < row)
         {
             self.position += 1;
         }
         let rest = &self.cells[self.position..];
-        let length = rest.iter().take_while(|cell| cell.row == row).count();
+        let length = rest
+            .iter()
+            .take_while(|&cell| cell.borrow().row == row)
+            .count();
         &rest[..length]
     }
 }
@@ -787,15 +816,20 @@ struct ArrayIndex {
 impl ArrayIndex {
     /// Indexes the array formula ranges of `cells` against `rows`, the
     /// sorted, deduplicated rows that will be written.
-    fn new(cells: &[&Cell], rows: &[u32]) -> Self {
+    fn new(cells: &[impl Borrow<Cell>], rows: &[u32]) -> Self {
         let ranges: Vec<Range> = cells
             .iter()
-            .filter_map(
-                |cell| match cell.formula.as_deref().map(|formula| &formula.kind) {
+            .filter_map(|cell| {
+                match cell
+                    .borrow()
+                    .formula
+                    .as_deref()
+                    .map(|formula| &formula.kind)
+                {
                     Some(FormulaKind::Array(range)) => Some(*range),
                     _ => None,
-                },
-            )
+                }
+            })
             .collect();
         if ranges.is_empty() {
             return Self {
@@ -1274,15 +1308,32 @@ impl<'a> Writer<'a> {
         }
         out
     }
+}
+
+impl Prepared {
+    fn finish(
+        mut self,
+        book: &Book,
+        options: crate::OpenOptions<'_>,
+    ) -> Result<Written, WriteError> {
+        let mut output = std::io::Cursor::new(Vec::new());
+        self.ole
+            .write_to(&mut output)
+            .map_err(WriteError::Container)?;
+        let package =
+            Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Reopen)?;
+        let package = self.apply_features(package, book)?;
+        Ok(Written {
+            package,
+            findings: self.findings,
+            summary: self.summary,
+        })
+    }
 
     /// Adds notes, hyperlinks, validations, conditional formats and auto
     /// filters to the written package; an item the edit refuses is left out.
-    fn apply_features(
-        &mut self,
-        package: Package,
-        features: Vec<SheetFeatures>,
-    ) -> Result<Package, WriteError> {
-        let book = self.book;
+    fn apply_features(&mut self, package: Package, book: &Book) -> Result<Package, WriteError> {
+        let features = &self.features;
         let has_any = book.sheets.iter().any(|sheet| {
             !sheet.notes.is_empty() || !sheet.hyperlinks.is_empty() || sheet.autofilter.is_some()
         }) || features
@@ -1378,7 +1429,9 @@ impl<'a> Writer<'a> {
             Err(error) => Err(WriteError::SheetFeatures(error)),
         }
     }
+}
 
+impl Writer<'_> {
     fn workbook_stream(&mut self) -> Vec<u8> {
         // Shared strings are collected while the sheets are written, so the
         // sheets go into a buffer first and the globals follow.
@@ -1943,21 +1996,17 @@ impl<'a> Writer<'a> {
             }
         }
         self.column_records(&mut records, index, sheet);
-        // Cells within the BIFF8 grid.
+        // The internal image of a legacy worksheet is already in bounds.
+        // Build a filtered list of references only for an oversized input.
+        let inside = |cell: &Cell| cell.row <= MAX_ROW && cell.column <= MAX_COLUMN;
         let mut dropped_cells = 0u64;
         let mut largest = (0u32, 0u32);
-        let cells: Vec<&Cell> = sheet
-            .cells
-            .iter()
-            .filter(|cell| {
-                let inside = cell.row <= MAX_ROW && cell.column <= MAX_COLUMN;
-                if !inside {
-                    dropped_cells += 1;
-                    largest = (largest.0.max(cell.row), largest.1.max(cell.column));
-                }
-                inside
-            })
-            .collect();
+        for cell in &sheet.cells {
+            if !inside(cell) {
+                dropped_cells += 1;
+                largest = (largest.0.max(cell.row), largest.1.max(cell.column));
+            }
+        }
         if dropped_cells > 0 {
             let (limit, value, maximum) = if largest.0 > MAX_ROW {
                 (
@@ -1979,27 +2028,11 @@ impl<'a> Writer<'a> {
                 value,
                 maximum,
             });
+            let cells: Vec<_> = sheet.cells.iter().filter(|cell| inside(cell)).collect();
+            self.rows_and_cells(&mut records, index, sheet, &cells);
+        } else {
+            self.rows_and_cells(&mut records, index, sheet, &sheet.cells);
         }
-        let mut dimensions = Vec::new();
-        let (first_row, last_row, first_column, last_column) = match (cells.first(), cells.last()) {
-            (Some(first), Some(last)) => (
-                first.row,
-                last.row,
-                cells.iter().map(|cell| cell.column).min().unwrap_or(0),
-                cells.iter().map(|cell| cell.column).max().unwrap_or(0),
-            ),
-            _ => (0, 0, 0, 0),
-        };
-        let empty = cells.is_empty();
-        dimensions.extend_from_slice(&first_row.to_le_bytes());
-        dimensions.extend_from_slice(&(if empty { 0 } else { last_row + 1 }).to_le_bytes());
-        dimensions.extend_from_slice(&u16_of(first_column as usize).to_le_bytes());
-        dimensions.extend_from_slice(
-            &u16_of(if empty { 0 } else { last_column as usize + 1 }).to_le_bytes(),
-        );
-        dimensions.extend_from_slice(&[0, 0]);
-        records.push(0x0200, &dimensions);
-        self.rows_and_cells(&mut records, index, sheet, &cells);
         self.view_records(&mut records, index, sheet);
         if let Some(color) = sheet.tab_color {
             let icv = self.color_index(&color, 0x7F);
@@ -2221,9 +2254,27 @@ impl<'a> Writer<'a> {
         records: &mut Records,
         sheet_index: usize,
         sheet: &Sheet,
-        cells: &[&Cell],
+        cells: &[impl Borrow<Cell>],
     ) {
-        let mut rows: Vec<u32> = cells.iter().map(|cell| cell.row).collect();
+        let mut rows = Vec::new();
+        let mut first_column = u32::MAX;
+        let mut last_column = 0;
+        for cell in cells {
+            let cell = cell.borrow();
+            if rows.last() != Some(&cell.row) {
+                rows.push(cell.row);
+            }
+            first_column = first_column.min(cell.column);
+            last_column = last_column.max(cell.column);
+        }
+        let mut dimensions = [0; 14];
+        if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+            dimensions[..4].copy_from_slice(&first.to_le_bytes());
+            dimensions[4..8].copy_from_slice(&(last + 1).to_le_bytes());
+            dimensions[8..10].copy_from_slice(&u16_of(first_column as usize).to_le_bytes());
+            dimensions[10..12].copy_from_slice(&u16_of(last_column as usize + 1).to_le_bytes());
+        }
+        records.push(0x0200, &dimensions);
         rows.extend(sheet.rows.keys().copied().filter(|row| *row <= MAX_ROW));
         rows.sort_unstable();
         rows.dedup();
@@ -2239,8 +2290,8 @@ impl<'a> Writer<'a> {
                 let info = sheet.rows.get(row).copied().unwrap_or_default();
                 let mut payload = Vec::with_capacity(16);
                 payload.extend_from_slice(&u16_of(*row as usize).to_le_bytes());
-                let first = run.first().map_or(0, |cell| cell.column);
-                let last = run.last().map_or(0, |cell| cell.column + 1);
+                let first = run.first().map_or(0, |cell| cell.borrow().column);
+                let last = run.last().map_or(0, |cell| cell.borrow().column + 1);
                 payload.extend_from_slice(&u16_of(first as usize).to_le_bytes());
                 payload.extend_from_slice(&u16_of(last as usize).to_le_bytes());
                 let height = info
@@ -2269,6 +2320,7 @@ impl<'a> Writer<'a> {
             }
             let last_row = *block.last().unwrap_or(&0);
             while let Some(cell) = cells.get(cell_position) {
+                let cell = cell.borrow();
                 if cell.row > last_row {
                     break;
                 }

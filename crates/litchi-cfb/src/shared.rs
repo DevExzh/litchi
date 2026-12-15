@@ -1386,17 +1386,12 @@ impl SharedOleFile {
         }
         let size = usize::try_from(entry.size)
             .map_err(|_| OleError::CorruptedFile("FAT stream is too large".into()))?;
-        let sectors = size.div_ceil(self.index.sector_size);
-        let Some(chain) =
-            crate::file::contiguous_chain(&self.index.fat, entry.start_sector, sectors)
-        else {
-            return Ok(None);
-        };
-        let start = chain.start;
-        let range = start
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(self.index.sector_size))
-            .and_then(|offset| offset.checked_add(size).map(|end| offset..end));
+        let range = crate::file::contiguous_fat_range(
+            &self.index.fat,
+            entry.start_sector,
+            size,
+            self.index.sector_size,
+        );
         Ok(range
             .filter(|range| range.end <= backing.as_slice().len())
             .map(|range| ContiguousStream {

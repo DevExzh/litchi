@@ -2,29 +2,56 @@
 //!
 //! Workbook producers write cell records row by row, left to right, so the
 //! cells of a sheet almost always arrive in row-major order. Such cells are
-//! appended to a vector. Long MulBlank ranges retain their XF indices in
+//! appended to a vector. Long sheets keep scalar values and MulBlank XFs in
 //! chunks and materialize on access. Inserting a new position out of order
 //! moves the store into an ordered map. Both representations support position
 //! lookup, replacement of an occupied position and row-major iteration.
 
-use crate::cell::Cell;
+use crate::cell::{Cell, Scalar};
 use crate::error::Result;
 use std::collections::BTreeMap;
 use std::collections::btree_map::{self, Entry};
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A cell's `(row, column)`.
 type Position = (u32, u32);
 
-/// An ascending stretch of decoded cells or a compact BIFF MulBlank range.
+/// A small dictionary for repeating bands of XF lists. Only the immutable
+/// wire data is shared. The decoded cells and replacements remain per row.
+#[derive(Default)]
+pub(crate) struct BlankFormats {
+    recent: Vec<Arc<[[u8; 2]]>>,
+}
+
+impl BlankFormats {
+    fn intern(&mut self, formats: &[[u8; 2]]) -> Arc<[[u8; 2]]> {
+        const CAPACITY: usize = 8;
+        if let Some(index) = self.recent.iter().position(|entry| **entry == *formats) {
+            self.recent.swap(0, index);
+        } else {
+            if self.recent.len() == CAPACITY {
+                self.recent.pop();
+            }
+            self.recent.insert(0, Arc::from(formats));
+        }
+        Arc::clone(&self.recent[0])
+    }
+}
+
+/// An ascending stretch of decoded cells, scalar values or blank formats.
 #[derive(Clone)]
 pub(super) enum Chunk {
     Cells(Vec<Cell>),
+    Scalars {
+        values: Vec<Scalar>,
+        strings: Arc<Vec<String>>,
+        cells: OnceLock<Box<[Cell]>>,
+    },
     Blanks {
         row: u16,
         first: u16,
-        formats: Box<[[u8; 2]]>,
+        formats: Arc<[[u8; 2]]>,
         cells: OnceLock<Box<[Cell]>>,
         // A shared lookup may have filled the cache. Only a mutable
         // lookup can make a stored XF or value differ from the packed run.
@@ -35,6 +62,9 @@ pub(super) enum Chunk {
 impl Chunk {
     fn last(&self) -> Position {
         match self {
+            Self::Scalars { values, .. } => {
+                values.last().expect("nonempty scalar block").position()
+            },
             Self::Cells(cells) => position(cells.last().expect("nonempty cell chunk")),
             Self::Blanks {
                 row,
@@ -50,6 +80,9 @@ impl Chunk {
 
     fn index(&self, key: Position) -> Option<usize> {
         match self {
+            Self::Scalars { values, .. } => {
+                values.binary_search_by_key(&key, Scalar::position).ok()
+            },
             Self::Cells(cells) => cells.binary_search_by_key(&key, position).ok(),
             Self::Blanks {
                 row,
@@ -70,8 +103,17 @@ impl Chunk {
             .collect()
     }
 
-    fn cells(&self, include_blanks: bool) -> &[Cell] {
+    fn decode_scalars(values: &[Scalar], strings: &[String]) -> Box<[Cell]> {
+        values.iter().map(|value| value.decode(strings)).collect()
+    }
+
+    fn cells(&self) -> &[Cell] {
         match self {
+            Self::Scalars {
+                values,
+                strings,
+                cells,
+            } => cells.get_or_init(|| Self::decode_scalars(values, strings)),
             Self::Cells(cells) => cells,
             Self::Blanks {
                 row,
@@ -79,13 +121,25 @@ impl Chunk {
                 formats,
                 cells,
                 ..
-            } if include_blanks => cells.get_or_init(|| Self::expand(*row, *first, formats)),
-            Self::Blanks { cells, .. } => cells.get().map_or(&[], AsRef::as_ref),
+            } => cells.get_or_init(|| Self::expand(*row, *first, formats)),
         }
     }
 
     fn cells_mut(&mut self) -> &mut [Cell] {
         match self {
+            Self::Scalars {
+                values,
+                strings,
+                cells,
+            } => {
+                // A replacement (including a formula) becomes authoritative.
+                // Turn just this block into ordinary cells before lending it.
+                let decoded = cells
+                    .take()
+                    .unwrap_or_else(|| Self::decode_scalars(values, strings));
+                *self = Self::Cells(decoded.into_vec());
+                self.cells_mut()
+            },
             Self::Cells(cells) => cells,
             Self::Blanks {
                 row,
@@ -103,6 +157,14 @@ impl Chunk {
 
     fn into_cells(self) -> Vec<Cell> {
         match self {
+            Self::Scalars {
+                values,
+                strings,
+                cells,
+            } => cells
+                .into_inner()
+                .unwrap_or_else(|| Self::decode_scalars(&values, &strings))
+                .into_vec(),
             Self::Cells(cells) => cells,
             Self::Blanks {
                 row,
@@ -123,7 +185,7 @@ impl Chunk {
 pub(super) enum CellMap {
     /// Cells inserted in strictly ascending position order.
     Ascending(Vec<Cell>),
-    /// Ascending cells interspersed with long packed blank ranges.
+    /// Ascending cells grouped into blocks for compact storage.
     Packed { chunks: Vec<Chunk>, len: usize },
     /// Cells after the first out-of-order insertion.
     Ordered(BTreeMap<Position, Cell>),
@@ -166,7 +228,7 @@ impl CellMap {
             Self::Packed { chunks, .. } => {
                 let chunk = chunks.get(chunks.partition_point(|chunk| chunk.last() < key))?;
                 let index = chunk.index(key)?;
-                chunk.cells(true).get(index)
+                chunk.cells().get(index)
             },
             Self::Ordered(cells) => cells.get(&key),
         }
@@ -188,9 +250,57 @@ impl CellMap {
         }
     }
 
+    /// Only a new high key can bypass duplicate handling. Keep the
+    /// common, short worksheets in a single vector, and avoid alternating
+    /// tiny blocks on sheets with interleaved formulas and values.
+    pub(super) fn append_scalar(&mut self, value: Scalar, strings: &Arc<Vec<String>>) -> bool {
+        const BLOCK_LEN: usize = 128;
+        let Some((chunks, len)) = self.append_position(value.position()) else {
+            return false;
+        };
+        match chunks.last_mut() {
+            Some(Chunk::Scalars { values, cells, .. })
+                if values.len() < BLOCK_LEN && cells.get().is_none() =>
+            {
+                values.push(value)
+            },
+            Some(Chunk::Cells(cells))
+                if cells.len() < 32 || cells.last().is_some_and(Cell::is_formula_record) =>
+            {
+                return false;
+            },
+            last => {
+                // A full block usually continues into another one. After a
+                // formula or blank range the next run may be very short.
+                let mut values = match last {
+                    Some(Chunk::Scalars { .. }) => Vec::with_capacity(BLOCK_LEN),
+                    Some(Chunk::Cells(cells)) => {
+                        cells.shrink_to_fit();
+                        Vec::new()
+                    },
+                    _ => Vec::new(),
+                };
+                values.push(value);
+                chunks.push(Chunk::Scalars {
+                    values,
+                    strings: Arc::clone(strings),
+                    cells: OnceLock::new(),
+                });
+            },
+        }
+        *len += 1;
+        true
+    }
+
     /// Keep a long, strictly ascending blank range in its two-byte-per-cell wire form.
     /// Short runs stay in the ordinary vector, avoiding a chunk per border or empty cell pair.
-    pub(super) fn append_blanks(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
+    pub(super) fn append_blanks(
+        &mut self,
+        row: u16,
+        first: u16,
+        formats: &[[u8; 2]],
+        cache: &mut BlankFormats,
+    ) -> bool {
         // Splitting a small cell vector for a short run can leave more
         // allocator pages resident than the blank cells themselves. Once
         // the sheet is large, avoid repeatedly growing that vector.
@@ -198,15 +308,35 @@ impl CellMap {
             return false;
         }
         let start = (u32::from(row), u32::from(first));
+        let Some((chunks, len)) = self.append_position(start) else {
+            return false;
+        };
+        // The blank range closes the preceding vector. Later cells start
+        // another chunk, so its spare capacity can never be used.
+        if let Some(Chunk::Cells(cells)) = chunks.last_mut() {
+            cells.shrink_to_fit();
+        }
+        *len += formats.len();
+        chunks.push(Chunk::Blanks {
+            row,
+            first,
+            formats: cache.intern(formats),
+            cells: OnceLock::new(),
+            modified: false,
+        });
+        true
+    }
+
+    fn append_position(&mut self, start: Position) -> Option<(&mut Vec<Chunk>, &mut usize)> {
         match self {
-            Self::Ordered(_) => return false,
+            Self::Ordered(_) => return None,
             Self::Ascending(cells) if cells.last().is_some_and(|cell| position(cell) >= start) => {
-                return false;
+                return None;
             },
             Self::Packed { chunks, .. }
                 if chunks.last().is_some_and(|chunk| chunk.last() >= start) =>
             {
-                return false;
+                return None;
             },
             _ => {},
         }
@@ -218,22 +348,10 @@ impl CellMap {
             }
             *self = Self::Packed { chunks, len };
         }
-        if let Self::Packed { chunks, len } = self {
-            // The blank range closes the preceding vector. Later cells start
-            // another chunk, so its spare capacity can never be used.
-            if let Some(Chunk::Cells(cells)) = chunks.last_mut() {
-                cells.shrink_to_fit();
-            }
-            chunks.push(Chunk::Blanks {
-                row,
-                first,
-                formats: formats.into(),
-                cells: OnceLock::new(),
-                modified: false,
-            });
-            *len += formats.len();
+        match self {
+            Self::Packed { chunks, len } => Some((chunks, len)),
+            _ => None,
         }
-        true
     }
 
     /// Stores `cell` at its position, replacing a cell already there.
@@ -328,7 +446,14 @@ impl CellMap {
 
     /// The cells in row-major order.
     pub(super) fn values(&self) -> Values<'_> {
-        self.iter(true)
+        match self {
+            Self::Packed { chunks, .. } => Values::Packed {
+                chunks: chunks.iter(),
+                current: [].iter(),
+            },
+            Self::Ascending(cells) => Values::Ascending(cells.iter()),
+            Self::Ordered(cells) => Values::Ordered(cells.values()),
+        }
     }
 
     pub(super) fn views(&self) -> StoredCellViews<'_> {
@@ -340,21 +465,47 @@ impl CellMap {
         }
     }
 
-    /// Omits untouched compact blank ranges, which contribute no text.
-    pub(super) fn text_cells(&self) -> Values<'_> {
-        self.iter(false)
-    }
-
-    fn iter(&self, include_blanks: bool) -> Values<'_> {
-        match self {
-            Self::Packed { chunks, .. } => Values::Packed {
-                chunks: chunks.iter(),
-                current: [].iter(),
-                include_blanks,
-            },
-            Self::Ascending(cells) => Values::Ascending(cells.iter()),
-            Self::Ordered(cells) => Values::Ordered(cells.values()),
+    pub(super) fn visit<E>(
+        &self,
+        mut visit: impl FnMut(StoredCellView<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Self::Packed { chunks, .. } = self else {
+            return self.views().try_for_each(visit);
+        };
+        for chunk in chunks {
+            match chunk {
+                Chunk::Blanks {
+                    row,
+                    first,
+                    formats,
+                    modified: false,
+                    ..
+                } => {
+                    for (column, &xf) in (*first..).zip(formats.iter()) {
+                        visit(StoredCellView::Blank {
+                            row: *row,
+                            column,
+                            xf_index: u16::from_le_bytes(xf),
+                        })?;
+                    }
+                },
+                Chunk::Scalars {
+                    values,
+                    strings,
+                    cells,
+                } if cells.get().is_none() => {
+                    for value in values {
+                        visit(StoredCellView::Cell(&value.decode(strings)))?;
+                    }
+                },
+                _ => {
+                    for cell in chunk.cells() {
+                        visit(StoredCellView::Cell(cell))?;
+                    }
+                },
+            }
         }
+        Ok(())
     }
 }
 
@@ -374,7 +525,6 @@ pub(super) enum Values<'a> {
     Packed {
         chunks: std::slice::Iter<'a, Chunk>,
         current: std::slice::Iter<'a, Cell>,
-        include_blanks: bool,
     },
     Ordered(btree_map::Values<'a, Position, Cell>),
 }
@@ -386,15 +536,11 @@ impl<'a> Iterator for Values<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Ascending(cells) => cells.next(),
-            Self::Packed {
-                chunks,
-                current,
-                include_blanks,
-            } => loop {
+            Self::Packed { chunks, current } => loop {
                 if let Some(cell) = current.next() {
                     return Some(cell);
                 }
-                *current = chunks.next()?.cells(*include_blanks).iter();
+                *current = chunks.next()?.cells().iter();
             },
             Self::Ordered(cells) => cells.next(),
         }
@@ -474,7 +620,7 @@ impl<'a> Iterator for StoredCellViews<'a> {
                     self.row = *row;
                     self.column = *first;
                 },
-                _ => *current = chunk.cells(true).iter(),
+                _ => *current = chunk.cells().iter(),
             }
         }
     }
@@ -497,12 +643,103 @@ mod tests {
     }
 
     #[test]
+    fn scalar_blocks_lend_stable_cells_and_preserve_duplicate_semantics() {
+        let mut map = CellMap::default();
+        let strings = Arc::new(vec!["retained".to_owned()]);
+        for row in 0..257 {
+            assert!(map.append_scalar(Scalar::Number(row, 3, 15, -0.0, false), &strings));
+        }
+        assert!(map.append_scalar(Scalar::Shared(257, 4, 16, 0), &strings));
+        assert!(map.append_scalar(Scalar::Shared(257, 5, 17, u32::MAX), &strings));
+        assert!(!map.append_scalar(Scalar::Blank(257, 5, 0), &strings));
+        drop(strings);
+        let mut visited = Vec::new();
+        map.visit(|view| {
+            let StoredCellView::Cell(cell) = view else {
+                panic!("expected a scalar")
+            };
+            visited.push(format!("{cell:?}"));
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        let text = map.get((257, 4)).unwrap();
+        assert_eq!(text.value().as_str(), Some("retained"));
+        assert_eq!(text.shared_string_index(), Some(0));
+        assert_eq!(text.xf_index(), 16);
+        assert!(std::ptr::eq(text, map.get((257, 4)).unwrap()));
+        let bad = map.get((257, 5)).unwrap();
+        assert_eq!(bad.shared_string_index(), Some(u32::MAX));
+        assert_eq!(
+            bad.value(),
+            &CellValue::Error("Invalid SST index: 4294967295 (max: 1)".into())
+        );
+        assert!(map.get((8, 2)).is_none());
+        assert!(
+            map.insert_with(
+                (8, 3),
+                || Err(Error::Allocation("refused")),
+                || unreachable!()
+            )
+            .is_err()
+        );
+        let CellMap::Packed { chunks, .. } = &map else {
+            panic!("expected blocks")
+        };
+        assert!(matches!(&chunks[0], Chunk::Scalars { cells, .. } if cells.get().is_none()));
+        let mut copy = map.clone();
+        copy.insert(cell(8, 3, 5.0));
+        copy.insert(cell(8, 2, 7.0));
+        assert!(copy.values().map(position).is_sorted());
+        assert_eq!(copy.get((8, 3)).unwrap().value(), &CellValue::Float(5.0));
+        assert_eq!(
+            map.get((8, 3))
+                .unwrap()
+                .value()
+                .as_float()
+                .unwrap()
+                .to_bits(),
+            (-0.0f64).to_bits()
+        );
+        assert_eq!(map.len(), 259);
+        assert!(map.values().map(|cell| format!("{cell:?}")).eq(visited));
+    }
+
+    #[test]
+    fn repeated_formats_share_storage_but_replacements_are_local() {
+        let mut cache = BlankFormats::default();
+        let mut map = CellMap::default();
+        let formats = [[3, 0]; 32];
+        assert!(map.append_blanks(4, 1, &formats, &mut cache));
+        let other = cache.intern(&[[4, 0]; 32]);
+        assert_ne!(&*other, &formats);
+        assert!(map.append_blanks(5, 0, &formats, &mut cache));
+        let CellMap::Packed { chunks, .. } = &map else {
+            panic!("expected packed rows");
+        };
+        let [
+            Chunk::Blanks { formats: first, .. },
+            Chunk::Blanks {
+                formats: second, ..
+            },
+        ] = chunks.as_slice()
+        else {
+            panic!("expected two blank ranges");
+        };
+        assert!(Arc::ptr_eq(first, second));
+        map.insert(cell(4, 1, 42.0));
+        assert_eq!(map.get((4, 1)).unwrap().value(), &CellValue::Float(42.0));
+        assert_eq!(map.get((5, 0)).unwrap().value(), CellValue::EMPTY);
+        assert_eq!(map.get((5, 0)).unwrap().xf_index(), 3);
+    }
+
+    #[test]
     fn views_preserve_packed_formats_and_duplicate_cells_without_expansion() {
+        let mut cache = BlankFormats::default();
         let mut map = CellMap::default();
         map.insert(cell(0, 0, 1.0));
         let formats: Vec<_> = (16_u16..48).map(u16::to_le_bytes).collect();
-        assert!(map.append_blanks(1, 10, &formats));
-        assert!(map.append_blanks(2, 0, &formats));
+        assert!(map.append_blanks(1, 10, &formats, &mut cache));
+        assert!(map.append_blanks(2, 0, &formats, &mut cache));
         map.insert(cell(3, 0, 2.0));
         map.insert(cell(2, 11, 9.0));
         let views: Vec<_> = map
@@ -518,7 +755,12 @@ mod tests {
             .collect();
         assert_eq!(views.len(), 66);
         assert_eq!(views[44].2, CellValue::Float(9.0));
-        assert_eq!(map.text_cells().count(), 34);
+        assert_eq!(
+            map.views()
+                .filter(|cell| matches!(cell, StoredCellView::Cell(_)))
+                .count(),
+            34
+        );
         assert!(
             map.values()
                 .map(|c| (position(c), c.xf_index(), c.value().clone()))
@@ -528,14 +770,20 @@ mod tests {
 
     #[test]
     fn packed_blanks_keep_positions_formats_and_replacements() {
+        let mut cache = BlankFormats::default();
         let mut map = CellMap::default();
         map.insert(cell(0, 0, 1.0));
         let formats: Vec<_> = (16_u16..48).map(u16::to_le_bytes).collect();
-        assert!(map.append_blanks(1, 10, &formats));
-        assert!(!map.append_blanks(1, 20, &formats));
+        assert!(map.append_blanks(1, 10, &formats, &mut cache));
+        assert!(!map.append_blanks(1, 20, &formats, &mut cache));
         map.insert(cell(2, 0, 2.0));
         assert_eq!(map.len(), 34);
-        assert_eq!(map.text_cells().count(), 2);
+        assert_eq!(
+            map.views()
+                .filter(|cell| matches!(cell, StoredCellView::Cell(_)))
+                .count(),
+            2
+        );
         assert!(map.get((1, 9)).is_none());
         assert!(map.get((1, 42)).is_none());
         for col in 10..42 {

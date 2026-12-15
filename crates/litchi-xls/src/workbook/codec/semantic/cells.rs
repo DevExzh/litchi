@@ -31,8 +31,8 @@ pub(crate) enum CellSlot<'w> {
 
 /// Keeps the cell records one worksheet parse has validated.
 pub(crate) trait CellStore {
-    /// Whether all iterations of a validated ascending MulBlank range can be retained together.
-    const KEEP_BLANK_RANGES: bool;
+    /// Whether the worksheet may retain ascending cells in compact blocks.
+    const PACK_ASCENDING: bool;
 
     /// Whether an earlier cell record occupies `position`.
     #[cfg(test)]
@@ -66,7 +66,7 @@ pub(crate) trait CellStore {
 pub(crate) struct DecodeEveryCell;
 
 impl CellStore for DecodeEveryCell {
-    const KEEP_BLANK_RANGES: bool = true;
+    const PACK_ASCENDING: bool = true;
 
     #[cfg(test)]
     fn is_occupied(&self, worksheet: &Worksheet, position: Position) -> bool {
@@ -138,7 +138,7 @@ impl<'k> ValidateCells<'k> {
 }
 
 impl CellStore for ValidateCells<'_> {
-    const KEEP_BLANK_RANGES: bool = false;
+    const PACK_ASCENDING: bool = false;
 
     #[cfg(test)]
     fn is_occupied(&self, _worksheet: &Worksheet, position: Position) -> bool {

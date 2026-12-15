@@ -22,6 +22,100 @@ pub(crate) fn error_text(code: u8) -> String {
     }
 }
 
+/// The infallibly decoded, fixed-width cells in a worksheet. Strings keep
+/// their original SST index, even when the index is outside the table.
+/// Formula and inline string records stay in the ordinary cell store.
+#[derive(Clone, Copy)]
+pub(crate) enum Scalar {
+    Blank(u16, u16, u16),
+    Number(u16, u16, u16, f64, bool),
+    Shared(u16, u16, u16, u32),
+}
+
+impl Scalar {
+    pub(crate) fn from_record(record: &CellRecord, formatting: &Formatting) -> Option<Self> {
+        Some(match *record {
+            CellRecord::Blank { row, col, xf_index } => Self::Blank(row, col, xf_index),
+            CellRecord::Rk {
+                row,
+                col,
+                xf_index,
+                value,
+            }
+            | CellRecord::Number {
+                row,
+                col,
+                xf_index,
+                value,
+            } => Self::Number(
+                row,
+                col,
+                xf_index,
+                value,
+                is_date(value, xf_index, Some(formatting)),
+            ),
+            CellRecord::LabelSst {
+                row,
+                col,
+                xf_index,
+                sst_index,
+            } => Self::Shared(row, col, xf_index, sst_index),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn position(&self) -> (u32, u32) {
+        let (row, col) = match *self {
+            Self::Blank(row, col, ..) | Self::Number(row, col, ..) | Self::Shared(row, col, ..) => {
+                (row, col)
+            },
+        };
+        (row.into(), col.into())
+    }
+
+    pub(crate) fn decode(self, strings: &[String]) -> Cell {
+        let (row, col) = self.position();
+        let (xf_index, value, shared_string_index) = match self {
+            Self::Blank(_, _, xf) => (xf, CellValue::Empty, None),
+            Self::Number(_, _, xf, value, date) => (
+                xf,
+                if date {
+                    CellValue::DateTime(value)
+                } else {
+                    CellValue::Float(value)
+                },
+                None,
+            ),
+            Self::Shared(_, _, xf, index) => (xf, shared_value(strings, index), Some(index)),
+        };
+        Cell {
+            row,
+            col,
+            value,
+            xf_index,
+            shared_string_index,
+            formula: None,
+        }
+    }
+}
+
+fn shared_value(strings: &[String], index: u32) -> CellValue {
+    strings
+        .get(index as usize)
+        .map(|value| CellValue::String(value.clone()))
+        .unwrap_or_else(|| {
+            CellValue::Error(format!(
+                "Invalid SST index: {} (max: {})",
+                index,
+                strings.len()
+            ))
+        })
+}
+
+fn is_date(serial: f64, xf: u16, formatting: Option<&Formatting>) -> bool {
+    serial.is_finite() && serial >= 0.0 && formatting.is_some_and(|table| table.is_date_time_xf(xf))
+}
+
 /// XLS cell implementation
 #[derive(Clone)]
 pub struct Cell {
@@ -180,15 +274,7 @@ impl Cell {
             CellValue::String(std::mem::take(value))
         } else if let CellRecord::LabelSst { sst_index, .. } = &record {
             if let Some(sst) = sst {
-                sst.get(*sst_index as usize)
-                    .map(|value| CellValue::String(value.clone()))
-                    .unwrap_or_else(|| {
-                        CellValue::Error(format!(
-                            "Invalid SST index: {} (max: {})",
-                            sst_index,
-                            sst.len()
-                        ))
-                    })
+                shared_value(sst, *sst_index)
             } else {
                 CellValue::Error("SST not available".to_owned())
             }
@@ -387,12 +473,7 @@ pub(crate) fn value_from_record(
         },
     };
     Some(match value {
-        CellValue::Float(serial)
-            if serial.is_finite()
-                && serial >= 0.0
-                && formatting
-                    .is_some_and(|table| table.is_date_time_xf(record_xf_index(record))) =>
-        {
+        CellValue::Float(serial) if is_date(serial, record_xf_index(record), formatting) => {
             CellValue::DateTime(serial)
         },
         value => value,

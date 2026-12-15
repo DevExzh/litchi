@@ -1210,6 +1210,34 @@ impl From<OleError> for litchi_core::Error {
     }
 }
 
+impl OleFile<io::Cursor<Vec<u8>>> {
+    /// The absolute byte range of a stream stored in one complete FAT run.
+    ///
+    /// On success the range indexes the original bytes in the retained
+    /// cursor and the cursor advances as for [`Self::open_stream`]. Returns
+    /// `None` for mini streams, fragmented or truncated runs, or when the
+    /// stream cannot be validated. Use [`Self::open_stream`] in that case
+    /// to read the stream or obtain its error.
+    pub fn contiguous_stream_range(&mut self, path: &[&str]) -> Option<Range<usize>> {
+        let entry = self.find_entry(path).ok()?;
+        if entry.entry_type != STGTY_STREAM || entry.is_minifat {
+            return None;
+        }
+        self.ensure_stream_readable(entry.sid, path).ok()?;
+        let range = contiguous_fat_range(
+            &self.fat,
+            entry.start_sector,
+            usize::try_from(entry.size).ok()?,
+            self.sector_size,
+        )?;
+        if range.end > self.reader.get_ref().len() || range.end as u64 > self.file_size {
+            return None;
+        }
+        self.reader.set_position(range.end as u64);
+        Some(range)
+    }
+}
+
 impl<R: Read + Seek> OleFile<R> {
     /// Borrows the reader retained by this parsed CFB view.
     ///
@@ -3301,12 +3329,12 @@ impl<R: Read + Seek> OleFile<R> {
         // large streams that can be read with one seek.
         if let Ok(size) = usize::try_from(declared_size)
             && size >= SECTOR_BATCH_SCRATCH_BYTES
-            && contiguous_chain(&self.fat, start_sector, size.div_ceil(self.sector_size)).is_some()
-            && let Some(offset) = (u64::from(start_sector) + 1).checked_mul(self.sector_size as u64)
-            && offset < self.file_size
+            && let Some(range) =
+                contiguous_fat_range(&self.fat, start_sector, size, self.sector_size)
+            && (range.start as u64) < self.file_size
         {
             let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
-            self.read_physical_range(offset, &mut data)?;
+            self.read_physical_range(range.start as u64, &mut data)?;
             return Ok(data);
         }
 
@@ -4768,7 +4796,7 @@ fn walk_chain_to_end(
 /// An exactly terminated, consecutive chain cannot repeat a sector. Prove
 /// every link before returning the range, leaving repairs, markers and
 /// fragmented chains to the general walker.
-pub(crate) fn contiguous_chain(fat: &[u32], first: u32, count: usize) -> Option<Range<usize>> {
+fn contiguous_chain(fat: &[u32], first: u32, count: usize) -> Option<Range<usize>> {
     let start = usize::try_from(first).ok()?;
     let end = start.checked_add(count)?;
     if end > MAXREGSECT as usize {
@@ -4781,6 +4809,19 @@ pub(crate) fn contiguous_chain(fat: &[u32], first: u32, count: usize) -> Option<
             .enumerate()
             .all(|(i, &next)| next as usize == start + i + 1))
     .then_some(start..end)
+}
+
+/// Translate one verified FAT run to its logical byte range. Borrowers
+/// require all bytes to be present. A copying reader can pad a short tail.
+pub(crate) fn contiguous_fat_range(
+    fat: &[u32],
+    first: u32,
+    size: usize,
+    sector_size: usize,
+) -> Option<Range<usize>> {
+    let chain = contiguous_chain(fat, first, size.div_ceil(sector_size))?;
+    let offset = chain.start.checked_add(1)?.checked_mul(sector_size)?;
+    Some(offset..offset.checked_add(size)?)
 }
 
 /// How a chain walked to its declared length ended.
@@ -6275,6 +6316,57 @@ mod tests {
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
             unreadable_streams: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn contiguous_views_agree_and_a_miss_does_not_move_the_cursor() {
+        for sector_size in [SECTOR_SIZE_V3, SECTOR_SIZE_V4] {
+            let payload = vec![9; 3 * sector_size + 4097];
+            let mut writer = OleWriter::with_sector_size(sector_size).unwrap();
+            writer.create_stream(&["Data"], &payload).unwrap();
+            writer.create_stream(&["Small"], b"short").unwrap();
+            let mut image = Cursor::new(Vec::new());
+            writer.write_to(&mut image).unwrap();
+            let mut file = OleFile::open(image, OleFileLimits::default()).unwrap();
+            let range = file.contiguous_stream_range(&["Data"]).unwrap();
+            assert_eq!(file.get_ref().position(), range.end as u64);
+            for name in ["Small", "Missing"] {
+                assert_eq!(file.contiguous_stream_range(&[name]), None);
+                assert_eq!(file.get_ref().position(), range.end as u64);
+            }
+            let ptr = file.get_ref().get_ref()[range].as_ptr();
+            let shared = crate::SharedOleFile::from_owned_ole_file(
+                file,
+                litchi_core::SourceVersion::new(1, 0),
+                Default::default(),
+            )
+            .unwrap();
+            let span = shared.contiguous_stream(&["Data"]).unwrap().unwrap();
+            assert_eq!(ptr, span.as_ref().as_ptr());
+            assert_eq!(span.as_ref(), payload);
+        }
+    }
+
+    #[test]
+    fn contiguous_ranges_require_a_complete_readable_chain() {
+        let file = |fat, len| {
+            synthetic_range_file(vec![7; len], fat, vec![], vec![], 0, "Data", 0, 600, false)
+        };
+        let mut contiguous = file(vec![1, ENDOFCHAIN], 1536);
+        let range = contiguous.contiguous_stream_range(&["Data"]).unwrap();
+        assert_eq!(range, 512..1112);
+        let position = contiguous.get_ref().position();
+        let data = contiguous.open_stream(&["Data"]).unwrap();
+        assert_eq!(contiguous.get_ref().position(), position);
+        assert_eq!(contiguous.get_ref().get_ref()[range], data);
+        for mut other in [
+            file(vec![1, ENDOFCHAIN], 1030),
+            file(vec![2, FREESECT, ENDOFCHAIN], 2048),
+            file(vec![1, 0], 1536),
+            file(vec![ENDOFCHAIN], 1536),
+        ] {
+            assert!(other.contiguous_stream_range(&["Data"]).is_none());
         }
     }
 
