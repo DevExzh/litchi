@@ -407,8 +407,7 @@ class Document:
     def tables(self) -> List[Table]:
         """Get all tables in the document
 
-        The binding currently exposes no Pages table objects, so this list is
-        empty for .pages files.
+        Pages tables follow their anchors in the body story.
 
         Returns:
             List of Table objects
