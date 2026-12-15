@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Text and Markdown include grouped Keynote shapes and slide tables, plus Pages body tables, text boxes, notes, headers and footers. Python’s `Document.tables()` now reads Pages tables.
+- Numbers exports tables to Markdown and includes cached formula results, dates, durations and decimal formats in text. Cell queries can read `cachedValue`.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
