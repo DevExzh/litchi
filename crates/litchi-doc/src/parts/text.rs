@@ -141,16 +141,18 @@ impl TextExtractor {
     }
 
     fn from_units(units: &[u16]) -> Self {
-        #[cfg(target_endian = "little")]
-        let text = {
-            use zerocopy::IntoBytes as _;
-            encoding_rs::UTF_16LE
-                .decode_without_bom_handling(units.as_bytes())
-                .0
-                .into_owned()
-        };
-        #[cfg(target_endian = "big")]
-        let text = String::from_utf16_lossy(units);
+        // One extra byte above ASCII and another above U+07FF. This is
+        // exact except for valid surrogate pairs, which need four bytes
+        // together instead of three per replacement character.
+        let capacity = units
+            .iter()
+            .map(|&unit| 1 + usize::from(unit >= 0x80) + usize::from(unit >= 0x800))
+            .sum();
+        let mut bytes = vec![0; capacity];
+        let (read, written) = encoding_rs::mem::convert_utf16_to_utf8_partial(units, &mut bytes);
+        debug_assert_eq!(read, units.len());
+        bytes.truncate(written);
+        let text = String::from_utf8(bytes).expect("the UTF-16 decoder emits valid UTF-8");
         Self::from_text(text, units.len())
     }
 
@@ -379,6 +381,20 @@ impl TextExtractor {
         // If we reach here, no piece table was found in the CLX
         // Return empty string to trigger fallback
         Ok(Self::from_text(String::new(), 0))
+    }
+
+    pub(super) fn from_pieces(
+        pieces: &[super::piece_table::TextPiece],
+        word: &[u8],
+    ) -> Option<Self> {
+        let descriptors = pieces.iter().map(|piece| PieceDescriptor {
+            cp_start: piece.cp_start,
+            cp_end: piece.cp_end,
+            file_pos: piece.fc as usize,
+            is_ansi: !piece.is_unicode,
+        });
+        let text = Self::decode_pieces(descriptors, word);
+        (text.units != 0).then_some(text)
     }
 
     fn decode_pieces(
@@ -789,6 +805,18 @@ mod tests {
             let decoded = TextExtractor::decode_pieces(pieces, &word);
             assert_eq!(decoded.text(), "€😀");
             assert_eq!(decoded.units, 3);
+            let mut clx = vec![2];
+            clx.extend((table.len() as u32).to_le_bytes());
+            clx.extend_from_slice(&table);
+            let (_, shared) =
+                crate::parts::piece_table::PieceTable::parse_with_text(&clx, Some(&word)).unwrap();
+            assert_eq!(shared.unwrap().text(), decoded.text());
+            // The high bit of the first FC is reserved. Keep the separate
+            // text interpretation for this inconsistent descriptor.
+            clx[5 + 16 + 2 + 3] |= 0x80;
+            let (_, shared) =
+                crate::parts::piece_table::PieceTable::parse_with_text(&clx, Some(&word)).unwrap();
+            assert!(shared.is_none());
             table.push(trailing);
         }
         for len in 0..16 {
@@ -828,6 +856,20 @@ mod tests {
         assert_eq!(extractor.text_at_range(1, 2), "");
         assert_eq!(extractor.text_at_range(2, 3), "");
         assert_eq!(extractor.text_at_range(99, 100), "");
+    }
+
+    #[test]
+    fn assembled_text_preserves_lone_surrogates_pairs_and_breaks() {
+        let units = [
+            0xfeff, 0x80, 0x7ff, 0x800, 0x41, 0xd800, 0xd83d, 0xde03, 0xdc00, 0xb, 0xc, 0xe, 0xd,
+        ];
+        let source = String::from_utf16_lossy(&units);
+        let text = TextExtractor::from_units(&units);
+        assert_eq!(text.text(), source);
+        assert_eq!(
+            text.extract_all_text().unwrap(),
+            source.replace('\x0b', "\n").replace(['\x0c', '\x0e'], "\r")
+        );
     }
 
     #[test]

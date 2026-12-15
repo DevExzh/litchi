@@ -6,7 +6,6 @@ use super::model::Document;
 use crate::package::Error as PackageError;
 use crate::package::Result;
 use crate::parts::fib::FileInformationBlock;
-use crate::parts::piece_table::PieceTable;
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 use std::sync::Arc;
@@ -78,14 +77,6 @@ impl Document {
             return None;
         }
         table_stream.get(start..start.checked_add(length)?)
-    }
-
-    /// Parse the CLX once for both property bin tables.
-    pub(super) fn parse_piece_table(
-        fib: &FileInformationBlock,
-        table_stream: &[u8],
-    ) -> Option<PieceTable> {
-        Self::table_slice(fib, table_stream, 33).and_then(PieceTable::parse)
     }
 
     /// Parse the Main Document shape position table (`PlcfSpaMom`), if present.

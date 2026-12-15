@@ -1,3 +1,4 @@
+use super::text::TextExtractor;
 use crate::leniency::{PieceDefect, ToleranceReport};
 use crate::plcf::Plcf;
 /// Piece Table parser for DOC files.
@@ -145,6 +146,15 @@ impl PieceTable {
     /// Parsed piece table or None if invalid
     #[must_use]
     pub fn parse(clx_data: &[u8]) -> Option<Self> {
+        Self::parse_with_text(clx_data, None).map(|(table, _)| table)
+    }
+
+    /// Decode the text in wire order before sorting for property lookups.
+    /// A missing text result asks the caller to use the tolerant text reader.
+    pub(crate) fn parse_with_text(
+        clx_data: &[u8],
+        word_document: Option<&[u8]>,
+    ) -> Option<(Self, Option<TextExtractor>)> {
         if clx_data.is_empty() {
             return None;
         }
@@ -172,7 +182,7 @@ impl PieceTable {
             if size > 0x3fa2 || offset + size > clx_data.len() {
                 return None;
             }
-            property_groups.push(clx_data[offset..offset + size].to_vec());
+            property_groups.push(&clx_data[offset..offset + size]);
             offset += size;
         }
 
@@ -202,7 +212,8 @@ impl PieceTable {
         // Each Pcd is 8 bytes (according to [MS-DOC])
         let plcf = Plcf::parse(plcpcd_data, 8)?;
 
-        let mut pieces = Vec::new();
+        let mut pieces = Vec::with_capacity(plcf.count());
+        let mut reserved_fc = false;
         let mut tolerance = ToleranceReport::default();
 
         // Extract TextPieces from PlcPcd
@@ -225,6 +236,9 @@ impl PieceTable {
             // - Bit 30 (0x40000000): if CLEAR (0), text is Unicode (UTF-16LE)
             // - If SET (1), text is single-byte (ANSI/codepage) and fc must be divided by 2
             // This is the actual file offset in the WordDocument stream
+            // The formatting reader masks the reserved high bit, while
+            // the text reader treats it as part of the physical offset.
+            reserved_fc |= fc_raw & 0x8000_0000 != 0;
             let is_unicode = (fc_raw & 0x40000000) == 0;
             let mut fc = fc_raw & 0x3FFFFFFF; // Clear bit 30
 
@@ -257,17 +271,24 @@ impl PieceTable {
             });
         }
 
+        let text = word_document
+            .filter(|_| !reserved_fc)
+            .and_then(|word| TextExtractor::from_pieces(&pieces, word));
+
         // Sort pieces by CP (should already be sorted, but ensure it)
         pieces.sort_by_key(|p| p.cp_start);
 
         let physical_index = Self::build_physical_index(&pieces);
 
-        Some(Self {
-            disjoint_cps: Self::disjoint(&pieces),
-            pieces,
-            physical_index,
-            tolerance,
-        })
+        Some((
+            Self {
+                disjoint_cps: Self::disjoint(&pieces),
+                pieces,
+                physical_index,
+                tolerance,
+            },
+            text,
+        ))
     }
 
     /// Word-compatible repairs applied while the pieces were parsed.
@@ -328,9 +349,11 @@ impl PieceTable {
             .find(|piece| piece.cp_start <= cp && cp < piece.cp_end)
     }
 
-    fn resolve_property_modifier(prm: u16, property_groups: &[Vec<u8>]) -> Option<Vec<u8>> {
+    fn resolve_property_modifier(prm: u16, property_groups: &[&[u8]]) -> Option<Vec<u8>> {
         if prm & 1 != 0 {
-            return property_groups.get(usize::from(prm >> 1)).cloned();
+            return property_groups
+                .get(usize::from(prm >> 1))
+                .map(|group| group.to_vec());
         }
 
         let isprm = ((prm & 0x00fe) >> 1) as u8;
@@ -742,12 +765,12 @@ mod tests {
             Some(vec![0x35, 0x08, 0x01])
         );
 
-        let groups = vec![vec![0x03, 0x24, 0x02]];
+        let groups: &[&[u8]] = &[&[0x03, 0x24, 0x02]];
         assert_eq!(
-            PieceTable::resolve_property_modifier(1, &groups),
-            Some(groups[0].clone())
+            PieceTable::resolve_property_modifier(1, groups),
+            Some(groups[0].to_vec())
         );
-        assert!(PieceTable::resolve_property_modifier(3, &groups).is_none());
+        assert!(PieceTable::resolve_property_modifier(3, groups).is_none());
     }
 
     /// One unresolvable Prm costs only its own piece's modifier: the table

@@ -30,6 +30,7 @@ use crate::parts::mail_merge::DocumentMailMerge;
 use crate::parts::numbering::ListTables;
 use crate::parts::ole_controls::RgxOcxInfo;
 use crate::parts::pap_bin_table::PapBinTable;
+use crate::parts::piece_table::PieceTable;
 use crate::parts::proofing::ProofingTables;
 use crate::parts::protection::Ranges;
 use crate::parts::repair_bookmarks::DocumentRepairBookmarks;
@@ -205,8 +206,15 @@ impl Document {
             },
         };
 
-        // Create text extractor
-        let text_extractor = TextExtractor::new(&fib, &word_document, &table_stream)?;
+        // The main text and both formatting tables use the same CLX.
+        // Keep the text-only recovery path for nonstandard or empty tables.
+        let (piece_table, text) = Self::table_slice(&fib, &table_stream, 33)
+            .and_then(|clx| PieceTable::parse_with_text(clx, Some(&word_document)))
+            .map_or((None, None), |(pieces, text)| (Some(pieces), text));
+        let text_extractor = match text {
+            Some(text) => text,
+            None => TextExtractor::new(&fib, &word_document, &table_stream)?,
+        };
 
         // Word-compatible repairs recorded while the optional FIB-pointed
         // auxiliary tables below are parsed. MS-DOC 2.5 makes each of these
@@ -466,8 +474,6 @@ impl Document {
         // decoded are recorded in the tolerance report below.
         let (parsed_mtef, undecodable_equations, equation_natives) = Self::read_equations(ole)?;
 
-        // Reconstruct both property bin tables from one shared piece-table parse.
-        let piece_table = Self::parse_piece_table(&fib, &table_stream);
         let chp_bin_table = piece_table.as_ref().and_then(|piece_table| {
             Self::table_slice(&fib, &table_stream, 12)
                 .and_then(|data| ChpBinTable::parse(data, &word_document, piece_table))
