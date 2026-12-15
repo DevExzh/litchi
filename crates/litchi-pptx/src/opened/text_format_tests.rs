@@ -1985,6 +1985,32 @@ fn attribute_and_text_edits_accept_a_unique_encoded_owner() -> Result<()> {
         )],
     )?;
     assert!(after.contains(&format!(r#"<f:t xmlns:f="{ENCODED}">Review</f:t>"#)));
+    // Run formatting reads neither the text element nor the paragraph
+    // properties.
+    for (xml, target) in [
+        (text.clone(), run(0, 0)),
+        (
+            source.replacen(
+                "<a:p>",
+                &format!(r#"<a:p><f:pPr xmlns:f="{ENCODED}" algn="r"/>"#),
+                1,
+            ),
+            TextTarget::Paragraph {
+                shape: at(0),
+                paragraph: at(0),
+            },
+        ),
+    ] {
+        let after = stage(
+            &xml,
+            &[TextAssignment::new(
+                target,
+                TextProperties::default().with_bold(Some(true)),
+            )],
+        )?;
+        assert!(after.contains(r#" b="1""#), "{after}");
+        assert_eq!(after.matches(ENCODED).count(), 1, "{after}");
+    }
     let competing = replace(&format!(
         r#"<a:r><a:rPr lang="en-US"/><a:t>alpha</a:t><f:t xmlns:f="{ENCODED}">X</f:t>"#
     ));

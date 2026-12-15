@@ -2159,20 +2159,21 @@ fn rewrite_scoped_run(
             "run text applies to a text run (a:r) or a field's cached result (a:fld)",
         ));
     }
-    // Replacing only the text reads only the text element: the run's
-    // properties stay as they are, whatever their namespace.
-    let kids = if properties.has_run_properties() {
-        drawing_children(run, &node, inherited)?
-    } else {
-        guard::filter_consumed(
-            run,
-            &node,
-            &children(run, &node)?,
-            inherited,
-            guard::Namespace::Drawing,
-            guard::Consumed::Only(&[b"t"]),
-        )?
+    // A run edit reads only its property block and, for new text, its text
+    // element: any other child stays as it is, whatever its namespace.
+    let consumed: &[&[u8]] = match (properties.has_run_properties(), text.is_some()) {
+        (true, true) => &[b"rPr", b"t"],
+        (true, false) => &[b"rPr"],
+        (false, _) => &[b"t"],
     };
+    let kids = guard::filter_consumed(
+        run,
+        &node,
+        &children(run, &node)?,
+        inherited,
+        guard::Namespace::Drawing,
+        guard::Consumed::Only(consumed),
+    )?;
     if properties.keep_markup && text.is_some() && node.local(run) == b"r" {
         splittable_text(run, &node, &kids)?;
     }
@@ -2459,6 +2460,17 @@ fn rewrite_scoped_paragraph(
         // Plain replacement text reads the children by name and keeps the
         // paragraph properties as they are.
         physical.clone()
+    } else if properties.text.is_none() && !properties.has_paragraph_properties() {
+        // Run formatting reads the runs and, in an empty paragraph, its
+        // end-of-paragraph mark: never the paragraph properties.
+        guard::filter_consumed(
+            paragraph,
+            &node,
+            &physical,
+            inherited,
+            guard::Namespace::Drawing,
+            guard::Consumed::Only(&[b"endParaRPr"]),
+        )?
     } else {
         guard::filter_consumed(
             paragraph,
