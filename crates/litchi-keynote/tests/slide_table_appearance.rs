@@ -1763,6 +1763,49 @@ const NATIVE_CELLS: &[u8] =
     include_bytes!("../../../test-data/iwork/keynote/slide-table-read-native.key");
 
 #[test]
+fn slide_text_accepts_independent_reference_declarations_but_checks_ownership() -> TestResult {
+    let member = "Index/Slide-2652150.iwa";
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    assert!(expected.contains("Café 北京"));
+    let data = replace_member_archive(NATIVE_CELLS, member, |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        let payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+        let info = &mut slide.archive_info.message_infos[0];
+        for (field, target) in [
+            (1, payload.style),
+            (5, payload.title_placeholder.unwrap()),
+            (6, payload.body_placeholder.unwrap()),
+            (17, payload.template_slide.unwrap()),
+            (36, payload.user_defined_guide_storage.unwrap()),
+        ] {
+            assert!(info.object_references.contains(&target.identifier));
+            info.field_infos
+                .push(field_reference(vec![field], &[target.identifier]));
+        }
+        let owned: Vec<_> = payload
+            .owned_drawables
+            .iter()
+            .map(|r| r.identifier)
+            .collect();
+        info.field_infos.push(field_reference(vec![7], &owned));
+        Ok(())
+    })?;
+    assert_eq!(Package::from_bytes(&data)?.text()?, expected);
+
+    let incomplete = replace_member_archive(&data, member, |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        let fields = &mut slide.archive_info.message_infos[0].field_infos;
+        fields.last_mut().unwrap().object_references.pop();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&incomplete)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn missing_tile_is_a_corrupt_table_not_an_empty_slide() -> TestResult {
     let data = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
         let model = archive

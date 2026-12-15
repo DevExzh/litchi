@@ -1309,7 +1309,14 @@ pub(super) fn rooted_tables(
         )?;
         reject_duplicates(&owned, budget)?;
         reject_duplicates(&z_order, budget)?;
-        validate_slide_metadata(slide_object, slide_message_index, &owned, &z_order, budget)?;
+        validate_slide_metadata(
+            slide_object,
+            slide_message_index,
+            &owned,
+            &z_order,
+            SlideMetadata::Discovery,
+            budget,
+        )?;
 
         let owned: HashSet<_> = owned.into_iter().collect();
         let mut pending: Vec<_> = z_order
@@ -1566,7 +1573,14 @@ fn select_table_after_inventory(
     )?;
     reject_duplicates(&owned, budget)?;
     reject_duplicates(&z_order, budget)?;
-    validate_slide_metadata(slide_object, slide_message_index, &owned, &z_order, budget)?;
+    validate_slide_metadata(
+        slide_object,
+        slide_message_index,
+        &owned,
+        &z_order,
+        SlideMetadata::EditTarget,
+        budget,
+    )?;
 
     let mut candidates = Vec::new();
     budget.allocations(z_order.len())?;
@@ -6169,11 +6183,18 @@ fn reject_duplicates(values: &[u64], budget: &mut Budget) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlideMetadata {
+    Discovery,
+    EditTarget,
+}
+
 fn validate_slide_metadata(
     object: &ArchiveObject,
     message_index: usize,
     owned: &[u64],
     z_order: &[u64],
+    usage: SlideMetadata,
     budget: &mut Budget,
 ) -> Result<()> {
     validate_message_header(object, message_index)?;
@@ -6182,13 +6203,18 @@ fn validate_slide_metadata(
         .message_infos
         .get(message_index)
         .ok_or(Error::InvalidSource)?;
-    if info.object_references.is_empty() {
-        return Err(Error::InvalidSource);
+    // Discovery follows only the drawable lists. A slide may also declare
+    // style, placeholder, template and guide references, independently of
+    // either list. Focused edits still require the complete supported shape.
+    if usage == SlideMetadata::EditTarget {
+        if info.object_references.is_empty() {
+            return Err(Error::InvalidSource);
+        }
+        if !info.data_references.is_empty() {
+            return Err(Error::UnsupportedDependency);
+        }
+        reject_duplicates(&info.object_references, budget)?;
     }
-    if !info.data_references.is_empty() {
-        return Err(Error::UnsupportedDependency);
-    }
-    reject_duplicates(&info.object_references, budget)?;
     budget.fields(info.field_infos.len())?;
     budget.references(
         info.object_references
@@ -6236,11 +6262,13 @@ fn validate_slide_metadata(
                 return Err(Error::InvalidSource);
             }
             saw_z_order = true;
-        } else if !field.object_references.is_empty() || !field.data_references.is_empty() {
+        } else if usage == SlideMetadata::EditTarget
+            && (!field.object_references.is_empty() || !field.data_references.is_empty())
+        {
             return Err(Error::UnsupportedTopology);
         }
     }
-    if saw_owned != saw_z_order {
+    if usage == SlideMetadata::EditTarget && saw_owned != saw_z_order {
         return Err(Error::InvalidSource);
     }
     for identifier in info.object_references.iter() {
