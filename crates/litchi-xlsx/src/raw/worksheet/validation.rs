@@ -227,12 +227,16 @@ pub(crate) fn optional_bool(
     description: &str,
 ) -> Result<Option<bool>> {
     unqualified_attribute_value(element, name, decoder)?
-        .map(|value| match value.as_str() {
-            "1" | "true" => Ok(true),
-            "0" | "false" => Ok(false),
-            _ => Err(invalid(format!("invalid {description} '{value}'"))),
-        })
+        .map(|value| parse_bool(&value, description))
         .transpose()
+}
+
+pub(super) fn parse_bool(value: &str, description: &str) -> Result<bool> {
+    match value {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(invalid(format!("invalid {description} '{value}'"))),
+    }
 }
 
 pub(super) fn current(stack: &[Context]) -> Result<Context> {
