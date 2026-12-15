@@ -585,7 +585,8 @@ fn symbol_fonts_use_glyph_positions_in_both_byte_orders() {
         };
         let text = super::RichText::read(&mut decoder, b"df\xb3F", &runs, layout).unwrap();
         decoder.seal(None);
-        assert_eq!(text.text, "δφ≥✦");
-        assert_eq!(&text.text[text.runs.get(text.text.len())[1].range()], "✦");
+        let printed = text.runs.text(&text.text);
+        assert_eq!(printed, "δφ≥✦");
+        assert_eq!(&printed[text.runs.get(printed.len())[1].range()], "✦");
     }
 }

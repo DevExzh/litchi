@@ -1400,6 +1400,74 @@ impl SharedOleFile {
             }))
     }
 
+    /// Borrow the consecutive physical runs of a sealed regular FAT stream
+    /// in logical order. The final slice ends at the stream's declared size.
+    ///
+    /// Returns `None` for mini streams, unsealed input, data requiring
+    /// padding or a chain with more than `maximum` runs. Those callers can
+    /// still use [`Self::open_stream`].
+    ///
+    /// # Errors
+    /// Returns the stream lookup error, a malformed FAT chain error or an
+    /// allocation failure when reserving the slice index.
+    pub fn stream_slices(
+        &self,
+        path: &[&str],
+        maximum: usize,
+    ) -> Result<Option<Vec<&[u8]>>, OleError> {
+        self.check_source_version()?;
+        let entry = self.find_entry(path)?;
+        if entry.entry_type != STGTY_STREAM {
+            return Err(OleError::InvalidFormat("Not a stream".into()));
+        }
+        self.ensure_stream_readable(entry.sid, path)?;
+        let Some(backing) = &self.sealed else {
+            return Ok(None);
+        };
+        if entry.is_minifat || entry.size == 0 || maximum == 0 {
+            return Ok(None);
+        }
+        let mut remaining = usize::try_from(entry.size)
+            .map_err(|_| OleError::CorruptedFile("FAT stream is too large".into()))?;
+        let size = self.index.sector_size;
+        let mut slices = Vec::new();
+        let mut sector = entry.start_sector;
+        while remaining > 0 {
+            if slices.len() == maximum {
+                return Ok(None);
+            }
+            let start = (sector as usize)
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(size))
+                .ok_or_else(|| OleError::InvalidData("FAT stream offset overflow".into()))?;
+            let mut length = 0;
+            loop {
+                let next = next_chain_sector(&self.index.fat, sector, "FAT")?;
+                let contiguous = next == sector + 1;
+                sector = next;
+                let bytes = remaining.min(size);
+                remaining -= bytes;
+                length += bytes;
+                if remaining == 0 || !contiguous {
+                    break;
+                }
+            }
+            let Some(bytes) = backing
+                .as_slice()
+                .get(start..)
+                .and_then(|s| s.get(..length))
+            else {
+                return Ok(None);
+            };
+            slices
+                .try_reserve(1)
+                .map_err(|e| OleError::allocation("FAT stream slices", e))?;
+            slices.push(bytes);
+        }
+        // Leave non-canonical endings to the normal reader's chain policy.
+        Ok((sector == ENDOFCHAIN).then_some(slices))
+    }
+
     /// Opens a stream while forcing MiniFAT streams through the shared root
     /// Mini Stream cache. This is crate-private because bulk sessions need a
     /// stable cache policy across their scheduled requests, while the public
@@ -4462,6 +4530,15 @@ mod tests {
             Some(file.file_size() as usize)
         );
         assert!(file.contiguous_stream(&["Large"]).unwrap().is_none());
+        let slices = file.stream_slices(&["Large"], 16).unwrap().unwrap();
+        assert!(slices.len() > 1);
+        assert_eq!(slices.concat(), fragmented_payload());
+        assert!(
+            file.stream_slices(&["Large"], slices.len() - 1)
+                .unwrap()
+                .is_none()
+        );
+        assert!(file.stream_slices(&["Small"], 16).unwrap().is_none());
         assert_eq!(file.open_stream(&["Large"]).unwrap(), fragmented_payload());
         let unsealed = shared(Arc::new(TestSource::new(sample_bytes())));
         assert_eq!(unsealed.owned_buffer_capacity(), None);

@@ -120,6 +120,7 @@ pub(super) struct Tables {
     stream: Option<litchi_cfb::ContiguousStream>,
     fonts: Vec<Option<Arc<str>>>,
     compact: Vec<Packed>,
+    text: String,
 }
 
 impl Decoder {
@@ -131,6 +132,7 @@ impl Decoder {
             stream,
             fonts: self.fonts,
             compact: self.compact,
+            text: self.text,
         });
         self.report
     }
@@ -154,6 +156,14 @@ impl std::fmt::Debug for Runs {
 }
 
 impl Runs {
+    pub(crate) fn text(&self, range: &std::ops::Range<u32>) -> &str {
+        let tables = self
+            .pool
+            .get()
+            .expect("the reader seals the text pool before returning slides");
+        &tables.text[range.start as usize..range.end as usize]
+    }
+
     pub(super) fn iter(&self, end: usize) -> impl Iterator<Item = CharacterRun> + '_ {
         let tables = self
             .pool
@@ -204,7 +214,7 @@ impl Runs {
 
 pub(crate) struct RichText {
     pub(crate) breaks: usize,
-    pub(crate) text: String,
+    pub(crate) text: std::ops::Range<u32>,
     pub(crate) runs: Runs,
 }
 
@@ -220,7 +230,10 @@ impl RichText {
     ) -> Result<Self> {
         let width = layout.width();
         let count = table.len() / width;
-        let mut text = String::new();
+        let mut text = std::mem::take(&mut decoder.text);
+        let begin = text.len();
+        text.try_reserve(bytes.len())
+            .map_err(|_| Error::AllocationFailed("shape text"))?;
         let offset = (table.as_ptr() as usize)
             .checked_sub(decoder.stream_start)
             .filter(|_| decoder.stream_start != 0)
@@ -245,8 +258,8 @@ impl RichText {
                 }
             } else {
                 let decoded = decoder.decode(part);
-                if index == 0 {
-                    text.try_reserve_exact(decoded.len().max(bytes.len()))
+                if decoded.len() > part.len() {
+                    text.try_reserve(decoded.len())
                         .map_err(|_| Error::AllocationFailed("shape text"))?;
                 }
                 let mut copied = 0;
@@ -283,7 +296,9 @@ impl RichText {
                 decoder.compact.push(packed);
             }
         }
-        text.truncate(text.trim_end_matches('\n').len());
+        text.truncate(begin + text[begin..].trim_end_matches('\n').len());
+        let range = begin as u32..text.len() as u32;
+        decoder.text = text;
         let runs = Runs {
             pool: Arc::clone(&decoder.pool),
             layout: native.then_some(layout),
@@ -295,7 +310,11 @@ impl RichText {
             count: count as u32,
             cache: std::sync::OnceLock::new(),
         };
-        Ok(Self { breaks, text, runs })
+        Ok(Self {
+            breaks,
+            text: range,
+            runs,
+        })
     }
 }
 
@@ -307,9 +326,9 @@ fn normalize(c: char) -> Option<char> {
     }
 }
 
-pub(super) fn read<'a>(
-    walk: &mut Walk<'a>,
-    record: &Record<'a>,
+pub(super) fn read(
+    walk: &mut Walk<'_>,
+    record: &Record,
     depth: usize,
     decoder: &mut Decoder,
 ) -> Result<RichText> {
@@ -319,10 +338,7 @@ pub(super) fn read<'a>(
     while let Some(child) = children.next(walk)? {
         match child.record_type {
             records::TEXT_CHARS => {
-                if child.instance != 0
-                    || child.reference != 53
-                    || chars.replace(child.payload).is_some()
-                {
+                if child.instance != 0 || child.reference != 53 || chars.replace(child).is_some() {
                     return Err(records::corrupt(
                         child.offset,
                         "invalid or duplicate text data",
@@ -352,7 +368,7 @@ pub(super) fn read<'a>(
         }
     }
     let missing = || records::corrupt(record.offset, "incomplete text or run tables");
-    let bytes = chars.ok_or_else(missing)?;
+    let bytes = chars.ok_or_else(missing)?.payload(walk)?;
     let [Some(styles), Some(paragraphs), Some(fields)] = tables else {
         return Err(missing());
     };
@@ -360,21 +376,22 @@ pub(super) fn read<'a>(
     // the original bytes independently, even for an empty text body.
     validate::<72>(walk, &paragraphs, records::PARAGRAPH_ATOM, bytes.len())?;
     validate::<24>(walk, &fields, records::FIELD_ATOM, bytes.len())?;
-    validate::<44>(walk, &styles, records::CHARACTER_ATOM, bytes.len())?;
-    let result = RichText::read(decoder, bytes, styles.payload, Layout::Ppt95)?;
+    let data = validate::<44>(walk, &styles, records::CHARACTER_ATOM, bytes.len())?;
+    let result = RichText::read(decoder, &bytes, &data, Layout::Ppt95)?;
     walk.charge(result.breaks)?;
     Ok(result)
 }
 
 #[inline]
-fn validate<const SIZE: usize>(
-    walk: &mut Walk<'_>,
-    table: &Record<'_>,
+fn validate<'a, const SIZE: usize>(
+    walk: &mut Walk<'a>,
+    table: &Record,
     atom: u32,
     length: usize,
-) -> Result<()> {
+) -> Result<std::borrow::Cow<'a, [u8]>> {
     let bad = || records::corrupt(table.offset, "invalid text run header or coverage");
-    let (runs, remainder) = table.payload.as_chunks::<SIZE>();
+    let data = table.payload(walk)?;
+    let (runs, remainder) = data.as_chunks::<SIZE>();
     if !remainder.is_empty() || runs.len() > length {
         return Err(bad());
     }
@@ -398,5 +415,5 @@ fn validate<const SIZE: usize>(
     if remaining != 0 {
         return Err(bad());
     }
-    Ok(())
+    Ok(data)
 }

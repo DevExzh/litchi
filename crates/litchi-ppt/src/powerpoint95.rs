@@ -188,7 +188,7 @@ pub struct ShapeText {
     pub(crate) role: TextRole,
     pub(crate) placement: Option<u8>,
     pub(crate) bounds: Option<Bounds>,
-    pub(crate) text: String,
+    pub(crate) text: std::ops::Range<u32>,
     pub(crate) runs: runs::Runs,
 }
 
@@ -197,7 +197,7 @@ impl PartialEq for ShapeText {
         self.role == other.role
             && self.placement == other.placement
             && self.bounds == other.bounds
-            && self.text == other.text
+            && self.text() == other.text()
             && self.character_runs().eq(other.character_runs())
     }
 }
@@ -242,7 +242,7 @@ impl ShapeText {
     /// paragraph as `\u{b}` (vertical tab).
     #[must_use]
     pub fn text(&self) -> &str {
-        &self.text
+        self.runs.text(&self.text)
     }
 
     /// Character formatting in text order. A missing font table leaves
@@ -265,7 +265,7 @@ impl ShapeText {
 
     /// The paragraphs of the text.
     pub fn paragraphs(&self) -> impl Iterator<Item = &str> {
-        self.text.split('\n')
+        self.text().split('\n')
     }
 }
 
@@ -371,14 +371,14 @@ fn plain_text(texts: &[ShapeText]) -> String {
 fn append_page(out: &mut String, texts: &[ShapeText]) {
     let mut first = true;
     for shape in texts {
-        if shape.text.trim().is_empty() {
+        let mut rest = shape.text();
+        if rest.trim().is_empty() {
             continue;
         }
         if !out.is_empty() {
             out.push_str(if first { "\n\n" } else { "\n" });
         }
         first = false;
-        let mut rest = shape.text.as_str();
         while let Some((before, after)) = rest.split_once('\x0b') {
             out.push_str(before);
             out.push('\n');
@@ -693,14 +693,15 @@ impl Presentation {
                 check_aggregate(limits, payload)?;
                 let source = shared.contiguous_stream(DOCUMENT_STREAM)?;
                 let owned;
-                let document = if let Some(view) = &source {
+                let mut walk = if let Some(view) = &source {
                     decoder.stream_start = view.as_ref().as_ptr() as usize;
-                    view.as_ref()
+                    Walk::new(view.as_ref(), limits)
+                } else if let Some(parts) = shared.stream_slices(DOCUMENT_STREAM, 256)? {
+                    Walk::fragmented(parts, limits)
                 } else {
                     owned = shared.open_stream(DOCUMENT_STREAM)?;
-                    owned.as_slice()
+                    Walk::new(&owned, limits)
                 };
-                let mut walk = Walk::new(document, limits);
                 let deck = read_deck(&mut walk, &mut decoder)?;
                 (version, deck, decoder.seal(source))
             },
@@ -988,6 +989,7 @@ pub(crate) struct Decoder {
     maps: Vec<Option<fn(u8) -> char>>,
     pool: runs::Pool,
     compact: Vec<runs::Packed>,
+    text: String,
     stream_start: usize,
     pub(crate) report: ToleranceReport,
 }
@@ -1001,6 +1003,7 @@ impl Decoder {
             maps: Vec::new(),
             pool: Arc::default(),
             compact: Vec::new(),
+            text: String::new(),
             stream_start: 0,
             report: ToleranceReport::default(),
         }
@@ -1058,7 +1061,9 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
     let slide_size = children
         .iter()
         .find(|record| record.record_type == records::DOCUMENT_ATOM)
-        .and_then(|atom| read_i32_pair(atom.payload))
+        .map(|atom| atom.payload(walk))
+        .transpose()?
+        .and_then(|bytes| read_i32_pair(&bytes))
         .map(|(width, height)| SlideSize { width, height })
         .ok_or_else(|| records::corrupt(document.offset, "the Document holds no DocumentAtom"))?;
     let mut pictures = 0_usize;
@@ -1075,9 +1080,11 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
                             .children(&item, 5)?
                             .into_iter()
                             .find(|atom| atom.record_type == records::FONT_ATOM)
-                            .and_then(|atom| atom.payload.get(28..60));
+                            .map(|atom| atom.payload(walk))
+                            .transpose()?;
                     } else if item.record_type == records::COLLECTION_INDEX
-                        && let Some(name) = face.take()
+                        && let Some(data) = face.take()
+                        && let Some(name) = data.get(28..60)
                         && let Ok(index) = u16::try_from(item.reference)
                     {
                         text.font(index, name);
@@ -1123,9 +1130,9 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
 }
 
 /// The count covers all page entries, excluding the count atom itself.
-fn read_list<'a>(walk: &mut Walk<'a>, list: &Record<'a>) -> Result<Vec<Record<'a>>> {
+fn read_list(walk: &mut Walk<'_>, list: &Record) -> Result<Vec<Record>> {
     let entries = walk.children(list, 3)?;
-    let is_page = |entry: &Record<'_>| {
+    let is_page = |entry: &Record| {
         entry.record_type == records::SLIDE
             || (list.reference == records::MASTER_LIST_REFERENCE
                 && entry.record_type == records::MAIN_MASTER)
@@ -1135,7 +1142,9 @@ fn read_list<'a>(walk: &mut Walk<'a>, list: &Record<'a>) -> Result<Vec<Record<'a
         .filter(|r| r.record_type == records::LIST_COUNT);
     let count = counts
         .next()
-        .and_then(|r| r.payload.try_into().ok())
+        .map(|r| r.payload(walk))
+        .transpose()?
+        .and_then(|bytes| bytes.as_ref().try_into().ok())
         .map(u32::from_le_bytes)
         .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(|| records::corrupt(list.offset, "missing or invalid page count"))?;
@@ -1153,14 +1162,14 @@ fn read_list<'a>(walk: &mut Walk<'a>, list: &Record<'a>) -> Result<Vec<Record<'a
     Ok(entries)
 }
 
-fn read_masters<'a>(
-    walk: &mut Walk<'a>,
-    children: &[Record<'a>],
+fn read_masters(
+    walk: &mut Walk<'_>,
+    children: &[Record],
     decoder: &mut Decoder,
 ) -> Result<Vec<Master>> {
     use crate::master::Kind;
     let mut masters = Vec::new();
-    let mut read = |walk: &mut Walk<'a>, record: &Record<'a>, depth, kind| -> Result<()> {
+    let mut read = |walk: &mut Walk<'_>, record: &Record, depth, kind| -> Result<()> {
         let parts = walk.children(record, depth)?;
         let page = Page::read(walk, record, &parts, depth + 1, decoder)?;
         masters
@@ -1192,9 +1201,9 @@ fn read_masters<'a>(
     Ok(masters)
 }
 
-fn read_slide<'a>(
-    walk: &mut Walk<'a>,
-    slide: &Record<'a>,
+fn read_slide(
+    walk: &mut Walk<'_>,
+    slide: &Record,
     number: usize,
     text: &mut Decoder,
 ) -> Result<Slide> {
@@ -1226,10 +1235,10 @@ struct Page {
 }
 
 impl Page {
-    fn read<'a>(
-        walk: &mut Walk<'a>,
-        owner: &Record<'a>,
-        parts: &[Record<'a>],
+    fn read(
+        walk: &mut Walk<'_>,
+        owner: &Record,
+        parts: &[Record],
         depth: usize,
         text: &mut Decoder,
     ) -> Result<Self> {
@@ -1246,10 +1255,10 @@ impl Page {
     }
 
     /// Read the shapes of a drawing, or of a group's shape list, at `depth`.
-    fn read_drawing<'a>(
+    fn read_drawing(
         &mut self,
-        walk: &mut Walk<'a>,
-        drawing: &Record<'a>,
+        walk: &mut Walk<'_>,
+        drawing: &Record,
         depth: usize,
         text: &mut Decoder,
     ) -> Result<()> {
@@ -1297,9 +1306,9 @@ impl Page {
 }
 
 /// The text of a shape or placeholder, `None` when it holds none.
-fn read_shape_text<'a>(
-    walk: &mut Walk<'a>,
-    shape: &Record<'a>,
+fn read_shape_text(
+    walk: &mut Walk<'_>,
+    shape: &Record,
     depth: usize,
     text: &mut Decoder,
 ) -> Result<Option<ShapeText>> {
@@ -1309,9 +1318,9 @@ fn read_shape_text<'a>(
     let mut body = None;
     while let Some(child) = children.next(walk)? {
         match child.record_type {
-            records::SHAPE_BOUNDS => bounds = read_bounds(child.payload),
+            records::SHAPE_BOUNDS => bounds = read_bounds(&child.payload(walk)?),
             records::PLACEHOLDER_ATOM if shape.record_type == records::PLACEHOLDER => {
-                placement = child.payload.first().copied();
+                placement = child.payload(walk)?.first().copied();
             },
             records::TEXT => {
                 if body.replace(child).is_some() {
@@ -1345,9 +1354,9 @@ const TITLE: u8 = 12;
 const CENTRE_TITLE: u8 = 15;
 
 /// The characters of the text body among a shape's `children`.
-fn find_characters<'a>(
-    walk: &mut Walk<'a>,
-    text: &Record<'a>,
+fn find_characters(
+    walk: &mut Walk<'_>,
+    text: &Record,
     depth: usize,
     decoder: &mut Decoder,
 ) -> Result<Option<RichText>> {

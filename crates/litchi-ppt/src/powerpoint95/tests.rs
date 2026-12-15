@@ -602,3 +602,22 @@ fn text_metadata_and_master_reads_leave_run_slices_unallocated() {
         assert_eq!(eager.slides(), positional.slides());
     }
 }
+
+#[test]
+fn split_headers_run_tables_and_multibyte_text_match_a_contiguous_document() {
+    let first = text_shape(Some(12), [0, 0, 100, 100], b"Title \x96 agenda");
+    let second = text_shape(None, [10, 30, 90, 90], b"Caf\xe9\rSecond\x0bline");
+    let stream = document_stream(&[slide(&[first], Some(&[second]))], 1);
+    let expected = Presentation::from_bytes(&presentation_file(&stream)).unwrap();
+    for width in [7, 13, 31, 128, 512] {
+        let mut walk =
+            super::Walk::fragmented(stream.chunks(width).collect(), SourceLimits::default());
+        let mut decoder = super::Decoder::new(
+            litchi_codepage::Ansi::WINDOWS_1252.mbcs(),
+            crate::PowerPoint95Defect::MalformedText,
+        );
+        let deck = super::read_deck(&mut walk, &mut decoder).unwrap();
+        decoder.seal(None);
+        assert_eq!(deck.slides, expected.slides());
+    }
+}
