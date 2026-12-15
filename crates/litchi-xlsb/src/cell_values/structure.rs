@@ -3232,6 +3232,7 @@ fn authored_blank_worksheet(
         &mut Encoder::new(&mut source, raw_limits),
         &mut crate::writer::SharedStringsWriter::new(),
         None,
+        None,
     )?;
     let index = crate::binary_index::encode_for_worksheet(
         &source,

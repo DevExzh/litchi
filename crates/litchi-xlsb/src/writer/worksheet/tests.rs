@@ -814,3 +814,70 @@ fn classic_validation_preflight_encodes_once_across_repeated_publication() {
             .any(|r| r.kind() == kind::D_VAL)
     );
 }
+
+#[test]
+fn streamed_rows_match_draft_bytes_and_leave_the_builder_reusable() {
+    use crate::builder::Builder;
+    let rows = || {
+        [
+            (0, 3, CellValue::String("first".into())),
+            (0, 4, CellValue::Empty),
+            (0, 2048, CellValue::Float(2.5)),
+            (9, 0, CellValue::Bool(true)),
+            (9, 1, CellValue::String("first".into())),
+        ]
+        .into_iter()
+    };
+    let mut draft = Builder::new();
+    let mut streamed = Builder::new();
+    for (index, name) in ["A", "B"].into_iter().enumerate() {
+        let mut sheet = Worksheet::new(name);
+        sheet.set_row_hidden(9, true);
+        if index == 1 {
+            sheet.set_cell(0, 0, "last");
+        }
+        streamed.add_worksheet(sheet.clone());
+        if index == 0 {
+            for (row, col, value) in rows() {
+                sheet.set_cell(row, col, value);
+            }
+        }
+        draft.add_worksheet(sheet);
+    }
+    let expected = draft.build().unwrap().to_bytes().unwrap();
+    let cells = || {
+        rows().map(|(row, col, value)| {
+            (
+                row,
+                col,
+                CellData {
+                    value,
+                    style: 0,
+                    formula_binary: None,
+                    formula_flags: 0,
+                },
+            )
+        })
+    };
+    assert!(
+        streamed
+            .build_with_cells(|_| Some((9, 2048, cells().rev())))
+            .is_err()
+    );
+    assert!(
+        streamed
+            .build_with_cells(|_| Some((9, 2049, cells())))
+            .is_err()
+    );
+    assert!(
+        streamed
+            .build_with_cells(|_| Some((9, 2048, cells())))
+            .is_err()
+    );
+    for _ in 0..2 {
+        let package = streamed
+            .build_with_cells(|i| (i == 0).then(|| (9, 2048, cells())))
+            .unwrap();
+        assert_eq!(package.to_bytes().unwrap(), expected);
+    }
+}

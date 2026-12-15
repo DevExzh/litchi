@@ -10,6 +10,7 @@ use super::model::{Builder, SheetSlot};
 use crate::package::error::{Error, Result};
 use crate::package::formula::{CompilationContext, Context, ExternalSheet, SupportingLink};
 use crate::raw::Encoder;
+use crate::writer::worksheet::{CellData, CellStream};
 use litchi_core::xml::escape_xml;
 use litchi_opc::constants::{content_type as ct, relationship_type as rel};
 use litchi_opc::part::Part;
@@ -35,18 +36,49 @@ fn reserved_vec<T>(capacity: usize, resource: &'static str) -> Result<Vec<T>> {
 impl Builder {
     /// Build a validated XLSB package from the authored workbook.
     pub fn build(&mut self) -> Result<crate::Package> {
+        self.build_with_cells::<std::iter::Empty<_>>(|_| None)
+    }
+
+    /// Build with optional row-major cell streams, retaining at most one row
+    /// of supplied cells at a time. The callback receives the zero-based
+    /// worksheet ordinal. Return `None` to use the draft grid, or the last
+    /// row, last column and an iterator of `(row, column, data)` for a sheet
+    /// whose draft has no cells. All coordinates are zero-based and bounds
+    /// are inclusive. Streamed formulas require precompiled binary tokens.
+    /// The streams apply only to this build.
+    ///
+    /// # Errors
+    ///
+    /// Returns a package error for duplicate or unordered cells, mismatched
+    /// bounds, unsupported formulas or any ordinary build failure.
+    pub fn build_with_cells<I>(
+        &mut self,
+        mut cells: impl FnMut(usize) -> Option<(u32, u32, I)>,
+    ) -> Result<crate::Package>
+    where
+        I: Iterator<Item = (u32, u32, CellData)>,
+    {
         // String indices and occurrence counts describe this build's cells,
         // not prior successful builds. Keep the previous scratch state only
         // so a failed attempt leaves the builder available for correction.
         let previous_strings = std::mem::take(&mut self.shared_strings);
-        let result = self.build_package();
+        let result = self.build_package(&mut |index| {
+            cells(index).map(|(last_row, last_column, cells)| CellStream {
+                last_row,
+                last_column,
+                cells: Box::new(cells),
+            })
+        });
         if result.is_err() {
             self.shared_strings = previous_strings;
         }
         result
     }
 
-    fn build_package(&mut self) -> Result<crate::Package> {
+    fn build_package<'a>(
+        &mut self,
+        streams: &mut dyn FnMut(usize) -> Option<CellStream<'a>>,
+    ) -> Result<crate::Package> {
         if self.sheet_order.is_empty() {
             return Err(Error::InvalidFormat(
                 "an XLSB workbook must contain at least one worksheet or chart sheet",
@@ -85,7 +117,8 @@ impl Builder {
 
         // Add worksheets first so that shared_strings is fully populated before we
         // decide whether to create a sharedStrings part and relationship.
-        let formula_sheet_ranges = self.add_worksheet_parts(&mut package, &mut xml_maps_plan)?;
+        let formula_sheet_ranges =
+            self.add_worksheet_parts(&mut package, &mut xml_maps_plan, streams)?;
         self.add_chart_sheet_parts(&mut package)?;
 
         // Add shared strings table only if non-empty. Excel-generated empty XLSB
@@ -439,10 +472,11 @@ impl Builder {
         Ok(())
     }
 
-    fn add_worksheet_parts(
+    fn add_worksheet_parts<'a>(
         &mut self,
         package: &mut OpcPackage,
         xml_maps_plan: &mut crate::writer::xml_maps::XmlMapsWritePlan,
+        streams: &mut dyn FnMut(usize) -> Option<CellStream<'a>>,
     ) -> Result<Vec<(u32, u32)>> {
         let authored_pivot_tables = self.authored_pivot_tables();
         let worksheet_names = self
@@ -830,6 +864,7 @@ impl Builder {
                         &mut writer,
                         &mut self.shared_strings,
                         sparkline_blocks[i].as_deref(),
+                        streams(i),
                     )
                 };
                 worksheet_write_result?;
