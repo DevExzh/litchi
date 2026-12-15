@@ -726,8 +726,7 @@ fn rtf_view_materializes_each_body_paragraph_only_once() {
     });
     // Allow one boxed paragraph, its small run vector and the element list.
     // A second collection of full native paragraphs would exceed this.
-    let per_paragraph = size_of::<litchi_rtf::ParagraphContent<'_>>()
-        + 4 * size_of::<litchi_rtf::Run<'_>>()
-        + 256;
+    let per_paragraph =
+        size_of::<litchi_rtf::ParagraphContent<'_>>() + 4 * size_of::<litchi_rtf::Run<'_>>() + 256;
     assert!(bytes <= count * per_paragraph, "requested {bytes} bytes");
 }
