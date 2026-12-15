@@ -100,7 +100,6 @@ impl Bounds {
 #[derive(Clone)]
 pub struct Presentation {
     bounds: Bounds,
-    bytes: Arc<[u8]>,
     xml: Arc<str>,
     page_ranges: Arc<[Range<usize>]>,
     slides: Arc<[Slide]>,
@@ -220,16 +219,18 @@ impl Presentation {
 
     fn parse(bytes: &[u8], bounds: Bounds) -> Result<Self> {
         bounds.check_input(bytes.len())?;
-        let xml = String::from_utf8(bytes.to_vec())
+        let xml = std::str::from_utf8(bytes)
             .map_err(|error| CoreError::InvalidFormat(format!("flat ODP is not UTF-8: {error}")))?;
-        let page_ranges = scan_flat(&xml, bounds)?;
+        let page_ranges = scan_flat(xml, bounds)?;
         let manual_break = if xml.contains("line-break") {
             '\x0b'
         } else {
             '\n'
         };
+        // The page parser collects transition definitions from every
+        // content event. A flat document has no separate styles part.
         let (mut slides, tolerance) =
-            Parser::parse_slides_with_report_from_reader(xml.as_bytes(), Some(&xml), manual_break)?;
+            Parser::parse_slides_with_report_from_reader(bytes, None, manual_break)?;
         let line_breaks = if manual_break == '\x0b' {
             take_line_breaks(&mut slides)
         } else {
@@ -240,7 +241,6 @@ impl Presentation {
         }
         Ok(Self {
             bounds,
-            bytes: Arc::from(bytes),
             xml: Arc::from(xml),
             page_ranges: Arc::from(page_ranges),
             slides: Arc::from(slides),
@@ -275,13 +275,13 @@ impl Presentation {
     /// Borrow the exact source bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+        self.xml.as_bytes()
     }
 
     /// Return the exact source bytes without normalization.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.bytes.to_vec()
+        self.as_bytes().to_vec()
     }
 
     /// Borrow the parsed slide projection.
@@ -546,10 +546,16 @@ impl Patch {
     }
 }
 
+enum FlatElement {
+    Presentation,
+    Page(usize),
+    Other,
+}
+
 fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
-    let mut stack: Vec<(Option<Vec<u8>>, Vec<u8>, usize)> = Vec::new();
+    let mut stack = Vec::new();
     let mut pages = Vec::new();
     let mut body_count = 0usize;
     let mut presentation_count = 0usize;
@@ -559,59 +565,67 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
             let (resolved, event) = reader.read_resolved_event().map_err(|error| {
                 CoreError::InvalidFormat(format!("invalid flat ODP XML: {error}"))
             })?;
-            (namespace_of(&resolved), event)
+            let namespace = match resolved {
+                ResolveResult::Bound(Namespace(OFFICE)) => Some(OFFICE),
+                ResolveResult::Bound(Namespace(DRAW)) => Some(DRAW),
+                _ => None,
+            };
+            (namespace, event)
         };
         let end = usize::try_from(reader.buffer_position())
             .map_err(|_error| invalid_error("flat ODP XML position exceeds platform limits"))?;
         match event {
             Event::Start(element) => {
                 let start = event_start(xml, end)?;
-                let local = element.local_name().as_ref().to_vec();
+                let local = element.local_name();
                 validate_open(
                     &reader,
                     &element,
-                    namespace.as_deref(),
-                    &local,
+                    namespace,
+                    local.as_ref(),
                     stack.len(),
                     false,
                     &mut root_seen,
                     &mut body_count,
                     &mut presentation_count,
                 )?;
-                if is(namespace.as_deref(), &local, DRAW, b"page") {
+                let kind = if is(namespace, local.as_ref(), DRAW, b"page") {
                     validate_page_parent_and_limit(&stack, pages.len(), bounds)?;
-                }
+                    FlatElement::Page(start)
+                } else if is(namespace, local.as_ref(), OFFICE, b"presentation") {
+                    FlatElement::Presentation
+                } else {
+                    FlatElement::Other
+                };
                 if stack.len() >= bounds.depth {
                     return Err(bounds.exceeded(SemanticLimitKind::Depth, stack.len() + 1));
                 }
-                stack.push((namespace, local, start));
+                stack.push(kind);
             },
             Event::Empty(element) => {
                 let start = event_start(xml, end)?;
-                let local = element.local_name().as_ref().to_vec();
+                let local = element.local_name();
                 validate_open(
                     &reader,
                     &element,
-                    namespace.as_deref(),
-                    &local,
+                    namespace,
+                    local.as_ref(),
                     stack.len(),
                     true,
                     &mut root_seen,
                     &mut body_count,
                     &mut presentation_count,
                 )?;
-                if is(namespace.as_deref(), &local, DRAW, b"page") {
+                if is(namespace, local.as_ref(), DRAW, b"page") {
                     validate_page_parent_and_limit(&stack, pages.len(), bounds)?;
                     pages.push(start..end);
                 }
             },
             Event::End(_) => {
-                let (_, local, start) = stack
+                let kind = stack
                     .pop()
                     .ok_or_else(|| invalid_error("flat ODP XML depth underflow"))?;
-                if is(namespace.as_deref(), &local, DRAW, b"page")
-                    && xml[start..end].starts_with('<')
-                {
+                if let FlatElement::Page(start) = kind {
                     pages.push(start..end);
                 }
             },
@@ -646,15 +660,11 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
 }
 
 fn validate_page_parent_and_limit(
-    stack: &[(Option<Vec<u8>>, Vec<u8>, usize)],
+    stack: &[FlatElement],
     page_count: usize,
     bounds: Bounds,
 ) -> Result<()> {
-    if stack.len() != 3
-        || !stack.get(2).is_some_and(|(namespace, local, _)| {
-            is(namespace.as_deref(), local, OFFICE, b"presentation")
-        })
-    {
+    if !matches!(stack, [_, _, FlatElement::Presentation]) {
         return invalid("draw:page is outside office:presentation");
     }
     if page_count >= bounds.slides {
