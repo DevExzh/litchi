@@ -341,15 +341,15 @@ fn repeatable_at(
     // text the split divides.
     if local != b"t" {
         let mut cursor = node.open_end;
-        for kid in kids
+        for (start, end) in kids
             .iter()
-            .map(|kid| kid.span.clone())
-            .chain([node.close_start..node.close_start])
+            .map(|kid| (kid.span.start, kid.span.end))
+            .chain(std::iter::once((node.close_start, node.close_start)))
         {
-            if !xml[cursor..kid.start].iter().all(u8::is_ascii_whitespace) {
+            if !xml[cursor..start].iter().all(u8::is_ascii_whitespace) {
                 return Err(refused());
             }
-            cursor = kid.end;
+            cursor = end;
         }
     }
     for kid in &kids {
