@@ -642,7 +642,7 @@ impl Xlsb {
         use litchi_core::sheet::{Cell as _, WorkbookTrait};
         self.finish(|| {
             let date_1904 = self.is_1904_date_system();
-            let mut codes = HashMap::<u32, String>::new();
+            let mut codes = crate::markdown::workbook::XlsbCodes::default();
             for pos in 0..self.tab_count()? {
                 let Some(handle) = SheetHandle::at(self, pos)? else {
                     continue;
@@ -666,18 +666,13 @@ impl Xlsb {
                     let code = if read.cached_only {
                         "General"
                     } else {
-                        match codes.entry(cell.style_id()) {
-                            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                            std::collections::hash_map::Entry::Vacant(e) => {
-                                let format = handle.style_for_cell(cell)?;
-                                e.insert(
-                                    format
-                                        .as_ref()
-                                        .map_or("General", ResolvedStyle::display_code)
-                                        .to_owned(),
-                                )
-                            },
-                        }
+                        codes.get(cell.style_id(), || {
+                            let format = handle.style_for_cell(cell)?;
+                            Ok(format
+                                .as_ref()
+                                .map_or("General", ResolvedStyle::display_code)
+                                .to_owned())
+                        })?
                     };
                     numbers.cell(
                         &mut grid,
