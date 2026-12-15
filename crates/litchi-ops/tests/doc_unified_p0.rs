@@ -1005,3 +1005,43 @@ fn layout_and_style_refuse_an_overriding_paragraph_style_atomically() {
         Some("false")
     );
 }
+
+#[test]
+fn doc_layout_requires_exact_twips_before_unit_rounding() {
+    use litchi_ops::Key;
+    let file = layout_doc(0, ParagraphFormatting::default());
+    for (key, value) in [
+        ("spaceAfter", "1584.00001pt"),
+        ("indent", "-1584.00001pt"),
+        ("rightIndent", "0.00001pt"),
+        ("spaceBefore", "0.00001pt"),
+        ("firstLineIndent", "1584.00001pt"),
+        ("spaceBefore", "12.00001pt"),
+        ("indent", "1e-2"),
+        ("indent", "-0.000000000000000001in"),
+        ("spaceAfter", "1584.0000000000000000000001pt"),
+        ("spaceBefore", "4.0000000000000000000001"),
+    ] {
+        assert_eq!(
+            file.set("/body/p[1]", props! {Key::wire(key)=>value})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue,
+            "{key} {value}"
+        );
+    }
+    for (key, value, expected) in [
+        ("spaceAfter", "1584.00000pt", "1584pt"),
+        ("indent", "-2.54cm", "-72pt"),
+        ("rightIndent", "1e-1in", "7.2pt"),
+        ("spaceBefore", "4e1", "2pt"),
+        ("firstLineIndent", "-635emu", "-0.05pt"),
+    ] {
+        let edited = reopen(
+            &file
+                .set("/body/p[1]", props! {Key::wire(key)=>value})
+                .unwrap(),
+        );
+        assert_eq!(prop(&edited, "/body/p[1]", key).as_deref(), Some(expected));
+    }
+}

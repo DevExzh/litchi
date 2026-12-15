@@ -217,47 +217,94 @@ fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Option<Paragraph
     Ok(Some(setting))
 }
 
+/// Check the authored decimal before the shared length parser rounds to
+/// EMUs or twips. Removing insignificant zeros bounds the coefficient of
+/// every representable DOC distance, even in scientific notation.
+fn layout_emu(text: &str, signed: bool) -> Option<i64> {
+    let text = text.trim();
+    let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let unit = &text[number.len()..];
+    let factor = match unit {
+        "" if signed => 1,
+        "" => 635,
+        _ if unit.len() <= 3 => crate::value::Length::parse(&format!("1{unit}")).ok()?.emu(),
+        _ => return None,
+    };
+    let (mantissa, exponent) = match number.trim().split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i64>().ok()?),
+        None => (number.trim(), 0),
+    };
+    let unsigned = mantissa.trim_start_matches(['-', '+']);
+    let fraction = unsigned
+        .split_once('.')
+        .map_or(0, |(_, digits)| digits.len());
+    let significant = unsigned.trim_end_matches(['0', '.']);
+    if significant.is_empty() {
+        return Some(0);
+    }
+    let zeros = unsigned[significant.len()..]
+        .bytes()
+        .filter(|&b| b == b'0')
+        .count();
+    let shift = exponent
+        .checked_sub(i64::try_from(fraction).ok()?)?
+        .checked_add(i64::try_from(zeros).ok()?)?;
+    let coefficient = significant
+        .bytes()
+        .filter(|&b| b != b'.')
+        .try_fold(0i128, |n, b| {
+            n.checked_mul(10)?
+                .checked_add(i128::from(char::from(b).to_digit(10)?))
+        })?;
+    let emu = coefficient.checked_mul(i128::from(factor))?;
+    let scale = 10i128.checked_pow(u32::try_from(shift.unsigned_abs()).ok()?)?;
+    let magnitude = if shift >= 0 {
+        emu.checked_mul(scale)?
+    } else if emu % scale == 0 {
+        emu / scale
+    } else {
+        return None;
+    };
+    i64::try_from(if mantissa.starts_with('-') {
+        -magnitude
+    } else {
+        magnitude
+    })
+    .ok()
+}
+
 fn layout_twips(value: &PropValue<'_>, key: &'static str, signed: bool) -> Result<i16> {
     let spec = if signed {
         super::spec::SIGNED_POINTS
     } else {
         super::spec::SPACING
     };
+    let bad = || {
+        invalid(
+            "DOC paragraph lengths require whole twips within 22 inches",
+            key,
+        )
+    };
+    let original = match value {
+        PropValue::Text(text) => Some(layout_emu(text, signed).ok_or_else(bad)?),
+        PropValue::Length(length) => Some(length.emu()),
+        PropValue::Number(number) if number.fract() != 0.0 => return Err(bad()),
+        _ => None,
+    };
     value
         .with_coerced(ValueType::Length(spec), |parsed| {
             let Some(Scalar::Length(length)) = parsed else {
                 return Err(invalid("DOC paragraph layout requires a length", key));
             };
-            // WordSpacing accepts bare twips and rounds unit-bearing text
-            // to the nearest twip. Reject fractional input before it can
-            // round down to the DOC limit or silently become zero.
-            if !signed {
-                let exact = match value {
-                    PropValue::Length(raw) => *raw == length,
-                    PropValue::Number(raw) => raw.fract() == 0.0,
-                    PropValue::Text(text) => match text.trim().parse::<f64>() {
-                        Ok(twips) => twips.fract() == 0.0,
-                        Err(_) => {
-                            crate::value::Length::parse_in(text, crate::value::LengthContext::Emu)
-                                .is_ok_and(|raw| raw == length)
-                        },
-                    },
-                    _ => true,
-                };
-                if !exact {
-                    return Err(invalid("DOC paragraph spacing requires whole twips", key));
-                }
-            }
             let emu = length.emu();
             let minimum = if signed { -31_680 } else { 0 };
-            if emu % 635 != 0 || !(minimum..=31_680).contains(&(emu / 635)) {
-                return Err(invalid(
-                    "DOC paragraph lengths require whole twips within 22 inches",
-                    key,
-                ));
+            if original.is_some_and(|raw| raw != emu)
+                || emu % 635 != 0
+                || !(minimum..=31_680).contains(&(emu / 635))
+            {
+                return Err(bad());
             }
-            i16::try_from(emu / 635)
-                .map_err(|_| invalid("DOC paragraph length is out of range", key))
+            i16::try_from(emu / 635).map_err(|_| bad())
         })
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
