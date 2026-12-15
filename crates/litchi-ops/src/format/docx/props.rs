@@ -1535,8 +1535,11 @@ fn plain_cell(xml: &[u8]) -> bool {
         return true;
     }
     let mut reader = quick_xml::Reader::from_reader(content);
-    let Ok(Event::Empty(width)) = reader.read_event() else {
-        return false;
+    // Markup compatibility can expand an empty tag into a start/end pair.
+    let width = match reader.read_event() {
+        Ok(Event::Empty(width)) => width,
+        Ok(Event::Start(width)) if matches!(reader.read_event(), Ok(Event::End(_))) => width,
+        _ => return false,
     };
     if width.local_name().as_ref() != b"tcW" || !matches!(reader.read_event(), Ok(Event::Eof)) {
         return false;
@@ -1684,6 +1687,33 @@ impl<'f> Project<'f> for Node<'f> {
         match Nav::new(self.docx).children(self, view_kinds(self.kind)) {
             Ok(children) => Children::docx(children),
             Err(error) => Children::failed(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_cell;
+
+    #[test]
+    fn plain_cells_include_expanded_width_tags_but_exclude_layout_and_invalid_values() {
+        for width in [
+            r#"<w:tcW w:w="2160" w:type="dxa"/>"#,
+            r#"<w:tcW w:w="2160" w:type="dxa"></w:tcW>"#,
+            r#"<q:tcW q:type="auto" q:w="0"></q:tcW>"#,
+        ] {
+            let xml = format!("<w:tc><w:tcPr> {width} </w:tcPr><w:p/></w:tc>");
+            assert!(plain_cell(xml.as_bytes()), "{width}");
+        }
+        for properties in [
+            r#"<w:tcW w:w="2160"/><w:vAlign w:val="center"/>"#,
+            r#"<w:tcMar><w:start w:w="-5"/></w:tcMar>"#,
+            r#"<w:tcW w:w="bad"/>"#,
+            r#"<w:tcW w:w="20" w:type="unknown"/>"#,
+            r#"<w:tcW w:w="20"/></w:tcPr><w:tcPr>"#,
+        ] {
+            let xml = format!("<w:tc><w:tcPr>{properties}</w:tcPr><w:p/></w:tc>");
+            assert!(!plain_cell(xml.as_bytes()), "{properties}");
         }
     }
 }
