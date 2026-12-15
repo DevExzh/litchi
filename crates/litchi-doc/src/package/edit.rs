@@ -720,6 +720,23 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Set direct layout on one ordinary main-story paragraph, addressed
+    /// by its zero-based edit position. All settings are applied together.
+    ///
+    /// # Errors
+    ///
+    /// Refuses duplicate or out-of-range settings, tracked text, competing
+    /// layout controls and ambiguous or shared physical text ranges.
+    pub fn set_paragraph_values(
+        &mut self,
+        position: Position,
+        values: &[body_text::ParagraphValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_paragraph_values(position, values)
+            .map_err(Error::from)
+    }
+
     /// The effective tab stops of one ordinary main-story paragraph.
     pub fn paragraph_tabs(
         &mut self,

@@ -25,7 +25,7 @@ mod properties;
 mod segments;
 
 use properties::MarkChange;
-pub use properties::{FieldPart, HyperlinkInsert, SectionValue};
+pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue};
 
 use crate::DateTime;
 use crate::package::{Error as PackageError, OpenOptions as PackageOpenOptions};
@@ -3895,6 +3895,12 @@ pub enum ChangeRef<'a> {
         before: u16,
         after: u16,
     },
+    /// Direct paragraph layout, as the complete PAPX (style index and modifiers).
+    ParagraphLayout {
+        position: Position,
+        before: &'a [u8],
+        after: &'a [u8],
+    },
     /// One paragraph tab-stop change, as effective stops.
     ParagraphTabs {
         position: Position,
@@ -4033,6 +4039,16 @@ impl std::fmt::Debug for ChangeRef<'_> {
                 .field("position", position)
                 .field("before", before)
                 .field("after", after)
+                .finish(),
+            Self::ParagraphLayout {
+                position,
+                before,
+                after,
+            } => formatter
+                .debug_struct("ParagraphLayout")
+                .field("position", position)
+                .field("before_bytes", &before.len())
+                .field("after_bytes", &after.len())
                 .finish(),
             Self::ParagraphTabs {
                 position,
@@ -8077,6 +8093,123 @@ mod tests {
         let change = commit.patch().changes().next().expect("debug change");
         assert!(!format!("{change:?}").contains("private-before"));
         assert!(!format!("{change:?}").contains("private-after"));
+    }
+
+    #[test]
+    fn paragraph_layout_keeps_other_streams_pieces_and_pages() {
+        use super::ParagraphValue as P;
+        use crate::parts::pap::Justification;
+
+        let paragraphs = vec!["alpha β"; 80];
+        let source = Snapshot::from_bytes(doc_with_opaque_stream(&paragraphs)).unwrap();
+        let mut edit = source.edit().unwrap();
+        let position = Position::new(1);
+        let values = [
+            P::Alignment(Justification::Center),
+            P::LeftIndent(360),
+            P::FirstLineIndent(-180),
+            P::RightIndent(120),
+            P::SpaceBefore(100),
+            P::SpaceAfter(160),
+            P::KeepNext(true),
+            P::KeepLines(true),
+            P::PageBreakBefore(true),
+        ];
+        edit.set_paragraph_values(position, &values).unwrap();
+        edit.set_paragraph_values(position, &values).unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(commit.patch().changes().count(), 1);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.package())
+                .unwrap()
+                .bytes(),
+            source.bytes()
+        );
+        let bytes = commit.package().bytes();
+        let editor = RevisionEditor::open(bytes.to_vec(), Limits::default()).unwrap();
+        assert_eq!(editor.papx_bin_table_mismatches().unwrap(), 0);
+        assert_eq!(editor.papx_coverage_gaps().unwrap(), (0, 0));
+        let doc = crate::Package::from_bytes(bytes).unwrap().document();
+        let read = doc.body_paragraph(position).unwrap().unwrap();
+        let p = read.properties();
+        assert_eq!(p.justification, Justification::Center);
+        assert_eq!(p.indent_left, Some(360));
+        assert_eq!(p.indent_first_line, Some(-180));
+        assert_eq!(p.indent_right, Some(120));
+        assert_eq!(p.space_before, Some(100));
+        assert_eq!(p.space_after, Some(160));
+        assert!(p.keep_with_next && p.keep_on_page && p.page_break_before);
+        for neighbour in [0, 2, 79] {
+            let paragraph = doc
+                .body_paragraph(Position::new(neighbour))
+                .unwrap()
+                .unwrap();
+            assert_eq!(paragraph.properties().justification, Justification::Left);
+            assert!(!paragraph.properties().keep_on_page);
+        }
+        let mut old = OleFile::open(
+            Cursor::new(source.bytes()),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        let mut new =
+            OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default()).unwrap();
+        let table = if doc.fib().which_table_stream() {
+            "1Table"
+        } else {
+            "0Table"
+        };
+        assert_eq!(old.list_streams(), new.list_streams());
+        for path in old.list_streams() {
+            let path = path.iter().map(String::as_str).collect::<Vec<_>>();
+            let before = old.open_stream(&path).unwrap();
+            let after = new.open_stream(&path).unwrap();
+            if path == ["WordDocument"] {
+                assert_eq!(
+                    doc.fib().word_document_size().unwrap() as usize,
+                    after.len()
+                );
+                // Only fcMac, cbMac and the PlcfBtePapx pointer may change
+                // in the old prefix, including all old formatting pages.
+                for (index, &byte) in before.iter().enumerate() {
+                    if !(28..32).contains(&index)
+                        && !(64..68).contains(&index)
+                        && !(154 + 13 * 8..154 + 14 * 8).contains(&index)
+                    {
+                        assert_eq!(byte, after[index], "offset {index}");
+                    }
+                }
+            } else if path == [table] {
+                // CLX and CHPX are still at their original offsets.
+                assert!(after.starts_with(&before));
+            } else {
+                assert_eq!(before, after);
+            }
+        }
+    }
+
+    #[test]
+    fn paragraph_layout_rejects_invalid_values_without_staging() {
+        use super::ParagraphValue as P;
+        let source = Snapshot::from_bytes(doc(&["one", "two"])).unwrap();
+        let mut edit = source.edit().unwrap();
+        for invalid in [
+            P::LeftIndent(i16::MIN),
+            P::RightIndent(31681),
+            P::FirstLineIndent(-31681),
+            P::SpaceBefore(u16::MAX),
+            P::SpaceAfter(31681),
+            P::KeepNext(false),
+        ] {
+            assert!(matches!(
+                edit.set_paragraph_values(Position::new(0), &[P::KeepNext(true), invalid]),
+                Err(Error::Refused(Refusal::InvalidProperty))
+            ));
+        }
+        assert_eq!(edit.commit().unwrap().package().bytes(), source.bytes());
     }
 
     #[test]

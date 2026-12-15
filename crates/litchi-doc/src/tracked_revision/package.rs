@@ -46,6 +46,7 @@ use std::sync::Arc;
 
 mod advisory;
 mod equation;
+mod layout;
 mod pictures;
 mod properties;
 
