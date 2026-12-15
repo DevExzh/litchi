@@ -75,8 +75,10 @@ properties such as `title` in a separate set in the same transaction.
 | `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
 
 Workbook settings require a single direct view when views are present.
-Edits refuse ambiguous markup and shared property parts. A batch dump
-restores these settings after creating the sheets.
+Edits refuse ambiguous markup and shared property parts. For Strict
+workbooks, the application-properties part must already exist to set
+`extended.*` statistics. A batch dump restores these settings after
+creating the sheets.
 
 ## XLSX cell selection
 
