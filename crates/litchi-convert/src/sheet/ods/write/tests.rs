@@ -1020,7 +1020,7 @@ fn smaller_entry_limits_apply_to_both_ods_content_writers() {
 fn packed_blank_rows_preserve_repeats_merge_boundaries_and_extents() {
     let mut sheet = Sheet::new("Bands");
     sheet.merges.push(Range::new(1, 3, 2, 5));
-    let mut runs = BlankRuns::default();
+    let mut runs = SheetStorage::default();
     for row in 0..8 {
         for column in 1..9 {
             runs.push(&mut sheet.cells, row, column, 0);

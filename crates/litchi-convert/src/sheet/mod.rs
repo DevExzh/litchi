@@ -122,7 +122,7 @@ pub fn xls_to_xlsb(
     let styles = xls::binary_styles::Styles::prepare(&mut input.workbook, &mut recorder)?;
     let package = xlsb::write::write(
         &input.workbook,
-        &input.blanks,
+        &input.storage,
         &input.indexed_operands,
         &mut recorder,
     )?;
@@ -138,7 +138,7 @@ pub fn xls_to_xlsb(
     let input = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
     let package = xlsb::write::write(
         &input.workbook,
-        &input.blanks,
+        &input.storage,
         &input.indexed_operands,
         &mut recorder,
     )?;
@@ -197,7 +197,7 @@ pub fn xlsx_to_xlsb(
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
     let model = xlsx::read::read(source, FileFormat::Xlsb, &mut recorder)?;
-    let package = xlsb::write::write_xlsx(&model.workbook, &mut recorder)?;
+    let package = xlsb::write::write_xlsx(&model.workbook, &model.storage, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
@@ -216,7 +216,7 @@ pub fn xlsb_to_xlsx(
     finish_xlsx(
         model.workbook,
         litchi_xlsx::authoring::PivotParts::default(),
-        Default::default(),
+        model.objects,
         recorder,
     )
 }

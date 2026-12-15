@@ -91,6 +91,7 @@ pub(crate) fn read(
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
     let mut indexed_operands = Vec::new();
+    let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let projection = match target {
         FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
         FileFormat::Xlsx | FileFormat::Ods => Some(source.spreadsheetml_formulas()),
@@ -418,6 +419,14 @@ pub(crate) fn read(
                     (value, None)
                 },
             };
+            let formula = if target == FileFormat::Xlsx {
+                if let Some(tree) = formula {
+                    objects.push_cell_formula(index, sheet.cells.len(), *tree);
+                }
+                None
+            } else {
+                formula
+            };
             sheet.cells.push(Cell {
                 row,
                 column,
@@ -598,5 +607,6 @@ pub(crate) fn read(
     }
     let mut model = crate::sheet::ir::Model::from(workbook);
     model.indexed_operands = indexed_operands;
+    model.objects = objects;
     Ok(model)
 }

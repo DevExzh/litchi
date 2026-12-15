@@ -151,8 +151,9 @@ fn read_workbook(
     recorder: &mut Recorder<'_>,
     mut record_date: impl FnMut(u32),
 ) -> Result<crate::sheet::ir::Model> {
-    // BIFF shares plain strings. Intern them while the source is available.
-    let mut plain_indices = (target == FileFormat::Xls).then(HashMap::new);
+    // Both binary formats share plain strings.
+    let mut plain_indices = matches!(target, FileFormat::Xls | FileFormat::Xlsb).then(HashMap::new);
+    let mut storage = Vec::new();
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
     };
@@ -203,6 +204,7 @@ fn read_workbook(
         .unwrap_or_default();
     for worksheet in source.sheets() {
         let index = worksheet.position();
+        let mut data = crate::sheet::model::SheetStorage::default();
         let mut sheet = Sheet::new(worksheet.name());
         sheet.visibility = match worksheet.visibility() {
             litchi_xlsx::Visibility::Hidden => Visibility::Hidden,
@@ -221,6 +223,7 @@ fn read_workbook(
                 &worksheet,
                 index,
                 &mut sheet,
+                &mut data,
                 &mut workbook.strings,
                 plain_indices.as_mut(),
                 &mut record_date,
@@ -240,6 +243,9 @@ fn read_workbook(
                 Location::Sheet { sheet: index },
                 Reason::NotYetSupported,
             )?;
+        }
+        if target == FileFormat::Xlsb {
+            storage.push(data);
         }
         workbook.sheets.push(sheet);
     }
@@ -352,6 +358,7 @@ fn read_workbook(
     check_consumers(&mut workbook, &bindings, destination, recorder)?;
     let mut model = crate::sheet::ir::Model::from(workbook);
     model.external_links = external_links;
+    model.storage = storage;
     Ok(model)
 }
 
@@ -798,6 +805,22 @@ fn read_dimensions(
     Ok(())
 }
 
+/// Only expressions independent of the later name and link checks can
+/// release their trees while reading the grid.
+fn independent_formula(expr: &crate::sheet::formula::Expr) -> bool {
+    use crate::sheet::formula::{Expr, Function, SheetScope, functions};
+    let mut independent = true;
+    expr.walk(&mut |node| {
+        independent &= match node {
+            Expr::Name(_) | Expr::Call(Function::Custom(_), _) => false,
+            Expr::Call(Function::Named(name), _) => functions::biff12_by_name(name).is_some(),
+            Expr::Reference(r) => !matches!(r.scope, SheetScope::External { .. }),
+            _ => true,
+        };
+    });
+    independent
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the sheet reader threads the workbook-wide tables it fills"
@@ -806,6 +829,7 @@ fn read_sheet(
     worksheet: &litchi_xlsx::Worksheet,
     index: usize,
     sheet: &mut Sheet,
+    data: &mut crate::sheet::model::SheetStorage,
     strings: &mut Vec<RichText>,
     mut plain_indices: Option<&mut HashMap<litchi_xlsx::cell::Text, u32>>,
     record_date: &mut impl FnMut(u32),
@@ -822,7 +846,7 @@ fn read_sheet(
             let row = at.row().get();
             let column = at.column().get();
             let xf = reader.style_index(worksheet, style_handles, at, sheet);
-            let (cell_value, formula) = match cell {
+            let (cell_value, mut formula) = match cell {
                 XCell::Empty => (Value::Blank, None),
                 XCell::Value(XValue::Text(text)) if worksheet.has_rich_text(at)? => {
                     let rich = worksheet
@@ -881,6 +905,16 @@ fn read_sheet(
                 },
                 _ => (Value::Blank, None),
             };
+            if rules.to_xlsb
+                && cell_value != Value::Blank
+                && let Some(f) = &formula
+                && matches!(f.kind, FormulaKind::Normal)
+                && independent_formula(&f.expr)
+            {
+                let text = crate::sheet::xlsb::write::xlsb_text(&f.expr);
+                data.binary_formulas.push((sheet.cells.len(), text));
+                formula = None;
+            }
             sheet.cells.push(Cell {
                 row,
                 column,

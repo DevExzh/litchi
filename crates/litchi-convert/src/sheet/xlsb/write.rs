@@ -19,13 +19,13 @@ use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::text;
 use crate::sheet::model::{
-    BlankRuns, Color, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, Underline, Value,
+    Color, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, SheetStorage, Underline, Value,
     Visibility, Workbook, Xf,
 };
 
 /// Formula text the XLSB compiler accepts: whole rows and columns become
 /// explicit areas.
-pub(super) fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
+pub(in crate::sheet) fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
     use crate::sheet::formula::{CellRef, Expr, MAX_COLUMN, MAX_ROW, Target};
     let mut whole_axis = false;
     expr.walk(&mut |node| {
@@ -321,20 +321,24 @@ pub(super) fn compile_names(
 /// Writes `workbook` as an XLSB package.
 pub(crate) fn write(
     workbook: &Workbook,
-    blanks: &[BlankRuns],
+    storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
-    write_workbook(workbook, blanks, indexed_operands, false, recorder)
+    write_workbook(workbook, storage, indexed_operands, false, recorder)
 }
 
-pub(crate) fn write_xlsx(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<Package> {
-    write_workbook(workbook, &[], &[], true, recorder)
+pub(crate) fn write_xlsx(
+    workbook: &Workbook,
+    storage: &[SheetStorage],
+    recorder: &mut Recorder<'_>,
+) -> Result<Package> {
+    write_workbook(workbook, storage, &[], true, recorder)
 }
 
 fn write_workbook(
     workbook: &Workbook,
-    blanks: &[BlankRuns],
+    storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
     from_xlsx: bool,
     recorder: &mut Recorder<'_>,
@@ -452,7 +456,12 @@ fn write_workbook(
         let mut formulas = Vec::new();
         let mut bounds = None;
         let current = u32::try_from(sheet_index).unwrap_or(0);
-        for (cell, last) in crate::sheet::model::spans(&sheet.cells, blanks.get(sheet_index)) {
+        let extra = storage.get(sheet_index);
+        let mut rendered = extra
+            .into_iter()
+            .flat_map(|data| &data.binary_formulas)
+            .peekable();
+        for (i, (cell, last)) in crate::sheet::model::spans(&sheet.cells, extra).enumerate() {
             let count = u64::from(last - cell.column) + 1;
             cell_count += count;
             if cell.xf != 0 {
@@ -469,12 +478,20 @@ fn write_workbook(
                 column: cell.column,
             };
             let mut binary = None;
-            if let Some(formula) = &cell.formula {
-                let text = xlsb_text(&formula.expr);
-                let compiled = compile_names(&context, &text, current, None)
+            let body;
+            let formula = if let Some((_, text)) = rendered.next_if(|(index, _)| *index == i) {
+                Some((&FormulaKind::Normal, text.as_str()))
+            } else if let Some(formula) = &cell.formula {
+                body = xlsb_text(&formula.expr);
+                Some((&formula.kind, body.as_str()))
+            } else {
+                None
+            };
+            if let Some((kind, text)) = formula {
+                let compiled = compile_names(&context, text, current, None)
                     .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)));
                 if let Some((parsed, _)) = compiled {
-                    match &formula.kind {
+                    match kind {
                         FormulaKind::Normal => {
                             binary = Some(parsed);
                             recorder.converted(Category::Formulas, 1);
@@ -499,8 +516,8 @@ fn write_workbook(
             if stream {
                 let (_, max_col) = bounds.get_or_insert((0, 0u32));
                 bounds = Some((cell.row, (*max_col).max(last)));
-                if cell.formula.is_some() {
-                    formulas.push(binary);
+                if let Some(parsed) = binary {
+                    formulas.push(((cell.row, cell.column), parsed));
                 }
             } else if let Some(parsed) = binary {
                 target.set_cell_formula_binary(
@@ -764,21 +781,18 @@ fn write_workbook(
     let mut package = builder
         .build_with_cells(|index| {
             let (row, column, formulas) = streams[index].take()?;
-            let mut formulas = formulas.into_iter();
+            let mut formulas = formulas.into_iter().peekable();
             let cells =
-                crate::sheet::model::spans(&workbook.sheets[index].cells, blanks.get(index))
+                crate::sheet::model::spans(&workbook.sheets[index].cells, storage.get(index))
                     .filter(|(cell, _)| {
                         cell.xf != 0 || cell.formula.is_some() || cell.value != Value::Blank
                     })
                     .flat_map(|(cell, last)| (cell.column..=last).map(move |column| (cell, column)))
                     .map(move |(cell, col)| {
                         let plain = cell_value(workbook, &cell.value);
-                        let binary = if cell.formula.is_some() {
-                            formulas.next().flatten()
-                        } else {
-                            None
-                        };
-                        let data = if let Some(parsed) = binary {
+                        let data = if let Some((_, parsed)) =
+                            formulas.next_if(|(at, _)| *at == (cell.row, col))
+                        {
                             CellData {
                                 value: CellValue::Formula {
                                     formula: String::new(),

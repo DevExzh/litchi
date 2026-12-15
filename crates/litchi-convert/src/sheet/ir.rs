@@ -21,8 +21,8 @@ use crate::report::{Converted, Recorder};
 pub(super) struct Model {
     pub(super) external_links: Vec<Option<litchi_xls::writer::book::ExternalLink>>,
     pub(super) indexed_operands: Vec<(usize, String)>,
-    objects: litchi_xlsx::authoring::ObjectParts,
-    blanks: Vec<super::model::BlankRuns>,
+    pub(super) objects: litchi_xlsx::authoring::ObjectParts,
+    pub(super) storage: Vec<super::model::SheetStorage>,
     pub(super) workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
@@ -35,7 +35,7 @@ impl From<Workbook> for Model {
             external_links: Vec::new(),
             indexed_operands: Vec::new(),
             objects: Default::default(),
-            blanks: Vec::new(),
+            storage: Vec::new(),
             workbook,
             #[cfg(feature = "ods")]
             iso_dates: Default::default(),
@@ -104,7 +104,7 @@ fn read(
             Ok(Model {
                 indexed_operands: input.indexed_operands,
                 objects: input.objects,
-                blanks: input.blanks,
+                storage: input.storage,
                 ..Model::from(input.workbook)
             })
         },
@@ -125,7 +125,7 @@ fn read(
                     external_links: Vec::new(),
                     indexed_operands: Vec::new(),
                     objects: Default::default(),
-                    blanks: Vec::new(),
+                    storage: Vec::new(),
                     workbook,
                     iso_dates,
                 });
@@ -185,7 +185,7 @@ fn write(
             let mut bytes = super::ods::write_with_page(
                 &workbook,
                 &model.iso_dates,
-                &model.blanks,
+                &model.storage,
                 &mut recorder,
                 Default::default(),
             )?;
@@ -197,7 +197,7 @@ fn write(
                 bytes = super::ods::write_with_page(
                     &workbook,
                     &model.iso_dates,
-                    &model.blanks,
+                    &model.storage,
                     &mut checked,
                     page,
                 )?;
@@ -230,7 +230,7 @@ fn write(
         FileFormat::Xlsb => {
             let package = xlsb::write::write(
                 &workbook,
-                &model.blanks,
+                &model.storage,
                 &model.indexed_operands,
                 &mut recorder,
             )?;

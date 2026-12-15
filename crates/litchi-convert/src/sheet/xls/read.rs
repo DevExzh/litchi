@@ -13,10 +13,10 @@ use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::biff8::{self, DecodeContext, DecodeError, NameTarget};
 use crate::sheet::formula::{Function, NameRef, SheetScope, functions, text};
 use crate::sheet::model::{
-    Alignment, BlankRuns, Border, Cell, CellStyle, Color, ColumnInfo, DefinedName, ExternalBook,
-    Fill, Font, Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range,
-    RichText, RowInfo, Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value,
-    Visibility, Workbook, Xf,
+    Alignment, Border, Cell, CellStyle, Color, ColumnInfo, DefinedName, ExternalBook, Fill, Font,
+    Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText,
+    RowInfo, Run, Script, Sheet, SheetKind, SheetStorage, SheetView, Styles, Underline, VAlign,
+    Value, Visibility, Workbook, Xf,
 };
 use litchi_core::FileFormat;
 
@@ -30,7 +30,7 @@ fn sheet_kind_finding(kind: SheetKind, target: FileFormat, has_grid: bool) -> bo
 
 pub(crate) struct ReadWorkbook {
     pub(crate) workbook: Workbook,
-    pub(crate) blanks: Vec<BlankRuns>,
+    pub(crate) storage: Vec<SheetStorage>,
     pub(crate) objects: litchi_xlsx::authoring::ObjectParts,
     pub(in crate::sheet) drawing_hosts: Vec<String>,
     pub(crate) indexed_operands: Vec<(usize, String)>,
@@ -135,9 +135,9 @@ pub(in crate::sheet) fn read_with_drawings(
     let xf_map = read_styles(reader, &mut workbook.styles);
 
     let mut shared = HashMap::new();
-    let mut blanks = Vec::with_capacity(tabs.len());
+    let mut storage = Vec::with_capacity(tabs.len());
     for (tab_index, tab) in tabs.iter().enumerate() {
-        let mut runs = BlankRuns::default();
+        let mut runs = SheetStorage::default();
         let mut sheet = Sheet::new(tab.name());
         sheet.visibility = match tab.visibility() {
             litchi_xls::SheetVisibility::Visible => Visibility::Visible,
@@ -174,13 +174,14 @@ pub(in crate::sheet) fn read_with_drawings(
                 &mut workbook.strings,
                 &mut shared,
                 &mut runs,
+                &mut parts,
                 recorder,
             )?;
         }
-        if target == FileFormat::Xlsx && !runs.0.is_empty() {
-            parts.set_blank_runs(tab_index, std::mem::take(&mut runs.0));
+        if target == FileFormat::Xlsx && !runs.blanks.is_empty() {
+            parts.set_blank_runs(tab_index, std::mem::take(&mut runs.blanks));
         }
-        blanks.push(runs);
+        storage.push(runs);
         workbook.sheets.push(sheet);
     }
     if workbook.active_sheet >= workbook.sheets.len() {
@@ -417,7 +418,7 @@ pub(in crate::sheet) fn read_with_drawings(
     workbook.external_books = context.books.clone();
     Ok(ReadWorkbook {
         workbook,
-        blanks,
+        storage,
         objects: parts,
         drawing_hosts,
         indexed_operands,
@@ -1157,7 +1158,8 @@ fn read_sheet(
     sheet: &mut Sheet,
     strings: &mut Vec<RichText>,
     shared: &mut HashMap<u32, u32>,
-    runs: &mut BlankRuns,
+    runs: &mut SheetStorage,
+    parts: &mut litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb) {
@@ -1245,6 +1247,19 @@ fn read_sheet(
         if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx | FileFormat::Ods) && value == Value::Blank && formula.is_none() {
             runs.push(&mut sheet.cells, row, column, xf);
         } else {
+            // A blank cache must stay distinguishable from an ordinary
+            // blank when the following stored position extends a run.
+            if target == FileFormat::Xlsx && value != Value::Blank
+                && let Some(tree) = formula.take()
+            {
+                parts.push_cell_formula(sheet_index, sheet.cells.len(), *tree);
+            } else if target == FileFormat::Xlsb && value != Value::Blank
+                && formula.as_ref().is_some_and(|f| matches!(f.kind, FormulaKind::Normal))
+                && let Some(tree) = formula.take()
+            {
+                let text = crate::sheet::xlsb::write::xlsb_text(&tree.expr);
+                runs.binary_formulas.push((sheet.cells.len(), text));
+            }
             sheet.cells.push(Cell { row, column, xf, value, formula });
         }
         Ok(())

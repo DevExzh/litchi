@@ -33,7 +33,7 @@ fn write(
 pub(in crate::sheet) fn write_with_page(
     book: &Workbook,
     iso_dates: &std::collections::HashSet<u32>,
-    blanks: &[BlankRuns],
+    storage: &[SheetStorage],
     rec: &mut Recorder<'_>,
     page: StylesXml,
 ) -> Result<Vec<u8>> {
@@ -57,7 +57,7 @@ pub(in crate::sheet) fn write_with_page(
     )
     .map_err(|e| err(litchi_core::Error::InvalidFormat(e.to_string())))?;
     let output = package::write(Kind::Spreadsheet, options, |pkg| {
-        let report = content(pkg, book, iso_dates, blanks, &styles, xml_limits, rec)?;
+        let report = content(pkg, book, iso_dates, storage, &styles, xml_limits, rec)?;
         check_entry_size(report.bytes(), MAX_CONTENT_BYTES)?;
         pkg.add_xml(
             "styles.xml",
@@ -112,7 +112,7 @@ fn content(
     pkg: &mut package::Package<'_>,
     book: &Workbook,
     iso_dates: &std::collections::HashSet<u32>,
-    blanks: &[BlankRuns],
+    storage: &[SheetStorage],
     styles: &styles::Styles,
     limits: GeneratedXmlLimits,
     rec: &mut Recorder<'_>,
@@ -137,7 +137,7 @@ fn content(
         iso_dates,
         styles,
         sheet,
-        runs: blanks.get(sheet).map_or(&[], |b| b.0.as_slice()),
+        runs: storage.get(sheet).map_or(&[], |b| b.blanks.as_slice()),
     };
     let envelope = |start: &str, end: &str| {
         GeneratedXmlEnvelope::try_new_with_prelude(start.as_bytes(), end.as_bytes())
