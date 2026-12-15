@@ -55,7 +55,9 @@ pub(crate) struct OpenOutputs {
 /// error selection.  The caller loads the styles/meta/metadata package
 /// members between the two phases, exactly where the historical sequential
 /// opening loaded them.
-pub(crate) struct OpenParse {
+pub(crate) struct OpenParse<'a> {
+    content_xml: &'a str,
+    xml_limits: XmlStreamLimits,
     validate: ValidateHandler,
     calculation: CalculationHandler,
     locate: LocateHandler,
@@ -67,7 +69,7 @@ pub(crate) struct OpenParse {
     worksheet_error: Option<Error>,
 }
 
-impl OpenParse {
+impl<'a> OpenParse<'a> {
     /// Tokenize `content_xml` once, driving the content-validation,
     /// calculation-settings, settings-locate, named-definition, and
     /// worksheet handlers over the shared event stream.
@@ -83,7 +85,7 @@ impl OpenParse {
     /// pre-stream pass errors: the handlers stay inactive and
     /// [`OpenParse::finish`] reports them at their original precedence
     /// positions.
-    pub(crate) fn run(content_xml: &str, xml_limits: XmlStreamLimits) -> Result<Self> {
+    pub(crate) fn run(content_xml: &'a str, xml_limits: XmlStreamLimits) -> Result<Self> {
         crate::authoring::validate_size(content_xml)?;
         let mut calculation_error =
             litchi_odf_common::calculation::validate_size(content_xml).err();
@@ -234,6 +236,8 @@ impl OpenParse {
         }
 
         Ok(Self {
+            content_xml,
+            xml_limits,
             validate,
             calculation,
             locate,
@@ -275,7 +279,19 @@ impl OpenParse {
         if let Some(error) = self.worksheet_error {
             return Err(error);
         }
-        let (sheets, worksheet_tolerance) = self.worksheet.finish()?;
+        // The worksheet handler has already checked all character references
+        // and balanced the element stack on this same resolved stream. Only
+        // title/desc elements need the additional metadata checks. Look for
+        // them even inside ignored subtrees so misplaced metadata still fails.
+        let has_metadata = self.worksheet.has_table_metadata();
+        let (mut sheets, worksheet_tolerance) = self.worksheet.finish()?;
+        if has_metadata {
+            crate::worksheet::codec::apply_table_metadata(
+                self.content_xml,
+                &mut sheets,
+                self.xml_limits,
+            )?;
+        }
         // Calculation settings precede the tables in `content.xml`, so this
         // keeps the report in discovery order.
         tolerance.append(&worksheet_tolerance);
@@ -435,6 +451,21 @@ mod tests {
         let calculation = calculation(&xml).expect("minimal document parses");
         assert!(calculation.is_some(), "fixture must declare settings");
         assert_equivalent("minimal", &xml);
+    }
+
+    #[test]
+    fn table_metadata_respects_local_bindings_and_ignored_subtrees() {
+        for children in [
+            r#"<t:title>A&amp;B</t:title><t:desc/>"#,
+            r#"<t:title/><t:title/>"#,
+            r#"<t:table-row><t:desc/></t:table-row>"#,
+            r#"<t:title xmlns:t="urn:foreign"/><t:title>Bound</t:title>"#,
+        ] {
+            let xml = format!(
+                r#"<o:document-content xmlns:o="{OFFICE}" xmlns:t="{TABLE}"><o:body><o:spreadsheet><t:table t:name="Sheet">{children}</t:table></o:spreadsheet></o:body></o:document-content>"#
+            );
+            assert_equivalent(children, &xml);
+        }
     }
 
     #[test]

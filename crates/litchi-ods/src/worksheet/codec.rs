@@ -573,12 +573,14 @@ impl OpenCell {
 
 fn reserve_parser_push<T>(
     collection: &mut Vec<T>,
-    limit: usize,
-    limit_error: String,
+    kind: &str,
     allocation_error: &str,
 ) -> Result<()> {
+    let limit = validation::MAX_PHYSICAL_RUNS;
     if collection.len() >= limit {
-        return Err(Error::InvalidFormat(limit_error));
+        return Err(Error::InvalidFormat(format!(
+            "ODS {kind} count exceeds the {limit} safety limit"
+        )));
     }
     collection
         .try_reserve(1)
@@ -638,7 +640,6 @@ fn parse_impl(
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
     let mut stack = Vec::<Kind>::new();
     let mut dde_cache_depth = None;
     let mut sheets = Vec::new();
@@ -648,7 +649,7 @@ fn parse_impl(
 
     loop {
         let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODS XML: {error}")))?;
         let namespace = namespace_kind(&namespace);
         match event {
@@ -766,12 +767,9 @@ fn parse_impl(
                         });
                     },
                 }
-                reserve_parser_push(
-                    &mut stack,
-                    MAX_XML_DEPTH,
-                    format!("ODS worksheet XML nesting exceeds {MAX_XML_DEPTH} elements"),
-                    "ODS worksheet XML stack allocation failed",
-                )?;
+                stack.try_reserve(1).map_err(|_| {
+                    Error::InvalidFormat("ODS worksheet XML stack allocation failed".to_string())
+                })?;
                 stack.push(kind);
             },
             Event::Empty(element) => {
@@ -798,7 +796,6 @@ fn parse_impl(
                                 .to_string(),
                         ));
                     }
-                    buffer.clear();
                     continue;
                 }
                 let mut kind = classify(namespace, local.as_ref());
@@ -827,11 +824,7 @@ fn parse_impl(
                         };
                         reserve_parser_push(
                             &mut sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         sheets.push(sheet);
@@ -857,11 +850,7 @@ fn parse_impl(
                         };
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -892,11 +881,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -998,11 +983,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -1016,11 +997,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -1031,11 +1008,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         sheets.push(sheet);
@@ -1053,7 +1026,6 @@ fn parse_impl(
             Event::Eof => break,
             Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
         }
-        buffer.clear();
     }
 
     if !stack.is_empty()
@@ -1114,17 +1086,14 @@ pub(crate) fn apply_table_metadata(
     let mut reader = ResolvedReader::from_xml(xml, xml_limits)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
-    let mut stack = Vec::<(NamespaceKind, Vec<u8>)>::new();
+    let mut stack = Vec::<Kind>::new();
     let mut direct_table_count = 0usize;
     let mut open = None::<OpenTableMetadata>;
 
     loop {
-        let (resolved, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| {
-                litchi_odf_common::map_resolved_reader_error(error, "invalid ODS XML")
-            })?;
+        let (resolved, event) = reader.read_resolved_event().map_err(|error| {
+            litchi_odf_common::map_resolved_reader_error(error, "invalid ODS XML")
+        })?;
         let namespace = namespace_kind(&resolved);
         match event {
             Event::Start(element) => {
@@ -1134,9 +1103,7 @@ pub(crate) fn apply_table_metadata(
                         "table:title and table:desc must contain text only".to_string(),
                     ));
                 }
-                let parent_is_spreadsheet = stack.last().is_some_and(|(parent, local)| {
-                    *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                });
+                let parent_is_spreadsheet = stack.last() == Some(&Kind::Workbook);
                 let direct_table = namespace == NamespaceKind::Table
                     && local.as_ref() == b"table"
                     && parent_is_spreadsheet;
@@ -1150,14 +1117,7 @@ pub(crate) fn apply_table_metadata(
 
                 if namespace == NamespaceKind::Table && matches!(local.as_ref(), b"title" | b"desc")
                 {
-                    if !(stack.len() >= 2
-                        && stack.last().is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Table && local.as_slice() == b"table"
-                        })
-                        && stack.get(stack.len() - 2).is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                        }))
-                    {
+                    if !stack.ends_with(&[Kind::Workbook, Kind::Table]) {
                         return Err(Error::InvalidFormat(
                             "table:title and table:desc must be direct table children".to_string(),
                         ));
@@ -1212,17 +1172,15 @@ pub(crate) fn apply_table_metadata(
                         value: String::new(),
                     });
                 }
-                let local = local.as_ref().to_vec();
+                let kind = classify(namespace, local.as_ref());
                 stack.try_reserve(1).map_err(|_| {
                     Error::InvalidFormat("ODS table metadata stack allocation failed".to_string())
                 })?;
-                stack.push((namespace, local));
+                stack.push(kind);
             },
             Event::Empty(element) => {
                 let local = element.local_name();
-                let parent_is_spreadsheet = stack.last().is_some_and(|(parent, local)| {
-                    *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                });
+                let parent_is_spreadsheet = stack.last() == Some(&Kind::Workbook);
                 if namespace == NamespaceKind::Table
                     && local.as_ref() == b"table"
                     && parent_is_spreadsheet
@@ -1240,14 +1198,7 @@ pub(crate) fn apply_table_metadata(
                 }
                 if namespace == NamespaceKind::Table && matches!(local.as_ref(), b"title" | b"desc")
                 {
-                    if !(stack.len() >= 2
-                        && stack.last().is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Table && local.as_slice() == b"table"
-                        })
-                        && stack.get(stack.len() - 2).is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                        }))
-                    {
+                    if !stack.ends_with(&[Kind::Workbook, Kind::Table]) {
                         return Err(Error::InvalidFormat(
                             "table:title and table:desc must be direct table children".to_string(),
                         ));
@@ -1341,12 +1292,12 @@ pub(crate) fn apply_table_metadata(
                 }
             },
             Event::End(element) => {
-                let (element_namespace, _) = stack.pop().ok_or_else(|| {
+                stack.pop().ok_or_else(|| {
                     Error::InvalidFormat("ODS table metadata element stack underflow".to_string())
                 })?;
                 if let Some(metadata) = open.as_ref()
                     && metadata.depth == stack.len() + 1
-                    && element_namespace == NamespaceKind::Table
+                    && namespace == NamespaceKind::Table
                     && matches!(element.local_name().as_ref(), b"title" | b"desc")
                 {
                     let metadata = open.take().expect("metadata was checked above");
@@ -1370,7 +1321,6 @@ pub(crate) fn apply_table_metadata(
             Event::Eof => break,
             Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
         }
-        buffer.clear();
     }
     if open.is_some() || !stack.is_empty() {
         return Err(Error::InvalidFormat(
@@ -1404,6 +1354,7 @@ fn append_table_metadata_text(output: &mut String, value: &str) -> Result<()> {
 /// limits, and error messages at the same events.
 pub(crate) struct WorksheetHandler {
     stack: Vec<Kind>,
+    has_table_metadata: bool,
     dde_cache_depth: Option<usize>,
     sheets: Vec<Sheet>,
     current_sheet: Option<Sheet>,
@@ -1418,6 +1369,7 @@ impl WorksheetHandler {
     pub(crate) fn new(require_unique_names: bool) -> Self {
         Self {
             stack: Vec::new(),
+            has_table_metadata: false,
             dde_cache_depth: None,
             sheets: Vec::new(),
             current_sheet: None,
@@ -1452,6 +1404,8 @@ impl WorksheetHandler {
                     )));
                 }
                 let local = element.local_name();
+                self.has_table_metadata |= namespace == NamespaceKind::Table
+                    && matches!(local.as_ref(), b"title" | b"desc");
                 if is_cell_range_source(namespace, local.as_ref()) {
                     return Err(Error::InvalidFormat(
                         "table:cell-range-source must be an empty direct cell child".to_string(),
@@ -1562,12 +1516,9 @@ impl WorksheetHandler {
                         });
                     },
                 }
-                reserve_parser_push(
-                    &mut self.stack,
-                    MAX_XML_DEPTH,
-                    format!("ODS worksheet XML nesting exceeds {MAX_XML_DEPTH} elements"),
-                    "ODS worksheet XML stack allocation failed",
-                )?;
+                self.stack.try_reserve(1).map_err(|_| {
+                    Error::InvalidFormat("ODS worksheet XML stack allocation failed".to_string())
+                })?;
                 self.stack.push(kind);
             },
             Event::Empty(element) => {
@@ -1577,6 +1528,8 @@ impl WorksheetHandler {
                     )));
                 }
                 let local = element.local_name();
+                self.has_table_metadata |= namespace == NamespaceKind::Table
+                    && matches!(local.as_ref(), b"title" | b"desc");
                 if is_cell_range_source(namespace, local.as_ref()) {
                     if self.stack.last() != Some(&Kind::Cell) {
                         return Err(Error::InvalidFormat(
@@ -1622,11 +1575,7 @@ impl WorksheetHandler {
                         };
                         reserve_parser_push(
                             &mut self.sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         self.sheets.push(sheet);
@@ -1653,11 +1602,7 @@ impl WorksheetHandler {
                         };
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -1689,11 +1634,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -1796,11 +1737,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -1814,11 +1751,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -1829,11 +1762,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut self.sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         self.sheets.push(sheet);
@@ -1852,6 +1781,10 @@ impl WorksheetHandler {
             Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
         }
         Ok(())
+    }
+
+    pub(crate) fn has_table_metadata(&self) -> bool {
+        self.has_table_metadata
     }
 
     /// Validate the end-of-document state and build the worksheet list.

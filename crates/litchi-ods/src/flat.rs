@@ -219,7 +219,9 @@ impl Workbook {
         if bytes.len() > limits.input_bytes {
             return Err(limits.input_exceeded(bytes.len()).into());
         }
-        Ok(Self::from_vec(bytes.to_vec(), limits)?)
+        let source = std::str::from_utf8(bytes)
+            .map_err(|_error| invalid("flat ODS XML is not valid UTF-8"))?;
+        Ok(Self::from_source(Arc::from(source), limits)?)
     }
 
     fn from_vec(bytes: Vec<u8>, limits: Limits) -> Result<Self> {
@@ -689,7 +691,6 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut elements = 0usize;
     let mut phase = RootPhase::Prolog;
@@ -701,7 +702,7 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
 
     loop {
         let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| invalid(format!("invalid flat ODS XML: {error}")))?;
         let namespace = flat_namespace(&namespace);
         match event {
@@ -829,7 +830,6 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
                 return Err(invalid("flat ODS XML has markup outside its root"));
             },
         }
-        buffer.clear();
     }
 
     let root_complete = match phase {
