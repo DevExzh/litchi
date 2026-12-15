@@ -1009,28 +1009,17 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
             }
         }
     }
-    let list = children
-        .iter()
-        .find(|record| {
-            record.record_type == records::LIST
-                && record.is_container()
-                && record.reference == records::SLIDE_LIST_REFERENCE
-        })
+    let mut lists = children.iter().filter(|record| {
+        record.record_type == records::LIST && record.reference == records::SLIDE_LIST_REFERENCE
+    });
+    let list = lists
+        .next()
         .ok_or_else(|| records::corrupt(document.offset, "the Document holds no slide list"))?;
-    let entries = walk.children(list, 3)?;
-    let declared = entries
-        .iter()
-        .find(|record| record.record_type == records::LIST_COUNT)
-        .and_then(|atom| atom.payload.get(..4))
-        .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-        .ok_or_else(|| records::corrupt(list.offset, "the slide list holds no count"))?;
-    let mut slides = Vec::new();
-    if entries
-        .iter()
-        .any(|r| r.record_type == records::SLIDE && !r.is_container())
-    {
-        return Err(records::corrupt(list.offset, "slide is not a container"));
+    if lists.next().is_some() {
+        return Err(records::corrupt(document.offset, "duplicate slide list"));
     }
+    let entries = read_list(walk, list)?;
+    let mut slides = Vec::new();
     for record in entries
         .iter()
         .filter(|record| record.record_type == records::SLIDE && record.is_container())
@@ -1041,12 +1030,6 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
         let number = slides.len() + 1;
         slides.push(read_slide(walk, record, number, text)?);
     }
-    if usize::try_from(declared).ok() != Some(slides.len()) {
-        return Err(records::corrupt(
-            list.offset,
-            "the slide list count does not match its slides",
-        ));
-    }
     let masters = read_masters(walk, &children, text)?;
     Ok(Deck {
         masters,
@@ -1054,6 +1037,37 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
         slides,
         pictures,
     })
+}
+
+/// The count covers all page entries, excluding the count atom itself.
+fn read_list<'a>(walk: &mut Walk<'a>, list: &Record<'a>) -> Result<Vec<Record<'a>>> {
+    let entries = walk.children(list, 3)?;
+    let is_page = |entry: &Record<'_>| {
+        entry.record_type == records::SLIDE
+            || (list.reference == records::MASTER_LIST_REFERENCE
+                && entry.record_type == records::MAIN_MASTER)
+    };
+    let mut counts = entries
+        .iter()
+        .filter(|r| r.record_type == records::LIST_COUNT);
+    let count = counts
+        .next()
+        .and_then(|r| r.payload.try_into().ok())
+        .map(u32::from_le_bytes)
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| records::corrupt(list.offset, "missing or invalid page count"))?;
+    if counts.next().is_some()
+        || count != entries.len() - 1
+        || entries
+            .iter()
+            .any(|r| r.record_type != records::LIST_COUNT && (!is_page(r) || !r.is_container()))
+    {
+        return Err(records::corrupt(
+            list.offset,
+            "invalid slide or master list entries or count",
+        ));
+    }
+    Ok(entries)
 }
 
 fn read_masters<'a>(
@@ -1064,12 +1078,8 @@ fn read_masters<'a>(
     use crate::master::Kind;
     let mut masters = Vec::new();
     let mut read = |walk: &mut Walk<'a>, record: &Record<'a>, depth, kind| -> Result<()> {
-        let mut page = Page::default();
-        for child in walk.children(record, depth)? {
-            if child.record_type == records::DRAWING {
-                page.read_drawing(walk, &child, depth + 1, decoder)?;
-            }
-        }
+        let parts = walk.children(record, depth)?;
+        let page = Page::read(walk, record, &parts, depth + 1, decoder)?;
         masters
             .try_reserve(1)
             .map_err(|_| Error::AllocationFailed("PowerPoint masters"))?;
@@ -1082,8 +1092,8 @@ fn read_masters<'a>(
     };
     for child in children {
         match (child.record_type, child.reference) {
-            (records::LIST, 11) => {
-                for entry in walk.children(child, 3)? {
+            (records::LIST, records::MASTER_LIST_REFERENCE) => {
+                for entry in read_list(walk, child)? {
                     match entry.record_type {
                         records::MAIN_MASTER => read(walk, &entry, 4, Kind::Main)?,
                         records::SLIDE => read(walk, &entry, 4, Kind::Title)?,
@@ -1106,21 +1116,17 @@ fn read_slide<'a>(
     text: &mut Decoder,
 ) -> Result<Slide> {
     let children = walk.children(slide, 4)?;
-    let mut page = Page::default();
-    let mut notes = Page::default();
-    for child in &children {
-        match child.record_type {
-            records::DRAWING => page.read_drawing(walk, child, 5, text)?,
-            records::NOTES if child.is_container() => {
-                for notes_child in walk.children(child, 5)? {
-                    if notes_child.record_type == records::DRAWING {
-                        notes.read_drawing(walk, &notes_child, 6, text)?;
-                    }
-                }
-            },
-            _ => {},
+    let page = Page::read(walk, slide, &children, 5, text)?;
+    let mut note_records = children.iter().filter(|r| r.record_type == records::NOTES);
+    let notes = if let Some(record) = note_records.next() {
+        if note_records.next().is_some() {
+            return Err(records::corrupt(record.offset, "duplicate notes page"));
         }
-    }
+        let parts = walk.children(record, 5)?;
+        Page::read(walk, record, &parts, 6, text)?
+    } else {
+        Page::default()
+    };
     Ok(Slide {
         number,
         texts: page.texts,
@@ -1137,6 +1143,25 @@ struct Page {
 }
 
 impl Page {
+    fn read<'a>(
+        walk: &mut Walk<'a>,
+        owner: &Record<'a>,
+        parts: &[Record<'a>],
+        depth: usize,
+        text: &mut Decoder,
+    ) -> Result<Self> {
+        let mut drawings = parts.iter().filter(|r| r.record_type == records::DRAWING);
+        let drawing = drawings
+            .next()
+            .ok_or_else(|| records::corrupt(owner.offset, "missing page drawing"))?;
+        if drawings.next().is_some() {
+            return Err(records::corrupt(owner.offset, "duplicate page drawing"));
+        }
+        let mut page = Self::default();
+        page.read_drawing(walk, drawing, depth, text)?;
+        Ok(page)
+    }
+
     /// Read the shapes of a drawing, or of a group's shape list, at `depth`.
     fn read_drawing<'a>(
         &mut self,

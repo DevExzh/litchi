@@ -509,3 +509,16 @@ fn corrupt_native_copy_does_not_expose_stale_95_text() {
     ));
     assert!(crate::Package::from_bytes(&bytes).is_err());
 }
+
+#[test]
+fn missing_and_duplicate_page_drawings_are_corrupt() {
+    let drawing = container(3000, 20, &[]);
+    for parts in [Vec::new(), vec![drawing.clone(), drawing]] {
+        let slide = container(1006, 16, &parts);
+        let input = presentation_file(&document_stream(&[slide], 1));
+        assert!(matches!(
+            Presentation::from_bytes(&input),
+            Err(Error::Corrupted(_))
+        ));
+    }
+}

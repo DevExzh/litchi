@@ -67,6 +67,7 @@ pub(super) const TEXT_RUNS: u32 = 4064;
 /// [`TEXT_RUNS`]: `\r` ends a paragraph and `\x0b` breaks a line.
 pub(super) const TEXT_CHARS: u32 = 2030;
 
+pub(super) const MASTER_LIST_REFERENCE: u32 = 11;
 pub(super) const MAIN_MASTER: u32 = 1016;
 pub(super) const HANDOUT: u32 = 4041;
 pub(super) const RUN_TABLE: u32 = 2028;
