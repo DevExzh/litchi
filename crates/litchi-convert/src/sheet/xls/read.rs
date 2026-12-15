@@ -177,6 +177,9 @@ pub(in crate::sheet) fn read_with_drawings(
                 recorder,
             )?;
         }
+        if target == FileFormat::Xlsx && !runs.0.is_empty() {
+            parts.set_blank_runs(tab_index, std::mem::take(&mut runs.0));
+        }
         blanks.push(runs);
         workbook.sheets.push(sheet);
     }
@@ -1165,7 +1168,7 @@ fn read_sheet(
             litchi_xls::worksheet::StoredCellView::Cell(cell) => cell,
             litchi_xls::worksheet::StoredCellView::Blank { row, column, xf_index } => {
                 let xf = xf_map.cell(xf_index);
-                if target == FileFormat::Xlsb {
+                if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx) {
                     runs.push(&mut sheet.cells, row.into(), column.into(), xf);
                 } else {
                     sheet.cells.push(Cell {
@@ -1238,13 +1241,12 @@ fn read_sheet(
                 value = Value::Blank;
             }
         }
-        sheet.cells.push(Cell {
-            row,
-            column,
-            xf: xf_map.cell(cell.xf_index()),
-            value,
-            formula,
-        });
+        let xf = xf_map.cell(cell.xf_index());
+        if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx) && value == Value::Blank && formula.is_none() {
+            runs.push(&mut sheet.cells, row, column, xf);
+        } else {
+            sheet.cells.push(Cell { row, column, xf, value, formula });
+        }
         Ok(())
     })?;
     // The XLS visitor guarantees unique positions in row-major order.

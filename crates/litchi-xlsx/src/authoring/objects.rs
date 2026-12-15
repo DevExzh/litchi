@@ -28,6 +28,7 @@ pub(super) struct VisualFormat {
 
 #[derive(Default)]
 pub(super) struct SheetObjects {
+    pub(super) blank_runs: Vec<(usize, u32)>,
     pub(super) drawings: Vec<Drawing>,
     pub(super) code_name: Option<String>,
     pub(super) visuals: BTreeMap<usize, Vec<VisualFormat>>,
@@ -90,6 +91,14 @@ pub struct ObjectParts {
 }
 
 impl ObjectParts {
+    /// Extend individual stored blanks through an inclusive final column,
+    /// retaining their style. Each pair gives the zero-based position in
+    /// [`Sheet::cells`] and the zero-based last column. Runs must be ordered
+    /// by position and cannot cross another stored cell.
+    pub fn set_blank_runs(&mut self, sheet: usize, runs: Vec<(usize, u32)>) {
+        self.sheets.entry(sheet).or_default().blank_runs = runs;
+    }
+
     /// Retain inert names and cell caches for an external workbook directory
     /// at the given zero-based position in the authored workbook.
     pub fn set_external_link_data(
