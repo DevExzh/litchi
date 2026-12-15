@@ -29,7 +29,7 @@ pub(super) fn unique(records: &[Raw], kind: u16) -> Result<Option<Raw>> {
 pub(super) fn globals(bytes: &[u8]) -> Result<Globals> {
     let globals = Globals::parse(bytes)?;
     let bof = globals.records[0].payload(bytes);
-    if u16_at(bof, 0) != 0x0600 || u16_at(bof, 2) != 5 {
+    if bof.len() != 16 || u16_at(bof, 0) != 0x0600 || u16_at(bof, 2) != 5 {
         return Err(unsupported("settings require BIFF8 workbook globals"));
     }
     Ok(globals)
