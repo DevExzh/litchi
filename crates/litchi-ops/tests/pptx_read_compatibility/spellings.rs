@@ -59,11 +59,28 @@ fn local_property_namespaces_keep_cell_padding_readable() {
         } else {
             "xmlns:q"
         };
-        let bytes = variant(SHAPES, SLIDE, |s| {
-            s.replacen("<a:tcPr/>",&format!(r#"<{prefix}tcPr {declaration}="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n" marL="25400"/>"#),1)
-        });
+        let deck = |suffix: &str| {
+            variant(SHAPES, SLIDE, |s| {
+                s.replacen("<a:tcPr/>",&format!(r#"<{prefix}tcPr {declaration}="http://schemas.openxmlformats.org/drawingml/2006/{suffix}" marL="25400"/>"#),1)
+            })
+        };
+        let bytes = deck("ma&#x69;n");
+        // The historical projection reports margins by local name. Matching
+        // that value is a no-op, but the block needs a lexical DrawingML
+        // binding before an edit can select it.
+        unchanged_display(&bytes, path, "padding.left", "2pt");
         for file in owners(&bytes) {
-            assert_eq!(display(&file, path, "padding.left").as_deref(), Some("2pt"));
+            let err = file
+                .set(
+                    path,
+                    litchi_ops::props! {litchi_ops::Key::wire("padding.left")=>"4pt"},
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+            assert!(file.to_bytes().unwrap() == bytes);
+        }
+        let literal = deck("main");
+        for file in owners(&literal) {
             let changed = file
                 .set(
                     path,
