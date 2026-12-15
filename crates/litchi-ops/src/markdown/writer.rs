@@ -108,25 +108,37 @@ impl ListItemInfo {
     pub(crate) fn odt(
         label: litchi_odt::elements::text::ListLabel,
         heading: bool,
-        previous: &mut Option<(usize, u32)>,
+        levels: &mut Vec<(usize, Option<u32>)>,
+        indent: usize,
     ) -> Self {
-        let last = previous.take();
         let level = label.level.saturating_sub(1);
-        if !heading && label.bullet {
-            return Self::bullet(level);
-        }
+        let prior = levels.get(level).and_then(|(_, value)| *value);
+        levels.truncate(level);
         let marker = label.text.trim_end();
-        if !heading
-            && let Some(n) = marker.strip_suffix(['.', ')'])
-            && (1..=9).contains(&n.len())
-            && n.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(value) = n.parse::<u32>()
-            // CommonMark renumbers adjacent items from the first marker.
-            // A literal paragraph preserves an explicit restart and splits the list.
-            && last.is_none_or(|(depth, prior)| depth != level || value == prior + 1)
-        {
-            *previous = Some((level, value));
-            return Self::ordered(level, marker.to_owned());
+        if !heading && levels.len() == level {
+            // CommonMark requires a nested marker to start at or after
+            // the parent's text column, which depends on the marker width.
+            let spaces = levels.last().map_or(0, |(column, _)| *column);
+            let (mut item, width, value) = if label.bullet {
+                (Self::bullet(level), 2, None)
+            } else if let Some(n) = marker.strip_suffix(['.', ')'])
+                && (1..=9).contains(&n.len())
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(value) = n.parse::<u32>()
+                && prior.is_none_or(|previous| value == previous + 1)
+            {
+                (
+                    Self::ordered(level, marker.to_owned()),
+                    marker.len() + 1,
+                    Some(value),
+                )
+            } else {
+                // A literal paragraph splits a list at an explicit restart.
+                return Self::labeled(format!("{marker} "));
+            };
+            item.indent = Some(spaces);
+            levels.push((spaces.saturating_add(indent.max(width)), value));
+            return item;
         }
         Self::labeled(format!("{marker} "))
     }

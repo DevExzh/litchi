@@ -203,7 +203,9 @@ impl Parser {
                                         "ODT display labels",
                                     )?;
                                 } else {
-                                    cell_label = Some(label.prefix());
+                                    // The cell's flat text joins child elements.
+                                    // Keep adjacent list items on separate lines.
+                                    cell_label = Some(format!("\n{}", label.prefix()));
                                 }
                             }
                         }

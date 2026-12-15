@@ -1437,7 +1437,7 @@ fn odt_deep_list_headings_remain_exportable_and_restarts_survive_commonmark() {
     let list = |items: &str| format!(r#"<text:list text:style-name="N">{items}</text:list>"#);
     let md = |body: &str| {
         let source = format!(
-            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+            r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
         <office:styles><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
         <office:body><office:text>{body}<text:p>End</text:p></office:text></office:body></office:document>"#
         );
@@ -1464,5 +1464,22 @@ fn odt_deep_list_headings_remain_exportable_and_restarts_survive_commonmark() {
     assert_eq!(
         md(&list(first).repeat(3)),
         "1. One\n\n1\\. One\n\n1. One\n\nEnd\n\n"
+    );
+    let nested = list(&format!(
+        "<text:list-item><text:p>Outer</text:p>{}</text:list-item>{second}",
+        list(&format!("{first}{second}"))
+    ));
+    assert_eq!(
+        md(&nested),
+        "1. Outer\n\n   1. One\n\n   2. Two\n\n2. Two\n\nEnd\n\n"
+    );
+    let table = format!(
+        "<table:table><table:table-column/><table:table-row><table:table-cell>{}</table:table-cell></table:table-row></table:table>",
+        list(&format!("{first}{second}"))
+    );
+    let result = md(&table);
+    assert!(
+        result.contains("One<br>2") && result.contains("Two"),
+        "{result}"
     );
 }
