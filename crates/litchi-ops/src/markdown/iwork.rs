@@ -55,11 +55,7 @@ fn pages(
     use litchi_pages::body::Attachment;
     use litchi_pages::header_footer::Kind;
     let error = |e| leaf_error(LeafError::Pages(e), FileFormat::Pages);
-    let mut attachments = package
-        .body_attachments()
-        .map_err(error)?
-        .into_iter()
-        .peekable();
+    let mut attachments = package.body_attachments().map_err(error)?.iter().peekable();
     let regions = package.header_footers().unwrap_or_default();
     let mut regions = regions.iter().peekable();
     let mut utf16 = 0;
@@ -107,10 +103,10 @@ fn pages(
                         attachments.next_if(|(position, _)| *position == at)
                     {
                         match attachment {
-                            Attachment::TextBox(text) => paragraph(markdown, &text, options),
+                            Attachment::TextBox(text) => paragraph(markdown, text, options),
                             Attachment::Table(table) => {
                                 paragraph(markdown, table.table().name(), options);
-                                super::workbook::pages_table(markdown, options, &table)?;
+                                super::workbook::pages_table(markdown, options, table)?;
                             },
                             _ => {},
                         }

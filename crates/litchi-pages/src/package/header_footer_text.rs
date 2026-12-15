@@ -942,6 +942,13 @@ impl package_metadata_codec::PackageMetadataVisitor for MetadataMatch<'_> {
 impl Package {
     /// List every rooted header/footer slot and its text.
     pub fn header_footers(&self) -> Result<Vec<HeaderFooter>, PackageError> {
+        self.header_footer_regions().map(<[HeaderFooter]>::to_vec)
+    }
+
+    pub(super) fn header_footer_regions(&self) -> Result<&[HeaderFooter], PackageError> {
+        if let Some(regions) = self.state.regions.get() {
+            return Ok(regions);
+        }
         let mut budget = TransactionBudget::new(self)
             .map_err(|error| PackageError::InvalidFormat(error.to_string()))?;
         let records = discover_slots_with_budget(self, &mut budget)
@@ -981,7 +988,7 @@ impl Package {
                 record.text.into_boxed_str(),
             ));
         }
-        Ok(values)
+        Ok(self.state.regions.get_or_init(|| values.into_boxed_slice()))
     }
 
     /// Stage an edit of one rooted logical header/footer slot.

@@ -513,6 +513,8 @@ struct State {
     metadata: Metadata,
     object_count: usize,
     semantic_limits: crate::SemanticLimits,
+    regions: std::sync::OnceLock<Box<[crate::header_footer::HeaderFooter]>>,
+    attachments: std::sync::OnceLock<Box<[(usize, crate::body::Attachment)]>>,
 }
 
 #[derive(Debug, Default)]
@@ -838,6 +840,8 @@ impl Package {
                 metadata,
                 object_count,
                 semantic_limits: semantic,
+                regions: std::sync::OnceLock::new(),
+                attachments: std::sync::OnceLock::new(),
             }),
         })
     }

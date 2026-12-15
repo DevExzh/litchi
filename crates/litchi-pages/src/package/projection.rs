@@ -20,7 +20,18 @@ impl Package {
     ///
     /// Returns a package error for an invalid attachment, an unreadable table
     /// or a resource limit. An incomplete graph yields no partial results.
-    pub fn body_attachments(&self) -> PackageResult<Vec<(usize, Attachment)>> {
+    pub fn body_attachments(&self) -> PackageResult<&[(usize, Attachment)]> {
+        if let Some(attachments) = self.state.attachments.get() {
+            return Ok(attachments);
+        }
+        let attachments = self.read_attachments()?;
+        Ok(self
+            .state
+            .attachments
+            .get_or_init(|| attachments.into_boxed_slice()))
+    }
+
+    fn read_attachments(&self) -> PackageResult<Vec<(usize, Attachment)>> {
         if !self.sections().iter().any(|s| {
             s.text_storages()
                 .iter()
@@ -97,17 +108,17 @@ impl Package {
         if let Ok(attachments) = self.body_attachments()
             && !attachments.is_empty()
         {
-            let mut attachments = attachments.into_iter().peekable();
+            let mut attachments = attachments.iter().peekable();
             let mut utf16 = 0;
             for (byte, ch) in body.char_indices() {
                 if ch == '\u{fffc}'
                     && let Some((_, attachment)) = attachments.next_if(|(at, _)| *at == utf16)
                 {
                     let text = match attachment {
-                        Attachment::TextBox(text) => text,
-                        Attachment::Table(table) => {
-                            table.table().display_text(remaining).unwrap_or_default()
-                        },
+                        Attachment::TextBox(text) => std::borrow::Cow::Borrowed(text.as_str()),
+                        Attachment::Table(table) => std::borrow::Cow::Owned(
+                            table.table().display_text(remaining).unwrap_or_default(),
+                        ),
                     };
                     let end = byte + ch.len_utf8();
                     let closing_break = !body[end..].is_empty() && !body[end..].starts_with('\n');
@@ -145,7 +156,7 @@ impl Package {
                 append(&note.text);
             }
         }
-        if let Ok(regions) = self.header_footers() {
+        if let Ok(regions) = self.header_footer_regions() {
             for region in regions {
                 append(region.text());
             }
