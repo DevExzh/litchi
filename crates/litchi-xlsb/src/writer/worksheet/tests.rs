@@ -874,6 +874,12 @@ fn streamed_rows_match_draft_bytes_and_leave_the_builder_reusable() {
             .build_with_cells(|_| Some((9, 2048, cells())))
             .is_err()
     );
+    let invalid = cells().map(|(row, _, data)| (row, litchi_sheet::COLUMNS, data));
+    let mut invalid = Some((9, litchi_sheet::COLUMNS, invalid));
+    assert!(matches!(
+        streamed.build_with_cells(|_| invalid.take()),
+        Err(Error::InvalidCellReference(_))
+    ));
     for _ in 0..2 {
         let package = streamed
             .build_with_cells(|i| (i == 0).then(|| (9, 2048, cells())))

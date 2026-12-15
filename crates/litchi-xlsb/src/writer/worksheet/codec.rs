@@ -200,6 +200,13 @@ impl Worksheet {
         while let Some(&(row, _, _)) = cells.peek() {
             row_data.clear();
             while let Some((_, col, data)) = cells.next_if(|(r, _, _)| *r == row) {
+                // Bound the row buffer even if the iterator never advances
+                // to another row. The stream has no draft-grid admission step.
+                if row >= litchi_sheet::ROWS || col >= litchi_sheet::COLUMNS {
+                    return Err(Error::InvalidCellReference(
+                        "streamed cell is outside the XLSB worksheet grid",
+                    ));
+                }
                 if previous.is_some_and(|pos| pos >= (row, col)) {
                     return Err(Error::InvalidFormat(
                         "streamed cells must be in strictly increasing row and column order",
