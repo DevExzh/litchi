@@ -1528,7 +1528,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "hyperlink",
         "native-field-editor",
         FIELD_EDITOR,
-        "hyperlink operands require a standalone field with a simple instruction and known switches. Cached results are read-only",
+        "hyperlink edits require a simple standalone instruction with the address before any switches. Coordinate and unknown switches are unsupported. Cached results are read-only",
     ),
     operation_gap(
         "add",

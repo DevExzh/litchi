@@ -2063,7 +2063,7 @@
       "context": "native-field-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "hyperlink operands require a standalone field with a simple instruction and known switches. Cached results are read-only"
+      "reason": "hyperlink edits require a simple standalone instruction with the address before any switches. Coordinate and unknown switches are unsupported. Cached results are read-only"
     },
     {
       "subject": "operation",
