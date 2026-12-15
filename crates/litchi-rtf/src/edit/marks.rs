@@ -16,6 +16,7 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
+mod inline;
 mod table;
 pub use table::RowPatch;
 
@@ -279,6 +280,11 @@ impl super::Edit {
 /// One staged mark edit.
 #[derive(Debug, Clone)]
 pub(super) enum Mark {
+    Picture {
+        picture: usize,
+        width: Option<i32>,
+        height: Option<i32>,
+    },
     Row {
         table: usize,
         row: usize,
@@ -326,6 +332,7 @@ impl Mark {
             Self::InsertBookmark { paragraph, .. } => (2, *paragraph, 0, 0),
             Self::ParagraphTabs { paragraph, .. } => (3, *paragraph, 0, 0),
             Self::SectionValues { section, .. } => (4, *section, 0, 0),
+            Self::Picture { picture, .. } => (7, *picture, 0, 0),
             Self::Row { table, row, .. } => (5, *table, *row, 0),
             Self::Cell {
                 table, row, cell, ..
@@ -341,7 +348,7 @@ impl Mark {
                 name.len().saturating_mul(2)
             },
             Self::RemoveBookmark { .. } => 0,
-            Self::Row { .. } => 32,
+            Self::Picture { .. } | Self::Row { .. } => 32,
             Self::Cell { .. } => 12,
             Self::ParagraphTabs { stops, .. } => stops.len().saturating_mul(24),
             Self::SectionValues { values, .. } => values.len().saturating_mul(16),
@@ -367,6 +374,12 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
     }
     let model = source.model();
     match mark {
+        Mark::Picture { picture, .. } => {
+            source
+                .pictures()
+                .get(*picture)
+                .ok_or(Error::DestinationOutOfRange("picture"))?;
+        },
         Mark::Row { table, row, patch } => {
             table::row(source, *table, *row)?;
             if patch
@@ -1231,6 +1244,13 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let mut rows = None;
     for mark in marks {
         match mark {
+            Mark::Picture {
+                picture,
+                width,
+                height,
+            } => {
+                inline::picture_splices(&source, package, *picture, *width, *height, &mut splices)?;
+            },
             Mark::Row { .. } | Mark::Cell { .. } => {
                 let rows = match &rows {
                     Some(rows) => rows,
@@ -1480,7 +1500,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
     }
     let same_tables = table::verify(source, candidate, marks);
     let same = same_tables
-        && source.pictures().len() == candidate.pictures().len()
+        && inline::verify_pictures(source, candidate, marks)
         && source.shapes().len() == candidate.shapes().len()
         && source.notes().len() == candidate.notes().len()
         && source.annotations().len() == candidate.annotations().len()

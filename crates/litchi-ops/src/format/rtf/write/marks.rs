@@ -473,6 +473,39 @@ fn publish(
     })
 }
 
+pub(super) fn set_pictures(
+    file: &Rtf,
+    indices: &[usize],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let specs = spec::PICTURE_PROPS;
+    admit_keys(props, specs, false)?;
+    let extent = |key| {
+        props
+            .get(crate::Key::wire(key))
+            .map(|value| {
+                let length = twips(specs, key, value)?;
+                if !(1..=31680).contains(&length) {
+                    return Err(invalid(
+                        key,
+                        "RTF picture dimensions must be between 1 and 31680 twips",
+                    ));
+                }
+                Ok(length)
+            })
+            .transpose()
+    };
+    let width = extent("width")?;
+    let height = extent("height")?;
+    publish(file, indices.len(), limits, |edit| {
+        for &index in indices {
+            edit.set_picture_extent(index, width, height)?;
+        }
+        Ok(())
+    })
+}
+
 pub(super) fn set_cells(
     file: &Rtf,
     targets: &[super::destination::Target],

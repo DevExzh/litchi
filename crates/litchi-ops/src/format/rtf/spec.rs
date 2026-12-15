@@ -676,12 +676,8 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
 
 /// Picture properties: the displayed extent and the native media format.
 pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
-    prop("width", ValueType::Length(LengthSpec::EXTENT), Access::READ),
-    prop(
-        "height",
-        ValueType::Length(LengthSpec::EXTENT),
-        Access::READ,
-    ),
+    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET),
+    prop("height", ValueType::Length(LengthSpec::EXTENT), READ_SET),
     prop("type", ValueType::Token(&PICTURE_TYPE), Access::READ),
 ];
 
@@ -1291,8 +1287,8 @@ const fn read_gap(element: &'static str) -> GapSpec {
 /// Elements the unified RTF writer sets: main-story paragraphs and runs, and
 /// the text of retained destination stories.
 pub(crate) const SETTABLE: &[&str] = &[
-    "p", "r", "tr", "tc", "header", "footer", "footnote", "endnote", "comment", "section",
-    "bookmark", "field", "toc", "tab",
+    "p", "r", "tr", "tc", "picture", "header", "footer", "footnote", "endnote", "comment",
+    "section", "bookmark", "field", "toc", "tab",
 ];
 /// Elements the unified RTF writer creates: paragraphs (under the body)
 /// and runs. The body itself is a parent, never added.
@@ -1519,7 +1515,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "picture",
         "native-picture-properties",
         PICTURE_EDITOR,
-        "picture extent and format are read-only",
+        "picture format is read-only. Width and height require a standalone body picture and exact dimensions at its existing scale",
     ),
     operation_gap(
         "remove",

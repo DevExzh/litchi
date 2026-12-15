@@ -524,12 +524,8 @@ pub(crate) fn set_with_limits<'p, 'v>(
             }
             return destination::publish_texts(file, targets.as_slice(), &props, limits);
         },
-        MutationTargets::Picture(_) => {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "RTF picture properties are read-only; replace or remove the picture",
-            )
-            .with_format(FileFormat::Rtf));
+        MutationTargets::Picture(indices) => {
+            return marks::set_pictures(file, indices.as_slice(), &props, limits);
         },
         MutationTargets::Mark(targets) => {
             return marks::set(file, targets.as_slice(), &props, limits);
