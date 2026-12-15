@@ -344,6 +344,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Spreadsheet conversions use less memory by sharing strings, grouping formatted XLS blanks and releasing formula trees earlier. The XLSB builder accepts ordered cell streams and validates output without retaining a second grid.
 - XLS readers keep numbers and shared-string indices in compact blocks and share repeated blank formats. Text, Markdown and conversion can walk cells without retaining expanded blocks.
 - Byte comparisons, hexadecimal conversion and XOR now live in `litchi-simd`. The public `litchi_core::simd` paths and the `hex_fmt!` and `hex_fmt_lower!` macros remain available through re-exports.
 - OpenDocument readers reuse verified namespace bindings and repeated attribute lists. Office XML readers borrow event data and skip unnecessary namespace scans. Spreadsheet writers avoid temporary strings when formatting cell references.
