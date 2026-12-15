@@ -26,6 +26,8 @@ use crate::sheet::model::{
 #[derive(Default)]
 struct RuleSources {
     to_xlsb: bool,
+    #[cfg(feature = "ods")]
+    to_ods: bool,
     validations: bool,
     formats: bool,
     filters: bool,
@@ -141,8 +143,8 @@ pub(in crate::sheet) fn read_for_ods(
     package: &Package,
     recorder: &mut Recorder<'_>,
     record_date: impl FnMut(u32),
-) -> Result<Workbook> {
-    read_workbook(package, FileFormat::Ods, recorder, record_date).map(|m| m.workbook)
+) -> Result<crate::sheet::ir::Model> {
+    read_workbook(package, FileFormat::Ods, recorder, record_date)
 }
 
 fn read_workbook(
@@ -180,6 +182,10 @@ fn read_workbook(
     }
     let mut rules = audit_extensions(package, recorder)?;
     rules.to_xlsb = target == FileFormat::Xlsb;
+    #[cfg(feature = "ods")]
+    {
+        rules.to_ods = target == FileFormat::Ods;
+    }
     if rules.formats {
         rules.dxfs = source
             .differential_formats()
@@ -244,7 +250,7 @@ fn read_workbook(
                 Reason::NotYetSupported,
             )?;
         }
-        if target == FileFormat::Xlsb {
+        if target == FileFormat::Xlsb || (cfg!(feature = "ods") && target == FileFormat::Ods) {
             storage.push(data);
         }
         workbook.sheets.push(sheet);
@@ -807,7 +813,7 @@ fn read_dimensions(
 
 /// Only expressions independent of the later name and link checks can
 /// release their trees while reading the grid.
-fn independent_formula(expr: &crate::sheet::formula::Expr) -> bool {
+pub(in crate::sheet) fn independent_formula(expr: &crate::sheet::formula::Expr) -> bool {
     use crate::sheet::formula::{Expr, Function, SheetScope, functions};
     let mut independent = true;
     expr.walk(&mut |node| {
@@ -905,6 +911,10 @@ fn read_sheet(
                 },
                 _ => (Value::Blank, None),
             };
+            #[cfg(feature = "ods")]
+            if rules.to_ods {
+                crate::sheet::ods::prepare_formula(data, row, column, &cell_value, &mut formula);
+            }
             if rules.to_xlsb
                 && cell_value != Value::Blank
                 && let Some(f) = &formula

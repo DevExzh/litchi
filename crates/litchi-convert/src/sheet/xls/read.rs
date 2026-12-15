@@ -1247,6 +1247,10 @@ fn read_sheet(
         if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx | FileFormat::Ods) && value == Value::Blank && formula.is_none() {
             runs.push(&mut sheet.cells, row, column, xf);
         } else {
+            #[cfg(feature = "ods")]
+            if target == FileFormat::Ods {
+                crate::sheet::ods::prepare_formula(runs, row, column, &value, &mut formula);
+            }
             // A blank cache must stay distinguishable from an ordinary
             // blank when the following stored position extends a run.
             if target == FileFormat::Xlsx && value != Value::Blank

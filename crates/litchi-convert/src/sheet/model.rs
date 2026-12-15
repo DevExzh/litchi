@@ -9,6 +9,8 @@ pub(crate) struct SheetStorage {
     pub(crate) blanks: Vec<(usize, u32)>,
     /// Already rendered scalar formulas for the XLSB compiler.
     pub(crate) binary_formulas: Vec<(usize, String)>,
+    #[cfg(feature = "ods")]
+    pub(crate) open_formulas: std::collections::HashMap<(u32, u32), String>,
 }
 
 impl SheetStorage {

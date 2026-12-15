@@ -486,12 +486,13 @@ fn row_cells(
                 range.map_or(u32::MAX, |r| r.first_column)
             };
             let mut run = 1;
-            if cell.formula.is_none() {
+            if cell.formula.is_none() && model.prepared_formula(cell).is_none() {
                 for c in &cells[1..] {
                     if c.column >= end
                         || c.column != col + run
                         || c.xf != cell.xf
                         || c.formula.is_some()
+                        || model.prepared_formula(c).is_some()
                         || !model.equal_values(&cell.value, &c.value)
                     {
                         break;

@@ -137,6 +137,7 @@ fn content(
         iso_dates,
         styles,
         sheet,
+        storage: storage.get(sheet),
         runs: storage.get(sheet).map_or(&[], |b| b.blanks.as_slice()),
     };
     let envelope = |start: &str, end: &str| {

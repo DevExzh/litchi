@@ -1046,3 +1046,44 @@ fn packed_blank_rows_preserve_repeats_merge_boundaries_and_extents() {
     let expanded = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
     assert_eq!(packed, expanded);
 }
+
+#[test]
+fn equal_caches_do_not_coalesce_adjacent_prepared_formulas() {
+    let mut sheet = Sheet::new("Equal");
+    for column in 0..4 {
+        let mut item = cell(0, column, 0, Value::Number(2.0));
+        if column == 1 || column == 2 {
+            item.formula = Some(Box::new(Formula {
+                expr: text::parse(if column == 1 { "1+1" } else { "4/2" }).unwrap(),
+                kind: FormulaKind::Normal,
+            }));
+        }
+        sheet.cells.push(item);
+    }
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let expected = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let mut storage = SheetStorage::default();
+    for item in &mut book.sheets[0].cells {
+        crate::sheet::ods::prepare_formula(
+            &mut storage,
+            item.row,
+            item.column,
+            &item.value,
+            &mut item.formula,
+        );
+    }
+    assert_eq!(storage.open_formulas.len(), 2);
+    let actual = write_with_page(
+        &book,
+        &Default::default(),
+        &[storage],
+        &mut Recorder::new(&options),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
