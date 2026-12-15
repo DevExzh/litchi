@@ -304,6 +304,13 @@ fn replacement(
     for attr in tag(xml, old)?.checked_attributes() {
         let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
         if allowed_attribute(name, attr.key.as_ref())
+            // The schema's compression states of an ordinary picture.
+            || (name == b"blip"
+                && attr.key.as_ref() == b"cstate"
+                && matches!(
+                    attr.value.as_ref(),
+                    b"email" | b"screen" | b"print" | b"hqprint" | b"none"
+                ))
             || (name == b"blip"
                 && scope.as_deref().is_some_and(|scope| {
                     let (resolved, local) = scope.resolve_attribute(attr.key);

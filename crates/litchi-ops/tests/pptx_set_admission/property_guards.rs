@@ -516,10 +516,15 @@ fn ordinary_gradient_pattern_and_picture_bullet_values_are_replaceable() {
             ),
         )
     };
+    let compressed = ["email", "screen", "print", "hqprint", "none"]
+        .map(|state| format!(r#"<a:blip r:embed="rId2" cstate="{state}"/>"#));
     for blip in [
         r#"<a:blip r:embed="rId2"/>"#,
         r#"<a:blip rel:embed="rId2"/>"#,
-    ] {
+    ]
+    .into_iter()
+    .chain(compressed.iter().map(String::as_str))
+    {
         let bytes = bullet(blip);
         for file in owners(&bytes) {
             let edited = file
