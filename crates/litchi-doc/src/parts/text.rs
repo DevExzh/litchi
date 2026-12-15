@@ -15,18 +15,19 @@ use std::sync::{Arc, OnceLock};
 /// Each substitution preserves UTF-16 character positions.
 #[must_use]
 pub fn plain_text_breaks(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains(['\x0b', '\x0c', '\x0e']) {
+    let Some(start) = text.find(['\x0b', '\x0c', '\x0e']) else {
         return std::borrow::Cow::Borrowed(text);
+    };
+    let mut output = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (offset, mark) in text[start..].match_indices(['\x0b', '\x0c', '\x0e']) {
+        let at = start + offset;
+        output.push_str(&text[copied..at]);
+        output.push(if mark == "\x0b" { '\n' } else { '\r' });
+        copied = at + 1;
     }
-    std::borrow::Cow::Owned(text.chars().map(plain_text_char).collect())
-}
-
-fn plain_text_char(c: char) -> char {
-    match c {
-        '\x0b' => '\n',
-        '\x0c' | '\x0e' => '\r',
-        other => other,
-    }
+    output.push_str(&text[copied..]);
+    std::borrow::Cow::Owned(output)
 }
 
 /// Display stored Word text in a paragraph, run or node. Manual, page,
@@ -140,7 +141,17 @@ impl TextExtractor {
     }
 
     fn from_units(units: &[u16]) -> Self {
-        Self::from_text(String::from_utf16_lossy(units), units.len())
+        #[cfg(target_endian = "little")]
+        let text = {
+            use zerocopy::IntoBytes as _;
+            encoding_rs::UTF_16LE
+                .decode_without_bom_handling(units.as_bytes())
+                .0
+                .into_owned()
+        };
+        #[cfg(target_endian = "big")]
+        let text = String::from_utf16_lossy(units);
+        Self::from_text(text, units.len())
     }
 
     fn from_text(text: String, units: usize) -> Self {
