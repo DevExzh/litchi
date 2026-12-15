@@ -4,7 +4,7 @@
 //! the concrete Pages package adapter. This module contains only semantic
 //! values that can safely cross the Pages facade.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use litchi_core::Position;
 
@@ -184,7 +184,7 @@ impl<'a> From<(SectionSelector<'a>, Template, Kind, Position)> for HeaderFooterS
 #[derive(Clone, PartialEq, Eq)]
 pub struct HeaderFooter {
     section_position: Position,
-    section_name: Option<Box<str>>,
+    section_name: Option<Arc<str>>,
     template: Template,
     kind: Kind,
     slot: Position,
@@ -211,8 +211,8 @@ impl HeaderFooter {
     /// Construct a semantic region from borrowed section-name and text input.
     ///
     /// The section name is optional because a native section may omit its
-    /// visible name. Text and the name are copied into exact-size boxed
-    /// strings; no lower-level package state is retained.
+    /// visible name. The region owns its text and shares its section name
+    /// across clones.
     #[must_use]
     pub fn new(
         section_position: Position,
@@ -222,7 +222,7 @@ impl HeaderFooter {
         slot: Position,
         text: impl Into<Box<str>>,
     ) -> Self {
-        Self::from_parts(
+        Self::with_shared_name(
             section_position,
             section_name.map(Into::into),
             template,
@@ -237,6 +237,24 @@ impl HeaderFooter {
     pub fn from_parts(
         section_position: Position,
         section_name: Option<Box<str>>,
+        template: Template,
+        kind: Kind,
+        slot: Position,
+        text: Box<str>,
+    ) -> Self {
+        Self::with_shared_name(
+            section_position,
+            section_name.map(Arc::from),
+            template,
+            kind,
+            slot,
+            text,
+        )
+    }
+
+    pub(crate) fn with_shared_name(
+        section_position: Position,
+        section_name: Option<Arc<str>>,
         template: Template,
         kind: Kind,
         slot: Position,

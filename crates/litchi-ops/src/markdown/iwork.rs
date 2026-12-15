@@ -56,7 +56,7 @@ fn pages(
     use litchi_pages::header_footer::Kind;
     let error = |e| leaf_error(LeafError::Pages(e), FileFormat::Pages);
     let mut attachments = package.body_attachments().map_err(error)?.iter().peekable();
-    let regions = package.header_footers().unwrap_or_default();
+    let regions = package.header_footer_regions().map_err(error)?;
     let mut regions = regions.iter().peekable();
     let mut utf16 = 0;
     let notes = if package.sections().iter().any(|section| {

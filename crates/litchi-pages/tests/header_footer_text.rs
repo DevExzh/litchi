@@ -1359,3 +1359,45 @@ fn public_transaction_types_are_send_sync_and_debug_redacted() -> TestResult {
     assert!(!debug.contains(DOCUMENT_MEMBER));
     Ok(())
 }
+
+#[test]
+fn many_slots_share_the_section_name_and_cached_slice() -> TestResult {
+    let long_name = "x".repeat(8192);
+    let named = rewrite_object_payload(
+        &build_fixture()?,
+        DOCUMENT_MEMBER,
+        FIRST_SECTION_IDENTIFIER,
+        |kind, _| Ok((kind, section_payload(&long_name, FIRST_TEMPLATES)?)),
+    )?;
+    let source = rewrite_member(&named, DOCUMENT_MEMBER, |archive| {
+        let ids: Vec<_> = (2000..6096).collect();
+        let mut template = object(60, TEMPLATE_MESSAGE_TYPE, template_payload(&ids, &[101]))?;
+        let mut references = ids.clone();
+        references.push(101);
+        add_graph_metadata(&mut template, &references, &[(&[1], &ids), (&[2], &[101])]);
+        *archive
+            .objects
+            .iter_mut()
+            .find(|o| o.archive_info.identifier == Some(60))
+            .unwrap() = template;
+        for id in ids {
+            archive.objects.push(object(
+                id,
+                STORAGE_MESSAGE_TYPE,
+                storage_payload("Heading")?,
+            )?);
+        }
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&source)?;
+    let regions = package.header_footer_regions()?;
+    assert_eq!(regions.len(), 4107);
+    let name = package.sections()[0].name().unwrap();
+    assert_eq!(name, long_name);
+    assert!(std::ptr::eq(regions, package.header_footer_regions()?));
+    for slot in &regions[..4096] {
+        assert!(std::ptr::eq(name, slot.section_name().unwrap()));
+        assert_eq!(slot.text(), "Heading");
+    }
+    Ok(())
+}

@@ -1535,3 +1535,50 @@ fn inline_text_boxes_are_read_at_the_body_anchor() {
             .starts_with("Inline text\n\n")
     );
 }
+
+#[test]
+fn page_number_preserves_both_sides_and_other_slots_on_reads() {
+    use litchi_pages::number_attachment::{
+        Target, TextNumberAttachmentKind, TextNumberAttachmentSettings,
+    };
+    use litchi_pages::{HeaderFooterSelector, Kind, Template, TextPosition};
+    let file = read("pages/basic.pages")
+        .set(
+            "/section[1]/header[1]",
+            props! { litchi_ops::Key::wire("text") => "Left Right" },
+        )
+        .unwrap()
+        .set(
+            "/section[1]/footer[3]",
+            props! { litchi_ops::Key::wire("text") => "Plain footer" },
+        )
+        .unwrap();
+    let package = litchi_pages::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let slot = HeaderFooterSelector::index(0, Template::First, Kind::Header, 0);
+    let mut edit = package
+        .edit_number_attachments(Target::HeaderFooter(slot))
+        .unwrap();
+    edit.insert(
+        TextPosition::from_utf16_index(5).unwrap(),
+        TextNumberAttachmentSettings::new(TextNumberAttachmentKind::PageNumber),
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let package = commit.package();
+    assert!(
+        package
+            .edit_header_footer_text(slot)
+            .unwrap()
+            .set("new")
+            .is_err()
+    );
+    let file = open_bytes(package.to_bytes().unwrap()).unwrap();
+    let check = |value: &str| {
+        for part in ["Left", "Right", "Plain footer"] {
+            assert!(value.contains(part), "{value}");
+        }
+    };
+    check(&file.text().unwrap());
+    #[cfg(feature = "markdown")]
+    check(&litchi_ops::markdown::ToMarkdown::to_markdown(&file).unwrap());
+}

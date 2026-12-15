@@ -939,52 +939,69 @@ impl package_metadata_codec::PackageMetadataVisitor for MetadataMatch<'_> {
     }
 }
 
+fn region_error(error: Error) -> PackageError {
+    match error {
+        Error::Limit {
+            observed, maximum, ..
+        } => PackageError::PayloadLimit {
+            observed: usize::try_from(observed).unwrap_or(usize::MAX),
+            limit: usize::try_from(maximum).unwrap_or(usize::MAX),
+        },
+        Error::Allocation { amount } => PackageError::Allocation { amount },
+        _ => PackageError::InvalidFormat(error.to_string()),
+    }
+}
+
 impl Package {
     /// List every rooted header/footer slot and its text.
     pub fn header_footers(&self) -> Result<Vec<HeaderFooter>, PackageError> {
         self.header_footer_regions().map(<[HeaderFooter]>::to_vec)
     }
 
-    pub(super) fn header_footer_regions(&self) -> Result<&[HeaderFooter], PackageError> {
+    /// Borrow the validated slots in section, template and slot order.
+    /// Object markers are retained in the slot text.
+    ///
+    /// # Errors
+    ///
+    /// A missing storage, inconsistent template or resource limit prevents
+    /// publication of the complete slot list.
+    pub fn header_footer_regions(&self) -> Result<&[HeaderFooter], PackageError> {
         if let Some(regions) = self.state.regions.get() {
             return Ok(regions);
         }
-        let mut budget = TransactionBudget::new(self)
-            .map_err(|error| PackageError::InvalidFormat(error.to_string()))?;
-        let records = discover_slots_with_budget(self, &mut budget)
-            .map_err(|error| PackageError::InvalidFormat(error.to_string()))?;
-        let mut values = Vec::new();
+        let mut budget = TransactionBudget::new(self).map_err(region_error)?;
+        let records = discover_slots(self, &mut budget, true).map_err(region_error)?;
         budget
-            .charge_discovery_allocation(records.len())
-            .map_err(|error| PackageError::InvalidFormat(error.to_string()))?;
+            .charge(
+                LimitKind::RetainedBytes,
+                records.len().saturating_mul(size_of::<HeaderFooter>()),
+            )
+            .map_err(region_error)?;
+        budget
+            .charge(LimitKind::Allocations, 1)
+            .map_err(region_error)?;
+        let mut values = Vec::new();
         values
             .try_reserve_exact(records.len())
             .map_err(|_| PackageError::Allocation {
                 amount: records.len(),
             })?;
         for record in records {
-            values.push(HeaderFooter::new(
-                Position::new(
-                    record
-                        .resolved
-                        .public
-                        .section()
-                        .as_position()
-                        .map_or(0, |p| p.get()),
-                ),
-                self.sections()
-                    .get(
-                        record
-                            .resolved
-                            .public
-                            .section()
-                            .as_position()
-                            .map_or(0, |p| p.get()),
-                    )
-                    .and_then(|section| section.name()),
-                record.resolved.public.template(),
-                record.resolved.public.kind(),
-                record.resolved.public.slot(),
+            let selector = record.resolved.public;
+            let position = selector
+                .section()
+                .as_position()
+                .ok_or_else(|| region_error(Error::InvalidSource))?;
+            let section = self
+                .sections()
+                .get(position.get())
+                .ok_or_else(|| region_error(Error::InvalidSource))?;
+            values.push(HeaderFooter::with_shared_name(
+                position,
+                section.shared_name(),
+                selector.template(),
+                selector.kind(),
+                selector.slot(),
                 record.text.into_boxed_str(),
             ));
         }
@@ -1101,7 +1118,7 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
     budget.charge(LimitKind::Allocations, edit.selector.retained_allocations())?;
     edit.source.validate().map_err(map_package_error)?;
     let records = discover_slots_with_budget(edit.source, &mut budget)?;
-    budget.charge(LimitKind::WireWork, records.len())?;
+    budget.charge(LimitKind::WireWork, 1)?;
     let selector = edit.resolved.ok_or(Error::InvalidSource)?;
     let before = edit.before.ok_or(Error::InvalidSource)?;
     let selected = records
@@ -1298,9 +1315,19 @@ fn discover_slots(
 ) -> Result<Vec<SlotRecord>, Error> {
     charge_catalog_census(source, budget)?;
     let section_ids = rooted_section_ids(source, budget)?;
+    if section_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     // Build once per walk. Only duplicate identifiers that the walk
     // actually selects can make a slot ambiguous.
     let components = source.state.source.components();
+    budget.charge(
+        LimitKind::ScratchBytes,
+        source.state.object_count.saturating_mul(size_of::<(
+            u64,
+            Option<(usize, &litchi_iwa_core::ArchiveObject)>,
+        )>()),
+    )?;
     let mut objects = HashMap::new();
     objects
         .try_reserve(source.state.object_count)
@@ -1318,8 +1345,7 @@ fn discover_slots(
         }
     }
     let lookup = |id, budget: &mut TransactionBudget| {
-        budget.charge(LimitKind::Components, components.len())?;
-        budget.charge(LimitKind::WireWork, components.len())?;
+        budget.charge(LimitKind::WireWork, 1)?;
         objects
             .get(&id)
             .copied()
@@ -1362,6 +1388,7 @@ fn discover_slots(
         )
         .map_err(map_section_error)?;
         budget.charge_section_report(section_payload.len(), section_report)?;
+        let section_refs = Declarations::index(section_object, budget)?;
         for (template, section_field, template_ref) in [
             (Template::First, 23, section.first_section_template_page()),
             (Template::Even, 24, section.even_section_template_page()),
@@ -1371,7 +1398,7 @@ fn discover_slots(
                 continue;
             };
             let template_id = template_ref.identifier().get();
-            validate_declared_reference(section_object, template_id, section_field, budget)?;
+            section_refs.require(template_id, section_field)?;
             let (_, template_object) = lookup(template_id, budget)?;
             let template_payload = unique_message(template_object, SECTION_TEMPLATE_MESSAGE_TYPE)?;
             let template_options = template_decode_options(source, template_payload, budget)?;
@@ -1387,6 +1414,7 @@ fn discover_slots(
                 )
                 .map_err(map_template_error)?;
             budget.charge_template_report(template_report)?;
+            let declared = Declarations::index(template_object, budget)?;
             for (kind, references) in [
                 (Kind::Header, template_snapshot.header_identifiers()),
                 (Kind::Footer, template_snapshot.footer_identifiers()),
@@ -1396,12 +1424,7 @@ fn discover_slots(
                     Kind::Footer => 2,
                 };
                 for (slot, storage_id) in references.enumerate() {
-                    validate_declared_reference(
-                        template_object,
-                        storage_id,
-                        template_field,
-                        budget,
-                    )?;
+                    declared.require(storage_id, template_field)?;
                     let (component_index, storage_object) = lookup(storage_id, budget)?;
                     let payload =
                         super::unique_text_payload(&storage_object.messages, nonzero(storage_id)?)
@@ -1423,13 +1446,10 @@ fn discover_slots(
                         return Err(Error::Verification);
                     }
                     budget.charge_text_validation(payload.len(), decoded.validation())?;
-                    let text = decoded.into_storage().text().to_owned();
+                    let text = decoded.into_storage().into_text();
                     if !allow_markers {
                         validate_authored(&text)?;
                     }
-                    // Preserve the component lookup charges of the selector.
-                    budget.charge(LimitKind::Components, components.len())?;
-                    budget.charge(LimitKind::WireWork, components.len())?;
                     let public = HeaderFooterSelector::new(
                         SectionSelector::index(section_index),
                         template,
@@ -1468,7 +1488,9 @@ fn rooted_section_ids(source: &Package, budget: &mut TransactionBudget) -> Resul
         source.state.source.limits(),
     )
     .map_err(map_package_error)?;
-    let body = refs.body.ok_or(Error::InvalidSource)?;
+    let Some(body) = refs.body else {
+        return Ok(Vec::new());
+    };
     let body_object = unique_object(source, body.get(), budget)?;
     let body_payload_bytes = body_object
         .messages
@@ -1502,10 +1524,11 @@ fn rooted_section_ids(source: &Package, budget: &mut TransactionBudget) -> Resul
         super::native_section_references(native, refs.initial_section, super::MAX_SECTIONS)
             .map_err(map_package_error)?;
     let mut identifiers = Vec::new();
+    let mut seen = HashSet::new();
     for reference in native {
         let identifier = reference.identifier.get();
-        budget.charge(LimitKind::WireWork, identifiers.len())?;
-        if identifiers.contains(&identifier) {
+        budget.charge(LimitKind::WireWork, 1)?;
+        if !seen.insert(identifier) {
             return Err(Error::InvalidSource);
         }
         budget.charge_discovery_allocation(1)?;
@@ -1558,7 +1581,7 @@ fn select_record<'a>(
         .as_position()
         .ok_or(Error::InvalidSource)?
         .get();
-    budget.charge(LimitKind::WireWork, records.len())?;
+    budget.charge(LimitKind::WireWork, 1)?;
     records
         .iter()
         .find(|record| {
@@ -1644,67 +1667,78 @@ fn unique_message(
     found.ok_or(Error::InvalidSource)
 }
 
-fn validate_declared_reference(
-    owner: &litchi_iwa_core::ArchiveObject,
-    target: u64,
-    expected_root_field: u32,
-    budget: &mut TransactionBudget,
-) -> Result<(), Error> {
-    if owner.archive_info.message_infos.len() != owner.messages.len() {
-        return Err(Error::InvalidSource);
-    }
-    let mut matches = 0usize;
-    for info in &owner.archive_info.message_infos {
-        budget.charge(
-            LimitKind::WireWork,
-            info.object_references
-                .len()
-                .saturating_add(info.data_references.len())
-                .saturating_add(info.field_infos.len()),
-        )?;
-        let aggregate = info
-            .object_references
-            .iter()
-            .filter(|identifier| **identifier == target)
-            .count();
-        matches = matches.saturating_add(aggregate);
-        if !info.field_infos.is_empty() {
-            let mut field_matches = 0usize;
-            for field in &info.field_infos {
-                budget.charge(
-                    LimitKind::WireWork,
-                    field
-                        .object_references
-                        .len()
-                        .saturating_add(field.data_references.len()),
-                )?;
-                let occurrences = field
-                    .object_references
-                    .iter()
-                    .filter(|identifier| **identifier == target)
-                    .count();
-                if occurrences != 0 && field.path.as_slice() != [expected_root_field] {
-                    return Err(Error::Refused(Refusal::UnsupportedDependency));
-                }
-                if field.data_references.contains(&target) {
-                    return Err(Error::Refused(Refusal::UnsupportedDependency));
-                }
-                field_matches = field_matches.saturating_add(occurrences);
+// A schema edge requires exactly one aggregate declaration. Field metadata
+// may be absent, but any declaration must be unique and in the same message.
+#[derive(Default)]
+struct Declaration {
+    owner: Option<usize>,
+    field: Option<(usize, u32)>,
+    duplicate: bool,
+    data: bool,
+}
+
+struct Declarations(HashMap<u64, Declaration>);
+
+impl Declarations {
+    fn index(
+        owner: &litchi_iwa_core::ArchiveObject,
+        budget: &mut TransactionBudget,
+    ) -> Result<Self, Error> {
+        if owner.archive_info.message_infos.len() != owner.messages.len() {
+            return Err(Error::InvalidSource);
+        }
+        let mut entries = HashMap::<u64, Declaration>::new();
+        for (index, info) in owner.archive_info.message_infos.iter().enumerate() {
+            let count = info
+                .field_infos
+                .iter()
+                .fold(info.object_references.len(), |n, field| {
+                    n.saturating_add(field.object_references.len())
+                        .saturating_add(field.data_references.len())
+                });
+            budget.charge(
+                LimitKind::WireWork,
+                count.saturating_add(info.field_infos.len()),
+            )?;
+            budget.charge(
+                LimitKind::ScratchBytes,
+                count.saturating_mul(size_of::<(u64, Declaration)>()),
+            )?;
+            entries
+                .try_reserve(count)
+                .map_err(|_| Error::Allocation { amount: count })?;
+            for &id in &info.object_references {
+                let entry = entries.entry(id).or_default();
+                entry.duplicate |= entry.owner.replace(index).is_some();
             }
-            // Native Pages producers sometimes emit unrelated FieldInfo
-            // records while leaving schema-declared references aggregate-only.
-            // The strict section/template codec already proved the target at
-            // `expected_root_field`; when any target-specific field metadata
-            // is present it must nevertheless be complete and exact.
-            if field_matches != 0 && field_matches != aggregate {
-                return Err(Error::InvalidSource);
+            for field in &info.field_infos {
+                let number = match field.path.as_slice() {
+                    [number] => *number,
+                    _ => 0,
+                };
+                for &id in &field.object_references {
+                    let entry = entries.entry(id).or_default();
+                    entry.duplicate |= entry.field.replace((index, number)).is_some();
+                }
+                for &id in &field.data_references {
+                    entries.entry(id).or_default().data = true;
+                }
             }
         }
+        Ok(Self(entries))
     }
-    if matches != 1 {
-        return Err(Error::InvalidSource);
+
+    fn require(&self, target: u64, expected: u32) -> Result<(), Error> {
+        let entry = self.0.get(&target).ok_or(Error::InvalidSource)?;
+        let owner = entry.owner.ok_or(Error::InvalidSource)?;
+        if entry.duplicate {
+            return Err(Error::InvalidSource);
+        }
+        if entry.data || entry.field.is_some_and(|field| field != (owner, expected)) {
+            return Err(Error::Refused(Refusal::UnsupportedDependency));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn reject_unattributed_storage_owners(
@@ -1730,13 +1764,13 @@ fn reject_unattributed_storage_owners(
                     );
                 for (objects, data) in references {
                     for target in objects {
-                        budget.charge(LimitKind::WireWork, records.len())?;
+                        budget.charge(LimitKind::WireWork, 1)?;
                         if storages.contains(target) && !edges.contains(&(owner, *target)) {
                             return Err(Error::Refused(Refusal::UnsupportedDependency));
                         }
                     }
                     for target in data {
-                        budget.charge(LimitKind::WireWork, records.len())?;
+                        budget.charge(LimitKind::WireWork, 1)?;
                         if storages.contains(target) {
                             return Err(Error::Refused(Refusal::UnsupportedDependency));
                         }
@@ -1769,7 +1803,7 @@ fn reject_metadata_storage_owners(
     let payload = payload.ok_or(Error::InvalidSource)?;
     budget.charge(
         LimitKind::WireWork,
-        payload.len().saturating_mul(records.len()),
+        payload.len().saturating_add(records.len()),
     )?;
     let mut visitor = MetadataOwnership {
         source,

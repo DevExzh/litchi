@@ -675,7 +675,7 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
         .prop("paragraphCount", count(paragraphs))
         .done();
     if regions {
-        for region in package.header_footers().unwrap_or_default() {
+        for region in package.header_footer_regions().unwrap_or_default() {
             let index = region.section_position().get();
             let Some(&section) = section_indices.get(index) else {
                 continue;
