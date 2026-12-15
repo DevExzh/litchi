@@ -511,6 +511,50 @@ fn admit_sheet_property(
     Ok((assignment, staged_bytes))
 }
 
+/// Font-size coercion rounds to an EMU. Check the authored value first,
+/// including digits too small to survive conversion to a floating point number.
+fn exact_font_size(value: &PropValue<'_>) -> bool {
+    let points = match value {
+        PropValue::Number(points) => *points,
+        PropValue::Text(text) => {
+            let text = text.trim();
+            let number = match text.split_at_checked(text.len().saturating_sub(2)) {
+                Some((n, unit)) if unit.eq_ignore_ascii_case("pt") => n.trim_end(),
+                _ => text,
+            };
+            let Ok(points) = number.parse::<f64>() else {
+                return false;
+            };
+            let (mantissa, exponent) = match number.split_once(['e', 'E']) {
+                Some((mantissa, exp)) => {
+                    let Ok(exp) = exp.parse::<i64>() else {
+                        return false;
+                    };
+                    (mantissa, exp)
+                },
+                None => (number, 0),
+            };
+            let decimals = mantissa.split_once('.').map_or(0, |(_, f)| f.len());
+            let zeros = mantissa
+                .bytes()
+                .rev()
+                .filter(|b| *b != b'.')
+                .take_while(|b| *b == b'0')
+                .count();
+            if (decimals as i64 - zeros as i64).saturating_sub(exponent) > 2 {
+                return false;
+            }
+            points
+        },
+        PropValue::Length(length) => {
+            return length.emu() % 635 == 0 && (20..=8191).contains(&(length.emu() / 635));
+        },
+        // Integer inputs are exact in the registry's admitted range.
+        _ => return true,
+    };
+    (1.0..=409.55).contains(&points) && (points * 20.0).round() / 20.0 == points
+}
+
 fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellPlan> {
     let mut assignment = CellAssignment::Noop;
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
@@ -521,6 +565,14 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
+        if matches!(entry.access, Access::Set(CellSetter::FontSize)) && !exact_font_size(value) {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "XLS font size must be 1 through 409.55 points in steps of 0.05",
+            )
+            .with_property_wire("font.size")
+            .with_format(FileFormat::Xls));
+        }
         // The shared Scalar registry preserves an exact integer only through
         // i64. BIFF8 also has an exact IEEE number domain, so retain the
         // unsigned values that round-trip through f64 (including 2^63) while

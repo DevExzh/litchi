@@ -784,3 +784,47 @@ fn an_explicit_format_takes_precedence_over_its_builtin_id_in_a_dump() {
         );
     }
 }
+
+#[test]
+fn font_size_must_fit_exactly_before_emu_rounding() {
+    use litchi_ops::{Key, PropValue};
+    let bytes = fixture();
+    let file = open_owner(&bytes, true);
+    let path = "/Data/A1";
+    for value in [
+        PropValue::from("0.99999pt"),
+        "1.00001pt".into(),
+        "1.04999pt".into(),
+        "409.55001pt".into(),
+        "1.00000000000000000001pt".into(),
+        "10.0001e-1pt".into(),
+        0.99999.into(),
+        1.00001.into(),
+        409.55001.into(),
+    ] {
+        let err = file
+            .set(
+                path,
+                Props::new()
+                    .with(Key::wire("strike"), true)
+                    .with(Key::wire("font.size"), value),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("font.size"));
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+    for (value, expected) in [
+        ("1pt", "1pt"),
+        ("409.55000PT", "409.55pt"),
+        ("105e-2", "1.05pt"),
+    ] {
+        let changed = file
+            .set(path, Props::new().with(Key::wire("font.size"), value))
+            .unwrap();
+        assert_eq!(
+            rendered(&changed, path, "font.size").as_deref(),
+            Some(expected)
+        );
+    }
+}
