@@ -126,7 +126,6 @@ impl Parser {
         let mut label_bytes = 0usize;
         let mut reader = NsReader::from_str(xml_content);
         reader.config_mut().expand_empty_elements = true;
-        let mut buf = Vec::new();
         let mut elements: Vec<Option<OrderElement>> = Vec::new();
 
         // Stack to track nested elements
@@ -152,10 +151,9 @@ impl Parser {
         let mut foreign: Vec<bool> = Vec::new();
 
         loop {
-            let (namespace, event) =
-                reader.read_resolved_event_into(&mut buf).map_err(|error| {
-                    Error::InvalidFormat(format!("invalid ODF document XML: {error}"))
-                })?;
+            let (namespace, event) = reader.read_resolved_event().map_err(|error| {
+                Error::InvalidFormat(format!("invalid ODF document XML: {error}"))
+            })?;
             match event {
                 Event::Start(ref e) => {
                     document_depth = document_depth.checked_add(1).ok_or_else(|| {
@@ -170,7 +168,6 @@ impl Parser {
                         citation_depth += 1;
                         try_push(&mut pushed, false, "ODT ordered-element push stack")?;
                         try_push(&mut foreign, false, "ODT ordered-element shape stack")?;
-                        buf.clear();
                         continue;
                     }
                     if display.is_some()
@@ -381,7 +378,6 @@ impl Parser {
                     foreign.pop();
                     if citation_depth > 0 {
                         citation_depth -= 1;
-                        buf.clear();
                         continue;
                     }
                     let tag_name = canonical_element_name(
@@ -520,7 +516,6 @@ impl Parser {
                 Event::Eof => break,
                 _ => {},
             }
-            buf.clear();
         }
 
         if document_depth != 0 || !element_stack.is_empty() || table_depth != 0 || list_depth != 0 {

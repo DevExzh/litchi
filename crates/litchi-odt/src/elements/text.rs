@@ -3577,8 +3577,12 @@ fn validate_text_block_attributes<R: TextAttributeResolver + ?Sized>(
     resolver: &R,
     source: &BytesStart<'_>,
 ) -> Result<()> {
+    if source.attributes_raw().trim_ascii().is_empty() {
+        return Ok(());
+    }
     let mut discarded_names = Vec::new();
-    for attribute in source.attributes() {
+    let mut attributes = source.attributes().peekable();
+    while let Some(attribute) = attributes.next() {
         let attribute = attribute.map_err(|error| {
             Error::InvalidFormat(format!("invalid ODF text attribute: {error}"))
         })?;
@@ -3586,6 +3590,20 @@ fn validate_text_block_attributes<R: TextAttributeResolver + ?Sized>(
             continue;
         }
         let (namespace, local_name) = resolver.resolve_attribute(attribute.key)?;
+        // A lone attribute cannot collide after namespace prefix
+        // normalization. Check the binding and value without allocating
+        // a canonical name solely for the duplicate check.
+        if discarded_names.is_empty()
+            && attributes.peek().is_none()
+            && !matches!(namespace, ResolveResult::Unknown(_))
+        {
+            let _value = attribute
+                .decoded_and_normalized_value(XmlVersion::Implicit1_0, resolver.decoder())
+                .map_err(|error| {
+                    Error::InvalidFormat(format!("invalid ODF text attribute value: {error}"))
+                })?;
+            return Ok(());
+        }
         let local_name = std::str::from_utf8(local_name.as_ref()).map_err(|_error| {
             Error::InvalidFormat("non-UTF-8 ODF text attribute name".to_string())
         })?;

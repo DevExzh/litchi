@@ -221,7 +221,12 @@ impl ListCounters {
                 let first = level.saturating_sub(current.display.max(1)) + 1;
                 let mut separator = "";
                 for i in first..=level {
-                    let Some(part) = style.levels.get(&i) else {
+                    let part = if i == level {
+                        Some(current)
+                    } else {
+                        style.levels.get(&i)
+                    };
+                    let Some(part) = part else {
                         if !style.outline {
                             write!(text, "{separator}{}", self.value(i)?).ok()?;
                             separator = ".";
@@ -459,11 +464,13 @@ pub struct ListStyles<'a> {
 
 impl<'a> ListStyles<'a> {
     pub(crate) fn needed(content: &str) -> bool {
-        use memchr::memmem::find;
+        use crate::elements::xml::possible_element;
         let bytes = content.as_bytes();
-        find(bytes, b"list-item").is_some()
-            || find(bytes, b"numbered-paragraph").is_some()
-            || find(bytes, b":outline-level").is_some()
+        // Outline configurations in automatic styles can mention
+        // text:outline-level even when there are no headings.
+        possible_element(bytes, [b":list", b"<list"])
+            || memchr::memmem::find(bytes, b"numbered-paragraph").is_some()
+            || possible_element(bytes, [b":h", b"<h"])
     }
 
     /// Read the list styles used by a flat or packaged text document.
@@ -701,13 +708,13 @@ impl<'a> ListStyles<'a> {
     }
 
     fn resolve(&mut self, id: usize, level: usize) {
+        let properties = &mut self.styles[id].levels;
+        if self.pending.is_empty() || properties.contains_key(&level) {
+            return;
+        }
         let Some((source, remainder)) = self.pending.get_mut(&id) else {
             return;
         };
-        let properties = &mut self.styles[id].levels;
-        if properties.contains_key(&level) {
-            return;
-        }
         while let Some(at) = memchr::memmem::find(remainder.as_bytes(), b"<text:") {
             let rest = &remainder[at..];
             *remainder = &rest[6..];
@@ -1017,6 +1024,22 @@ impl<'a> Numbering<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbering_scan_does_not_confuse_style_metadata_with_blocks() {
+        assert!(!ListStyles::needed(
+            r#"<text:heading-ref text:outline-level="1"/><text:list-style/><text:p>Body</text:p>"#
+        ));
+        for content in [
+            "<t:h />",
+            "<h />",
+            "<other:list>",
+            "<list/>",
+            "<t:numbered-paragraph>",
+        ] {
+            assert!(ListStyles::needed(content));
+        }
+    }
 
     #[test]
     fn linear_continuations_only_build_an_index_when_forked() {

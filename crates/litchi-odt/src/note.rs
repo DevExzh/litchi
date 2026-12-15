@@ -216,6 +216,15 @@ impl Note {
     }
 }
 
+// Text chunks are validated on append. A text control can add only
+// spaces, a tab or a line break, so the old prefix needs no new scan.
+fn check_control_length(body: &str) -> Result<()> {
+    if body.len() > MAX_NOTE_TEXT_BYTES {
+        return Err(Error::InvalidFormat("invalid note body".into()));
+    }
+    Ok(())
+}
+
 fn validate_note_text(value: &str, context: &str) -> Result<()> {
     if value.len() > MAX_NOTE_TEXT_BYTES
         || value.chars().any(|character| {
@@ -408,7 +417,7 @@ impl Notes {
                                 && note.skip_body_depth.is_none()
                             {
                                 append_text_control(reader, element, &mut note.note.body)?;
-                                validate_note_text(&note.note.body, "note body")?;
+                                check_control_length(&note.note.body)?;
                             }
                         }
                     }
@@ -466,7 +475,7 @@ impl Notes {
                             && note.skip_body_depth.is_none()
                         {
                             append_text_control(reader, element, &mut note.note.body)?;
-                            validate_note_text(&note.note.body, "note body")?;
+                            check_control_length(&note.note.body)?;
                         }
                     }
                 }

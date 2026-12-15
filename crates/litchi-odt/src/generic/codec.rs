@@ -145,13 +145,15 @@ fn validate_flat_document_inner(
     };
     loop {
         event_budget.event(depth, &mut maximum_depth)?;
-        let (namespace, event) = reader.read_resolved_event().map_err(|error| {
+        // Scope tracking and XML limits apply to every token. Only start
+        // and empty tags need their namespace resolved for validation.
+        let event = reader.read_event().map_err(|error| {
             crate::core::map_resolved_reader_error(error, "invalid flat OpenDocument XML")
         })?;
         match event {
             Event::Start(element) => {
                 let is_office = crate::elements::xml::normalized_namespace_matches(
-                    &namespace,
+                    &reader.resolver().resolve_element(element.name()).0,
                     OFFICE_NAMESPACE,
                     "flat OpenDocument",
                 )?;
@@ -178,7 +180,7 @@ fn validate_flat_document_inner(
             },
             Event::Empty(element) => {
                 let is_office = crate::elements::xml::normalized_namespace_matches(
-                    &namespace,
+                    &reader.resolver().resolve_element(element.name()).0,
                     OFFICE_NAMESPACE,
                     "flat OpenDocument",
                 )?;
