@@ -7,7 +7,7 @@ use litchi_core::Metadata;
 use litchi_markdown::LineBreakStyle;
 use litchi_markdown::{MarkdownOptions, escape};
 
-#[cfg(any(feature = "yaml", feature = "odp"))]
+#[cfg(any(feature = "yaml", feature = "odp", feature = "ppt"))]
 use crate::view::presentation::Inner;
 use crate::view::presentation::Slide;
 use crate::{PresentationView, Result};
@@ -34,6 +34,43 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     } else {
         String::new()
     };
+
+    #[cfg(feature = "ppt")]
+    if let Inner::Ppt(ppt) = view.inner()
+        && let Some(deck) = ppt.powerpoint95()
+    {
+        ppt.check_source()?;
+        let mut out = metadata_md;
+        for slide in deck.slides() {
+            if slide.number() > 1 {
+                out.push_str("\n\n---\n\n");
+            }
+            let title = slide
+                .texts()
+                .iter()
+                .position(|s| s.role() == litchi_ppt::powerpoint95::TextRole::Title);
+            write_slide_heading(
+                &mut out,
+                slide.number(),
+                &slide.title().unwrap_or("").replace('\n', " "),
+                options,
+            );
+            out.push_str("\n\n");
+            for (index, shape) in slide.texts().iter().enumerate() {
+                if Some(index) != title && !shape.text().trim().is_empty() {
+                    write_slide_text(&mut out, &shape.text().replace('\n', "\r"), options);
+                    out.push_str("\n\n");
+                }
+            }
+            if let Some(notes) = slide.notes_text() {
+                out.push_str("## Speaker notes\n\n");
+                write_slide_text(&mut out, &notes, options);
+                out.push_str("\n\n");
+            }
+        }
+        ppt.check_source()?;
+        return Ok(out);
+    }
 
     // Use the fast path that extracts text without shape parsing, which is
     // significantly faster for PPT files.

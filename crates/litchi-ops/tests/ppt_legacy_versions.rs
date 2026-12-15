@@ -202,7 +202,7 @@ fn capabilities_report_the_read_only_surface() {
         assert!(capabilities.verb(Verb::View).is_supported());
         assert!(capabilities.view(Mode::Text).is_supported());
         assert!(!capabilities.view(Mode::Annotated).is_supported());
-        assert_eq!(capabilities.elements().count(), 4);
+        assert_eq!(capabilities.elements().count(), 7);
         #[cfg(feature = "conversion")]
         assert!(capabilities.verb(Verb::Export).is_supported());
     }
@@ -434,4 +434,87 @@ fn a_signed_powerpoint_95_presentation_refuses_signature_removal() {
         assert!(!target.exists());
     }
     assert_eq!(std::fs::read(&path).unwrap(), signed);
+}
+
+#[test]
+fn legacy_titles_placeholders_and_formatted_runs_are_queryable() {
+    for file in owners(FIXTURE) {
+        let slide = file.get("/slide[1]").unwrap();
+        let view = serde_json::to_value(slide.view()).unwrap();
+        assert_eq!(view["format"]["title"], "eRA Operations");
+        let title = file.get("/slide[1]/placeholder[1]").unwrap();
+        let view = serde_json::to_value(title.view()).unwrap();
+        assert_eq!(view["format"]["placeholderType"], "CenterTitle");
+        assert_eq!(
+            file.query("placeholder")
+                .unwrap()
+                .collect::<litchi_ops::Result<Vec<_>>>()
+                .unwrap()
+                .len(),
+            7
+        );
+        let run = file.get("/slide[1]/shape[1]/paragraph[1]/run[1]").unwrap();
+        assert_eq!(
+            run.view().text().unwrap().as_deref(),
+            Some("eRA Operations")
+        );
+        let view = serde_json::to_value(run.view()).unwrap();
+        assert_eq!(view["format"]["font.latin"], "Times New Roman");
+        assert_eq!(
+            file.query("run")
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .positional_path()
+                .to_string(),
+            run.positional_path().to_string()
+        );
+    }
+    for file in owners(POWERPOINT_4_MACINTOSH) {
+        let run = file.get("/slide[1]/shape[1]/paragraph[1]/run[2]").unwrap();
+        assert_eq!(
+            run.view().text().unwrap().as_deref(),
+            Some("3D Scientific Information")
+        );
+        let view = serde_json::to_value(run.view()).unwrap();
+        assert_eq!(view["format"]["bold"], true);
+        assert_eq!(view["format"]["underline"], "single");
+    }
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn speaker_notes_follow_their_slide_in_markdown() {
+    use litchi_markdown::ToMarkdown as _;
+    for file in owners(NOTES_FIXTURE) {
+        let md = file.to_markdown().unwrap();
+        assert!(md.contains("## Speaker notes"));
+        assert!(md.contains("Mailing Address"));
+    }
+}
+
+#[cfg(all(feature = "conversion", feature = "odp"))]
+#[test]
+fn legacy_text_exports_to_impress() {
+    for fixture in [POWERPOINT_4_MACINTOSH, NOTES_FIXTURE] {
+        for file in owners(fixture) {
+            let converted = file.convert_to(litchi_core::FileFormat::Odp).unwrap();
+            let odp = litchi_ops::open_bytes(converted.output).unwrap();
+            assert_eq!(
+                odp.presentation().unwrap().slide_count().unwrap(),
+                file.presentation().unwrap().slide_count().unwrap()
+            );
+            if fixture == NOTES_FIXTURE {
+                assert!(
+                    converted
+                        .report
+                        .converted(litchi_convert::Category::SpeakerNotes)
+                        > 0
+                );
+            } else {
+                assert!(odp.text().unwrap().contains("Tools for Publishing"));
+            }
+        }
+    }
 }

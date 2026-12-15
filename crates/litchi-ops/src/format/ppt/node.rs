@@ -121,12 +121,12 @@ impl<'f> Node<'f> {
     }
 
     /// Construct a shape under `parent_steps`.
-    pub(crate) fn legacy_shape(file: &'f Ppt, slide: usize, index: usize) -> Self {
+    pub(crate) fn legacy_shape(file: &'f Ppt, slide: usize, index: usize, kind: Kind) -> Self {
         Self::element_node(
             file,
             &[PathStep::at(Kind::Slide.name(), Position::new(slide))],
             PathStep::at(Kind::Shape.name(), Position::new(index)),
-            Element::LegacyShape { slide, index },
+            Element::Legacy(super::legacy::Text::shape(slide, index, kind)),
         )
     }
 
@@ -381,6 +381,11 @@ impl<'f> Node<'f> {
     /// The shape name (`wzName`), or a picture's file name when it has none.
     #[must_use]
     pub fn shape_name(&self) -> Option<&str> {
+        if let Some(Element::Legacy(text)) = self.element_item()
+            && matches!(text.kind, Kind::Shape | Kind::Placeholder)
+        {
+            return text.source(self.file)?.placeholder_name();
+        }
         self.shape().and_then(shape_name)
     }
 
@@ -425,6 +430,15 @@ impl<'f> Node<'f> {
                 ElementKind::Title
             },
             (Item::Shape(_), Some(ShapeEnum::Placeholder(_))) => ElementKind::Placeholder,
+            (Item::Element(element), _)
+                if let Element::Legacy(text) = &**element
+                    && matches!(text.kind, Kind::Shape | Kind::Placeholder)
+                    && text
+                        .source(self.file)
+                        .is_some_and(|s| s.role() == litchi_ppt::powerpoint95::TextRole::Title) =>
+            {
+                ElementKind::Title
+            },
             _ => self.element().element_kind(),
         }
     }
@@ -585,7 +599,7 @@ enum PropKind<'a> {
     Text(Cow<'a, str>),
     /// A paragraph, whose text is its node text, not a property.
     Paragraph(visual::ParagraphStyle),
-    LegacySlide(usize),
+    LegacySlide(&'a litchi_ppt::powerpoint95::Slide),
     Slide {
         number: usize,
         slide_id: u32,
@@ -620,8 +634,13 @@ impl<'a> Props<'a> {
                 slide_count: node.file.slide_count()?,
                 size: node.file.slide_dimensions()?,
             },
-            Item::Slide(slide) if node.file.powerpoint95().is_some() => {
-                PropKind::LegacySlide(slide.position + 1)
+            Item::Slide(slide) if let Some(legacy) = node.file.powerpoint95() => {
+                PropKind::LegacySlide(
+                    legacy
+                        .slides()
+                        .get(slide.position)
+                        .ok_or_else(|| missing_slide(slide.position))?,
+                )
             },
             Item::Slide(slide) => {
                 let selected = node
@@ -728,8 +747,13 @@ impl<'a> Props<'a> {
     /// Read one property by its static table index.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match &self.kind {
-            PropKind::LegacySlide(number) => {
-                (Kind::Slide.spec().props.get(index)?.name == "slideNumber").then(|| count(*number))
+            PropKind::LegacySlide(slide) => match Kind::Slide.spec().props.get(index)?.name {
+                "slideNumber" => Some(count(slide.number())),
+                "title" => slide.title().map(|title| Value::Text(Cow::Borrowed(title))),
+                "notes" => slide
+                    .notes_text()
+                    .map(|notes| Value::Text(Cow::Owned(notes))),
+                _ => None,
             },
             PropKind::Root {
                 slide_count,
