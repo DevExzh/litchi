@@ -707,3 +707,27 @@ fn a_missing_stylesheet_does_not_multiply_a_shared_doc_property_group() {
         Err(litchi_doc::Error::Corrupted(reason)) if reason.starts_with("CLX offset")
     ));
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_view_materializes_each_body_paragraph_only_once() {
+    // Include a high byte so the lexer uses the Latin-1 transport view.
+    let count = 2048;
+    let mut source = br"{\rtf1\ansi ".to_vec();
+    for _ in 0..count {
+        source.extend_from_slice(b"caf\xe9\\par ");
+    }
+    source.push(b'}');
+    let file = litchi_ops::open_bytes(source).unwrap();
+    let document = file.document().unwrap();
+    let (_, bytes) = allocation_measure(|| {
+        let elements = document.elements().unwrap();
+        assert_eq!(elements.len(), count);
+    });
+    // Allow one boxed paragraph, its small run vector and the element list.
+    // A second collection of full native paragraphs would exceed this.
+    let per_paragraph = size_of::<litchi_rtf::ParagraphContent<'_>>()
+        + 4 * size_of::<litchi_rtf::Run<'_>>()
+        + 256;
+    assert!(bytes <= count * per_paragraph, "requested {bytes} bytes");
+}
