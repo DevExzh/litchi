@@ -12,7 +12,7 @@ use crate::error::Result;
 use std::collections::BTreeMap;
 use std::collections::btree_map::{self, Entry};
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A cell's `(row, column)`.
 type Position = (u32, u32);
@@ -24,7 +24,7 @@ pub(super) enum Chunk {
     Blanks {
         row: u16,
         first: u16,
-        formats: Box<[[u8; 2]]>,
+        formats: Arc<[[u8; 2]]>,
         cells: OnceLock<Box<[Cell]>>,
         // A shared lookup may have filled the cache. Only a mutable
         // lookup can make a stored XF or value differ from the packed run.
@@ -224,14 +224,23 @@ impl CellMap {
             if let Some(Chunk::Cells(cells)) = chunks.last_mut() {
                 cells.shrink_to_fit();
             }
+            // Entire bands of formatted rows often repeat the same XF list.
+            // Share only the immutable wire data. Each row keeps its own
+            // decoded cells, including any replacement of a blank.
+            let formats = match chunks.last() {
+                Some(Chunk::Blanks {
+                    formats: previous, ..
+                }) if **previous == *formats => Arc::clone(previous),
+                _ => Arc::from(formats),
+            };
+            *len += formats.len();
             chunks.push(Chunk::Blanks {
                 row,
                 first,
-                formats: formats.into(),
+                formats,
                 cells: OnceLock::new(),
                 modified: false,
             });
-            *len += formats.len();
         }
         true
     }
@@ -494,6 +503,31 @@ mod tests {
         map.values()
             .map(|cell| (position(cell), format!("{:?}", cell.value())))
             .collect()
+    }
+
+    #[test]
+    fn repeated_formats_share_storage_but_replacements_are_local() {
+        let mut map = CellMap::default();
+        let formats = [[3, 0]; 32];
+        assert!(map.append_blanks(4, 1, &formats));
+        assert!(map.append_blanks(5, 0, &formats));
+        let CellMap::Packed { chunks, .. } = &map else {
+            panic!("expected packed rows");
+        };
+        let [
+            Chunk::Blanks { formats: first, .. },
+            Chunk::Blanks {
+                formats: second, ..
+            },
+        ] = chunks.as_slice()
+        else {
+            panic!("expected two blank ranges");
+        };
+        assert!(Arc::ptr_eq(first, second));
+        map.insert(cell(4, 1, 42.0));
+        assert_eq!(map.get((4, 1)).unwrap().value(), &CellValue::Float(42.0));
+        assert_eq!(map.get((5, 0)).unwrap().value(), CellValue::EMPTY);
+        assert_eq!(map.get((5, 0)).unwrap().xf_index(), 3);
     }
 
     #[test]

@@ -410,6 +410,7 @@ impl<R: Read + Seek> Reader<R> {
         let mut remaining_data_validations: Option<usize> = None;
 
         let mut previous_cell = false;
+        let mut validated_blank_formats = None;
         while let Some(record_result) = records_iter.next() {
             let record = record_result?;
             if record.kind().get() == 0x0809 {
@@ -1057,8 +1058,16 @@ impl<R: Read + Seek> Reader<R> {
                 0x00BE => { // MulBlank
                     let (row, first, formats) = CellRecord::packed_blanks(record.payload())?;
                     if S::KEEP_BLANK_RANGES && worksheet.append_blank_range(row, first, formats) {
-                        for &xf in formats {
-                            formatting.check_cell_xf(u16::from_le_bytes(xf), u32::from(row), tolerance);
+                        // The XF table is immutable throughout this sheet. Only
+                        // reuse clean checks, since each repair names its row.
+                        if validated_blank_formats != Some(formats) {
+                            let before = tolerance.total();
+                            for &xf in formats {
+                                formatting.check_cell_xf(u16::from_le_bytes(xf), u32::from(row), tolerance);
+                            }
+                            if tolerance.total() == before {
+                                validated_blank_formats = Some(formats);
+                            }
                         }
                         continue;
                     }
