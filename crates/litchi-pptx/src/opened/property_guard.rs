@@ -61,7 +61,12 @@ fn slot<'a>(parent: &[u8], name: &'a [u8], ns: Namespace) -> Option<&'a [u8]> {
         | (b"fontScheme", b"majorFont" | b"minorFont")
         | (b"majorFont" | b"minorFont", b"latin" | b"ea" | b"cs") => name,
         (b"clrScheme", key) if theme_color(key) => key,
-        (p, c) if theme_color(p) && color(c) => b"color",
+        (p, c) if (theme_color(p) || matches!(p, b"solidFill" | b"highlight")) && color(c) => {
+            b"color"
+        },
+        (b"spPr", b"prstGeom" | b"custGeom") => b"geometry",
+        (b"lnSpc" | b"spcBef" | b"spcAft", b"spcPct" | b"spcPts") => b"spacing",
+        (b"buBlip", b"blip") => name,
         (b"sp" | b"pic" | b"cxnSp" | b"grpSp", b"spPr" | b"grpSpPr") => b"spPr",
         (b"sp" | b"tc" | b"cxnSp", b"txBody")
         | (b"tc", b"tcPr")
@@ -221,10 +226,40 @@ fn tag<'a>(xml: &'a [u8], node: &Node) -> Result<BytesStart<'a>> {
     }
 }
 
+/// A new value must occupy the same recognized property slot in the scope
+/// where it will be inserted. A cleared slot has only the outgoing value.
+pub(super) fn change(
+    xml: &[u8],
+    parent: &[u8],
+    old: Option<&Node>,
+    new: Option<&[u8]>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<()> {
+    let previous = old
+        .map(|n| slot(parent, n.local(xml), Drawing).ok_or_else(ambiguous))
+        .transpose()?;
+    if let Some(new) = new {
+        let value = root(new)?;
+        let next = slot(parent, value.local(new), Drawing).ok_or_else(ambiguous)?;
+        if previous.is_some_and(|p| p != next) {
+            return Err(ambiguous());
+        }
+        if let Some(scope) = inherited
+            && !member(new, &value, scope, Drawing)?
+        {
+            return Err(ambiguous());
+        }
+    }
+    if let Some(old) = old {
+        replacement(xml, old, new, inherited)?;
+    }
+    Ok(())
+}
+
 /// Validate the outgoing physical subtree before splicing its replacement.
 /// Unknown data may pass through only verbatim on its original owner. A
 /// namespace declaration is never a disposable formatting attribute.
-pub(super) fn replacement(
+fn replacement(
     xml: &[u8],
     old: &Node,
     new: Option<&[u8]>,
@@ -278,7 +313,15 @@ pub(super) fn replacement(
     };
     let mut remaining = preserved.as_slice();
     let mut cursor = old.open_end;
+    let mut slots = Vec::new();
     for kid in children(xml, old)? {
+        if let Some(key) = slot(name, kid.local(xml), Drawing) {
+            if slots.contains(&key) {
+                // A duplicate inside a discarded value is opaque content.
+                return Err(opaque());
+            }
+            slots.push(key);
+        }
         whitespace(&xml[cursor..kid.span.start])?;
         cursor = kid.span.end;
         let raw = &xml[kid.span.clone()];
@@ -408,5 +451,11 @@ pub(crate) fn theme(xml: &[u8], local: &[u8], fragment: &[u8]) -> Result<()> {
     for child in scheme.properties()? {
         resolve(xml, &child, Some(&scope), Drawing)?;
     }
-    replacement(xml, &scheme.node, Some(fragment), Some(&scheme.inherited))
+    change(
+        xml,
+        b"themeElements",
+        Some(&scheme.node),
+        Some(fragment),
+        Some(&scheme.inherited),
+    )
 }

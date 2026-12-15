@@ -1726,9 +1726,13 @@ fn rewrite_scoped_properties(
             _ => false,
         };
         if !same {
-            if let Some(old) = existing {
-                guard::replacement(element, old, change.bytes.as_deref(), child_scope.as_ref())?;
-            }
+            guard::change(
+                element,
+                node.local(element),
+                existing,
+                change.bytes.as_deref(),
+                child_scope.as_ref(),
+            )?;
             pending.push(change);
         }
     }
@@ -1821,6 +1825,12 @@ fn rewrite_scoped_rpr(
     properties: &TextProperties<'_>,
     scope: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
+    // A property block can rebind the prefix of its enclosing run.
+    let prefix = if scope.is_some() {
+        root(element)?.prefix(element)
+    } else {
+        prefix
+    };
     let size;
     let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
     if let Some(bold) = properties.bold {

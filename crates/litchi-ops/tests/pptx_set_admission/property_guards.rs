@@ -180,3 +180,47 @@ fn recognized_children_cannot_hide_opaque_attributes_or_data() {
         }
     }
 }
+
+#[test]
+fn insertions_inherit_the_selected_property_block_namespace() {
+    for (prefix, declaration) in [("q:", "xmlns:q"), ("", "xmlns")] {
+        let binding = format!(
+            r#"{declaration}="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:a="urn:vendor""#
+        );
+        for mark in [false, true] {
+            let tag = if mark { "endParaRPr" } else { "rPr" };
+            let element = format!("<{prefix}{tag} {binding}/>");
+            let bytes = if mark {
+                let text = format!(r#"<a:r>{RPR}<a:t>Learning PPTX</a:t></a:r>"#);
+                rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
+                    (name == "ppt/slides/slide1.xml").then(|| {
+                        let start = xml.find(&text).unwrap();
+                        let end = start + xml[start..].find("</a:p>").unwrap();
+                        format!("{}{element}{}", &xml[..start], &xml[end..])
+                    })
+                })
+            } else {
+                variant(RPR, &element)
+            };
+            for file in owners(&bytes) {
+                let changed = file
+                    .set(
+                        if mark { SHAPE } else { RUN },
+                        props! {Key::wire("font.ea")=>"Face", Key::wire("highlight")=>"AA00FF"},
+                    )
+                    .unwrap();
+                let mut zip =
+                    zip::ZipArchive::new(Cursor::new(changed.to_bytes().unwrap())).unwrap();
+                let mut xml = String::new();
+                zip.by_name("ppt/slides/slide1.xml")
+                    .unwrap()
+                    .read_to_string(&mut xml)
+                    .unwrap();
+                assert!(xml.contains(&format!(r#"<{prefix}ea typeface="Face""#)));
+                assert!(xml.contains(&format!(
+                    r#"<{prefix}highlight><{prefix}srgbClr val="AA00FF""#
+                )));
+            }
+        }
+    }
+}
