@@ -730,3 +730,21 @@ fn rtf_view_materializes_each_body_paragraph_only_once() {
         size_of::<litchi_rtf::ParagraphContent<'_>>() + 4 * size_of::<litchi_rtf::Run<'_>>() + 256;
     assert!(bytes <= count * per_paragraph, "requested {bytes} bytes");
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_metadata_and_clean_save_do_not_build_an_edit_index() {
+    let probe = |count| {
+        let mut source = String::from(r"{\rtf1\ansi{\info{\title Lists}}\sectd\cols2");
+        for _ in 0..count {
+            source.push_str(r"\pard{\uc2\u945??}{\b Heading}\par ");
+        }
+        source.push('}');
+        let file = litchi_ops::open_bytes(source.as_bytes().to_vec()).unwrap();
+        let metadata = allocation_measure(|| file.metadata().unwrap());
+        let (allocations, bytes) = allocation_measure(|| file.to_bytes().unwrap());
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+        (metadata, allocations, bytes - source.len())
+    };
+    assert_eq!(probe(1), probe(1024));
+}

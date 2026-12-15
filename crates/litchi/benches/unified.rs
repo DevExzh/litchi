@@ -80,11 +80,66 @@ mod bench {
         Props::from_wire([(spec.set_key, support::value(spec, i, generation))])
     }
 
+    // Include detection, parsing and teardown in the measured operation.
+    // Metadata on a retained handle and saving an edited document exercise
+    // different code from a cold metadata read and an unmodified save.
+    #[cfg(feature = "rtf")]
+    fn cold_rtf(c: &mut Criterion) {
+        use std::fmt::Write as _;
+        let mut source = String::from(r"{\rtf1\ansi{\info{\title Lists}}{\*\listtable");
+        for id in 1..=10 {
+            write!(source,r"{{\list\listtemplateid{id}{{\listlevel\levelnfc0\levelstartat1{{\leveltext\'02\'00.;}}{{\levelnumbers\'01;}}}}\listid{id}}}").unwrap();
+        }
+        source.push_str(r"}{\*\listoverridetable");
+        for id in 1..=10 {
+            write!(
+                source,
+                r"{{\listoverride\listid{id}\listoverridecount0\ls{id}}}"
+            )
+            .unwrap();
+        }
+        source.push_str(r"}\sectd\cols2");
+        for i in 0..400 {
+            write!(source,r"\pard\plain\ls{}\ilvl0\li720\fi-360\fs22 Item {i} with {{\b bold}} and {{\i italic}} text.\par ",i%10+1).unwrap();
+        }
+        source.push('}');
+        let bytes = source.into_bytes();
+        let sample = litchi::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(sample.to_bytes().unwrap(), bytes);
+        let mut group = c.benchmark_group("cold/rtf");
+        group.throughput(Throughput::Bytes(bytes.len() as u64));
+        group.bench_function("metadata", |b| {
+            b.iter_batched(
+                || bytes.clone(),
+                |input| {
+                    let file = litchi::open_bytes(input).unwrap();
+                    black_box(file.metadata().unwrap());
+                },
+                BatchSize::SmallInput,
+            )
+        });
+        group.bench_function("save", |b| {
+            b.iter_batched(
+                || bytes.clone(),
+                |input| {
+                    let file = litchi::open_bytes(input).unwrap();
+                    black_box(file.to_bytes().unwrap());
+                },
+                BatchSize::SmallInput,
+            )
+        });
+        group.finish();
+    }
+
     pub(crate) fn run(c: &mut Criterion) {
         let sizes = numbers("LITCHI_BENCH_SIZES", "100,1000,10000");
         let ops = numbers("LITCHI_BENCH_OPS", "1000,10000");
         for spec in selected() {
             let name = spec.name;
+            #[cfg(feature = "rtf")]
+            if name == "rtf" {
+                cold_rtf(c);
+            }
             let mut group = c.benchmark_group(format!("open/{name}"));
             group.warm_up_time(Duration::from_millis(500));
             for &n in &sizes {
