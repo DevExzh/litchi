@@ -179,7 +179,13 @@ pub(super) fn filter_consumed(
         if visible {
             result.push(kid.clone());
         } else if checked(kid.local(xml)) {
-            return Err(ambiguous());
+            match consumed {
+                Consumed::All => return Err(ambiguous()),
+                // The one physical child with this name is the target, as
+                // on any reader that matches it by name: no visible
+                // namesake competes with it.
+                Consumed::Only(_) => result.push(kid.clone()),
+            }
         }
     }
     Ok(result)

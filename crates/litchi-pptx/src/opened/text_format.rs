@@ -1785,7 +1785,20 @@ fn rewrite_scoped_properties(
     inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(element)?;
-    let kids = drawing_children(element, &node, inherited)?;
+    // Attributes alone read no child: an unrelated child stays as it is,
+    // whatever its namespace.
+    let kids = if child_changes.is_empty() {
+        guard::filter_consumed(
+            element,
+            &node,
+            &children(element, &node)?,
+            inherited,
+            guard::Namespace::Drawing,
+            guard::Consumed::Only(&[]),
+        )?
+    } else {
+        drawing_children(element, &node, inherited)?
+    };
     let child_scope = inherited
         .map(|scope| element_scope(element, &node, scope))
         .transpose()?;

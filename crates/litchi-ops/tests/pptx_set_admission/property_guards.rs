@@ -662,3 +662,69 @@ fn search_formatting_never_repeats_run_identities() {
     }
 }
 
+#[test]
+fn attribute_formatting_and_text_write_a_unique_encoded_owner() {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    // An unrelated typeface under an equivalent binding stays as it is.
+    for bold in ["", r#" b="1""#] {
+        let bytes = variant(
+            r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+            &format!(
+                r#"<a:r xmlns:f="{ENCODED}"><a:rPr lang="en-US" dirty="0" smtClean="0"{bold}><f:ea typeface="KEEP"/></a:rPr>"#
+            ),
+        );
+        for file in owners(&bytes) {
+            for target in [SHAPE, RUN] {
+                let edited = file
+                    .set(target, Props::from_wire([("bold", "true")]))
+                    .unwrap();
+                let xml = slide_xml(&edited.to_bytes().unwrap());
+                assert!(
+                    xml.contains(r#" b="1"><f:ea typeface="KEEP"/></a:rPr>"#),
+                    "{xml}"
+                );
+            }
+        }
+        // A typeface edit reads that slot and still refuses.
+        refused(
+            &bytes,
+            SHAPE,
+            Props::from_wire([("font.ea", "NewFace")]),
+            Code::UnsupportedProperty,
+        );
+    }
+    // The only text element of a run is its text, whatever its binding.
+    let bytes = variant(
+        "<a:t>Learning PPTX</a:t>",
+        &format!(r#"<f:t xmlns:f="{ENCODED}">Learning PPTX</f:t>"#),
+    );
+    let [lazy, eager] = <[File; 2]>::try_from(owners(&bytes).collect::<Vec<_>>()).unwrap();
+    let edited = lazy
+        .set(RUN, Props::from_wire([("text", "Review")]))
+        .unwrap();
+    let xml = slide_xml(&edited.to_bytes().unwrap());
+    assert!(
+        xml.contains(&format!(r#"<f:t xmlns:f="{ENCODED}">Review</f:t>"#)),
+        "{xml}"
+    );
+    // Compacting the eagerly rewritten slide decodes the binding, which
+    // would change the text the slide reads: the save refuses.
+    assert_eq!(
+        eager
+            .set(RUN, Props::from_wire([("text", "Review")]))
+            .err()
+            .map(|e| e.code()),
+        Some(Code::CorruptFile)
+    );
+    // A second text element competes with it.
+    let bytes = variant(
+        "<a:t>Learning PPTX</a:t>",
+        &format!(r#"<a:t>Learning PPTX</a:t><f:t xmlns:f="{ENCODED}">X</f:t>"#),
+    );
+    refused(
+        &bytes,
+        RUN,
+        Props::from_wire([("text", "Review")]),
+        Code::UnsupportedProperty,
+    );
+}

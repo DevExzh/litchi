@@ -1938,3 +1938,63 @@ fn a_split_never_repeats_identities_extensions_or_foreign_markup() -> Result<()>
     Ok(())
 }
 
+#[test]
+fn attribute_and_text_edits_accept_a_unique_encoded_owner() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let start = source.find("<a:r>").unwrap();
+    let end = source[start..].find("</a:r>").unwrap() + start;
+    let replace = |run: &str| format!("{}{run}{}", &source[..start], &source[end..]);
+    let typeface = replace(&format!(
+        r#"<a:r xmlns:f="{ENCODED}"><a:rPr lang="en-US" b="1"><f:ea typeface="KEEP"/></a:rPr><a:t>alpha</a:t>"#
+    ));
+    for value in [true, false] {
+        let after = stage(
+            &typeface,
+            &[TextAssignment::new(
+                run(0, 0),
+                TextProperties::default().with_bold(Some(value)),
+            )],
+        )?;
+        let expected = if value { r#" b="1""# } else { r#" b="0""# };
+        assert!(
+            after.contains(&format!(r#"{expected}><f:ea typeface="KEEP"/>"#)),
+            "{after}"
+        );
+    }
+    let font = super::CharacterFormat {
+        east_asian: Some(Some("NewFace")),
+        ..Default::default()
+    };
+    let result = stage(
+        &typeface,
+        &[TextAssignment::new(
+            run(0, 0),
+            TextProperties::default().with_character_format(font),
+        )],
+    );
+    assert!(matches!(result, Err(Error::Refused(_))));
+    let text = replace(&format!(
+        r#"<a:r><a:rPr lang="en-US"/><f:t xmlns:f="{ENCODED}">alpha</f:t>"#
+    ));
+    let after = stage(
+        &text,
+        &[TextAssignment::new(
+            run(0, 0),
+            TextProperties::default().with_text("Review"),
+        )],
+    )?;
+    assert!(after.contains(&format!(r#"<f:t xmlns:f="{ENCODED}">Review</f:t>"#)));
+    let competing = replace(&format!(
+        r#"<a:r><a:rPr lang="en-US"/><a:t>alpha</a:t><f:t xmlns:f="{ENCODED}">X</f:t>"#
+    ));
+    let result = stage(
+        &competing,
+        &[TextAssignment::new(
+            run(0, 0),
+            TextProperties::default().with_text("Review"),
+        )],
+    );
+    assert!(matches!(result, Err(Error::Refused(_))));
+    Ok(())
+}
