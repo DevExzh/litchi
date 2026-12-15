@@ -4,6 +4,9 @@
 //! headings, and other text content elements.
 
 mod codec;
+mod labels;
+pub use labels::ListLabel;
+pub(crate) use labels::Numbering;
 mod model;
 mod validation;
 
@@ -2126,7 +2129,7 @@ fn may_declare_namespace(element: &BytesStart<'_>) -> bool {
 /// expose the driving reader's decoder, so
 /// [`validate_text_block_attributes`] and [`text_space_count`] behave
 /// byte-identically under either.
-trait TextAttributeResolver {
+pub(crate) trait TextAttributeResolver {
     /// Resolve an attribute qualified name exactly like
     /// `NamespaceResolver::resolve_attribute`.
     fn resolve_attribute<'n>(&self, name: QName<'n>) -> Result<(ResolveResult<'_>, LocalName<'n>)>;
@@ -2257,6 +2260,11 @@ impl TextNamespaceMemo {
     }
 }
 
+#[cfg(test)]
+fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
+    displayed_text_blocks(xml_content, Numbering::default(), None)
+}
+
 /// Parse every `text:p` and `text:h`, retaining only the collected text.
 ///
 /// Behaves exactly like the test oracle `parse_text_blocks_owned` followed by
@@ -2273,7 +2281,11 @@ impl TextNamespaceMemo {
 /// `try_set_text`); the `from_element` tag check that disappears is
 /// unreachable, since the tag derives from the same `b"p" | b"h"` match that
 /// started the block.
-pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
+fn displayed_text_blocks(
+    xml_content: &str,
+    mut numbering: Numbering,
+    mut labels: Option<&mut Vec<ListLabel>>,
+) -> Result<Vec<String>> {
     // Plain reader + hand-rolled binding maintenance: the tracker
     // replicates the push/pop `NsReader` performs inside its read (the
     // `BindingTracker` byte-exactness contract), and the borrowing read
@@ -2392,6 +2404,16 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                 // against the block that encloses it. Every other element counts
                 // against the innermost open block so that block still closes on
                 // the right end tag.
+                let label = if text_namespace && skipped_depth == 0 {
+                    numbering.start(
+                        &tracked_attributes(&tracker, decoder),
+                        element,
+                        document_depth,
+                        blocks.len(),
+                    )
+                } else {
+                    None
+                };
                 let starts_block = skipped_depth == 0 && is_text_block(text_namespace, element);
                 if !starts_block && let Some(current) = active.last_mut() {
                     current.depth += 1;
@@ -2412,7 +2434,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                     let slot = reserve_text_block_text(&mut blocks)?;
                     active.push(ActiveTextBlockText {
                         depth: 1,
-                        text: String::new(),
+                        text: label_prefix(label, &mut labels)?,
                         slot,
                     });
                 } else if skipped_depth > 0 {
@@ -2442,7 +2464,18 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                         &tracked_attributes(&tracker, decoder),
                         element,
                     )?;
-                    store_text_block_text(String::new(), slot, &mut blocks, &mut total_text_bytes)?;
+                    let label = numbering.start(
+                        &tracked_attributes(&tracker, decoder),
+                        element,
+                        document_depth + 1,
+                        slot,
+                    );
+                    store_text_block_text(
+                        label_prefix(label, &mut labels)?,
+                        slot,
+                        &mut blocks,
+                        &mut total_text_bytes,
+                    )?;
                 } else if let Some(current) = active.last_mut() {
                     append_text_control(
                         &tracked_attributes(&tracker, decoder),
@@ -2489,6 +2522,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                 if declared_stack.pop().unwrap_or(true) {
                     pop_removed_bindings = true;
                 }
+                numbering.end(document_depth);
                 document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 })?;
@@ -2544,6 +2578,19 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
 /// nested document from obtaining one full text ceiling per active string.
 struct SinkTextBudget {
     decoded_bytes: usize,
+}
+
+fn label_prefix(
+    label: Option<ListLabel>,
+    labels: &mut Option<&mut Vec<ListLabel>>,
+) -> Result<String> {
+    let Some(label) = label else {
+        return Ok(String::new());
+    };
+    if let Some(output) = labels {
+        try_push(output, label.clone(), "ODT list labels")?;
+    }
+    Ok(label.prefix())
 }
 
 impl SinkTextBudget {
@@ -2792,6 +2839,7 @@ fn append_sink_reference(
 /// attribute, control, and structural-limit rules as the established parser.
 pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
     xml_content: &str,
+    mut numbering: Numbering,
     writer: &mut SequentialTextWriter<'options, 'output, W>,
 ) -> std::result::Result<(), TextOutputError<Error>> {
     macro_rules! parse {
@@ -2884,6 +2932,16 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                     continue;
                 }
 
+                let label = if text_namespace && skipped_depth == 0 {
+                    numbering.start(
+                        &tracked_attributes(&tracker, decoder),
+                        element,
+                        document_depth,
+                        pending.block_count,
+                    )
+                } else {
+                    None
+                };
                 let starts_block = skipped_depth == 0 && is_text_block(text_namespace, element);
                 if !starts_block && let Some(current) = active.last_mut() {
                     current.depth += 1;
@@ -2898,9 +2956,16 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                         element,
                     ));
                     let slot = parse!(pending.reserve());
+                    let text = if let Some(label) = label {
+                        let prefix = label.prefix();
+                        parse!(budget.charge(prefix.len()));
+                        prefix
+                    } else {
+                        pending.take_reusable()
+                    };
                     active.push(ActiveTextBlockText {
                         depth: 1,
-                        text: pending.take_reusable(),
+                        text,
                         slot,
                     });
                 } else if skipped_depth > 0 {
@@ -2928,7 +2993,17 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                         &tracked_attributes(&tracker, decoder),
                         element,
                     ));
-                    pending.complete(slot, String::new(), writer)?;
+                    let text = numbering
+                        .start(
+                            &tracked_attributes(&tracker, decoder),
+                            element,
+                            document_depth + 1,
+                            slot,
+                        )
+                        .map(ListLabel::prefix)
+                        .unwrap_or_default();
+                    parse!(budget.charge(text.len()));
+                    pending.complete(slot, text, writer)?;
                 } else if let Some(current) = active.last_mut() {
                     parse!(append_sink_text_control(
                         &tracked_attributes(&tracker, decoder),
@@ -2987,6 +3062,7 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                 if declared_stack.pop().unwrap_or(true) {
                     pop_removed_bindings = true;
                 }
+                numbering.end(document_depth);
                 document_depth = parse!(document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 }));

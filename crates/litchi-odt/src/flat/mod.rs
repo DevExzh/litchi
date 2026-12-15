@@ -395,6 +395,12 @@ impl Document {
         Ok(Parser::parse_tables_in_order(self.xml())?)
     }
 
+    /// Generated list and outline labels in body block order. Paragraph text
+    /// remains editable independently of these computed markers.
+    pub fn list_labels(&self) -> FamilyResult<Vec<crate::elements::text::ListLabel>> {
+        Ok(TextElements::labels(self.xml(), None)?)
+    }
+
     /// Extracts the visible paragraph and heading text, one block per line.
     ///
     /// This is the same projection as the packaged `Document::text`: blocks

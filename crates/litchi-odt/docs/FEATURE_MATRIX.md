@@ -37,7 +37,7 @@
 | Text blocks and ordering | ✅ | ✅ | ✅ |
 | Lists and list items | ✅ | ✅ | ✅ |
 | Outline styles and label alignment | ✅ | ✅ | ✅ |
-| List label computation | ❌ | ❌ | N/A |
+| List label computation | 🟡 | 🟡 | N/A |
 | Hyperlinks | ✅ | ✅ | ✅ |
 | Bookmarks | ✅ | ✅ | ✅ |
 | Reference marks | ✅ | ✅ | ✅ |

@@ -7,8 +7,8 @@
 
 use super::model::Block;
 use super::{
-    Heading, Paragraph, parse_block_at, parse_paragraph_at, parse_text_block_texts,
-    parse_text_blocks,
+    Heading, ListLabel, Numbering, Paragraph, displayed_text_blocks, parse_block_at,
+    parse_paragraph_at, parse_text_blocks,
 };
 use litchi_core::{
     Error, Result, SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport,
@@ -40,14 +40,18 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
 
     loop {
         let event_start = reader.buffer_position();
-        let (namespace, event) = reader
-            .read_resolved_event()
+        let event = reader
+            .read_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODF text XML: {error}")))?;
         match event {
             Event::Start(element) => {
                 depth = depth.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text nesting depth overflow".into())
                 })?;
+                if depth != 1 && !matches!(element.local_name().as_ref(), b"body" | b"text") {
+                    continue;
+                }
+                let namespace = reader.resolver().resolve_element(element.name()).0;
                 if depth == 1 {
                     root_is_text = office_name(&namespace, &element, b"text");
                     root_namespace_attributes = namespace_attributes(&element)?;
@@ -229,10 +233,26 @@ impl Elements {
     ///
     /// The decoder validates every block's attributes exactly like the
     /// retained-element parsers but builds no `Element` tree; only the
-    /// per-block text is retained (see `parse_text_block_texts`).
+    /// per-block text is retained (see `displayed_text_blocks`).
     pub fn extract_text(xml_content: &str) -> Result<String> {
+        Self::extract_with_styles(xml_content, None)
+    }
+
+    pub(crate) fn labels(xml_content: &str, styles: Option<&str>) -> Result<Vec<ListLabel>> {
         let source = body_text_source(xml_content)?;
-        let mut texts = parse_text_block_texts(source.as_ref())?.into_iter();
+        let mut labels = Vec::new();
+        displayed_text_blocks(
+            &source,
+            Numbering::new(xml_content, styles),
+            Some(&mut labels),
+        )?;
+        Ok(labels)
+    }
+
+    pub(crate) fn extract_with_styles(xml_content: &str, styles: Option<&str>) -> Result<String> {
+        let source = body_text_source(xml_content)?;
+        let mut texts =
+            displayed_text_blocks(&source, Numbering::new(xml_content, styles), None)?.into_iter();
         let Some(mut output) = texts.next() else {
             return Ok(String::new());
         };
@@ -252,23 +272,29 @@ impl Elements {
     /// Write visible text blocks directly to a bounded sequential sink.
     pub(crate) fn write_text_to<W: Write + ?Sized>(
         xml_content: &str,
+        styles: Option<&str>,
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
         let mut writer = SequentialTextWriter::new(output, options);
-        Self::write_text_to_with_writer(xml_content, &mut writer)?;
+        Self::write_text_to_with_writer(xml_content, styles, &mut writer)?;
         Ok(writer.finish())
     }
 
     /// Feed visible text blocks into an already-progressing sink writer.
     pub(crate) fn write_text_to_with_writer<'options, 'output, W: Write + ?Sized>(
         xml_content: &str,
+        styles: Option<&str>,
         writer: &mut SequentialTextWriter<'options, 'output, W>,
     ) -> std::result::Result<(), TextOutputError<Error>> {
         let source = match body_text_source(xml_content) {
             Ok(source) => source,
             Err(error) => return Err(writer.document_error(error)),
         };
-        super::write_text_blocks_to_writer(source.as_ref(), writer)
+        super::write_text_blocks_to_writer(
+            source.as_ref(),
+            Numbering::new(xml_content, styles),
+            writer,
+        )
     }
 }
