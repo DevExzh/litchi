@@ -507,7 +507,7 @@ pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
 /// `firstRow` (bool): table in docx, pptx.
 pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
 
-/// `firstSheet` (int, read only): workbook in xlsx.
+/// `firstSheet` (int): workbook in xlsx.
 pub const FIRST_SHEET: PropKey<i64> = PropKey::new("firstSheet");
 
 /// `firstSliceAngle` (int): chart in docx, pptx, xlsx.
@@ -3407,7 +3407,7 @@ pub mod extended {
     /// `extended.applicationVersion` (string, read only): document in docx.
     pub const APPLICATION_VERSION: PropKey<Text> = PropKey::new("extended.applicationVersion");
 
-    /// `extended.characters` (int, read only): document, presentation, workbook in docx, pptx, xlsb, xlsx.
+    /// `extended.characters` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
     pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
 
     /// `extended.company` (string): document, presentation, workbook in docx, ppt, pptx, xlsb, xlsx.
@@ -3419,7 +3419,7 @@ pub mod extended {
     /// `extended.manager` (string): document, presentation, workbook in docx, ppt, pptx, xlsb, xlsx.
     pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
 
-    /// `extended.pages` (int, read only): document, presentation, workbook in docx, pptx, xlsb, xlsx.
+    /// `extended.pages` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
     pub const PAGES: PropKey<i64> = PropKey::new("extended.pages");
 
     /// `extended.paragraphs` (int, read only): document in docx.
@@ -3428,10 +3428,10 @@ pub mod extended {
     /// `extended.template` (string): document, presentation, workbook in docx, ppt, pptx, xlsb, xlsx.
     pub const TEMPLATE: PropKey<Text> = PropKey::new("extended.template");
 
-    /// `extended.totalTime` (int, read only): document, presentation, workbook in docx, pptx, xlsb, xlsx.
+    /// `extended.totalTime` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
     pub const TOTAL_TIME: PropKey<i64> = PropKey::new("extended.totalTime");
 
-    /// `extended.words` (int, read only): document, presentation, workbook in docx, pptx, xlsb, xlsx.
+    /// `extended.words` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
 }
 
@@ -8815,7 +8815,7 @@ pub mod watermark {
 pub mod workbook {
     use super::*;
 
-    /// `workbook.date1904` (bool, read only): workbook in xls, xlsb, xlsx.
+    /// `workbook.date1904` (bool): workbook in xls, xlsb, xlsx.
     pub const DATE1904: PropKey<bool> = PropKey::new("workbook.date1904");
 
     /// `activeTab` (int, read only), scoped to the `workbook` element.
@@ -8838,7 +8838,7 @@ pub mod workbook {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
-    /// `firstSheet` (int, read only), scoped to the `workbook` element.
+    /// `firstSheet` (int), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const FIRST_SHEET: PropKey<i64> = PropKey::new("firstSheet");
 
@@ -8870,15 +8870,15 @@ pub mod workbook {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
-    /// `calc.mode` (enum, read only), scoped to the `workbook` element.
+    /// `calc.mode` (enum), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const MODE: PropKey<tokens::workbook::CalcMode> = PropKey::new("calc.mode");
 
-    /// `extended.application` (string, read only), scoped to the `workbook` element.
+    /// `extended.application` (string), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const APPLICATION: PropKey<Text> = PropKey::new("extended.application");
 
-    /// `extended.characters` (int, read only), scoped to the `workbook` element.
+    /// `extended.characters` (int), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
 
@@ -8890,7 +8890,7 @@ pub mod workbook {
     /// Declared by xlsb, xlsx.
     pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
 
-    /// `extended.pages` (int, read only), scoped to the `workbook` element.
+    /// `extended.pages` (int), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const PAGES: PropKey<i64> = PropKey::new("extended.pages");
 
@@ -8898,11 +8898,11 @@ pub mod workbook {
     /// Declared by xlsb, xlsx.
     pub const TEMPLATE: PropKey<Text> = PropKey::new("extended.template");
 
-    /// `extended.totalTime` (int, read only), scoped to the `workbook` element.
+    /// `extended.totalTime` (int), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const TOTAL_TIME: PropKey<i64> = PropKey::new("extended.totalTime");
 
-    /// `extended.words` (int, read only), scoped to the `workbook` element.
+    /// `extended.words` (int), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
 }
