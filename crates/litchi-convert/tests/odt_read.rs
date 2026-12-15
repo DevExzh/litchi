@@ -276,3 +276,48 @@ fn structural_parent_keeps_the_previous_child_sequence() {
         "1. A\n1.a. B\n1.b. C"
     );
 }
+
+#[test]
+fn tenth_outline_level_is_a_literal_in_word() {
+    let styles = r#"<text:outline-style style:name="Outline"><text:outline-level-style text:level="1" style:num-format="1" style:num-suffix="."/><text:outline-level-style text:level="10" style:num-format="i" style:num-suffix="."/></text:outline-style>"#;
+    let pkg = numbered_xml(
+        styles,
+        r#"<text:h text:outline-level="1">Parent</text:h><text:h text:outline-level="10">Deep</text:h>"#,
+    );
+    assert_eq!(
+        pkg.document()
+            .unwrap()
+            .text_with_list_labels()
+            .unwrap()
+            .replace('\t', " "),
+        "1. Parent\ni. Deep"
+    );
+}
+
+#[test]
+fn note_citation_suppresses_a_literal_but_advances_the_counter() {
+    use litchi_docx::compose::{Block, Inline};
+    let styles = DECIMAL.replace(
+        r#"style:num-format="1""#,
+        r#"style:num-format="A" text:start-value="27""#,
+    );
+    let body = r#"<text:p>Host<text:note text:id="n" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:list text:style-name="L"><text:list-item><text:p>First</text:p></text:list-item><text:list-item><text:p>Next</text:p></text:list-item></text:list></text:note-body></text:note></text:p>"#;
+    let (model, _) = litchi_docx::compose::read(&numbered_xml(&styles, body)).unwrap();
+    let rows = model.endnotes[0]
+        .blocks
+        .iter()
+        .map(|block| {
+            let Block::Paragraph(p) = block else {
+                panic!("expected note paragraph")
+            };
+            p.inlines
+                .iter()
+                .filter_map(|i| match i {
+                    Inline::Text { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows, ["First", "AB. Next"]);
+}
