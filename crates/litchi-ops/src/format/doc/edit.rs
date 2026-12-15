@@ -216,6 +216,26 @@ fn layout_twips(value: &PropValue<'_>, key: &'static str, signed: bool) -> Resul
             let Some(Scalar::Length(length)) = parsed else {
                 return Err(invalid("DOC paragraph layout requires a length", key));
             };
+            // WordSpacing accepts bare twips and rounds unit-bearing text
+            // to the nearest twip. Reject fractional input before it can
+            // round down to the DOC limit or silently become zero.
+            if !signed {
+                let exact = match value {
+                    PropValue::Length(raw) => *raw == length,
+                    PropValue::Number(raw) => raw.fract() == 0.0,
+                    PropValue::Text(text) => match text.trim().parse::<f64>() {
+                        Ok(twips) => twips.fract() == 0.0,
+                        Err(_) => {
+                            crate::value::Length::parse_in(text, crate::value::LengthContext::Emu)
+                                .is_ok_and(|raw| raw == length)
+                        },
+                    },
+                    _ => true,
+                };
+                if !exact {
+                    return Err(invalid("DOC paragraph spacing requires whole twips", key));
+                }
+            }
             let emu = length.emu();
             let minimum = if signed { -31_680 } else { 0 };
             if emu % 635 != 0 || !(minimum..=31_680).contains(&(emu / 635)) {

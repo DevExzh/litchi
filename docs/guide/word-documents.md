@@ -101,6 +101,20 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
+## Paragraph layout in binary Word documents
+
+On ordinary Word 97 and later DOC body paragraphs, set `align`, `indent`,
+`rightIndent`, `firstLineIndent`, `spaceBefore`, `spaceAfter`, `keepNext`,
+`keepLines` and `pageBreakBefore` at `/body/p[N]`. Use explicit point
+lengths such as `12pt`. One twip is 0.05 points. A negative
+`firstLineIndent` makes a hanging indent. Distances can be at most 1,584
+points in magnitude and spacing must be nonnegative.
+
+These settings also work in batches and transactions. A write fails as
+a whole if the paragraph contains tracked text, shares physical text with
+another paragraph or has conflicting controls such as automatic spacing
+on the side being changed.
+
 ## Section settings in binary Word documents
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
