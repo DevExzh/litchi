@@ -623,3 +623,56 @@ fn other_indexed_sheets_allow_font_edits_and_replay() {
         }
     }
 }
+
+fn appearance_book() -> litchi_xls::writer::book::Book {
+    use litchi_xls::writer::book::{Book, Cell, Sheet, Value};
+    let mut sheet = Sheet::new("Data");
+    for (column, value) in [(0, Value::Number(12.5)), (1, Value::Blank)] {
+        sheet.cells.push(Cell {
+            row: 0,
+            column,
+            xf: 0,
+            value,
+            formula: None,
+        });
+    }
+    Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    }
+}
+
+#[test]
+fn merged_formatting_requires_the_displayed_anchor() {
+    use litchi_ops::Key;
+    use litchi_xls::writer::book::{Range, write};
+    let mut book = appearance_book();
+    book.sheets[0].merges.push(Range::new(0, 0, 0, 1));
+    let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+    let props = Props::new()
+        .with(Key::wire("font.italic"), true)
+        .with(Key::wire("font.color"), "#FF0000");
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        assert_eq!(
+            property(&file, "/Data/B1", "empty").as_deref(),
+            Some("true")
+        );
+        let err = file.set("/Data/B1", props.clone()).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        for path in ["/Data/A1", "/Data/A1:B1"] {
+            let result = file.set(path, props.clone()).unwrap();
+            let reopened = open_owner(&result.to_bytes().unwrap(), !eager);
+            assert_eq!(
+                property(&reopened, "/Data/A1", "font.italic").as_deref(),
+                Some("true")
+            );
+            assert_eq!(
+                property(&reopened, "/Data/A1", "font.color").as_deref(),
+                Some("#FF0000")
+            );
+            assert_eq!(text(&reopened, "/Data/A1"), "12.5");
+        }
+    }
+}

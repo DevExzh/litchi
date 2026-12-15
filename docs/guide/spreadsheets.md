@@ -66,6 +66,7 @@ Write the cell value or formula first. A separate `set` on a stored BIFF8
 cell or a range of stored cells can combine `font.name`, `font.size`,
 `font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
 `numberformat` with alignment, fill, border and protection settings.
+Include the top-left cell when formatting a merged region.
 Use `null` to clear an underline or restore the General number format.
 
 Font sizes use points in increments of 0.05, from 1 through 409.55.

@@ -81,7 +81,8 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses missing or ambiguous cells, continued records, rich-text font
+    /// Refuses missing or ambiguous cells, merged cells without their
+    /// anchor, continued records, rich-text font
     /// overrides and extended XFs. A refusal leaves every staged record unchanged.
     pub fn set_cell_appearance(
         &mut self,
@@ -187,6 +188,13 @@ fn resolve(
             ));
         }
         end = records[layout.eof()].end;
+        if wanted
+            .range((sheet, 0, 0)..=(sheet, u16::MAX, u16::MAX))
+            .next()
+            .is_some()
+        {
+            check_merges(bytes, records, sheet, &wanted)?;
+        }
         for (i, r) in records.iter().enumerate() {
             let p = r.payload(bytes);
             if let Some(refs) = references.as_deref_mut() {
@@ -290,6 +298,58 @@ fn resolve(
         ));
     }
     Ok(out)
+}
+
+/// A merged region displays its top-left cell. A covered cell can be
+/// formatted as part of a selection that also owns the displayed value.
+fn check_merges(
+    bytes: &[u8],
+    records: &[Raw],
+    sheet: usize,
+    wanted: &BTreeMap<(usize, u16, u16), bool>,
+) -> Result<()> {
+    use crate::merged_cells::{RECORD_TYPE, parse_mergecells_record};
+    let mut ranges = Vec::new();
+    let mut claimed = HashSet::new();
+    for (i, record) in records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == RECORD_TYPE)
+    {
+        let payload = record.payload(bytes);
+        let count = usize::from(u16_at(payload, 0));
+        if continued(records, i) || !(1..=1027).contains(&count) || payload.len() != 2 + 8 * count {
+            return Err(unsupported("unrecognized MergeCells record"));
+        }
+        ranges.clear();
+        parse_mergecells_record(payload, &mut ranges)?;
+        for range in &ranges {
+            let anchor = (sheet, range.first_row, range.first_col);
+            let last = (sheet, range.last_row, range.last_col);
+            if range.first_row > range.last_row
+                || range.first_col > range.last_col
+                || range.last_col > 255
+            {
+                return Err(unsupported("invalid merged cell range"));
+            }
+            for (&cell, _) in wanted.range(anchor..=last) {
+                if !range.contains(cell.1, cell.2) {
+                    continue;
+                }
+                if !claimed.insert(cell) {
+                    return Err(unsupported(
+                        "the cell belongs to overlapping merged regions",
+                    ));
+                }
+                if !wanted.contains_key(&anchor) {
+                    return Err(unsupported(
+                        "formatting a merged cell requires its top-left cell",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Appending a font can give an existing dangling index a meaning. Track
