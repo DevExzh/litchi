@@ -568,6 +568,20 @@ impl Odt {
             }
     }
 
+    /// The exact slice published by an in-memory owner in a single write.
+    /// Source-backed conversions retain the writer's source checks.
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_bytes(&self) -> Option<&[u8]> {
+        if let Some(flat) = self.flat() {
+            return Some(flat.as_bytes());
+        }
+        match self.owner() {
+            OdtOwner::Eager(_) => self.0.package.get().map(litchi_odt::Package::as_bytes),
+            #[cfg(any(unix, windows))]
+            OdtOwner::Source(_) => None,
+        }
+    }
+
     /// Publish the document's package bytes into `sink`.
     pub(crate) fn write_to(&self, mut sink: impl std::io::Write) -> Result<()> {
         if let Some(flat) = self.flat() {

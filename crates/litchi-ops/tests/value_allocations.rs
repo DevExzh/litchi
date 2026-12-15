@@ -835,3 +835,38 @@ fn flat_paragraph_json_resolves_each_automatic_style_once() {
     }
     assert_eq!(seen, 256);
 }
+
+#[cfg(all(feature = "odp", feature = "conversion"))]
+#[test]
+fn repeated_odp_conversion_refusals_do_not_copy_the_archive() {
+    use litchi_core::FileFormat;
+    use litchi_odf_common::core::{PackageCompression, PackageWriter, StreamingArchiveLimits};
+    use std::io::Read;
+
+    let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.presentation")
+        .unwrap();
+    writer.add_file("content.xml", br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:presentation/></office:body></office:document-content>"#).unwrap();
+    writer
+        .add_file_reader_with_media_type_and_compression(
+            "Pictures/data.bin",
+            std::io::repeat(0).take(1024 * 1024),
+            "application/octet-stream",
+            PackageCompression::Stored,
+        )
+        .unwrap();
+    let bytes = writer.finish_to_bytes().unwrap();
+    let size = bytes.len();
+    for _ in 0..23 {
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let (_, requested) = allocation_measure(|| {
+            let error = file.convert_to(FileFormat::Pptx).unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedFormat);
+        });
+        assert!(
+            requested < size,
+            "conversion requested {requested} bytes for a {size}-byte archive"
+        );
+    }
+}
