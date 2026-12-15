@@ -6,6 +6,8 @@ use litchi_ppt::odraw::prop::Id;
 use litchi_ppt::shapes::ShapeEnum;
 use litchi_ppt::{Slide, odraw};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 #[path = "geometry.rs"]
 mod geometry;
@@ -14,7 +16,84 @@ pub(in crate::format::ppt) fn preset(name: &str) -> Option<u16> {
     (1..=23).find(|&kind| geometry::name(kind).eq_ignore_ascii_case(name))
 }
 
+/// Only build an index when a second lookup reaches the same slide.
+/// The entries belong to this immutable presentation and are replaced
+/// on the next slide. A single-shape lookup still resolves just its style.
 #[derive(Default)]
+pub(in crate::format::ppt) struct SlideStyles(Mutex<Option<StyleIndex>>);
+
+struct StyleIndex {
+    number: usize,
+    styles: Option<HashMap<u32, ShapeStyle>>,
+}
+
+impl SlideStyles {
+    pub(in crate::format::ppt) fn read(
+        &self,
+        slide: &Slide<'_>,
+        id: u32,
+        reader: &litchi_ppt::Presentation,
+    ) -> Result<ShapeStyle> {
+        let number = slide.slide_number();
+        {
+            let mut cache = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(index) = cache.as_ref().filter(|index| index.number == number) {
+                if let Some(styles) = &index.styles {
+                    return Ok(styles.get(&id).cloned().unwrap_or_default());
+                }
+            } else {
+                *cache = Some(StyleIndex {
+                    number,
+                    styles: None,
+                });
+                drop(cache);
+                return ShapeStyle::read(slide, id, reader);
+            }
+        }
+        let Some(drawing) = slide.officeart_drawing()? else {
+            return Ok(ShapeStyle::default());
+        };
+        // Only index bounded drawings. An oversized drawing still uses the
+        // same single-ID lookup and its normal resource limits.
+        const MAX_INDEXED_SHAPES: usize = 16_384;
+        let mut shapes = Vec::new();
+        let mut pending = drawing.shapes().iter().collect::<Vec<_>>();
+        while let Some(shape) = pending.pop() {
+            if shapes.len() + pending.len() >= MAX_INDEXED_SHAPES {
+                return Ok(ShapeStyle::lookup(&drawing, slide, id, reader));
+            }
+            shapes.push(shape);
+            pending.extend(shape.children());
+        }
+        let mut styles = HashMap::with_capacity(shapes.len());
+        let mut masters = HashMap::new();
+        for shape in shapes {
+            // Keep the first match in the same reverse depth-first walk as
+            // ShapeStyle::read, including duplicate IDs in nested groups.
+            styles.entry(shape.id()).or_insert_with(|| {
+                let props = shape.props();
+                let key = props.get_int(Id::ShapeMaster);
+                let defaults = masters
+                    .entry(key)
+                    .or_insert_with(|| reader.drawing_defaults(slide, props).unwrap_or_default());
+                ShapeStyle::from_shape(shape, defaults)
+            });
+        }
+        let style = styles.get(&id).cloned().unwrap_or_default();
+        if let Ok(mut cache) = self.0.lock() {
+            *cache = Some(StyleIndex {
+                number,
+                styles: Some(styles),
+            });
+        }
+        Ok(style)
+    }
+}
+
+#[derive(Clone, Default)]
 pub(in crate::format::ppt) struct ShapeStyle {
     pub(in crate::format::ppt) rotation: i32,
     direct: Vec<(&'static str, Value<'static>)>,
@@ -36,37 +115,54 @@ impl ShapeStyle {
         let Some(drawing) = slide.officeart_drawing()? else {
             return Ok(Self::default());
         };
+        Ok(Self::lookup(&drawing, slide, id, reader))
+    }
+
+    fn lookup(
+        drawing: &odraw::Drawing<'_>,
+        slide: &Slide<'_>,
+        id: u32,
+        reader: &litchi_ppt::Presentation,
+    ) -> Self {
         let mut pending = drawing.shapes().iter().collect::<Vec<_>>();
         while let Some(shape) = pending.pop() {
             if shape.id() == id {
                 let props = shape.props();
                 let defaults = reader.drawing_defaults(slide, props).unwrap_or_default();
-                let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
-                let crops = [
-                    Id::BlipCropFromLeft,
-                    Id::BlipCropFromTop,
-                    Id::BlipCropFromRight,
-                    Id::BlipCropFromBottom,
-                ]
-                .map(scalar);
-                return Ok(Self {
-                    direct: super::super::styles::read(props, &defaults),
-                    rotation: scalar(Id::Rotation).unwrap_or(0),
-                    geometry: Some(shape.native_kind().raw()),
-                    flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
-                    flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
-                    width: scalar(Id::LineWidth),
-                    fill: color(&defaults, shape, Id::FillColor, Id::Filled),
-                    line: color(&defaults, shape, Id::LineColor, Id::AnyLine),
-                    crop: crops
-                        .iter()
-                        .any(Option::is_some)
-                        .then(|| crops.map(|v| f64::from(v.unwrap_or(0)) * 100.0 / 65536.0)),
-                });
+                return Self::from_shape(shape, &defaults);
             }
             pending.extend(shape.children());
         }
-        Ok(Self::default())
+        Self::default()
+    }
+
+    fn from_shape(
+        shape: &odraw::Shape<'_>,
+        defaults: &litchi_ppt::slide_order::DrawingDefaults,
+    ) -> Self {
+        let props = shape.props();
+        let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
+        let crops = [
+            Id::BlipCropFromLeft,
+            Id::BlipCropFromTop,
+            Id::BlipCropFromRight,
+            Id::BlipCropFromBottom,
+        ]
+        .map(scalar);
+        Self {
+            direct: super::super::styles::read(props, defaults),
+            rotation: scalar(Id::Rotation).unwrap_or(0),
+            geometry: Some(shape.native_kind().raw()),
+            flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
+            flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
+            width: scalar(Id::LineWidth),
+            fill: color(defaults, shape, Id::FillColor, Id::Filled),
+            line: color(defaults, shape, Id::LineColor, Id::AnyLine),
+            crop: crops
+                .iter()
+                .any(Option::is_some)
+                .then(|| crops.map(|v| f64::from(v.unwrap_or(0)) * 100.0 / 65536.0)),
+        }
     }
 
     pub(in crate::format::ppt) fn value(&self, key: &str) -> Option<Value<'static>> {
