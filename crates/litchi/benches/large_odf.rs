@@ -1,4 +1,4 @@
-//! Cold reads of the same OpenDocument content in flat and packaged form.
+//! Cold reads and filtered queries on flat and packaged OpenDocument files.
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use litchi::markdown::ToMarkdown;
@@ -43,6 +43,69 @@ fn generate(family: &str, count: usize) -> Vec<u8> {
     }
     write!(xml, "</office:{family}></office:body></office:document>").unwrap();
     xml.into_bytes()
+}
+
+fn styled_paragraphs(count: usize) -> Vec<u8> {
+    let mut xml = String::from(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"><office:automatic-styles>"#,
+    );
+    for (name, align, weight) in [("P1", "center", "bold"), ("P2", "left", "normal")] {
+        write!(xml, r#"<style:style style:name="{name}" style:family="paragraph"><style:paragraph-properties fo:text-align="{align}" fo:margin-left="2cm"/><style:text-properties fo:font-weight="{weight}" fo:font-style="italic"/></style:style>"#).unwrap();
+    }
+    xml.push_str("</office:automatic-styles><office:body><office:text>");
+    for i in 0..count {
+        xml.push_str(if i % 2 == 0 {
+            r#"<text:p text:style-name="P1">ordinary</text:p>"#
+        } else {
+            r#"<text:p text:style-name="P2">other</text:p>"#
+        });
+    }
+    xml.push_str("</office:text></office:body></office:document>");
+    xml.into_bytes()
+}
+
+/// Exhaust matches without serializing them. Measure each selector both
+/// with a fresh open and on an already indexed document.
+fn filtered_queries(c: &mut Criterion) {
+    for count in [1_000, 10_000] {
+        let flat = styled_paragraphs(count);
+        let limits = Limits::default();
+        let package = Parts::split(&flat, &limits)
+            .unwrap()
+            .to_bytes(&limits)
+            .unwrap();
+        for (name, bytes) in [("odt", package), ("fodt", flat)] {
+            let mut group = c.benchmark_group(format!("large/{name}"));
+            group.throughput(Throughput::Elements(count as u64));
+            let file = litchi::open_bytes(bytes.clone()).unwrap();
+            for (key, selector) in [
+                ("align", "p[align=center]"),
+                ("bold", "p[bold=true]"),
+                ("text", "p[text=ordinary]"),
+            ] {
+                let query = |file: &litchi::File| {
+                    let mut matches = 0;
+                    for node in file.query(selector).unwrap() {
+                        black_box(node.unwrap());
+                        matches += 1;
+                    }
+                    assert_eq!(matches, count / 2);
+                };
+                query(&file);
+                group.bench_function(BenchmarkId::new(format!("filter_{key}"), count), |b| {
+                    b.iter(|| query(&file));
+                });
+                group.bench_function(BenchmarkId::new(format!("filter_{key}_cold"), count), |b| {
+                    b.iter_batched(
+                        || bytes.clone(),
+                        |input| query(&litchi::open_bytes(input).unwrap()),
+                        BatchSize::LargeInput,
+                    );
+                });
+            }
+            group.finish();
+        }
+    }
 }
 
 /// Fail after the last row, either at EOF or on a second misplaced body.
@@ -171,5 +234,5 @@ fn run(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, run, late_failures);
+criterion_group!(benches, run, filtered_queries, late_failures);
 criterion_main!(benches);

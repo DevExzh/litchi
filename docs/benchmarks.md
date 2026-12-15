@@ -99,12 +99,17 @@ cargo bench -p litchi --features conversion,markdown --bench large_ole
 
 Compare packaged and flat OpenDocument reads at 1,000 and 10,000 numeric
 cells, text boxes or paragraphs. The generator creates ten cells per row and
-twenty text boxes per slide. Each sample opens a fresh input, either alone or
-followed by text extraction, Markdown, metadata, a full query or an unchanged
-save. The `query_json` case also serializes all matched node views into a JSON
-array. Additional ODS and FODS inputs end prematurely or contain a misplaced
-body after 120,000 cells. Use a Criterion filter such as `-- large/fods/query`
-or `-- large/ods/truncated` to select a workload.
+twenty text boxes per slide. The suite measures a fresh open alone or followed
+by text extraction, Markdown, metadata, a full query or an unchanged save.
+The `query_json` case serializes all matched node views into a JSON array.
+Additional ODS and FODS inputs end prematurely or contain a misplaced body
+after 120,000 cells.
+
+On styled ODT and FODT paragraphs, `filter_align`, `filter_bold` and
+`filter_text` visit every match on an already opened document. The corresponding
+`_cold` cases include opening the file. Each selector matches half the paragraphs.
+Use a Criterion filter such as `-- large/fodt/filter_align` or
+`-- large/ods/truncated` to select a workload.
 
 ```sh
 cargo bench -p litchi --features ods,odp,odt,markdown --bench large_odf
