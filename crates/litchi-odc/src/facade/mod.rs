@@ -290,7 +290,7 @@ impl Package {
         path: impl AsRef<Path>,
         options: OpenOptions,
     ) -> Result<Self, crate::Error> {
-        Self::from_reader_with_options(std::fs::File::open(path)?, options)
+        Self::from_reader_with_options(litchi_core::source::open_input_file(path)?, options)
     }
 
     /// Open a chart package from bytes (the bytes are copied once).

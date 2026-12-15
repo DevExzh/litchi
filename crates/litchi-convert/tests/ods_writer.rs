@@ -339,3 +339,147 @@ fn package_fallbacks_do_not_duplicate_reader_or_writer_findings() {
         }
     }
 }
+
+#[test]
+fn builtin_criteria_does_not_replace_the_user_defined_name() {
+    let input = include_bytes!("../../../test-data/biff8/builtin-and-user-name.xls");
+    let converted = convert(input, FileFormat::Ods, &Options::new()).unwrap();
+    let workbook = litchi_ods::Package::from_bytes(&converted.output)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let mut criteria = workbook.expressions().filter(|n| n.name == "Criteria");
+    let user = criteria.next().unwrap();
+    assert_eq!(user.scope.sheet_name(), Some("Data"));
+    assert_eq!(user.expression, "of:=30");
+    assert!(criteria.next().is_none());
+    assert!(
+        converted
+            .report
+            .findings()
+            .contains(&litchi_convert::Finding::dropped(
+                litchi_convert::Category::DefinedNames,
+                litchi_convert::Location::DefinedName { index: 0 },
+                litchi_convert::Reason::NotRepresentable,
+            ))
+    );
+}
+
+// Replace the two BIFF Lbl records in this workbook, keeping both sheet
+// offsets current when a test adds more declarations.
+fn criteria_workbook(project: impl FnOnce(Vec<u8>, Vec<u8>) -> Vec<Vec<u8>>) -> Vec<u8> {
+    use std::io::Cursor;
+
+    let input = include_bytes!("../../../test-data/biff8/builtin-and-user-name.xls");
+    let mut source =
+        litchi_cfb::OleFile::open(Cursor::new(input.as_slice()), Default::default()).unwrap();
+    let mut stream = source.open_stream(&["Workbook"]).unwrap();
+    let mut offsets = Vec::new();
+    let mut names = Vec::new();
+    let mut start = 0;
+    while names.len() < 2 {
+        let id = u16::from_le_bytes(stream[start..start + 2].try_into().unwrap());
+        let length = u16::from_le_bytes(stream[start + 2..start + 4].try_into().unwrap()) as usize;
+        let end = start + 4 + length;
+        match id {
+            0x85 => offsets.push(start + 4),
+            0x18 => names.push(start..end),
+            _ => {},
+        }
+        start = end;
+    }
+    assert_eq!(names[0].end, names[1].start);
+    let replacement = project(
+        stream[names[0].clone()].to_vec(),
+        stream[names[1].clone()].to_vec(),
+    )
+    .concat();
+    let span = names[0].start..names[1].end;
+    let extra = u32::try_from(replacement.len() - span.len()).unwrap();
+    for offset in offsets {
+        let bytes = &mut stream[offset..offset + 4];
+        let value = u32::from_le_bytes(bytes.try_into().unwrap());
+        bytes.copy_from_slice(&(value + extra).to_le_bytes());
+    }
+    stream.splice(span, replacement);
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer.create_stream_owned(&["Workbook"], stream).unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+#[test]
+fn case_distinct_criteria_names_survive_both_scopes_and_orders() {
+    for global in [false, true] {
+        for reverse in [false, true] {
+            let input = criteria_workbook(|mut builtin, mut user| {
+                user[19] = b'c';
+                if global {
+                    builtin[12] = 0;
+                    user[12] = 0;
+                }
+                if reverse {
+                    vec![user, builtin]
+                } else {
+                    vec![builtin, user]
+                }
+            });
+            let converted = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+            let workbook = litchi_ods::Package::from_bytes(&converted.output)
+                .unwrap()
+                .workbook()
+                .unwrap();
+            let scope = (!global).then_some("Data");
+            assert!(
+                workbook
+                    .ranges()
+                    .any(|n| n.name == "Criteria" && n.scope.sheet_name() == scope)
+            );
+            assert!(
+                workbook
+                    .expressions()
+                    .any(|n| n.name == "criteria" && n.scope.sheet_name() == scope)
+            );
+        }
+    }
+}
+
+#[test]
+fn name_findings_identify_source_declarations_after_aliases_and_omissions() {
+    use litchi_convert::{Category, Location, Reason};
+    for omitted in [false, true] {
+        let input = criteria_workbook(|builtin, user| {
+            let mut records = Vec::new();
+            if omitted {
+                // A declaration without formula tokens is omitted by the XLS reader.
+                let mut empty = user[..19].to_vec();
+                empty.extend_from_slice(b"NoBodyXY");
+                empty[2] = (empty.len() - 4) as u8;
+                empty[8] = 0;
+                records.push(empty);
+            }
+            records.extend([builtin.clone(), user.clone()]);
+            let (mut global, mut range) = (user, builtin);
+            global[12] = 0;
+            range[12] = 0;
+            records.extend([global, range]);
+            records
+        });
+        let converted = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+        let mut collisions = Vec::new();
+        let first = usize::from(omitted);
+        for finding in converted.report.findings() {
+            if let Location::DefinedName { index } = finding.location {
+                assert!(index < first + 4, "{finding:?}");
+                if finding.category == Category::DefinedNames
+                    && finding.reason == Reason::NotRepresentable
+                {
+                    collisions.push(index);
+                }
+            }
+        }
+        collisions.sort_unstable();
+        assert_eq!(collisions, [first, first + 3]);
+    }
+}

@@ -541,8 +541,11 @@ impl Paragraph {
         width_emu: Option<i64>,
         height_emu: Option<i64>,
     ) -> Result<&mut InlineImage> {
-        use std::fs;
-        let data = fs::read(image_path).map_err(Error::Io)?;
+        use std::io::Read as _;
+        let mut data = Vec::new();
+        litchi_core::source::open_input_file(image_path)
+            .and_then(|mut file| file.read_to_end(&mut data))
+            .map_err(Error::Io)?;
         let image = InlineImage::from_bytes(data, width_emu, height_emu)?;
         self.elements.push(ParagraphElement::InlineImage(image));
         match self.elements.last_mut().unwrap() {

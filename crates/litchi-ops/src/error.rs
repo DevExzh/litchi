@@ -2608,7 +2608,12 @@ impl Classify for litchi_ppt::equation::Error {
 impl From<litchi_ppt::package::edit::Error> for Error {
     fn from(error: litchi_ppt::package::edit::Error) -> Self {
         let class = error.classify();
-        let message = class.code.summary();
+        let message = match &error {
+            litchi_ppt::package::edit::Error::Native(litchi_ppt::slide_order::Error::Refused(
+                refusal,
+            )) if class.code == Code::UnsupportedCapability => Cow::Owned(refusal.to_string()),
+            _ => Cow::Borrowed(class.code.summary()),
+        };
         Self::from_class(
             class,
             message,

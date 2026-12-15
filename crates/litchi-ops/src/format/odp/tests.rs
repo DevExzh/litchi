@@ -138,7 +138,7 @@ fn source_route_matches_the_leaf_reader() {
         .presentation()
         .expect("leaf ODP");
     let odp = open_source(temporary.path());
-    assert!(matches!(odp.owner(), OdpOwner::Source(_)));
+    assert!(matches!(odp.owner(), OdpOwner::Source { .. }));
     assert_eq!(format!("{odp:?}"), r#"Odp { owner: "source", .. }"#);
     assert_eq!(odp.slide_count().expect("slide count"), 2);
     assert_matches_leaf(&odp, &leaf, "synthetic source ODP");

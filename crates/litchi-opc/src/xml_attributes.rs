@@ -10,6 +10,5 @@
 
 pub use xml_minifier::xml_attributes::{BytesStartExt, CheckedAttributes};
 
-// The OOXML reader exposes its own public wrapper around the shared set.
 #[doc(hidden)]
-pub use xml_minifier::xml_attributes::SeenNames;
+pub use xml_minifier::xml_attributes::{SeenNames, SeenNames as SharedSeenNames};

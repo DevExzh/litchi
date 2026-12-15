@@ -707,7 +707,7 @@ mod source_pptx_path {
         };
         assert!(matches!(
             handle.owner(),
-            crate::format::odp::OdpOwner::Source(_)
+            crate::format::odp::OdpOwner::Source { .. }
         ));
 
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

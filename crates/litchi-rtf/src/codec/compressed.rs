@@ -580,10 +580,8 @@ impl EncodeDictionary {
         set_position(words, offset)
     }
 
-    /// Find the spec-defined longest match while mirroring each newly proven
-    /// byte into the ring. That mutation is what lets references overlap the
-    /// current write position during decoding.
-    fn find_longest_match(&mut self, input: &[u8]) -> crate::Result<Option<DictionaryMatch>> {
+    /// Compare candidates against the dictionary as it stands before this token.
+    fn find_longest_match(&self, input: &[u8]) -> crate::Result<Option<DictionaryMatch>> {
         let Some((&first, _)) = input.split_first() else {
             return Ok(None);
         };
@@ -604,14 +602,11 @@ impl EncodeDictionary {
             }
         }
 
-        if best.is_none() {
-            self.write(first)?;
-        }
         Ok(best.filter(|matched| matched.len >= 2))
     }
 
     fn scan_candidates(
-        &mut self,
+        &self,
         first: u8,
         start: usize,
         end: usize,
@@ -631,7 +626,7 @@ impl EncodeDictionary {
                 break;
             };
             let best_len = best.map_or(0, |matched| matched.len);
-            let match_len = self.match_at(offset, input, best_len)?;
+            let match_len = self.match_at(offset, input)?;
             if match_len > best_len {
                 *best = Some(DictionaryMatch {
                     offset,
@@ -648,28 +643,25 @@ impl EncodeDictionary {
         Ok(())
     }
 
-    fn match_at(&mut self, offset: usize, input: &[u8], best_len: usize) -> crate::Result<usize> {
-        let max_len = input.len().min(17);
-        let mut dictionary_offset = offset;
-        let mut match_len = 0usize;
-        while match_len < max_len {
-            let dictionary_byte = self.ring.read(dictionary_offset)?;
-            let input_byte = *input
-                .get(match_len)
-                .ok_or_else(|| codec_invariant("match input offset is out of range"))?;
-            if dictionary_byte != input_byte {
+    fn match_at(&self, offset: usize, input: &[u8]) -> crate::Result<usize> {
+        // The decoder copies a byte at a time. Once the source catches up to
+        // the initial write position, it reads this match's own prefix.
+        let distance = (self.ring.write_offset + MAX_DICT_SIZE - offset) % MAX_DICT_SIZE;
+        let mut len = 0;
+        for &byte in input.iter().take(17) {
+            let expected = if len < distance {
+                self.ring.read((offset + len) % MAX_DICT_SIZE)?
+            } else {
+                *input
+                    .get(len - distance)
+                    .ok_or_else(|| codec_invariant("overlapping match exceeds input"))?
+            };
+            if byte != expected {
                 break;
             }
-            match_len += 1;
-            if match_len > best_len {
-                self.write(input_byte)?;
-            }
-            dictionary_offset = dictionary_offset
-                .checked_add(1)
-                .ok_or_else(|| codec_invariant("dictionary match offset overflow"))?
-                % MAX_DICT_SIZE;
+            len += 1;
         }
-        Ok(match_len)
+        Ok(len)
     }
 }
 
@@ -796,6 +788,9 @@ fn compress_lzfu(data: &[u8], limits: CompressionLimits) -> crate::Result<Vec<u8
                     .ok_or_else(|| codec_invariant("compressor input offset is out of range"))?;
                 if let Some(matched) = dictionary.find_longest_match(remaining)? {
                     run.push_reference(bit, dictionary_reference(matched.offset, matched.len)?)?;
+                    for &byte in remaining.iter().take(matched.len) {
+                        dictionary.write(byte)?;
+                    }
                     input_offset = input_offset
                         .checked_add(matched.len)
                         .filter(|offset| *offset <= data.len())
@@ -805,6 +800,7 @@ fn compress_lzfu(data: &[u8], limits: CompressionLimits) -> crate::Result<Vec<u8
                         .get(input_offset)
                         .ok_or_else(|| codec_invariant("compressor literal is out of range"))?;
                     run.push_literal(literal)?;
+                    dictionary.write(literal)?;
                     input_offset = input_offset
                         .checked_add(1)
                         .ok_or_else(|| codec_invariant("compressor input offset overflow"))?;
@@ -973,6 +969,35 @@ mod tests {
             decompress(&encoded, DecompressionLimits::default()).unwrap(),
             original
         );
+    }
+
+    #[test]
+    fn matches_survive_overlap_and_dictionary_wraparound() {
+        for pattern in [
+            b"X".as_slice(),
+            b"AB",
+            b"AAB",
+            b"ZAABABAA",
+            b"0123456789abcdef",
+        ] {
+            for padding in (MAX_DICT_SIZE - 8..=MAX_DICT_SIZE + 8)
+                .chain(0..=17)
+                .chain(2 * MAX_DICT_SIZE - 17..=2 * MAX_DICT_SIZE)
+            {
+                let mut original = br"{\rtf1 ZAABABAA".to_vec();
+                original.extend(pattern.iter().copied().cycle().take(padding));
+                original.extend_from_slice(b"AABAA}");
+                let encoded = compress(&original, true, CompressionLimits::default()).unwrap();
+                let decoded = decompress(&encoded, DecompressionLimits::default()).unwrap();
+                assert_eq!(decoded.len(), original.len());
+                for (index, (got, expected)) in decoded.iter().zip(&original).enumerate() {
+                    assert_eq!(
+                        got, expected,
+                        "pattern {pattern:?}, padding {padding}, byte {index}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

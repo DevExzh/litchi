@@ -413,6 +413,7 @@ pub(in crate::sheet) fn read_with_drawings(
             workbook
                 .names
                 .push(super::super::names::filter_alias(alias, filter));
+            recorder.published_name(ordinal, workbook.names.len());
         }
     }
     workbook.external_books = context.books.clone();

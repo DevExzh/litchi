@@ -448,3 +448,53 @@ fn create_save_and_flat_refusals() {
         );
     }
 }
+
+#[cfg(unix)]
+fn check_replaced_origin(replace: impl FnOnce(&std::path::Path)) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("slides.odp");
+    let original = std::fs::read(fixture("odf/corpus/impress-basic.odp")).unwrap();
+    std::fs::write(&path, &original).unwrap();
+    let file = litchi_ops::open(&path).unwrap();
+    std::fs::rename(&path, dir.path().join("original.odp")).unwrap();
+    replace(&path);
+    let (send, recv) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let edited = file.add("/", NewNode::wire("slide")).unwrap().file;
+        send.send((file.to_bytes().unwrap(), edited.text().unwrap()))
+            .unwrap();
+    });
+    let (bytes, text) = recv
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("edit blocked on replacement path");
+    worker.join().unwrap();
+    let expected = litchi_ops::open_bytes(original.clone())
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file;
+    assert_eq!(text, expected.text().unwrap());
+    assert!(bytes == original, "save used replacement bytes");
+}
+
+#[cfg(unix)]
+#[test]
+fn edits_use_the_opened_presentation_after_path_replacement() {
+    check_replaced_origin(|path| {
+        std::fs::copy(fixture("odf/corpus/impress-master-layouts.odp"), path).unwrap();
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn edits_never_open_a_replacement_fifo() {
+    check_replaced_origin(|path| {
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(path)
+                .status()
+                .unwrap()
+                .success()
+        );
+    });
+}

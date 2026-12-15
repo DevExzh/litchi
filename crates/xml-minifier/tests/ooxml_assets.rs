@@ -263,6 +263,7 @@ fn collect_generated_xml(directory: &Path, paths: &mut Vec<PathBuf>) {
 }
 
 fn is_generated_xml(path: &Path) -> bool {
+    let path = path.strip_prefix(workspace_root().join("crates")).unwrap();
     path.extension().is_some_and(|extension| extension == "xml")
         && path
             .components()
@@ -274,29 +275,48 @@ fn is_generated_xml(path: &Path) -> bool {
 
 fn production_rust_sources() -> Vec<PathBuf> {
     let mut sources = Vec::new();
-    collect_production_rust_sources(&workspace_root().join("crates"), &mut sources);
+    let crates = workspace_root().join("crates");
+    collect_production_rust_sources(&crates, &crates, &mut sources);
     sources.sort();
     sources
 }
 
-fn collect_production_rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) {
+fn collect_production_rust_sources(crates: &Path, directory: &Path, sources: &mut Vec<PathBuf>) {
     for entry_result in fs::read_dir(directory).unwrap() {
         let entry = entry_result.unwrap();
         let path = entry.path();
         let kind = entry.file_type().unwrap();
         if kind.is_dir() {
-            if !is_iwork_owner(&path) {
-                collect_production_rust_sources(&path, sources);
+            if !is_iwork_owner(path.strip_prefix(crates).unwrap()) {
+                collect_production_rust_sources(crates, &path, sources);
             }
-        } else if kind.is_file()
-            && path.extension().is_some_and(|extension| extension == "rs")
-            && path
-                .components()
-                .any(|component| component.as_os_str() == "src")
-        {
+        } else if kind.is_file() && is_production_source(crates, &path) {
             sources.push(path);
         }
     }
+}
+
+fn is_production_source(crates: &Path, path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "rs")
+        && path
+            .strip_prefix(crates)
+            .unwrap()
+            .components()
+            .nth(1)
+            .is_some_and(|component| component.as_os_str() == "src")
+}
+
+#[test]
+fn checkout_name_does_not_make_test_sources_production_code() {
+    let crates = Path::new("work/src/crates");
+    assert!(!is_production_source(
+        crates,
+        &crates.join("example/tests/assets.rs")
+    ));
+    assert!(is_production_source(
+        crates,
+        &crates.join("example/src/lib.rs")
+    ));
 }
 
 fn is_iwork_owner(path: &Path) -> bool {

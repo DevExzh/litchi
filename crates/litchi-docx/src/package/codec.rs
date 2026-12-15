@@ -304,7 +304,7 @@ impl Package {
         options: OpenOptions,
     ) -> Result<Self> {
         options.check_owning()?;
-        let file = std::fs::File::open(path.as_ref()).map_err(Error::Io)?;
+        let file = litchi_core::source::open_input_file(path.as_ref()).map_err(Error::Io)?;
         Self::from_reader_with_password_and_options(file, password, options)
     }
 

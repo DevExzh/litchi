@@ -637,7 +637,9 @@ jobs:
       - name: Reject rustdoc warnings
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --all-features --no-deps
+        run: |
+          cargo doc -p litchi-eval --no-deps
+          cargo doc --workspace --all-features --no-deps
 
   feature-boundaries:
     name: feature boundaries

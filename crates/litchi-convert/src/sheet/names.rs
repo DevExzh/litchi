@@ -42,6 +42,7 @@ pub(super) fn publish(
         });
     }
     workbook.names.push(definition);
+    recorder.published_name(binding.ordinal, workbook.names.len());
     Ok(())
 }
 
@@ -131,11 +132,14 @@ pub(super) fn check_consumers(
         if unavailable.contains(&i) && name.formula.is_some() {
             recorder.dropped(
                 Category::DefinedNames,
-                Location::DefinedName { index: i },
+                Location::DefinedName {
+                    index: recorder.name_ordinal(i),
+                },
                 Reason::FormulaNotTranslatable,
             )?;
         }
     }
+    recorder.filter_names(&unavailable);
     let mut ordinal = 0;
     workbook.names.retain(|_| {
         let keep = !unavailable.contains(&ordinal);

@@ -272,7 +272,7 @@ impl Package {
         path: impl AsRef<std::path::Path>,
         options: OpenOptions,
     ) -> FamilyResult<Self> {
-        Self::from_reader_with_options(std::fs::File::open(path)?, options)
+        Self::from_reader_with_options(litchi_core::source::open_input_file(path)?, options)
     }
 
     /// Open a password-encrypted ODS package from a path.
@@ -299,7 +299,7 @@ impl Package {
     ) -> FamilyResult<Self> {
         let password = zeroize::Zeroizing::new(password.into());
         let owned = litchi_odf_common::OwnedPackage::from_reader_with_password_and_options(
-            std::fs::File::open(path)?,
+            litchi_core::source::open_input_file(path)?,
             password.as_str(),
             options,
         )?;

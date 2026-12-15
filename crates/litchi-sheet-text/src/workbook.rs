@@ -1,6 +1,5 @@
 //! The one-sheet delimited text workbook.
 
-use std::fs::File;
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
 
@@ -88,7 +87,7 @@ impl Workbook {
     ///
     /// The errors of [`Self::from_reader_with_options`].
     pub fn open_with_options(path: impl AsRef<Path>, options: Options) -> Result<Self> {
-        let file = File::open(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_options(BufReader::new(file), options)
     }
 

@@ -92,7 +92,7 @@ pub(crate) struct Recalculate {
 pub(crate) fn import(args: &Import, json: bool, out: &mut impl Write) -> Result<u8> {
     let source_path = args.source.as_ref().or(args.source_file.as_ref());
     let data = match (source_path, args.stdin) {
-        (Some(path), _) => read(path)?,
+        (Some(path), _) => crate::limits::read_input(path, "import source")?,
         (None, true) => {
             let mut data = Vec::new();
             std::io::stdin()
@@ -296,17 +296,6 @@ pub(crate) fn recalculate(args: &Recalculate, json: bool, out: &mut impl Write) 
             .map_err(|error| render::io(&error))?;
     }
     Ok(exit::OK)
-}
-
-fn read(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|error| {
-        let code = if error.kind() == std::io::ErrorKind::NotFound {
-            Code::FileNotFound
-        } else {
-            Code::IoError
-        };
-        Error::new(code, format!("reading the import source failed: {error}"))
-    })
 }
 
 fn tabbed(path: &Path) -> bool {

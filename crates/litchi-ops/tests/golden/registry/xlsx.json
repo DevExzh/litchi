@@ -89,8 +89,11 @@
         },
         "workbook.date1904": {
           "type": "bool",
+          "aliases": [
+            "date1904"
+          ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "activeTab": {
@@ -120,48 +123,71 @@
         "extended.application": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.pages": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.words": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.characters": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "extended.totalTime": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "firstSheet": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32766
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "calc.mode": {
           "type": "enum",
+          "aliases": [
+            "calcmode"
+          ],
           "values": [
             "auto",
             "manual",
             "autoExceptTables"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       }

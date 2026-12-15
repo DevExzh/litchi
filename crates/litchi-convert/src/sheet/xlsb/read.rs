@@ -623,6 +623,7 @@ pub(crate) fn read(
             )?;
         } else {
             workbook.names.push(definition);
+            recorder.published_name(index, workbook.names.len());
         }
     }
     let mut model = crate::sheet::ir::Model::from(workbook);

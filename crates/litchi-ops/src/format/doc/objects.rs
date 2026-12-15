@@ -211,7 +211,6 @@ pub(super) fn revision_value(revision: &Revision, index: usize) -> Option<Value<
 
 pub(super) fn source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     use base64::Engine as _;
-    use std::io::Read as _;
     let bound = |observed| -> Result<()> {
         if observed > maximum {
             return Err(crate::transaction::Error::Limit {
@@ -251,11 +250,5 @@ pub(super) fn source(src: &str, maximum: usize) -> Result<Vec<u8>> {
         bound(data.len())?;
         return Ok(data);
     }
-    let file = std::fs::File::open(src)?;
-    bound(usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX))?;
-    let mut data = Vec::new();
-    file.take(u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1))
-        .read_to_end(&mut data)?;
-    bound(data.len())?;
-    Ok(data)
+    crate::format::picture_bytes(src, maximum, bound)
 }

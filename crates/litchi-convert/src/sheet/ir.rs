@@ -79,7 +79,7 @@ pub(crate) fn convert(
     let mut recorder = Recorder::new(options);
     #[cfg(feature = "ods")]
     if target == FileFormat::Ods {
-        recorder.track_dropped_categories();
+        recorder.track_ods_sources();
     }
     let workbook = read(source, target, input, &mut recorder)?;
     write(workbook, source, target, recorder, input)
@@ -191,8 +191,7 @@ fn write(
             if options.on_loss == crate::OnLoss::Fail {
                 drop(bytes);
                 let page = super::ods::strict::admit(source, _input, options)?;
-                let mut checked = Recorder::new(options);
-                checked.track_dropped_categories();
+                let mut checked = recorder.ods_recheck();
                 bytes = super::ods::write_with_page(
                     &workbook,
                     &model.iso_dates,

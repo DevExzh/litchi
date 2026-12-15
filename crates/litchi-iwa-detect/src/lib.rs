@@ -1029,22 +1029,54 @@ fn marker_outcome(markers: DirectoryMarkers) -> Outcome {
     classify(markers.pages(), markers.keynote(), markers.numbers())
 }
 
-fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
-    let _checked = archive_limits(limits)?;
+fn open_package_file(path: &Path) -> Result<(File, FileSnapshot)> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
     }
-    let mut file = options.open(path)?;
+    let opened = options.open(path);
+    #[cfg(target_os = "linux")]
+    let opened = match opened {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+            // Wait out a write lease on the pinned regular file. Preserve
+            // the bundle's refusal of symlinks even during a lease break.
+            let pinned = options
+                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+                .open(path)?;
+            if !pinned.metadata()?.is_file() {
+                return Err(Error::SourceChanged);
+            }
+            File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        },
+        result => result,
+    };
+    let file = opened?;
     let before = FileSnapshot::from_metadata(&file.metadata()?);
     if !before.is_regular_file() {
         return Err(Error::InvalidFormat(
             "iWork source path is not a regular file".to_owned(),
         ));
     }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: file owns the descriptor. O_NONBLOCK is the only mutable
+        // status flag requested above, and F_SETFL takes an integer mask.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, 0) } == -1 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+    }
+    Ok((file, before))
+}
+
+fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
+    let _checked = archive_limits(limits)?;
+    let (file, before) = open_package_file(path)?;
     if before.len > limits.max_input_bytes {
         return Err(Error::LimitExceeded {
             kind: LimitKind::InputBytes,
@@ -1053,6 +1085,15 @@ fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
         });
     }
 
+    read_snapshot(path, file, before, limits.max_input_bytes)
+}
+
+fn read_snapshot(
+    path: &Path,
+    mut file: File,
+    before: FileSnapshot,
+    maximum: u64,
+) -> Result<Vec<u8>> {
     let capacity =
         usize::try_from(before.len).map_err(|_error| Error::Allocation { amount: usize::MAX })?;
     let mut bytes = Vec::new();
@@ -1060,14 +1101,14 @@ fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
         .try_reserve_exact(capacity)
         .map_err(|_error| Error::Allocation { amount: capacity })?;
     file.by_ref()
-        .take(limits.max_input_bytes.saturating_add(1))
+        .take(before.len.saturating_add(1))
         .read_to_end(&mut bytes)?;
     let observed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if observed > limits.max_input_bytes {
+    if observed > maximum {
         return Err(Error::LimitExceeded {
             kind: LimitKind::InputBytes,
             observed,
-            maximum: limits.max_input_bytes,
+            maximum,
         });
     }
 
@@ -1755,7 +1796,7 @@ pub fn reader<R: Read + Seek>(value: &mut R, limits: Limits) -> Result<Option<Fo
 pub fn path(value: impl AsRef<Path>, limits: Limits) -> Result<Option<Format>> {
     let path = value.as_ref();
     match kind(path)? {
-        Kind::File => reader(&mut File::open(path)?, limits),
+        Kind::File => reader(&mut open_package_file(path)?.0, limits),
         Kind::Dir => directory(path, limits),
         Kind::Missing => Ok(None),
     }
@@ -1775,7 +1816,7 @@ fn directory(root: &Path, limits: Limits) -> Result<Option<Format>> {
 
     let index_zip = root.join("Index.zip");
     evidence = evidence.merge(match kind(&index_zip)? {
-        Kind::File => match reader(&mut File::open(&index_zip)?, limits)? {
+        Kind::File => match reader(&mut open_package_file(&index_zip)?.0, limits)? {
             Some(format) => Outcome::Found(format),
             None => Outcome::Conflict,
         },
@@ -1802,6 +1843,18 @@ fn directory(root: &Path, limits: Limits) -> Result<Option<Format>> {
             "iWork bundle contains conflicting application evidence".to_owned(),
         )),
     }
+}
+
+fn read_index_document(document_path: &Path, limits: Limits) -> Result<Vec<u8>> {
+    let (file, snapshot) = open_package_file(document_path)?;
+    let document_size = snapshot.len;
+    let limit = limits.max_input_bytes.min(limits.max_entry_size);
+    if document_size > limit {
+        return Err(Error::InvalidFormat(format!(
+            "iWork Document.iwa is {document_size} bytes, exceeding the {limit} byte limit"
+        )));
+    }
+    read_snapshot(document_path, file, snapshot, limit)
 }
 
 fn directory_outcome(index: &Path, limits: Limits) -> Result<Outcome> {
@@ -1859,14 +1912,7 @@ fn directory_outcome(index: &Path, limits: Limits) -> Result<Outcome> {
             "iWork bundle index contains IWA components but no Document.iwa".to_owned(),
         ));
     };
-    let document_size = fs::metadata(&document_path)?.len();
-    if document_size > limits.max_input_bytes || document_size > limits.max_entry_size {
-        let limit = limits.max_input_bytes.min(limits.max_entry_size);
-        return Err(Error::InvalidFormat(format!(
-            "iWork Document.iwa is {document_size} bytes, exceeding the {limit} byte limit"
-        )));
-    }
-    let Some(format) = root_format(&fs::read(&document_path)?, limits)? else {
+    let Some(format) = root_format(&read_index_document(&document_path, limits)?, limits)? else {
         return Err(Error::InvalidFormat(
             "Document.iwa has no recognized iWork application root".to_owned(),
         ));
@@ -2972,6 +3018,59 @@ mod tests {
         invalid.set_position(4);
         assert_eq!(reader(&mut invalid, Limits::default()).unwrap(), None);
         assert_eq!(invalid.position(), 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn package_files_resume_blocking_io_after_admission() -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+
+        let temp = Temp::new()?;
+        let path = temp.0.join("Document.iwa");
+        fs::write(&path, b"regular")?;
+        let (file, _) = open_package_file(&path).unwrap();
+        // SAFETY: F_GETFL inspects the descriptor owned by file.
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0);
+        assert_eq!(flags & libc::O_NONBLOCK, 0);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_document_replaced_after_enumeration_is_not_followed() -> std::io::Result<()> {
+        let temp = Temp::new()?;
+        let document = temp.0.join("Document.iwa");
+        fs::write(&document, b"original")?;
+        let original = temp.0.join("moved");
+        fs::rename(&document, &original)?;
+        std::os::unix::fs::symlink(&original, &document)?;
+        assert!(read_index_document(&document, Limits::default()).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_document_does_not_wait_on_a_replacement_pipe() -> std::io::Result<()> {
+        let temp = Temp::new()?;
+        let document = temp.0.join("Document.iwa");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&document)
+                .status()?
+                .success()
+        );
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            send.send(read_index_document(&document, Limits::default()).is_err())
+                .unwrap();
+        });
+        assert!(
+            receive
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap()
+        );
+        Ok(())
     }
 
     #[test]
