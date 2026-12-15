@@ -1373,9 +1373,9 @@ fn section_region<'a, 's>(
                 .all(|byte| byte.is_ascii_whitespace() || *byte == b'}')
         });
         if !trailing
-            && (!boundaries
+            && (boundaries
                 .get(next)
-                .is_some_and(|b| b.next_section.is_some())
+                .is_none_or(|b| b.next_section.is_none())
                 || !independent_section(following, values))
         {
             return Err(Error::unsupported_source(

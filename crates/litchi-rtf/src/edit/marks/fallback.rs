@@ -103,19 +103,19 @@ impl Fallbacks {
         Self(windows)
     }
 
-    fn from_offset(&self, offset: usize) -> &[Sequence] {
+    fn sequences_at_or_after(&self, offset: usize) -> &[Sequence] {
         let first = self.0.partition_point(|seq| seq.fallback.end <= offset);
         self.0.split_at(first).1
     }
 
     pub(super) fn skips(&self, offset: usize) -> bool {
-        self.from_offset(offset)
+        self.sequences_at_or_after(offset)
             .first()
             .is_some_and(|seq| seq.fallback.contains(&offset))
     }
 
     pub(super) fn visible_text<'a>(&self, span: &Range<usize>, text: &'a str) -> &'a str {
-        match self.from_offset(span.start).first() {
+        match self.sequences_at_or_after(span.start).first() {
             Some(seq) if seq.fallback.contains(&span.start) => {
                 if span.end > seq.fallback.end {
                     text.get(text.len().saturating_sub(seq.tail)..)
@@ -134,7 +134,7 @@ impl Fallbacks {
             if range.is_empty() && splice.bytes.is_empty() {
                 continue;
             }
-            for seq in self.from_offset(range.start) {
+            for seq in self.sequences_at_or_after(range.start) {
                 if seq.start >= range.end {
                     break;
                 }
