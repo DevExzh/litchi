@@ -1092,7 +1092,7 @@ fn append_row(
         }
         // Reserve the catalog record and a conservative source-sized bound
         // before parsing any typed child that may allocate semantic strings.
-        let cell_bound = size_of::<CellRecord>()
+        let cell_bound = (size_of::<CellRecord>() + CellRange::RECORD_ADJUSTMENT)
             .checked_add(cell_span.range.len())
             .ok_or_else(|| invalid("ODS metadata cell memory overflows"))?;
         reserve_memory(context, index_memory, cell_bound)?;
