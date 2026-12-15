@@ -152,7 +152,7 @@ impl<'a> Walk<'a> {
     /// The record that spans the whole stream.
     pub(super) fn root(&mut self) -> Result<Record<'a>> {
         let root = Record::at(self.stream, 0, self.stream.len())?;
-        self.count()?;
+        self.admit(&root)?;
         if root.record_type != ROOT || !root.is_container() {
             return Err(corrupt(
                 0,
@@ -191,7 +191,7 @@ impl<'a> Walk<'a> {
         let mut offset = start;
         while offset < end {
             let child = Record::at(self.stream, offset, end)?;
-            self.count()?;
+            self.admit(&child)?;
             children
                 .try_reserve(1)
                 .map_err(|_| Error::AllocationFailed("PowerPoint 95 records"))?;
@@ -201,8 +201,33 @@ impl<'a> Walk<'a> {
         Ok(children)
     }
 
-    pub(super) fn count(&mut self) -> Result<()> {
-        self.events += 1;
+    fn admit(&mut self, record: &Record<'_>) -> Result<()> {
+        let limits = self.limits;
+        for (kind, observed, maximum) in [
+            (
+                SourceLimitKind::RecordBytes,
+                record.payload.len() + HEADER_BYTES,
+                limits.max_record_bytes(),
+            ),
+            (
+                SourceLimitKind::RecordPayloadBytes,
+                record.payload.len(),
+                limits.max_record_payload_bytes(),
+            ),
+        ] {
+            if observed > maximum {
+                return Err(Error::Limit {
+                    kind,
+                    observed,
+                    maximum,
+                });
+            }
+        }
+        self.charge(1)
+    }
+
+    pub(super) fn charge(&mut self, count: usize) -> Result<()> {
+        self.events = self.events.saturating_add(count);
         if self.events > self.limits.max_events() {
             return Err(Error::Limit {
                 kind: SourceLimitKind::Events,

@@ -122,6 +122,13 @@ impl RichText {
     }
 }
 
+pub(crate) fn break_count(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .filter(|&&b| matches!(b, b'\r' | b'\n' | b'\x0b'))
+        .count()
+}
+
 fn normalize(c: char) -> Option<char> {
     match c {
         '\r' => Some('\n'),
@@ -164,6 +171,8 @@ pub(super) fn read<'a>(
         }
         return Ok(None);
     };
+    // Each break may create a distinct paragraph or run in an export.
+    walk.charge(break_count(bytes))?;
     let mut out = RichText::default();
     if let Some(data) = styles {
         // Each run is a length followed by a 16-byte record header and
@@ -174,7 +183,7 @@ pub(super) fn read<'a>(
             return Err(error());
         }
         for entry in entries {
-            walk.count()?;
+            walk.charge(1)?;
             let word = |at: usize| u16::from_le_bytes([entry[at], entry[at + 1]]);
             let field = |at| u32::from(word(at)) | (u32::from(word(at + 2)) << 16);
             if field(4) != records::CHARACTER_ATOM || field(12) != 24 {

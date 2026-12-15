@@ -56,7 +56,7 @@
 mod records;
 mod runs;
 pub use runs::CharacterRun;
-pub(crate) use runs::RichText;
+pub(crate) use runs::{RichText, break_count};
 #[cfg(test)]
 mod tests;
 

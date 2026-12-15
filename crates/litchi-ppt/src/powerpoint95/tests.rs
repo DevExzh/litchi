@@ -452,3 +452,60 @@ fn runs_cover_the_normalized_utf8_text_and_refuse_bad_lengths() {
         ));
     }
 }
+
+#[test]
+fn record_bytes_and_breaks_respect_the_caller_limits() {
+    let bytes = presentation_file(&document_stream(
+        &[slide(
+            &[text_shape(None, [0, 0, 1, 1], &[b'\x0b'; 512])],
+            None,
+        )],
+        1,
+    ));
+    for (limits, expected) in [
+        (
+            SourceLimits::builder().max_record_bytes(96).unwrap(),
+            SourceLimitKind::RecordBytes,
+        ),
+        (
+            SourceLimits::builder().max_events(128).unwrap(),
+            SourceLimitKind::Events,
+        ),
+    ] {
+        let error = Presentation::from_bytes_with_options(
+            &bytes,
+            OpenOptions::new().source_limits(limits.build().unwrap()),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::Limit {kind, ..} if kind == expected),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn corrupt_native_copy_does_not_expose_stale_95_text() {
+    let shape = text_shape(None, [0, 0, 1, 1], b"Previous version");
+    let root = document_stream(&[slide(&[shape], None)], 1);
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer.create_storage(&["PP97_DUALSTORAGE"]).unwrap();
+    writer
+        .create_stream(&["PP97_DUALSTORAGE", "PowerPoint Document"], &[0; 8])
+        .unwrap();
+    writer
+        .create_stream(&["PowerPoint Document"], &root)
+        .unwrap();
+    writer.create_stream(&["Header"], &header_stream()).unwrap();
+    writer
+        .create_stream(&["PersistentStorage Directory"], &[0; 62])
+        .unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    let bytes = output.into_inner();
+    assert!(matches!(
+        Presentation::from_bytes(&bytes),
+        Err(Error::InvalidFormat(_))
+    ));
+    assert!(crate::Package::from_bytes(&bytes).is_err());
+}

@@ -548,6 +548,7 @@ fn read_page(objects: &mut Objects<'_>, drawing: u32, text: &mut Decoder) -> Res
         .map_err(|_| Error::AllocationFailed("PowerPoint 4.0 text"))?;
     for block in blocks {
         objects.count()?;
+        objects.charge(crate::powerpoint95::break_count(block.characters))?;
         let mut rich = RichText::default();
         let mut remaining = block.characters;
         for run in block.runs.chunks_exact(CHARACTER_RUN_BYTES) {

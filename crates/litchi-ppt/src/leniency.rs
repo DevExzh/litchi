@@ -126,10 +126,6 @@
 //!   code page cannot decode reads as U+FFFD.
 //! - [`PowerPoint40Defect::MalformedText`] — `PowerPoint` 4.0 text its
 //!   code page cannot decode reads as U+FFFD.
-//! - [`PowerPoint40Defect::UnreadablePage`] — a `PowerPoint` 4.0 slide or
-//!   notes page whose drawing or text object does not decode as the
-//!   [`crate::powerpoint40`] layout describes it keeps no text; the
-//!   presentation and its other pages are still read.
 //! - Opt-in: [`UserEditChainDefect::Cycle`] — under
 //!   [`Leniency::TolerateUserEditChainDefects`] a `UserEdit` chain that
 //!   revisits an edit offset is cut at the repeat, keeping the newer
