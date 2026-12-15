@@ -28,6 +28,8 @@ pub(super) struct VisualFormat {
 
 #[derive(Default)]
 pub(super) struct SheetObjects {
+    pub(super) blank_runs: Vec<(usize, u32)>,
+    pub(super) formulas: Vec<(usize, super::model::FormulaKind, String)>,
     pub(super) drawings: Vec<Drawing>,
     pub(super) code_name: Option<String>,
     pub(super) visuals: BTreeMap<usize, Vec<VisualFormat>>,
@@ -90,6 +92,32 @@ pub struct ObjectParts {
 }
 
 impl ObjectParts {
+    /// Render a cell formula now so its expression tree can be dropped.
+    /// `index` is the zero-based position of the cached value in [`Sheet::cells`].
+    /// Supply formulas in increasing cell order and leave the corresponding
+    /// [`super::model::Cell::formula`] empty.
+    pub fn push_cell_formula(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        formula: super::model::Formula,
+    ) {
+        let text = super::formula::text::print(&formula.expr);
+        self.sheets
+            .entry(sheet)
+            .or_default()
+            .formulas
+            .push((index, formula.kind, text));
+    }
+
+    /// Extend individual stored blanks through an inclusive final column,
+    /// retaining their style. Each pair gives the zero-based position in
+    /// [`Sheet::cells`] and the zero-based last column. Runs must be ordered
+    /// by position and cannot cross another stored cell.
+    pub fn set_blank_runs(&mut self, sheet: usize, runs: Vec<(usize, u32)>) {
+        self.sheets.entry(sheet).or_default().blank_runs = runs;
+    }
+
     /// Retain inert names and cell caches for an external workbook directory
     /// at the given zero-based position in the authored workbook.
     pub fn set_external_link_data(

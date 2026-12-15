@@ -24,6 +24,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import typing
 import unittest
@@ -178,6 +180,23 @@ class OpenTests(ErrorAssertions):
                 self.assertIs(file.format, format)
                 self.assertEqual(repr(file), f"<File: {format.name}>")
                 self.assertIsInstance(file.text(), str)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires Unix FIFOs")
+    def test_fifo_without_a_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "input.pages")
+            os.mkfifo(path)
+            probe = """
+import sys
+import litchi_py as litchi
+try:
+    litchi.open(sys.argv[1])
+except litchi.IoError as error:
+    assert error.code == litchi.ErrorCode.IoError
+else:
+    raise AssertionError("opened a FIFO")
+"""
+            subprocess.run([sys.executable, "-c", probe, path], check=True, timeout=5)
 
     def test_unreadable_and_foreign_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

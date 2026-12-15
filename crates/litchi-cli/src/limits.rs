@@ -75,3 +75,20 @@ pub(crate) fn save_options() -> SaveOptions {
         None => SaveOptions::new(),
     }
 }
+
+pub(crate) fn read_input(path: &Path, description: &str) -> Result<Vec<u8>> {
+    litchi_core::source::open_input_file(path)
+        .and_then(|mut file| {
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut bytes)?;
+            Ok(bytes)
+        })
+        .map_err(|error| {
+            let code = if error.kind() == std::io::ErrorKind::NotFound {
+                Code::FileNotFound
+            } else {
+                Code::IoError
+            };
+            Error::new(code, format!("reading the {description} failed: {error}"))
+        })
+}

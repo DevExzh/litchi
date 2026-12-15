@@ -137,6 +137,25 @@ pub fn write_to_with_parts<W: Write>(
             ));
         }
         drawings.append(&extra.drawings, number, &mut parts);
+        check_blank_runs(sheet, &extra.blank_runs)?;
+        let mut previous = None;
+        for (i, _, _) in &extra.formulas {
+            if previous.is_some_and(|p| *i <= p)
+                || sheet
+                    .cells
+                    .get(*i)
+                    .is_none_or(|cell| cell.formula.is_some())
+                || extra
+                    .blank_runs
+                    .binary_search_by_key(i, |&(index, _)| index)
+                    .is_ok()
+            {
+                return Err(std::io::Error::other(
+                    "missing or conflicting worksheet formula cell",
+                ));
+            }
+            previous = Some(*i);
+        }
         let chart_sheet = sheet.kind == SheetKind::Chart && !extra.drawings.is_empty();
         let xml = if chart_sheet {
             let mut xml = format!("{HEADER}<chartsheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">");
@@ -346,21 +365,21 @@ pub fn write_to_with_parts<W: Write>(
 
 /// The shared string table, deduplicated.
 #[derive(Default)]
-struct SharedStrings {
-    list: Vec<RichText>,
-    index: HashMap<RichText, usize>,
+struct SharedStrings<'a> {
+    list: Vec<&'a RichText>,
+    index: HashMap<&'a RichText, usize>,
     count: usize,
 }
 
-impl SharedStrings {
-    fn add(&mut self, text: &RichText) -> usize {
+impl<'a> SharedStrings<'a> {
+    fn add(&mut self, text: &'a RichText) -> usize {
         self.count += 1;
         if let Some(index) = self.index.get(text) {
             return *index;
         }
         let index = self.list.len();
-        self.list.push(text.clone());
-        self.index.insert(text.clone(), index);
+        self.list.push(text);
+        self.index.insert(text, index);
         index
     }
 
@@ -881,12 +900,36 @@ fn cell_ref(row: u32, column: u32) -> String {
     litchi_core::text_output::format_cell_reference(row + 1, column + 1, false, false)
 }
 
-fn sheet_xml(
-    workbook: &Workbook,
+fn check_blank_runs(sheet: &Sheet, runs: &[(usize, u32)]) -> std::io::Result<()> {
+    let mut previous = None;
+    for &(i, last) in runs {
+        if previous.is_some_and(|p| i <= p)
+            || !sheet.cells.get(i).is_some_and(|cell| {
+                cell.formula.is_none()
+                    && cell.value == Value::Blank
+                    && cell.column < last
+                    && last < litchi_sheet::COLUMNS
+                    && sheet
+                        .cells
+                        .get(i + 1)
+                        .is_none_or(|next| (next.row, next.column) > (cell.row, last))
+            })
+        {
+            return Err(std::io::Error::other(
+                "invalid or overlapping worksheet blank run",
+            ));
+        }
+        previous = Some(i);
+    }
+    Ok(())
+}
+
+fn sheet_xml<'a>(
+    workbook: &'a Workbook,
     index: usize,
     sheet: &Sheet,
     extra: &super::objects::SheetObjects,
-    strings: &mut SharedStrings,
+    strings: &mut SharedStrings<'a>,
     rels: &mut Vec<Rel>,
     dxfs: &mut Vec<super::model::Dxf>,
 ) -> String {
@@ -919,9 +962,15 @@ fn sheet_xml(
         }
         xml.push_str("</sheetPr>");
     }
-    let dimension = sheet
-        .extent()
-        .map_or_else(|| "A1".to_owned(), |range| range.text());
+    let dimension = sheet.extent().map_or_else(
+        || "A1".to_owned(),
+        |mut range| {
+            for &(_, last) in &extra.blank_runs {
+                range.last_column = range.last_column.max(last);
+            }
+            range.text()
+        },
+    );
     let _ = write!(xml, "<dimension ref=\"{dimension}\"/>");
     sheet_view_xml(&mut xml, sheet, index == workbook.active_sheet);
     let row_height = f64::from(sheet.default_row_height.unwrap_or(300)) / 20.0;
@@ -976,7 +1025,7 @@ fn sheet_xml(
         }
         xml.push_str("</cols>");
     }
-    sheet_data_xml(&mut xml, workbook, sheet, strings);
+    sheet_data_xml(&mut xml, workbook, sheet, strings, extra);
     let protection = &sheet.protection;
     if protection.protected {
         xml.push_str("<sheetProtection");
@@ -1160,17 +1209,21 @@ fn sheet_view_xml(xml: &mut String, sheet: &Sheet, active: bool) {
     xml.push_str("</sheetView></sheetViews>");
 }
 
-fn sheet_data_xml(
+fn sheet_data_xml<'a>(
     xml: &mut String,
-    workbook: &Workbook,
+    workbook: &'a Workbook,
     sheet: &Sheet,
-    strings: &mut SharedStrings,
+    strings: &mut SharedStrings<'a>,
+    extra: &super::objects::SheetObjects,
 ) {
     xml.push_str("<sheetData>");
     let mut rows = sheet.rows.iter().peekable();
-    let mut cells = sheet.cells.iter().peekable();
+    let mut cells = sheet.cells.iter().enumerate().peekable();
+    let mut runs = extra.blank_runs.iter().peekable();
+    let mut formulas = extra.formulas.iter().peekable();
+    let mut letters = Vec::new();
     loop {
-        let next_cell_row = cells.peek().map(|cell| cell.row);
+        let next_cell_row = cells.peek().map(|(_, cell)| cell.row);
         let next_info_row = rows.peek().map(|(row, _)| **row);
         let row = match (next_cell_row, next_info_row) {
             (None, None) => break,
@@ -1206,40 +1259,73 @@ fn sheet_data_xml(
             }
         }
         xml.push('>');
-        while let Some(cell) = cells.next_if(|cell| cell.row == row) {
-            cell_xml(xml, workbook, cell, strings);
+        while let Some((i, cell)) = cells.next_if(|(_, cell)| cell.row == row) {
+            if let Some(&(_, last)) = runs.next_if(|(index, _)| *index == i) {
+                while letters.len() <= last as usize {
+                    letters.push(text::column_letters(letters.len() as u32));
+                }
+                let number = (row + 1).to_string();
+                for column in &letters[cell.column as usize..=last as usize] {
+                    xml.push_str("<c r=\"");
+                    xml.push_str(column);
+                    xml.push_str(&number);
+                    xml.push('"');
+                    if cell.xf != 0 {
+                        let _ = write!(xml, " s=\"{}\"", cell.xf);
+                    }
+                    xml.push_str("/>");
+                }
+            } else {
+                let prepared = formulas.next_if(|(index, _, _)| *index == i);
+                cell_xml(xml, workbook, cell, strings, prepared);
+            }
         }
         xml.push_str("</row>");
     }
     xml.push_str("</sheetData>");
 }
 
-fn cell_xml(xml: &mut String, workbook: &Workbook, cell: &Cell, strings: &mut SharedStrings) {
+fn cell_xml<'a>(
+    xml: &mut String,
+    workbook: &'a Workbook,
+    cell: &Cell,
+    strings: &mut SharedStrings<'a>,
+    prepared: Option<&(usize, FormulaKind, String)>,
+) {
     let _ = write!(xml, "<c r=\"{}\"", cell_ref(cell.row, cell.column));
     if cell.xf != 0 {
         let _ = write!(xml, " s=\"{}\"", cell.xf);
     }
     let text_of = |index: u32| workbook.strings.get(index as usize);
-    match (&cell.formula, &cell.value) {
+    let rendered;
+    let formula = if let Some((_, kind, text)) = prepared {
+        Some((kind, text.as_str()))
+    } else if let Some(formula) = &cell.formula {
+        rendered = text::print(&formula.expr);
+        Some((&formula.kind, rendered.as_str()))
+    } else {
+        None
+    };
+    match (formula, &cell.value) {
         (Some(_), Value::Text(_)) => xml.push_str(" t=\"str\""),
         (None, Value::Text(_)) => xml.push_str(" t=\"s\""),
         (_, Value::Bool(_)) => xml.push_str(" t=\"b\""),
         (_, Value::Error(_)) => xml.push_str(" t=\"e\""),
         _ => {},
     }
-    if cell.formula.is_none() && cell.value == Value::Blank {
+    if formula.is_none() && cell.value == Value::Blank {
         xml.push_str("/>");
         return;
     }
     xml.push('>');
-    if let Some(formula) = &cell.formula {
-        match &formula.kind {
+    if let Some((kind, body)) = formula {
+        match kind {
             FormulaKind::Normal => xml.push_str("<f>"),
             FormulaKind::Array(range) => {
                 let _ = write!(xml, "<f t=\"array\" ref=\"{}\">", range.text());
             },
         }
-        xml.push_str(&escape(&text::print(&formula.expr)));
+        xml.push_str(&escape(body));
         xml.push_str("</f>");
     }
     match &cell.value {
@@ -1248,9 +1334,13 @@ fn cell_xml(xml: &mut String, workbook: &Workbook, cell: &Cell, strings: &mut Sh
             let _ = write!(xml, "<v>{}</v>", opc::number(*number));
         },
         Value::Text(index) => {
-            let empty = RichText::default();
-            let text = text_of(*index).unwrap_or(&empty);
-            if cell.formula.is_some() {
+            static EMPTY: RichText = RichText {
+                text: String::new(),
+                runs: Vec::new(),
+                phonetic: None,
+            };
+            let text = text_of(*index).unwrap_or(&EMPTY);
+            if formula.is_some() {
                 let _ = write!(xml, "<v>{}</v>", escape(&text.text));
             } else {
                 let _ = write!(xml, "<v>{}</v>", strings.add(text));
@@ -1533,4 +1623,102 @@ fn validations_xml(xml: &mut String, sheet: &Sheet) {
         xml.push_str("</dataValidation>");
     }
     xml.push_str("</dataValidations>");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rendered_formulas_keep_cache_types_escaping_and_array_ranges() {
+        use crate::authoring::{Formula, ObjectParts, Range};
+        let mut sheet = Sheet::new("Data");
+        for (column, value) in [
+            (0, Value::Blank),
+            (1, Value::Text(0)),
+            (2, Value::Number(3.0)),
+        ] {
+            sheet.cells.push(Cell {
+                row: 0,
+                column,
+                xf: 0,
+                value,
+                formula: Some(Box::new(Formula {
+                    expr: text::parse("IF(A3<4,1,0)").unwrap(),
+                    kind: if column == 2 {
+                        FormulaKind::Array(Range::new(0, 2, 5, 2))
+                    } else {
+                        FormulaKind::Normal
+                    },
+                })),
+            });
+        }
+        let mut book = Workbook {
+            sheets: vec![sheet],
+            strings: vec![RichText::plain("<value>")],
+            ..Default::default()
+        };
+        let expected = write(&book, &Options::new()).unwrap();
+        let mut objects = ObjectParts::default();
+        for (index, cell) in book.sheets[0].cells.iter_mut().enumerate() {
+            objects.push_cell_formula(0, index, *cell.formula.take().unwrap());
+        }
+        let mut output = Vec::new();
+        write_to_with_parts(
+            &book,
+            &Options::new(),
+            Default::default(),
+            objects,
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(output, expected);
+    }
+
+    #[test]
+    fn blank_runs_preserve_dimensions_styles_and_shared_string_order() {
+        let mut sheet = Sheet::new("Data");
+        for row in 0..2 {
+            sheet.cells.push(Cell {
+                row,
+                column: 1,
+                value: Value::Text(0),
+                formula: None,
+                xf: 0,
+            });
+            sheet.cells.push(Cell {
+                row,
+                column: 25,
+                value: Value::Blank,
+                formula: None,
+                xf: row,
+            });
+        }
+        let mut book = Workbook {
+            sheets: vec![sheet],
+            strings: vec![RichText::plain("value")],
+            ..Default::default()
+        };
+        let encode = |book: &Workbook, runs| {
+            let mut objects = crate::authoring::ObjectParts::default();
+            objects.set_blank_runs(0, runs);
+            let mut out = Vec::new();
+            write_to_with_parts(book, &Options::new(), Default::default(), objects, &mut out)?;
+            Ok::<_, std::io::Error>(out)
+        };
+        assert!(encode(&book, vec![(0, 2)]).is_err());
+        assert!(encode(&book, vec![(1, 27), (1, 28)]).is_err());
+        let compact = encode(&book, vec![(1, 27), (3, 28)]).unwrap();
+        let sheet = &mut book.sheets[0];
+        for (i, end) in [(3, 28), (1, 27)] {
+            for column in 26..=end {
+                sheet.cells.push(Cell {
+                    column,
+                    ..sheet.cells[i].clone()
+                });
+            }
+        }
+        sheet.normalize();
+        assert_eq!(compact, write(&book, &Options::new()).unwrap());
+    }
 }

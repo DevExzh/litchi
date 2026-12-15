@@ -43,7 +43,7 @@ impl Reader<File> {
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions<'_>) -> Result<Self> {
-        let file = File::open(path)?;
+        let file = litchi_core::source::open_regular_file(path)?;
         Reader::from_reader_with_options(file, options)
     }
 }

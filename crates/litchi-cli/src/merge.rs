@@ -96,7 +96,11 @@ pub(crate) fn merge(args: &Merge, json: bool, out: &mut impl Write) -> Result<u8
                 .any(|kind| has_extension(path, kind))
                 && path.is_file();
             if is_file {
-                (read(path)?, extension(path), PathBuf::from(&args.second))
+                (
+                    crate::limits::read_input(path, "merge data")?,
+                    extension(path),
+                    PathBuf::from(&args.second),
+                )
             } else {
                 (
                     data.as_bytes().to_vec(),
@@ -124,7 +128,11 @@ pub(crate) fn merge(args: &Merge, json: bool, out: &mut impl Write) -> Result<u8
                 (data, None, output)
             } else {
                 let path = Path::new(&args.second);
-                (read(path)?, extension(path), output)
+                (
+                    crate::limits::read_input(path, "merge data")?,
+                    extension(path),
+                    output,
+                )
             }
         },
     };
@@ -243,15 +251,4 @@ fn extension(path: &Path) -> Option<String> {
     path.extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
-}
-
-fn read(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|error| {
-        let code = if error.kind() == std::io::ErrorKind::NotFound {
-            Code::FileNotFound
-        } else {
-            Code::IoError
-        };
-        Error::new(code, format!("reading the merge data failed: {error}"))
-    })
 }

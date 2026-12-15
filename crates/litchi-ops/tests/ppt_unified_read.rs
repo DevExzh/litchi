@@ -743,3 +743,31 @@ fn random_bars_transition_reads_as_the_pptx_token() {
         assert_eq!(transition(&edited).as_deref(), Some("randomBar"));
     }
 }
+
+#[test]
+fn repeated_shape_queries_keep_properties_local_to_each_slide() {
+    let bytes = presentation_bytes();
+    let source = eager(&bytes);
+    let nodes = source
+        .query("shape")
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(nodes.len(), 4);
+    let expected: Vec<_> = nodes
+        .iter()
+        .map(|node| {
+            let file = eager(&bytes);
+            let fresh = file
+                .get(node.positional_path().to_string().as_str())
+                .unwrap();
+            serde_json::to_vec(&fresh.view()).unwrap()
+        })
+        .collect();
+    for index in [0, 1, 0, 2, 3, 2, 1, 0] {
+        assert_eq!(
+            serde_json::to_vec(&nodes[index].view()).unwrap(),
+            expected[index]
+        );
+    }
+}

@@ -115,3 +115,52 @@ fn opendocument_and_rtf_formats_have_fixture_extensions() {
     assert_eq!(common::extension(FileFormat::Ods), "ods");
     assert_eq!(common::extension(FileFormat::Odp), "odp");
 }
+
+#[cfg(unix)]
+#[test]
+fn file_conversion_refuses_writerless_fifos() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.xls");
+    let output = dir.path().join("output.xlsx");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&input)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = litchi_convert::convert_file(input, output, &Options::new());
+        let refused = matches!(result, Err(Error::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::InvalidInput);
+        send.send(refused).unwrap();
+    });
+    assert!(
+        receive
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap()
+    );
+}
+
+#[cfg(all(target_os = "linux", feature = "sheet"))]
+#[test]
+fn convert_file_can_read_a_piped_descriptor() {
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd;
+
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("converted.xls");
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let source = format!("/proc/self/fd/{}", reader.as_raw_fd());
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/SimpleNormal.xlsx");
+    let write = std::thread::spawn(move || writer.write_all(input).unwrap());
+    litchi_convert::convert_file(source, &output, &Options::new()).unwrap();
+    write.join().unwrap();
+    assert_eq!(
+        std::fs::read(output).unwrap(),
+        convert(input, FileFormat::Xls, &Options::new())
+            .unwrap()
+            .output
+    );
+}

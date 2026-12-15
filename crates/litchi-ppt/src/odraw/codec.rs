@@ -797,7 +797,7 @@ impl<'a> DrawingChildren<'a> {
                 });
             }
             let record = child?;
-            let kind = if record.kind() == RecordKind::ClientTextbox {
+            let kind = if record.raw_kind() == RecordKind::ClientTextbox.raw() {
                 DrawingChildKind::Text
             } else if record.is_container() {
                 DrawingChildKind::Container

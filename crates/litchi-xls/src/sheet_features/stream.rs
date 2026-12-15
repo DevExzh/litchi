@@ -146,13 +146,32 @@ fn header(stream: &[u8], at: usize) -> Result<(u16, usize)> {
 /// including its own `EOF`. An embedded substream (`BOF`…`EOF`, an embedded
 /// chart after its drawing object) is one raw unit of kind `BOF`.
 pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
+    let mut records = Vec::new();
+    visit_substream(stream, start, |record| records.push(record))?;
+    Ok(records)
+}
+
+/// The drawing projection only examines a block starting at MSODRAWING.
+/// Validate the complete framing without retaining the cell table. Leave
+/// missing Dimensions and any drawing to the normal worksheet parser.
+pub(super) fn has_no_drawings(stream: &[u8], start: usize) -> Result<bool> {
+    let mut dimensions = false;
+    let mut drawing = false;
+    visit_substream(stream, start, |record| {
+        dimensions |= record.kind == DIMENSIONS;
+        drawing |= record.kind == MSO_DRAWING;
+    })?;
+    Ok(dimensions && !drawing)
+}
+
+fn visit_substream(stream: &[u8], start: usize, mut visit: impl FnMut(Raw)) -> Result<()> {
     let (kind, end) = header(stream, start)?;
     if kind != BOF {
         return Err(Error::InvalidData(
             "a substream does not start with BOF".into(),
         ));
     }
-    let mut records = vec![Raw { kind, start, end }];
+    visit(Raw { kind, start, end });
     let mut at = end;
     loop {
         let (kind, end) = header(stream, at)?;
@@ -175,7 +194,7 @@ pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
                 }
                 cursor = end;
             };
-            records.push(Raw {
+            visit(Raw {
                 kind: BOF,
                 start: first,
                 end: last_end,
@@ -183,14 +202,14 @@ pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
             at = last_end;
             continue;
         }
-        records.push(Raw {
+        visit(Raw {
             kind,
             start: at,
             end,
         });
         at = end;
         if kind == EOF {
-            return Ok(records);
+            return Ok(());
         }
     }
 }
@@ -492,4 +511,48 @@ pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     bytes.get(at..at + 4).map_or(0, |bytes| {
         u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawing_scan_validates_every_record_and_skips_embedded_charts() {
+        let mut data = Vec::new();
+        let push = |data: &mut Vec<u8>, kind: u16| {
+            data.extend_from_slice(&kind.to_le_bytes());
+            data.extend_from_slice(&0_u16.to_le_bytes());
+        };
+        push(&mut data, BOF);
+        push(&mut data, DIMENSIONS);
+        for _ in 0..65_947 {
+            push(&mut data, 0x00fd); // LabelSst
+        }
+        for kind in [BOF, MSO_DRAWING, EOF, EOF] {
+            push(&mut data, kind);
+        }
+        assert!(has_no_drawings(&data, 0).unwrap());
+        assert!(
+            Sheet::parse(&data, 0)
+                .unwrap()
+                .tail()
+                .all(|(_, r)| r.kind != MSO_DRAWING)
+        );
+        for end in [0, 2, 5, data.len() - 5, data.len() - 1] {
+            let truncated = &data[..end];
+            assert_eq!(
+                has_no_drawings(truncated, 0).unwrap_err().to_string(),
+                Sheet::parse(truncated, 0).unwrap_err().to_string()
+            );
+        }
+        data.truncate(data.len() - 4);
+        push(&mut data, MSO_DRAWING);
+        push(&mut data, EOF);
+        assert!(!has_no_drawings(&data, 0).unwrap());
+        data.truncate(4);
+        push(&mut data, EOF);
+        assert!(!has_no_drawings(&data, 0).unwrap());
+        assert!(Sheet::parse(&data, 0).is_err());
+    }
 }

@@ -1202,3 +1202,18 @@ fn only_layouts_referenced_by_slides_get_additional_ppt_masters() {
     assert_eq!(masters.main().len(), 3);
     assert_eq!(masters.title().len(), 1);
 }
+
+#[test]
+fn modern_and_legacy_comments_convert_in_a_stable_order() {
+    let input =
+        include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/modern-comments.pptx");
+    let convert_once = || {
+        convert(input, FileFormat::Ppt, &Options::new())
+            .unwrap()
+            .output
+    };
+    let expected = convert_once();
+    for run in 2..=20 {
+        assert!(convert_once() == expected, "PPT bytes changed on run {run}");
+    }
+}

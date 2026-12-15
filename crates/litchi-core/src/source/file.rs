@@ -145,7 +145,7 @@ impl FileSource {
     /// [`io::ErrorKind::InvalidInput`] when the resolved object is not a
     /// regular file.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        Self::from_file(File::open(path)?)
+        Self::from_regular_file(super::open_regular_file(path)?)
     }
 
     /// Takes ownership of an already-open regular file without reading it.
@@ -155,14 +155,10 @@ impl FileSource {
     /// Returns an error from inspecting the file, or
     /// [`io::ErrorKind::InvalidInput`] when the handle is not a regular file.
     pub fn from_file(file: File) -> io::Result<Self> {
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "positional filesystem source must be a regular file",
-            ));
-        }
+        Self::from_regular_file(super::regular_file(file)?)
+    }
 
+    fn from_regular_file(file: File) -> io::Result<Self> {
         let file = prepare_file(file)?;
         let metadata = file.metadata()?;
         let version_policy = version_policy(&metadata);

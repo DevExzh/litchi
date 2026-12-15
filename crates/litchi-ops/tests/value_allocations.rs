@@ -646,3 +646,87 @@ fn ppt_coalesced_text_planning_does_not_copy_the_existing_body() {
         "planning must borrow the existing native text body"
     );
 }
+
+#[cfg(feature = "doc")]
+#[test]
+fn a_missing_stylesheet_does_not_multiply_a_shared_doc_property_group() {
+    use litchi_cfb::{OleFile, OleWriter};
+    use std::io::Cursor;
+
+    const PIECES: u32 = 3000;
+    const GROUP_SIZE: u16 = 16000;
+    let seed = include_bytes!("../../../test-data/microsoft-office/word/word-text-structure.doc");
+    let mut source = OleFile::open(Cursor::new(seed), Default::default()).unwrap();
+    let word = source.open_stream(&["WordDocument"]).unwrap();
+    let table_name = if word[11] & 2 == 0 {
+        "0Table"
+    } else {
+        "1Table"
+    };
+
+    // One group, followed by a PlcPcd whose every Prm1 names group zero.
+    let mut clx = vec![1];
+    clx.extend(GROUP_SIZE.to_le_bytes());
+    clx.resize(3 + usize::from(GROUP_SIZE), 0);
+    clx.push(2);
+    clx.extend((12 * PIECES + 4).to_le_bytes());
+    for cp in 0..=PIECES {
+        clx.extend(cp.to_le_bytes());
+    }
+    for cp in 0..PIECES {
+        clx.extend([0, 0]);
+        clx.extend((0x4000_0000 + 2 * (2048 + cp)).to_le_bytes());
+        clx.extend(1_u16.to_le_bytes());
+    }
+
+    let package = |offset: u32| {
+        let mut word = word.clone();
+        const CLX: usize = 154 + 33 * 8;
+        word[154..CLX].fill(0);
+        word[CLX..CLX + 4].copy_from_slice(&offset.to_le_bytes());
+        word[CLX + 4..CLX + 8].copy_from_slice(&(clx.len() as u32).to_le_bytes());
+        let mut writer = OleWriter::new();
+        writer.create_stream(&["WordDocument"], &word).unwrap();
+        writer.create_stream(&[table_name], &clx).unwrap();
+        let mut bytes = Cursor::new(Vec::new());
+        writer.write_to(&mut bytes).unwrap();
+        bytes.into_inner()
+    };
+    let valid_text = package(0);
+    let (_, allocated) = allocation_measure(|| {
+        assert!(matches!(
+            litchi_doc::Package::from_bytes(&valid_text),
+            Err(litchi_doc::Error::Corrupted(reason)) if reason == "FIB does not contain a stylesheet"
+        ));
+    });
+    // This includes all CFB and DOC parsing, with room for platform differences.
+    // A per-piece copy would require 48 MB just for the repeated bytes.
+    assert!(allocated < 2 * 1024 * 1024, "requested {allocated} bytes");
+    assert!(matches!(
+        litchi_doc::Package::from_bytes(&package(u32::MAX)),
+        Err(litchi_doc::Error::Corrupted(reason)) if reason.starts_with("CLX offset")
+    ));
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_view_materializes_each_body_paragraph_only_once() {
+    // Include a high byte so the lexer uses the Latin-1 transport view.
+    let count = 2048;
+    let mut source = br"{\rtf1\ansi ".to_vec();
+    for _ in 0..count {
+        source.extend_from_slice(b"caf\xe9\\par ");
+    }
+    source.push(b'}');
+    let file = litchi_ops::open_bytes(source).unwrap();
+    let document = file.document().unwrap();
+    let (_, bytes) = allocation_measure(|| {
+        let elements = document.elements().unwrap();
+        assert_eq!(elements.len(), count);
+    });
+    // Allow one boxed paragraph, its small run vector and the element list.
+    // A second collection of full native paragraphs would exceed this.
+    let per_paragraph =
+        size_of::<litchi_rtf::ParagraphContent<'_>>() + 4 * size_of::<litchi_rtf::Run<'_>>() + 256;
+    assert!(bytes <= count * per_paragraph, "requested {bytes} bytes");
+}

@@ -512,6 +512,16 @@ fn ordinary_reports_hide_native_selection_fields() {
                 // Seeds of a new table or row.
                 assert!(!property.set(), "{} {}", element.name(), property.name());
                 assert!(property.add(), "{} {}", element.name(), property.name());
+            } else if matches!(
+                (element.name(), property.name()),
+                ("table", "align" | "layout")
+                    | ("cell", "valign")
+                    | (
+                        "table" | "cell",
+                        "padding.top" | "padding.bottom" | "padding.left" | "padding.right"
+                    )
+            ) {
+                assert!(property.get() && property.set() && !property.add());
             } else if element.name() == "table"
                 && (property.name().starts_with("border.") || property.name() == "style")
             {

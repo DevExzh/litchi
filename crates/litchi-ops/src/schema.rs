@@ -173,6 +173,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     #[cfg(feature = "xlsx")]
     if adapter == Adapter::Xlsx {
         return match canonical {
+            "workbook" => XLSX_WORKBOOK_ALIASES,
             "cell" | "range" => XLSX_CELL_ALIASES,
             "run" => XLSX_RUN_ALIASES,
             "row" => XLSX_ROW_ALIASES,
@@ -223,6 +224,9 @@ const XLS_CELL_ALIASES: &[PropAlias] = &crate::format::xls::CELL_WRITE_TABLE.pro
 #[cfg(feature = "ods")]
 const ODS_CELL_ALIASES: &[PropAlias] = &crate::format::ods::CELL_WRITE_TABLE.prop_aliases();
 
+#[cfg(feature = "xlsx")]
+const XLSX_WORKBOOK_ALIASES: &[PropAlias] =
+    &crate::format::xlsx::WORKBOOK_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]
 const XLSX_CELL_ALIASES: &[PropAlias] = &crate::format::xlsx::CELL_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]

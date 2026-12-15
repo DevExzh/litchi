@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
+  DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
+- XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
 - `litchi_spreadsheet_drawing::shape::read_ignoring_invalid_run_flags` lets editors inspect shapes with malformed bold, italic or underline values. The default shape reader remains strict.
 - XLSX and XLSB edits can move notes, reorder conditional rules, select existing styles, format shapes and chart series, adjust axes, and change picture titles. Picture `anchorMode` can be set only at creation, and series `smooth` is read-only. XLSX also supports sheet visibility and linked data bar colors and axis position.
 - XLSX and XLSB sheets now support editing `header`, `footer` and `orientation`. Conversion between them carries repeating page text and reports landscape print-size differences.
@@ -347,6 +350,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Binary Word shares repeated formatting groups and scans text for native breaks in blocks. DOCX conversion reserves space for common XML attributes during verification.
+- PowerPoint shape queries reuse click actions and master records, caching styles for up to 256 shape IDs at a time.
+- RTF document views build paragraph runs on demand. XLS and XLSB Markdown export reuses formatted numbers and stores compact offsets into the worksheet text.
+- Spreadsheet conversions use less memory by sharing strings, grouping formatted XLS blanks and releasing formula trees earlier. The XLSB builder accepts ordered cell streams and validates output without retaining a second grid.
 - XLS readers keep numbers and shared-string indices in compact blocks and share repeated blank formats. Text, Markdown and conversion can walk cells without retaining expanded blocks.
 - Byte comparisons, hexadecimal conversion and XOR now live in `litchi-simd`. The public `litchi_core::simd` paths and the `hex_fmt!` and `hex_fmt_lower!` macros remain available through re-exports.
 - OpenDocument readers reuse verified namespace bindings and repeated attribute lists. Office XML readers borrow event data and skip unnecessary namespace scans. Spreadsheet writers avoid temporary strings when formatting cell references.
@@ -650,6 +657,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Streamed XLSB cells report the same grid bounds errors as worksheet drafts and reject oversized style indices and formula metadata on scalar values.
+- Compressed RTF preserves overlapping text across dictionary wraps. Unix document and picture readers reject named pipes without waiting for a writer. Stream readers still accept piped process descriptors. PPT slide insertion explains refusals, and PPTX comments and XLSX conversion findings have a stable order.
+- ODP edits and saves use the opened file even after a path replacement. ODS export keeps case-distinct names, prefers user declarations in exact collisions with Excel built-ins and reports the original source positions. OPC and OOXML attribute wildcard imports work together again. Evaluator documentation builds with default features, and XML asset checks ignore the checkout name.
 - XLSX and XLSB refuse appearance edits and note moves through shared parts or links Calc cannot display, including directory case mismatches, literal `./` segments and filename case changes in XLSB comment links.
 - XLSB chart title, legend and axis limit edits accept single-owner path aliases and keep the worksheet's chart numbering when other charts are grouped or wrapped in alternate content.
 - XLSX checks shared drawing and VML references in every owning sheet before renaming a defined name. Unrelated XLSB edits preserve malformed bold, italic and underline values in text runs and paragraph properties. Equivalent text, colors, numbers and XML booleans keep their original spelling.

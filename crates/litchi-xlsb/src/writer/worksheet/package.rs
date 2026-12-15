@@ -29,7 +29,7 @@ impl Worksheet {
         shared_strings: &mut crate::writer::SharedStringsWriter,
     ) -> Result<()> {
         let sparkline_block = self.stage_sparkline_block()?;
-        self.write_with_sparkline_block(writer, shared_strings, sparkline_block.as_deref())
+        self.write_with_sparkline_block(writer, shared_strings, sparkline_block.as_deref(), None)
     }
 
     /// Serialize with a block staged during workbook-wide validation.
@@ -38,6 +38,7 @@ impl Worksheet {
         writer: &mut Encoder<W>,
         shared_strings: &mut crate::writer::SharedStringsWriter,
         sparkline_block: Option<&[u8]>,
+        stream: Option<super::CellStream<'_>>,
     ) -> Result<()> {
         // Write BrtBeginSheet
         writer.write_record(kind::BEGIN_SHEET, &[])?;
@@ -46,7 +47,19 @@ impl Worksheet {
         self.write_ws_properties(writer)?;
 
         // Write worksheet dimensions
-        self.write_dimensions(writer)?;
+        if let Some(stream) = &stream {
+            if !self.cells.is_empty() || !self.formula_groups.is_empty() {
+                return Err(Error::InvalidFormat(
+                    "a streamed worksheet already has draft cells",
+                ));
+            }
+            let mut data = [0; 16];
+            data[4..8].copy_from_slice(&self.max_row.max(stream.last_row).to_le_bytes());
+            data[12..].copy_from_slice(&self.max_col.max(stream.last_column).to_le_bytes());
+            writer.write_record(kind::WS_DIM, &data)?;
+        } else {
+            self.write_dimensions(writer)?;
+        }
 
         // Write worksheet views (minimal SheetJS-style layout)
         self.write_ws_views(writer)?;
@@ -59,7 +72,11 @@ impl Worksheet {
 
         // Write sheet data
         writer.write_record(kind::BEGIN_SHEET_DATA, &[])?;
-        self.write_cells(writer, shared_strings)?;
+        if let Some(stream) = stream {
+            self.write_stream(writer, shared_strings, stream)?;
+        } else {
+            self.write_cells(writer, shared_strings)?;
+        }
         writer.write_record(kind::END_SHEET_DATA, &[])?;
 
         // Sheet protection (BrtSheetProtection) - minimal skeleton mirroring

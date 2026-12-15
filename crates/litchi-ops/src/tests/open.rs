@@ -1911,3 +1911,36 @@ mod property_set_refusals {
         }
     }
 }
+
+#[cfg(all(target_os = "linux", feature = "xlsx", feature = "xlsb"))]
+#[test]
+fn workbook_packages_accept_piped_descriptors() {
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd;
+
+    fn piped(input: &'static [u8], open: impl FnOnce(&str)) {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let path = format!("/dev/fd/{}", reader.as_raw_fd());
+        let write = std::thread::spawn(move || writer.write_all(input).unwrap());
+        open(&path);
+        write.join().unwrap();
+    }
+
+    let xlsx = include_bytes!("../../../../test-data/ooxml/xlsx/SimpleNormal.xlsx");
+    let xlsb = include_bytes!("../../../../test-data/ooxml/xlsb/Simple.xlsb");
+    piped(xlsx, |path| {
+        litchi_xlsx::Package::open(path).unwrap();
+    });
+    piped(xlsb, |path| {
+        litchi_xlsb::Package::open(path).unwrap();
+    });
+    #[cfg(feature = "encryption")]
+    {
+        piped(xlsx, |path| {
+            litchi_xlsx::Package::open_with_password(path, "").unwrap();
+        });
+        piped(xlsb, |path| {
+            litchi_xlsb::Package::open_with_password(path, "").unwrap();
+        });
+    }
+}

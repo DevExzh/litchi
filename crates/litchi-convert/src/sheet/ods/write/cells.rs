@@ -19,6 +19,8 @@ pub(super) struct Cells<'a> {
     pub iso_dates: &'a std::collections::HashSet<u32>,
     pub styles: &'a Styles,
     pub sheet: usize,
+    pub runs: &'a [(usize, u32)],
+    pub storage: Option<&'a SheetStorage>,
 }
 
 pub(super) struct CellRun {
@@ -29,6 +31,13 @@ pub(super) struct CellRun {
 }
 
 impl Cells<'_> {
+    pub(super) fn prepared_formula(&self, cell: &Cell) -> Option<&str> {
+        self.storage?
+            .open_formulas
+            .get(&(cell.row, cell.column))
+            .map(String::as_str)
+    }
+
     pub(super) fn equal_values(&self, a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
@@ -75,7 +84,11 @@ impl Cells<'_> {
             span_attrs(out, r, false);
         }
         let mut stored_formula = false;
-        if let Some(f) = &cell.formula {
+        if let Some(text) = self.prepared_formula(cell) {
+            formula_attr(out, text);
+            stored_formula = true;
+            rec.converted(Category::Formulas, 1);
+        } else if let Some(f) = &cell.formula {
             // Older Excel files can substitute a constant error token for a
             // newer formula while retaining its successful cached result.
             let printed = match &f.expr {

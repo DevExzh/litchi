@@ -230,6 +230,7 @@ impl PapBinTable {
         // One `PrcData` visit set, cleared per entry, rather than one per entry.
         let mut visited = HashSet::new();
         let mut cache = FormatCache::new();
+        let mut entries = Vec::<FkpEntryRef<'_>>::new();
         let mut formats = Vec::new();
         let pn_array_offset = (page_count + 1) * 4;
 
@@ -246,13 +247,16 @@ impl PapBinTable {
             let page = (page_number as usize)
                 .checked_mul(FKP_PAGE_SIZE)
                 .and_then(|offset| word_document.get(offset..offset.checked_add(FKP_PAGE_SIZE)?));
-            let Some(fkp) = page.and_then(PapxFkp::parse_entries::<FkpEntryRef<'_>>) else {
+            if page
+                .and_then(|page| PapxFkp::read_entries(page, &mut entries))
+                .is_none()
+            {
                 tolerance.record(PapxDefect::Page, context);
                 continue;
-            };
+            }
 
             let mut page_formats = [const { None }; 256];
-            for entry in fkp {
+            for entry in &entries {
                 // The checked-in MS-DOC grammar says these bytes form a
                 // GrpPrlAndIstd of whole Prl elements and does not name a
                 // PAPX pad. A repeated producer witness nevertheless has an

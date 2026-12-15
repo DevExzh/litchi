@@ -82,3 +82,36 @@ pub(crate) enum LegacyOpen<T> {
     /// is the rare arm, and the parsed container is large.
     PasswordRequired(Box<litchi_cfb::OleFile<std::io::Cursor<Vec<u8>>>>),
 }
+
+/// Read a local picture from the handle whose size was admitted. A pipe
+/// or growing file can deliver more than its reported length.
+#[cfg(any(
+    feature = "pptx",
+    feature = "docx",
+    feature = "doc",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "xls",
+    feature = "ods",
+    feature = "keynote"
+))]
+fn picture_bytes(
+    src: &str,
+    maximum: usize,
+    check: impl Fn(usize) -> crate::Result<()>,
+) -> crate::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let io = |source: std::io::Error| crate::Error::from(source).with_property_wire("src");
+    let file = litchi_core::source::open_input_file(src).map_err(io)?;
+    let length = usize::try_from(file.metadata().map_err(io)?.len()).unwrap_or(usize::MAX);
+    check(length)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length.min(64 * 1024))
+        .map_err(|source| crate::transaction::Error::Allocation { source })?;
+    file.take(u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    check(bytes.len())?;
+    Ok(bytes)
+}

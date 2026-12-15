@@ -15,8 +15,8 @@ use crate::sheet::formula::{Function, NameRef, SheetScope, functions, text};
 use crate::sheet::model::{
     Alignment, Border, Cell, CellStyle, Color, ColumnInfo, DefinedName, ExternalBook, Fill, Font,
     Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText,
-    RowInfo, Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value,
-    Visibility, Workbook, Xf,
+    RowInfo, Run, Script, Sheet, SheetKind, SheetStorage, SheetView, Styles, Underline, VAlign,
+    Value, Visibility, Workbook, Xf,
 };
 use litchi_core::FileFormat;
 
@@ -30,6 +30,7 @@ fn sheet_kind_finding(kind: SheetKind, target: FileFormat, has_grid: bool) -> bo
 
 pub(crate) struct ReadWorkbook {
     pub(crate) workbook: Workbook,
+    pub(crate) storage: Vec<SheetStorage>,
     pub(crate) objects: litchi_xlsx::authoring::ObjectParts,
     pub(in crate::sheet) drawing_hosts: Vec<String>,
     pub(crate) indexed_operands: Vec<(usize, String)>,
@@ -133,7 +134,10 @@ pub(in crate::sheet) fn read_with_drawings(
     }
     let xf_map = read_styles(reader, &mut workbook.styles);
 
+    let mut shared = HashMap::new();
+    let mut storage = Vec::with_capacity(tabs.len());
     for (tab_index, tab) in tabs.iter().enumerate() {
+        let mut runs = SheetStorage::default();
         let mut sheet = Sheet::new(tab.name());
         sheet.visibility = match tab.visibility() {
             litchi_xls::SheetVisibility::Visible => Visibility::Visible,
@@ -168,9 +172,16 @@ pub(in crate::sheet) fn read_with_drawings(
                 tab_index,
                 &mut sheet,
                 &mut workbook.strings,
+                &mut shared,
+                &mut runs,
+                &mut parts,
                 recorder,
             )?;
         }
+        if target == FileFormat::Xlsx && !runs.blanks.is_empty() {
+            parts.set_blank_runs(tab_index, std::mem::take(&mut runs.blanks));
+        }
+        storage.push(runs);
         workbook.sheets.push(sheet);
     }
     if workbook.active_sheet >= workbook.sheets.len() {
@@ -402,11 +413,13 @@ pub(in crate::sheet) fn read_with_drawings(
             workbook
                 .names
                 .push(super::super::names::filter_alias(alias, filter));
+            recorder.published_name(ordinal, workbook.names.len());
         }
     }
     workbook.external_books = context.books.clone();
     Ok(ReadWorkbook {
         workbook,
+        storage,
         objects: parts,
         drawing_hosts,
         indexed_operands,
@@ -1145,6 +1158,9 @@ fn read_sheet(
     sheet_index: usize,
     sheet: &mut Sheet,
     strings: &mut Vec<RichText>,
+    shared: &mut HashMap<u32, u32>,
+    runs: &mut SheetStorage,
+    parts: &mut litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb) {
@@ -1154,13 +1170,18 @@ fn read_sheet(
         let cell = match view {
             litchi_xls::worksheet::StoredCellView::Cell(cell) => cell,
             litchi_xls::worksheet::StoredCellView::Blank { row, column, xf_index } => {
-                sheet.cells.push(Cell {
-                    row: row.into(),
-                    column: column.into(),
-                    xf: xf_map.cell(xf_index),
-                    value: Value::Blank,
-                    formula: None,
-                });
+                let xf = xf_map.cell(xf_index);
+                if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx | FileFormat::Ods) {
+                    runs.push(&mut sheet.cells, row.into(), column.into(), xf);
+                } else {
+                    sheet.cells.push(Cell {
+                        row: row.into(),
+                        column: column.into(),
+                        xf,
+                        value: Value::Blank,
+                        formula: None,
+                    });
+                }
                 return Ok(());
             },
         };
@@ -1171,19 +1192,29 @@ fn read_sheet(
             CellValue::Int(number) => Value::Number(*number as f64),
             CellValue::Float(number) | CellValue::DateTime(number) => Value::Number(*number),
             CellValue::String(text) => {
-                let mut rich = RichText::plain(text.clone());
-                if let Some(properties) = reader.shared_string_properties_for_cell(cell) {
-                    rich.runs = properties
-                        .formatting_runs
-                        .iter()
-                        .map(|run| Run {
-                            start: u32::from(run.character_index),
-                            font: xf_map.font(run.font_index),
-                        })
-                        .collect();
+                // A shared BIFF string owns its rich runs as well as its text.
+                let key = cell.shared_string_index();
+                if let Some(index) = key.and_then(|key| shared.get(&key)) {
+                    Value::Text(*index)
+                } else {
+                    let mut rich = RichText::plain(text.clone());
+                    if let Some(properties) = reader.shared_string_properties_for_cell(cell) {
+                        rich.runs = properties
+                            .formatting_runs
+                            .iter()
+                            .map(|run| Run {
+                                start: u32::from(run.character_index),
+                                font: xf_map.font(run.font_index),
+                            })
+                            .collect();
+                    }
+                    strings.push(rich);
+                    let index = u32::try_from(strings.len() - 1).unwrap_or(0);
+                    if let Some(key) = key {
+                        shared.insert(key, index);
+                    }
+                    Value::Text(index)
                 }
-                strings.push(rich);
-                Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
             },
             CellValue::Error(text) => crate::sheet::formula::ErrorValue::from_text(text)
                 .map_or(Value::Blank, Value::Error),
@@ -1213,16 +1244,32 @@ fn read_sheet(
                 value = Value::Blank;
             }
         }
-        sheet.cells.push(Cell {
-            row,
-            column,
-            xf: xf_map.cell(cell.xf_index()),
-            value,
-            formula,
-        });
+        let xf = xf_map.cell(cell.xf_index());
+        if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx | FileFormat::Ods) && value == Value::Blank && formula.is_none() {
+            runs.push(&mut sheet.cells, row, column, xf);
+        } else {
+            #[cfg(feature = "ods")]
+            if target == FileFormat::Ods {
+                crate::sheet::ods::prepare_formula(runs, row, column, &value, &mut formula);
+            }
+            // A blank cache must stay distinguishable from an ordinary
+            // blank when the following stored position extends a run.
+            if target == FileFormat::Xlsx && value != Value::Blank
+                && let Some(tree) = formula.take()
+            {
+                parts.push_cell_formula(sheet_index, sheet.cells.len(), *tree);
+            } else if target == FileFormat::Xlsb && value != Value::Blank
+                && formula.as_ref().is_some_and(|f| matches!(f.kind, FormulaKind::Normal))
+                && let Some(tree) = formula.take()
+            {
+                let text = crate::sheet::xlsb::write::xlsb_text(&tree.expr);
+                runs.binary_formulas.push((sheet.cells.len(), text));
+            }
+            sheet.cells.push(Cell { row, column, xf, value, formula });
+        }
         Ok(())
     })?;
-    sheet.normalize();
+    // The XLS visitor guarantees unique positions in row-major order.
 
     let merges = worksheet
         .merged_cells()

@@ -118,10 +118,10 @@ impl crate::Document {
         let Some(full) = run.cp_range() else {
             return Ok(Vec::new());
         };
-        let groups = || self.character_groups(run);
+        let groups = self.character_groups(run);
         // Filter cheap negatives without assigning meaning to operand bytes.
         if !inherited_adjustment
-            && !groups().any(|(_, g)| {
+            && !groups.clone().any(|(_, g)| {
                 g.iter()
                     .any(|b| matches!(*b, 0x32 | 0x33 | 0x3e | 0x44 | 0x4d))
             })
@@ -134,7 +134,7 @@ impl crate::Document {
         // Report uncertain ordering separately from the formatting used
         // for ordinary export, so the finding cannot split or restyle text.
         let mut uncertain_order = false;
-        for (range, group) in groups() {
+        for (range, group) in groups {
             let modifiers = Grpprl::parse(group)?;
             let relevant = inherited_adjustment
                 || modifiers.iter().any(|sp| {

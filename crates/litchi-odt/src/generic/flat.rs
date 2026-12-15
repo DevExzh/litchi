@@ -279,13 +279,13 @@ impl FlatDocument {
 
     /// Open and validate a flat `OpenDocument` XML file.
     pub fn open(path: impl AsRef<Path>) -> FamilyResult<Self> {
-        let file = std::fs::File::open(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader(file)
     }
 
     /// Open and validate a flat `OpenDocument` XML file under `options`.
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> FamilyResult<Self> {
-        let file = std::fs::File::open(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_options(file, options)
     }
 
@@ -296,7 +296,7 @@ impl FlatDocument {
         options: OpenOptions,
         context: ExecutionContext,
     ) -> FamilyResult<Self> {
-        let file = std::fs::File::open(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_execution_context(file, options, context)
     }
 

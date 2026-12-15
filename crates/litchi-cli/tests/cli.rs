@@ -2674,3 +2674,188 @@ fn presentation_text_and_frame_properties_are_writable_by_set_and_batch() {
     assert_eq!(run["highlight"], "#FFFF00");
     assert_eq!(run["baseline"], "30%");
 }
+
+#[test]
+fn blank_ppt_slide_refusal_explains_the_drawing_conflict() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("conflict.ppt");
+    let mut bytes = std::fs::read(fixture("ole/ppt/SampleShow.ppt")).unwrap();
+    // Give the first OfficeArtFDG the ID that the drawing group will
+    // allocate to the new slide, without changing the cluster table.
+    let header = [0x10, 0, 0x08, 0xf0, 8, 0, 0, 0];
+    let pos = bytes
+        .windows(header.len())
+        .position(|w| w == header)
+        .unwrap();
+    bytes[pos] = 0x70;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let file = litchi_ops::open(&path).unwrap();
+    let error = file
+        .add("/", litchi_ops::NewNode::wire("slide"))
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(
+        error.message().contains("shape identifier clusters"),
+        "{error}"
+    );
+
+    let run = expect(5, ["add", arg(&path), "/", "--type", "slide", "--json"]);
+    let json: Value = serde_json::from_str(&run.stderr).unwrap();
+    assert_eq!(json["code"], "unsupported_capability");
+    assert_eq!(json["error"], error.message());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn view_refuses_a_fifo_without_waiting_for_a_writer() {
+    use std::time::{Duration, Instant};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("input.pages");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut child = Command::new(BIN)
+        .args(["view", arg(&path), "--json"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(3) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("view blocked opening a FIFO");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let run = finish(child.wait_with_output().unwrap());
+    assert_eq!(run.status, 6);
+    let error: Value = serde_json::from_str(&run.stderr).unwrap();
+    assert_eq!(error["code"], "io_error");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn import_accepts_piped_process_descriptors() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let sheet = fixture("ooxml/xlsx/SimpleNormal.xlsx");
+    let out = dir.path().join("out.xlsx");
+    for input in ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"] {
+        let mut child = Command::new(BIN)
+            .args([
+                "import",
+                arg(&sheet),
+                "/Sheet1",
+                input,
+                "--out",
+                arg(&out),
+                "--json",
+            ])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"data,22\n").unwrap();
+        let run = finish(child.wait_with_output().unwrap());
+        assert_eq!(run.status, 0, "{input}: {}", run.stderr);
+        assert_eq!(
+            litchi_ops::open(&out)
+                .unwrap()
+                .get("/Sheet1/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("data")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn secondary_inputs_refuse_writerless_fifos() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("pipe.csv");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let src = format!("src={}", arg(&fifo));
+    let sheet = scratch(
+        dir.path(),
+        "source.xlsx",
+        Some("ooxml/xlsx/SimpleNormal.xlsx"),
+    );
+    let deck = scratch(
+        dir.path(),
+        "source.pptx",
+        Some("unified-ops/acceptance-fixtures/modern-comments.pptx"),
+    );
+    let out = dir.path().join("out.xlsx");
+    let cases: &[&[&str]] = &[
+        &["batch", arg(&sheet), "--input", arg(&fifo)],
+        &["merge", arg(&sheet), arg(&fifo), "--out", arg(&out)],
+        &[
+            "add-part",
+            arg(&sheet),
+            "/",
+            "--type",
+            "custom",
+            "--name",
+            "/foo.xml",
+            "--content-type",
+            "text/xml",
+            "--relationship",
+            "urn:foo",
+            "--data",
+            arg(&fifo),
+        ],
+        &[
+            "add",
+            arg(&deck),
+            "/slide[1]",
+            "--type",
+            "picture",
+            "--prop",
+            &src,
+        ],
+    ];
+    let mut failures = Vec::new();
+    for args in cases {
+        let mut child = Command::new(BIN)
+            .args(*args)
+            .arg("--json")
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(2) {
+                child.kill().unwrap();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        if output.status.code() != Some(6)
+            || !String::from_utf8_lossy(&output.stderr).contains("io_error")
+        {
+            failures.push((args[0], output));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}

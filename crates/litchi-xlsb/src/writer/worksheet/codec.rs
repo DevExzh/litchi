@@ -187,6 +187,59 @@ impl Worksheet {
         Ok(())
     }
 
+    pub(super) fn write_stream<W: Write>(
+        &self,
+        writer: &mut Encoder<W>,
+        strings: &mut crate::writer::SharedStringsWriter,
+        stream: super::CellStream<'_>,
+    ) -> Result<()> {
+        let mut cells = stream.cells.peekable();
+        let mut row_data = Vec::new();
+        let mut previous = None;
+        let mut max_column = 0;
+        while let Some(&(row, _, _)) = cells.peek() {
+            row_data.clear();
+            while let Some((_, col, data)) = cells.next_if(|(r, _, _)| *r == row) {
+                // Bound the row buffer before advancing the iterator, keeping
+                // the error a draft would return when building its index.
+                if row >= litchi_sheet::ROWS || col >= litchi_sheet::COLUMNS {
+                    return Err(super::BINARY_INDEX_ERROR);
+                }
+                if previous.is_some_and(|pos| pos >= (row, col)) {
+                    return Err(Error::InvalidFormat(
+                        "streamed cells must be in strictly increasing row and column order",
+                    ));
+                }
+                if let CellValue::Formula { is_array, .. } = &data.value {
+                    if *is_array || data.formula_binary.is_none() {
+                        return Err(Error::InvalidFormula(
+                            "streamed formulas require individual binary tokens",
+                        ));
+                    }
+                } else if data.formula_binary.is_some() || data.formula_flags != 0 {
+                    return Err(Error::InvalidFormula(
+                        "streamed scalar cells cannot carry formula tokens or flags",
+                    ));
+                }
+                crate::cell_values::StyleIndex::for_operation(data.style, "build_xlsb")?;
+                previous = Some((row, col));
+                max_column = max_column.max(col);
+                row_data.push((col, data));
+            }
+            self.write_row_header(writer, row, row_data.iter().map(|(col, _)| *col))?;
+            for (col, cell) in &row_data {
+                self.write_cell(writer, row, *col, cell, strings)?;
+            }
+        }
+        if previous.map(|(row, _)| row) != Some(stream.last_row) || max_column != stream.last_column
+        {
+            return Err(Error::InvalidFormat(
+                "streamed cells disagree with worksheet dimensions",
+            ));
+        }
+        Ok(())
+    }
+
     /// Write all cells
     pub(super) fn write_cells<W: Write>(
         &self,
@@ -229,7 +282,10 @@ impl Worksheet {
         for ((row, col), cell_data) in cells {
             // Write row header if row changed
             if current_row != Some(*row) {
-                self.write_row_header(writer, *row, cells)?;
+                let columns = cells
+                    .range((*row, 0)..=(*row, u32::MAX))
+                    .map(|(&(_, col), _)| col);
+                self.write_row_header(writer, *row, columns)?;
                 current_row = Some(*row);
             }
 
@@ -364,9 +420,9 @@ impl Worksheet {
         &self,
         writer: &mut Encoder<W>,
         row: u32,
-        cells: &BTreeMap<(u32, u32), CellData>,
+        columns: impl Iterator<Item = u32> + Clone,
     ) -> Result<()> {
-        let mut data = Vec::new();
+        let mut data = Vec::with_capacity(25);
         let mut temp_writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
 
         // Fixed part
@@ -405,12 +461,10 @@ impl Worksheet {
         // phonetic guide: 0 = no phonetic information
         temp_writer.write_u8(0)?;
 
-        // BTreeMap iteration is ordered by `(row, column)`. Count spans and
-        // replay the current row range, avoiding a scan over other rows and a
-        // temporary column vector.
+        // Both cell sources supply columns in ascending order.
         let mut span_count = 0_u32;
         let mut current_segment = None;
-        for &(_, col) in cells.range((row, 0)..=(row, u32::MAX)).map(|(key, _)| key) {
+        for col in columns.clone() {
             let segment = col / 1024;
             if current_segment != Some(segment) {
                 span_count += 1;
@@ -427,7 +481,7 @@ impl Worksheet {
             let mut current_segment = None;
             let mut segment_first = 0;
             let mut segment_last = 0;
-            for &(_, col) in cells.range((row, 0)..=(row, u32::MAX)).map(|(key, _)| key) {
+            for col in columns {
                 let segment = col / 1024;
                 if current_segment == Some(segment) {
                     segment_last = col;
@@ -608,8 +662,8 @@ impl Worksheet {
         col: u32,
         style: u32,
     ) -> Result<()> {
-        let mut data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
+        let mut data = [0; 8];
+        let mut temp_writer = Encoder::new(&mut data[..], crate::raw::Limits::DEFAULT);
 
         Self::write_cell_structure(&mut temp_writer, col, style)?;
 
@@ -627,10 +681,10 @@ impl Worksheet {
         shared_strings: &mut crate::writer::SharedStringsWriter,
     ) -> Result<()> {
         // Add string to shared strings table and get index
-        let string_index = shared_strings.add_string(value.to_string());
+        let string_index = shared_strings.add_string(value);
 
-        let mut data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
+        let mut data = [0; 12];
+        let mut temp_writer = Encoder::new(&mut data[..], crate::raw::Limits::DEFAULT);
 
         // Cell structure (8 bytes) + isst index (4 bytes) = 12 bytes
         Self::write_cell_structure(&mut temp_writer, col, style)?;
@@ -648,8 +702,8 @@ impl Worksheet {
         value: f64,
         style: u32,
     ) -> Result<()> {
-        let mut data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
+        let mut data = [0; 16];
+        let mut temp_writer = Encoder::new(&mut data[..], crate::raw::Limits::DEFAULT);
 
         // Cell structure (8 bytes) + Xnum value (8 bytes) = 16 bytes
         Self::write_cell_structure(&mut temp_writer, col, style)?;
@@ -667,8 +721,8 @@ impl Worksheet {
         value: bool,
         style: u32,
     ) -> Result<()> {
-        let mut data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
+        let mut data = [0; 9];
+        let mut temp_writer = Encoder::new(&mut data[..], crate::raw::Limits::DEFAULT);
 
         // Cell structure (8 bytes) + fBool (1 byte) = 9 bytes
         Self::write_cell_structure(&mut temp_writer, col, style)?;

@@ -82,7 +82,11 @@ pub(crate) enum OdpOwner {
     },
     /// Filesystem-backed, with deferred package data (path route).
     #[cfg(any(unix, windows))]
-    Source(litchi_odp::SourceBackedPresentation),
+    Source {
+        presentation: litchi_odp::SourceBackedPresentation,
+        source: Arc<dyn litchi_core::ReadAt>,
+        length: u64,
+    },
     /// A flat (single XML document) presentation; edits go through its
     /// packaged projection.
     Flat(litchi_odp::flat::Presentation),
@@ -122,10 +126,16 @@ impl Odp {
     #[cfg(any(unix, windows))]
     pub(crate) fn from_source(
         presentation: litchi_odp::SourceBackedPresentation,
+        source: Arc<dyn litchi_core::ReadAt>,
+        length: u64,
         options: &OpenOptions,
     ) -> Result<Self> {
         Ok(Self::from_owner(
-            OdpOwner::Source(presentation),
+            OdpOwner::Source {
+                presentation,
+                source,
+                length,
+            },
             None,
             options.odf_open_options(),
         ))
@@ -202,7 +212,7 @@ impl Odp {
                     // A source owner is adopted once by the opener; it is
                     // never shared before its origin is attached.
                     #[cfg(any(unix, windows))]
-                    OdpOwner::Source(_) => {
+                    OdpOwner::Source { .. } => {
                         return Self(shared);
                     },
                     OdpOwner::Flat(flat) => OdpOwner::Flat(flat.clone()),
@@ -341,7 +351,9 @@ impl Odp {
     pub(crate) fn check_source(&self) -> Result<()> {
         match &self.0.owner {
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.check_source().map_err(core_error),
+            OdpOwner::Source { presentation, .. } => {
+                presentation.check_source().map_err(core_error)
+            },
             _ => Ok(()),
         }
     }
@@ -351,7 +363,7 @@ impl Odp {
         match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => Ok(presentation.content_xml()),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.content_xml().map_err(core_error),
+            OdpOwner::Source { presentation, .. } => presentation.content_xml().map_err(core_error),
             OdpOwner::Flat(flat) => std::str::from_utf8(flat.as_bytes()).map_err(|_| {
                 Error::new(Code::CorruptFile, "the flat ODP document is not UTF-8")
                     .with_format(FileFormat::Odp)
@@ -363,7 +375,7 @@ impl Odp {
         match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => Ok(presentation.styles_xml()),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.styles_xml().map_err(core_error),
+            OdpOwner::Source { presentation, .. } => presentation.styles_xml().map_err(core_error),
             OdpOwner::Flat(_) => self.content_xml().map(Some),
         }
     }
@@ -460,7 +472,9 @@ impl Odp {
                 presentation.member_data(path).map_err(odf_error)
             },
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.member_data(path).map_err(core_error),
+            OdpOwner::Source { presentation, .. } => {
+                presentation.member_data(path).map_err(core_error)
+            },
             OdpOwner::Flat(_) => Ok(None),
         }
     }
@@ -472,21 +486,19 @@ impl Odp {
         match &self.0.owner {
             OdpOwner::Eager { package, .. } => Ok(package),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => {
+            OdpOwner::Source {
+                presentation,
+                source,
+                length,
+            } => {
                 if let Some(package) = self.0.materialized.get() {
                     presentation.check_source().map_err(core_error)?;
                     return Ok(package);
                 }
-                let origin = self.0.origin.as_ref().ok_or_else(|| {
-                    Error::new(
-                        Code::UnsupportedCapability,
-                        "a source-backed ODP owner without a path cannot be edited",
-                    )
-                    .with_format(FileFormat::Odp)
-                })?;
-                presentation.check_source().map_err(core_error)?;
-                let bytes = std::fs::read(origin).map_err(Error::from)?;
-                presentation.check_source().map_err(core_error)?;
+                // Only the save destination follows the path. Bound the snapshot
+                // by the original length admitted at open, even after a rename.
+                let version = presentation.source_version().map_err(core_error)?;
+                let bytes = crate::open::read_whole_source(source.as_ref(), version, *length)?;
                 let package =
                     litchi_odp::Package::from_bytes_with_options(&bytes, self.0.odf_options)
                         .map_err(odf_error)?;
@@ -666,7 +678,7 @@ impl Odp {
         match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => presentation.text().map_err(odf_error),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.text().map_err(core_error),
+            OdpOwner::Source { presentation, .. } => presentation.text().map_err(core_error),
             OdpOwner::Flat(flat) => Ok(flat
                 .slides()
                 .iter()
@@ -686,7 +698,7 @@ impl Odp {
         match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => presentation.slide_count().map_err(odf_error),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.slide_count().map_err(core_error),
+            OdpOwner::Source { presentation, .. } => presentation.slide_count().map_err(core_error),
             OdpOwner::Flat(flat) => Ok(flat.slide_count()),
         }
     }
@@ -696,7 +708,7 @@ impl Odp {
         match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => presentation.slides().map_err(odf_error),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.slides().map_err(core_error),
+            OdpOwner::Source { presentation, .. } => presentation.slides().map_err(core_error),
             OdpOwner::Flat(flat) => Ok(flat.slides().to_vec()),
         }
     }
@@ -713,7 +725,7 @@ impl Odp {
                 .slide_texts_with_line_breaks()
                 .map_err(odf_error)?,
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation
+            OdpOwner::Source { presentation, .. } => presentation
                 .slide_texts_with_line_breaks()
                 .map_err(core_error)?,
             OdpOwner::Flat(flat) => flat.slide_texts_with_line_breaks(),
@@ -733,7 +745,9 @@ impl Odp {
         match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => presentation.slide(position).map_err(odf_error),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.slide(position).map_err(core_error),
+            OdpOwner::Source { presentation, .. } => {
+                presentation.slide(position).map_err(core_error)
+            },
             OdpOwner::Flat(flat) => Ok(flat.slides().get(position).cloned()),
         }
     }
@@ -751,7 +765,9 @@ impl Odp {
                 presentation.metadata().map(Some).map_err(odf_error)
             },
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.metadata().map(Some).map_err(core_error),
+            OdpOwner::Source { presentation, .. } => {
+                presentation.metadata().map(Some).map_err(core_error)
+            },
             OdpOwner::Flat(_) => Ok(Some(Metadata::default())),
         }
     }
@@ -767,7 +783,7 @@ impl Odp {
         Ok(match &self.0.owner {
             OdpOwner::Eager { presentation, .. } => presentation.tolerance_report().clone(),
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation.tolerance_report().clone(),
+            OdpOwner::Source { presentation, .. } => presentation.tolerance_report().clone(),
             OdpOwner::Flat(flat) => flat.tolerance_report().clone(),
         })
     }
@@ -811,7 +827,7 @@ impl fmt::Debug for Odp {
         let state = match &self.0.owner {
             OdpOwner::Eager { .. } => "eager",
             #[cfg(any(unix, windows))]
-            OdpOwner::Source(_) => "source",
+            OdpOwner::Source { .. } => "source",
             OdpOwner::Flat(_) => "flat",
         };
         formatter

@@ -16,7 +16,7 @@ use crate::parts::comments::CommentsTable;
 use crate::parts::document_properties::DocumentProperties;
 use crate::parts::embedded_fonts::DocumentEmbeddedFonts;
 use crate::parts::envelope::Envelope;
-use crate::parts::fib::{FileInformationBlock, WORD_97_NFIB};
+use crate::parts::fib::{FileInformationBlock, StreamBytes, WORD_97_NFIB};
 use crate::parts::fields::FieldsTable;
 use crate::parts::footnotes::{EndnotesTable, FootnotesTable};
 use crate::parts::format_consistency::DocumentFormatConsistencyMarks;
@@ -30,6 +30,7 @@ use crate::parts::mail_merge::DocumentMailMerge;
 use crate::parts::numbering::ListTables;
 use crate::parts::ole_controls::RgxOcxInfo;
 use crate::parts::pap_bin_table::PapBinTable;
+use crate::parts::piece_table::PieceTable;
 use crate::parts::proofing::ProofingTables;
 use crate::parts::protection::Ranges;
 use crate::parts::repair_bookmarks::DocumentRepairBookmarks;
@@ -47,10 +48,37 @@ use crate::parts::table_char_cache::TableCharacterCache;
 use crate::parts::text::TextExtractor;
 use crate::parts::text_services::TextServicesTables;
 use crate::parts::textbox_breaks::TextBoxBreakTables;
-use litchi_cfb::OleFile;
-use litchi_ole_common::property_set::PropertySetReader as _;
+use litchi_cfb::{OleError, OleFile, SharedOleFile};
+use litchi_ole_common::property_set::{PropertySetReader as _, SharedPropertySetReader as _};
 use std::io::{Read, Seek};
 use std::sync::Arc;
+
+pub(crate) enum Input<'a, R: Read + Seek> {
+    Reader(&'a mut OleFile<R>),
+    Sealed(&'a SharedOleFile),
+}
+
+impl<R: Read + Seek> Input<'_, R> {
+    pub(crate) fn open_stream(&mut self, path: &[&str]) -> std::result::Result<Vec<u8>, OleError> {
+        match self {
+            Self::Reader(file) => file.open_stream(path),
+            Self::Sealed(file) => file.open_stream(path),
+        }
+    }
+
+    fn retained_stream(&mut self, name: &str) -> Result<StreamBytes> {
+        // A cloned FIB can outlive the document. Avoid pinning the entire
+        // package through a small WordDocument in an image-heavy file.
+        if let Self::Sealed(file) = self
+            && let Some(capacity) = file.owned_buffer_capacity()
+            && file.stream_len(&[name])? >= capacity.div_ceil(2) as u64
+            && let Some(span) = file.contiguous_stream(&[name])?
+        {
+            return Ok(StreamBytes::Shared(span));
+        }
+        Ok(StreamBytes::Owned(self.open_stream(&[name])?))
+    }
+}
 
 impl Document {
     /// Create a new Document from an OLE file.
@@ -65,7 +93,7 @@ impl Document {
         ole: &mut OleFile<R>,
         options: OpenOptions,
     ) -> Result<Self> {
-        Self::open(ole, options, None)
+        Self::open(&mut Input::Reader(ole), options, None)
     }
 
     /// Create a new Document from the in-memory compound-file image of a
@@ -75,11 +103,21 @@ impl Document {
         kind: crate::flat::Kind,
         options: OpenOptions,
     ) -> Result<Self> {
-        Self::open(ole, options, Some(kind))
+        Self::open(&mut Input::Reader(ole), options, Some(kind))
+    }
+
+    /// Package ingress has already charged every declared stream and
+    /// established that the sealed source is a clear Word 97+ document.
+    pub(crate) fn from_sealed(ole: &SharedOleFile, options: OpenOptions) -> Result<Self> {
+        Self::open(
+            &mut Input::<std::io::Cursor<Vec<u8>>>::Sealed(ole),
+            options,
+            None,
+        )
     }
 
     fn open<R: Read + Seek>(
-        ole: &mut OleFile<R>,
+        ole: &mut Input<'_, R>,
         options: OpenOptions,
         flat: Option<crate::flat::Kind>,
     ) -> Result<Self> {
@@ -88,7 +126,9 @@ impl Document {
         // materialized. This covers metadata, Equation Native, embedded
         // objects, VBA, and opaque streams that format-specific readers may
         // inspect later.
-        preflight_declared_streams(ole, source_limits)?;
+        if let Input::Reader(reader) = ole {
+            preflight_declared_streams(reader, source_limits)?;
+        }
         // Resolve hostile lengths before materializing the corresponding payload.
         let _word_document_size = locate_stream(
             ole,
@@ -102,72 +142,79 @@ impl Document {
         // stream is materialized. The stream is shared rather than copied:
         // the FIB, the attached glossary FIB, and this document all read the
         // same bytes.
-        let mut word_document = Arc::new(ole.open_stream(&["WordDocument"])?);
+        let mut word_document = Arc::new(ole.retained_stream("WordDocument")?);
 
         // Word 6.0/95 keep every table inside WordDocument and use the older
         // FIB, SPRM and text encodings, and a flat Word-family file differs
         // further; both are lowered into the Word 97 representation the rest
         // of this reader consumes. The package keeps the original bytes.
         let has_password = options.credential().is_some();
-        let mut write_lowered = None;
-        let lowered: Option<crate::word6::Lowered> = match flat {
+        enum Layout {
+            Word97(FileInformationBlock),
+            Word6(crate::word6::Lowered),
+            Write(Box<crate::write::Lowered>),
+        }
+        let layout = match flat {
             Some(kind) => {
                 match crate::flat::lower(kind, &word_document, has_password, source_limits)? {
-                    crate::flat::Lowered::Word2(lowered) => Some(lowered),
-                    crate::flat::Lowered::Write(lowered) => {
-                        write_lowered = Some(lowered);
-                        None
-                    },
+                    crate::flat::Lowered::Word2(lowered) => Layout::Word6(lowered),
+                    crate::flat::Lowered::Write(lowered) => Layout::Write(lowered),
                 }
             },
             None => {
                 let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
                 match crate::word6::Version::from_nfib(fib.version()) {
-                    Some(_) => Some(crate::word6::lower(
+                    Some(_) => Layout::Word6(crate::word6::lower(
                         &word_document,
                         has_password,
                         source_limits,
                     )?),
-                    None => None,
+                    None => Layout::Word97(fib),
                 }
             },
         };
-        let word6 = lowered.as_ref().map(|lowered| lowered.version);
-        let write_version = write_lowered.as_ref().map(|lowered| lowered.version);
+        let mut word6 = None;
+        let mut write_version = None;
         let mut word6_tolerance = None;
         let mut word6_styles = None;
         let mut word6_omissions = Vec::new();
         let mut lowered_metadata = None;
-        let (fib, table_stream, data_stream) = match (lowered, write_lowered) {
-            (Some(lowered), _) => {
-                word_document = Arc::new(lowered.word_document);
+        let (fib, table_stream, data_stream) = match layout {
+            Layout::Word6(lowered) => {
+                word6 = Some(lowered.version);
+                word_document = Arc::new(StreamBytes::Owned(lowered.word_document));
                 let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
                 word6_tolerance = Some(lowered.tolerance);
                 word6_styles = Some(lowered.style_indexes);
                 word6_omissions = lowered.omissions;
-                (fib, lowered.table, lowered.data)
+                (fib, lowered.table, lowered.data.map(StreamBytes::Owned))
             },
             // A Word for MS-DOS file is lowered the same way; it has no
             // stylesheet of its own and no Data stream.
-            (None, Some(lowered)) => {
-                word_document = Arc::new(lowered.word_document);
+            Layout::Write(lowered) => {
+                write_version = Some(lowered.version);
+                word_document = Arc::new(StreamBytes::Owned(lowered.word_document));
                 let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
                 word6_tolerance = Some(lowered.tolerance);
                 lowered_metadata = Some(Arc::new(lowered.metadata));
                 (fib, lowered.table, None)
             },
-            (None, None) => {
-                // Parse the File Information Block (FIB) from the start of
-                // WordDocument.
-                let mut fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
+            Layout::Word97(mut fib) => {
                 let (table, data) =
                     Self::open_word97_streams(ole, &mut fib, &mut word_document, &options)?;
                 (fib, table, data)
             },
         };
 
-        // Create text extractor
-        let text_extractor = TextExtractor::new(&fib, &word_document, &table_stream)?;
+        // The main text and both formatting tables use the same CLX.
+        // Keep the text-only recovery path for nonstandard or empty tables.
+        let (piece_table, text) = Self::table_slice(&fib, &table_stream, 33)
+            .and_then(|clx| PieceTable::parse_with_text(clx, Some(&word_document)))
+            .map_or((None, None), |(pieces, text)| (Some(pieces), text));
+        let text_extractor = match text {
+            Some(text) => text,
+            None => TextExtractor::new(&fib, &word_document, &table_stream)?,
+        };
 
         // Word-compatible repairs recorded while the optional FIB-pointed
         // auxiliary tables below are parsed. MS-DOC 2.5 makes each of these
@@ -181,7 +228,10 @@ impl Document {
         // them while the OLE file was opened, before any DOC stream was read.
         // A flat file has no container: its image was built by this reader.
         if flat.is_none() {
-            tolerance.append_container(ole.tolerance_report());
+            tolerance.append_container(match ole {
+                Input::Reader(file) => file.tolerance_report(),
+                Input::Sealed(file) => file.tolerance_report(),
+            });
         }
         // Then what lowering a Word 6.0/95 document repaired or omitted.
         if let Some(lowered) = &word6_tolerance {
@@ -424,8 +474,6 @@ impl Document {
         // decoded are recorded in the tolerance report below.
         let (parsed_mtef, undecodable_equations, equation_natives) = Self::read_equations(ole)?;
 
-        // Reconstruct both property bin tables from one shared piece-table parse.
-        let piece_table = Self::parse_piece_table(&fib, &table_stream);
         let chp_bin_table = piece_table.as_ref().and_then(|piece_table| {
             Self::table_slice(&fib, &table_stream, 12)
                 .and_then(|data| ChpBinTable::parse(data, &word_document, piece_table))
@@ -628,11 +676,11 @@ impl Document {
     /// Open the table and Data streams a Word 97 or later FIB selects,
     /// decrypting them (and `word_document`) when the document is encrypted.
     fn open_word97_streams<R: Read + Seek>(
-        ole: &mut OleFile<R>,
+        ole: &mut Input<'_, R>,
         fib: &mut FileInformationBlock,
-        word_document: &mut Arc<Vec<u8>>,
+        word_document: &mut Arc<StreamBytes>,
         options: &OpenOptions,
-    ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+    ) -> Result<(Vec<u8>, Option<StreamBytes>)> {
         let source_limits = options.source_limits_value();
         // Reject an older layout before consulting any modern table pointer.
         // A stray/retained Table stream does not make a Word 6/95 FIB readable
@@ -666,25 +714,30 @@ impl Document {
 
         let mut table_stream = ole.open_stream(&[table_stream_name])?;
         // According to Apache POI, pictures are stored in Data, not WordDocument.
-        let mut data_stream = data_stream_present
-            .map(|_| ole.open_stream(&["Data"]))
+        let data_stream = data_stream_present
+            .map(|_| ole.retained_stream("Data"))
             .transpose()?;
 
         if fib.is_encrypted() {
             // Decryption rewrites the stream in place, so it works on a private
             // copy that then replaces the shared one.
-            let mut decrypted = word_document.as_ref().clone();
+            let mut decrypted = word_document.to_vec();
+            let mut data = data_stream.map(|stream| match stream {
+                StreamBytes::Owned(bytes) => bytes,
+                StreamBytes::Shared(span) => span.as_ref().to_vec(),
+            });
             decrypt_document_streams(
                 fib,
                 &mut decrypted,
                 &mut table_stream,
-                data_stream.as_deref_mut(),
+                data.as_deref_mut(),
                 options.credential(),
             )?;
-            *word_document = Arc::new(decrypted);
+            *word_document = Arc::new(StreamBytes::Owned(decrypted));
             // FibBase is clear, but the rest of the FIB was encrypted and must be
             // reparsed before any offsets or character counts are consulted.
             *fib = FileInformationBlock::parse_shared(Arc::clone(word_document), 0)?;
+            return Ok((table_stream, data.map(StreamBytes::Owned)));
         }
 
         Ok((table_stream, data_stream))
@@ -839,12 +892,16 @@ fn capture_optional_table_range(
 }
 
 fn locate_stream<R: Read + Seek>(
-    ole: &OleFile<R>,
+    ole: &Input<'_, R>,
     path: &[&str],
     max_bytes: usize,
     _label: &'static str,
 ) -> Result<Option<u64>> {
-    match ole.stream_len(path) {
+    let len = match ole {
+        Input::Reader(file) => file.stream_len(path),
+        Input::Sealed(file) => file.stream_len(path),
+    };
+    match len {
         Ok(size) => {
             let maximum = u64::try_from(max_bytes).unwrap_or(u64::MAX);
             if size > maximum {
@@ -856,7 +913,7 @@ fn locate_stream<R: Read + Seek>(
             }
             Ok(Some(size))
         },
-        Err(litchi_cfb::OleError::StreamNotFound) => Ok(None),
+        Err(OleError::StreamNotFound) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -872,7 +929,7 @@ fn locate_stream<R: Read + Seek>(
 /// (`Package::summary_information` and friends) still report the failure
 /// when the metadata is asked for.
 fn append_property_set_repairs<R: Read + Seek>(
-    ole: &mut OleFile<R>,
+    ole: &mut Input<'_, R>,
     tolerance: &mut ToleranceReport,
 ) {
     // `from_ole_with_options` runs the allocation-free declared-stream
@@ -890,11 +947,15 @@ fn append_property_set_repairs<R: Read + Seek>(
             StreamDefect::UnreadableDocumentSummaryInformation,
         ),
     ] {
-        match ole.property_set_stream(&[name]) {
+        let stream = match ole {
+            Input::Reader(file) => file.property_set_stream(&[name]),
+            Input::Sealed(file) => file.property_set_stream(&[name]),
+        };
+        match stream {
             Ok(stream) => tolerance.append_property_set(stream.tolerance_report()),
             // A stream that is not a property set at all carries no
             // metadata; it is read as absent, and that is recorded.
-            Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
+            Err(litchi_ole_common::Error::Cfb(OleError::InvalidFormat(_))) => {
                 tolerance.record_wide(
                     crate::leniency::Defect::PropertySet(
                         litchi_ole_common::leniency::Defect::Stream(unreadable),

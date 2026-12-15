@@ -21,7 +21,8 @@ use crate::report::{Converted, Recorder};
 pub(super) struct Model {
     pub(super) external_links: Vec<Option<litchi_xls::writer::book::ExternalLink>>,
     pub(super) indexed_operands: Vec<(usize, String)>,
-    objects: litchi_xlsx::authoring::ObjectParts,
+    pub(super) objects: litchi_xlsx::authoring::ObjectParts,
+    pub(super) storage: Vec<super::model::SheetStorage>,
     pub(super) workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
@@ -34,6 +35,7 @@ impl From<Workbook> for Model {
             external_links: Vec::new(),
             indexed_operands: Vec::new(),
             objects: Default::default(),
+            storage: Vec::new(),
             workbook,
             #[cfg(feature = "ods")]
             iso_dates: Default::default(),
@@ -77,7 +79,7 @@ pub(crate) fn convert(
     let mut recorder = Recorder::new(options);
     #[cfg(feature = "ods")]
     if target == FileFormat::Ods {
-        recorder.track_dropped_categories();
+        recorder.track_ods_sources();
     }
     let workbook = read(source, target, input, &mut recorder)?;
     write(workbook, source, target, recorder, input)
@@ -102,6 +104,7 @@ fn read(
             Ok(Model {
                 indexed_operands: input.indexed_operands,
                 objects: input.objects,
+                storage: input.storage,
                 ..Model::from(input.workbook)
             })
         },
@@ -114,17 +117,17 @@ fn read(
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
                 let mut iso_dates = std::collections::HashSet::new();
-                let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
+                let mut model = xlsx::read::read_for_ods(&package, recorder, |id| {
                     iso_dates.insert(id);
                 })?;
-                super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
-                return Ok(Model {
-                    external_links: Vec::new(),
-                    indexed_operands: Vec::new(),
-                    objects: Default::default(),
-                    workbook,
-                    iso_dates,
-                });
+                super::ods::source::opc(
+                    &package.into_plain_opc(),
+                    source,
+                    &model.workbook,
+                    recorder,
+                )?;
+                model.iso_dates = iso_dates;
+                return Ok(model);
             }
             xlsx::read::read(&package, target, recorder)
         },
@@ -178,14 +181,24 @@ fn write(
             // Complete the ordinary writer's loss checks, limits and reopen
             // audit first. Strict admission may only narrow this result and
             // must never replace an existing refusal or its source location.
-            let mut bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            let mut bytes = super::ods::write_with_page(
+                &workbook,
+                &model.iso_dates,
+                &model.storage,
+                &mut recorder,
+                Default::default(),
+            )?;
             if options.on_loss == crate::OnLoss::Fail {
                 drop(bytes);
                 let page = super::ods::strict::admit(source, _input, options)?;
-                let mut checked = Recorder::new(options);
-                checked.track_dropped_categories();
-                bytes =
-                    super::ods::write_with_page(&workbook, &model.iso_dates, &mut checked, page)?;
+                let mut checked = recorder.ods_recheck();
+                bytes = super::ods::write_with_page(
+                    &workbook,
+                    &model.iso_dates,
+                    &model.storage,
+                    &mut checked,
+                    page,
+                )?;
             }
             Ok(recorder.finish(bytes))
         },
@@ -213,7 +226,12 @@ fn write(
             )
         }),
         FileFormat::Xlsb => {
-            let package = xlsb::write::write(&workbook, &model.indexed_operands, &mut recorder)?;
+            let package = xlsb::write::write(
+                &workbook,
+                &model.storage,
+                &model.indexed_operands,
+                &mut recorder,
+            )?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,

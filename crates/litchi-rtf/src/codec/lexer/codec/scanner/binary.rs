@@ -6,7 +6,7 @@ use super::super::model::Token;
 use std::borrow::Cow;
 
 impl<'a> Lexer<'a> {
-    /// Consume and arena-copy the exact byte payload declared by `\\binN`.
+    /// Consume the exact byte payload declared by `\\binN`.
     pub(super) fn parse_binary_payload(&mut self, declared_size: i32) -> crate::Result<Token<'a>> {
         let size = usize::try_from(declared_size).map_err(|_err| {
             crate::Error::MalformedDocument("RTF binary length cannot be negative".to_string())
@@ -33,6 +33,22 @@ impl<'a> Lexer<'a> {
                 observed: total_binary_bytes,
                 maximum: self.limits.max_aggregate_binary_bytes(),
             });
+        }
+
+        if let Some((bytes, offset)) = self.transport {
+            // Each scalar represents one source byte. Count only the gap
+            // since the last payload, so repeated pictures stay linear.
+            let gap = self.source_range(offset, self.pos)?.chars().count();
+            let (payload, remaining) = bytes
+                .get(gap..)
+                .and_then(|rest| rest.split_at_checked(size))
+                .ok_or(crate::Error::UnexpectedEof)?;
+            // In the UTF-8 view each non-ASCII byte occupies two bytes.
+            let extra = payload.iter().filter(|byte| !byte.is_ascii()).count();
+            self.pos += size + extra;
+            self.transport = Some((remaining, self.pos));
+            self.total_binary_bytes = total_binary_bytes;
+            return Ok(Token::Binary(Cow::Borrowed(payload)));
         }
 
         // Validate the entire declared payload before allocating it. A corrupt

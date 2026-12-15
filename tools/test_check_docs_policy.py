@@ -258,6 +258,14 @@ class GuideTests(unittest.TestCase):
 
 
 class WholeRepositoryTests(unittest.TestCase):
+    def test_zlib_provenance_describes_both_local_changes(self) -> None:
+        for package in ("allsorts", "zlib-rs"):
+            with self.subTest(package=package):
+                note = policy.ROOT / "vendor" / package / "PROVENANCE.md"
+                text = note.read_text(encoding="utf-8")
+                self.assertIn("inflate_workspace_size", text)
+                self.assertIn("Deflate", text)
+
     def test_the_repository_has_no_findings(self) -> None:
         self.assertEqual([str(finding) for finding in policy.run()], [])
 

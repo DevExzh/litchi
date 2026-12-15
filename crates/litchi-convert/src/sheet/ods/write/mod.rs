@@ -21,17 +21,19 @@ use litchi_odf_common::core::{GeneratedXmlEnvelope, GeneratedXmlLimits, Generate
 // The full ODS reader scans named definitions in every content.xml member.
 const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
 
-pub(in crate::sheet) fn write(
+#[cfg(test)]
+fn write(
     book: &Workbook,
     iso_dates: &std::collections::HashSet<u32>,
     rec: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
-    write_with_page(book, iso_dates, rec, StylesXml::default())
+    write_with_page(book, iso_dates, &[], rec, StylesXml::default())
 }
 
 pub(in crate::sheet) fn write_with_page(
     book: &Workbook,
     iso_dates: &std::collections::HashSet<u32>,
+    storage: &[SheetStorage],
     rec: &mut Recorder<'_>,
     page: StylesXml,
 ) -> Result<Vec<u8>> {
@@ -55,7 +57,7 @@ pub(in crate::sheet) fn write_with_page(
     )
     .map_err(|e| err(litchi_core::Error::InvalidFormat(e.to_string())))?;
     let output = package::write(Kind::Spreadsheet, options, |pkg| {
-        let report = content(pkg, book, iso_dates, &styles, xml_limits, rec)?;
+        let report = content(pkg, book, iso_dates, storage, &styles, xml_limits, rec)?;
         check_entry_size(report.bytes(), MAX_CONTENT_BYTES)?;
         pkg.add_xml(
             "styles.xml",
@@ -110,6 +112,7 @@ fn content(
     pkg: &mut package::Package<'_>,
     book: &Workbook,
     iso_dates: &std::collections::HashSet<u32>,
+    storage: &[SheetStorage],
     styles: &styles::Styles,
     limits: GeneratedXmlLimits,
     rec: &mut Recorder<'_>,
@@ -134,6 +137,8 @@ fn content(
         iso_dates,
         styles,
         sheet,
+        storage: storage.get(sheet),
+        runs: storage.get(sheet).map_or(&[], |b| b.blanks.as_slice()),
     };
     let envelope = |start: &str, end: &str| {
         GeneratedXmlEnvelope::try_new_with_prelude(start.as_bytes(), end.as_bytes())
@@ -143,7 +148,7 @@ fn content(
         && book.names.is_empty()
     {
         let model = model(0);
-        let columns = table::columns(sheet, styles);
+        let columns = table::columns(sheet, styles, model.runs);
         prefix.push_str(&calculation);
         prefix.push_str(&table::opening(&model, sheet, &columns));
         prefix.push_str("<table:table-rows>");

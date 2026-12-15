@@ -3232,6 +3232,7 @@ fn authored_blank_worksheet(
         &mut Encoder::new(&mut source, raw_limits),
         &mut crate::writer::SharedStringsWriter::new(),
         None,
+        None,
     )?;
     let index = crate::binary_index::encode_for_worksheet(
         &source,
@@ -6830,9 +6831,16 @@ fn resolve_catalog_position(
 pub(crate) fn validate_all_worksheets(workbook: &Workbook) -> Result<()> {
     for index in 0..workbook.worksheet_count() {
         let uri = workbook.worksheet_uri(index)?;
-        if workbook.package.get_part(&uri)?.content_type() == WORKSHEET_CONTENT_TYPE {
-            let _cell_snapshot = workbook.cell_values(index)?;
-            workbook.cached_worksheet(index)?;
+        let part = workbook.package.get_part(&uri)?;
+        if part.content_type() == WORKSHEET_CONTENT_TYPE {
+            // Keep both checks in order. The editable image and the grid enforce
+            // different limits and neither needs to survive publication.
+            super::worksheet::validate_cells(
+                part.blob(),
+                workbook.semantic_limits().cell_values_value(),
+                workbook.leniency(),
+            )?;
+            workbook.validate_worksheet(index)?;
         }
     }
     Ok(())

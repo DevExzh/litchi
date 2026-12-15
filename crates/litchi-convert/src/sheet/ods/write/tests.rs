@@ -1015,3 +1015,75 @@ fn smaller_entry_limits_apply_to_both_ods_content_writers() {
         ));
     }
 }
+
+#[test]
+fn packed_blank_rows_preserve_repeats_merge_boundaries_and_extents() {
+    let mut sheet = Sheet::new("Bands");
+    sheet.merges.push(Range::new(1, 3, 2, 5));
+    let mut runs = SheetStorage::default();
+    for row in 0..8 {
+        for column in 1..9 {
+            runs.push(&mut sheet.cells, row, column, 0);
+        }
+    }
+    assert_eq!(sheet.cells.len(), 8);
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let packed = write_with_page(
+        &book,
+        &Default::default(),
+        &[runs],
+        &mut Recorder::new(&options),
+        Default::default(),
+    )
+    .unwrap();
+    book.sheets[0].cells = (0..8)
+        .flat_map(|r| (1..9).map(move |c| cell(r, c, 0, Value::Blank)))
+        .collect();
+    let expanded = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    assert_eq!(packed, expanded);
+}
+
+#[test]
+fn equal_caches_do_not_coalesce_adjacent_prepared_formulas() {
+    let mut sheet = Sheet::new("Equal");
+    for column in 0..4 {
+        let mut item = cell(0, column, 0, Value::Number(2.0));
+        if column == 1 || column == 2 {
+            item.formula = Some(Box::new(Formula {
+                expr: text::parse(if column == 1 { "1+1" } else { "4/2" }).unwrap(),
+                kind: FormulaKind::Normal,
+            }));
+        }
+        sheet.cells.push(item);
+    }
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let expected = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let mut storage = SheetStorage::default();
+    for item in &mut book.sheets[0].cells {
+        crate::sheet::ods::prepare_formula(
+            &mut storage,
+            item.row,
+            item.column,
+            &item.value,
+            &mut item.formula,
+        );
+    }
+    assert_eq!(storage.open_formulas.len(), 2);
+    let actual = write_with_page(
+        &book,
+        &Default::default(),
+        &[storage],
+        &mut Recorder::new(&options),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}

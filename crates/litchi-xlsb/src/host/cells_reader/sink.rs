@@ -148,6 +148,17 @@ impl FullCells for crate::sheet::Worksheet {
     }
 }
 
+/// Validate the full projection while leaving cell storage to a later grid read.
+pub(crate) struct Validate;
+
+impl FullCells for Validate {
+    type Stop = std::convert::Infallible;
+
+    fn cell(&mut self, _at: CellOffset, _cell: Cell) -> Result<ControlFlow<Self::Stop>> {
+        Ok(ControlFlow::Continue(()))
+    }
+}
+
 /// Stop the same walk after a single cell for the bounded cursor.
 pub(super) struct NextCell;
 
