@@ -7,13 +7,21 @@
 //! token streams into.
 
 #![forbid(unsafe_code)]
+/// Edits to worksheet drawing properties.
+pub mod drawing;
 
 /// Format-neutral formula expression tree.
 pub mod formula;
 /// Excel defined-name identities and formula binding.
 pub mod names;
+/// Legacy note anchors shared by the Excel formats.
+pub mod note;
 /// Locale-neutral Excel number formats and formatted cell text.
 pub mod number_format;
+/// Excel worksheet print settings.
+pub mod print;
+/// Conditional format priority moves.
+pub mod rule_order;
 /// Format-neutral sparkline vocabulary.
 pub mod sparkline;
 /// Format-neutral worksheet view state.

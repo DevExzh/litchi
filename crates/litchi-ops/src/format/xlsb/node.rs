@@ -842,7 +842,10 @@ impl<'f> Node<'f> {
                 Props::Chart(chart, Kind::Axis),
             ),
             Item::NamedRange(index) => {
-                let Some(entry) = self.file.defined_name_entries()?.get(*index).cloned() else {
+                let Some(ordinal) = self.file.named_ranges()?.physical(*index) else {
+                    return Ok(Format::empty());
+                };
+                let Some(entry) = self.file.defined_name_entries()?.get(ordinal).cloned() else {
                     return Ok(Format::empty());
                 };
                 let scope = match entry.scope {
@@ -1103,7 +1106,7 @@ fn catalog_count(file: &Xlsb) -> Result<usize> {
 }
 
 pub(super) fn defined_names(file: &Xlsb) -> Result<Arc<[String]>> {
-    file.defined_names()
+    Ok(Arc::clone(&file.named_ranges()?.names))
 }
 
 pub(super) fn table_label(table: &TableItem) -> &str {
@@ -1132,7 +1135,7 @@ pub(crate) enum Props<'a> {
         active_tab: Option<usize>,
     },
     Sheet {
-        settings: Box<crate::format::workbook::settings::Settings>,
+        settings: Box<super::spec::print::Settings>,
         name: String,
         state: xlsb::sheet::State,
     },

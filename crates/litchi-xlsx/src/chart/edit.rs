@@ -1056,7 +1056,12 @@ impl Package {
 
 impl Edit {
     fn touch(&mut self, name: &PackURI) {
-        self.touched.insert(name.as_str().to_owned());
+        let stored = self
+            .staged
+            .part_metadata(name)
+            .or_else(|| self.package.opc().part_metadata(name))
+            .map_or(name, |part| part.partname());
+        self.touched.insert(stored.as_str().to_owned());
     }
 
     fn frames(&self, sheet: usize) -> Result<(PackURI, PackURI, Arc<Inventory>)> {
@@ -1303,15 +1308,16 @@ impl Edit {
             if is_referenced(&staged, &name) {
                 continue;
             }
-            let targets: Vec<PackURI> = staged
-                .get_part(&name)?
+            let part = staged.get_part(&name)?;
+            let stored = part.partname().clone();
+            let targets: Vec<PackURI> = part
                 .rels()
                 .iter()
                 .filter(|relationship| !relationship.is_external())
                 .filter_map(|relationship| relationship.target_partname().ok())
                 .collect();
-            staged.remove_part(&name);
-            self.touch(&name);
+            staged.remove_part(&stored);
+            self.touch(&stored);
             removed.extend(targets);
         }
         self.touch(&drawing);
@@ -1404,18 +1410,18 @@ fn inventory_of(xml: &[u8]) -> Result<Vec<Frame>> {
 /// Whether any part of the package still relates to `name`.
 fn is_referenced(package: &OpcPackage, name: &PackURI) -> bool {
     package.iter_parts().any(|part| {
-        part.partname() != name
+        !part.partname().is_equivalent_to(name)
             && part.rels().iter().any(|relationship| {
                 !relationship.is_external()
                     && relationship
                         .target_partname()
-                        .is_ok_and(|target| &target == name)
+                        .is_ok_and(|target| target.is_equivalent_to(name))
             })
     }) || package.rels().iter().any(|relationship| {
         !relationship.is_external()
             && relationship
                 .target_partname()
-                .is_ok_and(|target| &target == name)
+                .is_ok_and(|target| target.is_equivalent_to(name))
     })
 }
 

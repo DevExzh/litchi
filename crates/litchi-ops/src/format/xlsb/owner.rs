@@ -528,6 +528,40 @@ impl Xlsb {
         })
     }
 
+    /// Keep the public positions separate from the BIFF12 formula indices.
+    pub(super) fn named_ranges(&self) -> Result<&NamedRanges> {
+        self.finish(|| {
+            if let Some(ranges) = self.0.named_ranges.get() {
+                return Ok(ranges);
+            }
+            let mut names = self.defined_names()?;
+            // Ordinary workbooks need only the existing name catalog. For a
+            // possible binding use the leaf's flags, scope and formula check.
+            let mut ordinals = None;
+            if names.iter().any(|n| {
+                n.starts_with("_xlfn.") || n.starts_with("_xlpm.") || n.starts_with("_xlop.")
+            }) {
+                let entries = self.defined_name_entries()?;
+                if entries.len() != names.len() {
+                    return Err(internal("inconsistent XLSB name catalog"));
+                }
+                if entries.iter().any(|entry| entry.formula_binding) {
+                    let visible: Box<[_]> = entries
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, entry)| (!entry.formula_binding).then_some(i))
+                        .collect();
+                    names = visible.iter().map(|&i| names[i].clone()).collect();
+                    ordinals = Some(visible);
+                }
+            }
+            Ok(self
+                .0
+                .named_ranges
+                .get_or_init(|| NamedRanges { names, ordinals }))
+        })
+    }
+
     /// Formula-context defined names retained by the workbook catalog.
     pub(crate) fn defined_names(&self) -> Result<Arc<[String]>> {
         self.0.owner.ensure_current()?;
@@ -550,6 +584,28 @@ impl Xlsb {
 
     pub(crate) fn finish<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
         self.0.owner.finish(read)
+    }
+}
+
+pub(super) struct NamedRanges {
+    pub(super) names: Arc<[String]>,
+    /// Absent when every record is a declaration.
+    ordinals: Option<Box<[usize]>>,
+}
+
+impl NamedRanges {
+    pub(super) fn physical(&self, position: usize) -> Option<usize> {
+        match &self.ordinals {
+            Some(indices) => indices.get(position).copied(),
+            None => (position < self.names.len()).then_some(position),
+        }
+    }
+
+    pub(super) fn position(&self, ordinal: usize) -> Option<usize> {
+        match &self.ordinals {
+            Some(indices) => indices.binary_search(&ordinal).ok(),
+            None => (ordinal < self.names.len()).then_some(ordinal),
+        }
     }
 }
 

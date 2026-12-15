@@ -424,7 +424,7 @@ impl Package {
     /// Whether workbook views decode drawings rather than retaining them as opaque parts.
     #[must_use]
     pub fn drawings_parsed(&self) -> bool {
-        self.3 == DrawingLoadPolicy::Eager
+        self.3 != DrawingLoadPolicy::Skipped
     }
 
     /// Every repair the validating open applied while admitting this package.
