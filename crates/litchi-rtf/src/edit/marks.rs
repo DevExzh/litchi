@@ -16,6 +16,7 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
+mod fallback;
 mod inline;
 mod table;
 pub use inline::HyperlinkPatch;
@@ -556,6 +557,7 @@ struct Source<'s> {
     tokens: Vec<Token<'s>>,
     spans: Vec<Range<usize>>,
     groups: Vec<Group>,
+    fallbacks: fallback::Fallbacks,
 }
 
 impl<'s> Source<'s> {
@@ -566,6 +568,7 @@ impl<'s> Source<'s> {
         let bytes = input.as_bytes();
         let mut stack: Vec<usize> = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
+        let mut unicode = false;
         for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
             match token {
                 Token::OpenBrace => {
@@ -585,7 +588,8 @@ impl<'s> Source<'s> {
                         group.close = index;
                     }
                 },
-                Token::Control(_) => {
+                Token::Control(word) => {
+                    unicode |= matches!(word, ControlWord::Unicode(_));
                     if let Some(group) = stack.last().and_then(|&open| groups.get_mut(open)) {
                         if group.word.is_empty()
                             && index == group.next_word_index(&tokens, bytes, &spans)
@@ -602,8 +606,14 @@ impl<'s> Source<'s> {
                 _ => {},
             }
         }
+        let fallbacks = if unicode {
+            fallback::Fallbacks::collect(&tokens, &spans)
+        } else {
+            fallback::Fallbacks::default()
+        };
         Ok(Self {
             input,
+            fallbacks,
             tokens,
             spans,
             groups,
@@ -643,7 +653,7 @@ impl<'s> Source<'s> {
                         .checked_sub(1)
                         .ok_or(Error::unsupported_source("unbalanced RTF definition"))?
                 },
-                Token::Control(_) if depth == 0 => {
+                Token::Control(_) if depth == 0 && !self.fallbacks.skips(span.start) => {
                     let raw = self.bytes().get(span.clone()).ok_or_else(bounds)?;
                     if family.contains(&control_name(raw)) && found.replace(span.clone()).is_some()
                     {
@@ -928,7 +938,7 @@ fn tab_splices(
         match token {
             Token::OpenBrace => depth += 1,
             Token::CloseBrace => depth = depth.saturating_sub(1),
-            Token::Control(_) if depth == 0 => {
+            Token::Control(_) if depth == 0 && !source.fallbacks.skips(span.start) => {
                 let raw = bytes.get(span.clone()).unwrap_or_default();
                 let name = control_name(raw);
                 if is_tab_control(name) {
@@ -996,7 +1006,8 @@ fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
                 destinations.pop();
             },
             Token::Control(ControlWord::Section)
-                if !destinations.last().copied().unwrap_or(false) =>
+                if !destinations.last().copied().unwrap_or(false)
+                    && !source.fallbacks.skips(span.start) =>
             {
                 out.push(span.clone())
             },
@@ -1101,7 +1112,10 @@ fn section_splices(
             Token::OpenBrace => depth += 1,
             Token::CloseBrace => depth = depth.saturating_sub(1),
             Token::Control(_)
-                if depth == 1 && span.start >= region.start && span.start < region.end =>
+                if depth == 1
+                    && span.start >= region.start
+                    && span.start < region.end
+                    && !source.fallbacks.skips(span.start) =>
             {
                 let raw = bytes.get(span.clone()).unwrap_or_default();
                 // Match every native numbering format as one family.
@@ -1380,6 +1394,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
             },
         }
     }
+    source.fallbacks.guard(&splices)?;
     assemble(input, splices)
 }
 

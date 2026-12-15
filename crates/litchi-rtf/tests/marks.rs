@@ -412,3 +412,69 @@ fn layout_and_field_changes_share_a_durable_mark_patch() {
     assert!(bytes(&replayed).contains(r#"\\o "Tips"}"#));
     assert!(bytes(&replayed).contains(r#"\fldlock"#));
 }
+
+#[test]
+fn section_and_table_controls_used_as_unicode_fallback_are_opaque() {
+    for fallback in [
+        r"\uc1\u945\linebetcol",
+        r"\uc2\u945?\linebetcol",
+        r"\uc2\u945\'3f\linebetcol",
+        r"\uc2\u945\linebetcol\i",
+        r"\uc2\u945\bin2 {}\linebetcol",
+        r"\uc2\u945\uc0\linebetcol",
+        r"\uc1\u945\u946?\linebetcol",
+        r"\uc2{\uc0\u945}\u946?\linebetcol",
+        r"\uc1\u-10179?\u-8704\linebetcol",
+    ] {
+        let before = format!(r"{{\rtf1\ansi\sectd\cols2\pard {fallback}\pard Y\par}}");
+        let source = Package::parse(&before).unwrap();
+        assert!(
+            !source.sections()[0].properties.columns.separator,
+            "{fallback}"
+        );
+        for on in [false, true] {
+            let mut edit = source.edit();
+            edit.set_section_values(0, &[SectionValue::ColumnSeparator(on)])
+                .unwrap();
+            let commit = edit.commit().unwrap();
+            let expected = if on {
+                before.replace(r"\sectd", r"\sectd\linebetcol")
+            } else {
+                before.clone()
+            };
+            assert_eq!(bytes(commit.package()), expected, "{fallback}");
+        }
+    }
+    let source =
+        Package::parse(r"{\rtf1\ansi\sectd\cols2\pard\uc0\u945\linebetcol\pard Y\par}").unwrap();
+    let mut edit = source.edit();
+    edit.set_section_values(0, &[SectionValue::ColumnSeparator(false)])
+        .unwrap();
+    assert!(!bytes(edit.commit().unwrap().package()).contains(r"\linebetcol"));
+
+    let source =
+        Package::parse(r"{\rtf1\ansi\pard\uc1\u945\trowd\trowd\cellx900\pard\intbl Row\cell\row}")
+            .unwrap();
+    let mut edit = source.edit();
+    edit.set_row_layout(
+        0,
+        0,
+        litchi_rtf::edit::RowPatch {
+            header: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(bytes(edit.commit().unwrap().package()).contains(r"\u945\trowd\trowd\trhdr"));
+}
+
+#[test]
+fn instruction_splice_cannot_swallow_a_fallback_control() {
+    let source = Package::parse(
+        r"{\rtf1\ansi\pard A{\field{\*\fldinst HYPERLINK X\u945\b}{\fldrslt Label}}\par}",
+    )
+    .unwrap();
+    let mut edit = source.edit();
+    edit.set_field_instruction(0, "PAGE").unwrap();
+    assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+}

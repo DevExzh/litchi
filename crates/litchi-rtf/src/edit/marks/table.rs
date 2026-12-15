@@ -102,7 +102,10 @@ impl Rows {
         let mut depth = 0usize;
         let mut definitions = Vec::new();
         let mut current: Option<Definition> = None;
-        for (index, token) in source.tokens.iter().enumerate() {
+        for (index, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
+            if matches!(token, Token::Control(_)) && source.fallbacks.skips(span.start) {
+                continue;
+            }
             match token {
                 Token::OpenBrace => depth += 1,
                 Token::CloseBrace => depth = depth.saturating_sub(1),
