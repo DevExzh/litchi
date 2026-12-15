@@ -839,7 +839,7 @@ where
     /// Row and column are 1-based, consistent with the `Worksheet` trait.
     ///
     /// Evaluation is synchronous. The function is `async` only for
-    /// `WEBSERVICE`: a pass that needs a response the caller's [`Fetch`]
+    /// `WEBSERVICE`: a pass that needs a response the caller's `Fetch`
     /// transport has not given yet records the URL, the transport is awaited
     /// for it, and the cell is evaluated again (values already computed stay
     /// cached). Without the `web_functions` feature, or without a transport,
