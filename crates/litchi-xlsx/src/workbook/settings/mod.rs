@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use litchi_core::edit::{Refusal, RefusalKind};
+use litchi_core::edit::RefusalKind;
 use litchi_ooxml_common::custom::Host;
 use litchi_ooxml_common::properties::{Family, Snapshot};
 
@@ -158,18 +158,25 @@ impl Package {
     /// # Errors
     /// Refuses a changed owner graph, a stale patch or a signed change.
     pub fn apply_workbook_settings(&self, patch: &Patch) -> Result<Self> {
-        guard::exclusive(
-            self.opc(),
-            self.opc().main_document_part()?.partname(),
-            true,
-        )?;
-        let after = patch.0.apply(self, OP)?;
-        if !patch.is_noop()
-            && self.opc().main_document_part()?.blob() == after.opc().main_document_part()?.blob()
-        {
-            return Err(unsupported("the settings patch targets another workbook"));
+        if patch.is_noop() {
+            return Ok(self.clone());
         }
-        Ok(after)
+        let part = patch
+            .0
+            .single_part_name()
+            .ok_or(Error::Internal("expected a single settings part"))?;
+        let opc = self.opc();
+        if opc.main_document_part()?.partname() != part {
+            let source = Snapshot::read(opc, Host::Excel).map_err(property_error)?;
+            let expected = source
+                .part_name(Family::App)
+                .unwrap_or_else(|| source.new_part_name(Family::App));
+            if expected != part {
+                return Err(unsupported("the settings patch targets another workbook"));
+            }
+        }
+        guard::exclusive(opc, part, opc.part_metadata(part).is_some())?;
+        patch.0.apply(self, OP)
     }
 }
 
@@ -189,33 +196,75 @@ pub struct Extended {
     pub total_time: Option<i32>,
 }
 
-fn app_source(error: metadata::Error) -> metadata::Error {
+fn property_error(error: metadata::Error) -> Error {
     match error {
-        metadata::Error::Invalid(_) | metadata::Error::Package(_) => {
-            metadata::Error::Refused(Refusal::new(
-                RefusalKind::UnsupportedContent,
-                OP,
-                "the source document properties cannot be edited losslessly",
-            ))
+        metadata::Error::Limit {
+            observed, maximum, ..
+        } => Error::ResourceLimit(litchi_core::ResourceLimit {
+            resource: litchi_core::Resource::Memory,
+            observed: observed as u64,
+            limit: maximum as u64,
+            scope: "XLSX application properties".into(),
+        }),
+        metadata::Error::SourceChanged { expected, observed } => {
+            Error::SourceChanged { expected, observed }
         },
-        other => other,
+        metadata::Error::Signed => Error::Signed,
+        metadata::Error::Refused(reason) => Error::Refused(reason),
+        _ => unsupported("the source document properties cannot be edited losslessly"),
     }
 }
 
-fn app_guard(error: Error) -> metadata::Error {
-    match error {
-        Error::Refused(refusal) => metadata::Error::Refused(refusal),
-        _ => metadata::Error::Refused(Refusal::new(
-            RefusalKind::UnsupportedContent,
-            OP,
-            "cannot establish the application property owner",
-        )),
+// The metadata planner supplies the part name, Id and payload. Creating
+// the part also changes two manifests. Append to the source tokens so an
+// unrelated mapping, comment or namespace declaration is never discarded.
+fn create_app(
+    opc: &mut litchi_opc::OpcPackage,
+    part: &litchi_opc::PackURI,
+    id: &str,
+    xml: &[u8],
+) -> Result<()> {
+    use litchi_opc::constants::{content_type, relationship_type};
+    use litchi_opc::{BlobPart, PackURI, TargetMode};
+
+    // The shared planner creates a Transitional application part.
+    if opc
+        .rels()
+        .iter()
+        .any(|link| link.reltype() == relationship_type::STRICT_OFFICE_DOCUMENT)
+    {
+        return Err(unsupported(
+            "cannot add Transitional properties to a Strict workbook",
+        ));
     }
+    let limits = opc.read_limits();
+    let root = PackURI::new("/").map_err(|_| Error::Internal("invalid root URI"))?;
+    let rels = opc.source_relationships(&root, limits)?;
+    let with_app = rels.with_relationship(
+        relationship_type::EXTENDED_PROPERTIES,
+        part.as_str().trim_start_matches('/'),
+        id,
+        TargetMode::Internal,
+        limits.max_relationship_xml_bytes(),
+    )?;
+    let ty = content_type::OFC_EXTENDED_PROPERTIES;
+    let types = opc
+        .source_content_types(limits)?
+        .with_part_overrides(&[(part, ty)], limits.max_content_types_bytes())?;
+    opc.try_add_part(Box::new(BlobPart::new(
+        part.clone(),
+        ty.to_owned(),
+        xml.to_vec(),
+    )))?;
+    opc.try_replace_relationships(&rels, &with_app, limits)?;
+    let current = opc.source_content_types(limits)?;
+    opc.try_replace_content_types(current.bytes(), &types, limits)?;
+    Ok(())
 }
 
 impl Package {
     /// Assign producer statistics and application name through the metadata
-    /// transaction. An absent application part is created when needed.
+    /// planner. An absent application part is created when needed.
     ///
     /// # Errors
     /// Refuses ambiguous or shared properties, markup inside scalar values,
@@ -223,21 +272,29 @@ impl Package {
     pub fn set_extended_properties(
         &self,
         update: Extended,
-        options: metadata::EditOptions,
-    ) -> std::result::Result<metadata::Commit, metadata::Error> {
-        self.workbook_ref()
-            .ensure_mutation_allowed(OP)
-            .map_err(app_guard)?;
-        let source = Snapshot::read(self.opc(), Host::Excel).map_err(app_source)?;
+        options: EditOptions,
+    ) -> Result<Commit> {
+        let mut staged = Staged::new_with_options(self, OP, options)?;
+        let source = Snapshot::read(self.opc(), Host::Excel).map_err(property_error)?;
         let part = source.part_name(Family::App);
         let target = part.unwrap_or_else(|| source.new_part_name(Family::App));
-        guard::exclusive(self.opc(), target, part.is_some()).map_err(app_guard)?;
+        guard::exclusive(self.opc(), target, part.is_some())?;
         if let Some(xml) = source.part_bytes(Family::App) {
-            guard::extended(xml).map_err(app_guard)?;
+            guard::extended(xml)?;
         }
-        let before = source.app_props().map_err(app_source)?;
-        let mut props = before.clone().unwrap_or_default();
+        let mut props = source
+            .app_props()
+            .map_err(property_error)?
+            .unwrap_or_default();
+        let before = props.clone();
         if let Some(name) = update.application {
+            if name.len() > 1_048_576 {
+                return Err(Error::refused(
+                    RefusalKind::InvalidValue,
+                    OP,
+                    "the application name exceeds the extended property text limit",
+                ));
+            }
             props.application = Some(name);
         }
         for (field, value) in [
@@ -248,24 +305,54 @@ impl Package {
         ] {
             if let Some(count) = value {
                 if count < 0 {
-                    return Err(metadata::Error::Invalid(
-                        "application counts must be non-negative".into(),
+                    return Err(Error::refused(
+                        RefusalKind::InvalidValue,
+                        OP,
+                        "application counts must be non-negative",
                     ));
                 }
                 *field = Some(count);
             }
         }
-        let mut edit = self.edit_metadata_with_options(options)?;
-        if before.as_ref().unwrap_or(&Default::default()) != &props {
-            edit.set_app_props(Some(props.clone()))?;
+        if before != props {
+            let mut plan = match options.max_retained_bytes_value() {
+                Some(maximum) => source.plan_with_options(
+                    litchi_ooxml_common::properties::EditOptions::new().max_retained_bytes(maximum),
+                ),
+                None => source.plan(),
+            };
+            plan.set_app_props(Some(props.clone()));
+            let (planned, _, _) = plan.finish().map_err(|error| match error {
+                metadata::Error::Invalid(_) => Error::refused(
+                    RefusalKind::InvalidValue,
+                    OP,
+                    "invalid application property value",
+                ),
+                other => property_error(other),
+            })?;
+            let xml = planned
+                .part_bytes(Family::App)
+                .ok_or(Error::Internal("missing planned application properties"))?;
+            if part.is_some() {
+                staged.replace_blob(target, xml.to_vec())?;
+            } else {
+                let id = planned
+                    .relationship_id_value(Family::App)
+                    .ok_or(Error::Internal("missing application relationship"))?;
+                staged.update_part(target, |opc| create_app(opc, target, id, xml))?;
+            }
         }
-        let commit = edit.commit()?;
-        if commit.package().app_props()?.unwrap_or_default() != props {
-            return Err(metadata::Error::Refused(Refusal::new(
-                RefusalKind::UnsupportedContent,
-                OP,
+        let commit = Commit::new(staged.commit()?);
+        if commit
+            .package()
+            .app_props()
+            .map_err(property_error)?
+            .unwrap_or_default()
+            != props
+        {
+            return Err(unsupported(
                 "application properties did not survive publication",
-            )));
+            ));
         }
         Ok(commit)
     }

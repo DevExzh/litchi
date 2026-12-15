@@ -395,6 +395,14 @@ struct RetainedEstimate {
 }
 
 impl PartPatch {
+    /// The sole part a single-part edit must recheck for exclusive ownership.
+    pub(crate) fn single_part_name(&self) -> Option<&PackURI> {
+        match self.deltas.as_slice() {
+            [delta] => Some(&delta.name),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_noop(&self) -> bool {
         self.deltas.is_empty() && self.root.is_none() && self.content_types.is_none()
     }

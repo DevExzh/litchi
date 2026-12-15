@@ -27,6 +27,12 @@ pub(super) fn exclusive(opc: &OpcPackage, part: &PackURI, present: bool) -> Resu
     {
         return Err(ambiguous());
     }
+    // The OPC writer cannot append members alongside opaque ZIP entries.
+    if !present && !opc.non_part_members().is_empty() {
+        return Err(unsupported(
+            "adding a property part would change opaque ZIP topology",
+        ));
+    }
     let root = PackURI::new("/").map_err(|_| ambiguous())?;
     for owner in std::iter::once(&root).chain(opc.iter_parts().map(|p| p.partname())) {
         if opc.has_retained_relationship_member(owner) {
