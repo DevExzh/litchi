@@ -29,7 +29,7 @@
 
 use std::collections::BTreeMap;
 
-use litchi_opc::xml_attributes::SeenNames as SharedNames;
+use litchi_opc::xml_attributes::SharedSeenNames;
 pub use litchi_opc::xml_attributes::{BytesStartExt, CheckedAttributes};
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::{AttrError, Attribute, Attributes};
@@ -170,7 +170,7 @@ impl<'a> FirstSeen<'a> {
 /// costs `O(n log n)` overall.
 #[derive(Clone)]
 pub struct SeenNames<K> {
-    inner: SharedNames<K>,
+    inner: SharedSeenNames<K>,
 }
 
 impl<K: std::fmt::Debug> std::fmt::Debug for SeenNames<K> {
@@ -182,7 +182,7 @@ impl<K: std::fmt::Debug> std::fmt::Debug for SeenNames<K> {
 impl<K> Default for SeenNames<K> {
     fn default() -> Self {
         Self {
-            inner: SharedNames::default(),
+            inner: SharedSeenNames::default(),
         }
     }
 }
