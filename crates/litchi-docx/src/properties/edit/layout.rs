@@ -81,15 +81,17 @@ fn assign<T: Copy + Eq>(
     }
 }
 
-// CT_TblWidth accepts unqualified integers in Transitional documents.
-// Strict requires a unit. A twip is exactly five hundredths of a point.
-fn padding_width(twips: Twips, strict: bool) -> String {
-    if !strict {
-        return twips.0.to_string();
+impl Twips {
+    /// CT_TblWidth accepts unqualified integers in Transitional documents.
+    /// Strict requires a unit. A twip is exactly five hundredths of a point.
+    pub(crate) fn table_width_value(self, strict: bool) -> String {
+        if !strict {
+            return self.0.to_string();
+        }
+        let sign = if self.0 < 0 { "-" } else { "" };
+        let magnitude = self.0.unsigned_abs();
+        format!("{sign}{}.{:02}pt", magnitude / 20, (magnitude % 20) * 5)
     }
-    let sign = if twips.0 < 0 { "-" } else { "" };
-    let magnitude = twips.0.unsigned_abs();
-    format!("{sign}{}.{:02}pt", magnitude / 20, (magnitude % 20) * 5)
 }
 
 impl TableLayoutUpdate {
@@ -116,7 +118,7 @@ impl TableLayoutUpdate {
             if let Some(twips) = requested {
                 assign(&mut sides, local, slot, Some(Width::Twips(twips)), |_| {
                     leaf([
-                        value("w", Kind::Exact, padding_width(twips, strict)),
+                        value("w", Kind::Exact, twips.table_width_value(strict)),
                         value("type", Kind::Exact, "dxa".into()),
                     ])
                 });

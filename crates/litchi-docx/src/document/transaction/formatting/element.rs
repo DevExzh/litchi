@@ -2530,14 +2530,20 @@ impl Edit {
             super::super::append_literal_escaped_xml(&mut xml, style);
             xml.extend_from_slice(b"\"/>");
         }
+        let strict = matches!(self.projected.conformance, Conformance::Strict);
         open(&mut xml, prefix, "tblW");
-        attribute(&mut xml, prefix, "w", "0");
+        attribute(&mut xml, prefix, "w", if strict { "0pt" } else { "0" });
         attribute(&mut xml, prefix, "type", "auto");
         xml.extend_from_slice(b"/>");
         if table.borders {
             open(&mut xml, prefix, "tblBorders");
             xml.push(b'>');
-            for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+            let (left, right) = if strict {
+                ("start", "end")
+            } else {
+                ("left", "right")
+            };
+            for side in ["top", left, "bottom", right, "insideH", "insideV"] {
                 open(&mut xml, prefix, side);
                 attribute(&mut xml, prefix, "val", "single");
                 attribute(&mut xml, prefix, "sz", "4");
@@ -2597,7 +2603,8 @@ impl Edit {
                 open(xml, prefix, "tcPr");
                 xml.push(b'>');
                 open(xml, prefix, "tcW");
-                attribute(xml, prefix, "w", &width.to_string());
+                let value = properties::Twips(i64::from(width)).table_width_value(strict);
+                attribute(xml, prefix, "w", &value);
                 attribute(xml, prefix, "type", "dxa");
                 xml.extend_from_slice(b"/>");
                 close(xml, prefix, "tcPr");

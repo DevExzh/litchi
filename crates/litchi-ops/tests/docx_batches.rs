@@ -2359,12 +2359,26 @@ fn table_layout_dump_replays_signed_padding_and_every_alignment() {
         let dump = file.dump().unwrap();
         assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
         let json = serde_json::to_string(&dump).unwrap();
-        let rebuilt = litchi_ops::create(litchi_core::FileFormat::Docx)
-            .unwrap()
+        let blank = if ns == STRICT {
+            let xml =
+                format!(r#"<w:document xmlns:w="{ns}"><w:body><w:sectPr/></w:body></w:document>"#);
+            litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap()
+        } else {
+            litchi_ops::create(litchi_core::FileFormat::Docx).unwrap()
+        };
+        let rebuilt = blank
             .batch(items(&json), BatchMode::Atomic)
             .unwrap()
             .into_file();
         let reopened = litchi_ops::open_bytes(rebuilt.to_bytes().unwrap()).unwrap();
+        if ns == STRICT {
+            let xml = main_document_xml(&reopened);
+            assert!(xml.contains(r#"<w:tblW w:w="0pt" w:type="auto"/>"#));
+            assert!(xml.contains(r#"<w:tcW w:w="234.00pt" w:type="dxa"/>"#));
+            assert!(xml.contains(r#"<w:top w:w="-0.25pt" w:type="dxa"/>"#));
+            assert!(xml.contains(r#"<w:start w:w="2000.00pt" w:type="dxa"/>"#));
+            assert!(!xml.contains("<w:left") && !xml.contains("<w:right"));
+        }
         assert_eq!(reopened.dump().unwrap().items(), dump.items());
         assert_eq!(reopened.text().unwrap(), file.text().unwrap());
         for (path, key, value, limit) in [
