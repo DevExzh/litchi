@@ -191,6 +191,12 @@ class GateRunnerTests(unittest.TestCase):
         for manifest in manifests:
             self.assertIn(manifest.replace("Cargo.toml", "Cargo.lock"), tracked)
 
+    def test_facade_fuzz_lock_includes_legacy_presentation_export(self) -> None:
+        with (ROOT / "crates/litchi/fuzz/Cargo.lock").open("rb") as stream:
+            packages = tomllib.load(stream)["package"]
+        converter = next(p for p in packages if p["name"] == "litchi-convert")
+        self.assertIn("litchi-odp", converter["dependencies"])
+
     def test_scheduled_fuzz_matrix_and_entry_points(self) -> None:
         listing = ROOT / "tools" / "fuzz_targets.py"
         crates = json.loads(subprocess.check_output([sys.executable, listing]))
