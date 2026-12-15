@@ -174,3 +174,81 @@ fn an_extended_or_continued_resource_is_never_copied() {
         refused_unchanged(&mut edit);
     }
 }
+
+#[test]
+fn appending_a_font_cannot_activate_unrelated_string_runs() {
+    let mut builder = crate::Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    builder.write_number(data, 0, 0, 7.0).unwrap();
+    builder.write_string(data, 1, 0, "A").unwrap();
+    let package = builder.build().unwrap();
+    for phonetic in [false, true] {
+        for id in [0_u16, 5, 6] {
+            let mut edit = package.edit_sheet_features().unwrap();
+            edit.ensure_ready().unwrap();
+            let g = globals(&edit.stream).unwrap();
+            let record = g.records[g.first(SST).unwrap()];
+            let mut payload = vec![1, 0, 0, 0, 1, 0, 0, 0, 1, 0];
+            if phonetic {
+                payload.extend([4, 16, 0, 0, 0, b'A']);
+                for value in [1, 12, id, 0, 0, 1, 1, 0x3042] {
+                    payload.extend(value.to_le_bytes());
+                }
+            } else {
+                payload.extend([8, 1, 0, b'A', 0, 0]);
+                payload.extend(id.to_le_bytes());
+            }
+            stream::splice(
+                &mut edit.stream,
+                record.start,
+                record.end,
+                &stream::record(SST, &payload).unwrap(),
+            )
+            .unwrap();
+            if id == 5 {
+                refused_unchanged(&mut edit);
+                let mut reuse = CellAppearance::default();
+                reuse.font.bold = Some(true);
+                edit.set_cell_appearance(&[target()], &reuse).unwrap();
+            } else {
+                edit.set_cell_appearance(&[target()], &change()).unwrap();
+            }
+            let g = globals(&edit.stream).unwrap();
+            assert_eq!(
+                g.records[g.first(SST).unwrap()].payload(&edit.stream),
+                payload
+            );
+            assert_eq!(table(&g, FONT).unwrap().len(), if id == 5 { 4 } else { 5 });
+        }
+    }
+}
+
+#[test]
+fn worksheet_phonetic_and_drawing_text_fonts_also_reserve_their_slots() {
+    let mut txo = vec![0u8; 18];
+    txo[10] = 1;
+    txo[12] = 16;
+    let mut runs = vec![0u8; 16];
+    runs[2] = 5;
+    runs[8] = 1;
+    let drawing = [
+        stream::record(stream::TXO, &txo).unwrap(),
+        stream::record(stream::CONTINUE, &[0, b'A']).unwrap(),
+        stream::record(stream::CONTINUE, &runs).unwrap(),
+    ]
+    .concat();
+    for extra in [
+        stream::record(
+            crate::phonetic_info::PHONETIC_INFO_RECORD_TYPE,
+            &[5, 0, 0, 0, 0, 0],
+        )
+        .unwrap(),
+        drawing,
+    ] {
+        let mut edit = fixture(false);
+        let (_, sheet) = edit.sheet(0).unwrap();
+        let at = sheet.records[sheet.eof()].start;
+        edit.stream.splice(at..at, extra);
+        refused_unchanged(&mut edit);
+    }
+}

@@ -94,9 +94,17 @@ impl Edit {
         self.ensure_ready()?;
         let globals = globals(&self.stream)?;
         let mut styles = Styles::read(&self.stream, &globals)?;
-        let locations = resolve(&self.stream, &globals, targets, styles.xfs.len())?;
-        if change.font != FontChange::default() && !locations.strings.is_empty() {
-            check_strings(&self.stream, &globals, &locations.strings)?;
+        let mut references =
+            (change.font != FontChange::default()).then_some(&mut styles.font_references);
+        let locations = resolve(
+            &self.stream,
+            &globals,
+            targets,
+            styles.xfs.len(),
+            references.as_deref_mut(),
+        )?;
+        if let Some(references) = references {
+            check_strings(&self.stream, &globals, &locations.strings, references)?;
         }
         let mut output = self.stream.clone();
         let mut remap = HashMap::new();
@@ -137,6 +145,7 @@ fn resolve(
     globals: &Globals,
     targets: &[(usize, Reference)],
     xf_count: usize,
+    mut references: Option<&mut FontReferences>,
 ) -> Result<Locations> {
     let mut wanted = BTreeMap::new();
     for &(sheet, cell) in targets {
@@ -184,6 +193,9 @@ fn resolve(
         let before = out.fields.len();
         for (i, r) in records.iter().enumerate() {
             let p = r.payload(bytes);
+            if let Some(refs) = references.as_deref_mut() {
+                refs.worksheet_record(bytes, records, i);
+            }
             // Appending an XF must not turn a dangling row or column
             // default into a reference to the new style.
             let default_xf = match r.kind {
@@ -287,10 +299,56 @@ fn resolve(
     Ok(out)
 }
 
-fn check_strings(bytes: &[u8], globals: &Globals, targets: &HashSet<u32>) -> Result<()> {
-    let start = globals
-        .first(SST)
-        .ok_or_else(|| unsupported("missing shared strings"))?;
+/// Appending a font can give an existing dangling index a meaning. Track
+/// the indices separately from XF references and check each prospective
+/// slot, so reusing an existing font remains safe.
+#[derive(Default)]
+struct FontReferences {
+    used: HashSet<u16>,
+    opaque: bool,
+}
+
+impl FontReferences {
+    fn worksheet_record(&mut self, bytes: &[u8], records: &[Raw], index: usize) {
+        let record = records[index];
+        let payload = record.payload(bytes);
+        match record.kind {
+            crate::phonetic_info::PHONETIC_INFO_RECORD_TYPE => {
+                // PhoneticInfo starts with the font index in Phs.
+                self.opaque |= payload.len() < 2;
+                self.used.insert(u16_at(payload, 0));
+            },
+            stream::TXO => {
+                let parts = records[index + 1..]
+                    .iter()
+                    .take_while(|r| r.kind == stream::CONTINUE)
+                    .map(|r| r.payload(bytes));
+                self.opaque |= crate::comments::visit_txo_fonts(payload, parts, |id| {
+                    self.used.insert(id);
+                })
+                .is_err();
+            },
+            // Inline rich strings have no shared string table entry.
+            0x00d6 => self.opaque = true,
+            0x0204 if payload.get(8).is_some_and(|flags| flags & 0x0c != 0) => self.opaque = true,
+            _ => {},
+        }
+    }
+}
+
+fn check_strings(
+    bytes: &[u8],
+    globals: &Globals,
+    targets: &HashSet<u32>,
+    refs: &mut FontReferences,
+) -> Result<()> {
+    let Some(start) = globals.first(SST) else {
+        return if targets.is_empty() {
+            Ok(())
+        } else {
+            Err(unsupported("missing shared strings"))
+        };
+    };
     let mut end = start + 1;
     while globals
         .records
@@ -304,7 +362,17 @@ fn check_strings(bytes: &[u8], globals: &Globals, targets: &HashSet<u32>) -> Res
         .map_err(crate::Error::from)?
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(crate::Error::from)?;
-    let strings = SharedStringTable::parse_from_records(&records, &Encoding::Utf16Le)?;
+    let mut report = crate::ToleranceReport::default();
+    let strings =
+        SharedStringTable::parse_from_records_tolerant(&records, &Encoding::Utf16Le, &mut report)?;
+    refs.opaque |= report.count(crate::SharedStringDefect::FormattingRun) != 0;
+    for properties in strings.properties.iter().flatten() {
+        refs.used
+            .extend(properties.formatting_runs.iter().map(|run| run.font_index));
+        if let Some(phonetic) = &properties.phonetic {
+            refs.used.insert(phonetic.font_index);
+        }
+    }
     if targets
         .iter()
         .any(|&n| !matches!(strings.properties.get(n as usize), Some(None)))
@@ -320,6 +388,7 @@ struct Styles {
     formatting: Formatting,
     palette: Palette,
     fonts: Vec<Vec<u8>>,
+    font_references: FontReferences,
     xfs: Vec<Vec<u8>>,
     font_end: usize,
     format_end: usize,
@@ -440,6 +509,7 @@ impl Styles {
             formatting,
             palette,
             fonts: font_data,
+            font_references: FontReferences::default(),
             xfs,
             font_end,
             format_end,
@@ -514,6 +584,11 @@ impl Styles {
             return Err(unsupported("the Excel 97-2003 font table is full"));
         }
         let id = logical_font_index(self.fonts.len())?;
+        if self.font_references.opaque || self.font_references.used.contains(&id) {
+            return Err(unsupported(
+                "appending a font could change existing rich or phonetic text",
+            ));
+        }
         self.new_fonts.extend(stream::record(FONT, &p)?);
         self.fonts.push(p);
         Ok(id)
