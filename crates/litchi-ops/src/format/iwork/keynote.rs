@@ -965,6 +965,9 @@ pub(crate) fn build_slide(
             .label(drawable.name())
             .leaf([index, DRAWABLE, chart_position.unwrap_or(0), position]);
         let draft = match kind {
+            Kind::Group if drawable.text().is_some() => {
+                draft.text(drawable.text().unwrap_or_default())
+            },
             Kind::Shape => {
                 let value = drawable.text().unwrap_or_default();
                 draft.prop("text", text(Some(value))).text(value)

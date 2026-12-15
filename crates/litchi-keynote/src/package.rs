@@ -1586,7 +1586,9 @@ impl Package {
                 if grouped.is_empty() {
                     grouped.extend(owned_drawables.iter().copied());
                 }
+                builder.start_group(drawable_index);
                 self.group_text(payload, path, &mut grouped, budget, &mut builder)?;
+                builder.finish_group();
                 continue;
             }
             if let Some(storage) = self.drawable_storage(

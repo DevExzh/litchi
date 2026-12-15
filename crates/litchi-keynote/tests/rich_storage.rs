@@ -780,6 +780,8 @@ fn nested_groups_preserve_child_text_and_reject_cycles() -> TestResult<()> {
         package.text()?,
         "Rich title\nBody fragment\nShape text\nNote run"
     );
+    let drawables = package.slide_drawable_list(0)?;
+    assert_eq!(drawables[2].text(), Some("Shape text"));
     let bad = Package::from_bytes(&synthetic_package(Malformation::CyclicGroup)?)?;
     assert!(bad.slides().is_err());
     Ok(())
