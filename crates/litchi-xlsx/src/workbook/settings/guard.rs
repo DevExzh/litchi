@@ -59,9 +59,6 @@ fn ambiguous() -> crate::Error {
 // that expands character references. Do not reconstruct namespace scopes
 // from decoded attributes. Nor can a selected MCE branch prove ownership.
 fn direct(tag: &BytesStart<'_>) -> Result<()> {
-    if tag.local_name().as_ref() == b"AlternateContent" {
-        return Err(ambiguous());
-    }
     for attr in tag.checked_attributes() {
         let attr = attr.map_err(|_| ambiguous())?;
         let name = attr.key.as_ref();
@@ -100,6 +97,9 @@ pub(super) fn extended(xml: &[u8]) -> Result<()> {
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 direct(&tag)?;
+                if tag.local_name().as_ref() == b"AlternateContent" {
+                    return Err(ambiguous());
+                }
                 if scalar {
                     return Err(unsupported(
                         "an application property contains nested markup",
@@ -228,6 +228,41 @@ fn attribute(xml: &[u8], start: usize, tag: &BytesStart<'_>, key: &[u8]) -> Resu
     Ok(value.unwrap_or(at..at))
 }
 
+const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
+const AC: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac";
+const X15: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
+const REVISION: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
+
+// Excel stores the original folder in a choice between an empty absPath
+// and nothing. Admit only that entire physical shape. A fallback, wrapper
+// or additional choice could introduce an independent settings owner.
+fn folder_choice(reader: &mut NsReader<&[u8]>) -> Result<()> {
+    match reader.read_resolved_event().map_err(|_| ambiguous())? {
+        (ResolveResult::Bound(Namespace(MC)), Event::Start(tag))
+            if tag.local_name().as_ref() == b"Choice" =>
+        {
+            direct(&tag)?
+        },
+        _ => return Err(ambiguous()),
+    }
+    match reader.read_resolved_event().map_err(|_| ambiguous())? {
+        (ResolveResult::Bound(Namespace(AC)), Event::Empty(tag))
+            if tag.local_name().as_ref() == b"absPath" =>
+        {
+            direct(&tag)?
+        },
+        _ => return Err(ambiguous()),
+    }
+    for name in [b"Choice".as_slice(), b"AlternateContent"] {
+        match reader.read_resolved_event().map_err(|_| ambiguous())? {
+            (ResolveResult::Bound(Namespace(MC)), Event::End(tag))
+                if tag.local_name().as_ref() == name => {},
+            _ => return Err(ambiguous()),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -249,6 +284,33 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
                 direct(&tag)?;
                 let local = tag.local_name();
                 let name = local.as_ref();
+                if name == b"AlternateContent" {
+                    if depth != 1
+                        || !start
+                        || !matches!(binding, ResolveResult::Bound(Namespace(MC)))
+                    {
+                        return Err(ambiguous());
+                    }
+                    folder_choice(&mut reader)?;
+                    continue;
+                }
+                if depth == 1
+                    && !start
+                    && name == b"revisionPtr"
+                    && matches!(binding, ResolveResult::Bound(Namespace(REVISION)))
+                {
+                    continue;
+                }
+                // The x15 workbookPr in a workbook extension carries
+                // chart tracking settings, independent of the date system.
+                if depth == 3
+                    && previous == Some(ORDER.len() - 1)
+                    && !start
+                    && name == b"workbookPr"
+                    && matches!(binding, ResolveResult::Bound(Namespace(X15)))
+                {
+                    continue;
+                }
                 let uri = match binding {
                     ResolveResult::Bound(Namespace(SPREADSHEETML_NAMESPACE)) => {
                         Some(SPREADSHEETML_NAMESPACE)
@@ -284,6 +346,8 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
                         b"calcPr" => layout.mode = Some(attribute(xml, at, &tag, b"calcMode")?),
                         b"bookViews" if start => views = true,
                         b"sheets" if start => catalog = true,
+                        b"workbookProtection"
+                            if !start && tag.checked_attributes().next().is_none() => {},
                         b"bookViews" | b"sheets" | b"workbookProtection" => return Err(ambiguous()),
                         _ => {},
                     }
@@ -328,6 +392,32 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
             },
             Event::Eof => return Err(ambiguous()),
             _ => {},
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_choice_cannot_hide_a_property_owner() {
+        let xml = format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:c="{}" xmlns:x="{}"><workbookPr/><c:AlternateContent><c:Choice Requires="x"><x:absPath url="folder"/></c:Choice></c:AlternateContent><sheets><sheet/></sheets></workbook>"#,
+            std::str::from_utf8(MC).unwrap(),
+            std::str::from_utf8(AC).unwrap()
+        );
+        assert!(workbook(xml.as_bytes(), 1).is_ok());
+        for replacement in [
+            "<calcPr/>",
+            "<c:Fallback><workbookPr/></c:Fallback>",
+            "<c:Choice Requires='x'><bookViews/></c:Choice>",
+        ] {
+            let changed = xml.replace(
+                "</c:AlternateContent>",
+                &format!("{replacement}</c:AlternateContent>"),
+            );
+            assert!(workbook(changed.as_bytes(), 1).is_err());
         }
     }
 }

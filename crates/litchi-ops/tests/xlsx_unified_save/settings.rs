@@ -223,3 +223,47 @@ fn opaque_members_survive_attribute_edits_and_block_new_parts_before_commit() {
         }
     }
 }
+
+#[test]
+fn conditional_or_hidden_owners_are_refused_even_on_equal_assignments() {
+    let bytes = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/", settings())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for (part, before, replacement) in [
+        (
+            "xl/workbook.xml",
+            "<calcPr",
+            r#"<x:calcPr xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/ma&#105;n" calcMode="auto"/><calcPr"#,
+        ),
+        (
+            "xl/workbook.xml",
+            "<bookViews>",
+            r#"<bookViews><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:v="urn:v" Requires="v"><workbookView firstSheet="0"/></m:Choice><m:Fallback/></m:AlternateContent>"#,
+        ),
+        (
+            "docProps/app.xml",
+            "<Application>",
+            "<Application><!--owner-->",
+        ),
+        (
+            "docProps/app.xml",
+            "<Pages>",
+            r#"<Pages xmlns:v="urn:v" v:keep="x">"#,
+        ),
+    ] {
+        let input = modify(&bytes, |parts| {
+            let xml = parts.get_mut(part).unwrap();
+            assert!(xml.contains(before));
+            *xml = xml.replacen(before, replacement, 1);
+        });
+        for eager in [false, true] {
+            let file = open_bytes_owner(input.clone(), eager);
+            let error = file.set("/", settings()).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{part} {error}");
+            assert_eq!(file.to_bytes().unwrap(), input);
+        }
+    }
+}
