@@ -2004,7 +2004,12 @@ mod tests {
             Some(&litchi_iwa_common::formula::FormulaCachedValue::number(13.5).unwrap())
         );
 
-        assert!(package.text().unwrap().contains("Café 北京\t12.5\tTRUE\t13.5"));
+        assert!(
+            package
+                .text()
+                .unwrap()
+                .contains("Café 北京\t12.5\tTRUE\t13.5")
+        );
         let comment = read.get_comment_a1("D2").unwrap().expect("formula comment");
         assert_eq!(comment.text(), "Focused Keynote table read — Café 北京");
         assert_eq!(

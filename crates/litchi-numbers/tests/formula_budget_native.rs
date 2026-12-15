@@ -89,7 +89,9 @@ fn string_results_stay_beside_the_formula() -> Result<(), Box<dyn Error>> {
         assert!(matches!(table.get(at), Some(Value::Formula(_))));
         assert_eq!(
             table.formula_cache(at),
-            Some(&litchi_numbers::table::FormulaCachedValue::Text(text.into()))
+            Some(&litchi_numbers::table::FormulaCachedValue::Text(
+                text.into()
+            ))
         );
     }
     Ok(())
