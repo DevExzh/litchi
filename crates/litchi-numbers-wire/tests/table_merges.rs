@@ -757,3 +757,18 @@ fn region_and_overlap_limits_fail_before_unbounded_growth() {
         } if *value == WireLimits::MAX_FIELDS + 1
     ));
 }
+
+#[test]
+fn row_sweep_checks_overlaps_behind_expired_regions_without_reordering() {
+    let regions = [
+        Region::new(4, 6, 2, 3).unwrap(),
+        Region::new(0, 0, 8, 3).unwrap(),
+        Region::new(1, 4, 1, 2).unwrap(),
+        Region::new(8, 0, 1, 10).unwrap(),
+    ];
+    let read = read_table_merges(&model_with_regions(&regions), default_limits()).unwrap();
+    assert_eq!(read.regions, regions);
+    let mut overlap = regions;
+    overlap[0] = Region::new(4, 2, 2, 6).unwrap();
+    assert_invalid(&model_with_regions(&overlap));
+}
