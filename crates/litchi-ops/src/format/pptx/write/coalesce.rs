@@ -687,13 +687,14 @@ fn shape_plan(
         return Ok(None);
     }
     let request = super::Request::admit(kind, props, limits)?;
+    let mut parsed = None;
     if !super::reapply::candidate(target, props) {
-        return ordinary_plan(file, path, direct, props, limits, scene_cache);
+        return ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
     }
     // A possible no-op must be resolved against the published owner. When
     // the ordinary plan overlaps a pending edit, the barrier publishes that
     // edit first and the replanned assignment is compared then.
-    let ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache);
+    let ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
     if let Ok(Some(plan)) = &ordinary
         && pending(plan)
     {
@@ -727,6 +728,23 @@ fn shape_plan(
                 file,
                 super::super::node::Item::Tree(tree),
             ))
+        } else if let (Some((slide, kind, ordinal, Some(step))), Some(body)) = (direct, parsed) {
+            // The ordinary plan parsed this shape's text body: address the
+            // paragraph or run in it rather than parse the body again.
+            let Some((_, scene)) = scene_cache.as_ref() else {
+                return Ok(None);
+            };
+            let Some(handle) = direct_handle(scene, kind, ordinal)? else {
+                return Ok(None);
+            };
+            let element = match kind {
+                DirectKind::Shape => Kind::Shape,
+                DirectKind::Placeholder => Kind::Placeholder,
+            };
+            let shape =
+                super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32)
+                    .with_body(Arc::clone(&body));
+            text_node(file, shape, body, step)
         } else {
             // A text or story step reads the slide scene the ordinary plan
             // cached.
@@ -764,7 +782,55 @@ fn shape_plan(
     ordinary
 }
 
+/// The paragraph or run node `step` addresses in `body`, the text body of
+/// `shape`; `None` when it has no such paragraph or run.
+fn text_node<'f>(
+    file: &'f Pptx,
+    shape: super::super::node::TreeItem,
+    body: Arc<litchi_drawingml::text::body::Body>,
+    step: TextStep,
+) -> Option<super::super::Node<'f>> {
+    use super::super::node::{CellRef, Item, TextItem};
+    let to_u32 = |value: usize| u32::try_from(value).ok();
+    let item = match step {
+        TextStep::Paragraph(paragraph) => {
+            body.paragraphs.get(paragraph)?;
+            let paragraph = to_u32(paragraph)?;
+            Item::Paragraph(TextItem {
+                shape,
+                body,
+                paragraph,
+                run: 0,
+                ordinal: paragraph,
+                cell: CellRef::NONE,
+            })
+        },
+        TextStep::Run(paragraph, ordinal) => {
+            let (run, _) = body
+                .paragraphs
+                .get(paragraph)?
+                .runs
+                .iter()
+                .enumerate()
+                .filter(|(_, run)| super::super::text::listed_run(run) == Some(Kind::Run))
+                .nth(ordinal)?;
+            let (paragraph, run, ordinal) = (to_u32(paragraph)?, to_u32(run)?, to_u32(ordinal)?);
+            Item::Run(TextItem {
+                shape,
+                body,
+                paragraph,
+                run,
+                ordinal,
+                cell: CellRef::NONE,
+            })
+        },
+    };
+    Some(super::super::Node::new(file, item))
+}
+
 /// The native plan of an assignment that is not a reported value.
+/// `parsed` receives the text body a direct shape, paragraph or run plan
+/// parsed.
 fn ordinary_plan(
     file: &Pptx,
     path: &crate::path::PathArg<'_>,
@@ -772,6 +838,7 @@ fn ordinary_plan(
     props: &Props<'_>,
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
+    parsed: &mut Option<Arc<litchi_drawingml::text::body::Body>>,
 ) -> Result<Option<Plan>> {
     if super::paint::has_rich_color(props) {
         return Ok(None);
@@ -780,7 +847,17 @@ fn ordinary_plan(
         return story_plan(file, path, props, limits, scene_cache);
     };
     if let Some(text) = text {
-        return text_plan(file, slide, kind, ordinal, text, props, limits, scene_cache);
+        return text_plan(
+            file,
+            slide,
+            kind,
+            ordinal,
+            text,
+            props,
+            limits,
+            scene_cache,
+            parsed,
+        );
     }
     let values = admit_shape_props(props, limits)?;
     if values.click {
@@ -799,6 +876,7 @@ fn ordinary_plan(
             values.format,
             limits,
             scene_cache,
+            parsed,
         );
     }
     if values.text.is_none() && !values.has_geometry() {
@@ -942,6 +1020,7 @@ fn text_plan(
     props: &Props<'_>,
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
+    parsed: &mut Option<Arc<litchi_drawingml::text::body::Body>>,
 ) -> Result<Option<Plan>> {
     let table = match step {
         TextStep::Paragraph(_) => {
@@ -980,6 +1059,7 @@ fn text_plan(
         values,
         limits,
         scene_cache,
+        parsed,
     )
 }
 
@@ -994,6 +1074,7 @@ fn format_plan(
     values: TextValues,
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
+    parsed: &mut Option<Arc<litchi_drawingml::text::body::Body>>,
 ) -> Result<Option<Plan>> {
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     let staged_bytes = values.charge().saturating_add(if scope == Scope::Shape {
@@ -1030,6 +1111,7 @@ fn format_plan(
     let Ok(Some(body)) = handle.view().text_body() else {
         return Ok(None);
     };
+    let body = &*parsed.insert(Arc::new(body));
     let shape = handle.position();
     let (target, scope, changed, original_text) = match scope {
         Scope::Shape => (

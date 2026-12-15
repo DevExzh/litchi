@@ -407,6 +407,13 @@ impl TreeItem {
         }
     }
 
+    /// The item with `body`, its handle's text body, already parsed.
+    pub(super) fn with_body(self, body: Arc<Body>) -> Self {
+        let read = OnceLock::new();
+        let _ = read.set(Ok(Some(body)));
+        Self { body: read, ..self }
+    }
+
     pub(super) fn new_master(position: u32, kind: Kind, handle: Handle, ordinal: u32) -> Self {
         Self {
             container: TreeContainer::Master(position),
