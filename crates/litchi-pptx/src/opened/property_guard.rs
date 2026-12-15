@@ -346,10 +346,12 @@ fn replacement(
             // The schema's compression states of an ordinary picture.
             || (name == b"blip"
                 && attr.key.as_ref() == b"cstate"
-                && matches!(
-                    attr.value.as_ref(),
-                    b"email" | b"screen" | b"print" | b"hqprint" | b"none"
-                ))
+                && std::str::from_utf8(attr.value.as_ref())
+                    .ok()
+                    .and_then(|value| quick_xml::escape::unescape(value).ok())
+                    .is_some_and(|value| {
+                        matches!(&*value, "email" | "screen" | "print" | "hqprint" | "none")
+                    }))
             || (name == b"blip"
                 && scope.as_deref().is_some_and(|scope| {
                     let (resolved, local) = scope.resolve_attribute(attr.key);
