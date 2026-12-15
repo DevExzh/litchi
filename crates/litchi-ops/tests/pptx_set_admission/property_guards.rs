@@ -385,6 +385,58 @@ fn legacy_companions_resolve_paragraph_children_in_navigation_scope() {
 }
 
 #[test]
+fn picture_replacement_targets_the_displayed_blip() {
+    use std::fmt::Write as _;
+    let mut cases = Vec::new();
+    for (prefix, attr) in [("v", "r"), ("a", "r"), ("v", "v")] {
+        for reference in ["rId2", "rId&#50;", "rId&#x32;"] {
+            let mut extension = String::new();
+            write!(
+                extension,
+                r#"<{prefix}:blip xmlns:v="urn:vendor-data" {attr}:embed="{reference}"/>"#
+            )
+            .unwrap();
+            cases.push(variant(
+                r#"<p:cNvPr id="2" name="Picture 1"/>"#,
+                &format!(
+                    r#"<p:cNvPr id="2" name="Picture 1"><a:extLst><a:ext uri="urn:sample">{extension}</a:ext></a:extLst></p:cNvPr>"#
+                ),
+            ));
+        }
+    }
+    cases.push(variant(r#"r:embed="rId2""#, r#"r:embed="rId&#50;""#));
+    for bytes in cases {
+        let before = slide_xml(&bytes);
+        let extension = before
+            .find("<a:extLst>")
+            .map(|start| before[start..before.find("</a:extLst>").unwrap()].to_owned());
+        for file in owners(&bytes) {
+            let edited = file
+                .set(PICTURE, Props::from_wire([("src", PICTURE_DATA)]))
+                .unwrap();
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            let fill = &xml[xml.find("<p:blipFill>").unwrap()..];
+            let embed = &fill[fill.find("r:embed=\"").unwrap() + 9..];
+            let embed = &embed[..embed.find('"').unwrap()];
+            assert!(!["rId2", "rId&#50;"].contains(&embed), "{xml}");
+            if let Some(extension) = &extension {
+                // The extension keeps its original (equivalent) reference.
+                let after = &xml[xml.find("<a:extLst>").unwrap()..];
+                let after = &after[..after.find("</a:extLst>").unwrap()];
+                assert_eq!(
+                    after
+                        .replace("rId&#50;", "rId2")
+                        .replace("rId&#x32;", "rId2"),
+                    extension
+                        .replace("rId&#50;", "rId2")
+                        .replace("rId&#x32;", "rId2")
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn search_formatting_refuses_text_without_a_decoded_offset_map() {
     for replacement in [
         "<a:t>Le<!--keep-->arning PPTX</a:t>",

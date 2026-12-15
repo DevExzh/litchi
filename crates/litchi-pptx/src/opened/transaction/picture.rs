@@ -12,8 +12,6 @@ use std::ops::Range;
 
 use litchi_drawingml::lexical::escape_attribute;
 use litchi_opc::{BlobPart, PackURI};
-use quick_xml::Reader;
-use quick_xml::events::Event;
 
 use super::{
     Edit, available_transfer_name, conformance_image_relationship, invalid,
@@ -24,29 +22,9 @@ use crate::{Error, Result};
 /// The largest description written, in bytes.
 const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
 
-/// The start-tag span of the first element named `local` in `fragment`.
-pub(super) fn first_start_tag(fragment: &[u8], local: &[u8]) -> Result<Option<Range<usize>>> {
-    let mut reader = Reader::from_reader(fragment);
-    loop {
-        let before = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        let event = reader
-            .read_event()
-            .map_err(|_| invalid("opened-presentation shape XML is malformed"))?;
-        let after = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        match event {
-            Event::Start(element) | Event::Empty(element)
-                if element.local_name().as_ref() == local =>
-            {
-                return Ok(Some(before..after));
-            },
-            Event::Eof => return Ok(None),
-            _ => {},
-        }
-    }
-}
-
 /// The first attribute whose local name is `local` (any prefix) of a raw
 /// start tag: its value span, its qualified name and its whole span.
+#[cfg(feature = "equation")]
 pub(super) fn attribute_value(
     tag: &[u8],
     local: &[u8],
@@ -187,9 +165,9 @@ impl Edit {
                 "an SVG picture's image is not replaced",
             ));
         }
-        let tag = first_start_tag(fragment, b"blip")?
-            .ok_or_else(|| invalid("the picture has no a:blip"))?;
-        let (value, _, _) = attribute_value(&fragment[tag.clone()], b"embed")
+        let (tag, embed) = crate::opened::property_guard::picture_embed(xml, span.clone())?;
+        let tag = tag.start - span.start..tag.end - span.start;
+        let (value, _, _) = unqualified_attribute(&fragment[tag.clone()], &embed)
             .ok_or_else(|| invalid("the picture's image is not embedded"))?;
         let value = tag.start + value.start..tag.start + value.end;
         let old_id = quick_xml::events::attributes::Attribute::from((
@@ -247,6 +225,14 @@ impl Edit {
                 .zip(staged.iter())
                 .any(|(left, right)| left.id() != right.id())
         {
+            return Err(invalid("the picture image edit did not round-trip"));
+        }
+        // The published picture must display the new relationship.
+        let published = staged.shape(key)?.common().span()?.range(next.len())?;
+        let (tag, embed) = crate::opened::property_guard::picture_embed(&next, published)?;
+        if unqualified_attribute(&next[tag.clone()], &embed).is_none_or(|(value, _, _)| {
+            &next[tag.start + value.start..tag.start + value.end] != new_id.as_bytes()
+        }) {
             return Err(invalid("the picture image edit did not round-trip"));
         }
         let retained =

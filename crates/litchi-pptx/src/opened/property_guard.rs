@@ -476,3 +476,44 @@ pub(crate) fn theme(xml: &[u8], local: &[u8], fragment: &[u8]) -> Result<()> {
         Some(&scheme.inherited),
     )
 }
+
+/// The start tag of the image a picture displays (`p:blipFill/a:blip` in
+/// navigation scope) and the qualified name of its relationship-namespace
+/// `embed` attribute. An extension's blip or a namesake attribute in another
+/// namespace is never the displayed image.
+pub(crate) fn picture_embed(xml: &[u8], span: Range<usize>) -> Result<(Range<usize>, Vec<u8>)> {
+    let start = span.start;
+    let owner = Path::new(xml, span)?;
+    if owner.node.local(owner.xml) != b"pic" {
+        return Err(ambiguous());
+    }
+    let blip = owner
+        .descend(Presentation, b"blipFill")?
+        .descend(Drawing, b"blip")?;
+    let scope = element_scope(blip.xml, &blip.node, &blip.inherited)?;
+    let mut embed = None;
+    for attr in tag(blip.xml, &blip.node)?.checked_attributes() {
+        let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+        let (resolved, local) = scope.resolve_attribute(attr.key);
+        if local.as_ref() == b"embed" && relationship_namespace(&resolved) {
+            if embed.is_some() {
+                return Err(ambiguous());
+            }
+            embed = Some(attr.key.as_ref().to_vec());
+        }
+    }
+    let embed = embed.ok_or_else(|| invalid("the picture's image is not embedded"))?;
+    Ok((
+        start + blip.node.span.start..start + blip.node.open_end,
+        embed,
+    ))
+}
+
+fn relationship_namespace(namespace: &quick_xml::name::ResolveResult<'_>) -> bool {
+    matches!(
+        namespace,
+        quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(value))
+            if *value == litchi_ooxml_common::relationships::TRANSITIONAL_NAMESPACE
+                || *value == litchi_ooxml_common::relationships::STRICT_NAMESPACE
+    )
+}
