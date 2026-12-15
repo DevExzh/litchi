@@ -59,9 +59,10 @@ pub(super) struct Sequence {
 #[derive(Default)]
 pub(super) struct ListStory<'a> {
     ids: HashMap<&'a str, usize>,
-    previous: Option<(usize, usize)>,
+    pub(super) previous: Option<(usize, usize)>,
     outline: Option<ListPosition>,
     pub(super) header: bool,
+    pub(super) interrupts_continuation: bool,
 }
 
 pub(super) enum Marker {
@@ -86,7 +87,12 @@ impl<'a> Reader<'a, '_, '_> {
             };
             while levels.len() <= usize::from(level) {
                 self.budget.reserve(&mut levels, 1)?;
-                levels.push(list_level(levels.len() as u8, &mut self.budget)?);
+                let mut default = list_level(levels.len() as u8, &mut self.budget)?;
+                if n.has_tag_name((TEXTNS, "outline-style")) {
+                    default.format = NumberFormat(255);
+                    default.text.clear();
+                }
+                levels.push(default);
             }
             let l = &mut levels[usize::from(level)];
             l.start = c
@@ -236,6 +242,7 @@ impl<'a> Reader<'a, '_, '_> {
         &mut self,
         n: Element<'a>,
         parent: Option<ListPosition>,
+        structural_parent: bool,
     ) -> Result<ListPosition> {
         let name = n.attribute((TEXTNS, "style-name"));
         let numbered = n.has_tag_name((TEXTNS, "numbered-paragraph"));
@@ -290,9 +297,9 @@ impl<'a> Reader<'a, '_, '_> {
         let previous = self.lists.previous;
         let sequence = if let Some(parent) = parent {
             let state = &mut self.sequences[parent.sequence];
-            if !matches!(resume, Some("true" | "1")) && level <= 9 {
+            if !structural_parent && !matches!(resume, Some("true" | "1")) && level <= 9 {
                 let at = usize::from(level);
-                state.restart = state.counters.value(at + 1).is_some();
+                state.restart |= state.counters.value(at + 1).is_some();
                 state.counters.reset(at + 1);
                 state.instances[at..].fill(None);
             }
@@ -312,6 +319,8 @@ impl<'a> Reader<'a, '_, '_> {
             self.new_sequence()?
         };
         if parent.is_none() {
+            self.lists.interrupts_continuation |=
+                reference.is_none() && !matches!(resume, Some("true" | "1"));
             self.lists.previous = Some((def, sequence));
         }
         if let Some(id) = id {
@@ -354,9 +363,13 @@ impl<'a> Reader<'a, '_, '_> {
             pos
         } else {
             if !outline.children().any(|c| {
-                c.raw
-                    .attribute((STYLENS, "num-format"))
-                    .is_some_and(|v| !v.is_empty())
+                c.has_tag_name((TEXTNS, "outline-level-style"))
+                    && (c.raw.attribute((STYLENS, "num-format")) != Some("")
+                        || ["num-prefix", "num-suffix"].iter().any(|key| {
+                            c.raw
+                                .attribute((STYLENS, *key))
+                                .is_some_and(|s| !s.is_empty())
+                        }))
             }) {
                 self.outline = None;
                 return Ok(Marker::None);
@@ -375,13 +388,6 @@ impl<'a> Reader<'a, '_, '_> {
             pos
         };
         pos.level = level;
-        if self.doc.numbering.definitions[pos.definition]
-            .levels
-            .get(usize::from(level))
-            .is_none_or(|l| l.format == NumberFormat(255))
-        {
-            return Ok(Marker::None);
-        }
         let restart = matches!(
             n.attribute((TEXTNS, "restart-numbering")),
             Some("true" | "1")
@@ -450,7 +456,7 @@ impl<'a> Reader<'a, '_, '_> {
                 Reason::FlattenedToText,
             )?;
             return Ok(Marker::Text(if label.bullet {
-                ["•", "◦", "▪"][at % 3].into()
+                label.plain_marker().into()
             } else {
                 label.text
             }));

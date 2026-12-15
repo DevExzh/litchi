@@ -223,3 +223,56 @@ fn consecutive_bullets_remain_native_word_list_items() {
         assert_eq!(item.marker, ListMarker::Text("◆".into()));
     }
 }
+
+#[test]
+fn alphabetic_parents_restart_native_children_after_rollover() {
+    let styles = r#"<text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="A" text:start-value="26" style:num-suffix="."/><text:list-level-style-number text:level="2" style:num-format="1" style:num-suffix="."/></text:list-style>"#;
+    let body = r#"<text:list-item><text:p>Parent</text:p><text:list><text:list-item><text:p>Child</text:p></text:list-item></text:list></text:list-item>"#;
+    let pkg = numbered_xml(
+        styles,
+        &format!(
+            r#"<text:list text:style-name="L">{}</text:list>"#,
+            body.repeat(3)
+        ),
+    );
+    assert_eq!(
+        pkg.document()
+            .unwrap()
+            .text_with_list_labels()
+            .unwrap()
+            .replace('\t', " "),
+        "Z. Parent\n1. Child\nAA. Parent\n1. Child\nAB. Parent\n1. Child"
+    );
+}
+
+#[test]
+fn incomplete_outline_and_continuation_headings_agree_with_writer() {
+    let styles = format!(
+        r#"{DECIMAL}<text:outline-style style:name="Outline"><text:outline-level-style text:level="1" style:num-suffix="."/><text:outline-level-style text:level="3" style:num-format="i" style:num-suffix="." text:display-levels="3"/></text:outline-style>"#
+    );
+    let body = r#"<text:list text:style-name="L"><text:list-item><text:h text:outline-level="1" text:is-list-header="true">Header</text:h></text:list-item><text:list-item><text:p>Item</text:p><text:h text:outline-level="1">More</text:h></text:list-item></text:list><text:h text:outline-level="1">First</text:h><text:h text:outline-level="2">Gap</text:h><text:h text:outline-level="3">Child</text:h><text:h text:outline-level="1">Second</text:h>"#;
+    let pkg = numbered_xml(&styles, body);
+    assert_eq!(
+        pkg.document()
+            .unwrap()
+            .text_with_list_labels()
+            .unwrap()
+            .replace('\t', " "),
+        "Header\n1. Item\nMore\n1. First\nGap\n1.i. Child\n2. Second"
+    );
+}
+
+#[test]
+fn structural_parent_keeps_the_previous_child_sequence() {
+    let styles = DECIMAL.replace("</text:list-style>",r#"<text:list-level-style-number text:level="2" text:display-levels="2" style:num-format="a" style:num-suffix="."/></text:list-style>"#);
+    let body = r#"<text:list text:style-name="L"><text:list-item><text:p>A</text:p><text:list><text:list-item><text:p>B</text:p></text:list-item></text:list></text:list-item><text:list-item><text:list><text:list-item><text:p>C</text:p></text:list-item></text:list></text:list-item></text:list>"#;
+    let pkg = numbered_xml(&styles, body);
+    assert_eq!(
+        pkg.document()
+            .unwrap()
+            .text_with_list_labels()
+            .unwrap()
+            .replace('\t', " "),
+        "1. A\n1.a. B\n1.b. C"
+    );
+}

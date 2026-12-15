@@ -94,7 +94,12 @@ impl<'a> Reader<'a, '_, '_> {
         self.story = story;
         self.paragraph = 0;
         let blocks = self.blocks(n, None)?;
+        let interrupt =
+            matches!(story, Story::Footnote | Story::Endnote) && self.lists.interrupts_continuation;
         (self.story, self.paragraph, self.active_changes, self.lists) = previous;
+        if interrupt {
+            self.lists.previous = None;
+        }
         Ok(blocks)
     }
 
@@ -139,7 +144,13 @@ impl<'a> Reader<'a, '_, '_> {
                         p.props.outline_level = Some((level.clamp(1, 9) - 1) as u8);
                     }
                     let marker = if let Some(pos) = list.take() {
-                        if parent.has_tag_name((TEXTNS, "list-header")) {
+                        if parent.has_tag_name((TEXTNS, "list-header"))
+                            || (n.has_tag_name((TEXTNS, "h"))
+                                && matches!(
+                                    n.attribute((TEXTNS, "is-list-header")),
+                                    Some("true" | "1")
+                                ))
+                        {
                             Marker::None
                         } else {
                             let start = parent
@@ -149,6 +160,7 @@ impl<'a> Reader<'a, '_, '_> {
                         }
                     } else if let Some(level) = p.props.outline_level
                         && n.has_tag_name((TEXTNS, "h"))
+                        && parent_list.is_none()
                         && !self.lists.header
                     {
                         self.heading_numbering(n, level)?
@@ -202,7 +214,7 @@ impl<'a> Reader<'a, '_, '_> {
                 },
                 (TEXTNS, "list") => {
                     n.consume();
-                    let numbering = self.list_instance(n, parent_list)?;
+                    let numbering = self.list_instance(n, parent_list, list.take().is_some())?;
                     for item in n.children().filter(Element::is_element) {
                         let header = self.lists.header;
                         self.lists.header |= item.has_tag_name((TEXTNS, "list-header"));
@@ -211,7 +223,7 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
                 (TEXTNS, "numbered-paragraph") => {
-                    let numbering = self.list_instance(n, None)?;
+                    let numbering = self.list_instance(n, None, false)?;
                     self.block_children(n, Some(numbering), blocks, main)?;
                 },
                 (TEXTNS, "section") if main => {
