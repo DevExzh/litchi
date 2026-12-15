@@ -26,11 +26,16 @@ pub(super) enum Child {
 }
 
 impl Node {
-    fn push_text(&mut self, text: String) {
+    fn push_child(&mut self, child: Child) {
         if self.children.is_empty() {
-            self.children.reserve_exact(1);
+            // Each slot can hold a full Node. Typical text elements have
+            // one text child and runs have properties followed by text.
+            self.children.reserve_exact(match child {
+                Child::Text(_) => 1,
+                Child::Element(_) => 2,
+            });
         }
-        self.children.push(Child::Text(text));
+        self.children.push(child);
     }
 
     /// The value of attribute `key` (a local name, or `r:id` style).
@@ -249,19 +254,19 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
                     return None;
                 }
                 let node = start(&element);
-                stack.last_mut()?.children.push(Child::Element(node));
+                stack.last_mut()?.push_child(Child::Element(node));
             },
             Event::End(_) => {
                 let node = stack.pop()?;
-                stack.last_mut()?.children.push(Child::Element(node));
+                stack.last_mut()?.push_child(Child::Element(node));
             },
             Event::Text(text) => {
                 let text = text.decode().ok()?.into_owned();
-                stack.last_mut()?.push_text(text);
+                stack.last_mut()?.push_child(Child::Text(text));
             },
             Event::CData(data) => {
                 let text = String::from_utf8_lossy(&data).into_owned();
-                stack.last_mut()?.push_text(text);
+                stack.last_mut()?.push_child(Child::Text(text));
             },
             Event::GeneralRef(reference) => {
                 let name = String::from_utf8_lossy(&reference).into_owned();
@@ -279,7 +284,7 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
                         .map(String::from)
                         .unwrap_or_default(),
                 };
-                stack.last_mut()?.push_text(text);
+                stack.last_mut()?.push_child(Child::Text(text));
             },
             Event::Eof => break,
             _ => {},
@@ -293,4 +298,22 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
         Child::Element(node) => Some(node),
         Child::Text(_) => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn common_runs_keep_two_child_slots_and_longer_runs_grow_in_order() {
+        let node =
+            parse(b"<p><r><rPr/><t>One</t></r><r><t>Two</t><br/><t>Three</t></r></p>").unwrap();
+        let mut runs = node.elements();
+        let first = runs.next().unwrap();
+        assert_eq!(first.children.capacity(), 2);
+        assert_eq!(first.child("t").unwrap().children.capacity(), 1);
+        let second = runs.next().unwrap();
+        assert_eq!(second.children.len(), 3);
+        assert_eq!(node.text(), "OneTwoThree");
+    }
 }
