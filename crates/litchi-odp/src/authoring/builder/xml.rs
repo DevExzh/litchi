@@ -16,12 +16,21 @@ fn encode_text_content(text: &str) -> String {
     while let Some(character) = characters.next() {
         match character {
             ' ' => {
+                let follows_element = plain.is_empty();
                 flush_plain(&mut output, &mut plain);
                 let mut count = 1usize;
                 while characters.next_if_eq(&' ').is_some() {
                     count += 1;
                 }
-                if count == 1 && !output.is_empty() && characters.peek().is_some() {
+                // Between two explicit controls a literal space would be
+                // an ambiguous whitespace-only XML text node.
+                let between_controls =
+                    follows_element && matches!(characters.peek(), Some('\t' | '\r'));
+                if count == 1
+                    && !output.is_empty()
+                    && characters.peek().is_some()
+                    && !between_controls
+                {
                     output.push(' ');
                 } else if count == 1 {
                     output.push_str("<text:s/>");
@@ -44,6 +53,25 @@ fn encode_text_content(text: &str) -> String {
     }
     flush_plain(&mut output, &mut plain);
     output
+}
+
+/// Keep whitespace-only property values explicit in compact XML.
+pub(super) fn metadata_text(text: &str) -> String {
+    if text
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        text.bytes()
+            .map(|byte| match byte {
+                b' ' => "&#32;",
+                b'\t' => "&#9;",
+                b'\r' => "&#13;",
+                _ => "&#10;",
+            })
+            .collect()
+    } else {
+        escape_xml(text)
+    }
 }
 
 pub(crate) fn generate_text_paragraphs(text: &str, style_name: Option<&str>) -> String {
