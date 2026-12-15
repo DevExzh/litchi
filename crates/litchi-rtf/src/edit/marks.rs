@@ -1230,6 +1230,7 @@ fn section_splices(
 fn section_region<'a, 's>(
     package: &Package,
     layout: &'a SectionSource<'s>,
+    bytes: &[u8],
     section: usize,
 ) -> Result<&'a [SectionControl<'s>], Error> {
     let breaks = &layout.breaks;
@@ -1270,6 +1271,26 @@ fn section_region<'a, 's>(
     let last = layout
         .controls
         .partition_point(|item| item.span.start < end);
+    // A body break does not necessarily create a projected section.
+    // Only a root reset immediately after this physical break proves
+    // that the next section cannot inherit our changed properties.
+    if let Some(boundary) = breaks.get(next) {
+        let isolated = boundaries
+            .get(next)
+            .is_some_and(|b| b.next_section.is_some())
+            && layout.controls.get(last).is_some_and(|item| {
+                !item.grouped
+                    && item.name == b"sectd"
+                    && bytes
+                        .get(boundary.end..item.span.start)
+                        .is_some_and(|prefix| prefix.trim_ascii().is_empty())
+            });
+        if !isolated {
+            return Err(Error::unsupported_source(
+                "the following RTF section can inherit the edited page setup",
+            ));
+        }
+    }
     layout
         .controls
         .get(first..last)
@@ -1407,7 +1428,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
             },
             Mark::SectionValues { section, values } => {
                 let layout = sections.get_or_insert_with(|| SectionSource::collect(&source));
-                let controls = section_region(package, layout, *section)?;
+                let controls = section_region(package, layout, source.bytes(), *section)?;
                 section_splices(&source, controls, values, &mut splices)?;
             },
         }

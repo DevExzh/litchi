@@ -247,3 +247,39 @@ fn row_controls_must_belong_to_one_flat_prefix() {
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
 }
+
+#[test]
+fn following_physical_section_needs_its_own_reset() {
+    for following in [
+        r"\pard B",
+        r"\cols3\pard B",
+        r"\pard B\sect\sectd\pard C",
+        r"{\*\vendor\sectd}\pard B",
+        r"\uc1\u945\sectd\pard B",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A\sect{following}\pard X\par}}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for &(path, key, value) in EDITS.iter().filter(|(path, _, _)| *path == SECTION) {
+            let err = file
+                .set(path, Props::new().with(Key::wire(key), value))
+                .unwrap_err();
+            assert_eq!(
+                err.code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{following} {key}"
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+    let input = "{\\rtf1\\ansi\\sectd\\cols2\\pard A\\sect\r\n\\sectd\\cols2\\pard B\\par}";
+    let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+    let after = file
+        .set(
+            SECTION,
+            Props::new().with(Key::wire("columns.separator"), true),
+        )
+        .unwrap();
+    let reopened = open_bytes(after.to_bytes().unwrap()).unwrap();
+    check(&reopened, SECTION, "columns.separator", "true");
+    check(&reopened, "/section[2]", "columns.separator", "false");
+}
