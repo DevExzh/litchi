@@ -492,6 +492,13 @@ impl<'a> Reader<'a, '_, '_> {
                     start_overrides.push((i as u8, v));
                 }
             }
+            if !start_overrides.is_empty()
+                && self.target == FileFormat::Docx
+                && matches!(self.story, Story::Footnote | Story::Endnote)
+            {
+                self.budget.reserve(&mut self.note_restarts, 1)?;
+                self.note_restarts.push(instances.len());
+            }
             self.budget.reserve(instances, 1)?;
             instances.push(ListInstance {
                 definition,
@@ -508,6 +515,35 @@ impl<'a> Reader<'a, '_, '_> {
             instance: Some(instance),
             level,
         }))
+    }
+
+    // Writer ignores w:startOverride in footnotes and endnotes. Give
+    // each restarted note list its own abstractNum with the effective
+    // starts, including ancestors. Append these after lowering all stories
+    // so the body's numbering IDs and overrides stay unchanged.
+    pub(super) fn materialize_note_starts(&mut self) -> Result<()> {
+        let numbering = &mut self.doc.numbering;
+        for &id in &self.note_restarts {
+            let instance = &mut numbering.instances[id];
+            let source = &numbering.definitions[instance.definition];
+            self.budget.charge(
+                source.name.as_ref().map_or(0, String::len)
+                    + source
+                        .levels
+                        .iter()
+                        .map(retained::level_bytes)
+                        .sum::<usize>(),
+            )?;
+            let mut definition = source.clone();
+            for (level, start) in std::mem::take(&mut instance.start_overrides) {
+                definition.levels[usize::from(level)].start = start;
+            }
+            self.budget.reserve(&mut numbering.definitions, 1)?;
+            instance.definition = numbering.definitions.len();
+            definition.id = instance.definition as u32 + 1;
+            numbering.definitions.push(definition);
+        }
+        Ok(())
     }
 
     pub(super) fn mark_section(&mut self, n: Element<'a>, name: &'a str, at: usize) -> Result<()> {

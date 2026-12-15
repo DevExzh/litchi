@@ -96,11 +96,14 @@ fn docx_keeps_the_display_of_uncached_fixed_dates_and_numeric_cells() {
     assert_eq!(cells, ["9,876.50", "12.5%"]);
 }
 
-fn numbered_xml(styles: &str, body: &str) -> Package {
-    let xml = format!(
+fn numbered_source(styles: &str, body: &str) -> String {
+    format!(
         r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:styles>{styles}</office:styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
-    );
-    to_docx(xml.as_bytes())
+    )
+}
+
+fn numbered_xml(styles: &str, body: &str) -> Package {
+    to_docx(numbered_source(styles, body).as_bytes())
 }
 
 const DECIMAL: &str = r#"<text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"#;
@@ -320,4 +323,168 @@ fn note_citation_suppresses_a_literal_but_advances_the_counter() {
         })
         .collect::<Vec<_>>();
     assert_eq!(rows, ["First", "AB. Next"]);
+}
+
+fn with_note(kind: &str, content: &str) -> String {
+    format!(
+        r#"<text:p>Host<text:note text:id="n" text:note-class="{kind}"><text:note-citation>i</text:note-citation><text:note-body>{content}</text:note-body></text:note></text:p>"#
+    )
+}
+
+// Writer reads starts directly from the abstract definitions in a note.
+// Group consecutive paragraphs by instance to check both the start value
+// and the levels that continue from it.
+fn note_sequences(pkg: &Package, kind: &str) -> Vec<(u32, Vec<u8>)> {
+    use litchi_docx::compose::Block;
+    let (doc, _) = litchi_docx::compose::read(pkg).unwrap();
+    let note = match kind {
+        "footnote" => &doc.footnotes[0],
+        "endnote" => &doc.endnotes[0],
+        _ => unreachable!(),
+    };
+    let mut sequences = Vec::new();
+    let mut previous = None;
+    for block in &note.blocks {
+        let Block::Paragraph(p) = block else {
+            panic!("expected note paragraph")
+        };
+        let Some(numbering) = p.props.numbering else {
+            continue;
+        };
+        let id = numbering.instance.unwrap();
+        let instance = &doc.numbering.instances[id];
+        assert!(instance.start_overrides.is_empty());
+        let definition = &doc.numbering.definitions[instance.definition];
+        if previous != Some(id) {
+            sequences.push((definition.levels[0].start, Vec::new()));
+            previous = Some(id);
+        }
+        sequences.last_mut().unwrap().1.push(numbering.level);
+    }
+    sequences
+}
+
+#[test]
+fn note_restarts_use_distinct_definitions_while_body_restarts_keep_overrides() {
+    for (first, second, expected) in [
+        (
+            "",
+            r#"text:start-value="4""#,
+            vec![(1, vec![0]), (4, vec![0, 0])],
+        ),
+        (r#"text:start-value="4""#, "", vec![(4, vec![0, 0, 0])]),
+    ] {
+        let list = format!(
+            r#"<text:list text:style-name="L">
+            <text:list-header><text:p>Title</text:p></text:list-header>
+            <text:list-item {first}><text:p>Alpha</text:p></text:list-item>
+            <text:list-item {second}><text:p>Beta</text:p></text:list-item>
+            <text:list-item><text:p>Gamma</text:p></text:list-item></text:list>"#
+        );
+        for kind in ["footnote", "endnote"] {
+            let pkg = numbered_xml(DECIMAL, &with_note(kind, &list));
+            assert_eq!(note_sequences(&pkg, kind), expected);
+        }
+        let body = numbered_xml(DECIMAL, &list);
+        let (doc, _) = litchi_docx::compose::read(&body).unwrap();
+        assert_eq!(doc.numbering.definitions.len(), 1);
+        assert_eq!(doc.numbering.definitions[0].levels[0].start, 1);
+        assert_eq!(
+            doc.numbering.instances.last().unwrap().start_overrides,
+            [(0, 4)]
+        );
+    }
+}
+
+#[test]
+fn combined_note_restarts_survive_headers_nesting_and_alphabetic_rollover() {
+    let title = "<text:list-header><text:p>Title</text:p></text:list-header>";
+    let nested = "<text:list-header><text:p>Title</text:p><text:list><text:list-item><text:p>SubTitle</text:p></text:list-item></text:list></text:list-header>";
+    let header = r#"<text:list-header><text:h text:outline-level="1" text:is-list-header="true">Header</text:h><text:p>Subtitle</text:p></text:list-header>"#;
+    for kind in ["footnote", "endnote"] {
+        for (format, start) in [("1", ""), ("A", r#"text:start-value="27""#)] {
+            let styles = format!(
+                r#"{DECIMAL}
+                <text:list-style style:name="K">
+                 <text:list-level-style-number text:level="1" style:num-format="{format}" style:num-suffix="."/>
+                 <text:list-level-style-number text:level="2" style:num-format="1" style:num-suffix="." text:display-levels="2"/>
+                </text:list-style>
+                <text:outline-style style:name="Outline"><text:outline-level-style text:level="1" style:num-format="1" style:num-suffix="."/></text:outline-style>"#
+            );
+            for (lead, head) in [
+                ("", title),
+                ("", nested),
+                ("", header),
+                ("<text:p>Lead</text:p>", title),
+            ] {
+                let note = with_note(
+                    kind,
+                    &format!(
+                        r#"{lead}<text:list text:style-name="K">{head}
+                    <text:list-item {start}><text:p>NoteA</text:p><text:list><text:list-item><text:p>SubA</text:p></text:list-item></text:list></text:list-item>
+                    <text:list-item><text:p>NoteB</text:p></text:list-item>
+                    <text:list-item text:start-value="4"><text:p>NoteC</text:p></text:list-item></text:list>"#
+                    ),
+                );
+                let resume = if head == title {
+                    r#"text:continue-numbering="true""#
+                } else {
+                    r#"text:continue-list="body""#
+                };
+                let body = format!(
+                    r#"<text:list text:style-name="L" xml:id="body"><text:list-item><text:p>First</text:p></text:list-item></text:list>{note}
+                    <text:list text:style-name="L" {resume}><text:list-item><text:p>Second</text:p></text:list-item></text:list>"#
+                );
+                let source = numbered_source(&styles, &body);
+                let packed = litchi_odt::flat::Document::from_bytes(source.as_bytes())
+                    .unwrap()
+                    .to_package()
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                let mut expected = Vec::new();
+                if head == nested {
+                    expected.push((1, vec![1]));
+                }
+                // Word cannot express Writer's AA, AA.1, AB as native labels.
+                if format == "1" {
+                    expected.push((if head == nested { 2 } else { 1 }, vec![0, 1, 0]));
+                }
+                expected.push((4, vec![0]));
+                for bytes in [source.as_bytes(), packed.as_slice()] {
+                    let pkg = to_docx(bytes);
+                    assert_eq!(
+                        note_sequences(&pkg, kind),
+                        expected,
+                        "{kind} {format} {head}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_note_restarts_keep_the_parent_start_and_leave_the_shared_style_intact() {
+    let styles = DECIMAL.replace("</text:list-style>",r#"<text:list-level-style-number text:level="2" style:num-format="1" text:display-levels="2" style:num-suffix="."/></text:list-style>"#);
+    let note = with_note(
+        "footnote",
+        r#"<text:p>Lead</text:p><text:list text:style-name="L">
+        <text:list-item text:start-value="3"><text:p>Parent</text:p><text:list>
+        <text:list-item text:start-value="7"><text:p>Child</text:p></text:list-item>
+        <text:list-item><text:p>Next</text:p></text:list-item>
+        </text:list></text:list-item></text:list>"#,
+    );
+    let body = format!(
+        r#"<text:list text:style-name="L"><text:list-item><text:p>Body</text:p></text:list-item></text:list>{note}"#
+    );
+    let (doc, _) = litchi_docx::compose::read(&numbered_xml(&styles, &body)).unwrap();
+    let definitions = &doc.numbering.definitions;
+    let starts = definitions
+        .iter()
+        .map(|d| (d.id, d.levels[0].start, d.levels[1].start))
+        .collect::<Vec<_>>();
+    assert_eq!(starts, [(1, 1, 1), (2, 3, 1), (3, 3, 7)]);
+    assert_eq!(doc.numbering.instances[0].definition, 0);
+    assert_eq!(doc.numbering.instances[2].definition, 2);
 }

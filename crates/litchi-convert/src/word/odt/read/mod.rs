@@ -216,6 +216,7 @@ struct Reader<'a, 'r, 'o> {
     lists: layout::ListStory<'a>,
     sequences: Vec<layout::Sequence>,
     last_instance: HashMap<usize, usize>,
+    note_restarts: Vec<usize>,
     consecutive: HashMap<usize, ()>,
     bookmark_ids: HashMap<&'a str, u32>,
     next_bookmark: u32,
@@ -269,6 +270,7 @@ fn lower<'a>(
     reader.list_styles = litchi_odt::elements::text::ListStyles::from_xml(xml, style_xml);
     reader.doc.body = reader.blocks(body, None)?;
     reader.sections()?;
+    reader.materialize_note_starts()?;
     if !reader.bookmark_ids.is_empty() {
         reader.loss(Category::Bookmarks)?;
     }
@@ -311,6 +313,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             lists: Default::default(),
             sequences: Vec::new(),
             last_instance: HashMap::new(),
+            note_restarts: Vec::new(),
             consecutive: HashMap::new(),
             bookmark_ids: HashMap::new(),
             next_bookmark: 0,
