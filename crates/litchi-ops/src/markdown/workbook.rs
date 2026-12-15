@@ -5,11 +5,17 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use litchi_core::text_output::{DEFAULT_MAX_TEXT_OUTPUT_BYTES, DEFAULT_MAX_TEXT_OUTPUT_CELLS};
-use litchi_markdown::{MarkdownOptions, TableStyle, ToMarkdown};
+#[cfg(workbook_view)]
+use litchi_markdown::ToMarkdown;
+use litchi_markdown::{MarkdownOptions, TableStyle};
 
+#[cfg(workbook_view)]
+use crate::WorkbookView;
+#[cfg(workbook_view)]
 use crate::view::workbook::Inner;
-use crate::{Code, Error, Result, WorkbookView};
+use crate::{Code, Error, Result};
 
+#[cfg(workbook_view)]
 impl ToMarkdown for WorkbookView<'_> {
     type Error = Error;
 
@@ -100,6 +106,26 @@ fn numbers(package: &litchi_numbers::Package, book: &mut Book<'_>) -> Result<()>
     Ok(())
 }
 
+#[cfg(feature = "pages")]
+pub(super) fn pages_table(
+    markdown: &mut String,
+    options: &MarkdownOptions,
+    table: &litchi_pages::table::read::TableRead,
+) -> Result<()> {
+    let mut book = Book {
+        options,
+        out: Limited::new((DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize).saturating_sub(markdown.len())),
+    };
+    let mut grid = book.grid();
+    for cell in table.iter_cells() {
+        let at = cell.position();
+        grid.cell(at.row(), at.column(), cell.display_text())?;
+    }
+    book.table(grid)?;
+    markdown.push_str(&book.out.text);
+    Ok(())
+}
+
 struct Limited {
     text: String,
     max: usize,
@@ -155,6 +181,7 @@ pub(crate) struct Book<'a> {
 }
 
 impl Book<'_> {
+    #[cfg(workbook_view)]
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
         self.out

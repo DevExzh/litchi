@@ -823,6 +823,13 @@ fn headers_and_footers_are_read_and_written() {
         Some("Page footer")
     );
     assert_eq!(paragraphs(&reopened), paragraphs(&file));
+    assert!(reopened.text().unwrap().contains("Page footer"));
+    #[cfg(feature = "markdown")]
+    assert!(
+        litchi_ops::markdown::ToMarkdown::to_markdown(&reopened)
+            .unwrap()
+            .contains("Page footer")
+    );
 }
 
 #[test]
@@ -843,6 +850,13 @@ fn footnotes_are_added_written_and_removed() {
         text(&reopened, "/footnotes/footnote[1]").as_deref(),
         Some("A note")
     );
+    assert!(reopened.text().unwrap().contains("A note"));
+    #[cfg(feature = "markdown")]
+    {
+        let md = litchi_ops::markdown::ToMarkdown::to_markdown(&reopened).unwrap();
+        assert!(md.contains("verification[^fn-1]"), "{md}");
+        assert!(md.contains("[^fn-1]: A note"), "{md}");
+    }
     // The anchor sits at the end of the paragraph, which keeps its text.
     assert_eq!(
         text(&reopened, "/body/p[2]").as_deref(),
@@ -1493,4 +1507,31 @@ fn unknown_note_placement_refuses_note_reads_only() {
     assert!(file.get("/body/p[1]").is_ok());
     assert_eq!(file.query("p").unwrap().count(), 1);
     assert_eq!(file.query("p:contains(endnote)").unwrap().count(), 0);
+}
+
+#[test]
+fn inline_text_boxes_are_read_at_the_body_anchor() {
+    use litchi_pages::drawable::{Point, Size};
+    let source = std::fs::read(fixture("pages/basic.pages")).unwrap();
+    let package = litchi_pages::Package::from_bytes(&source).unwrap();
+    let mut edit = package.edit_body_media();
+    edit.add_text_box(
+        litchi_pages::TextPosition::ZERO,
+        "Inline text",
+        Point { x: 10.0, y: 20.0 },
+        Size {
+            width: 100.0,
+            height: 40.0,
+        },
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let file = open_bytes(commit.package().to_bytes().unwrap()).unwrap();
+    assert!(file.text().unwrap().contains("Inline text"));
+    #[cfg(feature = "markdown")]
+    assert!(
+        litchi_ops::markdown::ToMarkdown::to_markdown(&file)
+            .unwrap()
+            .starts_with("Inline text\n\n")
+    );
 }

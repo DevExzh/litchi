@@ -29,10 +29,11 @@ mod rtf;
     feature = "xlsx",
     feature = "xlsb",
     feature = "ods",
-    feature = "numbers"
+    feature = "numbers",
+    feature = "pages"
 ))]
 mod table;
-#[cfg(workbook_view)]
+#[cfg(any(workbook_view, feature = "pages"))]
 pub(crate) mod workbook;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod writer;

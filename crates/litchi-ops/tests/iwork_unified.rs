@@ -609,7 +609,7 @@ mod iwork_metadata_write {
 
 #[cfg(all(feature = "pages", feature = "markdown"))]
 #[test]
-fn markdown_reads_visible_paragraphs_and_refuses_tables() {
+fn markdown_reads_visible_paragraphs_and_anchored_tables() {
     use litchi_ops::markdown::ToMarkdown;
     let doc = create(FileFormat::Pages)
         .unwrap()
@@ -619,13 +619,16 @@ fn markdown_reads_visible_paragraphs_and_refuses_tables() {
         )
         .unwrap();
     assert_eq!(doc.to_markdown().unwrap(), "A paragraph\n\n");
-    assert_eq!(
-        read("pages/body-table-read-native.pages")
-            .to_markdown()
-            .unwrap_err()
-            .code(),
-        Code::UnsupportedElement,
-    );
+    let file = read("pages/body-table-read-native.pages");
+    let text = file.text().unwrap();
+    assert!(text.contains("Alpha\t12.5\tTRUE\t北京"));
+    assert!(text.contains("Total\t5.5"));
+    let md = file.to_markdown().unwrap();
+    assert!(md.contains("| Alpha | 12.5 | TRUE | 北京 |"), "{md}");
+    assert!(md.contains("| Total | 5.5 |"));
+    assert!(md.contains("1h 30m"));
+    assert!(!md.contains('\u{fffc}'));
+    assert_eq!(md, file.document().unwrap().to_markdown().unwrap());
 }
 
 #[cfg(all(feature = "keynote", feature = "markdown"))]
@@ -646,4 +649,16 @@ fn markdown_projects_title_and_body_without_speaker_notes() {
     assert!(markdown.starts_with("# Slide 1 Quarterly review\n\n"));
     assert!(markdown.contains("Annual figures"));
     assert!(!markdown.contains("For speakers only"));
+}
+
+#[cfg(all(feature = "keynote", feature = "markdown"))]
+#[test]
+fn keynote_markdown_reads_shapes_and_table_values_once() {
+    use litchi_ops::markdown::ToMarkdown;
+    let file = read("keynote/slide-table-read-native.key");
+    let md = file.to_markdown().unwrap();
+    assert!(md.contains("2026\\-08\\-07"), "{md}");
+    assert!(md.contains("Café 北京\t12.5\tTRUE\t13.5"), "{md}");
+    assert_eq!(md.matches("migration verification").count(), 1);
+    assert_eq!(md, file.presentation().unwrap().to_markdown().unwrap());
 }
