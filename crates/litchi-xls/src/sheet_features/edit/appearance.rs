@@ -33,6 +33,14 @@ pub struct FontChange {
     pub name: Option<String>,
 }
 
+impl FontChange {
+    /// Whether this typeface name can be assigned to a BIFF8 cell.
+    #[must_use]
+    pub fn is_valid_name(name: &str) -> bool {
+        !name.trim().is_empty() && !name.contains('\0') && name.encode_utf16().count() <= 31
+    }
+}
+
 /// A single formatting assignment for one or more stored BIFF8 cells.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
@@ -58,9 +66,12 @@ impl CellAppearance {
         {
             return Err(invalid("font height must be 20 through 8191 twips"));
         }
-        if self.font.name.as_deref().is_some_and(|s| {
-            s.trim().is_empty() || s.contains('\0') || s.encode_utf16().count() > 31
-        }) {
+        if self
+            .font
+            .name
+            .as_deref()
+            .is_some_and(|s| !FontChange::is_valid_name(s))
+        {
             return Err(invalid("invalid BIFF8 font name"));
         }
         if self

@@ -784,9 +784,7 @@ fn stage_format(
             "font.name",
             match value {
                 Some(Scalar::Text(name))
-                    if !name.trim().is_empty()
-                        && !name.contains('\0')
-                        && name.encode_utf16().count() <= 31 =>
+                    if litchi_xls::sheet_features::edit::FontChange::is_valid_name(name) =>
                     Some(name.to_owned()),
                 _ => None,
             }

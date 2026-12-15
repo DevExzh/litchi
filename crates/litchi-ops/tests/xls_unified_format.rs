@@ -924,3 +924,113 @@ fn dropped_explicit_formats_do_not_reactivate_builtin_currency() {
         }
     }
 }
+
+#[test]
+fn replay_preserves_nonstandard_font_zero_even_without_a_font_assignment() {
+    use litchi_ops::{BatchMode, Key, create};
+    use litchi_xls::writer::book::{Color, write};
+
+    for custom_color in [false, true] {
+        let mut book = appearance_book();
+        book.styles.fonts[0].name = "Georgia".into();
+        book.styles.fonts[0].height = 265;
+        if custom_color {
+            book.styles.fonts[0].color = Color::Indexed(10);
+            book.palette = Some([litchi_core::RGBColor::new(0x12, 0x34, 0x56); 56]);
+        }
+        let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+        let path = "/Data/A1";
+        for eager in [true, false] {
+            let file = open_owner(&bytes, eager);
+            let resize = file
+                .set(path, Props::new().with(Key::wire("font.size"), "16pt"))
+                .unwrap()
+                .set(path, Props::new().with(Key::wire("font.size"), "13.25pt"))
+                .unwrap();
+            let clear = file
+                .set(path, Props::new().with(Key::wire("font.bold"), true))
+                .unwrap()
+                .set(path, Props::new().with(Key::wire("font.bold"), false))
+                .unwrap();
+            let numeric = file
+                .set(path, Props::new().with(Key::wire("numberformat"), "0.000"))
+                .unwrap();
+            for original in [&*file, &resize, &clear, &numeric] {
+                let dump = original.dump().unwrap();
+                assert_eq!(
+                    dump.warnings()
+                        .iter()
+                        .any(|w| w.property_wire() == Some("font.color")),
+                    custom_color
+                );
+                let replay = create(FileFormat::Xls)
+                    .unwrap()
+                    .batch(dump.items(), BatchMode::Atomic)
+                    .unwrap();
+                let saved = open_owner(&replay.file().to_bytes().unwrap(), !eager);
+                assert_eq!(
+                    rendered(&saved, path, "font.name").as_deref(),
+                    Some("Georgia")
+                );
+                assert_eq!(
+                    rendered(&saved, path, "font.size").as_deref(),
+                    Some("13.25pt")
+                );
+                assert_eq!(
+                    rendered(&saved, path, "display"),
+                    rendered(original, path, "display")
+                );
+                assert_eq!(saved.dump().unwrap().items(), dump.items());
+            }
+        }
+    }
+}
+
+#[test]
+fn dump_omits_unwritable_names_and_keeps_the_rest_of_the_font() {
+    use litchi_ops::{BatchMode, Key, create};
+    use litchi_xls::writer::book::{Font, write};
+
+    for name in ["A".repeat(32), "  ".into(), "a\0c".into(), "🗓".repeat(16)] {
+        let mut book = appearance_book();
+        book.styles.fonts.push(Font {
+            name,
+            height: 265,
+            italic: true,
+            ..Font::default()
+        });
+        book.styles.cell_xfs[0].font = 1;
+        let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+        for eager in [true, false] {
+            let source = open_owner(&bytes, eager);
+            let dump = source.dump().unwrap();
+            let warning = dump
+                .warnings()
+                .iter()
+                .find(|w| w.property_wire() == Some("font.name"))
+                .unwrap();
+            assert_eq!(warning.code(), Code::UnsupportedProperty);
+            assert!(warning.message().contains("A1"));
+            assert!(dump.items().iter().all(|item| {
+                item.props
+                    .as_ref()
+                    .is_none_or(|p| p.get(Key::wire("font.name")).is_none())
+            }));
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            let saved = open_owner(&replay.file().to_bytes().unwrap(), !eager);
+            assert_eq!(
+                rendered(&saved, "/Data/A1", "font.italic").as_deref(),
+                Some("true")
+            );
+            assert_eq!(
+                rendered(&saved, "/Data/A1", "font.size").as_deref(),
+                Some("13.25pt")
+            );
+            assert_eq!(text(&saved, "/Data/A1"), "12.5");
+            assert_eq!(saved.dump().unwrap().items(), dump.items());
+        }
+    }
+}

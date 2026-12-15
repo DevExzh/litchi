@@ -299,6 +299,14 @@ impl Out {
         let mut dropped: Vec<&'static str> = Vec::new();
         for prop in node.view().format()? {
             let key = prop.key();
+            // XLS reads both fields from the source font during dump,
+            // including the default font hidden from ordinary projection.
+            if self.format == FileFormat::Xls
+                && element == ElementKind::Cell
+                && matches!(key, "font.name" | "font.size")
+            {
+                continue;
+            }
             if exclude.contains(&key) {
                 continue;
             }
@@ -1090,11 +1098,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     )?;
     #[cfg(feature = "xls")]
     if let Some(xls) = cell.as_xls() {
-        props = xls.dump_font(props)?;
-    }
-    #[cfg(feature = "xls")]
-    if let Some(code) = builtin {
-        props.push(crate::Key::wire("numberformat"), code);
+        if let Some(code) = builtin {
+            props.push(crate::Key::wire("numberformat"), code);
+        }
+        xls.dump_font(&mut props, &mut out.warnings, &path)?;
     }
     if props
         .get(crate::Key::wire("numberformat"))
