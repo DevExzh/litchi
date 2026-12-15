@@ -14,6 +14,7 @@ use quick_xml::{
     name::{Namespace, NamespaceResolver, ResolveResult},
     reader::NsReader,
 };
+use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
 pub(crate) const OFFICE_NAMESPACE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
@@ -52,12 +53,8 @@ struct Attributes {
     template_name: Option<String>,
     style_usage: crate::model::structure::StyleUsage,
     default_cell_style_name: Option<String>,
-    value_type: Option<String>,
-    value: Option<String>,
-    date_value: Option<String>,
-    time_value: Option<String>,
-    boolean_value: Option<String>,
-    currency: Option<String>,
+    value: CellValue,
+    degraded: Option<u16>,
     formula: Option<String>,
     range_source: Option<CellRange>,
     rows_repeated: usize,
@@ -75,12 +72,8 @@ impl Default for Attributes {
             template_name: None,
             style_usage: crate::model::structure::StyleUsage::default(),
             default_cell_style_name: None,
-            value_type: None,
-            value: None,
-            date_value: None,
-            time_value: None,
-            boolean_value: None,
-            currency: None,
+            value: CellValue::Empty,
+            degraded: None,
             formula: None,
             range_source: None,
             rows_repeated: 1,
@@ -113,6 +106,7 @@ impl Attributes {
             covered,
             ..Self::default()
         };
+        let mut lexical = ValueAttributes::default();
         // OpenParse's ResolvedReader has checked the complete attribute list
         // before delivering this event. The standalone NsReader path performs
         // its duplicate check here. Both still decode and resolve every value.
@@ -204,81 +198,26 @@ impl Attributes {
                 }
             } else if namespace == OFFICE_NAMESPACE.as_bytes() {
                 match local {
-                    b"value-type" => result.value_type = Some(value.into_owned()),
-                    b"value" => result.value = Some(value.into_owned()),
-                    b"date-value" => result.date_value = Some(value.into_owned()),
-                    b"time-value" => result.time_value = Some(value.into_owned()),
-                    b"boolean-value" => result.boolean_value = Some(value.into_owned()),
-                    b"currency" => result.currency = Some(value.into_owned()),
+                    b"value-type" => lexical.value_type = Some(value),
+                    b"value" => lexical.value = Some(value),
+                    b"date-value" => lexical.date_value = Some(value),
+                    b"time-value" => lexical.time_value = Some(value),
+                    b"boolean-value" => lexical.boolean_value = Some(value),
+                    b"currency" => lexical.currency = Some(value),
                     _ => {},
                 }
             }
         }
+        (result.value, result.degraded) = lexical.decode();
         Ok(result)
     }
 
-    /// Build the cell run, degrading an unreadable typed value.
-    ///
-    /// A typed value that cannot be read is kept as
-    /// [`CellValue::Unknown`] with its declared type and raw lexical, the
-    /// way LibreOffice keeps the cell and continues the import; the second
-    /// element is then the [`ContentDefect::CellValueUnparseable`] context
-    /// for the caller to record with the cell's location.
     fn cell(self, text: String, hyperlinks: Vec<Link>) -> Result<(Cell, Option<u16>)> {
-        let mut degraded = None;
-        let mut degrade = |kind: &str, raw: Option<String>, context: u16| {
-            degraded = Some(context);
-            CellValue::Unknown {
-                kind: kind.to_string(),
-                value: raw,
-            }
-        };
-        let value_type = self.value_type.as_deref();
-        let value = match value_type {
-            None => {
-                if text.is_empty() {
-                    CellValue::Empty
-                } else {
-                    CellValue::Text(text.clone())
-                }
-            },
-            Some("string") => CellValue::Text(text.clone()),
-            Some(kind @ ("float" | "double" | "decimal")) => {
-                match finite_float(self.value.as_deref()) {
-                    Some(value) => CellValue::Number(value),
-                    None => degrade(kind, self.value, CELL_VALUE_FLOAT),
-                }
-            },
-            Some(kind @ "currency") => match finite_float(self.value.as_deref()) {
-                Some(value) => CellValue::Currency {
-                    value,
-                    currency: self.currency.unwrap_or_default(),
-                },
-                None => degrade(kind, self.value, CELL_VALUE_CURRENCY),
-            },
-            Some(kind @ "percentage") => match finite_float(self.value.as_deref()) {
-                Some(value) => CellValue::Percentage(value),
-                None => degrade(kind, self.value, CELL_VALUE_PERCENTAGE),
-            },
-            Some(kind @ "boolean") => {
-                let raw = self.boolean_value.or(self.value);
-                match raw.as_deref().and_then(boolean_lexical) {
-                    Some(value) => CellValue::Boolean(value),
-                    None => degrade(kind, raw, CELL_VALUE_BOOLEAN),
-                }
-            },
-            Some(kind @ "date") => match self.date_value.or(self.value) {
-                Some(value) => CellValue::Date(value),
-                None => degrade(kind, None, CELL_VALUE_DATE),
-            },
-            Some(kind @ "time") => match self.time_value.or(self.value) {
-                Some(value) => CellValue::Time(value),
-                None => degrade(kind, None, CELL_VALUE_TIME),
-            },
-            Some(kind) => CellValue::Unknown {
-                kind: kind.to_string(),
-                value: self.value.or(self.date_value).or(self.time_value),
-            },
+        // String cells take their value from the complete paragraph text.
+        let value = match self.value {
+            CellValue::Empty if !text.is_empty() => CellValue::Text(text.clone()),
+            CellValue::Text(_) => CellValue::Text(text.clone()),
+            value => value,
         };
         let mut cell = Cell::repeated(value, text, self.columns_repeated)?;
         cell.formula = self.formula;
@@ -301,7 +240,79 @@ impl Attributes {
         } else {
             Merge::None
         };
-        Ok((cell, degraded))
+        Ok((cell, self.degraded))
+    }
+}
+
+/// Keep normalized values borrowed until the whole tag has been checked.
+/// This preserves attribute order independence and the last alias of each
+/// value. Only lexical values retained by the model need an owned string.
+#[derive(Default)]
+struct ValueAttributes<'a> {
+    value_type: Option<Cow<'a, str>>,
+    value: Option<Cow<'a, str>>,
+    date_value: Option<Cow<'a, str>>,
+    time_value: Option<Cow<'a, str>>,
+    boolean_value: Option<Cow<'a, str>>,
+    currency: Option<Cow<'a, str>>,
+}
+
+impl ValueAttributes<'_> {
+    fn decode(self) -> (CellValue, Option<u16>) {
+        let mut degraded = None;
+        let mut degrade = |kind: &str, raw: Option<Cow<'_, str>>, context: u16| {
+            degraded = Some(context);
+            CellValue::Unknown {
+                kind: kind.to_string(),
+                value: raw.map(Cow::into_owned),
+            }
+        };
+        let value_type = self.value_type.as_deref();
+        let value = match value_type {
+            None => CellValue::Empty,
+            Some("string") => CellValue::Text(String::new()),
+            Some(kind @ ("float" | "double" | "decimal")) => {
+                match finite_float(self.value.as_deref()) {
+                    Some(value) => CellValue::Number(value),
+                    None => degrade(kind, self.value, CELL_VALUE_FLOAT),
+                }
+            },
+            Some(kind @ "currency") => match finite_float(self.value.as_deref()) {
+                Some(value) => CellValue::Currency {
+                    value,
+                    currency: self.currency.map(Cow::into_owned).unwrap_or_default(),
+                },
+                None => degrade(kind, self.value, CELL_VALUE_CURRENCY),
+            },
+            Some(kind @ "percentage") => match finite_float(self.value.as_deref()) {
+                Some(value) => CellValue::Percentage(value),
+                None => degrade(kind, self.value, CELL_VALUE_PERCENTAGE),
+            },
+            Some(kind @ "boolean") => {
+                let raw = self.boolean_value.or(self.value);
+                match raw.as_deref().and_then(boolean_lexical) {
+                    Some(value) => CellValue::Boolean(value),
+                    None => degrade(kind, raw, CELL_VALUE_BOOLEAN),
+                }
+            },
+            Some(kind @ "date") => match self.date_value.or(self.value) {
+                Some(value) => CellValue::Date(value.into_owned()),
+                None => degrade(kind, None, CELL_VALUE_DATE),
+            },
+            Some(kind @ "time") => match self.time_value.or(self.value) {
+                Some(value) => CellValue::Time(value.into_owned()),
+                None => degrade(kind, None, CELL_VALUE_TIME),
+            },
+            Some(kind) => CellValue::Unknown {
+                kind: kind.to_string(),
+                value: self
+                    .value
+                    .or(self.date_value)
+                    .or(self.time_value)
+                    .map(Cow::into_owned),
+            },
+        };
+        (value, degraded)
     }
 }
 
@@ -1867,6 +1878,24 @@ mod attribute_error_order_tests {
 
     fn document(cell: &str) -> String {
         format!("{PREFIX}{cell}{SUFFIX}")
+    }
+
+    #[test]
+    fn values_decode_after_the_last_alias_and_preserve_degraded_lexicals() {
+        let xml = document(
+            r#"<table:table-cell xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:value="0" o:value="1&#x32;" office:value-type="float"/><table:table-cell office:value="A&amp;B" office:value-type="decimal"/><table:table-cell office:value-type="string"/>"#,
+        );
+        let sheets = parse(&xml).unwrap();
+        let cells = &sheets[0].rows[0].cells;
+        assert_eq!(cells[0].value, super::CellValue::Number(12.0));
+        assert_eq!(
+            cells[1].value,
+            super::CellValue::Unknown {
+                kind: "decimal".into(),
+                value: Some("A&B".into())
+            }
+        );
+        assert_eq!(cells[2].value, super::CellValue::Text(String::new()));
     }
 
     #[test]
