@@ -1,5 +1,5 @@
 use super::{
-    CharacterFormatting, Code, Cursor, File, ParagraphFormatting, body_texts, layout_doc,
+    CharacterFormatting, Cursor, File, ParagraphFormatting, body_texts, layout_doc,
     open_bytes, prop, reopen,
 };
 use litchi_doc::{Builder, StyleKind, writer::StyleDefinition};
@@ -131,6 +131,46 @@ fn compact_dump_flushes_paragraph_text_before_the_first_run() {
                     i == 1 && italic
                 );
             }
+        }
+    }
+}
+#[test]
+fn repeated_layout_replays_within_default_snapshot_limits() {
+    for (count, sparse) in [(150, false), (200, false), (200, true)] {
+        let mut builder = Builder::new();
+        for i in 0..count {
+            let active = !sparse || i % 3 == 1;
+            builder
+                .add_paragraph_with_format(
+                    &format!("Paragraph{i}"),
+                    CharacterFormatting::default(),
+                    ParagraphFormatting {
+                        alignment: active.then_some(1),
+                        left_indent: (active && sparse).then_some(120),
+                        keep: (active && sparse).then_some(true),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let file = built(builder);
+        let back = replay(&file);
+        assert!(file.dump().unwrap().items().len() <= count + 3);
+        for i in 0..count {
+            let path = format!("/body/p[{}]", i + 1);
+            let active = !sparse || i % 3 == 1;
+            assert_eq!(
+                prop(&back, &path, "align").as_deref(),
+                Some(if active { "center" } else { "left" })
+            );
+            assert_eq!(
+                prop(&back, &path, "indent").as_deref(),
+                (active && sparse).then_some("6pt")
+            );
+            assert_eq!(
+                prop(&back, &path, "keepLines").as_deref() == Some("true"),
+                active && sparse
+            );
         }
     }
 }

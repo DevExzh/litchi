@@ -685,8 +685,74 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         // formatting. Create them from the blank template before setting
         // any layout, so absent indents and spacing stay absent on replay.
         out.items[first_item..].sort_by_key(|item| item.command == "set");
+        group_doc_layout(out, first_item, paragraphs);
     }
     Ok(())
+}
+
+/// Group identical DOC layouts before setting text or character formatting.
+/// Each selector makes one native edit and retains one pair of snapshots.
+/// Only body paragraphs are recreated by the binary Word dump.
+fn group_doc_layout(out: &mut Out, first: usize, paragraphs: usize) {
+    let split = first + out.items[first..].partition_point(|item| item.command != "set");
+    let mut sets = out.items.split_off(split);
+    let mut groups = std::collections::BTreeMap::new();
+    for (index, item) in sets.iter().enumerate() {
+        let (Some(props), Some(path)) = (&item.props, item.path.as_deref()) else {
+            continue;
+        };
+        // Keep style and layout together when the style influences defaults.
+        if !props
+            .iter()
+            .all(|(key, _)| key == "text" || doc_layout(key.as_str()))
+        {
+            continue;
+        }
+        let layout = props.iter().filter(|(key, _)| doc_layout(key.as_str()));
+        let signature = layout
+            .clone()
+            .map(|(k, v)| (k.as_str().to_owned(), v.to_string()))
+            .collect::<Vec<_>>();
+        if !signature.is_empty() {
+            let (_, targets) = groups.entry(signature).or_insert_with(|| {
+                let values = layout
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect::<Props<'_>>();
+                (values, Vec::new())
+            });
+            targets.push((index, path.trim_start_matches("/body/").to_owned()));
+        }
+    }
+    for (props, targets) in groups
+        .into_values()
+        .filter(|(_, targets)| targets.len() > 1)
+    {
+        if targets.len() == paragraphs {
+            out.set("/body > p", props);
+        } else {
+            for chunk in targets.chunks(litchi_core::selector::limits::MAX_ALTERNATIVES) {
+                let selector = chunk
+                    .iter()
+                    .map(|(_, step)| step.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.set(&format!("/body/{selector}"), props.clone());
+            }
+        }
+        for (index, _) in targets {
+            let item = &mut sets[index];
+            item.props = item.props.take().map(|props| {
+                props
+                    .into_iter()
+                    .filter(|(key, _)| !doc_layout(key.as_str()))
+                    .collect()
+            });
+        }
+    }
+    out.items.extend(
+        sets.into_iter()
+            .filter(|item| !item.props.as_ref().is_some_and(Props::is_empty)),
+    );
 }
 
 /// One paragraph: `add` under `parent` (or `set`, when the target already
