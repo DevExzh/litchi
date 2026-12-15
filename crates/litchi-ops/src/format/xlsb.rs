@@ -47,6 +47,8 @@ use crate::detect::workbook_metadata::{MetadataRepairs, read_source_backed_metad
 use crate::error::{Code, Error, Result};
 use crate::options::{OpenOptions, SourceMode};
 
+#[path = "xlsx_appearance.rs"]
+pub(crate) mod appearance;
 #[cfg(feature = "eval")]
 pub(crate) mod calc;
 mod chart;
@@ -61,6 +63,8 @@ mod name_write;
 mod nav;
 mod node;
 mod owner;
+#[path = "xlsx_plot.rs"]
+pub(crate) mod plot;
 #[cfg(test)]
 mod read_tests;
 mod runs;
@@ -74,6 +78,8 @@ pub(crate) use features::FEATURE_ELEMENTS;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
+#[cfg(feature = "xlsx")]
+pub(crate) use spec::print;
 pub(crate) use spec::{CELL_WRITE_TABLE, SPEC};
 pub(crate) use views::{Json as ViewJson, view_json, view_to};
 
@@ -109,6 +115,7 @@ struct XlsbState {
     catalog: OnceLock<Arc<owner::Catalog>>,
     /// Shared semantic workbook names; child reads borrow one owner snapshot.
     defined_names: OnceLock<Arc<[String]>>,
+    named_ranges: OnceLock<owner::NamedRanges>,
     name_entries: OnceLock<Box<[xlsb::named_ranges::Entry]>>,
     /// Core properties, read at open as the facade does.
     metadata: Metadata,
@@ -490,7 +497,8 @@ impl Xlsb {
                 .map_err(metadata_error)?
                 .unwrap_or_default();
         let metadata = super::metadata::with_app_props(metadata, &package);
-        let owner = eager_package(xlsb::Package::from_opc(package)?)?;
+        let native = xlsb::OpenOptions::new().preserve_invalid_run_flags(options.retain_source);
+        let owner = eager_package(xlsb::Package::from_opc_with_options(package, native)?)?;
         Ok(Self::with_owner(
             owner,
             metadata,
@@ -528,7 +536,12 @@ impl Xlsb {
         options: &OpenOptions,
     ) -> Result<XlsbOwner> {
         Ok(if options.source_mode == SourceMode::Eager {
-            eager_package(workbook.to_workbook()?.into_package())?
+            let eager = if options.retain_source {
+                workbook.to_editable_workbook()?
+            } else {
+                workbook.to_workbook()?
+            };
+            eager_package(eager.into_package())?
         } else {
             XlsbOwner::Source(SourceWorkbook::new(workbook)?)
         })
@@ -563,6 +576,7 @@ impl Xlsb {
             catalog: OnceLock::new(),
             defined_names: OnceLock::new(),
             name_entries: OnceLock::new(),
+            named_ranges: OnceLock::new(),
             metadata,
             metadata_repairs,
             retain_source: options.retain_source,
@@ -766,7 +780,9 @@ impl Xlsb {
                 let bytes = signature::exact_source(workbook.workbook().source_backed_package())?;
                 Ok(xlsb::Package::from_bytes_with_options(
                     &bytes,
-                    litchi_xlsb::OpenOptions::new().source_limits(self.0.ooxml_limits),
+                    litchi_xlsb::OpenOptions::new()
+                        .source_limits(self.0.ooxml_limits)
+                        .preserve_invalid_run_flags(true),
                 )?)
             },
             XlsbOwner::Eager(package) => Ok((**package).clone()),
@@ -797,7 +813,7 @@ impl Xlsb {
         }
         match &self.0.owner {
             XlsbOwner::Source(workbook) => Ok(XlsbEditor::Materialized(Box::new(
-                workbook.workbook().to_workbook()?.into_package(),
+                workbook.workbook().to_editable_workbook()?.into_package(),
             ))),
             XlsbOwner::Eager(package) => Ok(XlsbEditor::Eager(package)),
         }
@@ -811,7 +827,9 @@ impl Xlsb {
                 let bytes = signature::exact_source(workbook.workbook().source_backed_package())?;
                 xlsb::Package::from_bytes_with_options(
                     &bytes,
-                    litchi_xlsb::OpenOptions::new().source_limits(self.0.ooxml_limits),
+                    litchi_xlsb::OpenOptions::new()
+                        .source_limits(self.0.ooxml_limits)
+                        .preserve_invalid_run_flags(true),
                 )?
                 .unsign()
             },

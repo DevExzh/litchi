@@ -30,6 +30,8 @@ use crate::value::Scalar;
 pub(crate) struct SheetAssignments {
     pub(crate) name: Option<Name>,
     pub(crate) hidden: Option<bool>,
+    very_hidden: bool,
+    visibility_bytes: usize,
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -89,7 +91,9 @@ pub(crate) fn try_set_sheet(
                 tab.rename(name.clone()).map_err(native_error)?;
             }
             if let Some(hidden) = assignments.hidden {
-                if hidden {
+                if assignments.very_hidden {
+                    tab.very_hide();
+                } else if hidden {
                     tab.hide();
                 } else {
                     tab.show();
@@ -115,7 +119,7 @@ impl Xlsx {
         if direct_cell_or_range_path(target) {
             return try_set_sheet(self, target, props, limits);
         }
-        let (change, rest) = crate::format::workbook::settings::take(props, FileFormat::Xlsx)?;
+        let (change, print, rest) = super::spec::print::take(props, FileFormat::Xlsx)?;
         let Some(change) = change else {
             return try_set_sheet(self, target, props, limits);
         };
@@ -124,6 +128,7 @@ impl Xlsx {
         let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
             return Ok(None);
         };
+        super::spec::print::check_limits(&print, positions.len(), limits, FileFormat::Xlsx)?;
         let (middle, source, tab_proof_bytes) = if rest.is_empty() {
             (
                 self.clone(),
@@ -176,7 +181,12 @@ impl Xlsx {
             print_area: None,
         };
         for &position in &positions {
-            edit.set(position, &settings).map_err(native_error)?;
+            if print.is_empty() {
+                edit.set(position, &settings).map_err(native_error)?;
+            } else {
+                edit.set_print_settings(position, &print)
+                    .map_err(native_error)?;
+            }
             if let Some(areas) = &change.print_area {
                 edit.set_print_areas(position, areas)
                     .map_err(native_error)?;
@@ -387,7 +397,11 @@ fn per_target_charge(assignments: &SheetAssignments, limits: &SemanticLimits) ->
         .name
         .as_ref()
         .map_or(0, |name| name.as_str().len())
-        .saturating_add(usize::from(assignments.hidden.is_some()));
+        .saturating_add(
+            assignments
+                .visibility_bytes
+                .max(usize::from(assignments.hidden.is_some())),
+        );
     payload
         .checked_add(WRITE_ENTRY_OVERHEAD)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))
@@ -424,6 +438,20 @@ pub(crate) fn admit_sheet_properties(
                             native_property_error(xlsx::Error::from(error), entry.spec.name)
                         })?;
                         assignments.name = Some(name);
+                    },
+                    SheetSetter::Visibility => {
+                        if assignments.hidden.is_some() {
+                            return Err(duplicate_property(entry.spec.name));
+                        }
+                        let Some(Scalar::Token(state)) = value else {
+                            return Err(invalid_property(
+                                entry.spec.name,
+                                "invalid sheet visibility",
+                            ));
+                        };
+                        assignments.hidden = Some(state != "visible");
+                        assignments.very_hidden = state == "veryHidden";
+                        assignments.visibility_bytes = state.len();
                     },
                     SheetSetter::Hidden => {
                         if assignments.hidden.is_some() {

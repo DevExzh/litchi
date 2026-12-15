@@ -828,7 +828,14 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             let sheet_setting = element.name() == "sheet"
                 && matches!(
                     property.name(),
-                    "freeze" | "zoom" | "tabColor" | "protect" | "printArea"
+                    "freeze"
+                        | "zoom"
+                        | "tabColor"
+                        | "protect"
+                        | "printArea"
+                        | "header"
+                        | "footer"
+                        | "orientation"
                 );
             let cell_write = matches!(element.name(), "cell" | "range")
                 && matches!(
@@ -907,8 +914,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 || (matches!(element.name(), "row" | "column") && property.name() == "outline")
                 || (element.name() == "sheet" && property.name() == "merge");
             assert_eq!(property.get(), !write_only, "{}", property.name());
-            let sheet_write =
-                element.name() == "sheet" && matches!(property.name(), "name" | "hidden");
+            let sheet_write = element.name() == "sheet"
+                && matches!(property.name(), "name" | "hidden" | "visibility");
             let dimension_write = matches!(element.name(), "row" | "column")
                 && matches!(
                     property.name(),
@@ -934,7 +941,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
                 property.add(),
-                sheet_write || cell_add || sheet_add,
+                (sheet_write && property.name() != "visibility") || cell_add || sheet_add,
                 "{}",
                 property.name()
             );
@@ -2121,6 +2128,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             "table",
             "chart",
             "axis",
+            "series",
             "run",
             "mergeCell",
             "pivottable",
@@ -2136,7 +2144,15 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let sheet_setting = element.name() == "sheet"
                 && matches!(
                     name,
-                    "freeze" | "zoom" | "tabColor" | "protect" | "printArea" | "autoFilter"
+                    "freeze"
+                        | "zoom"
+                        | "tabColor"
+                        | "protect"
+                        | "printArea"
+                        | "header"
+                        | "footer"
+                        | "orientation"
+                        | "autoFilter"
                 );
             let payload = matches!(element.name(), "cell" | "range")
                 && matches!(name, "value" | "clear" | "border.all" | "border.all.color");

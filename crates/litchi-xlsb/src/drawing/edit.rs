@@ -49,7 +49,9 @@ use litchi_spreadsheet_drawing::objects;
 
 use crate::package::Package;
 use crate::package::error::{Error as PackageError, Result};
-use crate::part_edit::{Rank, SheetLayout, Staged, family, invalid, snapshot_options, splice};
+use crate::part_edit::{
+    LinkPolicy, Rank, SheetLayout, Staged, family, invalid, snapshot_options, splice,
+};
 use crate::raw::{Encoder, kind};
 
 family!("drawing");
@@ -63,6 +65,97 @@ pub use objects::{
     MAX_IMAGE_BYTES, Marker, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS, VerticalAlign,
     canonical,
 };
+
+fn unsupported_drawing() -> PackageError {
+    PackageError::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "edit_drawing",
+        "the selected drawing cannot be addressed or changed without losing content",
+    )
+}
+
+fn ensure_unshared(package: &OpcPackage, target: &PackURI, policy: LinkPolicy) -> Result<()> {
+    if !crate::part_edit::exclusively_owned(package, [target], policy)? {
+        return Err(unsupported_drawing());
+    }
+    Ok(())
+}
+
+/// Read the explicit series and axis settings of an ordinary chart part.
+pub fn plot_properties(xml: &[u8]) -> Result<litchi_sheet::drawing::plot::Properties> {
+    drawing_layout(xml, &Limits::DEFAULT, false)?
+        .plot_properties()
+        .map_err(|_error| unsupported_drawing())
+}
+
+fn drawing_layout(
+    xml: &[u8],
+    limits: &Limits,
+    read_text: bool,
+) -> Result<litchi_sheet::drawing::Layout> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::XmlVersion;
+    use quick_xml::events::Event;
+    if xml.len() > limits.max_drawing_bytes {
+        return Err(unsupported_drawing());
+    }
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut layout = litchi_sheet::drawing::Layout::default();
+    loop {
+        let start =
+            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
+        let event = reader
+            .read_event()
+            .map_err(|_error| unsupported_drawing())?;
+        let end =
+            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let name = std::str::from_utf8(tag.name().as_ref())
+                    .map_err(|_error| unsupported_drawing())?
+                    .to_owned();
+                let mut attrs = Vec::new();
+                for attribute in tag.checked_attributes() {
+                    let attribute = attribute.map_err(|_error| unsupported_drawing())?;
+                    let key = std::str::from_utf8(attribute.key.as_ref())
+                        .map_err(|_error| unsupported_drawing())?;
+                    let value = attribute
+                        .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
+                        .map_err(|_error| unsupported_drawing())?;
+                    attrs.push((key.to_owned(), value.into_owned()));
+                }
+                layout
+                    .open(start..end, name, attrs, empty)
+                    .map_err(|_error| unsupported_drawing())?;
+            },
+            Event::End(_) => layout
+                .close(start..end)
+                .map_err(|_error| unsupported_drawing())?,
+            Event::DocType(_) => return Err(unsupported_drawing()),
+            Event::Eof => break,
+            Event::Text(value) if read_text => layout.characters(
+                &value
+                    .xml_content(XmlVersion::Implicit1_0)
+                    .map_err(|_error| unsupported_drawing())?,
+            ),
+            Event::CData(value) if read_text => {
+                layout.characters(&value.decode().map_err(|_error| unsupported_drawing())?)
+            },
+            Event::GeneralRef(value) if read_text => layout.characters(
+                &litchi_ooxml_common::xml::decode_xml_reference(&value)
+                    .map_err(|_error| unsupported_drawing())?,
+            ),
+            Event::Text(_)
+            | Event::CData(_)
+            | Event::GeneralRef(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::PI(_) => {},
+        }
+    }
+    Ok(layout)
+}
 
 /// A shape fill.
 pub type Fill = objects::Fill<Rgb>;
@@ -342,6 +435,164 @@ impl Edit {
         Ok(drawing)
     }
 
+    // A drawing relationship alone does not prove that the worksheet
+    // actually selects that drawing in the branch a reader will render.
+    fn checked_drawing(&self, sheet: usize, policy: LinkPolicy) -> Result<PackURI> {
+        let worksheet = self.staged.worksheet(sheet)?;
+        let package = self.staged.opc();
+        let bytes = self.staged.blob(&worksheet)?;
+        let limits = self.staged.raw_limits();
+        let layout = SheetLayout::scan_with_limits(bytes, limits)?;
+        // On the established chart path an alternate record can still
+        // select the same single physical drawing. Inspect every branch
+        // and require agreement before allowing a chart-only edit.
+        let mut selected = None;
+        for unit in layout
+            .units_of(kind::DRAWING)
+            .chain(layout.units_of(kind::AC_BEGIN))
+            .chain(layout.units_of(kind::FRT_BEGIN))
+        {
+            for record in crate::raw::Records::new(&bytes[unit.span.clone()], limits) {
+                let record = record?;
+                if record.kind() != kind::DRAWING {
+                    continue;
+                }
+                if policy == LinkPolicy::Renderable
+                    && (unit.kind != kind::DRAWING || selected.is_some())
+                {
+                    return Err(unsupported_drawing());
+                }
+                let id = crate::raw::Cursor::new(record.payload(), "BrtDrawing", limits)
+                    .read_wide_string()?;
+                if selected.as_ref().is_some_and(|prior| *prior != id) {
+                    return Err(unsupported_drawing());
+                }
+                selected = Some(id);
+            }
+        }
+        let id = selected.ok_or_else(unsupported_drawing)?;
+        let rels = package.get_part(&worksheet)?.rels();
+        let link = rels
+            .get(&id)
+            .filter(|r| !r.is_external())
+            .ok_or_else(unsupported_drawing)?;
+        let drawing = link.target_partname()?;
+        if objects::drawing_of(rels)?.is_none_or(|uri| !uri.is_equivalent_to(&drawing))
+            || !crate::part_edit::exclusively_owned(package, [&worksheet, &drawing], policy)?
+        {
+            return Err(unsupported_drawing());
+        }
+        Ok(drawing)
+    }
+
+    // The public projection is intentionally unchanged. Require it to
+    // agree with the chart elements before using a chart path for writing.
+    fn checked_charts(&self, sheet: usize, policy: LinkPolicy) -> Result<Vec<PackURI>> {
+        let drawing = self.checked_drawing(sheet, policy)?;
+        let part = self.staged.opc().get_part(&drawing)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let layout = drawing_layout(part.blob(), &limits, false)?;
+        let ids = match policy {
+            LinkPolicy::Exclusive => layout.top_level_chart_relationships(),
+            LinkPolicy::Renderable => layout.chart_relationships(),
+        }
+        .map_err(|_error| unsupported_drawing())?;
+        let projected = objects::chart_frames(part.blob(), part.rels(), &limits)?;
+        if ids.len() != projected.len() {
+            return Err(unsupported_drawing());
+        }
+        let mut targets = Vec::with_capacity(ids.len());
+        for (id, frame) in ids.iter().zip(projected) {
+            let link = part
+                .rels()
+                .get(id)
+                .filter(|r| !r.is_external() && matches!(r.reltype(), rt::CHART | rt::STRICT_CHART))
+                .ok_or_else(unsupported_drawing)?;
+            let target = link.target_partname()?;
+            if !target.is_equivalent_to(&frame.target) {
+                return Err(unsupported_drawing());
+            }
+            targets.push(target);
+        }
+        Ok(targets)
+    }
+
+    /// Set the appearance of the worksheet object identified by its unique
+    /// non-visual drawing ID. A linked shape, an ambiguous ID or unsupported
+    /// formatting is refused before the drawing part is replaced.
+    pub fn set_appearance(
+        &mut self,
+        sheet: usize,
+        id: u32,
+        change: &litchi_sheet::drawing::Appearance,
+    ) -> Result<bool> {
+        let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let xml = self.staged.blob(&drawing)?;
+        let layout = drawing_layout(xml, &limits, true)?;
+        let Some(updated) = layout
+            .apply(xml, id, change, limits.max_drawing_bytes)
+            .map_err(|_error| unsupported_drawing())?
+        else {
+            return Ok(false);
+        };
+        objects::count(&updated, ElementKind::Shape, &limits)?;
+        self.staged.replace_blob(&drawing, updated)
+    }
+
+    fn matching_chart(&self, sheet: usize, digest: [u8; 32]) -> Result<PackURI> {
+        use sha2::{Digest, Sha256};
+        let mut matched = None;
+        for target in self.checked_charts(sheet, LinkPolicy::Renderable)? {
+            let xml = self.staged.blob(&target)?;
+            let hash: [u8; 32] = Sha256::digest(xml).into();
+            if hash == digest && matched.replace(target).is_some() {
+                return Err(unsupported_drawing());
+            }
+        }
+        let chart = matched.ok_or_else(unsupported_drawing)?;
+        ensure_unshared(self.staged.opc(), &chart, LinkPolicy::Renderable)?;
+        Ok(chart)
+    }
+
+    /// Apply one DrawingML transaction to the single chart whose original
+    /// chart-space XML has the supplied SHA-256 digest.
+    pub fn update_matching_chart(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
+    ) -> Result<bool> {
+        let target = self.matching_chart(sheet, digest)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        drawing_layout(self.staged.blob(&target)?, &limits, false)?
+            .check_edit()
+            .map_err(|_error| unsupported_drawing())?;
+        self.update_chart_part(target, change)
+    }
+
+    /// Apply a partial edit to a unique chart in the selected worksheet.
+    /// The digest is the SHA-256 of the original chart-space XML. Matching
+    /// several frames, a shared chart or a stale source is refused.
+    pub fn set_plot(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        change: &litchi_sheet::drawing::plot::Change,
+    ) -> Result<bool> {
+        let chart = self.matching_chart(sheet, digest)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let xml = self.staged.blob(&chart)?;
+        let Some(updated) = drawing_layout(xml, &limits, false)?
+            .edit_plot(xml, change, limits.max_drawing_bytes)
+            .map_err(|_error| unsupported_drawing())?
+        else {
+            return Ok(false);
+        };
+        plot_properties(&updated)?;
+        self.staged.replace_blob(&chart, updated)
+    }
+
     /// Append `fragment` to `drawing` and count its elements of `kind`.
     fn append(&mut self, drawing: &PackURI, fragment: &str, kind: ElementKind) -> Result<usize> {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
@@ -411,14 +662,20 @@ impl Edit {
         index: usize,
         change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
     ) -> Result<bool> {
-        let drawing = self.existing_drawing(sheet)?;
-        let part = self.staged.opc().get_part(&drawing)?;
-        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
-        let target = objects::chart_frames(part.blob(), part.rels(), &limits)?
+        let target = self
+            .checked_charts(sheet, LinkPolicy::Exclusive)?
             .into_iter()
             .nth(index)
-            .ok_or_else(|| invalid("chart index outside the worksheet drawing"))?
-            .target;
+            .ok_or_else(|| invalid("chart index outside the worksheet drawing"))?;
+        ensure_unshared(self.staged.opc(), &target, LinkPolicy::Exclusive)?;
+        self.update_chart_part(target, change)
+    }
+
+    fn update_chart_part(
+        &mut self,
+        target: PackURI,
+        change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
+    ) -> Result<bool> {
         let chart =
             litchi_drawingml::chart::edit::Package::from_xml(self.staged.blob(&target)?.to_vec())?;
         let mut edit = chart.edit();
@@ -480,13 +737,7 @@ impl Edit {
         self.staged.touch(&drawing);
         for target in targets {
             let opc = self.staged.opc_mut()?;
-            let referenced = opc.iter_parts().any(|part| {
-                part.rels().iter().any(|relationship| {
-                    !relationship.is_external()
-                        && relationship.target_partname().ok().as_ref() == Some(&target)
-                })
-            });
-            if !referenced {
+            if !crate::part_edit::is_referenced(opc, &target) {
                 self.staged.remove_part(&target)?;
             }
         }

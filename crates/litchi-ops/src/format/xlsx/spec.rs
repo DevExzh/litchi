@@ -7,7 +7,12 @@ use crate::node::spec::{
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
-pub(crate) use crate::format::workbook::settings::SHEET as SHEET_PROPS;
+#[cfg(feature = "xlsb")]
+pub(super) use crate::format::xlsb::print;
+#[cfg(not(feature = "xlsb"))]
+#[path = "../xlsx_print.rs"]
+pub(super) mod print;
+pub(crate) use print::SHEET as SHEET_PROPS;
 pub(crate) use workbook::{
     COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, ROW_PROPS, RowKey,
     SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
@@ -156,9 +161,10 @@ static XLSX_BORDER_LINE: Tokens = Tokens::new(
 pub(crate) enum SheetSetter {
     Name,
     Hidden,
+    Visibility,
 }
 
-pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 2, 0> = Table::new(
+pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -169,6 +175,12 @@ pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 2, 0> = Table::new(
         Entry {
             spec: PropSpec::new("hidden", ValueType::Bool),
             access: Access::SetAndAdd(SheetSetter::Hidden),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: SHEET_PROPS[2],
+            access: Access::Set(SheetSetter::Visibility),
             constraint: Constraint::None,
             clear: false,
         },
@@ -1027,9 +1039,8 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
 pub(crate) static RANGE_CAPABILITY_PROPS: &[PropSpec] = &range_capability_array();
 
 /// Sheet capability projection: the shared read table remains in its existing
-/// order, while `name` and `hidden` gain their write flags from
-/// [`SHEET_WRITE_TABLE`].  `visibility` stays read-only until the native
-/// very-hidden policy is exposed by a later adapter.  Keeping this merge
+/// order, while tab properties gain their write flags from
+/// [`SHEET_WRITE_TABLE`]. Keeping this merge
 /// derived from the write table prevents capability metadata and admission
 /// from drifting apart.
 const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
@@ -1480,7 +1491,7 @@ mod tests {
     }
 
     #[test]
-    fn sheet_write_properties_upgrade_shared_capabilities_only() {
+    fn visibility_can_be_set_on_an_existing_sheet_only() {
         let name = SHEET_CAPABILITY_PROPS
             .iter()
             .find(|property| property.name == "name")
@@ -1495,7 +1506,7 @@ mod tests {
             .expect("visibility capability");
         assert!(name.access.get && name.access.set && name.access.add);
         assert!(hidden.access.get && hidden.access.set && hidden.access.add);
-        assert!(visibility.access.get && !visibility.access.set && !visibility.access.add);
+        assert!(visibility.access.get && visibility.access.set && !visibility.access.add);
     }
 
     #[test]

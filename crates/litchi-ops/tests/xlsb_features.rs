@@ -1509,7 +1509,7 @@ fn excel_multi_range_print_areas_round_trip_and_clear_before_print_titles() {
 }
 
 #[test]
-fn excel_procedure_names_are_read_and_preserved_when_setting_a_print_area() {
+fn excel_formula_bindings_stay_native_when_setting_a_print_area() {
     use litchi_ops::Key;
     let bytes =
         include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
@@ -1523,15 +1523,16 @@ fn excel_procedure_names_are_read_and_preserved_when_setting_a_print_area() {
             }),
         )
         .unwrap();
-        let paths = file
-            .query("namedrange")
+        assert_eq!(file.query("namedrange").unwrap().count(), 0);
+        assert!(file.find("/namedrange[1]").unwrap().is_none());
+        let original = litchi_xlsb::Package::from_bytes(bytes)
             .unwrap()
-            .map(|n| n.unwrap().positional_path().to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(paths.len(), 4);
-        for path in &paths {
-            assert!(prop(&file, path, "name").is_some());
-        }
+            .workbook()
+            .unwrap()
+            .defined_name_entries()
+            .unwrap();
+        assert_eq!(original.len(), 4);
+        assert!(original.iter().all(|entry| entry.formula_binding));
         let File::Xlsb(handle) = &file else {
             panic!("expected XLSB")
         };
@@ -1546,13 +1547,71 @@ fn excel_procedure_names_are_read_and_preserved_when_setting_a_print_area() {
             .set("/sheet[1]", props! {Key::wire("printArea")=>"A1:B4"})
             .unwrap();
         let read = reopen(&changed, eager);
-        for path in paths {
-            assert_eq!(prop(&read, &path, "name"), prop(&file, &path, "name"));
-        }
+        assert_eq!(read.query("namedrange").unwrap().count(), 1);
+        assert!(
+            prop(&read, "/namedrange[1]", "name")
+                .unwrap()
+                .ends_with("Print_Area")
+        );
+        let after = litchi_xlsb::Package::from_bytes(&read.to_bytes().unwrap())
+            .unwrap()
+            .workbook()
+            .unwrap()
+            .defined_name_entries()
+            .unwrap();
+        assert_eq!(&after[..original.len()], original.as_slice());
         assert_eq!(
             prop(&read, "/sheet[1]", "printArea").as_deref(),
             Some("A1:B4")
         );
+    }
+}
+
+#[test]
+fn xlsb_named_range_positions_skip_bindings_but_keep_explicit_reserved_spellings() {
+    use litchi_ops::Key;
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    let source = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    for eager in [false, true] {
+        let mut file = reopen(&source, eager);
+        for (i, name) in ["_xlfn.CustomRate", "_xlpm.rate"].into_iter().enumerate() {
+            let added = file
+                .add(
+                    "/",
+                    NewNode::wire("namedrange")
+                        .prop(Key::wire("name"), name)
+                        .prop(Key::wire("ref"), "Sheet2!$A$1"),
+                )
+                .unwrap();
+            assert_eq!(added.path.to_string(), format!("/namedrange[{}]", i + 1));
+            file = reopen(&added.file, eager);
+            assert_eq!(
+                prop(&file, &added.path.to_string(), "name").as_deref(),
+                Some(name)
+            );
+        }
+        let changed = file
+            .set(
+                "/namedrange[2]",
+                props! { Key::wire("ref") => "Sheet2!$D$8" },
+            )
+            .unwrap();
+        let removed = reopen(&changed, eager).remove("/namedrange[1]").unwrap();
+        let read = reopen(&removed, eager);
+        assert_eq!(read.query("namedrange").unwrap().count(), 1);
+        assert_eq!(
+            prop(&read, "/namedrange[1]", "name").as_deref(),
+            Some("_xlpm.rate")
+        );
+        assert_eq!(
+            prop(&read, "/namedrange[1]", "ref").as_deref(),
+            Some("Sheet2!$D$8")
+        );
+        let native = litchi_xlsb::Package::from_bytes(&read.to_bytes().unwrap()).unwrap();
+        let entries = native.workbook().unwrap().defined_name_entries().unwrap();
+        assert_eq!(entries.len(), 5);
+        assert!(entries[..4].iter().all(|entry| entry.formula_binding));
     }
 }
 

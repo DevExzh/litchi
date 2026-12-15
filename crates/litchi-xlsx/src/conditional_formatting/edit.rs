@@ -388,6 +388,294 @@ impl Edit {
         u32::try_from(count).map_err(|_| invalid("differential format index overflow"))
     }
 
+    /// Change the priority or existing differential-style reference of a
+    /// core rule. `source` is its worksheet-wide priority before the edit.
+    /// Linked extension rules and an ambiguous directory are refused.
+    pub fn set_rule_properties(
+        &mut self,
+        sheet: usize,
+        source: u32,
+        priority: Option<u32>,
+        dxf: Option<u32>,
+    ) -> Result<bool> {
+        use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+        let uri = self.staged.worksheet(sheet)?;
+        let (_, count) = self.differentials()?;
+        let xml = self.staged.blob(&uri)?;
+        let unsupported = || {
+            Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_rule_properties",
+                "the rule priority or extension binding is ambiguous",
+            )
+        };
+        crate::part_edit::core_edit_names(xml, &[b"conditionalFormatting", b"cfRule"])?;
+        let formats = super::package::parse_editable_conditional_formattings(xml, count)?;
+        let priorities = formats.iter().flat_map(|g| &g.rules).map(|rule| {
+            rule.priority
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(0)
+        });
+        let order = litchi_sheet::rule_order::RuleOrder::new(
+            source,
+            priority.unwrap_or(source),
+            priorities,
+        )
+        .ok_or_else(unsupported)?;
+        if dxf.is_some_and(|n| n as usize >= count) {
+            return Err(invalid("the differential style does not exist"));
+        }
+        let layout = crate::part_edit::WorksheetLayout::scan(xml)?;
+        let mut replacements = Vec::new();
+        let mut found = false;
+        let mut physical = std::collections::BTreeSet::new();
+        for child in layout
+            .children
+            .iter()
+            .filter(|c| c.name == b"conditionalFormatting")
+        {
+            let mut reader = Reader::from_reader(&xml[child.span.clone()]);
+            let mut depth = 0usize;
+            loop {
+                let event = reader.read_event().map_err(|_| unsupported())?;
+                let open = matches!(event, Event::Start(_));
+                match event {
+                    Event::Start(tag) | Event::Empty(tag) => {
+                        if depth == 1 && tag.local_name().as_ref() == b"cfRule" {
+                            let mut prior = None;
+                            let mut style = None;
+                            for attr in tag.checked_attributes() {
+                                let attr = attr.map_err(|_| unsupported())?;
+                                let slot = match attr.key.as_ref() {
+                                    b"priority" => &mut prior,
+                                    b"dxfId" => &mut style,
+                                    _ => continue,
+                                };
+                                let raw = attr.value.as_ref();
+                                if !raw.iter().all(u8::is_ascii_digit) {
+                                    return Err(unsupported());
+                                }
+                                let value = std::str::from_utf8(raw)
+                                    .ok()
+                                    .and_then(|s| s.parse::<u32>().ok())
+                                    .ok_or_else(unsupported)?;
+                                let start = raw
+                                    .as_ptr()
+                                    .addr()
+                                    .checked_sub(xml.as_ptr().addr())
+                                    .ok_or_else(unsupported)?;
+                                let span =
+                                    start..start.checked_add(raw.len()).ok_or_else(unsupported)?;
+                                if xml.get(span.clone()) != Some(raw)
+                                    || slot.replace((span, value)).is_some()
+                                {
+                                    return Err(unsupported());
+                                }
+                            }
+                            let (span, old) = prior.ok_or_else(unsupported)?;
+                            if !physical.insert(old) {
+                                return Err(unsupported());
+                            }
+                            let next = order.apply(old);
+                            if next != old {
+                                replacements.push((span, next));
+                            }
+                            if old == source {
+                                found = true;
+                                if let Some(index) = dxf {
+                                    let (span, current) = style.ok_or_else(unsupported)?;
+                                    if current != index {
+                                        replacements.push((span, index));
+                                    }
+                                }
+                            }
+                        }
+                        depth += usize::from(open);
+                    },
+                    Event::End(_) => depth = depth.checked_sub(1).ok_or_else(unsupported)?,
+                    Event::Eof => break,
+                    _ => {},
+                }
+            }
+        }
+        if !found || physical.len() != formats.iter().map(|f| f.rules.len()).sum::<usize>() {
+            return Err(unsupported());
+        }
+        if replacements.is_empty() {
+            return Ok(false);
+        }
+        replacements.sort_unstable_by_key(|(span, _)| span.start);
+        let mut updated = Vec::with_capacity(xml.len());
+        let mut pos = 0;
+        for (range, value) in replacements {
+            updated.extend_from_slice(xml.get(pos..range.start).ok_or_else(unsupported)?);
+            updated.extend_from_slice(value.to_string().as_bytes());
+            pos = range.end;
+        }
+        updated.extend_from_slice(&xml[pos..]);
+        super::package::parse_editable_conditional_formattings(&updated, count)?;
+        self.staged.replace_blob(&uri, updated)
+    }
+
+    /// Edit the existing RGB colors or visible axis position of the x14
+    /// data bar linked to a classic rule by its extension ID. Other elements
+    /// and the classic fallback remain byte-for-byte unchanged.
+    pub fn set_data_bar_style(
+        &mut self,
+        sheet: usize,
+        id: &str,
+        negative: Option<Rgb>,
+        axis: Option<Rgb>,
+        position: Option<super::Axis>,
+    ) -> Result<bool> {
+        use super::{Association, Axis, ColorRole, Payload, Source};
+        use litchi_ooxml_common::xml::unqualified_attribute_value;
+        let unsupported = || {
+            Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_data_bar_style",
+                "the data bar requires one linked extension with explicit RGB colors and a visible axis",
+            )
+        };
+        let uri = self.staged.worksheet(sheet)?;
+        let (_, count) = self.differentials()?;
+        let xml = self.staged.blob(&uri)?;
+        if id.is_empty() || memchr::memmem::find(xml, b"AlternateContent").is_some() {
+            return Err(unsupported());
+        }
+        let mut expected = super::parse_conditional_formattings(xml, count)?;
+        let mut owner = None;
+        let mut extension = None;
+        for group in &mut expected {
+            for rule in &mut group.rules {
+                if !rule
+                    .extension_id
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(id))
+                {
+                    continue;
+                }
+                let Some(Payload::DataBar(bar)) = rule.payload.as_mut() else {
+                    return Err(unsupported());
+                };
+                match (rule.source, rule.extension_association) {
+                    (Source::Core, _) if owner.is_none() => {
+                        owner = Some((rule.priority.ok_or_else(unsupported)?, &group.ranges))
+                    },
+                    (Source::Office2010, Association::EnhancesCore { priority })
+                        if extension.is_none() =>
+                    {
+                        extension = Some((priority, &group.ranges, bar))
+                    },
+                    _ => return Err(unsupported()),
+                }
+            }
+        }
+        let (priority, ranges, bar) = extension.ok_or_else(unsupported)?;
+        if owner != Some((priority, ranges))
+            || bar.axis_position == Axis::None
+            || position == Some(Axis::None)
+        {
+            return Err(unsupported());
+        }
+        let mut requests = Vec::new();
+        if let Some(value) = position
+            && value != bar.axis_position
+        {
+            bar.axis_position = value;
+            requests.push(("dataBar", "axisPosition", value.as_str().to_owned()));
+        }
+        for (role, requested) in [(ColorRole::NegativeFill, negative), (ColorRole::Axis, axis)] {
+            if let Some(rgb) = requested {
+                let mut colors = bar.colors.iter_mut().filter(|color| color.role == role);
+                let color = &mut colors.next().ok_or_else(unsupported)?.color;
+                if colors.next().is_some()
+                    || color.rgb.is_none()
+                    || color.tint.is_some()
+                    || rgb.alpha() != 255
+                {
+                    return Err(unsupported());
+                }
+                if color.rgb != Some(rgb) {
+                    color.rgb = Some(rgb);
+                    requests.push((
+                        role.as_str(),
+                        "rgb",
+                        format!("FF{:02X}{:02X}{:02X}", rgb.red(), rgb.green(), rgb.blue()),
+                    ));
+                }
+            }
+        }
+        if requests.is_empty() {
+            return Ok(false);
+        }
+        use quick_xml::{NsReader, name::ResolveResult};
+        const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+        let mut reader = NsReader::from_reader(xml);
+        let mut active = None;
+        let mut depth = 0usize;
+        let mut edits = Vec::new();
+        loop {
+            let start =
+                usize::try_from(reader.buffer_position()).map_err(|_error| unsupported())?;
+            let (namespace, event) = reader
+                .read_resolved_event()
+                .map_err(|_error| unsupported())?;
+            let x14 = matches!(namespace, ResolveResult::Bound(ns) if ns.as_ref()==X14);
+            let end = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported())?;
+            let open = matches!(event, Event::Start(_));
+            match event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    let name = tag.local_name();
+                    if open
+                        && x14
+                        && name.as_ref() == b"cfRule"
+                        && unqualified_attribute_value(&tag, b"id", reader.decoder())?.as_deref()
+                            == Some(id)
+                    {
+                        if active.is_some() {
+                            return Err(unsupported());
+                        }
+                        active = Some(depth);
+                    } else if let Some(base) = active {
+                        for (field, key, value) in &requests {
+                            if x14
+                                && depth == base + if *field == "dataBar" { 1 } else { 2 }
+                                && name.as_ref() == field.as_bytes()
+                            {
+                                let replacement = crate::sheet::settings::attrs(
+                                    &xml[start..end],
+                                    &[(key, Some(value.clone()))],
+                                )?;
+                                edits.push((start..end, replacement));
+                            }
+                        }
+                    }
+                    depth += usize::from(open);
+                },
+                Event::End(_) => {
+                    depth = depth.checked_sub(1).ok_or_else(unsupported)?;
+                    if active == Some(depth) {
+                        active = None;
+                    }
+                },
+                Event::Eof => break,
+                _ => {},
+            }
+        }
+        if edits.len() != requests.len() {
+            return Err(unsupported());
+        }
+        let mut bytes = xml.to_vec();
+        for (span, tag) in edits.into_iter().rev() {
+            bytes.splice(span, tag);
+        }
+        if super::parse_conditional_formattings(&bytes, count)? != expected {
+            return Err(unsupported());
+        }
+        self.staged.replace_blob(&uri, bytes)
+    }
+
     /// Validate the staged package and publish it.
     ///
     /// # Errors

@@ -432,6 +432,28 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "header": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1638,7 +1660,7 @@
         "anchoredTo": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -1704,7 +1726,7 @@
         "catTitle": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "seriesCount": {
@@ -1736,6 +1758,30 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1752,7 +1798,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1785,6 +1831,42 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "marker": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "markerSize": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "markerColor": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "smooth": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -1834,6 +1916,42 @@
         },
         "max": {
           "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "visible": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorGridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorGridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "format": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": true
@@ -2136,7 +2254,7 @@
         "priority": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "stopIfTrue": {
@@ -2148,7 +2266,7 @@
         "dxfId": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "operator": {
@@ -2347,25 +2465,25 @@
           "type": "color",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         },
         "axisColor": {
           "type": "color",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         },
         "axisPosition": {
           "type": "string",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         },
         "direction": {
           "type": "string",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         }
       },
       "predicates": {
@@ -2542,7 +2660,7 @@
         "title": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "decorative": {
@@ -2712,13 +2830,13 @@
         "text": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "geometry": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
@@ -2748,61 +2866,61 @@
         "fill": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "line": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "font": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "underline": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "align": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "valign": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -2856,7 +2974,7 @@
         "margin": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "gradientFill": {

@@ -49,6 +49,7 @@ pub struct OpenOptions {
     pub(crate) external_link_limits: ExternalLinkLimits,
     pub(crate) leniency: Leniency,
     pub(crate) skip_drawings: bool,
+    preserve_invalid_run_flags: bool,
     pub(crate) cache_limits: Option<SourceCacheLimits>,
     pub(crate) execution_context: Option<ExecutionContext>,
     pub(crate) semantic_limits: crate::SemanticLimits,
@@ -166,6 +167,15 @@ impl OpenOptions {
         self.leniency
     }
 
+    /// Keep invalid bold, italic and underline values opaque when preparing
+    /// an editable workbook. Unrelated edits preserve the original run and
+    /// paragraph properties. Default opens remain strict.
+    #[must_use]
+    pub const fn preserve_invalid_run_flags(mut self, preserve: bool) -> Self {
+        self.preserve_invalid_run_flags = preserve;
+        self
+    }
+
     /// Whether eager routes decode drawings at open.
     #[must_use]
     pub const fn parse_drawings_value(&self) -> bool {
@@ -193,6 +203,8 @@ impl OpenOptions {
     pub(crate) const fn drawing_load_policy(&self) -> DrawingLoadPolicy {
         if self.skip_drawings {
             DrawingLoadPolicy::Skipped
+        } else if self.preserve_invalid_run_flags {
+            DrawingLoadPolicy::PreserveRunFlags
         } else {
             DrawingLoadPolicy::Eager
         }
