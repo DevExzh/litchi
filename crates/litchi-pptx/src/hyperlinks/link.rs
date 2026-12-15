@@ -257,6 +257,10 @@ impl ShapeLinks {
         // `open` when it is one the writer tracks).
         let mut stack: Vec<(Vec<u8>, bool, bool, Option<Slot>)> = Vec::new();
         let mut in_body = false;
+        // Whether the open child of the current paragraph is a listed run:
+        // a run under a paragraph in another namespace is not one, and its
+        // properties must not be attributed to the previous run.
+        let mut listed_run = false;
         loop {
             let before = origin
                 .offset(reader.buffer_position())
@@ -339,6 +343,9 @@ impl ShapeLinks {
                     if pml && local == b"txBody" && depth == 1 {
                         in_body = true;
                     }
+                    if depth == 3 {
+                        listed_run = false;
+                    }
                     if in_body && dml {
                         match (local.as_slice(), &parent) {
                             (b"p", Some((name, _, true, _))) if name.as_slice() == b"txBody" => {
@@ -354,10 +361,12 @@ impl ShapeLinks {
                                         prefix: prefix.clone(),
                                         properties: None,
                                     });
+                                    listed_run = true;
                                 }
                             },
                             (b"rPr", Some((name, true, _, _)))
                                 if depth == 4
+                                    && listed_run
                                     && matches!(name.as_slice(), b"r" | b"br" | b"fld") =>
                             {
                                 let paragraph = out.paragraphs.len().saturating_sub(1);
