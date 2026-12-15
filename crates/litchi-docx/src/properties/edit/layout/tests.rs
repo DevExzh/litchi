@@ -51,8 +51,13 @@ fn table_layout_is_ordered_and_reversible() {
         } else {
             ("start", "end")
         };
+        let [t, l, b, r] = if ns == W {
+            ["50", "80", "70", "60"]
+        } else {
+            ["2.50pt", "4.00pt", "3.50pt", "3.00pt"]
+        };
         let sides = format!(
-            r#"<w:top w:w="50" w:type="dxa"/><w:{left} w:w="80" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:{right} w:w="60" w:type="dxa"/>"#
+            r#"<w:top w:w="{t}" w:type="dxa"/><w:{left} w:w="{l}" w:type="dxa"/><w:bottom w:w="{b}" w:type="dxa"/><w:{right} w:w="{r}" w:type="dxa"/>"#
         );
         let expected = String::from_utf8(original.clone()).unwrap()
             .replace("<w:tblLook", &format!(r#"<w:jc w:val="center"/><w:tblLayout w:type="fixed"/><w:tblCellMar>{sides}</w:tblCellMar><w:tblLook"#))

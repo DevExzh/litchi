@@ -1932,40 +1932,24 @@
         },
         "padding.top": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true
@@ -2345,40 +2329,24 @@
         },
         "padding.top": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
-          "constraint": {
-            "min": 0,
-            "max": 31680
-          },
           "add": false,
           "set": true,
           "get": true

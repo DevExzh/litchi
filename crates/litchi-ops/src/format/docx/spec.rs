@@ -829,11 +829,6 @@ crate::registry::registry! {
     }
 }
 
-const PADDING: Constraint = Constraint::Int {
-    min: 0,
-    max: 31_680,
-};
-
 // `TableToNode`, in its order. `cols` and `rows` are strings there;
 // `width` is a string (`"5000"`, `"50%"`, `"auto"`) and `indent` a number
 // of twips or a percentage string.
@@ -852,10 +847,10 @@ crate::registry::registry! {
     read_set("layout", ValueType::Token(&TABLE_LAYOUT), Setter::TableLayout(LayoutKey::Layout), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("tblLook", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("direction", ValueType::Token(&DIRECTION))),
-    read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), PADDING),
-    read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), PADDING),
-    read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), PADDING),
-    read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), PADDING),
+    read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
+    read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
+    read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), Constraint::None),
+    read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("firstRow", ValueType::Bool)),
     crate::registry::Entry::read(PropSpec::new("lastRow", ValueType::Bool)),
     crate::registry::Entry::read(PropSpec::new("firstCol", ValueType::Bool)),
@@ -920,10 +915,10 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("vmerge", ValueType::Token(&MERGE))),
     crate::registry::Entry::read(PropSpec::new("hmerge", ValueType::Token(&MERGE))),
     crate::registry::Entry::read(PropSpec::new("colspan", ValueType::Int)),
-    read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), PADDING),
-    read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), PADDING),
-    read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), PADDING),
-    read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), PADDING),
+    read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
+    read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
+    read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), Constraint::None),
+    read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("textDirection", ValueType::Token(&TEXT_DIRECTION))),
     crate::registry::Entry::read(PropSpec::new("nowrap", ValueType::Bool)),
     crate::registry::Entry::read(PropSpec::new("hideMark", ValueType::Bool)),

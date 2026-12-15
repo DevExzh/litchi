@@ -2205,15 +2205,15 @@ fn table_layout_reopens_repeats_and_rejects_invalid_values() {
         for (path, key, value, bad) in [
             (TABLE_PATH, "align", "center", "both"),
             (TABLE_PATH, "layout", "fixed", "auto"),
-            (TABLE_PATH, "padding.top", "120", "-1"),
-            (TABLE_PATH, "padding.left", "121", "31681"),
-            (TABLE_PATH, "padding.bottom", "122", "-1"),
-            (TABLE_PATH, "padding.right", "123", "31681"),
+            (TABLE_PATH, "padding.top", "-5", "1.5"),
+            (TABLE_PATH, "padding.left", "40000", "1in"),
+            (TABLE_PATH, "padding.bottom", "122", "9223372036854775808"),
+            (TABLE_PATH, "padding.right", "123", "-9223372036854775809"),
             (CELL_PATH, "valign", "bottom", "right"),
-            (CELL_PATH, "padding.top", "0", "-1"),
-            (CELL_PATH, "padding.left", "161", "31681"),
-            (CELL_PATH, "padding.bottom", "162", "-1"),
-            (CELL_PATH, "padding.right", "31680", "31681"),
+            (CELL_PATH, "padding.top", "0", "1.5"),
+            (CELL_PATH, "padding.left", "-5", "1in"),
+            (CELL_PATH, "padding.bottom", "40000", "-9223372036854775809"),
+            (CELL_PATH, "padding.right", "31680", "9223372036854775808"),
         ] {
             assert_eq!(layout_value(&source, path, key), None);
             let set = |file: &File, text: &str| file.set(path, props! {Key::wire(key) => text});
@@ -2317,4 +2317,97 @@ fn table_layout_never_combines_replacement_text_or_commits_a_partial_update() {
         assert_eq!(failed.unwrap_err().code(), Code::UnsupportedCapability);
         assert_eq!(file.to_bytes().unwrap(), before);
     }
+}
+
+#[test]
+fn table_layout_dump_replays_signed_padding_and_every_alignment() {
+    use litchi_ops::Key;
+    const TRANSITIONAL: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const STRICT: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+    for (ns, align, layout, valign) in [
+        (TRANSITIONAL, "left", "fixed", "top"),
+        (TRANSITIONAL, "right", "autofit", "center"),
+        (STRICT, "center", "fixed", "both"),
+        (STRICT, "start", "autofit", "bottom"),
+        (STRICT, "end", "fixed", "center"),
+    ] {
+        let source = format!(
+            r#"<w:document xmlns:w="{ns}"><w:body><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2160"/><w:gridCol w:w="2160"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc><w:tc><w:p><w:r><w:t>Retained</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#
+        );
+        let mut file = litchi_ops::open_bytes(bytes_with_xml(&source)).unwrap();
+        for (path, key, value, limit) in [
+            (TABLE_PATH, "align", align, i64::MAX),
+            (CELL_PATH, "valign", valign, i64::MIN),
+        ] {
+            file = file
+                .set(
+                    path,
+                    props! {
+                        Key::wire(key)=>value,
+                        Key::wire("padding.top")=>-5,
+                        Key::wire("padding.left")=>40000,
+                        Key::wire("padding.bottom")=>123,
+                        Key::wire("padding.right")=>limit
+                    },
+                )
+                .unwrap();
+        }
+        file = file
+            .set(TABLE_PATH, props! {Key::wire("layout")=>layout})
+            .unwrap();
+        let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+        let dump = file.dump().unwrap();
+        assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+        let json = serde_json::to_string(&dump).unwrap();
+        let rebuilt = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(items(&json), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let reopened = litchi_ops::open_bytes(rebuilt.to_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.dump().unwrap().items(), dump.items());
+        assert_eq!(reopened.text().unwrap(), file.text().unwrap());
+        for (path, key, value, limit) in [
+            (TABLE_PATH, "align", align, i64::MAX),
+            (CELL_PATH, "valign", valign, i64::MIN),
+        ] {
+            for (name, expected) in [
+                (key, value),
+                ("padding.top", "-5"),
+                ("padding.left", "40000"),
+                ("padding.bottom", "123"),
+                ("padding.right", &limit.to_string()),
+            ] {
+                assert_eq!(
+                    layout_value(&reopened, path, name).as_deref(),
+                    Some(expected),
+                    "{ns} {path} {name}"
+                );
+            }
+        }
+        assert_eq!(
+            layout_value(&reopened, TABLE_PATH, "layout").as_deref(),
+            Some(layout)
+        );
+    }
+}
+
+#[test]
+fn table_layout_dump_keeps_text_when_cell_format_is_unreadable() {
+    let source = layout_file(
+        SourceMode::Auto,
+        r#"<w:tcPr><w:vAlign w:val="unknown"/></w:tcPr>"#,
+    );
+    let dump = source.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.code() == Code::UnsupportedProperty && w.message().contains(CELL_PATH))
+    );
+    let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    assert_eq!(replay.text().unwrap(), source.text().unwrap());
 }

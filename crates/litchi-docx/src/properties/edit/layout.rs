@@ -39,8 +39,8 @@ const MARGIN_ORDER: &[&str] = &["top", "start", "left", "bottom", "end", "right"
 
 /// Direct layout assignments for one main-body table or one of its cells.
 ///
-/// Omitted fields leave authored properties alone. Padding is in twips
-/// (0 through 31,680). On a table it sets defaults for the cells. On a
+/// Omitted fields leave authored properties alone. Padding is in signed
+/// twips. On a table it sets defaults for the cells. On a
 /// cell it sets local overrides. Existing logical sides (`start`, `end`)
 /// keep their spelling. New sides use the document's conformance class.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -81,6 +81,17 @@ fn assign<T: Copy + Eq>(
     }
 }
 
+// CT_TblWidth accepts unqualified integers in Transitional documents.
+// Strict requires a unit. A twip is exactly five hundredths of a point.
+fn padding_width(twips: Twips, strict: bool) -> String {
+    if !strict {
+        return twips.0.to_string();
+    }
+    let sign = if twips.0 < 0 { "-" } else { "" };
+    let magnitude = twips.0.unsigned_abs();
+    format!("{sign}{}.{:02}pt", magnitude / 20, (magnitude % 20) * 5)
+}
+
 impl TableLayoutUpdate {
     fn has_padding(&self) -> bool {
         self.top.is_some() || self.bottom.is_some() || self.left.is_some() || self.right.is_some()
@@ -103,29 +114,25 @@ impl TableLayoutUpdate {
         let mut sides = Vec::new();
         let mut side = |local, slot: &mut Option<Width>, requested: Option<Twips>| {
             if let Some(twips) = requested {
-                if !(0..=31_680).contains(&twips.0) {
-                    return Err(Refusal::InvalidPropertyValue);
-                }
                 assign(&mut sides, local, slot, Some(Width::Twips(twips)), |_| {
                     leaf([
-                        value("w", Kind::Integer, twips.0.to_string()),
+                        value("w", Kind::Exact, padding_width(twips, strict)),
                         value("type", Kind::Exact, "dxa".into()),
                     ])
                 });
             }
-            Ok(())
         };
-        side("top", &mut m.top, self.top)?;
+        side("top", &mut m.top, self.top);
         if strict || m.start.is_some() {
-            side("start", &mut m.start, self.left)?;
+            side("start", &mut m.start, self.left);
         } else {
-            side("left", &mut m.left, self.left)?;
+            side("left", &mut m.left, self.left);
         }
-        side("bottom", &mut m.bottom, self.bottom)?;
+        side("bottom", &mut m.bottom, self.bottom);
         if strict || m.end.is_some() {
-            side("end", &mut m.end, self.right)?;
+            side("end", &mut m.end, self.right);
         } else {
-            side("right", &mut m.right, self.right)?;
+            side("right", &mut m.right, self.right);
         }
         if !sides.is_empty() {
             changes.push(Change {

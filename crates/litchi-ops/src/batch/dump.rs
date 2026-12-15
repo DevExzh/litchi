@@ -852,6 +852,22 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
     for (r, row_cells) in cells.iter().enumerate() {
         for (c, cell) in row_cells.iter().enumerate() {
             let cell_path = format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1);
+            if out.format == FileFormat::Docx {
+                // The table add created this cell. Keep layout separate from
+                // its paragraphs so no cell text replacement is needed.
+                match out.props(cell, ElementKind::Cell, Command::Set, &["text"]) {
+                    Ok(props) => out.set(&cell_path, props),
+                    // Malformed direct formatting must not prevent the
+                    // existing paragraph dump from preserving cell content.
+                    Err(error) if error.code() == Code::CorruptFile => {
+                        out.warnings.push(Error::new(
+                            Code::UnsupportedProperty,
+                            format!("dump skipped unreadable cell formatting at {cell_path}"),
+                        ));
+                    },
+                    Err(error) => return Err(error),
+                }
+            }
             let mut paragraphs = 0_usize;
             for child in children(cell) {
                 let child = child?;

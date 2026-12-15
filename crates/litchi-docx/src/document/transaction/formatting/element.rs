@@ -1195,7 +1195,7 @@ impl Edit {
     ///
     /// # Errors
     /// Refuses ambiguous or projected targets, unsupported property content,
-    /// incompatible assignments and out-of-range padding before staging.
+    /// and incompatible assignments before staging.
     // Story callbacks receive a raw tree with a synthetic main-body wrapper.
     // Only the package editor can establish that this is the main part.
     pub(crate) fn set_table_layout_at(
