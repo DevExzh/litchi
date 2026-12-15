@@ -273,10 +273,14 @@ impl StyleIndex {
     ///
     /// Returns an error for a value outside the 24-bit wire range.
     pub fn new(value: u32) -> Result<Self> {
+        Self::for_operation(value, "edit_cell_values")
+    }
+
+    pub(crate) fn for_operation(value: u32, operation: &'static str) -> Result<Self> {
         if value > MAX_STYLE_INDEX {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_cell_values",
+                operation,
                 "cell style index exceeds the 24-bit BIFF12 range",
             ));
         }

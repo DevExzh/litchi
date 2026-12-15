@@ -10,7 +10,7 @@ use super::model::{Builder, SheetSlot};
 use crate::package::error::{Error, Result};
 use crate::package::formula::{CompilationContext, Context, ExternalSheet, SupportingLink};
 use crate::raw::Encoder;
-use crate::writer::worksheet::{CellData, CellStream};
+use crate::writer::worksheet::{BINARY_INDEX_ERROR, CellData, CellStream};
 use litchi_core::xml::escape_xml;
 use litchi_opc::constants::{content_type as ct, relationship_type as rel};
 use litchi_opc::part::Part;
@@ -45,12 +45,15 @@ impl Builder {
     /// row, last column and an iterator of `(row, column, data)` for a sheet
     /// whose draft has no cells. All coordinates are zero-based and bounds
     /// are inclusive. Streamed formulas require precompiled binary tokens.
-    /// The streams apply only to this build.
+    /// Scalar values must omit the tokens and set formula flags to zero.
+    /// Style indices must fit the 24-bit cell header. The streams apply
+    /// only to this build.
     ///
     /// # Errors
     ///
     /// Returns a package error for duplicate or unordered cells, mismatched
-    /// bounds, unsupported formulas or any ordinary build failure.
+    /// bounds, invalid formula metadata or style indices, or any ordinary
+    /// build failure.
     pub fn build_with_cells<I>(
         &mut self,
         mut cells: impl FnMut(usize) -> Option<(u32, u32, I)>,
@@ -873,9 +876,7 @@ impl Builder {
                     sheet_part.blob(),
                     crate::binary_index::Limits::publication_default(),
                 )
-                .map_err(|_error| {
-                    Error::InvalidFormat("unable to generate worksheet binary index")
-                })?;
+                .map_err(|_error| BINARY_INDEX_ERROR)?;
                 binary_index_part.set_blob(binary_index);
 
                 package.add_part(Box::new(sheet_part));

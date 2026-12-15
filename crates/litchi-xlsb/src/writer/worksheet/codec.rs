@@ -200,25 +200,28 @@ impl Worksheet {
         while let Some(&(row, _, _)) = cells.peek() {
             row_data.clear();
             while let Some((_, col, data)) = cells.next_if(|(r, _, _)| *r == row) {
-                // Bound the row buffer even if the iterator never advances
-                // to another row. The stream has no draft-grid admission step.
+                // Bound the row buffer before advancing the iterator, keeping
+                // the error a draft would return when building its index.
                 if row >= litchi_sheet::ROWS || col >= litchi_sheet::COLUMNS {
-                    return Err(Error::InvalidCellReference(
-                        "streamed cell is outside the XLSB worksheet grid",
-                    ));
+                    return Err(super::BINARY_INDEX_ERROR);
                 }
                 if previous.is_some_and(|pos| pos >= (row, col)) {
                     return Err(Error::InvalidFormat(
                         "streamed cells must be in strictly increasing row and column order",
                     ));
                 }
-                if let CellValue::Formula { is_array, .. } = &data.value
-                    && (*is_array || data.formula_binary.is_none())
-                {
+                if let CellValue::Formula { is_array, .. } = &data.value {
+                    if *is_array || data.formula_binary.is_none() {
+                        return Err(Error::InvalidFormula(
+                            "streamed formulas require individual binary tokens",
+                        ));
+                    }
+                } else if data.formula_binary.is_some() || data.formula_flags != 0 {
                     return Err(Error::InvalidFormula(
-                        "streamed formulas require individual binary tokens",
+                        "streamed scalar cells cannot carry formula tokens or flags",
                     ));
                 }
+                crate::cell_values::StyleIndex::for_operation(data.style, "build_xlsb")?;
                 previous = Some((row, col));
                 max_column = max_column.max(col);
                 row_data.push((col, data));

@@ -9,6 +9,9 @@ mod tests;
 
 pub use model::{CellData, ColumnSpan, SheetProtection, Worksheet};
 
+pub(super) const BINARY_INDEX_ERROR: crate::package::error::Error =
+    crate::package::error::Error::InvalidFormat("unable to generate worksheet binary index");
+
 /// Supplied for a single build. Coordinates and bounds are zero-based.
 pub(crate) struct CellStream<'a> {
     pub last_row: u32,
