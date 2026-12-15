@@ -261,6 +261,17 @@ fn percentage_transaction_types_are_strictly_typed_send_sync_and_redacted() -> T
 fn percentage_selectors_and_option_semantics_are_explicit() -> TestResult {
     let source = shared_source()?;
     let package = Package::from_bytes(&source)?;
+    let table = package.sheets()[0].at(0)?.unwrap();
+    assert_eq!(
+        table.formatted_number(selected_position()).as_deref(),
+        Some("123,450.00%")
+    );
+    assert!(
+        package
+            .workbook_ref()
+            .plain_text()?
+            .contains("1234.5\n123,450.00%")
+    );
     let expected = fixed_percentage(2, NegativeStyle::Parentheses, ThousandsSeparator::Shown);
     assert_eq!(
         package.table_cell_percentage_format(0usize, 0usize, selected_position())?,

@@ -126,6 +126,26 @@ pub fn decode_cell_value(source: &[u8], limits: &Limits) -> Result<CellValueSour
     }
 }
 
+/// The primary format-list key of a modern cell with explicit decimal
+/// metadata. Unsupported or conflicting format metadata yields no key.
+#[must_use]
+pub fn decimal_format_key(source: &[u8], limits: &Limits) -> Option<u32> {
+    if source.first() != Some(&5)
+        || source.get(crate::EXPLICIT_FORMAT_FLAGS_START..crate::EXPLICIT_FORMAT_FLAGS_END)?
+            != crate::EXPLICIT_DECIMAL_FORMAT.to_le_bytes()
+    {
+        return None;
+    }
+    let cell = BncCellView::parse(source, limits).ok()?;
+    if cell.cell_format_kind() == Some(crate::DECIMAL_CELL_FORMAT_KIND)
+        && cell.has_only_decimal_format_metadata()
+    {
+        cell.format_identifier()
+    } else {
+        None
+    }
+}
+
 /// Decode the typed cache retained beside a formula, if the cell carries one.
 ///
 /// This accessor keeps the compatibility value projection allocation-free and

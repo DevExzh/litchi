@@ -1988,6 +1988,9 @@ pub(super) struct TableDataExtractor<'a> {
     bundle: &'a Components,
     object_index: &'a Index,
     projection_budget: RefCell<ProjectionBudget>,
+    // Optional presentation data has its own aggregate allowance so an
+    // unsupported format cannot displace a previously readable scalar.
+    format_budget: RefCell<ProjectionBudget>,
     max_tables: usize,
     retain_comments: bool,
     document_projection: bool,
@@ -2019,6 +2022,7 @@ impl<'a> TableDataExtractor<'a> {
             bundle,
             object_index,
             projection_budget: RefCell::new(ProjectionBudget::new(limits)),
+            format_budget: RefCell::new(ProjectionBudget::new(limits)),
             max_tables: limits.max_tables(),
             retain_comments: true,
             document_projection: false,
@@ -2455,15 +2459,92 @@ impl<'a> TableDataExtractor<'a> {
             name_precharged,
             initial_budget,
             move |extractor, cell_tables, budget, table| {
+                let formats = data_store
+                    .format_table()
+                    .map(|reference| reference.identifier())
+                    .filter(|id| *id != 0);
+                if formats.is_some() {
+                    table.decimal_keys = Some(Vec::new());
+                }
                 extractor.parse_projected_tiles(
                     data_store.tiles(),
                     compatibility_defaults,
                     cell_tables,
                     budget,
                     table,
-                )
+                )?;
+                if let Some(id) = formats
+                    && let Some(keys) = table.decimal_keys.take()
+                    && !keys.is_empty()
+                {
+                    table.decimals = extractor.decimal_formats(id, keys).unwrap_or_default();
+                }
+                Ok(())
             },
         )
+    }
+
+    // Resolve the format list once, even when a whole column uses one key.
+    fn decimal_formats(
+        &self,
+        id: u64,
+        keys: Vec<(crate::At, u32)>,
+    ) -> Result<Vec<(crate::At, crate::table::Decimal)>> {
+        use litchi_iwa_protos::numbers_table_cell_number_format_codec as codec;
+        let mut convert = |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<
+            '_,
+        >,
+                           budget: &mut ProjectionBudget| {
+            let Some(raw) = entry.format() else {
+                return Ok(None);
+            };
+            budget.payload_work = projection_charge(
+                budget.payload_work,
+                raw.len().saturating_mul(2),
+                MAX_PAYLOAD_WORK,
+                SemanticLimitKind::FormulaWork,
+            )?;
+            let options = codec::DecodeOptions::for_source(raw);
+            let (places, grouped, percent, negative) =
+                if let Ok(number) = codec::decode_number_format(raw, options) {
+                    (
+                        number.decimal_places(),
+                        number.show_thousands_separator(),
+                        false,
+                        number.negative_style(),
+                    )
+                } else if let Ok(percent) = codec::decode_percentage_format(raw, options) {
+                    (
+                        percent.decimal_places(),
+                        percent.show_thousands_separator(),
+                        true,
+                        percent.negative_style(),
+                    )
+                } else {
+                    return Ok(None);
+                };
+            Ok(Some(crate::table::Decimal {
+                places: (places != codec::NATIVE_AUTOMATIC_DECIMAL_PLACES).then_some(places as u8),
+                grouped,
+                percent,
+                parentheses: matches!(negative, 2 | 3),
+            }))
+        };
+        let formats = self.load_table_data_list_entries(
+            id,
+            tst::table_data_list::ListType::Format,
+            &mut self.format_budget.borrow_mut(),
+            &mut convert,
+        )?;
+        Ok(keys
+            .into_iter()
+            .filter_map(|(at, key)| {
+                compact_table_get(&formats, key)
+                    .copied()
+                    .flatten()
+                    .map(|format| (at, format))
+            })
+            .collect())
     }
 
     fn parse_table_model_parts<F>(
@@ -3328,6 +3409,16 @@ impl<'a> TableDataExtractor<'a> {
                 row_count,
                 column_count,
             )?;
+            if let Some(keys) = &mut table.decimal_keys
+                && (matches!(parsed.value, CellValue::Number(_))
+                    || matches!(parsed.cached, Some(FormulaCachedValue::Number(_))))
+                && let Some(key) = litchi_numbers_wire::cell_value::decimal_format_key(
+                    cell_data,
+                    &crate::cell::wire::limits_for_source(cell_data),
+                )
+            {
+                keys.push((crate::At::new(row_index as u32, column_index as u32), key));
+            }
             table.try_set_cell(row_index, column_index, parsed.value)?;
             if let Some(cache) = parsed.cached {
                 table.set_formula_cache(row_index, column_index, cache)?;

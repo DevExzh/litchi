@@ -60,7 +60,53 @@ pub use litchi_iwa_common::table::model::{
 /// selector API. The owned sparse storage, bounded grid, and CSV projection
 /// live in the shared common model.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Table(litchi_iwa_common::table::model::Table);
+pub struct Table(litchi_iwa_common::table::model::Table, Box<[(At, Decimal)]>);
+
+/// The decimal display settings carried by a native numeric cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Decimal {
+    pub(crate) places: Option<u8>,
+    pub(crate) grouped: bool,
+    pub(crate) percent: bool,
+    pub(crate) parentheses: bool,
+}
+
+impl Decimal {
+    fn render(self, number: f64) -> Option<String> {
+        let value = if self.percent { number * 100.0 } else { number };
+        if !value.is_finite() {
+            return None;
+        }
+        let magnitude = value.abs();
+        let digits = match self.places {
+            Some(places) => format!("{magnitude:.prec$}", prec = usize::from(places)),
+            None => magnitude.to_string(),
+        };
+        let mut result = String::new();
+        if value.is_sign_negative() {
+            result.push(if self.parentheses { '(' } else { '-' });
+        }
+        let integer = digits.find('.').unwrap_or(digits.len());
+        if self.grouped && integer > 3 {
+            for (index, digit) in digits[..integer].chars().enumerate() {
+                if index != 0 && (integer - index).is_multiple_of(3) {
+                    result.push(',');
+                }
+                result.push(digit);
+            }
+            result.push_str(&digits[integer..]);
+        } else {
+            result.push_str(&digits);
+        }
+        if self.percent {
+            result.push('%');
+        }
+        if value.is_sign_negative() && self.parentheses {
+            result.push(')');
+        }
+        Some(result)
+    }
+}
 
 /// The shared table representation accepted by host and cross-format APIs.
 pub type SharedTable = litchi_iwa_common::table::model::Table;
@@ -69,7 +115,7 @@ impl Table {
     /// Creates an empty immutable table with a declared extent.
     #[must_use]
     pub fn new(name: impl Into<String>, dimensions: Dimensions) -> Self {
-        Self(SharedTable::new(name, dimensions))
+        Self(SharedTable::new(name, dimensions), Box::default())
     }
 
     /// Creates a mutable builder for a table.
@@ -81,7 +127,33 @@ impl Table {
     /// Wraps the shared table model in the Numbers compatibility facade.
     #[must_use]
     pub fn from_shared(table: SharedTable) -> Self {
-        Self(table)
+        Self(table, Box::default())
+    }
+
+    pub(crate) fn with_decimals(mut self, mut decimals: Vec<(At, Decimal)>) -> Self {
+        decimals.sort_unstable_by_key(|entry| entry.0);
+        self.1 = decimals.into_boxed_slice();
+        self
+    }
+
+    /// Format a Number or Percentage cell with its explicit decimal places,
+    /// grouping and negative parentheses. Uses a period as decimal separator.
+    /// Returns `None` for automatic and unsupported formats.
+    #[must_use]
+    pub fn formatted_number(&self, position: At) -> Option<String> {
+        let index = self
+            .1
+            .binary_search_by_key(&position, |entry| entry.0)
+            .ok()?;
+        let number = match self.get(position)? {
+            Value::Number(n) => n.get(),
+            Value::Formula(_) => match self.formula_cache(position)? {
+                FormulaCachedValue::Number(n) => n.get(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        self.1[index].1.render(number)
     }
 
     /// Consumes the Numbers facade and returns the shared table model.

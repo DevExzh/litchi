@@ -98,7 +98,11 @@ fn numbers(package: &litchi_numbers::Package, book: &mut Book<'_>) -> Result<()>
             let mut grid = book.grid();
             for cell in table.iter_cells() {
                 let at = cell.position();
-                grid.cell(at.row(), at.column(), cell.display_text())?;
+                let display = table
+                    .formatted_number(at)
+                    .map(std::borrow::Cow::Owned)
+                    .unwrap_or_else(|| cell.display_text());
+                grid.cell(at.row(), at.column(), display)?;
             }
             book.table(grid)?;
         }

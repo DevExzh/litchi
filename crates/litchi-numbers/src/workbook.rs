@@ -687,7 +687,7 @@ impl Workbook {
                         return;
                     }
                     if self.state.include_display
-                        && let Some(extra) = display_line(cell)
+                        && let Some(extra) = display_line(table, cell)
                         && !visit(&extra)
                     {
                         return;
@@ -748,7 +748,13 @@ fn checked_text_add(current: usize, added: usize, limit: usize) -> Result<usize>
     Ok(total)
 }
 
-fn display_line(cell: &crate::Cell) -> Option<std::borrow::Cow<'_, str>> {
+fn display_line<'a>(
+    table: &crate::Table,
+    cell: &'a crate::Cell,
+) -> Option<std::borrow::Cow<'a, str>> {
+    if let Some(formatted) = table.formatted_number(cell.position()) {
+        return (formatted != cell.value().as_text()).then_some(std::borrow::Cow::Owned(formatted));
+    }
     if matches!(cell.value(), Value::Date(_) | Value::Duration(_))
         || (matches!(cell.value(), Value::Formula(s) if !s.is_empty())
             && cell.formula_cache().is_some())
@@ -782,7 +788,7 @@ fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<(usize, bool
                     continue;
                 }
                 charge_plain_text_line(&mut length, &mut lines, value_len, limit)?;
-                if let Some(display) = display_line(cell) {
+                if let Some(display) = display_line(table, cell) {
                     extra = extra.saturating_add(display.len()).saturating_add(1);
                 }
             }
