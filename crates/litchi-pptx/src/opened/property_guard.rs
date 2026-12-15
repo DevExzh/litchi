@@ -38,6 +38,29 @@ pub(super) fn member(
     })
 }
 
+/// Whether `node` belongs to `ns` once the character references in its
+/// namespace binding are decoded, as a reader that decodes them sees it.
+pub(super) fn decoded_member(
+    xml: &[u8],
+    node: &Node,
+    inherited: &NamespaceResolver,
+    ns: Namespace,
+) -> Result<bool> {
+    let bindings = child_scope(xml, node, Some(inherited))?;
+    let bindings = bindings.as_deref().unwrap_or(inherited);
+    let (resolved, _) = bindings.resolve_element(QName(node.qname(xml)));
+    let quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(uri)) = resolved else {
+        return Ok(false);
+    };
+    let decoded = litchi_opc::xml_namespace::decoded_uri(uri, Reader::from_reader(xml).decoder())?;
+    let decoded =
+        quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(decoded.as_bytes()));
+    Ok(match ns {
+        Drawing => super::super::geometry::is_dml(&decoded),
+        Presentation => super::super::xml::is_presentation_namespace(&decoded),
+    })
+}
+
 fn ambiguous() -> Error {
     unsupported_property("the property has competing or non-navigable XML owners")
 }
@@ -181,13 +204,70 @@ pub(super) fn filter_consumed(
         } else if checked(kid.local(xml)) {
             match consumed {
                 Consumed::All => return Err(ambiguous()),
-                // The one physical child with this name is the target, as
-                // on any reader that matches it by name: no visible
-                // namesake competes with it.
-                Consumed::Only(_) => result.push(kid.clone()),
+                // The one physical child with this name is the target when
+                // its binding decodes to the edited namespace: no visible
+                // namesake competes with it. A namesake in another
+                // namespace is foreign content and stays as it is.
+                Consumed::Only(_) => {
+                    let decoded = match scope.as_deref() {
+                        Some(scope) => decoded_member(xml, kid, scope, ns)?,
+                        None => false,
+                    };
+                    if decoded {
+                        result.push(kid.clone());
+                    }
+                },
             }
         }
     }
+    Ok(result)
+}
+
+/// `kept`, the children an edit resolved, together with the physical
+/// children named in `names` whose binding reads as another namespace but
+/// decodes to `ns`, in document order. A reader that decodes the binding
+/// sees them as members, so an edit to every paragraph or run includes them;
+/// a child in a genuinely foreign namespace stays out.
+pub(super) fn with_decoded(
+    xml: &[u8],
+    parent: &Node,
+    physical: &[Node],
+    kept: Vec<Node>,
+    inherited: Option<&NamespaceResolver>,
+    ns: Namespace,
+    names: &[&[u8]],
+) -> Result<Vec<Node>> {
+    let Some(scope) = child_scope(xml, parent, inherited)? else {
+        return Ok(kept);
+    };
+    // `kept` is an ordered subsequence of `physical`: one merge finds
+    // whether any named child was left out.
+    let mut seen = kept.iter().peekable();
+    let mut missing = false;
+    for kid in physical {
+        if seen.peek().is_some_and(|kept| kept.span == kid.span) {
+            seen.next();
+        } else if names.contains(&kid.local(xml)) {
+            missing = true;
+            break;
+        }
+    }
+    if !missing {
+        return Ok(kept);
+    }
+    let mut result = Vec::with_capacity(physical.len());
+    let mut visible = kept.into_iter().peekable();
+    for kid in physical {
+        if visible.peek().is_some_and(|seen| seen.span == kid.span) {
+            result.extend(visible.next());
+        } else if names.contains(&kid.local(xml))
+            && !member(xml, kid, &scope, ns)?
+            && decoded_member(xml, kid, &scope, ns)?
+        {
+            result.push(kid.clone());
+        }
+    }
+    result.extend(visible);
     Ok(result)
 }
 

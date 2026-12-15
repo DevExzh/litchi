@@ -326,6 +326,32 @@ fn decoy_survives(bytes: &[u8], path: &str, fields: Props<'_>, decoy: &str) {
     }
 }
 
+/// Every route either refuses or formats the run `decoy` bold: a reader
+/// that decodes its binding sees one of the paragraph's runs.
+fn decoy_formatted(bytes: &[u8], path: &str, fields: Props<'_>, decoy: &str) {
+    let open = &decoy[..decoy.find('>').unwrap() + 1];
+    for file in owners(bytes) {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(fields.clone());
+        for edited in [
+            file.set(path, fields.clone()),
+            file.batch([item.clone()], BatchMode::Atomic)
+                .map(|commit| commit.into_file()),
+            file.edit(|edit| edit.set(path, fields.clone()))
+                .map(|commit| commit.into_file()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            let run = &xml[xml.find(open).unwrap()..];
+            let run = &run[..run.find("OPAQUE").unwrap()];
+            assert!(run.contains(r#" b="1""#), "{path} {fields:?}: {xml}");
+        }
+    }
+}
+
 #[test]
 fn legacy_companions_resolve_paragraph_children_in_navigation_scope() {
     let cell_paragraph = |fragment: &str| {
@@ -349,7 +375,19 @@ fn legacy_companions_resolve_paragraph_children_in_navigation_scope() {
             format!(r#"<v:r xmlns:v="{uri}"><a:t>OPAQUE</a:t></v:r>"#),
         ] {
             let shape = variant("<a:p><a:r>", &format!("<a:p>{fragment}<a:r>"));
+            // A run whose binding decodes to DrawingML is formatted with the
+            // others; any other decoy stays as it is.
+            let check = if uri != "urn:vendor" && fragment.contains("OPAQUE</a:t></v:r>") {
+                decoy_formatted
+            } else {
+                decoy_survives
+            };
             for (legacy, value) in [("align", "center"), ("bold", "true")] {
+                let check = if legacy == "bold" {
+                    check
+                } else {
+                    decoy_survives
+                };
                 for (key, other) in [
                     ("wrap", "false"),
                     ("margin", "3pt"),
@@ -358,7 +396,7 @@ fn legacy_companions_resolve_paragraph_children_in_navigation_scope() {
                     ("textDirection", "vertical90"),
                     ("line", "A1B2C3"),
                 ] {
-                    decoy_survives(
+                    check(
                         &shape,
                         SHAPE,
                         Props::from_wire([(legacy, value), (key, other)]),
@@ -368,11 +406,16 @@ fn legacy_companions_resolve_paragraph_children_in_navigation_scope() {
             }
             let cell = cell_paragraph(&fragment);
             for (legacy, value) in [("align", "center"), ("bold", "true")] {
+                let check = if legacy == "bold" {
+                    check
+                } else {
+                    decoy_survives
+                };
                 for (key, other) in [
                     ("textDirection", "vertical90"),
                     ("border.left", "2pt solid 11AACC"),
                 ] {
-                    decoy_survives(
+                    check(
                         &cell,
                         CELL,
                         Props::from_wire([(legacy, value), (key, other)]),

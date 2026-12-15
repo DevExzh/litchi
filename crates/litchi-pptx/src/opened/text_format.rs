@@ -679,6 +679,11 @@ fn stage_admitted_text_edits(
                 let scope = crate::table::shape::navigation_scope(xml, range.start)?;
                 let fragment = &xml[range.clone()];
                 shape_children(fragment, &root(fragment)?, &scope)?;
+                // Formatting every paragraph and run selects no position:
+                // the rewrite reaches each one, however its binding reads.
+                if edit.properties.text.is_none() {
+                    continue;
+                }
             }
             crate::namespace::positions::check(
                 xml,
@@ -2481,6 +2486,21 @@ fn rewrite_scoped_paragraph(
             guard::Consumed::All,
         )?
     };
+    // Formatting every run of the paragraph includes the runs whose binding
+    // only decodes to DrawingML: a reader that decodes it formats them too.
+    let kids = if run.is_none() && properties.text.is_none() && properties.has_run_properties() {
+        guard::with_decoded(
+            paragraph,
+            &node,
+            &physical,
+            kids,
+            inherited,
+            guard::Namespace::Drawing,
+            &[b"r", b"br", b"fld"],
+        )?
+    } else {
+        kids
+    };
     let scope = child_scope(paragraph, &node, inherited)?;
     let scope = scope.as_deref();
     let mut splices = Splices::new();
@@ -2664,7 +2684,24 @@ fn rewrite_body(
     inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(body)?;
-    let kids = drawing_children(body, &node, inherited)?;
+    let mut kids = drawing_children(body, &node, inherited)?;
+    if paragraph.is_none()
+        && properties.text.is_none()
+        && (properties.has_run_properties() || properties.has_paragraph_properties())
+    {
+        // Every paragraph, including one whose binding only decodes to
+        // DrawingML, as a reader that decodes it sees the body.
+        let physical = children(body, &node)?;
+        kids = guard::with_decoded(
+            body,
+            &node,
+            &physical,
+            kids,
+            inherited,
+            guard::Namespace::Drawing,
+            &[b"p"],
+        )?;
+    }
     let scope = child_scope(body, &node, inherited)?;
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
     let mut splices = Splices::new();

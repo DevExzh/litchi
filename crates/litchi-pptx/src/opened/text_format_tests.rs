@@ -2030,3 +2030,83 @@ fn attribute_and_text_edits_accept_a_unique_encoded_owner() -> Result<()> {
     assert!(matches!(result, Err(Error::Refused(_))));
     Ok(())
 }
+
+/// The slide XML with the deck's first paragraph replaced by `paragraphs`.
+fn with_paragraphs(paragraphs: &str) -> Result<String> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let start = source.find("<a:p>").unwrap();
+    let end = source[start..].find("</a:p>").unwrap() + start + "</a:p>".len();
+    Ok(format!(
+        "{}{paragraphs}{}",
+        &source[..start],
+        &source[end..]
+    ))
+}
+
+#[test]
+fn foreign_namesakes_are_never_edit_targets() -> Result<()> {
+    let xml = with_paragraphs(
+        r#"<a:p><a:r><g:rPr xmlns:g="urn:non-drawing" lang="fr-CA"/><a:t>alpha</a:t></a:r></a:p>"#,
+    )?;
+    for target in [
+        run(0, 0),
+        TextTarget::Paragraph {
+            shape: at(0),
+            paragraph: at(0),
+        },
+    ] {
+        let after = stage(
+            &xml,
+            &[TextAssignment::new(
+                target,
+                TextProperties::default().with_bold(Some(true)),
+            )],
+        )?;
+        // The vendor element stays as it is; the run gains its own block.
+        assert!(
+            after.contains(r#"<a:rPr b="1"/><g:rPr xmlns:g="urn:non-drawing" lang="fr-CA"/>"#),
+            "{after}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn formatting_every_run_reaches_runs_bound_through_a_reference() -> Result<()> {
+    const ENCODED: &str = "http://sche&#109;as.openxmlformats.org/drawingml/2006/main";
+    let bold = TextProperties::default().with_bold(Some(true));
+    let paragraph = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    let xml = with_paragraphs(&format!(
+        r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r><g:r xmlns:g="{ENCODED}"><g:t>beta</g:t></g:r><q:r xmlns:q="urn:vendor"><q:t>gamma</q:t></q:r></a:p>"#
+    ))?;
+    for target in [paragraph, shape_target()] {
+        let after = stage(&xml, &[TextAssignment::new(target, bold)])?;
+        assert!(after.contains(r#"<a:rPr lang="en-US" b="1"/>"#), "{after}");
+        assert!(
+            after.contains(&format!(
+                r#"<g:r xmlns:g="{ENCODED}"><g:rPr b="1"/><g:t>beta</g:t>"#
+            )),
+            "{after}"
+        );
+        // A run in a genuinely foreign namespace is not one.
+        assert!(after.contains(r#"<q:r xmlns:q="urn:vendor"><q:t>gamma</q:t></q:r>"#));
+    }
+    // A paragraph bound through a reference is one of the shape's.
+    let xml = with_paragraphs(&format!(
+        r#"<g:p xmlns:g="{ENCODED}"><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></g:p>"#
+    ))?;
+    let after = stage(&xml, &[TextAssignment::new(shape_target(), bold)])?;
+    assert!(after.contains(r#"<a:rPr lang="en-US" b="1"/>"#), "{after}");
+    // Reapplying the value it already has leaves the slide as it is.
+    let bolded = with_paragraphs(&format!(
+        r#"<a:p><g:r xmlns:g="{ENCODED}"><a:rPr lang="en-US" b="1"/><a:t>alpha</a:t></g:r></a:p>"#
+    ))?;
+    assert_eq!(
+        stage(&bolded, &[TextAssignment::new(shape_target(), bold)])?,
+        bolded
+    );
+    Ok(())
+}
