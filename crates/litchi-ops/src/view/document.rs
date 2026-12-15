@@ -645,8 +645,12 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "pages")]
             Inner::Pages { package, .. } => {
                 let mut writer = SequentialTextWriter::new(output, options);
-                for section in package.sections() {
-                    writer.write_object(TextObjectKind::Paragraph, &section.plain_text())?;
+                let blocks = package.text_blocks().map_err(|error| {
+                    writer
+                        .document_error(pages_error(crate::format::iwork::LeafError::Pages(error)))
+                })?;
+                for block in blocks {
+                    writer.write_object(TextObjectKind::Paragraph, &block)?;
                 }
                 return Ok(writer.finish());
             },

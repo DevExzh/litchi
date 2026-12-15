@@ -979,15 +979,14 @@ impl Package {
     }
 
     /// Render body text, keeping the original markers and including readable
-    /// inline tables, text boxes, notes and header/footer slots. Unsupported
-    /// attachment graphs do not hide the independently readable body.
+    /// inline tables, text boxes, notes and header/footer slots.
     ///
     /// # Errors
     ///
-    /// This infallible projection is retained in a result for uniform
-    /// document-reader ergonomics across formats.
+    /// Malformed references and exhausted resource budgets are reported
+    /// before returning any text.
     pub fn text(&self) -> PackageResult<String> {
-        Ok(self.project_text())
+        self.project_text()
     }
 
     /// Borrow semantic Pages sections in stable source order.
@@ -3698,6 +3697,10 @@ mod tests {
     }
 
     fn body_footnote_package_bytes() -> PackageResult<Vec<u8>> {
+        footnotes_with_storage(101)
+    }
+
+    fn footnotes_with_storage(first_storage: u64) -> PackageResult<Vec<u8>> {
         let body_identifier = 42;
         let root = tp::DocumentArchive {
             body_storage: Some(Reference {
@@ -3741,7 +3744,11 @@ mod tests {
                     kind: Some(tswp::textual_attachment_archive::Kind::KKindFootnoteMark as i32),
                 }),
                 contained_storage: Some(Reference {
-                    identifier: storage_id,
+                    identifier: if reference_id == 100 {
+                        first_storage
+                    } else {
+                        storage_id
+                    },
                     ..Reference::default()
                 }),
                 custom_mark_string: custom_mark.map(str::to_owned),
@@ -4218,6 +4225,17 @@ mod tests {
             over_report_error.io_error().kind(),
             io::ErrorKind::InvalidData
         );
+        Ok(())
+    }
+
+    #[test]
+    fn text_rejects_a_footnote_that_names_itself_as_storage() -> PackageResult<()> {
+        let package = Package::from_bytes(&footnotes_with_storage(100)?)?;
+        assert!(package.body_footnotes().is_err());
+        assert!(matches!(
+            package.text(),
+            Err(PackageError::InvalidFormat(_))
+        ));
         Ok(())
     }
 

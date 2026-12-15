@@ -1582,3 +1582,22 @@ fn page_number_preserves_both_sides_and_other_slots_on_reads() {
     #[cfg(feature = "markdown")]
     check(&litchi_ops::markdown::ToMarkdown::to_markdown(&file).unwrap());
 }
+
+#[test]
+fn streaming_pages_text_includes_tables_and_respects_output_limits() {
+    use litchi_core::TextOutputOptions;
+    let file = read("pages/body-table-read-native.pages");
+    let text = file.text().unwrap();
+    let mut bytes = Vec::new();
+    let report = file
+        .text_to(&mut bytes, TextOutputOptions::default())
+        .unwrap();
+    assert!(text.contains("Alpha\t12.5\tTRUE\t北京"));
+    assert_eq!(bytes, text.as_bytes());
+    assert_eq!(report.bytes_written(), bytes.len() as u64);
+    bytes.clear();
+    let options = TextOutputOptions::new("\n", "\n", text.len() as u64 - 1, 100);
+    let error = file.text_to(&mut bytes, options).unwrap_err();
+    assert!(error.limit().is_some());
+    assert!(bytes.is_empty());
+}

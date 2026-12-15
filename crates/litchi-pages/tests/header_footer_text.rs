@@ -1401,3 +1401,39 @@ fn many_slots_share_the_section_name_and_cached_slice() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn text_rejects_self_referencing_drawable_attachments() -> TestResult {
+    let source = include_bytes!("../../../test-data/iwork/pages/body-table-read-native.pages");
+    let source = rewrite_member(source, DOCUMENT_MEMBER, |archive| {
+        let owner = archive
+            .objects
+            .iter_mut()
+            .find(|object| object.messages.iter().any(|m| m.type_ == 2_003))
+            .unwrap();
+        let index = owner
+            .messages
+            .iter()
+            .position(|m| m.type_ == 2_003)
+            .unwrap();
+        let mut attachment =
+            tswp::DrawableAttachmentArchive::decode(owner.messages[index].data.as_slice())?;
+        attachment.drawable = Some(reference(owner.archive_info.identifier.unwrap()));
+        owner.replace_message_preserving_header(
+            index,
+            RawMessage {
+                type_: 2_003,
+                data: attachment.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&source)?;
+    assert!(package.body_attachments().is_err());
+    assert!(matches!(
+        package.text(),
+        Err(litchi_pages::PackageError::InvalidFormat(_))
+    ));
+    Ok(())
+}
