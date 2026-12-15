@@ -317,6 +317,11 @@ fn layout_emu(text: &str, signed: bool) -> Option<i64> {
     .ok()
 }
 
+/// Test the unscaled JSON decimal before it is rounded to a binary float.
+pub(crate) fn integral_distance(text: &str) -> bool {
+    layout_emu(text, true).is_some()
+}
+
 fn layout_twips(value: &PropValue<'_>, key: &'static str, signed: bool) -> Result<i16> {
     let spec = if signed {
         super::spec::SIGNED_POINTS

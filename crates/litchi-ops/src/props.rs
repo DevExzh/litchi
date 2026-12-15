@@ -1523,6 +1523,26 @@ impl<'de> Deserialize<'de> for Props<'de> {
     }
 }
 
+// Bare Word distances are integers (twips for spacing, EMUs for
+// indentation). If JSON numeric decoding would turn a fractional token
+// into an integer, pass the original spelling to the exact length parser.
+// Other property types and normally representable numbers stay typed.
+#[cfg(feature = "doc")]
+fn length_property<'de, A: MapAccess<'de>>(
+    map: &mut A,
+) -> std::result::Result<PropValue<'de>, A::Error> {
+    let raw = map.next_value::<&'de serde_json::value::RawValue>()?.get();
+    let numeric = matches!(raw.as_bytes().first(), Some(b'-' | b'0'..=b'9'));
+    let integral = !numeric || crate::format::doc::integral_distance(raw);
+    match serde_json::from_str::<PropValue<'de>>(raw) {
+        Ok(PropValue::Number(n)) if !integral && n.fract() == 0.0 => {
+            Ok(PropValue::Text(Cow::Borrowed(raw)))
+        },
+        Err(_) if numeric => Ok(PropValue::Text(Cow::Borrowed(raw))),
+        other => other.map_err(de::Error::custom),
+    }
+}
+
 struct PropsVisitor;
 
 impl<'de> Visitor<'de> for PropsVisitor {
@@ -1541,6 +1561,22 @@ impl<'de> Visitor<'de> for PropsVisitor {
             if key.is_empty() {
                 return Err(de::Error::custom("a property key is empty"));
             }
+            #[cfg(feature = "doc")]
+            let value = if [
+                "spaceBefore",
+                "spaceAfter",
+                "indent",
+                "rightIndent",
+                "firstLineIndent",
+            ]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+            {
+                length_property(&mut map)?
+            } else {
+                map.next_value::<PropValue<'de>>()?
+            };
+            #[cfg(not(feature = "doc"))]
             let value = map.next_value::<PropValue<'de>>()?;
             props.pairs.push((Key::wire(key), value));
         }

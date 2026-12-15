@@ -1,9 +1,9 @@
 use super::{
-    CharacterFormatting, Cursor, File, ParagraphFormatting, body_texts, layout_doc, open_bytes,
-    prop, reopen,
+    CharacterFormatting, Code, Cursor, File, ParagraphFormatting, body_texts, layout_doc,
+    open_bytes, prop, reopen,
 };
 use litchi_doc::{Builder, StyleKind, writer::StyleDefinition};
-use litchi_ops::{BatchMode, Key, Props, create, props};
+use litchi_ops::{BatchMode, Key, Props, batch, create, props};
 
 fn built(mut builder: Builder) -> File {
     let mut bytes = Cursor::new(Vec::new());
@@ -204,6 +204,48 @@ fn direct_character_overrides_are_checked_against_the_proposed_style() {
         assert_eq!(
             edited.set("/body/p[1]", props).unwrap().to_bytes().unwrap(),
             edited.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn bare_json_distances_require_exact_decimal_input() {
+    let file = layout_doc(1, ParagraphFormatting::default());
+    for (key, number) in [
+        ("spaceAfter", "31680.000000000001"),
+        ("spaceBefore", "1e-500"),
+        ("spaceAfter", "-1e-500"),
+        ("indent", "20116800.0000000001"),
+        ("rightIndent", "-1e-500"),
+        ("firstLineIndent", "635.00000000000001"),
+        ("spaceBefore", "20.0000000000000001"),
+    ] {
+        let raw = format!(r#"{{"{key}":{number}}}"#);
+        let props: Props<'_> = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            file.set("/body/p[2]", props).unwrap_err().code(),
+            Code::InvalidValue,
+            "{key} {number}"
+        );
+        let input = format!(r#"[{{"command":"set","path":"/body/p[2]","props":{raw}}}]"#);
+        let items = batch::from_bytes(input.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let owned = items
+            .into_iter()
+            .map(|i| i.into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            file.batch(&owned, BatchMode::Atomic).unwrap_err().code(),
+            Code::InvalidValue,
+            "{key} {number}"
+        );
+    }
+    for (number, expected) in [("5e1", "2.5pt"), ("-0.0", "0pt"), ("31680", "1584pt")] {
+        let raw = format!(r#"{{"spaceAfter":{number}}}"#);
+        let props: Props<'_> = serde_json::from_str(&raw).unwrap();
+        let edited = reopen(&file.set("/body/p[2]", props).unwrap());
+        assert_eq!(
+            prop(&edited, "/body/p[2]", "spaceAfter").as_deref(),
+            Some(expected)
         );
     }
 }

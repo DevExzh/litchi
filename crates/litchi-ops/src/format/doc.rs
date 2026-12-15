@@ -41,6 +41,7 @@ mod spec;
 pub(crate) mod views;
 pub(crate) mod write;
 
+pub(crate) use edit::integral_distance;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::NodeProps;
