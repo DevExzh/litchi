@@ -716,11 +716,12 @@ fn paragraph_layout_replays_without_leaking_into_later_paragraphs() {
     let before = file.to_bytes().unwrap();
     let commit = file
         .edit(|tx| {
+            tx.set("/body/p[1]", props! {Key::wire("align") => "center"})?;
             tx.set(
                 "/body/p[1]",
                 props! {
                     Key::wire("text") => "longer first paragraph",
-                    Key::wire("align") => "center",
+                    Key::wire("align") => "right",
                     Key::wire("spaceBefore") => "12pt",
                     Key::wire("spaceAfter") => "6pt",
                     Key::wire("indent") => "36pt",
@@ -731,13 +732,20 @@ fn paragraph_layout_replays_without_leaking_into_later_paragraphs() {
                     Key::wire("pageBreakBefore") => true,
                 },
             )?;
-            tx.set("/body/p[1]", props! {Key::wire("align") => "right"})?;
             tx.set("/body/p[2]", props! {Key::wire("keepNext") => true})?;
             Ok::<_, litchi_ops::Error>(())
         })
         .unwrap();
     let edited = reopen(commit.file());
     assert_eq!(text(&edited, "/body/p[1]"), "longer first paragraph");
+    // Replacing the text placed it in a separate piece from its mark.
+    assert_eq!(
+        edited
+            .set("/body/p[1]", props! {Key::wire("align") => "center"})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
     assert_eq!(
         prop(&edited, "/body/p[1]", "align").as_deref(),
         Some("right")
@@ -829,4 +837,62 @@ fn paragraph_layout_refuses_invalid_and_ambiguous_assignments_atomically() {
             Some("true")
         );
     }
+}
+
+#[test]
+fn layout_cannot_end_a_paragraph_at_an_internal_piece_boundary() {
+    use litchi_ops::Key;
+    let bytes = include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let path = "/body/p[6]";
+    assert!(text(&file, path).contains("big"));
+    let error = file
+        .set(path, props! {Key::wire("keepLines") => true})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn tracked_character_formatting_blocks_only_intersecting_layout() {
+    use litchi_doc::writer::FormattingRevision;
+    use litchi_ops::Key;
+    let mut writer = litchi_doc::Builder::new();
+    writer.add_paragraph("Start").unwrap();
+    writer
+        .add_paragraph_with_format(
+            "Content",
+            CharacterFormatting {
+                bold: Some(true),
+                formatting_revision: Some(FormattingRevision::new("Alice")),
+                preserved_properties_for_revision: Some(Box::new(CharacterFormatting {
+                    bold: Some(false),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    writer.add_paragraph("Last").unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut bytes).unwrap();
+    let source = bytes.into_inner();
+    let file = open_bytes(source.clone()).unwrap();
+    for path in ["/body/p[2]", "/body > p"] {
+        let error = file
+            .set(path, props! {Key::wire("align")=>"center"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+    assert_eq!(file.to_bytes().unwrap(), source);
+    let edited = reopen(
+        &file
+            .set("/body/p[1]", props! {Key::wire("align")=>"right"})
+            .unwrap(),
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "align").as_deref(),
+        Some("right")
+    );
 }

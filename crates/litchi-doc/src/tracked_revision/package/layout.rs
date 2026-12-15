@@ -1,21 +1,17 @@
 //! Copy-on-write PAPX pages for ordinary paragraph layout changes.
 
 use super::{
-    PLCFBTE_PAPX, PapxRun, Result, RevisionEditor, SectionBounds, align512, append_table_block,
+    PLCFBTE_PAPX, Result, RevisionEditor, SectionBounds, align512, append_table_block,
     build_papx_pages, corrupted, fib_pair, slice, u16_at, u32_at,
 };
 use crate::tracked_revision::codec::{papx_table_state, parse_bte};
 
 impl RevisionEditor {
-    /// Map every character, including the CR, to exclusively owned physical
-    /// ranges. A later story can alias the same bytes even when CPs are
-    /// disjoint. An attached glossary has its own piece table.
-    fn layout_ranges(
-        &self,
-        start: u32,
-        end: u32,
-        before: &[u8],
-    ) -> Result<Option<Vec<(u32, u32)>>> {
+    /// A PAPX boundary inside a piece is interpreted as a paragraph end
+    /// ([MS-DOC] 2.4.2). Require the entire paragraph, including its CR,
+    /// in one piece and one private run. Physical gaps before or after the
+    /// paragraph are safe only when they contain no other live text.
+    fn layout_range(&self, start: u32, end: u32, before: &[u8]) -> Result<Option<(u32, u32)>> {
         if u16_at(&self.word, 8)? != 0 || start >= end || end > self.main_ccp {
             return Ok(None);
         }
@@ -32,25 +28,22 @@ impl RevisionEditor {
         {
             return Ok(None);
         }
-        let mut ranges = self.fc_intervals(start, end)?;
-        ranges.sort_unstable();
-        for &(first, last) in &ranges {
-            let mut at = first;
-            let index = self.papx.partition_point(|run| run.end <= first);
-            for run in &self.papx[index..] {
-                if run.start > at || run.grpprl != before {
-                    return Ok(None);
-                }
-                at = run.end;
-                if at >= last {
-                    break;
-                }
-            }
-            if at < last {
-                return Ok(None);
-            }
+        let spans = self.fc_intervals(start, end)?;
+        let &[(first, last)] = spans.as_slice() else {
+            return Ok(None);
+        };
+        let Some(run) = super::containing_papx(&self.papx, first) else {
+            return Ok(None);
+        };
+        if run.end < last
+            || run.grpprl != before
+            || pieces.iter().any(|&(a, b)| {
+                a < run.end && run.start < b && (a.max(run.start) < first || b.min(run.end) > last)
+            })
+        {
+            return Ok(None);
         }
-        Ok(Some(ranges))
+        Ok(Some((first, last)))
     }
 
     /// Append only the pages intersecting the selected paragraph and a
@@ -71,7 +64,7 @@ impl RevisionEditor {
         if self.section_bounds == SectionBounds::Unchecked {
             super::properties::validate_section_streams(&self.word, &self.table)?;
         }
-        let Some(ranges) = self.layout_ranges(start, end, before)? else {
+        let Some((begin, limit)) = self.layout_range(start, end, before)? else {
             return Ok(false);
         };
         if before == after {
@@ -85,6 +78,16 @@ impl RevisionEditor {
         // physical gap covered by the same run. End that run at the CR
         // or the new formatting can appear on both paragraphs.
         let mut stored = super::parse_papx(&self.word, &self.table)?;
+        // The serialized page can cover padding between appended pieces.
+        // Preserve its original start and split only after the actual mark.
+        super::properties::split_papx(&mut stored, limit);
+        let Some(run) = stored
+            .iter_mut()
+            .find(|run| run.start <= begin && run.end == limit)
+        else {
+            return Ok(false);
+        };
+        run.replace_grpprl(after.to_vec(), papx_table_state(after)?);
         let mut previous_end = None;
         if let Some(previous) = start.checked_sub(1) {
             let (a, b) = self.fc_intervals(previous, start)?[0];
@@ -106,9 +109,9 @@ impl RevisionEditor {
         let mut numbers = Vec::new();
         for (index, window) in bounds.windows(2).enumerate() {
             let (first, last) = (window[0], window[1]);
-            let left = ranges.partition_point(|&(_, b)| b <= first);
-            let right = ranges.partition_point(|&(a, _)| a < last);
-            if left == right && !previous_end.is_some_and(|fc| first < fc && fc < last) {
+            if !(first..last).contains(&begin)
+                && !previous_end.is_some_and(|fc| first < fc && fc < last)
+            {
                 fcs.extend_from_slice(&first.to_le_bytes());
                 numbers
                     .extend_from_slice(&u32_at(plc, (pages.len() + 1 + index) * 4)?.to_le_bytes());
@@ -122,8 +125,7 @@ impl RevisionEditor {
             {
                 return Ok(false);
             }
-            let updated = split_layout(runs, &ranges[left..right], after)?;
-            for page in build_papx_pages(&updated)? {
+            for page in build_papx_pages(runs)? {
                 let pn = u32::try_from(candidate.word.len() / 512)
                     .ok()
                     .filter(|pn| *pn <= 0x003F_FFFF)
@@ -149,42 +151,6 @@ impl RevisionEditor {
         *self = candidate;
         Ok(true)
     }
-}
-
-/// Split at the physical boundaries, leaving each neighbour's PAPX and
-/// paragraph height intact. One paragraph may span several pieces.
-fn split_layout(runs: &[PapxRun], ranges: &[(u32, u32)], after: &[u8]) -> Result<Vec<PapxRun>> {
-    let state = papx_table_state(after)?;
-    let mut output = Vec::new();
-    for run in runs {
-        let mut start = run.start;
-        let index = ranges.partition_point(|&(_, end)| end <= start);
-        for &(a, b) in &ranges[index..] {
-            if a >= run.end {
-                break;
-            }
-            if start < a {
-                let mut left = run.clone();
-                left.start = start;
-                left.end = a;
-                output.push(left);
-            }
-            start = b.min(run.end);
-            output.push(PapxRun::new(
-                a.max(run.start),
-                start,
-                after.to_vec(),
-                state,
-                run.phe,
-            ));
-        }
-        if start < run.end {
-            let mut right = run.clone();
-            right.start = start;
-            output.push(right);
-        }
-    }
-    Ok(output)
 }
 
 #[cfg(test)]
@@ -231,11 +197,38 @@ mod tests {
         alias.start = 4;
         alias.end = 8;
         edit.pieces.push(alias);
-        assert!(edit.layout_ranges(0, 4, &original).unwrap().is_none());
+        assert!(edit.layout_range(0, 4, &original).unwrap().is_none());
         edit.pieces.pop();
         let middle = edit.fc_at_cp(2).unwrap();
         super::super::properties::split_papx(&mut edit.papx, middle);
         edit.papx[0].grpprl.extend_from_slice(&[0x05, 0x24, 1]);
-        assert!(edit.layout_ranges(0, 4, &original).unwrap().is_none());
+        assert!(edit.layout_range(0, 4, &original).unwrap().is_none());
+    }
+    #[test]
+    fn one_papx_run_covering_several_marks_is_never_split_for_one_owner() {
+        let mut writer = crate::Builder::new();
+        for text in ["one", "two", "end"] {
+            writer.add_paragraph(text).unwrap();
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        writer.build().unwrap().write_to(&mut bytes).unwrap();
+        let mut edit = RevisionEditor::open(bytes.into_inner(), Limits::default()).unwrap();
+        edit.papx[0].end = edit.papx.last().unwrap().end;
+        edit.papx.truncate(1);
+        edit.rewrite_papx().unwrap();
+        edit.patch_sizes().unwrap();
+        edit.commit().unwrap();
+        let old = edit.word.clone();
+        let before = edit.paragraph_grpprl(7).unwrap();
+        let mut after = before.clone();
+        after.extend_from_slice(&[0x05, 0x24, 1]);
+        for start in [0, 4, 8] {
+            assert!(
+                !edit
+                    .replace_paragraph_layout(start, start + 4, &before, &after)
+                    .unwrap()
+            );
+            assert_eq!(edit.word, old);
+        }
     }
 }

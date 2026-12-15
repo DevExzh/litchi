@@ -1,9 +1,7 @@
 //! Direct paragraph layout in the PAPX of an ordinary main-story paragraph.
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
-use crate::body_text::{
-    Change, Edit, Error, Refusal, Result, cp_overflow, text_revision_intersects,
-};
+use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
 use crate::parts::pap::{Justification, ParagraphProperties};
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
@@ -209,7 +207,13 @@ impl Edit {
         after: &[u8],
     ) -> Result<()> {
         let end = mark.checked_add(1).ok_or_else(cp_overflow)?;
-        if text_revision_intersects(&self.editor, start, end)? {
+        if self
+            .editor
+            .revisions()
+            .map_err(Error::Invalid)?
+            .iter()
+            .any(|revision| revision.start_cp < end && start < revision.end_cp)
+        {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         // A single-entry page needs two FCs, a BX and a count byte.
