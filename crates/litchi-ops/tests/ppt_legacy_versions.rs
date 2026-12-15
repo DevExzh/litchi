@@ -662,7 +662,16 @@ fn symbol_glyphs_are_read_in_text_and_queries_and_survive_text_exports() {
         let start = s.windows(12).position(|v| v == b"Arial Black\0").unwrap();
         s[start..start + 15].copy_from_slice(b"Monotype Sorts\0");
     });
+    let with_face = |face: &[u8]| {
+        changed_stream("../../test-data/govdocs1/ppt/435894.ppt", "PP40", |s| {
+            let start = s.windows(12).position(|v| v == b"Arial Black\0").unwrap();
+            s[start..start + face.len()].copy_from_slice(face);
+            s[7401..7408].copy_from_slice(b"A\x27\x60\xe1\xf0\xf1\xff");
+        })
+    };
     for (bytes, expected) in [
+        (with_face(b"Symbol\0"), "Α∍\u{f8e5}〈\u{f8ff}〉ÿ"),
+        (with_face(b"SymbolMT\0"), "A'\x60áðñÿ"),
         (sorts, "★❅❁●"),
         (wings, "☼💣🚩"),
         (wingdings95, "☟♏♋●"),
@@ -685,7 +694,8 @@ fn symbol_glyphs_are_read_in_text_and_queries_and_survive_text_exports() {
         #[cfg(feature = "markdown")]
         {
             use litchi_markdown::ToMarkdown as _;
-            assert!(file.to_markdown().unwrap().contains(expected));
+            let escaped = litchi_markdown::escape::text(expected);
+            assert!(file.to_markdown().unwrap().contains(escaped.as_ref()));
         }
         #[cfg(all(feature = "conversion", feature = "odp"))]
         for target in [litchi_core::FileFormat::Pptx, litchi_core::FileFormat::Odp] {

@@ -3,7 +3,7 @@
 
 pub(crate) fn glyphs(face: &str) -> Option<fn(u8) -> char> {
     match face {
-        "Symbol" | "SymbolMT" => Some(symbol),
+        "Symbol" => Some(symbol),
         "Monotype Sorts" => Some(sorts),
         "Zapf Dingbats" => Some(dingbat),
         "Wingdings" => Some(wingding),
@@ -12,7 +12,7 @@ pub(crate) fn glyphs(face: &str) -> Option<fn(u8) -> char> {
 }
 
 fn symbol(byte: u8) -> char {
-    // Adobe Symbol encoding, indexed in glyph order.
+    // Symbol glyph order, retaining the private-use extender and logo.
     const UPPER: &str = "ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ";
     const LOWER: &str = "αβχδεφγηιϕκλμνοπθρστυϖωξψζ";
     const HIGH: &str = concat!(
@@ -20,8 +20,8 @@ fn symbol(byte: u8) -> char {
         "°±″≥×∝∂•÷≠≡≈…⏐⎯↵",
         "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
         "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
-        "◊⟨®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪",
-        "�⟩∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭�",
+        "◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪",
+        "\u{f8ff}〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭ÿ",
     );
     let (table, first) = match byte {
         b'A'..=b'Z' => (UPPER, b'A'),
@@ -29,17 +29,20 @@ fn symbol(byte: u8) -> char {
         0xa0..=0xff => (HIGH, 0xa0),
         b'"' => return '∀',
         b'$' => return '∃',
-        b'\'' => return '∋',
+        b'\'' => return '∍',
         b'*' => return '∗',
         b'-' => return '−',
         b'@' => return '≅',
         b'\\' => return '∴',
         b'^' => return '⊥',
-        0x60 => return '‾',
+        0x60 => return '\u{f8e5}',
         b'~' => return '∼',
         _ => return char::from(byte),
     };
-    table.chars().nth(usize::from(byte - first)).unwrap_or('�')
+    table
+        .chars()
+        .nth(usize::from(byte - first))
+        .unwrap_or_else(|| char::from(byte))
 }
 
 fn dingbat(byte: u8) -> char {
@@ -66,7 +69,7 @@ fn dingbat(byte: u8) -> char {
         0xa1..=0xef | 0xf1..=0xfe => 0x2761 + u32::from(byte - 0xa1),
         _ => return char::from(byte),
     };
-    char::from_u32(value).unwrap_or('�')
+    char::from_u32(value).unwrap_or_else(|| char::from(byte))
 }
 
 /// Wingdings glyph order for printable codes starting at 0x21.

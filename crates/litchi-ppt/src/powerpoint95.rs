@@ -1036,7 +1036,7 @@ impl Decoder {
             // PowerPoint 95 stores the Symbol face in the document code
             // page. Its dingbat faces and the older release use glyph codes.
             self.maps[index] = match (&self.malformed, name.as_ref()) {
-                (Defect::PowerPoint95(_), "Symbol" | "SymbolMT") => None,
+                (Defect::PowerPoint95(_), "Symbol") => None,
                 _ => crate::powerpoint40::symbols::glyphs(&name),
             };
             self.fonts[index] = Some(name);
