@@ -930,16 +930,6 @@ impl<W> ZipArchiveWriter<W> {
         state
     }
 
-    /// Use the fastest Deflate matcher for a single borrowed member.
-    pub(crate) fn take_fast_deflate(&mut self) -> Box<ReusableDeflateState> {
-        let mut state = self
-            .reusable_deflate
-            .take()
-            .unwrap_or_else(|| Box::new(ReusableDeflateState::with_level(1)));
-        state.begin_member_at(1);
-        state
-    }
-
     /// [`Self::take_reusable_deflate`] for an owned (authored) entry, which
     /// compresses at the owned level through the staged protocol.
     fn take_owned_deflate(&mut self) -> Box<ReusableDeflateState> {

@@ -8128,25 +8128,6 @@ impl<W: Write> StreamingArchiveWriter<W> {
         data: &[u8],
         accounting: &mut ZipOperationAccounting,
     ) -> Result<(), Error> {
-        self.write_deflated_member::<false>(name, data, accounting)
-    }
-
-    /// Write a Deflate member using the fastest compression level.
-    /// Subsequent ordinary members retain their default compression.
-    ///
-    /// # Errors
-    /// The same admission, sink and output limits apply as for
-    /// [`Self::write_deflated`].
-    pub fn write_deflated_fast(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
-        self.write_deflated_member::<true>(name, data, &mut ZipOperationAccounting::default())
-    }
-
-    fn write_deflated_member<const FAST: bool>(
-        &mut self,
-        name: &str,
-        data: &[u8],
-        accounting: &mut ZipOperationAccounting,
-    ) -> Result<(), Error> {
         let data_bytes = usize_to_u64(data.len(), "Deflate payload length")?;
         let admission = self.validate_streaming_entry(name)?;
         self.validate_known_payload(data_bytes)?;
@@ -8155,11 +8136,7 @@ impl<W: Write> StreamingArchiveWriter<W> {
         // One compressor serves every Deflate member of this archive: taken
         // before the entry borrows the archive, returned only after the
         // member's final Deflate output succeeded.
-        let mut deflate_state = if FAST {
-            self.archive.take_fast_deflate()
-        } else {
-            self.archive.take_reusable_deflate()
-        };
+        let mut deflate_state = self.archive.take_reusable_deflate();
         let started = self
             .archive
             .new_file(&admission.normalized_name)
@@ -11145,20 +11122,6 @@ mod tests {
             let error = session.read("bad-size").unwrap_err();
             assert_materialized_size_error(error);
             assert_eq!(session.read("valid").unwrap(), VALID);
-        }
-    }
-
-    #[test]
-    fn fast_deflate_can_share_an_archive_with_ordinary_members() {
-        let payload = b"compressed member text ".repeat(4096);
-        let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
-        writer.write_deflated("first", &payload).unwrap();
-        writer.write_deflated_fast("fast", &payload).unwrap();
-        writer.write_deflated("ordinary", &payload).unwrap();
-        let bytes = writer.finish_to_bytes().unwrap();
-        let reader = ArchiveReader::new(&bytes, ArchiveLimits::default()).unwrap();
-        for name in ["first", "fast", "ordinary"] {
-            assert_eq!(reader.read(name).unwrap(), payload);
         }
     }
 
