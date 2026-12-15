@@ -321,10 +321,16 @@ mod numbers {
     fn reads_typed_formula_results_without_losing_expressions() {
         let file = read("numbers/formula-events-native.numbers");
         let cell = "/sheet[1]/table[1]/B4";
-        assert_eq!(prop(&file, cell, "value").as_deref(), Some("Café北京"));
+        assert_eq!(
+            prop(&file, cell, "cachedValue").as_deref(),
+            Some("Café北京")
+        );
+        assert_eq!(prop(&file, cell, "value"), None);
+        assert_eq!(file.query("cell[cachedValue=48.5]").unwrap().count(), 1);
+        assert_eq!(file.query("cell[value=48.5]").unwrap().count(), 0);
         assert_eq!(text(&file, cell), prop(&file, cell, "formula"));
         assert_eq!(
-            prop(&file, "/sheet[1]/table[1]/C4", "value").as_deref(),
+            prop(&file, "/sheet[1]/table[1]/C4", "cachedValue").as_deref(),
             Some("48.5")
         );
         assert!(file.text().unwrap().contains("=SUM(B2:C2)\n48.5"));

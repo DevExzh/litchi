@@ -131,7 +131,7 @@ pub(crate) const CELL_PROPS: &[PropSpec] = &[
     PropSpec::new("type", ValueType::Text),
     writable("value", ValueType::Scalar),
     writable("formula", ValueType::Text),
-    set_only("cachedValue", ValueType::Scalar),
+    writable("cachedValue", ValueType::Scalar),
     clearable_writable("comment", ValueType::Text),
     PropSpec::new("merge", ValueType::Text),
     PropSpec::new("mergeAnchor", ValueType::Bool),
@@ -875,10 +875,11 @@ impl Cells {
         path.push(PathStep::cell(position.column(), position.row()));
         let mut item = super::tree::Item::detached(spec, path.into_boxed_slice(), slot);
         let (kind, value, display) = cell_value(cell.value());
-        // The formula property and the node's text keep the expression.
-        let value = value.or_else(|| {
+        // Keep caches separate so existing value selectors never start
+        // editing the formulas that produced a matching result.
+        let cached = cell.formula_cache().and_then(|result| {
             use litchi_numbers::table::FormulaCachedValue;
-            match cell.formula_cache()? {
+            match result {
                 FormulaCachedValue::Text(s) => text(Some(s)),
                 FormulaCachedValue::Boolean(b) => Some(Value::Bool(*b)),
                 FormulaCachedValue::Number(n)
@@ -902,6 +903,7 @@ impl Cells {
             .prop("type", text(Some(kind)))
             .prop("value", value)
             .prop("formula", formula)
+            .prop("cachedValue", cached)
             .prop("comment", text(comment))
             .prop("merge", region.map(|region| region_ref(*region).into()))
             .prop(
