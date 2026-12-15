@@ -176,6 +176,8 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
             name,
             b"noFill"
                 | b"solidFill"
+                | b"gradFill"
+                | b"pattFill"
                 | b"prstDash"
                 | b"custDash"
                 | b"round"
@@ -186,7 +188,13 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
         ),
         b"custDash" => name == b"ds",
         b"buBlip" => name == b"blip",
-        b"solidFill" | b"highlight" => color(name),
+        // Ordinary gradient and pattern paint. Their extension lists stay
+        // opaque.
+        b"gradFill" => matches!(name, b"gsLst" | b"lin" | b"path" | b"tileRect"),
+        b"gsLst" => name == b"gs",
+        b"path" => name == b"fillToRect",
+        b"pattFill" => matches!(name, b"fgClr" | b"bgClr"),
+        b"solidFill" | b"highlight" | b"gs" | b"fgClr" | b"bgClr" => color(name),
         b"lnSpc" | b"spcBef" | b"spcAft" => matches!(name, b"spcPct" | b"spcPts"),
         b"prstGeom" => name == b"avLst",
         b"avLst" => name == b"gd",
@@ -218,6 +226,12 @@ fn allowed_attribute(name: &[u8], key: &[u8]) -> bool {
         b"ds" => matches!(key, b"d" | b"sp"),
         b"headEnd" | b"tailEnd" => matches!(key, b"type" | b"w" | b"len"),
         b"miter" => key == b"lim",
+        b"gradFill" => matches!(key, b"flip" | b"rotWithShape"),
+        b"gs" => key == b"pos",
+        b"lin" => matches!(key, b"ang" | b"scaled"),
+        b"path" => key == b"path",
+        b"fillToRect" | b"tileRect" => matches!(key, b"l" | b"t" | b"r" | b"b"),
+        b"pattFill" => key == b"prst",
         b"normAutofit" => matches!(key, b"fontScale" | b"lnSpcReduction"),
         b"xfrm" => matches!(key, b"rot" | b"flipH" | b"flipV"),
         b"prstGeom" => key == b"prst",
@@ -286,9 +300,16 @@ fn replacement(
         .as_ref()
         .map(|(bytes, n)| tag(bytes, n))
         .transpose()?;
+    let scope = child_scope(xml, old, inherited)?;
     for attr in tag(xml, old)?.checked_attributes() {
         let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
-        if allowed_attribute(name, attr.key.as_ref()) {
+        if allowed_attribute(name, attr.key.as_ref())
+            || (name == b"blip"
+                && scope.as_deref().is_some_and(|scope| {
+                    let (resolved, local) = scope.resolve_attribute(attr.key);
+                    local.as_ref() == b"embed" && relationship_namespace(&resolved)
+                }))
+        {
             continue;
         }
         if !after.as_ref().is_some_and(|t| {
@@ -315,7 +336,6 @@ fn replacement(
             return Ok(());
         }
     }
-    let scope = child_scope(xml, old, inherited)?;
     let preserved = match retained {
         Some((bytes, ref parent)) => children(bytes, parent)?
             .into_iter()

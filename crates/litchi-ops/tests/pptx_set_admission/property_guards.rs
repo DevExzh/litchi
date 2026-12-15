@@ -475,3 +475,69 @@ fn search_formatting_refuses_text_without_a_decoded_offset_map() {
         assert!(xml.contains("<a:t>Learning </a:t>"), "{xml}");
     }
 }
+
+#[test]
+fn ordinary_gradient_pattern_and_picture_bullet_values_are_replaceable() {
+    let shape_line = |line: &str| {
+        variant(
+            "<a:noFill/></p:spPr>",
+            &format!("<a:noFill/>{line}</p:spPr>"),
+        )
+    };
+    for line in [
+        r#"<a:ln w="12700"><a:gradFill flip="none" rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"><a:tint val="66000"/><a:satMod val="160000"/></a:schemeClr></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:ln>"#,
+        r#"<a:ln><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="000000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path><a:tileRect/></a:gradFill></a:ln>"#,
+        r#"<a:ln><a:pattFill prst="pct80"><a:fgClr><a:srgbClr val="CCECFF"/></a:fgClr><a:bgClr><a:schemeClr val="bg1"/></a:bgClr></a:pattFill></a:ln>"#,
+    ] {
+        let bytes = shape_line(line);
+        for file in owners(&bytes) {
+            let edited = file
+                .set(SHAPE, Props::from_wire([("line", "A123C4")]))
+                .unwrap();
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            assert!(xml.contains(r#"<a:solidFill><a:srgbClr val="A123C4"/></a:solidFill>"#));
+        }
+    }
+    // An extension of the gradient remains opaque.
+    let bytes = shape_line(
+        r#"<a:ln><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="000000"/></a:gs></a:gsLst><a:extLst><a:ext uri="urn:x"><v:keep xmlns:v="urn:vendor">KEEP</v:keep></a:ext></a:extLst></a:gradFill></a:ln>"#,
+    );
+    refused(
+        &bytes,
+        SHAPE,
+        Props::from_wire([("line", "A123C4")]),
+        Code::UnsupportedCapability,
+    );
+    let bullet = |blip: &str| {
+        variant(
+            "<a:p><a:r>",
+            &format!(
+                r#"<a:p><a:pPr xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:buBlip>{blip}</a:buBlip></a:pPr><a:r>"#
+            ),
+        )
+    };
+    for blip in [
+        r#"<a:blip r:embed="rId2"/>"#,
+        r#"<a:blip rel:embed="rId2"/>"#,
+    ] {
+        let bytes = bullet(blip);
+        for file in owners(&bytes) {
+            let edited = file
+                .set(SHAPE, Props::from_wire([("list", "numbered")]))
+                .unwrap();
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            assert!(
+                !xml.contains("buBlip") && xml.contains("buAutoNum"),
+                "{xml}"
+            );
+        }
+    }
+    // A namesake attribute in another namespace is not a relationship.
+    let bytes = bullet(r#"<a:blip xmlns:v="urn:vendor" v:embed="rId2"/>"#);
+    refused(
+        &bytes,
+        SHAPE,
+        Props::from_wire([("list", "numbered")]),
+        Code::UnsupportedCapability,
+    );
+}
