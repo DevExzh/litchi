@@ -1145,16 +1145,24 @@ fn section_splices(
     let mut anchor = None;
     let mut first_pard = None;
     let mut definitions = 0;
+    let mut grouped_reset = false;
     for item in controls {
         if item.name == b"sectd" {
-            if item.grouped {
-                return Err(Error::unsupported_source("grouped RTF section reset"));
-            }
             definitions += 1;
-            anchor.get_or_insert(item.span.end);
+            if item.grouped {
+                // A grouped reset may precede an ordinary paragraph. In
+                // that case edit only the root controls following the group.
+                grouped_reset = true;
+                first_pard = None;
+            } else {
+                anchor.get_or_insert(item.span.end);
+            }
         } else if !item.grouped && item.name == b"pard" {
             first_pard.get_or_insert(item.span.start);
         }
+    }
+    if grouped_reset && definitions != 1 {
+        return Err(Error::unsupported_source("competing RTF section resets"));
     }
     let anchor = anchor.or(first_pard).ok_or(Error::unsupported_source(
         "the RTF section has no \\sectd or paragraph to place page setup at",
@@ -1190,7 +1198,7 @@ fn section_splices(
                     }
                 }
             }
-            if definitions != 1 || starts > 1 || others > 1 {
+            if definitions != 1 || grouped_reset || starts > 1 || others > 1 {
                 return Err(Error::unsupported_source(
                     "RTF page setup requires one unambiguous section definition",
                 ));
@@ -1236,6 +1244,25 @@ fn section_splices(
     Ok(())
 }
 
+/// A root reset replaces all inherited values. Without it, each edited
+/// property must be explicitly defined by the following section. The
+/// candidate verification also checks the resulting values of every section.
+fn independent_section(controls: &[SectionControl<'_>], values: &[SectionValue]) -> bool {
+    let root = |names: &[&[u8]]| {
+        controls
+            .iter()
+            .any(|item| !item.grouped && names.contains(&item.name))
+    };
+    if root(&[b"sectd"]) {
+        return true;
+    }
+    values.iter().all(|value| match value {
+        // Setting pageStart authors both a start number and restart mode.
+        SectionValue::PageStart(_) => root(&[b"pgnstarts"]) && root(&[b"pgnrestart", b"pgncont"]),
+        _ => root(section_control(*value).1),
+    })
+}
+
 /// Resolve a retained section definition through the parser's actual body
 /// boundaries. Inherited sections need not have separate definitions.
 fn section_region<'a, 's>(
@@ -1243,6 +1270,7 @@ fn section_region<'a, 's>(
     layout: &'a SectionSource<'s>,
     bytes: &[u8],
     section: usize,
+    values: &[SectionValue],
 ) -> Result<&'a [SectionControl<'s>], Error> {
     let breaks = &layout.breaks;
     let boundaries = package.raw().section_breaks().collect::<Vec<_>>();
@@ -1282,21 +1310,25 @@ fn section_region<'a, 's>(
     let last = layout
         .controls
         .partition_point(|item| item.span.start < end);
-    // A body break does not necessarily create a projected section.
-    // Only a root reset immediately after this physical break proves
-    // that the next section cannot inherit our changed properties.
+    // A physical break can be inside a run. Closing braces, formatting
+    // controls and skipped destinations do not prevent a later root reset
+    // from taking effect. Never look through a second physical break.
     if let Some(boundary) = breaks.get(next) {
-        let isolated = boundaries
-            .get(next)
-            .is_some_and(|b| b.next_section.is_some())
-            && layout.controls.get(last).is_some_and(|item| {
-                !item.grouped
-                    && item.name == b"sectd"
-                    && bytes
-                        .get(boundary.end..item.span.start)
-                        .is_some_and(|prefix| prefix.trim_ascii().is_empty())
-            });
-        if !isolated {
+        let following_end = breaks.get(next + 1).map_or(usize::MAX, |span| span.start);
+        let following = layout.controls.get(last..).unwrap_or_default();
+        let following = following
+            .split_at(following.partition_point(|item| item.span.start < following_end))
+            .0;
+        let trailing = bytes.get(boundary.end..).is_some_and(|tail| {
+            tail.iter()
+                .all(|byte| byte.is_ascii_whitespace() || *byte == b'}')
+        });
+        if !trailing
+            && (!boundaries
+                .get(next)
+                .is_some_and(|b| b.next_section.is_some())
+                || !independent_section(following, values))
+        {
             return Err(Error::unsupported_source(
                 "the following RTF section can inherit the edited page setup",
             ));
@@ -1424,7 +1456,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
             },
             Mark::SectionValues { section, values } => {
                 let layout = sections.get_or_insert_with(|| SectionSource::collect(&source));
-                let controls = section_region(package, layout, source.bytes(), *section)?;
+                let controls = section_region(package, layout, source.bytes(), *section, values)?;
                 section_splices(&source, controls, values, &mut splices)?;
             },
         }

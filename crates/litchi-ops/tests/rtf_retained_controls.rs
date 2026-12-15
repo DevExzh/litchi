@@ -249,7 +249,7 @@ fn row_controls_must_belong_to_one_flat_prefix() {
 }
 
 #[test]
-fn following_physical_section_needs_its_own_reset() {
+fn following_physical_section_must_not_inherit_edited_values() {
     for following in [
         r"\pard B",
         r"\cols3\pard B",
@@ -438,5 +438,96 @@ fn screen_tips_must_be_last_in_quoted_and_unquoted_switch_orders() {
             }
         }
         assert_eq!(tried, 24);
+    }
+}
+
+#[test]
+fn a_root_reset_after_grouped_breaks_or_an_independent_override_isolates_columns() {
+    for (boundary, columns) in [
+        (r"{\sect}\sectd", "1"),
+        (r"{\i{\b\sect }}\sectd", "1"),
+        (r"\sect{\*\vendor keep}\plain\sectd", "1"),
+        (r"\sect\cols4", "4"),
+        (r"\sect\pgwsxn12960\cols4", "4"),
+    ] {
+        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A{boundary}\pard B\par}}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let edited = file
+            .set(SECTION, Props::new().with(Key::wire("columns"), 3))
+            .unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        assert_eq!(
+            bytes,
+            input.replacen(r"\cols2", r"\cols3", 1).as_bytes(),
+            "{boundary}"
+        );
+        let reopened = open_bytes(bytes).unwrap();
+        check(&reopened, SECTION, "columns", "3");
+        check(&reopened, "/section[2]", "columns", columns);
+    }
+}
+
+#[test]
+fn each_requested_section_property_needs_independent_following_controls() {
+    let props = || {
+        Props::new()
+            .with(Key::wire("columns"), 3)
+            .with(Key::wire("pageWidth"), "20.32cm")
+    };
+    for following in [
+        r"\cols4",
+        r"\pgwsxn12000",
+        r"{\cols4}\pgwsxn12000",
+        r"\cols4{\*\opaque\pgwsxn12000}",
+        r"\pard B\sect\sectd",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A\sect{following}\pard B\par}}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let err = file.set(SECTION, props()).unwrap_err();
+        assert_eq!(
+            err.code(),
+            litchi_ops::Code::UnsupportedCapability,
+            "{following}"
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+    let file =
+        open_bytes(br"{\rtf1\ansi\sectd\cols2\pard A\sect\pgwsxn12240\cols4\pard B\par}".to_vec())
+            .unwrap();
+    let edited = file.set(SECTION, props()).unwrap();
+    let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+    check(&reopened, SECTION, "pageWidth", "20.32cm");
+    check(&reopened, "/section[2]", "pageWidth", "21.59cm");
+    check(&reopened, "/section[2]", "columns", "4");
+}
+
+#[test]
+fn producer_section_edits_leave_the_following_layout_unchanged() {
+    for (relative, expected) in [
+        (
+            "libreoffice-core/sw/qa/extras/ooxmlexport/data/tdf141173_missingFrames.rtf",
+            "1",
+        ),
+        (
+            "libreoffice-core/sw/qa/extras/rtfexport/data/fdo55504-1-min.rtf",
+            "1",
+        ),
+        ("microsoft-office/word/word-tables-layout.rtf", "2"),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(relative);
+        let source = std::fs::read(path).unwrap();
+        let file = open_bytes(source.clone()).unwrap();
+        let edited = file
+            .set(SECTION, Props::new().with(Key::wire("columns"), 3))
+            .unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        let boundary = source.windows(6).position(|s| s == br"\sect ").unwrap();
+        assert!(bytes.ends_with(&source[boundary..]), "{relative}");
+        let reopened = open_bytes(bytes).unwrap();
+        check(&reopened, SECTION, "columns", "3");
+        check(&reopened, "/section[2]", "columns", expected);
+        assert_eq!(file.text().unwrap(), reopened.text().unwrap());
     }
 }
