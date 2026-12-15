@@ -1038,12 +1038,38 @@ fn open_package_file(path: &Path) -> Result<(File, FileSnapshot)> {
         options
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
     }
-    let file = options.open(path)?;
+    let opened = options.open(path);
+    #[cfg(target_os = "linux")]
+    let opened = match opened {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+            // Wait out a write lease on the pinned regular file. Preserve
+            // the bundle's refusal of symlinks even during a lease break.
+            let pinned = options
+                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+                .open(path)?;
+            if !pinned.metadata()?.is_file() {
+                return Err(Error::SourceChanged);
+            }
+            File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        },
+        result => result,
+    };
+    let file = opened?;
     let before = FileSnapshot::from_metadata(&file.metadata()?);
     if !before.is_regular_file() {
         return Err(Error::InvalidFormat(
             "iWork source path is not a regular file".to_owned(),
         ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: file owns the descriptor. O_NONBLOCK is the only mutable
+        // status flag requested above, and F_SETFL takes an integer mask.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, 0) } == -1 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
     }
     Ok((file, before))
 }
@@ -2992,6 +3018,22 @@ mod tests {
         invalid.set_position(4);
         assert_eq!(reader(&mut invalid, Limits::default()).unwrap(), None);
         assert_eq!(invalid.position(), 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn package_files_resume_blocking_io_after_admission() -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+
+        let temp = Temp::new()?;
+        let path = temp.0.join("Document.iwa");
+        fs::write(&path, b"regular")?;
+        let (file, _) = open_package_file(&path).unwrap();
+        // SAFETY: F_GETFL inspects the descriptor owned by file.
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0);
+        assert_eq!(flags & libc::O_NONBLOCK, 0);
+        Ok(())
     }
 
     #[cfg(unix)]
