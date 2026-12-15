@@ -19,6 +19,8 @@
 
 | Feature | Status | Read | Write |
 |---|---|---|---|
+| Plain text with tables, inline text boxes, footnotes, headers and footers | 🟡 | 🟡 | N/A |
+| Markdown with anchored tables and text boxes | 🟡 | 🟡 | N/A |
 | Body and section text (one plain-text splice per transaction) | 🟡 | ✅ | 🟡 |
 | Section settings | 🟡 | ✅ | 🟡 |
 | Section name and pagination settings | 🟡 | ✅ | 🟡 |
