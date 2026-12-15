@@ -26,8 +26,53 @@ use litchi_core::edit::RefusalKind;
 use litchi_ole_common::property_set::{
     PropertySetReader, Section, Stream, USER_DEFINED_PROPERTIES_FMTID,
 };
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::Arc;
+
+impl Reader<Cursor<Vec<u8>>> {
+    pub(crate) fn from_memory(
+        ole_file: OleFile<Cursor<Vec<u8>>>,
+        options: OpenOptions<'_>,
+    ) -> Result<std::result::Result<Self, OleFile<Cursor<Vec<u8>>>>> {
+        Self::open_with_password_handoff(ole_file, options, |reader| {
+            // The globals parser mutates the reader. Copy just that prefix,
+            // then lend the unchanged Workbook bytes to each worksheet parser.
+            // Fragmented streams and FILEPASS still need the normal buffer.
+            if reader.ole_file.file_size() >= 64 * 1024
+                && let Some(range) = reader.ole_file.contiguous_stream_range(&["Workbook"])
+                && let Some(globals) =
+                    plain_globals(&reader.ole_file.get_ref().get_ref()[range.clone()])
+            {
+                let mut prefix = Vec::new();
+                prefix
+                    .try_reserve_exact(globals.len())
+                    .map_err(|_| Error::Allocation("reading workbook globals"))?;
+                prefix.extend_from_slice(globals);
+                return reader.parse_workbook_data(
+                    &options,
+                    CellDecoding::Every,
+                    prefix,
+                    Some(&|source| &source.get_ref()[range.clone()]),
+                );
+            }
+            reader.parse_workbook(&options, CellDecoding::Every)
+        })
+    }
+}
+
+/// A complete unencrypted globals prefix. If framing or admission fails,
+/// let the regular reader report the original error in its usual order.
+fn plain_globals(stream: &[u8]) -> Option<&[u8]> {
+    for record in Records::new(stream, litchi_biff::Limits::default()).ok()? {
+        let record = record.ok()?;
+        match record.kind().get() {
+            0x002f => return None, // FILEPASS
+            0x000a => return stream.get(..record.offset() + record.encoded().len()),
+            _ => {},
+        }
+    }
+    None
+}
 
 impl<R: Read + Seek> Reader<R> {
     pub(super) fn empty(ole_file: OleFile<R>, source_limits: SourceLimits) -> Self {
@@ -152,12 +197,22 @@ impl<R: Read + Seek> Reader<R> {
         ole_file: OleFile<R>,
         options: OpenOptions<'_>,
     ) -> Result<std::result::Result<Self, OleFile<R>>> {
+        Self::open_with_password_handoff(ole_file, options, |reader| {
+            reader.parse_workbook(&options, CellDecoding::Every)
+        })
+    }
+
+    fn open_with_password_handoff(
+        ole_file: OleFile<R>,
+        options: OpenOptions<'_>,
+        parse: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<std::result::Result<Self, OleFile<R>>> {
         let source_limits = options.source_limits_value();
         Self::validate_ole_file(&ole_file, source_limits)?;
         let mut workbook = Self::empty(ole_file, source_limits);
 
         workbook.xml_map = crate::xml_map::parse_stream_if_present(&mut workbook.ole_file)?;
-        match workbook.parse_workbook(&options, CellDecoding::Every) {
+        match parse(&mut workbook) {
             Ok(()) => Ok(Ok(workbook)),
             Err(Error::PasswordRequired) => Ok(Err(workbook.ole_file)),
             Err(error) => Err(error),
@@ -201,6 +256,16 @@ impl<R: Read + Seek> Reader<R> {
             .ole_file
             .open_stream(&["Workbook"])
             .or_else(|_| self.ole_file.open_stream(&["Book"]))?;
+        self.parse_workbook_data(options, cells, workbook_data, None)
+    }
+
+    fn parse_workbook_data(
+        &mut self,
+        options: &OpenOptions<'_>,
+        cells: CellDecoding<'_>,
+        workbook_data: Vec<u8>,
+        borrowed_stream: Option<&dyn Fn(&R) -> &[u8]>,
+    ) -> Result<()> {
         let (workbook_data, encryption) =
             prepare_workbook_stream_with_state(workbook_data, options.password_value())?;
         self.encryption = encryption;
@@ -283,8 +348,10 @@ impl<R: Read + Seek> Reader<R> {
             if bound_sheet.sheet_type != crate::records::SheetType::WorkSheet {
                 continue;
             }
+            let stream = borrowed_stream
+                .map_or(workbook_data.as_slice(), |get| get(self.ole_file.get_ref()));
             match self.parse_worksheet_decoding(
-                &workbook_data,
+                stream,
                 sheet_index,
                 bound_sheet,
                 &encoding,
@@ -830,6 +897,15 @@ mod source_limit_tests {
     use litchi_cfb::{OleFile, OleWriter};
     use std::io::{Cursor, Read, Seek, SeekFrom};
     use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+
+    #[test]
+    fn only_complete_clear_globals_are_eligible_for_borrowing() {
+        let globals = [9, 8, 2, 0, 0, 6, 10, 0, 0, 0];
+        let bytes = [globals.as_slice(), &[9, 8, 0, 0]].concat();
+        assert_eq!(super::plain_globals(&bytes), Some(globals.as_slice()));
+        assert!(super::plain_globals(&globals[..9]).is_none());
+        assert!(super::plain_globals(&[47, 0, 0, 0, 10, 0, 0, 0]).is_none());
+    }
 
     fn limits(input: usize, entry: usize, aggregate: usize) -> SourceLimits {
         SourceLimits::builder()

@@ -306,8 +306,22 @@ impl Grid {
     pub(crate) fn cell(&mut self, r: u32, c: u32, text: impl fmt::Display) -> Result<()> {
         let start = self.arena.text.len();
         write!(self.arena, "{text}").map_err(byte_limit)?;
-        let end = self.arena.text.len();
-        if start == end {
+        self.record(r, c, start..self.arena.text.len())
+    }
+
+    #[cfg(feature = "xls")]
+    fn repeat(&mut self, r: u32, c: u32, range: Range<usize>) -> Result<()> {
+        // Reusing display text must charge exactly the bytes that formatting
+        // it again would have written, even under a tight Markdown limit.
+        if range.len() > self.arena.remaining() {
+            return Err(byte_limit(fmt::Error));
+        }
+        self.arena.max -= range.len();
+        self.record(r, c, range)
+    }
+
+    fn record(&mut self, r: u32, c: u32, range: Range<usize>) -> Result<()> {
+        if range.is_empty() {
             return Ok(());
         }
         let coordinate = Rectangle {
@@ -317,7 +331,7 @@ impl Grid {
             end_c: c,
         };
         self.bounds.get_or_insert(coordinate).include(coordinate)?;
-        self.cells.push(((r, c), start..end));
+        self.cells.push(((r, c), range));
         Ok(())
     }
 
@@ -332,11 +346,14 @@ impl Grid {
 
 #[cfg(feature = "xls")]
 fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
-    use litchi_core::sheet::Cell as _;
+    use litchi_core::sheet::{Cell as _, CellValue};
     use litchi_xls::sheet_features::{DrawingKind, FeatureSet};
     let package = file.owner();
     let reader = package.reader_ref()?;
     let styles = reader.formatting();
+    // The XF table is common to every sheet. Keep a bounded direct lookup
+    // for the low indices and resolve higher ones through the same table.
+    let mut codes = [None; 64];
     let date_1904 = matches!(reader.date_system(), litchi_xls::DateSystem::Excel1904);
     let mut chart_counts = vec![0; reader.sheets().len()];
     let chart_inventory = (|| -> Result<()> {
@@ -362,14 +379,38 @@ fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
         };
         let sheet = reader.xls_worksheet(index)?;
         let mut grid = book.grid();
-        for cell in sheet.stored_cells() {
-            let code = crate::view::sheet::display::xls(styles, cell.xf_index());
+        let mut last_number: Option<(u16, u64, Range<usize>)> = None;
+        sheet.visit_stored_cells(|view| {
+            let litchi_xls::worksheet::StoredCellView::Cell(cell) = view else {
+                return Ok(());
+            };
+            let xf = cell.xf_index();
+            if matches!(cell.value(), CellValue::Empty) {
+                return Ok(());
+            }
+            if let CellValue::Float(value) = cell.value()
+                && let Some((prev_xf, bits, range)) = &last_number
+                && *prev_xf == xf
+                && *bits == value.to_bits()
+            {
+                return grid.repeat(cell.row(), cell.column(), range.clone());
+            }
+            let resolve = || crate::view::sheet::display::xls(styles, xf);
+            let code = match codes.get_mut(usize::from(xf)) {
+                Some(slot) => *slot.get_or_insert_with(resolve),
+                None => resolve(),
+            };
+            let start = grid.arena.text.len();
             grid.cell(
                 cell.row(),
                 cell.column(),
                 litchi_sheet::number_format::display(cell.value(), code, date_1904),
             )?;
-        }
+            if let CellValue::Float(value) = cell.value() {
+                last_number = Some((xf, value.to_bits(), start..grid.arena.text.len()));
+            }
+            Ok(())
+        })?;
         for m in sheet.merged_cells() {
             grid.merge(
                 m.first_row.into(),
@@ -416,6 +457,28 @@ impl Book<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "xls")]
+    #[test]
+    fn repeated_display_text_counts_toward_the_sheet_budget() -> Result<()> {
+        let options = MarkdownOptions::new();
+        let book = Book {
+            options: &options,
+            out: Limited::new(7),
+        };
+        let mut grid = book.grid();
+        grid.cell(1, 1, "123")?;
+        grid.repeat(1, 2, 0..3)?;
+        grid.cell(1, 3, "4")?;
+        assert_eq!(grid.arena.text, "1234");
+        assert_eq!(grid.cells[1], ((1, 2), 0..3));
+        assert_eq!(
+            grid.repeat(1, 4, 0..3).unwrap_err().code(),
+            Code::LimitExceeded
+        );
+        assert_eq!(grid.cells.len(), 3);
+        Ok(())
+    }
 
     #[test]
     fn cell_display_and_workbook_tables_agree_on_both_open_routes() -> Result<()> {

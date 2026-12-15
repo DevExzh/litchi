@@ -1210,6 +1210,48 @@ impl From<OleError> for litchi_core::Error {
     }
 }
 
+impl OleFile<io::Cursor<Vec<u8>>> {
+    /// The absolute byte range of a stream stored in one complete FAT run.
+    ///
+    /// On success the range indexes the original bytes in the retained
+    /// cursor and the cursor advances as for [`Self::open_stream`]. Returns
+    /// `None` for mini streams, fragmented or truncated runs, or when the
+    /// stream cannot be validated. Use [`Self::open_stream`] in that case
+    /// to read the stream or obtain its error.
+    pub fn contiguous_stream_range(&mut self, path: &[&str]) -> Option<Range<usize>> {
+        let entry = self.find_entry(path).ok()?;
+        if entry.entry_type != STGTY_STREAM || entry.is_minifat {
+            return None;
+        }
+        self.ensure_stream_readable(entry.sid, path).ok()?;
+        let (start, size) = (entry.start_sector, entry.size);
+        let mut chain = EndChainScratch::default();
+        let (sectors, size) = self.fat_sectors(&mut chain, start, size).ok()?;
+        let mut range = None;
+        visit_sector_runs(
+            sectors,
+            self.sector_size,
+            self.file_size,
+            size,
+            |position, _, requested| {
+                if requested == size
+                    && self.present_sector_bytes(position, requested) == size
+                    && let Ok(start) = usize::try_from(position)
+                    && let Some(end) = start.checked_add(size)
+                    && end <= self.reader.get_ref().len()
+                {
+                    range = Some(start..end);
+                }
+                Ok(())
+            },
+        )
+        .ok()?;
+        let range = range?;
+        self.reader.set_position(range.end as u64);
+        Some(range)
+    }
+}
+
 impl<R: Read + Seek> OleFile<R> {
     /// Borrows the reader retained by this parsed CFB view.
     ///
@@ -3304,6 +3346,24 @@ impl<R: Read + Seek> OleFile<R> {
         start_sector: u32,
         declared_size: u64,
     ) -> Result<Vec<u8>, OleError> {
+        let (sectors, size) = self.fat_sectors(chain, start_sector, declared_size)?;
+        // Allocate only the declared stream size. A valid chain may contain
+        // unused sectors after the logical end, and a corrupt file must not
+        // turn those into an avoidable allocation.
+        let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
+
+        // Batch read contiguous sectors
+        self.read_sectors_batched(sectors, &mut data)?;
+
+        Ok(data)
+    }
+
+    fn fat_sectors<'a>(
+        &self,
+        chain: &'a mut EndChainScratch,
+        start_sector: u32,
+        declared_size: u64,
+    ) -> Result<(&'a [u32], usize), OleError> {
         chain.collect(&self.fat, start_sector, "FAT")?;
         let sectors = chain.sectors();
         let size = usize::try_from(declared_size)
@@ -3315,15 +3375,7 @@ impl<R: Read + Seek> OleFile<R> {
             ));
         }
 
-        // Allocate only the declared stream size. A valid chain may contain
-        // unused sectors after the logical end, and a corrupt file must not
-        // turn those into an avoidable allocation.
-        let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
-
-        // Batch read contiguous sectors
-        self.read_sectors_batched(&sectors[..required_sectors], &mut data)?;
-
-        Ok(data)
+        Ok((&sectors[..required_sectors], size))
     }
 
     /// Read multiple sectors with batching optimization
@@ -6231,6 +6283,28 @@ mod tests {
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
             unreadable_streams: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn contiguous_ranges_require_a_complete_readable_chain() {
+        let file = |fat, len| {
+            synthetic_range_file(vec![7; len], fat, vec![], vec![], 0, "Data", 0, 600, false)
+        };
+        let mut contiguous = file(vec![1, ENDOFCHAIN], 1536);
+        let range = contiguous.contiguous_stream_range(&["Data"]).unwrap();
+        assert_eq!(range, 512..1112);
+        let position = contiguous.get_ref().position();
+        let data = contiguous.open_stream(&["Data"]).unwrap();
+        assert_eq!(contiguous.get_ref().position(), position);
+        assert_eq!(contiguous.get_ref().get_ref()[range], data);
+        for mut other in [
+            file(vec![1, ENDOFCHAIN], 1030),
+            file(vec![2, FREESECT, ENDOFCHAIN], 2048),
+            file(vec![1, 0], 1536),
+            file(vec![ENDOFCHAIN], 1536),
+        ] {
+            assert!(other.contiguous_stream_range(&["Data"]).is_none());
         }
     }
 
