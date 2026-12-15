@@ -309,7 +309,7 @@ impl Grid {
         self.record(r, c, start..self.arena.text.len())
     }
 
-    #[cfg(feature = "xls")]
+    #[cfg(any(feature = "xls", feature = "xlsb"))]
     fn repeat(&mut self, r: u32, c: u32, range: Range<usize>) -> Result<()> {
         // Reusing display text must charge exactly the bytes that formatting
         // it again would have written, even under a tight Markdown limit.
@@ -340,6 +340,50 @@ impl Grid {
             return Err(cell_limit());
         }
         self.merges.push(Rectangle { r, c, end_r, end_c });
+        Ok(())
+    }
+}
+
+/// XLSB stores a style index alongside each number. A sheet has a single
+/// date system and one resolved display code per style. Reuse the arena
+/// ranges of repeated numbers, including when rows alternate between styles.
+#[cfg(feature = "xlsb")]
+#[derive(Default)]
+pub(crate) struct NumberCache {
+    entries: [Option<(u32, u64, Range<usize>)>; 32],
+}
+
+#[cfg(feature = "xlsb")]
+impl NumberCache {
+    pub(crate) fn cell(
+        &mut self,
+        grid: &mut Grid,
+        position: (u32, u32),
+        style: u32,
+        value: &litchi_core::sheet::CellValue,
+        code: &str,
+        date_1904: bool,
+    ) -> Result<()> {
+        let (row, col) = position;
+        let display = litchi_sheet::number_format::display(value, code, date_1904);
+        let litchi_core::sheet::CellValue::Float(number) = value else {
+            return grid.cell(row, col, display);
+        };
+        let bits = number.to_bits();
+        // Mix the exponent and high mantissa as well as the low bits so
+        // whole numbers do not all select the same entry.
+        let hash = bits ^ (bits >> 32) ^ (bits >> 48) ^ u64::from(style);
+        let index = hash as usize % self.entries.len();
+        let slot = &mut self.entries[index];
+        if let Some((previous_style, previous_bits, range)) = slot
+            && *previous_style == style
+            && *previous_bits == bits
+        {
+            return grid.repeat(row, col, range.clone());
+        }
+        let start = grid.arena.text.len();
+        grid.cell(row, col, display)?;
+        *slot = Some((style, bits, start..grid.arena.text.len()));
         Ok(())
     }
 }
@@ -457,6 +501,50 @@ impl Book<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "xlsb")]
+    #[test]
+    fn repeated_xlsb_numbers_preserve_format_and_consume_the_full_budget() -> Result<()> {
+        use litchi_core::sheet::CellValue::Float;
+        let options = MarkdownOptions::new();
+        let book = Book {
+            options: &options,
+            out: Limited::new(11),
+        };
+        let mut grid = book.grid();
+        let mut cache = NumberCache::default();
+        cache.cell(&mut grid, (0, 0), 1, &Float(0.5), "0.00", false)?;
+        cache.cell(&mut grid, (0, 1), 2, &Float(0.5), "0%", false)?;
+        cache.cell(&mut grid, (0, 2), 1, &Float(0.5), "0.00", false)?;
+        assert_eq!(grid.arena.text, "0.5050%");
+        assert_eq!(grid.cells[0].1, grid.cells[2].1);
+        assert_eq!(grid.arena.remaining(), 0);
+        let error = cache
+            .cell(&mut grid, (0, 3), 1, &Float(0.5), "0.00", false)
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert_eq!(grid.cells.len(), 3);
+        Ok(())
+    }
+
+    #[cfg(feature = "xlsb")]
+    #[test]
+    fn xlsb_number_cache_collisions_do_not_replace_cell_values() -> Result<()> {
+        use litchi_core::sheet::CellValue::Float;
+        let options = MarkdownOptions::new();
+        let mut book = Book {
+            options: &options,
+            out: Limited::new(256),
+        };
+        let mut grid = book.grid();
+        let mut cache = NumberCache::default();
+        for (row, value) in [(0, 1.0), (1, 4.0), (2, 1.0)] {
+            cache.cell(&mut grid, (row, 0), 1, &Float(value), "0.0", false)?;
+        }
+        book.table(grid)?;
+        assert_eq!(book.out.text, "| 1.0 |\n|----------|\n| 4.0 |\n| 1.0 |\n\n");
+        Ok(())
+    }
 
     #[cfg(feature = "xls")]
     #[test]

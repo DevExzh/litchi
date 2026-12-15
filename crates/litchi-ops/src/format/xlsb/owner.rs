@@ -658,6 +658,7 @@ impl Xlsb {
                 }
                 let read = handle.grid_read()?;
                 let mut grid = book.grid();
+                let mut numbers = crate::markdown::workbook::NumberCache::default();
                 for cell in read.leaf.cells_in(litchi_sheet::Rect::ALL)? {
                     if matches!(cell.value(), litchi_core::sheet::CellValue::Empty) {
                         continue;
@@ -678,10 +679,13 @@ impl Xlsb {
                             },
                         }
                     };
-                    grid.cell(
-                        cell.row(),
-                        cell.column(),
-                        litchi_sheet::number_format::display(cell.value(), code, date_1904),
+                    numbers.cell(
+                        &mut grid,
+                        (cell.row(), cell.column()),
+                        cell.style_id(),
+                        cell.value(),
+                        code,
+                        date_1904,
                     )?;
                 }
                 for m in read.leaf.worksheet().merged_cells() {
