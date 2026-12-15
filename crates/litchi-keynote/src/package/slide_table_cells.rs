@@ -2003,6 +2003,27 @@ mod tests {
     use litchi_iwa_common::table::cell::value::Value;
 
     #[test]
+    fn projection_preserves_unsupported_corrupt_and_limit_categories() {
+        use crate::ReadError;
+        assert!(matches!(
+            projection_error(Error::UnsupportedSource),
+            ReadError::UnsupportedTable
+        ));
+        assert!(matches!(
+            projection_error(Error::InvalidSource),
+            ReadError::InvalidFormat(_)
+        ));
+        assert!(matches!(
+            projection_error(limit_error(LimitKind::References, 9, 8)),
+            ReadError::PayloadLimit {
+                observed: 9,
+                maximum: 8,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn native_slide_table_read_resolves_values_comments_and_empty_replies() {
         let source =
             include_bytes!("../../../../test-data/iwork/keynote/slide-table-read-native.key");

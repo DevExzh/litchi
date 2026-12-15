@@ -1437,3 +1437,31 @@ fn text_rejects_self_referencing_drawable_attachments() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn retained_header_text_is_charged_once_per_slot_before_publication() -> TestResult {
+    use litchi_pages::{OpenOptions, PackageError, SemanticLimits};
+    let bytes = build_fixture()?;
+    let package = Package::from_bytes(&bytes)?;
+    let total = "AlphaBetaIntroAppendix".len()
+        + package
+            .header_footer_regions()?
+            .iter()
+            .map(|r| r.text_bytes())
+            .sum::<usize>();
+    let open = |limit| -> TestResult<Package> {
+        let limits = SemanticLimits::builder().max_text_bytes(limit)?.build()?;
+        Ok(Package::from_bytes_with_options(
+            &bytes,
+            OpenOptions::new().semantic_limits(limits),
+        )?)
+    };
+    assert_eq!(open(total)?.header_footer_regions()?.len(), 12);
+    let short = open(total - 1)?;
+    assert!(matches!(
+        short.header_footer_regions(),
+        Err(PackageError::Limit { .. })
+    ));
+    assert!(short.text().is_err());
+    Ok(())
+}

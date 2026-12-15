@@ -942,6 +942,15 @@ impl package_metadata_codec::PackageMetadataVisitor for MetadataMatch<'_> {
 fn region_error(error: Error) -> PackageError {
     match error {
         Error::Limit {
+            kind: LimitKind::TextBytes,
+            observed,
+            maximum,
+        } => PackageError::Limit {
+            kind: crate::SemanticLimitKind::TextBytes.into(),
+            observed,
+            maximum,
+        },
+        Error::Limit {
             observed, maximum, ..
         } => PackageError::PayloadLimit {
             observed: usize::try_from(observed).unwrap_or(usize::MAX),
@@ -970,7 +979,8 @@ impl Package {
             return Ok(regions);
         }
         let mut budget = TransactionBudget::new(self).map_err(region_error)?;
-        let records = discover_slots(self, &mut budget, true).map_err(region_error)?;
+        let records =
+            discover_slots(self, &mut budget, SlotUse::Projection).map_err(region_error)?;
         budget
             .charge(
                 LimitKind::RetainedBytes,
@@ -1303,15 +1313,22 @@ fn discover_slots_with_budget(
     source: &Package,
     budget: &mut TransactionBudget,
 ) -> Result<Vec<SlotRecord>, Error> {
-    discover_slots(source, budget, false)
+    discover_slots(source, budget, SlotUse::Edit)
 }
 
-/// Discover every rooted slot; `allow_markers` admits slot text holding
-/// attachment markers (for the families that own those attachments).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotUse {
+    Projection,
+    Edit,
+    Attachment,
+}
+
+/// Plain text edits must refuse structural markers. Both display reads and
+/// the native attachment owner can retain them.
 fn discover_slots(
     source: &Package,
     budget: &mut TransactionBudget,
-    allow_markers: bool,
+    usage: SlotUse,
 ) -> Result<Vec<SlotRecord>, Error> {
     charge_catalog_census(source, budget)?;
     let section_ids = rooted_section_ids(source, budget)?;
@@ -1351,6 +1368,17 @@ fn discover_slots(
             .copied()
             .flatten()
             .ok_or(Error::InvalidSource)
+    };
+    let mut retained_text = if usage == SlotUse::Projection {
+        source
+            .sections()
+            .iter()
+            .try_fold(0usize, |total, section| {
+                total.checked_add(section.checked_retained_text_len()?)
+            })
+            .ok_or(Error::InvalidSource)?
+    } else {
+        0
     };
     let mut records = Vec::new();
     for (section_index, section_id) in section_ids.into_iter().enumerate() {
@@ -1438,6 +1466,17 @@ fn discover_slots(
                         return Err(Error::Refused(Refusal::UnsupportedDependency));
                     }
                     budget.charge_text_validation(payload.len(), validation)?;
+                    if usage == SlotUse::Projection {
+                        retained_text = retained_text.saturating_add(validation.utf8_len());
+                        let maximum = source.state.semantic_limits.max_text_bytes();
+                        if retained_text > maximum {
+                            return Err(Error::Limit {
+                                kind: LimitKind::TextBytes,
+                                observed: retained_text as u64,
+                                maximum: maximum as u64,
+                            });
+                        }
+                    }
                     budget.charge_text_allocation(validation)?;
                     let residual = residual_storage_limits(limits, budget)?;
                     let decoded = litchi_iwa_text_wire::decode_storage(payload, residual)
@@ -1447,7 +1486,7 @@ fn discover_slots(
                     }
                     budget.charge_text_validation(payload.len(), decoded.validation())?;
                     let text = decoded.into_storage().into_text();
-                    if !allow_markers {
+                    if usage == SlotUse::Edit {
                         validate_authored(&text)?;
                     }
                     let public = HeaderFooterSelector::new(
@@ -2905,7 +2944,7 @@ pub(crate) fn header_footer_storage(
         selector.kind(),
         selector.slot_index(),
     );
-    let records = discover_slots(source, &mut budget, true)?;
+    let records = discover_slots(source, &mut budget, SlotUse::Attachment)?;
     Ok(select_record(&records, canonical, &mut budget)?
         .resolved
         .storage_id)
