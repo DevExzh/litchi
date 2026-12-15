@@ -57,3 +57,44 @@ fn positional_reader_preserves_bullets_and_named_styles() {
         assert_eq!(source.text().unwrap(), text);
     }
 }
+
+#[test]
+fn writer_letter_rollover_and_sync_are_distinct() {
+    for (sync, third) in [("false", "(AB)"), ("true", "(BB)")] {
+        let source = std::str::from_utf8(COUNTERS).unwrap().replace(
+            "text:start-value=\"3\"",
+            &format!("text:start-value=\"26\" style:num-letter-sync=\"{sync}\""),
+        );
+        let labels = Document::from_bytes(source.as_bytes())
+            .unwrap()
+            .list_labels()
+            .unwrap();
+        assert_eq!(labels[1].text, "(Z)");
+        assert_eq!(labels[5].text, "(AA)");
+        assert_eq!(labels[8].text, third);
+    }
+}
+
+#[test]
+fn automatic_style_can_cancel_heading_numbering_and_writer_can_select_one_level() {
+    let source = std::str::from_utf8(COUNTERS).unwrap()
+        .replace("<office:body>", r#"<office:automatic-styles><style:style style:name="Plain" style:family="paragraph" style:list-style-name=""/></office:automatic-styles><office:body>"#)
+        .replace("<text:h text:outline-level=\"1\">Heading", r#"<text:h text:outline-level="1" text:style-name="Plain">Plain</text:h><text:h text:outline-level="1">Heading"#)
+        .replace("style:num-format=\"i\"", r#"style:num-format="i" loext:num-list-format="%2%.""#)
+        .replace("<office:document ", r#"<office:document xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" "#);
+    for variant in [
+        source.clone(),
+        source
+            .replace("text:", "t:")
+            .replace("xmlns:text=", "xmlns:t=")
+            .replace("xmlns:t:1.0", "xmlns:text:1.0"),
+    ] {
+        let doc = Document::from_bytes(variant.as_bytes()).unwrap();
+        let text = doc.text().unwrap();
+        assert!(text.starts_with("Plain\nI. Heading"), "{text}");
+        assert!(
+            text.contains("More\nii. Child\nC.ii.1: Grandchild\niv. Fourth"),
+            "{text}"
+        );
+    }
+}

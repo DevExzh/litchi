@@ -119,7 +119,7 @@ impl Parser {
     // Keep the editable projection's nested list trees intact.
     pub(crate) fn ordered(
         xml_content: &str,
-        mut display: Option<(&mut Numbering, &mut Vec<(usize, ListLabel)>)>,
+        mut display: Option<(&mut Numbering<'_>, &mut Vec<(usize, ListLabel)>)>,
     ) -> Result<Vec<OrderElement>> {
         let mut frames = super::text::FrameText::default();
         let mut block = 0;

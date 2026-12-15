@@ -2336,7 +2336,7 @@ fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
 /// started the block.
 fn displayed_text_blocks(
     xml_content: &str,
-    mut numbering: Numbering,
+    mut numbering: Numbering<'_>,
     mut labels: Option<&mut Vec<ListLabel>>,
 ) -> Result<Vec<String>> {
     // Plain reader + hand-rolled binding maintenance: the tracker
@@ -2909,7 +2909,7 @@ fn append_sink_reference(
 /// attribute, control, and structural-limit rules as the established parser.
 pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
     xml_content: &str,
-    mut numbering: Numbering,
+    mut numbering: Numbering<'_>,
     writer: &mut SequentialTextWriter<'options, 'output, W>,
 ) -> std::result::Result<(), TextOutputError<Error>> {
     macro_rules! parse {

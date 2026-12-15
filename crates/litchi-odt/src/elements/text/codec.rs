@@ -32,8 +32,8 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
     let mut reader = NsReader::from_str(xml);
     let mut depth = 0usize;
     let mut body_depth = None;
-    let mut text_depth = None;
     let mut root_is_text = false;
+    let mut content_root = false;
     let mut root_namespace_attributes = Vec::new();
     let mut text_start = None;
     let mut text_end = None;
@@ -54,31 +54,47 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
                 let namespace = reader.resolver().resolve_element(element.name()).0;
                 if depth == 1 {
                     root_is_text = office_name(&namespace, &element, b"text");
+                    content_root = element.name().as_ref() == b"office:document-content"
+                        && office_name(&namespace, &element, b"document-content");
                     root_namespace_attributes = namespace_attributes(&element)?;
                 }
                 if office_name(&namespace, &element, b"body") {
                     body_depth = Some(depth);
+                    content_root &= depth == 2 && element.name().as_ref() == b"office:body";
                 }
                 if office_name(&namespace, &element, b"text")
                     && (root_is_text || body_depth == depth.checked_sub(1))
                 {
-                    text_depth = Some(depth);
+                    // The usual package ends with these exact three closing
+                    // tags. The block decoder validates the entire selected
+                    // office:text element, so avoid tokenizing it twice.
+                    if content_root
+                        && depth == 3
+                        && element.name().as_ref() == b"office:text"
+                        && let Some(body) =
+                            xml.strip_suffix("</office:body></office:document-content>")
+                        && body.ends_with("</office:text>")
+                    {
+                        text_start = Some(event_start);
+                        text_end = Some(body.len() as u64);
+                        break;
+                    }
+                    // The block decoder resolves namespaces inside the body.
+                    // Only its outer range is needed here.
+                    reader.read_to_end(element.name()).map_err(|error| {
+                        Error::InvalidFormat(format!("invalid ODF text XML: {error}"))
+                    })?;
+                    depth -= 1;
                     if !root_is_text {
                         text_start = Some(event_start);
+                        text_end = Some(reader.buffer_position());
                     }
                 }
             },
-            Event::End(element) => {
-                if text_depth == Some(depth) {
-                    if !root_is_text {
-                        text_end = Some(reader.buffer_position());
-                    }
-                    text_depth = None;
-                }
+            Event::End(_) => {
                 if body_depth == Some(depth) {
                     body_depth = None;
                 }
-                let _ = element;
                 depth = depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".into())
                 })?;
@@ -256,13 +272,16 @@ impl Elements {
         let Some(mut output) = texts.next() else {
             return Ok(String::new());
         };
+        // Block and text limits bound the sum, including one separator
+        // before each remaining block.
+        let extra = texts.as_slice().iter().map(|t| 1 + t.len()).sum();
+        output
+            .try_reserve_exact(extra)
+            .map_err(|source| Error::Allocation {
+                resource: "ODT full-text projection",
+                source,
+            })?;
         for text in texts {
-            output
-                .try_reserve(1usize.saturating_add(text.len()))
-                .map_err(|source| Error::Allocation {
-                    resource: "ODT full-text projection",
-                    source,
-                })?;
             output.push('\n');
             output.push_str(&text);
         }
