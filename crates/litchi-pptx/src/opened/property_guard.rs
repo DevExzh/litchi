@@ -185,6 +185,64 @@ pub(super) fn filter_consumed(
     Ok(result)
 }
 
+/// Refuse to repeat `node`'s subtree, which a run split writes once per
+/// part, when it holds an extension list or any element or attribute
+/// outside DrawingML: either may carry an identity, such as `xml:id`, that
+/// must occur once. `prefix` is the DrawingML prefix of a generated
+/// fragment with no document scope.
+pub(super) fn repeatable(
+    xml: &[u8],
+    node: &Node,
+    inherited: Option<&NamespaceResolver>,
+    prefix: &[u8],
+) -> Result<()> {
+    let refused = || {
+        Error::refused(
+            RefusalKind::UnsupportedContent,
+            "set_text_properties",
+            "a run span cannot split a run whose markup holds an extension list or content \
+             outside DrawingML, which every part would repeat",
+        )
+    };
+    let scope = child_scope(xml, node, inherited)?;
+    for attr in tag(xml, node)?.checked_attributes() {
+        let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+        let key = attr.key.as_ref();
+        if key == b"xmlns" || key.starts_with(b"xmlns:") || !key.contains(&b':') {
+            continue;
+        }
+        let allowed = match scope.as_deref() {
+            Some(scope) => {
+                let (resolved, local) = scope.resolve_attribute(attr.key);
+                relationship_namespace(&resolved)
+                    || (matches!(
+                        resolved,
+                        quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(value))
+                            if value == b"http://www.w3.org/XML/1998/namespace"
+                    ) && matches!(local.as_ref(), b"space" | b"lang"))
+            },
+            None => key.starts_with(b"r:") || matches!(key, b"xml:space" | b"xml:lang"),
+        };
+        if !allowed {
+            return Err(refused());
+        }
+    }
+    if node.empty {
+        return Ok(());
+    }
+    for kid in children(xml, node)? {
+        let drawing = match scope.as_deref() {
+            Some(scope) => member(xml, &kid, scope, Drawing)?,
+            None => kid.prefix(xml) == prefix,
+        };
+        if !drawing || kid.local(xml) == b"extLst" {
+            return Err(refused());
+        }
+        repeatable(xml, &kid, scope.as_deref(), prefix)?;
+    }
+    Ok(())
+}
+
 fn opaque() -> Error {
     Error::refused(
         RefusalKind::UnsupportedContent,

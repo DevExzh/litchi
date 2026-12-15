@@ -616,3 +616,49 @@ fn search_formatting_with_replacement_checks_the_original_text() {
         );
     }
 }
+
+#[test]
+fn search_formatting_never_repeats_run_identities() {
+    let extension = r#"<a:rPr lang="en-US" dirty="0" smtClean="0"><a:extLst><a:ext uri="urn:x"><v:keep xmlns:v="urn:vendor" xml:id="UNIQUE">KEEP</v:keep></a:ext></a:extLst></a:rPr><a:t>Learning PPTX</a:t>"#;
+    let identity =
+        r#"<a:rPr lang="en-US" dirty="0" smtClean="0" xml:id="UNIQUE"/><a:t>Learning PPTX</a:t>"#;
+    let foreign = r#"<a:rPr lang="en-US" dirty="0" smtClean="0"><v:keep xmlns:v="urn:vendor"/></a:rPr><a:t>Learning PPTX</a:t>"#;
+    for run in [extension, identity, foreign] {
+        let bytes = variant(
+            r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#,
+            run,
+        );
+        for format in [
+            ("font.ea", "NewFace"),
+            ("bold", "true"),
+            ("highlight", "FFFF00"),
+        ] {
+            refused(
+                &bytes,
+                SHAPE,
+                Props::from_wire([("find", "PPTX"), format]),
+                Code::UnsupportedCapability,
+            );
+        }
+    }
+    // Ordinary run properties are repeated in every part of the split.
+    let ordinary = variant(
+        r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#,
+        r#"<a:rPr lang="en-US" dirty="0" smtClean="0"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>Learning PPTX</a:t>"#,
+    );
+    for file in owners(&ordinary) {
+        let edited = file
+            .set(
+                SHAPE,
+                Props::from_wire([("find", "PPTX"), ("bold", "true")]),
+            )
+            .unwrap();
+        let xml = slide_xml(&edited.to_bytes().unwrap());
+        assert_eq!(
+            xml.matches(r#"<a:latin typeface="Arial"/>"#).count(),
+            2,
+            "{xml}"
+        );
+    }
+}
+

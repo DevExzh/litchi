@@ -2265,6 +2265,7 @@ fn split_run(
     }
     let kids = drawing_children(run, &node, inherited)?;
     let raw = splittable_text(run, &node, &kids)?;
+    guard::repeatable(run, &node, inherited, node.prefix(run))?;
     let text = quick_xml::escape::unescape(raw)
         .map_err(|_| invalid("run text holds an unknown entity"))?
         .into_owned();

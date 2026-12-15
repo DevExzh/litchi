@@ -1900,3 +1900,41 @@ fn checked_replacement_text_refuses_markup_it_would_discard() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_split_never_repeats_identities_extensions_or_foreign_markup() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let span = TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start: 0,
+        end: 2,
+    };
+    let edits = [TextAssignment::new(
+        span,
+        TextProperties::default().with_bold(Some(true)),
+    )];
+    let start = source.find("<a:r>").unwrap();
+    let end = source[start..].find("<a:t>").unwrap() + start;
+    for run in [
+        r#"<a:r><a:rPr lang="en-US"><a:extLst><a:ext uri="urn:x"><v:x xmlns:v="urn:vendor" xml:id="ONE"/></a:ext></a:extLst></a:rPr>"#,
+        r#"<a:r><a:rPr lang="en-US" xml:id="ONE"/>"#,
+        r#"<a:r xml:id="ONE"><a:rPr lang="en-US"/>"#,
+        r#"<a:r><a:rPr lang="en-US" xmlns:v="urn:vendor" v:x="1"/>"#,
+        r#"<a:r><a:rPr lang="en-US"><v:x xmlns:v="urn:vendor"/></a:rPr>"#,
+    ] {
+        let xml = format!("{}{run}{}", &source[..start], &source[end..]);
+        assert_eq!(
+            refusal(stage(&xml, &edits)),
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "{run}"
+        );
+    }
+    // Ordinary properties, a hyperlink and a preserved space are repeated.
+    let run = r#"<a:r><a:rPr lang="en-US" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Arial"/><a:hlinkClick r:id="rId9"/></a:rPr>"#;
+    let xml = format!("{}{run}{}", &source[..start], &source[end..]);
+    let after = stage(&xml, &edits)?;
+    assert_eq!(after.matches(r#"r:id="rId9""#).count(), 2, "{after}");
+    Ok(())
+}
+
