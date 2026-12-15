@@ -642,6 +642,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Compressed RTF preserves overlapping text across dictionary wraps. Unix document readers reject named pipes without waiting for a writer. PPT slide insertion explains refusals, and PPTX comments and XLSX conversion findings have a stable order.
+- ODS export preserves user names that share a spelling with an Excel built-in. OPC and OOXML attribute wildcard imports work together again. Evaluator documentation builds with default features, and XML asset checks ignore the checkout name.
 - Hexadecimal decoding and OOXML font obfuscation now produce the correct bytes on x86-64 builds with SSE4.1 or AVX2 enabled. Default x86-64 builds were unaffected. Invalid hex input now reports the first invalid digit on every target.
 - Binary PowerPoint can again insert blank slides, transfer slides and replace speaker notes when unrelated records appear in a different order. Visibility, advance and transition edits accept timing records written after the drawing or color scheme. Background edits still reject a property table that precedes its shape, which could leave the inherited color visible. Newly written slides place timing and header or footer records before the drawing.
 - Binary PowerPoint title changes require an exclusive first outline body. The placeholder slot, layout, master, outline references and text headers must agree. Inline title assignments return `unsupported_property`, so `--unsupported warn` can still apply other slide properties. Stacking restrictions are listed for every object with writable `zorder`.
