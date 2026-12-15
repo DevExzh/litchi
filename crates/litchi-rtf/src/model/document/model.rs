@@ -500,6 +500,7 @@ impl<'a> Tree<'a> {
         let retain_ordinary_body_source_span = !is_compressed && ascii;
         let mut document = Self::parse_string(
             input_str.as_ref(),
+            input_bytes.as_ref(),
             options,
             retain_ordinary_body_source_span,
             visitor,
@@ -556,30 +557,23 @@ impl<'a> Tree<'a> {
     /// that could exhaust the current capacity so allocation failure becomes
     /// a typed parser error instead of an abort.
     fn decode_latin1_transport(bytes: &[u8]) -> crate::Result<String> {
+        // Latin-1 needs exactly one extra UTF-8 byte per high byte.
+        // Reserve once, including for large binary picture destinations.
+        let requested = bytes.len() + bytes.iter().filter(|byte| !byte.is_ascii()).count();
         let mut text = String::new();
-        text.try_reserve(bytes.len())
+        text.try_reserve_exact(requested)
             .map_err(|_error| crate::Error::AllocationFailed {
                 resource: "RTF transport text",
-                requested: bytes.len(),
+                requested,
             })?;
-        for &byte in bytes {
-            let encoded_width = if byte.is_ascii() { 1 } else { 2 };
-            if text.capacity().saturating_sub(text.len()) < encoded_width {
-                text.try_reserve(encoded_width).map_err(|_error| {
-                    crate::Error::AllocationFailed {
-                        resource: "RTF transport text",
-                        requested: text.len().saturating_add(encoded_width),
-                    }
-                })?;
-            }
-            text.push(char::from(byte));
-        }
+        text.extend(bytes.iter().copied().map(char::from));
         Ok(text)
     }
 
     /// Parse an RTF document from a UTF-8 string (internal)
     fn parse_string(
         input: &str,
+        transport: &[u8],
         options: OpenOptions,
         retain_ordinary_body_source_span: bool,
         visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
@@ -589,8 +583,9 @@ impl<'a> Tree<'a> {
         let arena = Bump::new();
 
         // Lexer phase
-        let mut lexer =
-            Lexer::new_with_limits(input, &arena, limits).for_document(options.leniency_value());
+        let mut lexer = Lexer::new_with_limits(input, &arena, limits)
+            .with_latin1_transport(transport)
+            .for_document(options.leniency_value());
         let (tokens, token_spans) = lexer.tokenize_with_spans()?;
         let lexer_report = lexer.take_tolerance_report();
 
