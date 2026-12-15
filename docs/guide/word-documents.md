@@ -106,14 +106,17 @@ individual section's properties are damaged.
 On ordinary Word 97 and later DOC body paragraphs, set `align`, `indent`,
 `rightIndent`, `firstLineIndent`, `spaceBefore`, `spaceAfter`, `keepNext`,
 `keepLines` and `pageBreakBefore` at `/body/p[N]`. Use explicit point
-lengths such as `12pt`. One twip is 0.05 points. A negative
-`firstLineIndent` makes a hanging indent. Distances can be at most 1,584
-points in magnitude and spacing must be nonnegative.
+lengths such as `12pt`. Lengths must be exact multiples of one twip
+(0.05 points), up to 1,584 points in magnitude. Spacing must be
+nonnegative. A negative `firstLineIndent` makes a hanging indent.
 
-These settings also work in batches and transactions. A write fails as
-a whole if the paragraph contains tracked text, shares physical text with
-another paragraph or has conflicting controls such as automatic spacing
-on the side being changed.
+These settings also work in batches and transactions. A layout edit
+requires the paragraph and its terminating mark to occupy one text piece
+with its own paragraph formatting run. Replacing text can split a paragraph
+across pieces. To change text and layout together, supply both in one
+`set` call. The whole assignment fails for tracked text or formatting,
+a conflicting style selector, or competing layout controls such as
+automatic spacing on the side being changed.
 
 ## Section settings in binary Word documents
 
