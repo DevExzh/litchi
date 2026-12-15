@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
-- XLS edits and batch dumps now support the workbook date system and font and number format changes on stored BIFF8 cells. Dumps preserve built-in date formats and warn when a color needs a custom palette.
+- XLS edits and batch dumps now support the workbook date system and font and number format changes on stored BIFF8 cells. Dumps preserve custom default fonts and built-in date formats, and warn when a font name, color or number format cannot be replayed.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
 - `litchi_spreadsheet_drawing::shape::read_ignoring_invalid_run_flags` lets editors inspect shapes with malformed bold, italic or underline values. The default shape reader remains strict.
 - XLSX and XLSB edits can move notes, reorder conditional rules, select existing styles, format shapes and chart series, adjust axes, and change picture titles. Picture `anchorMode` can be set only at creation, and series `smooth` is read-only. XLSX also supports sheet visibility and linked data bar colors and axis position.
