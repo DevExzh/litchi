@@ -90,6 +90,13 @@ impl Doc {
             return Ok(None);
         }
         let path = target.path().expect("path checked above");
+        // A preceding deferred text change can create or remove runs.
+        // Let the transaction flush it before resolving any dependent path.
+        if !path.path().last().is_some_and(|step| {
+            step.name().eq_ignore_ascii_case("p") || step.name().eq_ignore_ascii_case("paragraph")
+        }) {
+            return Ok(None);
+        }
         let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
         // Run text and other nodes take the ordinary setter path.
         let Some(position) = node.paragraph_position() else {

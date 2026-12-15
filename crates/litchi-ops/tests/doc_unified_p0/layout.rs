@@ -1,0 +1,136 @@
+use super::{
+    CharacterFormatting, Code, Cursor, File, ParagraphFormatting, body_texts, layout_doc,
+    open_bytes, prop, reopen,
+};
+use litchi_doc::{Builder, StyleKind, writer::StyleDefinition};
+use litchi_ops::{BatchMode, Key, Props, create, props};
+
+fn built(mut builder: Builder) -> File {
+    let mut bytes = Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut bytes).unwrap();
+    open_bytes(bytes.into_inner()).unwrap()
+}
+
+fn styled_doc() -> File {
+    let mut builder = Builder::new();
+    let index = builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Alternate")
+                .with_base_style(0)
+                .with_property_sets(vec![
+                    vec![0x05, 0x24, 1, 0x61, 0x24, 2],
+                    vec![0x35, 0x08, 1, 0x36, 0x08, 1],
+                ]),
+        )
+        .unwrap();
+    builder.add_paragraph("Plain").unwrap();
+    builder
+        .add_paragraph_with_format(
+            "Styled",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                style_index: Some(index),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    built(builder)
+}
+
+#[test]
+fn effective_direct_style_and_layout_are_a_byte_exact_noop() {
+    let file = styled_doc();
+    let before = file.to_bytes().unwrap();
+    let edited = file
+        .set(
+            "/body/p[2]",
+            props! {Key::wire("style")=>"Alternate",
+            Key::wire("align")=>"right", Key::wire("keepLines")=>true},
+        )
+        .unwrap();
+    assert!(edited.to_bytes().unwrap() == before);
+}
+
+#[test]
+fn deferred_character_formatting_publishes_valid_stream_bounds() {
+    for props in [
+        Props::new().with(Key::wire("bold"), true),
+        Props::new()
+            .with(Key::wire("align"), "left")
+            .with(Key::wire("bold"), true),
+        Props::new()
+            .with(Key::wire("keepNext"), false)
+            .with(Key::wire("italic"), true),
+    ] {
+        let file = layout_doc(1, ParagraphFormatting::default());
+        let edited = file.set("/body/p[1]", props).unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        let doc = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+        assert_eq!(
+            doc.fib().word_document_size().unwrap() as usize,
+            doc.word_document().len()
+        );
+        let again = open_bytes(bytes)
+            .unwrap()
+            .set("/body/p[2]", props! {Key::wire("keepNext")=>true})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&again), "/body/p[2]", "keepNext").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+fn replay(file: &File) -> File {
+    let dump = file.dump().unwrap();
+    let result = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let back = reopen(result.file());
+    assert_eq!(body_texts(&back), body_texts(file));
+    assert_eq!(back.dump().unwrap().items(), dump.items());
+    back
+}
+
+#[test]
+fn compact_dump_flushes_paragraph_text_before_the_first_run() {
+    for center in 1..=3 {
+        for (bold, italic) in [(true, false), (false, true), (true, true)] {
+            let mut builder = Builder::new();
+            for i in 1..=3 {
+                builder
+                    .add_paragraph_with_format(
+                        &format!("Paragraph{i}"),
+                        CharacterFormatting {
+                            bold: (i == 1 && bold).then_some(true),
+                            italic: (i == 1 && italic).then_some(true),
+                            ..Default::default()
+                        },
+                        ParagraphFormatting {
+                            alignment: (i == center).then_some(1),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            let back = replay(&built(builder));
+            for i in 1..=3 {
+                let path = format!("/body/p[{i}]");
+                assert_eq!(
+                    prop(&back, &path, "align").as_deref(),
+                    Some(if i == center { "center" } else { "left" })
+                );
+                let run = format!("{path}/r[1]");
+                assert_eq!(
+                    prop(&back, &run, "bold").as_deref() == Some("true"),
+                    i == 1 && bold
+                );
+                assert_eq!(
+                    prop(&back, &run, "italic").as_deref() == Some("true"),
+                    i == 1 && italic
+                );
+            }
+        }
+    }
+}

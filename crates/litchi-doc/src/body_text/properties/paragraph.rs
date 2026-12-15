@@ -161,7 +161,7 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::StyleNotFound));
         }
-        let resolve = |data: &[u8]| {
+        let resolve = |style, data: &[u8]| {
             ParagraphProperties::cascade_styles(
                 Some(style),
                 data,
@@ -170,7 +170,15 @@ impl Edit {
             )
             .map_err(Error::Invalid)
         };
-        let properties = resolve(&papx_body_without(body, &[])?)?;
+        let direct = papx_body_without(body, &[])?;
+        // A direct style selector can already supply the requested style.
+        // Keep that representation, including its original header.
+        let current = resolve(original_style, &direct)?;
+        let (style, properties) = if style == original_style || current.style_index == Some(style) {
+            (original_style, current)
+        } else {
+            (style, resolve(style, &direct)?)
+        };
         // Direct sprmPIstd and sprmPIstdPermute can override the PAPX
         // header. Preserve them and refuse an ineffective style change.
         if requested_style.is_some() && properties.style_index != requested_style {
@@ -194,7 +202,7 @@ impl Edit {
         let after = if !encoded.is_empty() || style != original_style {
             let mut layout = papx_body_without(body, &remove)?;
             layout.extend_from_slice(&encoded);
-            let check = resolve(&layout)?;
+            let check = resolve(style, &layout)?;
             for &value in values {
                 if !value.holds(&check)? {
                     return Err(Error::Refused(Refusal::ParagraphLayoutDependency));

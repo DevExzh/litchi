@@ -3870,11 +3870,15 @@ impl RevisionEditor {
         for pn in pns {
             plc.extend_from_slice(&pn.to_le_bytes());
         }
-        let result = append_table_block(&mut self.word, &mut self.table, PLCFBTE_CHPX, &plc);
-        if result.is_ok() {
-            self.chpx_dirty = false;
+        append_table_block(&mut self.word, &mut self.table, PLCFBTE_CHPX, &plc)?;
+        self.chpx_dirty = false;
+        // Character-only edits grow WordDocument too. Publish the final
+        // cbMac and validate the new pages using the original admission
+        // decision, even if a simultaneous layout assignment was a no-op.
+        if self.section_bounds == SectionBounds::ValidSource {
+            self.section_bounds = SectionBounds::Rewritten;
         }
-        result
+        Ok(())
     }
 
     fn flush_pending_chpx(&mut self) -> Result<()> {

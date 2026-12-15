@@ -1045,3 +1045,6 @@ fn doc_layout_requires_exact_twips_before_unit_rounding() {
         assert_eq!(prop(&edited, "/body/p[1]", key).as_deref(), Some(expected));
     }
 }
+
+#[path = "doc_unified_p0/layout.rs"]
+mod layout;
