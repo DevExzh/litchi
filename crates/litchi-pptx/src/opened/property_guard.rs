@@ -73,6 +73,7 @@ fn slot<'a>(parent: &[u8], name: &'a [u8], ns: Namespace) -> Option<&'a [u8]> {
         | (b"txBody", b"bodyPr")
         | (b"p", b"pPr" | b"endParaRPr")
         | (b"r" | b"fld" | b"br", b"rPr")
+        | (b"r" | b"fld", b"t")
         | (b"pic", b"blipFill")
         | (b"blipFill", b"blip" | b"srcRect")
         | (b"blip", b"lum" | b"alphaModFix")

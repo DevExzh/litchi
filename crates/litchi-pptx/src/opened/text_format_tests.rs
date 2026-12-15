@@ -1515,3 +1515,71 @@ fn cell_properties_leave_foreign_namesakes_intact() -> Result<()> {
     assert!(contains(&after, r#"<a:srgbClr val="010203"/>"#));
     Ok(())
 }
+
+#[test]
+fn text_with_formatting_resolves_every_reused_template() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let encoded = "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n";
+    let decoys = [
+        format!(r#"<a:r><f:rPr xmlns:f="{encoded}" lang="fr-CA"><f:ea typeface="Decoy"/></f:rPr>"#),
+        r#"<a:r><f:rPr xmlns:f="urn:vendor" lang="fr-CA"/>"#.to_owned(),
+    ];
+    let character = super::CharacterFormat {
+        east_asian: Some(Some("NewFace")),
+        ..Default::default()
+    };
+    for decoy in &decoys {
+        let xml = source.replacen("<a:r>", decoy, 1);
+        assert_ne!(xml, source);
+        for target in [
+            TextTarget::Shape { shape: at(0) },
+            TextTarget::Paragraph {
+                shape: at(0),
+                paragraph: at(0),
+            },
+        ] {
+            for properties in [
+                TextProperties::default().with_character_format(character),
+                TextProperties::default()
+                    .with_character_format(character)
+                    .with_text("CHANGE"),
+                TextProperties::default()
+                    .with_bold(Some(true))
+                    .with_text("CHANGE"),
+            ] {
+                let result = super::stage_text_properties_with_limits(
+                    xml.as_bytes(),
+                    &[TextAssignment::new(target, properties)],
+                    1 << 20,
+                    1 << 20,
+                    crate::shape::Limits::DEFAULT,
+                );
+                assert!(
+                    matches!(result, Err(Error::Refused(_))),
+                    "{decoy} {target:?}"
+                );
+            }
+        }
+    }
+    // An invisible paragraph cannot take the place of the addressed one.
+    let xml = source.replacen(
+        "<a:p>",
+        &format!(r#"<f:p xmlns:f="{encoded}"><a:r><a:t>KEEP</a:t></a:r></f:p><a:p>"#),
+        1,
+    );
+    let result = super::stage_text_properties_with_limits(
+        xml.as_bytes(),
+        &[TextAssignment::new(
+            TextTarget::Paragraph {
+                shape: at(0),
+                paragraph: at(0),
+            },
+            TextProperties::default().with_text("CHANGE"),
+        )],
+        1 << 20,
+        1 << 20,
+        crate::shape::Limits::DEFAULT,
+    );
+    assert!(matches!(result, Err(Error::Refused(_))));
+    Ok(())
+}

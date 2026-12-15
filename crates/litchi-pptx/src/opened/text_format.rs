@@ -819,9 +819,7 @@ fn stage_admitted_text_edits(
                             unreachable!("the shape's paragraphs were just located")
                         };
                         let (physical, current) = located.paragraph(element, paragraph)?;
-                        if (run.is_some() || edit.properties.text.is_none())
-                            && paragraph >= located.shared_prefix
-                        {
+                        if paragraph >= located.shared_prefix {
                             return Err(ambiguous_text_target(&edit.properties));
                         }
                         let rewritten = rewrite_scoped_paragraph(
@@ -1962,10 +1960,22 @@ fn alignment_token(value: Alignment) -> &'static [u8] {
 /// Refuse a text replacement of `range` of `owner` (a paragraph) when one of
 /// its children there is not a run or a line break: a field (`a:fld`) or
 /// any other markup would be lost. Paragraph and end-of- paragraph properties
-/// are kept by the rewrites.
-fn check_replaceable(owner: &[u8], kids: &[Node], range: &Range<usize>) -> Result<()> {
-    for kid in kids.iter().filter(|kid| range.contains(&kid.span.start)) {
-        if !matches!(kid.local(owner), b"r" | b"br" | b"pPr" | b"endParaRPr") {
+/// are kept by the rewrites. `physical` are all children of the paragraph and
+/// `visible` those resolved in its document scope: an invisible namesake of a
+/// run would be discarded with its visible neighbours.
+fn check_replaceable(
+    owner: &[u8],
+    physical: &[Node],
+    visible: &[Node],
+    range: &Range<usize>,
+) -> Result<()> {
+    for kid in physical
+        .iter()
+        .filter(|kid| range.contains(&kid.span.start))
+    {
+        if !matches!(kid.local(owner), b"r" | b"br" | b"pPr" | b"endParaRPr")
+            || !visible.iter().any(|seen| seen.span == kid.span)
+        {
             return Err(dropped_content());
         }
     }
@@ -2011,13 +2021,7 @@ fn rewrite_scoped_run(
             "run text applies to a text run (a:r) or a field's cached result (a:fld)",
         ));
     }
-    let kids = if properties.has_run_properties() && text.is_none()
-        || properties.character != CharacterFormat::default()
-    {
-        drawing_children(run, &node, inherited)?
-    } else {
-        children(run, &node)?
-    };
+    let kids = drawing_children(run, &node, inherited)?;
     let scope = child_scope(run, &node, inherited)?;
     let mut splices = Splices::new();
     let mut body = run.to_vec();
@@ -2119,18 +2123,34 @@ fn split_run(
         ));
     }
     let kids = drawing_children(run, &node, inherited)?;
+    // Every part of the split repeats the run's markup. Only its properties
+    // and its text may be repeated, and the text must be the plain character
+    // data that search decoded: a comment, processing instruction, character
+    // data section or nested element has no offset in that text.
+    let unsplittable = || {
+        Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "set_text_properties",
+            "a run span cannot split a run holding markup other than its properties and plain text",
+        )
+    };
+    if children(run, &node)?.len() != kids.len()
+        || kids
+            .iter()
+            .any(|kid| !matches!(kid.local(run), b"rPr" | b"t"))
+    {
+        return Err(unsplittable());
+    }
     let t = child(run, &kids, b"t").ok_or_else(|| invalid("a text run has no a:t element"))?;
     let text = if t.empty {
         String::new()
     } else {
         let raw =
             std::str::from_utf8(&run[t.content()]).map_err(|_| invalid("run text is not UTF-8"))?;
-        if raw.contains("<![CDATA[") {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_text_properties",
-                "a run span cannot split character data sections",
-            ));
+        // A literal carriage return is normalized away by an XML reader, so
+        // its byte has no offset in the decoded text either.
+        if raw.contains(['<', '\r']) {
+            return Err(unsplittable());
         }
         quick_xml::escape::unescape(raw)
             .map_err(|_| invalid("run text holds an unknown entity"))?
@@ -2212,18 +2232,27 @@ fn new_break(prefix: &[u8], rpr: &[u8]) -> Vec<u8> {
     output
 }
 
-/// The raw `a:rPr` of the paragraph's first text run, or an empty slice.
-fn first_run_properties<'x>(paragraph: &'x [u8], kids: &[Node]) -> Result<&'x [u8]> {
-    for kid in kids {
-        if kid.local(paragraph) == b"r" {
-            let run_kids = children(paragraph, kid)?;
-            if let Some(rpr) = child(paragraph, &run_kids, b"rPr") {
-                return Ok(&paragraph[rpr.span.clone()]);
-            }
-            return Ok(&[]);
-        }
-    }
-    Ok(&[])
+/// The `a:rPr` of the paragraph's first visible text run, or nothing. The
+/// properties are resolved in the run's scope like every edited property,
+/// and keep the run's namespace declarations when they move to a new run.
+/// `kids` are the paragraph's visible children and `scope` the scope of its
+/// content.
+fn first_run_properties(
+    paragraph: &[u8],
+    kids: &[Node],
+    scope: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
+    let Some(run) = kids.iter().find(|kid| kid.local(paragraph) == b"r") else {
+        return Ok(Vec::new());
+    };
+    let run_kids = drawing_children(paragraph, run, scope)?;
+    let Some(rpr) = child(paragraph, &run_kids, b"rPr") else {
+        return Ok(Vec::new());
+    };
+    inherit_declarations(
+        &paragraph[run.span.start..run.open_end],
+        paragraph[rpr.span.clone()].to_vec(),
+    )
 }
 
 /// Rewrite one paragraph: alignment, run properties on the selected runs,
@@ -2246,14 +2275,7 @@ fn rewrite_scoped_paragraph(
 ) -> Result<Vec<u8>> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
-    let kids = if run.is_none()
-        && (properties.character != CharacterFormat::default()
-            || properties.paragraph != ParagraphFormat::default())
-    {
-        drawing_children(paragraph, &node, inherited)?
-    } else {
-        children(paragraph, &node)?
-    };
+    let kids = drawing_children(paragraph, &node, inherited)?;
     let scope = child_scope(paragraph, &node, inherited)?;
     let scope = scope.as_deref();
     let mut splices = Splices::new();
@@ -2269,16 +2291,13 @@ fn rewrite_scoped_paragraph(
                     .filter(|kid| is_run(kid.local(paragraph)))
                     .count(),
             })?;
-        if let Some(scope) = scope {
-            for kid in kids
-                .iter()
-                .take_while(|kid| kid.span.start <= target.span.start)
-            {
-                if is_run(kid.local(paragraph))
-                    && !guard::member(paragraph, kid, scope, guard::Namespace::Drawing)?
-                {
-                    return Err(ambiguous_text_target(properties));
-                }
+        // An invisible run before the target would shift its ordinal.
+        for kid in children(paragraph, &node)?
+            .iter()
+            .take_while(|kid| kid.span.start <= target.span.start)
+        {
+            if is_run(kid.local(paragraph)) && !kids.iter().any(|seen| seen.span == kid.span) {
+                return Err(ambiguous_text_target(properties));
             }
         }
         let element = &paragraph[target.span.clone()];
@@ -2311,7 +2330,7 @@ fn rewrite_scoped_paragraph(
         }
     }
     if let Some(text) = properties.text {
-        let template = first_run_properties(paragraph, &kids)?;
+        let template = first_run_properties(paragraph, &kids, scope)?;
         let template = if properties.has_run_properties() {
             let base = if template.is_empty() {
                 let mut empty = b"<".to_vec();
@@ -2319,11 +2338,11 @@ fn rewrite_scoped_paragraph(
                 empty.extend_from_slice(b"/>");
                 empty
             } else {
-                template.to_vec()
+                template
             };
-            rewrite_rpr(&base, &prefix, properties)?
+            rewrite_scoped_rpr(&base, &prefix, properties, scope)?
         } else {
-            template.to_vec()
+            template
         };
         let mut runs = Vec::new();
         for (index, line) in text.split('\n').enumerate() {
@@ -2342,7 +2361,7 @@ fn rewrite_scoped_paragraph(
         match (run_nodes.first(), run_nodes.last()) {
             (Some(first), Some(last)) => {
                 let replaced = first.span.start..last.span.end;
-                check_replaceable(paragraph, &kids, &replaced)?;
+                check_replaceable(paragraph, &children(paragraph, &node)?, &kids, &replaced)?;
                 splices.replace(replaced, runs);
             },
             _ => {
@@ -3153,20 +3172,24 @@ fn rewrite_body_text(
             }
             let paragraph = &body[kid.span.clone()];
             let local = root(paragraph)?;
+            // Every discarded paragraph resolves in its document scope, so
+            // an invisible run or property namesake refuses the edit.
+            let visible = drawing_children(paragraph, &local, scope.as_deref())?;
             let inner = children(paragraph, &local)?;
             let all = 0..paragraph.len();
-            check_replaceable(paragraph, &inner, &all)?;
+            check_replaceable(paragraph, &inner, &visible, &all)?;
         }
     }
     let (ppr, rpr, end) = match paragraphs.first() {
         Some(first) => {
             let paragraph = &body[first.span.clone()];
             let local = root(paragraph)?;
-            let first_kids = children(paragraph, &local)?;
+            let first_kids = drawing_children(paragraph, &local, scope.as_deref())?;
+            let inner_scope = child_scope(paragraph, &local, scope.as_deref())?;
             let ppr = child(paragraph, &first_kids, b"pPr")
                 .map_or(&[][..], |ppr| &paragraph[ppr.span.clone()])
                 .to_vec();
-            let rpr = first_run_properties(paragraph, &first_kids)?.to_vec();
+            let rpr = first_run_properties(paragraph, &first_kids, inner_scope.as_deref())?;
             let end = child(paragraph, &first_kids, b"endParaRPr")
                 .map_or(&[][..], |end| &paragraph[end.span.clone()])
                 .to_vec();
@@ -3195,6 +3218,7 @@ fn rewrite_body_text(
         paragraph.extend_from_slice(b"</");
         paragraph.extend_from_slice(&p);
         paragraph.push(b'>');
+        let paragraph = sibling.bind(paragraph)?;
         let paragraph = if properties.has_run_properties() || properties.has_paragraph_properties()
         {
             let formatting = TextProperties {
@@ -3204,11 +3228,11 @@ fn rewrite_body_text(
                 margins: [None; 4],
                 ..*properties
             };
-            rewrite_paragraph(&paragraph, None, None, &formatting)?
+            rewrite_scoped_paragraph(&paragraph, None, None, &formatting, scope.as_deref())?
         } else {
             paragraph
         };
-        generated.extend_from_slice(&sibling.bind(paragraph)?);
+        generated.extend_from_slice(&paragraph);
     }
     let mut splices = Splices::new();
     match (paragraphs.first(), paragraphs.last()) {

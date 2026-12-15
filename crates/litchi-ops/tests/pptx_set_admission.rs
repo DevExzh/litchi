@@ -2033,26 +2033,15 @@ fn competing_text_siblings_keep_the_original_owner_specific_result() {
             item.props = Some(props.clone());
             let direct = file.set(RUN, props);
             let batch = file.batch([item], BatchMode::Atomic);
+            // The invisible text element competes with the visible one, so
+            // neither can be chosen as the replaced text.
             for outcome in [direct.as_ref(), batch.as_ref().map(|commit| commit.file())] {
-                match outcome {
-                    Ok(edited) => {
-                        let mut zip =
-                            zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap())).unwrap();
-                        let mut xml = String::new();
-                        zip.by_name("ppt/slides/slide1.xml")
-                            .unwrap()
-                            .read_to_string(&mut xml)
-                            .unwrap();
-                        // The source-backed run editor uses the first
-                        // local t in this malformed, duplicate-text run.
-                        assert_eq!(mode, SourceMode::Auto);
-                        assert!(xml.contains(">Visible</h:t><a:t>Learning PPTX</a:t>"));
-                    },
-                    Err(e) => {
-                        assert_eq!(mode, SourceMode::Eager);
-                        assert_eq!(e.code(), Code::CorruptFile);
-                    },
-                }
+                let code = outcome.err().map(|e| e.code());
+                assert_eq!(
+                    code,
+                    Some(Code::UnsupportedProperty),
+                    "{declaration} {mode:?}"
+                );
             }
         }
     }

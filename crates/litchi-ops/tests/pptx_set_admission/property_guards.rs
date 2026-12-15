@@ -293,3 +293,133 @@ fn a_second_nonvisual_record_cannot_redirect_a_frame_assignment() {
         );
     }
 }
+
+fn slide_xml(bytes: &[u8]) -> String {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("ppt/slides/slide1.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    xml
+}
+
+/// Every route either refuses or leaves the decoy byte for byte unchanged.
+fn decoy_survives(bytes: &[u8], path: &str, fields: Props<'_>, decoy: &str) {
+    for file in owners(bytes) {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(fields.clone());
+        for edited in [
+            file.set(path, fields.clone()),
+            file.batch([item.clone()], BatchMode::Atomic)
+                .map(|commit| commit.into_file()),
+            file.edit(|edit| edit.set(path, fields.clone()))
+                .map(|commit| commit.into_file()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            assert!(xml.contains(decoy), "{path} {fields:?}: {xml}");
+        }
+    }
+}
+
+#[test]
+fn legacy_companions_resolve_paragraph_children_in_navigation_scope() {
+    let cell_paragraph = |fragment: &str| {
+        rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
+            (name == "ppt/slides/slide1.xml").then(|| {
+                let at = xml.find("<a:tc>").unwrap();
+                let at = at + xml[at..].find("<a:p>").unwrap() + "<a:p>".len();
+                let mut xml = xml.to_owned();
+                xml.insert_str(at, fragment);
+                xml
+            })
+        })
+    };
+    for uri in [
+        "urn:vendor",
+        "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n",
+    ] {
+        for fragment in [
+            format!(r#"<v:pPr xmlns:v="{uri}" marker="OPAQUE"/>"#),
+            format!(r#"<v:r xmlns:v="{uri}"><a:rPr/><a:t>OPAQUE</a:t></v:r>"#),
+            format!(r#"<v:r xmlns:v="{uri}"><a:t>OPAQUE</a:t></v:r>"#),
+        ] {
+            let shape = variant("<a:p><a:r>", &format!("<a:p>{fragment}<a:r>"));
+            for (legacy, value) in [("align", "center"), ("bold", "true")] {
+                for (key, other) in [
+                    ("wrap", "false"),
+                    ("margin", "3pt"),
+                    ("valign", "bottom"),
+                    ("autoFit", "normal"),
+                    ("textDirection", "vertical90"),
+                    ("line", "A1B2C3"),
+                ] {
+                    decoy_survives(
+                        &shape,
+                        SHAPE,
+                        Props::from_wire([(legacy, value), (key, other)]),
+                        &fragment,
+                    );
+                }
+            }
+            let cell = cell_paragraph(&fragment);
+            for (legacy, value) in [("align", "center"), ("bold", "true")] {
+                for (key, other) in [
+                    ("textDirection", "vertical90"),
+                    ("border.left", "2pt solid 11AACC"),
+                ] {
+                    decoy_survives(
+                        &cell,
+                        CELL,
+                        Props::from_wire([(legacy, value), (key, other)]),
+                        &fragment,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn search_formatting_refuses_text_without_a_decoded_offset_map() {
+    for replacement in [
+        "<a:t>Le<!--keep-->arning PPTX</a:t>",
+        "<a:t>Le<?keep x?>arning PPTX</a:t>",
+        "<a:t>Le<![CDATA[arning]]> PPTX</a:t>",
+        "<a:t>Le\r\narning PPTX</a:t>",
+        r#"<f:t xmlns:f="urn:settings">KEEP</f:t><a:t>Learning PPTX</a:t>"#,
+        r#"<f:t xmlns:f="http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n">KEEP</f:t><a:t>Learning PPTX</a:t>"#,
+    ] {
+        let bytes = variant("<a:t>Learning PPTX</a:t>", replacement);
+        for target in ["Le", "PPTX", "arn"] {
+            for (key, value) in [("font.ea", "NewFace"), ("bold", "true")] {
+                for file in owners(&bytes) {
+                    let result =
+                        file.set(SHAPE, Props::from_wire([("find", target), (key, value)]));
+                    assert!(result.is_err(), "{replacement} {target} {key}");
+                    assert!(file.to_bytes().unwrap() == bytes);
+                }
+            }
+        }
+    }
+    // Ordinary character references decode to the searched text.
+    let bytes = variant("<a:t>Learning PPTX</a:t>", "<a:t>Le&#97;rning PPTX</a:t>");
+    for file in owners(&bytes) {
+        let edited = file
+            .set(
+                SHAPE,
+                Props::from_wire([("find", "PPTX"), ("font.ea", "NewFace")]),
+            )
+            .unwrap();
+        let xml = slide_xml(&edited.to_bytes().unwrap());
+        assert!(
+            xml.contains(r#"<a:ea typeface="NewFace"/></a:rPr><a:t>PPTX</a:t>"#),
+            "{xml}"
+        );
+        assert!(xml.contains("<a:t>Learning </a:t>"), "{xml}");
+    }
+}
