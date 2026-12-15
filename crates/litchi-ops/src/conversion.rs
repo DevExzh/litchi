@@ -285,6 +285,22 @@ impl File {
                     .conversion_package()
                     .map(|p| (Package::Doc(p), p.source_len())))
             },
+            (Self::Doc(handle), FileFormat::Odt | FileFormat::Rtf) => {
+                // A snapshot charges its budget and reports the first excess
+                // chunk as it streams. Keep that path for either bound and
+                // for sources whose bytes can change while being read.
+                let Some(doc) = handle.conversion_package() else {
+                    return Ok(None);
+                };
+                if options.budget.is_some()
+                    || doc.source_len() > options.limits.max_input_bytes
+                    || doc.is_flat_file()
+                    || !doc.shared_source().is_owned_immutable()
+                {
+                    return Ok(None);
+                }
+                Ok(Some((Package::Doc(doc), doc.source_len())))
+            },
             (Self::Ppt(handle), FileFormat::Pptx) => {
                 handle.check_source()?;
                 Ok(handle
@@ -428,6 +444,27 @@ mod tests {
             let converted = file.convert_to_with(target, &options).unwrap();
             assert_eq!(converted.output, expected.output);
             assert_eq!(converted.report, expected.report);
+        }
+    }
+
+    #[test]
+    fn retained_doc_converts_through_the_same_composition_as_a_snapshot() {
+        let bytes =
+            include_bytes!("../../../test-data/microsoft-office/word/word-text-structure.doc");
+        let file = crate::open_bytes(bytes.to_vec()).unwrap();
+        for target in [FileFormat::Odt, FileFormat::Rtf] {
+            let mut options = Options::new();
+            assert!(file.conversion_package(target, &options).unwrap().is_some());
+            let expected = litchi_convert::convert(bytes, target, &options).unwrap();
+            let actual = file.convert_to_with(target, &options).unwrap();
+            assert_eq!(actual.output, expected.output);
+            assert_eq!(actual.report, expected.report);
+            options.limits.max_input_bytes = 1;
+            assert!(file.conversion_package(target, &options).unwrap().is_none());
+            assert_eq!(
+                file.convert_to_with(target, &options).unwrap_err().code(),
+                Code::LimitExceeded
+            );
         }
     }
 
