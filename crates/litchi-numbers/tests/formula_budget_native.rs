@@ -77,3 +77,20 @@ fn native_nested_formula_survives_shared_envelope_preflight() -> Result<(), Box<
     }
     Ok(())
 }
+
+#[test]
+fn string_results_stay_beside_the_formula() -> Result<(), Box<dyn Error>> {
+    let package = Package::from_bytes(include_bytes!(
+        "../../../test-data/iwork/numbers/formula-events-native.numbers"
+    ))?;
+    let table = package.sheets()[0].at(0)?.unwrap();
+    for (address, text) in [("C3", "北京"), ("B4", "Café北京")] {
+        let at = At::from_a1(address)?;
+        assert!(matches!(table.get(at), Some(Value::Formula(_))));
+        assert_eq!(
+            table.formula_cache(at),
+            Some(&litchi_numbers::table::FormulaCachedValue::Text(text.into()))
+        );
+    }
+    Ok(())
+}

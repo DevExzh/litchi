@@ -268,6 +268,13 @@ fn formula_cache_from_bnc(
             CachedScalar::Boolean(value) => CachedValueSource::Boolean(value),
             CachedScalar::Date(value) => CachedValueSource::Date(value),
             CachedScalar::Duration(value) => CachedValueSource::Duration(value),
+            // Text cells carry a string-list key instead of an inline scalar.
+            CachedScalar::Unsupported(crate::CELL_TYPE_TEXT) => {
+                return Ok(cell.formula_text_key().map(CachedValueSource::Text));
+            },
+            CachedScalar::Unsupported(crate::CELL_TYPE_RICH_TEXT_OR_NUMBER) => {
+                return Ok(cell.rich_text_identifier().map(CachedValueSource::RichText));
+            },
             CachedScalar::Unsupported(_) => return Ok(None),
         };
         return Ok(Some(cache));

@@ -15,7 +15,7 @@ use std::num::NonZeroU64;
 
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
-use litchi_iwa_common::table::model::{Cell as TableCell, Dimensions};
+use litchi_iwa_common::table::model::Dimensions;
 use litchi_iwa_common::table::read::{
     CellComment, Comment, CommentAuthor, CommentReply, TableRead,
 };
@@ -1172,18 +1172,13 @@ impl CellValueSink<PagesCellReadBudget> for PagesCellSink<'_, '_, '_> {
             rows: self.rows,
             columns: self.columns,
         };
-        let (value, comment) = self.sidecars.materialize_cell(
-            cell.value(),
-            cell.row(),
-            cell.column(),
-            &mut resolver,
-        )?;
+        let (stored, comment) = self.sidecars.materialize_stored_cell(cell, &mut resolver)?;
         budget
             .wire_mut()
             .charge_payload_work(1)
             .map_err(map_lock_error)?;
         self.table
-            .push(TableCell::new(At::new(cell.row(), cell.column()), value))
+            .push(stored)
             .map_err(|error| map_common_table_error(error.into_parts().0))?;
         if let Some(comment) = comment {
             budget
@@ -2213,6 +2208,21 @@ fn usize_as_u64(value: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_table_keeps_source_and_stored_result() {
+        let source =
+            include_bytes!("../../../../test-data/iwork/pages/body-table-read-native.pages");
+        let package = Package::from_bytes(source).unwrap();
+        let read = package
+            .body_table_cells(BodyTableSelector::index(0))
+            .unwrap();
+        assert_eq!(read.get_a1("B4").unwrap().unwrap().as_text(), "=SUM(B2:B3)");
+        assert_eq!(
+            read.table().formula_cache(At::new(3, 1)),
+            Some(&litchi_iwa_common::formula::FormulaCachedValue::number(5.5).unwrap())
+        );
+    }
 
     #[test]
     fn formula_names_resolve_complete_owner_and_fail_closed_for_unknown_ids() {

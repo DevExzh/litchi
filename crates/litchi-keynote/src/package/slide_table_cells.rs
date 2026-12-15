@@ -1302,14 +1302,9 @@ impl CellValueSink<ReadBudget<'_>> for KeynoteCellSink<'_, '_> {
             rows: self.rows,
             columns: self.columns,
         };
-        let (value, comment) = self.sidecars.materialize_cell(
-            cell.value(),
-            cell.row(),
-            cell.column(),
-            &mut resolver,
-        )?;
+        let (stored, comment) = self.sidecars.materialize_stored_cell(cell, &mut resolver)?;
         self.table
-            .push(Cell::new(At::new(cell.row(), cell.column()), value))
+            .push(stored)
             .map_err(|error| map_common_table_error(error.into_parts().0))?;
         if let Some(comment) = comment {
             budget.budget.allocations(1).map_err(map_core_error)?;
@@ -1935,6 +1930,11 @@ mod tests {
         assert_eq!(
             read.get_a1("D2").unwrap(),
             Some(&Value::Formula("=(B2+1)".into()))
+        );
+
+        assert_eq!(
+            read.table().formula_cache(At::new(1, 3)),
+            Some(&litchi_iwa_common::formula::FormulaCachedValue::number(13.5).unwrap())
         );
 
         let comment = read.get_comment_a1("D2").unwrap().expect("formula comment");

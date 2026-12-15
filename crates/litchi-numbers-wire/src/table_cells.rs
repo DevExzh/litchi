@@ -97,6 +97,7 @@ pub struct CellSource<'source> {
     column: u32,
     bytes: &'source [u8],
     value: CellValueSource,
+    pub(crate) cache: Option<cell_value::CachedValueSource>,
 }
 
 impl<'source> CellSource<'source> {
@@ -687,12 +688,28 @@ where
                     continue;
                 },
             };
+            let cache = if matches!(value.value, cell_value::ValueSource::Formula(_)) {
+                match cell_value::formula_cache(cell_bytes, &self.limits) {
+                    Ok(cache) => cache,
+                    Err(error) => {
+                        self.record_semantic(TableCellIssue::CellValueDecode {
+                            row: global_row,
+                            column: column_u32,
+                            error,
+                        });
+                        continue;
+                    },
+                }
+            } else {
+                None
+            };
             if let Err(error) = self.sink.visit_cell(
                 CellSource {
                     row: global_row,
                     column: column_u32,
                     bytes: cell_bytes,
                     value,
+                    cache,
                 },
                 self.budget,
             ) {

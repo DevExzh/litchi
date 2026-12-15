@@ -13,7 +13,8 @@ use std::collections::HashSet;
 use std::fmt;
 use std::num::NonZeroU64;
 
-use litchi_iwa_common::table::cell::value::{FiniteF64, Value};
+use litchi_iwa_common::table::cell::value::{FiniteF64, FormulaCachedValue, Value};
+use litchi_iwa_common::table::model::{At, Cell};
 use litchi_iwa_common::table::read::{CellComment, Comment, CommentTimestamp};
 use litchi_iwa_protos::comment_storage_codec;
 use litchi_iwa_protos::numbers_formula_codec;
@@ -1380,6 +1381,39 @@ pub trait CellSidecarResolver {
 }
 
 impl SidecarTables {
+    /// Resolve a stored cell, preserving the formula and its typed result independently.
+    pub fn materialize_stored_cell<R: CellSidecarResolver>(
+        &self,
+        source: crate::table_cells::CellSource<'_>,
+        resolver: &mut R,
+    ) -> Result<(Cell, Option<Comment>), R::Error> {
+        use crate::cell_value::CachedValueSource as Cache;
+        let at = At::new(source.row(), source.column());
+        let (value, comment) =
+            self.materialize_cell(source.value(), source.row(), source.column(), resolver)?;
+        let cache = match source.cache {
+            Some(Cache::Number(n)) => FormulaCachedValue::Number(n),
+            Some(Cache::Date(n)) => FormulaCachedValue::Date(n),
+            Some(Cache::Duration(n)) => FormulaCachedValue::Duration(n),
+            Some(Cache::Boolean(b)) => FormulaCachedValue::Boolean(b),
+            Some(Cache::Text(key)) => {
+                let text = self
+                    .string(key)
+                    .ok_or_else(|| resolver.missing(SidecarKind::Strings, key))?;
+                FormulaCachedValue::Text(resolver.retain_text(SidecarKind::Strings, key, text)?)
+            },
+            Some(Cache::RichText(key)) => {
+                let reference = self
+                    .rich_text_reference(key)
+                    .ok_or_else(|| resolver.missing(SidecarKind::RichTextPayloads, key))?;
+                FormulaCachedValue::Text(resolver.rich_text(reference)?)
+            },
+            // The scalar cache vocabulary has no error kind. Keep the formula.
+            Some(Cache::Error(_)) | None => return Ok((Cell::new(at, value), comment)),
+        };
+        Ok((Cell::with_formula_cache(at, value, cache), comment))
+    }
+
     /// Resolve one source-classified cell into a common value and optional
     /// comment using the adapter hooks.
     pub fn materialize_cell<Resolver>(
@@ -1462,9 +1496,6 @@ where
 }
 
 /// Construct one common cell-comment record for a selected position.
-pub fn positioned_comment(
-    position: litchi_iwa_common::table::coordinate::At,
-    comment: Comment,
-) -> CellComment {
+pub fn positioned_comment(position: At, comment: Comment) -> CellComment {
     CellComment::new(position, comment)
 }
