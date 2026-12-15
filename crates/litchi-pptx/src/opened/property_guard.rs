@@ -272,42 +272,61 @@ pub(super) fn with_decoded(
 }
 
 /// Refuse to repeat `node`'s subtree, which a run split writes once per
-/// part, when it holds an extension list or any element or attribute
-/// outside DrawingML: either may carry an identity, such as `xml:id`, that
-/// must occur once. `prefix` is the DrawingML prefix of a generated
-/// fragment with no document scope.
+/// part, unless every piece of its markup may occur more than once: the run
+/// and its text element, and the run properties with their recognized
+/// formatting children and attributes. An extension list, an unrecognized
+/// child or attribute (which may carry an identity such as `xml:id`), and a
+/// comment or processing instruction between elements are refused. An
+/// element whose binding decodes to DrawingML is recognized formatting.
+/// `prefix` is the DrawingML prefix of a generated fragment with no
+/// document scope.
 pub(super) fn repeatable(
     xml: &[u8],
     node: &Node,
     inherited: Option<&NamespaceResolver>,
     prefix: &[u8],
 ) -> Result<()> {
+    repeatable_at(xml, node, inherited, prefix, 0)
+}
+
+fn repeatable_at(
+    xml: &[u8],
+    node: &Node,
+    inherited: Option<&NamespaceResolver>,
+    prefix: &[u8],
+    depth: usize,
+) -> Result<()> {
     let refused = || {
         Error::refused(
             RefusalKind::UnsupportedContent,
             "set_text_properties",
-            "a run span cannot split a run whose markup holds an extension list or content \
-             outside DrawingML, which every part would repeat",
+            "a run span cannot split a run whose markup holds an extension list, an identity \
+             or other content that every part would repeat",
         )
     };
     let scope = child_scope(xml, node, inherited)?;
+    let local = node.local(xml);
     for attr in tag(xml, node)?.checked_attributes() {
         let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
         let key = attr.key.as_ref();
-        if key == b"xmlns" || key.starts_with(b"xmlns:") || !key.contains(&b':') {
+        if key == b"xmlns" || key.starts_with(b"xmlns:") {
             continue;
         }
-        let allowed = match scope.as_deref() {
-            Some(scope) => {
-                let (resolved, local) = scope.resolve_attribute(attr.key);
-                relationship_namespace(&resolved)
-                    || (matches!(
-                        resolved,
-                        quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(value))
-                            if value == b"http://www.w3.org/XML/1998/namespace"
-                    ) && matches!(local.as_ref(), b"space" | b"lang"))
-            },
-            None => key.starts_with(b"r:") || matches!(key, b"xml:space" | b"xml:lang"),
+        let allowed = if key.contains(&b':') {
+            match scope.as_deref() {
+                Some(scope) => {
+                    let (resolved, local) = scope.resolve_attribute(attr.key);
+                    relationship_namespace(&resolved)
+                        || (matches!(
+                            resolved,
+                            quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(value))
+                                if value == b"http://www.w3.org/XML/1998/namespace"
+                        ) && matches!(local.as_ref(), b"space" | b"lang"))
+                },
+                None => key.starts_with(b"r:") || matches!(key, b"xml:space" | b"xml:lang"),
+            }
+        } else {
+            repeatable_attribute(local, key)
         };
         if !allowed {
             return Err(refused());
@@ -316,17 +335,125 @@ pub(super) fn repeatable(
     if node.empty {
         return Ok(());
     }
-    for kid in children(xml, node)? {
+    let kids = children(xml, node)?;
+    // Nothing but whitespace between the children: a comment or processing
+    // instruction would be repeated, and the text element's content is the
+    // text the split divides.
+    if local != b"t" {
+        let mut cursor = node.open_end;
+        for kid in kids
+            .iter()
+            .map(|kid| kid.span.clone())
+            .chain([node.close_start..node.close_start])
+        {
+            if !xml[cursor..kid.start].iter().all(u8::is_ascii_whitespace) {
+                return Err(refused());
+            }
+            cursor = kid.end;
+        }
+    }
+    for kid in &kids {
         let drawing = match scope.as_deref() {
-            Some(scope) => member(xml, &kid, scope, Drawing)?,
+            Some(scope) => {
+                member(xml, kid, scope, Drawing)? || decoded_member(xml, kid, scope, Drawing)?
+            },
             None => kid.prefix(xml) == prefix,
         };
-        if !drawing || kid.local(xml) == b"extLst" {
+        let name = kid.local(xml);
+        let recognized = match (depth, local) {
+            (0, _) => matches!(name, b"rPr" | b"t"),
+            (1, b"rPr") => matches!(
+                name,
+                b"ln"
+                    | b"noFill"
+                    | b"solidFill"
+                    | b"gradFill"
+                    | b"blipFill"
+                    | b"pattFill"
+                    | b"grpFill"
+                    | b"effectLst"
+                    | b"effectDag"
+                    | b"highlight"
+                    | b"uLnTx"
+                    | b"uLn"
+                    | b"uFillTx"
+                    | b"uFill"
+                    | b"latin"
+                    | b"ea"
+                    | b"cs"
+                    | b"sym"
+                    | b"hlinkClick"
+                    | b"hlinkMouseOver"
+                    | b"rtl"
+            ),
+            (1, _) => false,
+            _ => name != b"extLst",
+        };
+        if !drawing || !recognized {
             return Err(refused());
         }
-        repeatable(xml, &kid, scope.as_deref(), prefix)?;
+        repeatable_at(xml, kid, scope.as_deref(), prefix, depth + 1)?;
     }
     Ok(())
+}
+
+/// Unqualified attributes of a run, its text and the formatting under its
+/// run properties (CT_TextCharacterProperties and the fill, line, effect,
+/// color, font and click types it uses).
+fn repeatable_attribute(element: &[u8], key: &[u8]) -> bool {
+    match element {
+        b"r" | b"t" => false,
+        b"rPr" => matches!(
+            key,
+            b"kumimoji"
+                | b"lang"
+                | b"altLang"
+                | b"sz"
+                | b"b"
+                | b"i"
+                | b"u"
+                | b"strike"
+                | b"kern"
+                | b"cap"
+                | b"spc"
+                | b"normalizeH"
+                | b"baseline"
+                | b"noProof"
+                | b"dirty"
+                | b"err"
+                | b"smtClean"
+                | b"smtId"
+                | b"bmk"
+        ),
+        b"latin" | b"ea" | b"cs" | b"sym" => {
+            matches!(key, b"typeface" | b"panose" | b"pitchFamily" | b"charset")
+        },
+        b"hlinkClick" | b"hlinkMouseOver" => matches!(
+            key,
+            b"invalidUrl"
+                | b"action"
+                | b"tgtFrame"
+                | b"tooltip"
+                | b"history"
+                | b"highlightClick"
+                | b"endSnd"
+        ),
+        b"snd" => matches!(key, b"name" | b"builtIn"),
+        _ => matches!(
+            key,
+            // Lines, line ends and dashes.
+            b"w" | b"cap" | b"cmpd" | b"algn" | b"type" | b"len" | b"lim" | b"d" | b"sp"
+                // Colors and their transforms.
+                | b"val" | b"lastClr" | b"r" | b"g" | b"b" | b"hue" | b"sat" | b"lum"
+                // Fills.
+                | b"flip" | b"rotWithShape" | b"pos" | b"ang" | b"scaled" | b"path"
+                | b"l" | b"t" | b"dpi" | b"cstate" | b"tx" | b"ty" | b"sx" | b"sy" | b"prst"
+                // Effects.
+                | b"blurRad" | b"dist" | b"dir" | b"kx" | b"ky" | b"rad" | b"grow" | b"blend"
+                | b"stA" | b"stPos" | b"endA" | b"endPos" | b"fadeDir" | b"amt" | b"thresh"
+                | b"bright" | b"contrast" | b"name"
+        ),
+    }
 }
 
 fn opaque() -> Error {

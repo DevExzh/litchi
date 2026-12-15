@@ -484,7 +484,6 @@ fn search_formatting_refuses_text_without_a_decoded_offset_map() {
     for replacement in [
         "<a:t>Le<!--keep-->arning PPTX</a:t>",
         "<a:t>Le<?keep x?>arning PPTX</a:t>",
-        "<a:t>Le<![CDATA[arning]]> PPTX</a:t>",
         "<a:t>Le\r\narning PPTX</a:t>",
         r#"<f:t xmlns:f="urn:settings">KEEP</f:t><a:t>Learning PPTX</a:t>"#,
         r#"<f:t xmlns:f="http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n">KEEP</f:t><a:t>Learning PPTX</a:t>"#,
@@ -500,6 +499,29 @@ fn search_formatting_refuses_text_without_a_decoded_offset_map() {
                 }
             }
         }
+    }
+    // A character data section is decoded text with offsets of its own.
+    let bytes = variant(
+        "<a:t>Learning PPTX</a:t>",
+        "<a:t>Le<![CDATA[arning]]> PPTX</a:t>",
+    );
+    let [lazy, eager] = <[File; 2]>::try_from(owners(&bytes).collect::<Vec<_>>()).unwrap();
+    // The eagerly read slide does not accept character data sections.
+    assert_eq!(
+        eager
+            .set(SHAPE, Props::from_wire([("find", "arn"), ("bold", "true")]))
+            .err()
+            .map(|error| error.code()),
+        Some(Code::CorruptFile)
+    );
+    {
+        let edited = lazy
+            .set(SHAPE, Props::from_wire([("find", "arn"), ("bold", "true")]))
+            .unwrap();
+        let xml = slide_xml(&edited.to_bytes().unwrap());
+        assert!(xml.contains(">Le</a:t>"), "{xml}");
+        assert!(xml.contains(r#" b="1"/><a:t>arn</a:t>"#), "{xml}");
+        assert!(xml.contains(">ing PPTX</a:t>"), "{xml}");
     }
     // Ordinary character references decode to the searched text.
     let bytes = variant("<a:t>Learning PPTX</a:t>", "<a:t>Le&#97;rning PPTX</a:t>");

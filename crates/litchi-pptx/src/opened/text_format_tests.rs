@@ -2110,3 +2110,113 @@ fn formatting_every_run_reaches_runs_bound_through_a_reference() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn plain_run_markup_checks_field_results_and_refuses_broader_targets() -> Result<()> {
+    let checked = TextProperties::default()
+        .with_text("Edited")
+        .with_plain_run_markup();
+    for (field, kept) in [
+        (r#"<a:t>Learn<!--Once-->ing</a:t>"#, false),
+        (r#"<a:t>Learn<?pi x?>ing</a:t>"#, false),
+        (r#"<a:t><![CDATA[Learning]]></a:t>"#, true),
+        (r#"<a:t>Learning &amp; more</a:t>"#, true),
+    ] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p><a:fld id="{{B0F1B3F4-0000-4000-8000-000000000001}}" type="slidenum"><a:rPr lang="en-US"/>{field}</a:fld></a:p>"#
+        ))?;
+        let result = stage(&xml, &[TextAssignment::new(run(0, 0), checked)]);
+        if kept {
+            assert!(result?.contains("<a:t>Edited</a:t>"));
+        } else {
+            assert_eq!(
+                refusal(result),
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "{field}"
+            );
+            // Without the check the cached result is replaced as before.
+            let plain = TextProperties::default().with_text("Edited");
+            assert!(
+                stage(&xml, &[TextAssignment::new(run(0, 0), plain)])?
+                    .contains("<a:t>Edited</a:t>")
+            );
+        }
+    }
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    for target in [
+        shape_target(),
+        TextTarget::Paragraph {
+            shape: at(0),
+            paragraph: at(0),
+        },
+    ] {
+        assert_eq!(
+            refusal(stage(&source, &[TextAssignment::new(target, checked)])),
+            litchi_core::edit::RefusalKind::UnsupportedTarget
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_repeats_only_recognized_formatting() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let span = |end| TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start: 0,
+        end,
+    };
+    let bold = TextProperties::default().with_bold(Some(true));
+    let paragraph = |run: &str| with_paragraphs(&format!("<a:p>{run}</a:p>"));
+    // A span covering the whole text writes one run, so its identity stays
+    // single.
+    let extension = paragraph(
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><a:ext uri="urn:x"><v:x xmlns:v="urn:vendor" xml:id="ONE"/></a:ext></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
+    )?;
+    let after = stage(&extension, &[TextAssignment::new(span(5), bold)])?;
+    assert_eq!(after.matches(r#"xml:id="ONE""#).count(), 1, "{after}");
+    assert!(after.contains(r#" b="1""#), "{after}");
+    assert_eq!(
+        refusal(stage(&extension, &[TextAssignment::new(span(2), bold)])),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+    // Comments, unrecognized attributes and children are not repeated.
+    for run in [
+        r#"<a:r><a:rPr lang="fr-CA"><!--ONE--></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><?pi ONE?></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA" id="ONE"/><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:future/></a:rPr><a:t>alpha</a:t></a:r>"#,
+    ] {
+        assert_eq!(
+            refusal(stage(
+                &paragraph(run)?,
+                &[TextAssignment::new(span(2), bold)]
+            )),
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "{run}"
+        );
+    }
+    // Character data sections are decoded text, and a property block bound
+    // through a reference is recognized formatting.
+    let cdata = paragraph(r#"<a:r><a:rPr lang="fr-CA"/><a:t><![CDATA[al&pha]]></a:t></a:r>"#)?;
+    let after = stage(&cdata, &[TextAssignment::new(span(2), bold)])?;
+    assert!(
+        after.contains(r#"<a:rPr lang="fr-CA" b="1"/><a:t>al</a:t>"#),
+        "{after}"
+    );
+    assert!(after.contains("<a:t>&amp;pha</a:t>"), "{after}");
+    let encoded = paragraph(&format!(
+        r#"<a:r><g:rPr xmlns:g="{ENCODED}" lang="fr-CA"/><a:t>alpha</a:t></a:r>"#
+    ))?;
+    let after = stage(&encoded, &[TextAssignment::new(span(2), bold)])?;
+    assert!(
+        after.contains(&format!(
+            r#"<g:rPr xmlns:g="{ENCODED}" lang="fr-CA" b="1"/><a:t>al</a:t>"#
+        )),
+        "{after}"
+    );
+    assert_eq!(after.matches("<g:rPr").count(), 2, "{after}");
+    Ok(())
+}

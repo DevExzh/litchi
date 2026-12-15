@@ -1042,6 +1042,21 @@ fn run_body(target: TextTarget) -> Option<(usize, Option<(usize, usize)>)> {
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
     properties.drawing.validate()?;
+    if properties.keep_markup
+        && !matches!(
+            edit.target,
+            TextTarget::Run { .. }
+                | TextTarget::RunSpan { .. }
+                | TextTarget::CellRun { .. }
+                | TextTarget::CellRunSpan { .. }
+        )
+    {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedTarget,
+            "set_text_properties",
+            "the plain run markup check applies to run and run span targets",
+        ));
+    }
     if matches!(edit.target, TextTarget::Cell { .. }) {
         let frame = &properties.frame;
         if frame.wrap.is_some()
@@ -2179,8 +2194,14 @@ fn rewrite_scoped_run(
         guard::Namespace::Drawing,
         guard::Consumed::Only(consumed),
     )?;
-    if properties.keep_markup && text.is_some() && node.local(run) == b"r" {
-        splittable_text(run, &node, &kids)?;
+    if properties.keep_markup
+        && text.is_some()
+        && let Some(t) = child(run, &kids, b"t")
+    {
+        // Only the text element's content is replaced: it must be the
+        // character data the reader decodes, never a comment, processing
+        // instruction or element the replacement would discard.
+        decoded_text(run, t, marked_text)?;
     }
     let scope = child_scope(run, &node, inherited)?;
     let mut splices = Splices::new();
@@ -2282,12 +2303,16 @@ fn split_run(
             "a run span applies to a text run (a:r)",
         ));
     }
-    let kids = drawing_children(run, &node, inherited)?;
-    let raw = splittable_text(run, &node, &kids)?;
-    guard::repeatable(run, &node, inherited, node.prefix(run))?;
-    let text = quick_xml::escape::unescape(raw)
-        .map_err(|_| invalid("run text holds an unknown entity"))?
-        .into_owned();
+    let physical = children(run, &node)?;
+    let kids = guard::filter_consumed(
+        run,
+        &node,
+        &physical,
+        inherited,
+        guard::Namespace::Drawing,
+        guard::Consumed::Only(&[b"rPr", b"t"]),
+    )?;
+    let text = splittable_text(run, &physical, &kids)?;
     if span.start >= span.end
         || span.end > text.len()
         || !text.is_char_boundary(span.start)
@@ -2296,6 +2321,11 @@ fn split_run(
         return Err(Error::Invalid(
             "a run span lies outside its run's text or off a character boundary".into(),
         ));
+    }
+    // Every part of a split repeats the run's markup: it must hold nothing
+    // that has to occur once. A span covering the whole text writes one run.
+    if span.start > 0 || span.end < text.len() {
+        guard::repeatable(run, &node, inherited, node.prefix(run))?;
     }
     let plain = TextProperties::default();
     let mut output = Vec::with_capacity(run.len() * 3);
@@ -2325,21 +2355,14 @@ fn split_run(
     Ok(output)
 }
 
-/// The raw text of a run that a span edit may split. Every part of the
-/// split repeats the run's markup. Only its properties and its text may be
-/// repeated, and the text must be the plain character data that search
-/// decoded: a comment, processing instruction, character data section or
-/// nested element has no offset in that text. `kids` are the run's visible
-/// children.
-fn splittable_text<'x>(run: &'x [u8], node: &Node, kids: &[Node]) -> Result<&'x str> {
-    let unsplittable = || {
-        Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "set_text_properties",
-            "a run span cannot split a run holding markup other than its properties and plain text",
-        )
-    };
-    if children(run, node)?.len() != kids.len()
+/// The decoded text of a run that a span edit may split. Only its
+/// properties and its text may be repeated, and the text must be character
+/// data the reader decodes (plain text, references and character data
+/// sections): a comment, processing instruction or nested element has no
+/// offset in that text. `physical` are the run's children and `kids` the
+/// ones it resolved.
+fn splittable_text(run: &[u8], physical: &[Node], kids: &[Node]) -> Result<String> {
+    if physical.len() != kids.len()
         || kids
             .iter()
             .any(|kid| !matches!(kid.local(run), b"rPr" | b"t"))
@@ -2347,17 +2370,80 @@ fn splittable_text<'x>(run: &'x [u8], node: &Node, kids: &[Node]) -> Result<&'x 
         return Err(unsplittable());
     }
     let t = child(run, kids, b"t").ok_or_else(|| invalid("a text run has no a:t element"))?;
+    decoded_text(run, t, unsplittable)
+}
+
+fn marked_text() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "the replaced run text holds a comment, processing instruction or element that the \
+         replacement would discard",
+    )
+}
+
+fn unsplittable() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "a run span cannot split a run holding markup other than its properties and plain text",
+    )
+}
+
+/// The decoded content of the text element `t` of `run`, refusing with
+/// `refused` content a replacement or split would lose: a comment,
+/// processing instruction or element, and a literal carriage return, which
+/// a reader normalizes away.
+fn decoded_text(run: &[u8], t: &Node, refused: fn() -> Error) -> Result<String> {
     if t.empty {
-        return Ok("");
+        return Ok(String::new());
     }
-    let raw =
-        std::str::from_utf8(&run[t.content()]).map_err(|_| invalid("run text is not UTF-8"))?;
-    // A literal carriage return is normalized away by an XML reader, so its
-    // byte has no offset in the decoded text either.
-    if raw.contains(['<', '\r']) {
-        return Err(unsplittable());
+    let content = &run[t.content()];
+    if !content.contains(&b'<') {
+        let raw = std::str::from_utf8(content).map_err(|_| invalid("run text is not UTF-8"))?;
+        if raw.contains('\r') {
+            return Err(refused());
+        }
+        return Ok(quick_xml::escape::unescape(raw)
+            .map_err(|_| invalid("run text holds an unknown entity"))?
+            .into_owned());
     }
-    Ok(raw)
+    let mut reader = Reader::from_reader(content);
+    reader.config_mut().trim_text(false);
+    let mut escaped = String::with_capacity(content.len());
+    loop {
+        match reader
+            .read_event()
+            .map_err(|error| Error::Xml(error.to_string()))?
+        {
+            Event::Text(text) => {
+                escaped.push_str(
+                    std::str::from_utf8(&text).map_err(|_| invalid("run text is not UTF-8"))?,
+                );
+            },
+            Event::GeneralRef(reference) => {
+                escaped.push('&');
+                escaped.push_str(
+                    std::str::from_utf8(&reference)
+                        .map_err(|_| invalid("run text is not UTF-8"))?,
+                );
+                escaped.push(';');
+            },
+            Event::CData(data) => {
+                let data =
+                    std::str::from_utf8(&data).map_err(|_| invalid("run text is not UTF-8"))?;
+                escaped.push_str(&quick_xml::escape::escape(data));
+            },
+            Event::Eof => break,
+            _ => return Err(refused()),
+        }
+    }
+    if escaped.contains('\r') {
+        return Err(refused());
+    }
+    Ok(quick_xml::escape::unescape(&escaped)
+        .map_err(|_| invalid("run text holds an unknown entity"))?
+        .into_owned())
 }
 
 /// Build a fresh text run carrying `rpr` (raw, possibly empty).
