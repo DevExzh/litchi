@@ -61,7 +61,12 @@ fn physical_cell_memory_charges_preserve_both_reservations() {
         // index, then the snapshot retains its source.
         let row_index = threshold - source.len() as u64;
         let slot = row_index - size_of::<usize>() as u64;
+        // The separate vector slot is charged the inline record's 336
+        // bytes, even though the optional range is now stored indirectly.
+        let catalog = slot - 336;
         for (maximum, observed) in [
+            (catalog - 1, catalog),
+            (catalog, slot),
             (slot - 1, slot),
             (row_index - 1, row_index),
             (threshold - 1, threshold),
@@ -79,7 +84,7 @@ fn physical_cell_memory_charges_preserve_both_reservations() {
                 assert_eq!(budget.used(Resource::Memory), threshold);
                 drop(snapshot);
             } else {
-                let Error::ResourceLimit(limit) = result.expect_err("one byte short") else {
+                let Error::ResourceLimit(limit) = result.expect_err("insufficient budget") else {
                     panic!("expected a memory refusal");
                 };
                 assert_eq!(limit.resource, Resource::Memory);
