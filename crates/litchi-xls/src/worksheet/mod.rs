@@ -278,10 +278,6 @@ impl Worksheet {
         self.cells.len()
     }
 
-    pub(crate) fn text_cells(&self) -> impl Iterator<Item = &Cell> {
-        self.cells.text_cells()
-    }
-
     /// Set worksheet dimensions
     /// # Errors
     ///
@@ -412,6 +408,20 @@ impl Worksheet {
     /// blanks. The positions and format indexes match [`Self::stored_cells`].
     pub fn stored_cell_views(&self) -> StoredCellViews<'_> {
         self.cells.views()
+    }
+
+    /// Visit the same positions and formats as [`Self::stored_cell_views`]
+    /// without retaining decoded blocks. A borrowed cell is valid for the
+    /// duration of its callback.
+    ///
+    /// # Errors
+    ///
+    /// Stops at the first error returned by `visit` and returns it unchanged.
+    pub fn visit_stored_cells<E>(
+        &self,
+        visit: impl FnMut(StoredCellView<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.cells.visit(visit)
     }
 
     pub(crate) fn get_cell_mut(&mut self, row: u32, col: u32) -> Option<&mut Cell> {

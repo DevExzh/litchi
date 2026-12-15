@@ -2261,11 +2261,14 @@ fn eager_write_text_to<W: Write + ?Sized>(
             let name = litchi_core::sheet::Worksheet::name(worksheet);
             let mut text = String::new();
             let mut line = String::new();
-            for cell in worksheet.text_cells() {
+            worksheet.visit_stored_cells(|view| {
+                let crate::worksheet::StoredCellView::Cell(cell) = view else {
+                    return Ok(());
+                };
                 text.clear();
                 append_cell_text(&mut text, cell.value());
                 if text.is_empty() {
-                    continue;
+                    return Ok(());
                 }
                 line.clear();
                 litchi_core::text_output::push_sparse_cell_reference(
@@ -2275,8 +2278,8 @@ fn eager_write_text_to<W: Write + ?Sized>(
                     cell.column().saturating_add(1),
                 );
                 litchi_core::text_output::push_sparse_cell_text(&mut line, &text);
-                writer.write_object(TextObjectKind::Paragraph, &line)?;
-            }
+                writer.write_object(TextObjectKind::Paragraph, &line)
+            })?;
         }
         writer.write_terminal_newline()?;
         return Ok(writer.finish());
@@ -2288,23 +2291,35 @@ fn eager_write_text_to<W: Write + ?Sized>(
         check_eager_text_extent(extent.0, extent.1, options, &mut used_cells)?;
         // Stored cells are in row-major order. Emit the separators for a
         // whole gap at once, including any trailing or packed blank cells.
-        let mut cells = worksheet.text_cells().peekable();
         let last_column = worksheet.column_count().saturating_sub(1);
         let mut value = String::new();
-        for row in 0..worksheet.row_count() {
-            value.clear();
-            let mut previous = 0;
-            while let Some(cell) = cells.next_if(|&cell| cell.row() as usize == row) {
-                let column = cell.column() as usize;
-                if column > last_column {
-                    continue;
-                }
+        let mut previous = 0;
+        let mut row = 0;
+        worksheet.visit_stored_cells(|view| {
+            let crate::worksheet::StoredCellView::Cell(cell) = view else {
+                return Ok(());
+            };
+            while row < cell.row() as usize {
+                value.extend(std::iter::repeat_n('\t', last_column - previous));
+                writer.write_object(TextObjectKind::Paragraph, &value)?;
+                value.clear();
+                row += 1;
+                previous = 0;
+            }
+            let column = cell.column() as usize;
+            if column <= last_column {
                 value.extend(std::iter::repeat_n('\t', column - previous));
                 append_cell_text(&mut value, cell.value());
                 previous = column;
             }
+            Ok(())
+        })?;
+        while row < worksheet.row_count() {
             value.extend(std::iter::repeat_n('\t', last_column - previous));
             writer.write_object(TextObjectKind::Paragraph, &value)?;
+            value.clear();
+            row += 1;
+            previous = 0;
         }
     }
     writer.write_terminal_newline()?;

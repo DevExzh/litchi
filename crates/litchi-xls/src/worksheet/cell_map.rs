@@ -85,7 +85,7 @@ impl Chunk {
         values.iter().map(|value| value.decode(strings)).collect()
     }
 
-    fn cells(&self, include_blanks: bool) -> &[Cell] {
+    fn cells(&self) -> &[Cell] {
         match self {
             Self::Scalars {
                 values,
@@ -99,8 +99,7 @@ impl Chunk {
                 formats,
                 cells,
                 ..
-            } if include_blanks => cells.get_or_init(|| Self::expand(*row, *first, formats)),
-            Self::Blanks { cells, .. } => cells.get().map_or(&[], AsRef::as_ref),
+            } => cells.get_or_init(|| Self::expand(*row, *first, formats)),
         }
     }
 
@@ -207,7 +206,7 @@ impl CellMap {
             Self::Packed { chunks, .. } => {
                 let chunk = chunks.get(chunks.partition_point(|chunk| chunk.last() < key))?;
                 let index = chunk.index(key)?;
-                chunk.cells(true).get(index)
+                chunk.cells().get(index)
             },
             Self::Ordered(cells) => cells.get(&key),
         }
@@ -411,7 +410,14 @@ impl CellMap {
 
     /// The cells in row-major order.
     pub(super) fn values(&self) -> Values<'_> {
-        self.iter(true)
+        match self {
+            Self::Packed { chunks, .. } => Values::Packed {
+                chunks: chunks.iter(),
+                current: [].iter(),
+            },
+            Self::Ascending(cells) => Values::Ascending(cells.iter()),
+            Self::Ordered(cells) => Values::Ordered(cells.values()),
+        }
     }
 
     pub(super) fn views(&self) -> StoredCellViews<'_> {
@@ -423,21 +429,47 @@ impl CellMap {
         }
     }
 
-    /// Omits untouched compact blank ranges, which contribute no text.
-    pub(super) fn text_cells(&self) -> Values<'_> {
-        self.iter(false)
-    }
-
-    fn iter(&self, include_blanks: bool) -> Values<'_> {
-        match self {
-            Self::Packed { chunks, .. } => Values::Packed {
-                chunks: chunks.iter(),
-                current: [].iter(),
-                include_blanks,
-            },
-            Self::Ascending(cells) => Values::Ascending(cells.iter()),
-            Self::Ordered(cells) => Values::Ordered(cells.values()),
+    pub(super) fn visit<E>(
+        &self,
+        mut visit: impl FnMut(StoredCellView<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Self::Packed { chunks, .. } = self else {
+            return self.views().try_for_each(visit);
+        };
+        for chunk in chunks {
+            match chunk {
+                Chunk::Blanks {
+                    row,
+                    first,
+                    formats,
+                    modified: false,
+                    ..
+                } => {
+                    for (column, &xf) in (*first..).zip(formats.iter()) {
+                        visit(StoredCellView::Blank {
+                            row: *row,
+                            column,
+                            xf_index: u16::from_le_bytes(xf),
+                        })?;
+                    }
+                },
+                Chunk::Scalars {
+                    values,
+                    strings,
+                    cells,
+                } if cells.get().is_none() => {
+                    for value in values {
+                        visit(StoredCellView::Cell(&value.decode(strings)))?;
+                    }
+                },
+                _ => {
+                    for cell in chunk.cells() {
+                        visit(StoredCellView::Cell(cell))?;
+                    }
+                },
+            }
         }
+        Ok(())
     }
 }
 
@@ -457,7 +489,6 @@ pub(super) enum Values<'a> {
     Packed {
         chunks: std::slice::Iter<'a, Chunk>,
         current: std::slice::Iter<'a, Cell>,
-        include_blanks: bool,
     },
     Ordered(btree_map::Values<'a, Position, Cell>),
 }
@@ -469,15 +500,11 @@ impl<'a> Iterator for Values<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Ascending(cells) => cells.next(),
-            Self::Packed {
-                chunks,
-                current,
-                include_blanks,
-            } => loop {
+            Self::Packed { chunks, current } => loop {
                 if let Some(cell) = current.next() {
                     return Some(cell);
                 }
-                *current = chunks.next()?.cells(*include_blanks).iter();
+                *current = chunks.next()?.cells().iter();
             },
             Self::Ordered(cells) => cells.next(),
         }
@@ -557,7 +584,7 @@ impl<'a> Iterator for StoredCellViews<'a> {
                     self.row = *row;
                     self.column = *first;
                 },
-                _ => *current = chunk.cells(true).iter(),
+                _ => *current = chunk.cells().iter(),
             }
         }
     }
@@ -590,6 +617,15 @@ mod tests {
         assert!(map.append_scalar(Scalar::Shared(257, 5, 17, u32::MAX), &strings));
         assert!(!map.append_scalar(Scalar::Blank(257, 5, 0), &strings));
         drop(strings);
+        let mut visited = Vec::new();
+        map.visit(|view| {
+            let StoredCellView::Cell(cell) = view else {
+                panic!("expected a scalar")
+            };
+            visited.push(format!("{cell:?}"));
+            Ok::<_, ()>(())
+        })
+        .unwrap();
         let text = map.get((257, 4)).unwrap();
         assert_eq!(text.value().as_str(), Some("retained"));
         assert_eq!(text.shared_string_index(), Some(0));
@@ -629,6 +665,7 @@ mod tests {
             (-0.0f64).to_bits()
         );
         assert_eq!(map.len(), 259);
+        assert!(map.values().map(|cell| format!("{cell:?}")).eq(visited));
     }
 
     #[test]
@@ -678,7 +715,12 @@ mod tests {
             .collect();
         assert_eq!(views.len(), 66);
         assert_eq!(views[44].2, CellValue::Float(9.0));
-        assert_eq!(map.text_cells().count(), 34);
+        assert_eq!(
+            map.views()
+                .filter(|cell| matches!(cell, StoredCellView::Cell(_)))
+                .count(),
+            34
+        );
         assert!(
             map.values()
                 .map(|c| (position(c), c.xf_index(), c.value().clone()))
@@ -695,7 +737,12 @@ mod tests {
         assert!(!map.append_blanks(1, 20, &formats));
         map.insert(cell(2, 0, 2.0));
         assert_eq!(map.len(), 34);
-        assert_eq!(map.text_cells().count(), 2);
+        assert_eq!(
+            map.views()
+                .filter(|cell| matches!(cell, StoredCellView::Cell(_)))
+                .count(),
+            2
+        );
         assert!(map.get((1, 9)).is_none());
         assert!(map.get((1, 42)).is_none());
         for col in 10..42 {

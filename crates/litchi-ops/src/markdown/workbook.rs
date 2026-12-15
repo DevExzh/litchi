@@ -362,14 +362,17 @@ fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
         };
         let sheet = reader.xls_worksheet(index)?;
         let mut grid = book.grid();
-        for cell in sheet.stored_cells() {
+        sheet.visit_stored_cells(|view| {
+            let litchi_xls::worksheet::StoredCellView::Cell(cell) = view else {
+                return Ok(());
+            };
             let code = crate::view::sheet::display::xls(styles, cell.xf_index());
             grid.cell(
                 cell.row(),
                 cell.column(),
                 litchi_sheet::number_format::display(cell.value(), code, date_1904),
-            )?;
-        }
+            )
+        })?;
         for m in sheet.merged_cells() {
             grid.merge(
                 m.first_row.into(),
