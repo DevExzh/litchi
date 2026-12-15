@@ -16,6 +16,10 @@ pub(in crate::format::ppt) fn preset(name: &str) -> Option<u16> {
     (1..=23).find(|&kind| geometry::name(kind).eq_ignore_ascii_case(name))
 }
 
+// Each style can own dozens of properties. Keep at most a quarter of
+// an OfficeArt ID cluster in the index, even on a densely populated slide.
+const STYLE_GROUP_SIZE: u32 = 256;
+
 /// Only build an index when a second lookup reaches the same slide.
 /// The entries belong to this immutable presentation and are replaced
 /// on the next slide. A single-shape lookup still resolves just its style.
@@ -24,7 +28,7 @@ pub(in crate::format::ppt) struct SlideStyles(Mutex<Option<StyleIndex>>);
 
 struct StyleIndex {
     number: usize,
-    cluster: u32,
+    group: u32,
     styles: Option<HashMap<u32, ShapeStyle>>,
 }
 
@@ -36,24 +40,24 @@ impl SlideStyles {
         reader: &litchi_ppt::Presentation,
     ) -> Result<ShapeStyle> {
         let number = slide.slide_number();
-        // OfficeArt allocates shape IDs in clusters of 1,024. Index one
-        // cluster at a time so even large drawings benefit from reuse.
-        let cluster = id / 1024;
+        let group = id / STYLE_GROUP_SIZE;
         {
             let mut cache = self
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(index) = cache.as_ref().filter(|index| index.number == number) {
-                if index.cluster == cluster
+            if let Some(index) = cache.as_mut().filter(|index| index.number == number) {
+                if index.group == group
                     && let Some(styles) = &index.styles
                 {
                     return Ok(styles.get(&id).cloned().unwrap_or_default());
                 }
+                // Release the old property vectors before allocating the next group.
+                index.styles = None;
             } else {
                 *cache = Some(StyleIndex {
                     number,
-                    cluster,
+                    group,
                     styles: None,
                 });
                 drop(cache);
@@ -68,7 +72,7 @@ impl SlideStyles {
         let mut pending = drawing.shapes().iter().collect::<Vec<_>>();
         while let Some(shape) = pending.pop() {
             pending.extend(shape.children());
-            if shape.id() / 1024 != cluster {
+            if shape.id() / STYLE_GROUP_SIZE != group {
                 continue;
             }
             // Keep the first match in the same reverse depth-first walk as
@@ -86,7 +90,7 @@ impl SlideStyles {
         if let Ok(mut cache) = self.0.lock() {
             *cache = Some(StyleIndex {
                 number,
-                cluster,
+                group,
                 styles: Some(styles),
             });
         }
@@ -456,5 +460,47 @@ pub(in crate::format::ppt) fn transition(
         T::Airplane => "airplane",
         T::Origami => "origami",
         T::Morph => "morph",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_slide_indexes_only_the_current_group_of_shape_ids() {
+        let mut builder = litchi_ppt::Builder::new();
+        let number = builder.add_slide().unwrap();
+        for _ in 0..520 {
+            builder.add_textbox(number, 0, 0, 200, 40, "Text").unwrap();
+        }
+        let reader = builder.build().unwrap().presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        let shapes = drawing.shapes();
+        let first = shapes.first().unwrap().id();
+        let boundary = (first / 256 + 1) * 256;
+        let cache = SlideStyles::default();
+        cache.read(&slide, first, &reader).unwrap();
+        assert!(cache.0.lock().unwrap().as_ref().unwrap().styles.is_none());
+
+        // Cross both boundaries, then revisit an evicted group.
+        for id in [
+            boundary - 1,
+            boundary,
+            boundary + 255,
+            boundary + 256,
+            first,
+        ] {
+            let style = cache.read(&slide, id, &reader).unwrap();
+            let direct = ShapeStyle::read(&slide, id, &reader).unwrap();
+            assert_eq!(style.geometry, direct.geometry);
+            assert_eq!(style.direct, direct.direct);
+            let guard = cache.0.lock().unwrap();
+            let styles = guard.as_ref().unwrap().styles.as_ref().unwrap();
+            assert!(styles.contains_key(&id));
+            assert!(styles.len() <= 256);
+            assert!(styles.keys().all(|key| key / 256 == id / 256));
+        }
     }
 }
