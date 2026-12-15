@@ -57,10 +57,13 @@ fn physical_cell_memory_charges_preserve_both_reservations() {
         (1000, 1_138_615),
     ] {
         let source = SOURCE.replace("<table:table-cell/>", &"<table:table-cell/>".repeat(cells));
-        // The cell record slot immediately precedes the row's usize index.
-        let slot = threshold - size_of::<usize>() as u64;
+        // After the last cell slot the scanner charges the row's usize
+        // index, then the snapshot retains its source.
+        let row_index = threshold - source.len() as u64;
+        let slot = row_index - size_of::<usize>() as u64;
         for (maximum, observed) in [
             (slot - 1, slot),
+            (row_index - 1, row_index),
             (threshold - 1, threshold),
             (threshold, threshold),
         ] {
