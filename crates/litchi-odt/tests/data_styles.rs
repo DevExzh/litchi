@@ -161,3 +161,39 @@ fn only_percentage_styles_scale_a_percent_token() {
         "Day 2025-04-06\nStored\nStored"
     );
 }
+
+#[test]
+fn numeric_literals_keep_nonbreaking_spaces_and_respect_style_kind() {
+    for (locale, decimal) in [("en-US", "."), ("de-DE", ",")] {
+        for (kind, raw, expected) in [
+            ("percentage", "0.1255", "12.6"),
+            ("number", "12.55", "12.6"),
+            ("number", "0.1255", "0.1"),
+        ] {
+            let source = VALUES
+                .replace("percentage-style", &format!("{kind}-style"))
+                .replace(
+                    r#"style:name="Rate""#,
+                    &format!(r#"style:name="Rate" number:rfc-language-tag="{locale}""#),
+                )
+                .replace("0.125", raw);
+            let source = if kind == "number" {
+                source.replace(r#"value-type="percentage""#, r#"value-type="float""#)
+            } else {
+                source
+            };
+            for literal in ["&#160;&#37;", "&#xA0;&#x25;", "\u{a0}%", "&#160;%"] {
+                let xml = source.replace(">%<", &format!(">{literal}<"));
+                let flat = Document::from_bytes(xml.as_bytes()).unwrap();
+                let wanted = format!(
+                    "Day 2025-04-06\n9,876.50\n{}\u{a0}%",
+                    expected.replace('.', decimal)
+                );
+                assert_eq!(flat.text().unwrap(), wanted);
+                let package = flat.to_package().unwrap();
+                assert_eq!(package.document().unwrap().text().unwrap(), wanted);
+                assert_eq!(flat.to_bytes(), xml.as_bytes());
+            }
+        }
+    }
+}

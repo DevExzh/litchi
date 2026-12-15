@@ -221,6 +221,7 @@ impl ValueStyles {
     }
 
     fn read(&mut self, xml: &str) {
+        const SEPARATORS: &str = " \u{a0}-./:%,";
         let mut r = NsReader::from_str(xml);
         r.config_mut().expand_empty_elements = true;
         let mut current = None;
@@ -300,9 +301,12 @@ impl ValueStyles {
                     }
                 },
                 Event::Text(t) if literal && current.is_some() => {
-                    if parts.len() < 32 && t.len() <= 32 && t.iter().all(|c| b" -./:%,".contains(c))
+                    if parts.len() < 32
+                        && t.len() <= 32
+                        && let Ok(value) = std::str::from_utf8(&t)
+                        && value.chars().all(|ch| SEPARATORS.contains(ch))
                     {
-                        parts.push(Part::Literal(String::from_utf8_lossy(&t).into_owned()));
+                        parts.push(Part::Literal(value.to_owned()));
                     } else {
                         current = None;
                     }
@@ -310,7 +314,7 @@ impl ValueStyles {
                 Event::GeneralRef(reference) if literal && current.is_some() => {
                     if parts.len() < 32
                         && let Ok(Some(ch)) = reference.resolve_char_ref()
-                        && " -./:%,".contains(ch)
+                        && SEPARATORS.contains(ch)
                     {
                         parts.push(Part::Literal(ch.to_string()));
                     } else {
