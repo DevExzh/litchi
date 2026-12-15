@@ -329,6 +329,14 @@ fn write_compact_start(
         output.push(b' ');
         output.extend_from_slice(attribute.key.as_ref());
         output.extend_from_slice(b"=\"");
+        // Navigation compares namespace bindings as spelled: decoding a
+        // character reference in one would change the elements it binds.
+        let key = attribute.key.as_ref();
+        if (key == b"xmlns" || key.starts_with(b"xmlns:")) && !attribute.value.contains(&b'"') {
+            output.extend_from_slice(&attribute.value);
+            output.push(b'"');
+            continue;
+        }
         let value = attribute
             .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, decoder)
             .map_err(|error| Error::Xml(error.to_string()))?;
@@ -3544,6 +3552,19 @@ mod compaction_tests {
             b"<p:sld xmlns:p=\"urn:p\"><a:t><!--c--></a:t></p:sld>",
             false,
         )
+    }
+
+    #[test]
+    fn namespace_bindings_keep_their_spelling() -> Result<()> {
+        // Navigation compares bindings as spelled: a decoded reference would
+        // bind these elements to DrawingML.
+        let source =
+            b"<p:sld xmlns:p=\"urn:p\">\n <f:t xmlns:f=\"urn:ma&#x69;n\" v=\"a&#x69;\"/></p:sld>";
+        let expected =
+            b"<p:sld xmlns:p=\"urn:p\"><f:t xmlns:f=\"urn:ma&#x69;n\" v=\"ai\"/></p:sld>";
+        assert_compacted(source, expected, false)?;
+        let quoted = b"<p:sld xmlns:p='urn:\"p'/>";
+        assert_compacted(quoted, b"<p:sld xmlns:p=\"urn:&quot;p\"/>", false)
     }
 
     #[test]

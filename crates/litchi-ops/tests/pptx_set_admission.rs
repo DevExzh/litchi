@@ -906,7 +906,9 @@ fn text_edits_reject_ambiguous_paragraphs_and_runs() {
                     let linked = [("text", "Updated"), ("link", "https://example.org/r")];
                     if !last {
                         check_conflict(&file, RUN, linked, Code::UnsupportedCapability);
-                    } else if tag == "r" && uri == "ma&#105;n" {
+                    } else {
+                        // Compaction keeps the later sibling's binding as
+                        // spelled, so it stays outside the edit.
                         for reverse in [false, true] {
                             let edited = file.set(RUN, pair(linked, reverse)).unwrap();
                             let mut zip =
@@ -919,11 +921,12 @@ fn text_edits_reject_ambiguous_paragraphs_and_runs() {
                                 .unwrap();
                             let (first, later) = xml.split_once("</a:r>").unwrap();
                             assert!(first.contains("Updated") && first.contains("hlinkClick"));
-                            assert!(later.contains(r#"lang="de-DE"/><a:t>First</a:t>"#));
+                            assert!(later.contains(uri), "{later}");
+                            assert!(
+                                later.contains(r#"lang="de-DE"/><a:t>First</a:t>"#),
+                                "{later}"
+                            );
                         }
-                    } else {
-                        // These encodings already fail slide compaction on both owners.
-                        check_conflict(&file, RUN, linked, Code::CorruptFile);
                     }
                     refuses_position(&file, RUN, None);
                     if tag == "p" {

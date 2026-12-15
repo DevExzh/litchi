@@ -6281,7 +6281,8 @@ fn transfers_keep_their_original_placement_and_text_boxes_precede_the_extension(
         let part = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
         let expected = after.opc.get_part(&part)?.blob();
         let xml = std::str::from_utf8(expected).unwrap();
-        let boundary = xml.find(&extension.replace("&#105;", "i")).unwrap();
+        // Compaction keeps the namespace binding as spelled.
+        let boundary = xml.find(extension).unwrap();
         assert!(xml[..boundary].contains(">New<"));
         assert!(xml[boundary..].contains("<p:sp>"));
         let decoded = Patch::from_bytes(&patch.to_bytes()?, Limits::default())?;

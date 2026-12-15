@@ -698,24 +698,16 @@ fn attribute_formatting_and_text_write_a_unique_encoded_owner() {
         "<a:t>Learning PPTX</a:t>",
         &format!(r#"<f:t xmlns:f="{ENCODED}">Learning PPTX</f:t>"#),
     );
-    let [lazy, eager] = <[File; 2]>::try_from(owners(&bytes).collect::<Vec<_>>()).unwrap();
-    let edited = lazy
-        .set(RUN, Props::from_wire([("text", "Review")]))
-        .unwrap();
-    let xml = slide_xml(&edited.to_bytes().unwrap());
-    assert!(
-        xml.contains(&format!(r#"<f:t xmlns:f="{ENCODED}">Review</f:t>"#)),
-        "{xml}"
-    );
-    // Compacting the eagerly rewritten slide decodes the binding, which
-    // would change the text the slide reads: the save refuses.
-    assert_eq!(
-        eager
+    for file in owners(&bytes) {
+        let edited = file
             .set(RUN, Props::from_wire([("text", "Review")]))
-            .err()
-            .map(|e| e.code()),
-        Some(Code::CorruptFile)
-    );
+            .unwrap();
+        let xml = slide_xml(&edited.to_bytes().unwrap());
+        assert!(
+            xml.contains(&format!(r#"<f:t xmlns:f="{ENCODED}">Review</f:t>"#)),
+            "{xml}"
+        );
+    }
     // A second text element competes with it.
     let bytes = variant(
         "<a:t>Learning PPTX</a:t>",
