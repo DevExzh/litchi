@@ -2127,6 +2127,19 @@ impl<R: Read + Seek> OleFile<R> {
                     .map_err(|_err| {
                         OleError::CorruptedFile("Regular stream is too large".to_string())
                     })?;
+                // Most large streams occupy one run. Neither a visited
+                // bitmap nor a list of sector IDs is needed in that case.
+                // Fall back without changing ownership on any conflict so
+                // the first conflicting sector is reported as usual.
+                if let Some(range) = contiguous_chain(&self.fat, start_sector, sector_count)
+                    && let Some(roles) = self.sector_roles.get_mut(range)
+                    && roles
+                        .iter()
+                        .all(|role| *role == PhysicalSectorRole::Unclaimed)
+                {
+                    roles.fill(PhysicalSectorRole::RegularStream);
+                    continue;
+                }
                 let end = match regular_scratch.collect_bounded(
                     &self.fat,
                     start_sector,
@@ -3284,6 +3297,19 @@ impl<R: Read + Seek> OleFile<R> {
         start_sector: u32,
         declared_size: u64,
     ) -> Result<Vec<u8>, OleError> {
+        // Small streams reuse the chain scratch. Avoid growing it for
+        // large streams that can be read with one seek.
+        if let Ok(size) = usize::try_from(declared_size)
+            && size >= SECTOR_BATCH_SCRATCH_BYTES
+            && contiguous_chain(&self.fat, start_sector, size.div_ceil(self.sector_size)).is_some()
+            && let Some(offset) = (u64::from(start_sector) + 1).checked_mul(self.sector_size as u64)
+            && offset < self.file_size
+        {
+            let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
+            self.read_physical_range(offset, &mut data)?;
+            return Ok(data);
+        }
+
         // The chain buffers are moved out while the batched read borrows the
         // reader, and put back whatever the outcome: `collect` leaves every
         // visited bit clear on success and on error alike. Until they are put
@@ -4737,6 +4763,24 @@ fn walk_chain_to_end(
         sector = next;
     }
     Ok(())
+}
+
+/// An exactly terminated, consecutive chain cannot repeat a sector. Prove
+/// every link before returning the range, leaving repairs, markers and
+/// fragmented chains to the general walker.
+pub(crate) fn contiguous_chain(fat: &[u32], first: u32, count: usize) -> Option<Range<usize>> {
+    let start = usize::try_from(first).ok()?;
+    let end = start.checked_add(count)?;
+    if end > MAXREGSECT as usize {
+        return None;
+    }
+    let (&last, links) = fat.get(start..end)?.split_last()?;
+    (last == ENDOFCHAIN
+        && links
+            .iter()
+            .enumerate()
+            .all(|(i, &next)| next as usize == start + i + 1))
+    .then_some(start..end)
 }
 
 /// How a chain walked to its declared length ended.
@@ -6361,6 +6405,32 @@ mod tests {
         assert_eq!(&data[..3], b"one");
         assert!(data[3..512].iter().all(|&byte| byte == 0));
         assert_eq!(&data[512..], b"two");
+    }
+
+    #[test]
+    fn consecutive_runs_require_every_link_and_an_exact_terminator() {
+        let fat = [FREESECT, 2, 3, ENDOFCHAIN];
+        assert_eq!(contiguous_chain(&fat, 1, 3), Some(1..4));
+        assert_eq!(contiguous_chain(&fat, 3, 1), Some(3..4));
+        assert_eq!(contiguous_chain(&fat, 1, 0), None);
+        assert_eq!(contiguous_chain(&fat, 1, 2), None);
+        assert_eq!(contiguous_chain(&fat, 1, usize::MAX), None);
+        for link in [0, 1, 2, 4, FREESECT, ENDOFCHAIN] {
+            assert_eq!(contiguous_chain(&[1, 2, link, ENDOFCHAIN], 0, 4), None);
+        }
+    }
+
+    #[test]
+    fn large_consecutive_stream_skips_scratch_and_pads_its_last_sector() {
+        let size = SECTOR_BATCH_SCRATCH_BYTES;
+        let count = u32::try_from(size / SECTOR_SIZE_V3).unwrap();
+        let fat = (1..count).chain([ENDOFCHAIN]).collect();
+        let mut file = synthetic_fat_file(fat, vec![42; SECTOR_SIZE_V3 + size - 3]);
+        let data = file.read_stream_from_fat(0, size as u64).unwrap();
+        assert_eq!(data.len(), size);
+        assert!(data[..size - 3].iter().all(|&byte| byte == 42));
+        assert_eq!(&data[size - 3..], &[0; 3]);
+        assert_eq!(file.stream_chain.sectors.capacity(), 0);
     }
 
     #[test]
