@@ -839,3 +839,6 @@ fn signed_encrypted_xlsx_capabilities_keep_output_protection() {
         Code::DocumentProtected
     );
 }
+
+#[path = "xlsx_unified_save/settings.rs"]
+mod settings;
