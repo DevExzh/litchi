@@ -182,14 +182,25 @@ fn write(
             // Complete the ordinary writer's loss checks, limits and reopen
             // audit first. Strict admission may only narrow this result and
             // must never replace an existing refusal or its source location.
-            let mut bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            let mut bytes = super::ods::write_with_page(
+                &workbook,
+                &model.iso_dates,
+                &model.blanks,
+                &mut recorder,
+                Default::default(),
+            )?;
             if options.on_loss == crate::OnLoss::Fail {
                 drop(bytes);
                 let page = super::ods::strict::admit(source, _input, options)?;
                 let mut checked = Recorder::new(options);
                 checked.track_dropped_categories();
-                bytes =
-                    super::ods::write_with_page(&workbook, &model.iso_dates, &mut checked, page)?;
+                bytes = super::ods::write_with_page(
+                    &workbook,
+                    &model.iso_dates,
+                    &model.blanks,
+                    &mut checked,
+                    page,
+                )?;
             }
             Ok(recorder.finish(bytes))
         },

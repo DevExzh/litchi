@@ -1015,3 +1015,34 @@ fn smaller_entry_limits_apply_to_both_ods_content_writers() {
         ));
     }
 }
+
+#[test]
+fn packed_blank_rows_preserve_repeats_merge_boundaries_and_extents() {
+    let mut sheet = Sheet::new("Bands");
+    sheet.merges.push(Range::new(1, 3, 2, 5));
+    let mut runs = BlankRuns::default();
+    for row in 0..8 {
+        for column in 1..9 {
+            runs.push(&mut sheet.cells, row, column, 0);
+        }
+    }
+    assert_eq!(sheet.cells.len(), 8);
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let packed = write_with_page(
+        &book,
+        &Default::default(),
+        &[runs],
+        &mut Recorder::new(&options),
+        Default::default(),
+    )
+    .unwrap();
+    book.sheets[0].cells = (0..8)
+        .flat_map(|r| (1..9).map(move |c| cell(r, c, 0, Value::Blank)))
+        .collect();
+    let expanded = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    assert_eq!(packed, expanded);
+}

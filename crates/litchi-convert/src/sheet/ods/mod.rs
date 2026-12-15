@@ -4,4 +4,4 @@ pub(super) mod source;
 pub(super) mod strict;
 mod write;
 
-pub(super) use write::{write, write_with_page};
+pub(super) use write::write_with_page;

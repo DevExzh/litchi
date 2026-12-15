@@ -1168,7 +1168,7 @@ fn read_sheet(
             litchi_xls::worksheet::StoredCellView::Cell(cell) => cell,
             litchi_xls::worksheet::StoredCellView::Blank { row, column, xf_index } => {
                 let xf = xf_map.cell(xf_index);
-                if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx) {
+                if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx | FileFormat::Ods) {
                     runs.push(&mut sheet.cells, row.into(), column.into(), xf);
                 } else {
                     sheet.cells.push(Cell {
@@ -1242,7 +1242,7 @@ fn read_sheet(
             }
         }
         let xf = xf_map.cell(cell.xf_index());
-        if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx) && value == Value::Blank && formula.is_none() {
+        if matches!(target, FileFormat::Xlsb | FileFormat::Xlsx | FileFormat::Ods) && value == Value::Blank && formula.is_none() {
             runs.push(&mut sheet.cells, row, column, xf);
         } else {
             sheet.cells.push(Cell { row, column, xf, value, formula });

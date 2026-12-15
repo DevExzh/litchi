@@ -19,6 +19,7 @@ pub(super) struct Cells<'a> {
     pub iso_dates: &'a std::collections::HashSet<u32>,
     pub styles: &'a Styles,
     pub sheet: usize,
+    pub runs: &'a [(usize, u32)],
 }
 
 pub(super) struct CellRun {
