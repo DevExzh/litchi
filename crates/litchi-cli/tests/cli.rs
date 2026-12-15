@@ -2703,3 +2703,82 @@ fn import_accepts_piped_process_descriptors() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn secondary_inputs_refuse_writerless_fifos() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("pipe.csv");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let src = format!("src={}", arg(&fifo));
+    let sheet = scratch(
+        dir.path(),
+        "source.xlsx",
+        Some("ooxml/xlsx/SimpleNormal.xlsx"),
+    );
+    let deck = scratch(
+        dir.path(),
+        "source.pptx",
+        Some("unified-ops/acceptance-fixtures/modern-comments.pptx"),
+    );
+    let out = dir.path().join("out.xlsx");
+    let cases: &[&[&str]] = &[
+        &["batch", arg(&sheet), "--input", arg(&fifo)],
+        &["merge", arg(&sheet), arg(&fifo), "--out", arg(&out)],
+        &[
+            "add-part",
+            arg(&sheet),
+            "/",
+            "--type",
+            "custom",
+            "--name",
+            "/foo.xml",
+            "--content-type",
+            "text/xml",
+            "--relationship",
+            "urn:foo",
+            "--data",
+            arg(&fifo),
+        ],
+        &[
+            "add",
+            arg(&deck),
+            "/slide[1]",
+            "--type",
+            "picture",
+            "--prop",
+            &src,
+        ],
+    ];
+    let mut failures = Vec::new();
+    for args in cases {
+        let mut child = Command::new(BIN)
+            .args(*args)
+            .arg("--json")
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(2) {
+                child.kill().unwrap();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        if output.status.code() != Some(6)
+            || !String::from_utf8_lossy(&output.stderr).contains("io_error")
+        {
+            failures.push((args[0], output));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}

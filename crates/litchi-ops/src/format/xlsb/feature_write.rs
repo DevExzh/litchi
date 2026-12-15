@@ -1661,13 +1661,12 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
             .decode(payload.trim())
             .map_err(|_| invalid("src", "the data URI payload is not base64"));
     }
-    let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property_wire("src"))?
-        .len();
-    if length > MAXIMUM as u64 {
-        return Err(invalid("src", "the image is too large"));
-    }
-    std::fs::read(src).map_err(|source| Error::from(source).with_property_wire("src"))
+    crate::format::picture_bytes(src, MAXIMUM, |size| {
+        if size > MAXIMUM {
+            return Err(invalid("src", "the image is too large"));
+        }
+        Ok(())
+    })
 }
 
 /// The image content type and file extension of `data`, by signature.

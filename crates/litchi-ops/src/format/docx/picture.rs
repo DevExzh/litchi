@@ -67,17 +67,7 @@ fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
             .decode(payload.trim())
             .map_err(|_| error(Code::InvalidValue, "the data URI payload is not base64"));
     }
-    let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property_wire("src"))?
-        .len();
-    bound(usize::try_from(length).unwrap_or(usize::MAX), maximum)?;
-    use std::io::Read as _;
-    let mut data = Vec::new();
-    std::fs::File::open(src)
-        .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
-        .map_err(|source| Error::from(source).with_property_wire("src"))?;
-    bound(data.len(), maximum)?;
-    Ok(data)
+    crate::format::picture_bytes(src, maximum, |size| bound(size, maximum))
 }
 
 /// A new picture from its add properties: `src` is required.

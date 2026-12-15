@@ -32,21 +32,9 @@ pub(super) fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
             .decode(payload.trim())
             .map_err(|_| invalid("the data URI payload is not base64"));
     }
-    let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property_wire("src"))?
-        .len();
-    bound(
-        LimitKind::StagedBytes,
-        usize::try_from(length).unwrap_or(usize::MAX),
-        maximum,
-    )?;
-    use std::io::Read as _;
-    let mut data = Vec::new();
-    std::fs::File::open(src)
-        .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
-        .map_err(|source| Error::from(source).with_property_wire("src"))?;
-    bound(LimitKind::StagedBytes, data.len(), maximum)?;
-    Ok(data)
+    crate::format::picture_bytes(src, maximum, |size| {
+        bound(LimitKind::StagedBytes, size, maximum)
+    })
 }
 
 /// The file name of a path source; `None` for a data URI.
