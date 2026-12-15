@@ -108,7 +108,7 @@ impl ParagraphValue {
             Self::KeepNext(v) => Ok(p.keep_with_next == v),
             Self::KeepLines(v) => Ok(p.keep_on_page == v),
             Self::PageBreakBefore(v) => Ok(p.page_break_before == v),
-            _ => Err(Error::Refused(Refusal::FormattingDependency)),
+            _ => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
         }
     }
 }
@@ -140,7 +140,7 @@ impl Edit {
             ) || (remove.contains(&SPRM_P_DXA_LEFT)
                 && matches!(s.opcode, SPRM_P_NEST | SPRM_P_NEST_2000))
         }) {
-            return Err(Error::Refused(Refusal::FormattingDependency));
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
         let style = papx_style(&before)?;
@@ -159,7 +159,7 @@ impl Edit {
             || properties.table_properties.is_some()
             || properties.locked
         {
-            return Err(Error::Refused(Refusal::FormattingDependency));
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         encoded.clear();
         remove.clear();
@@ -175,7 +175,7 @@ impl Edit {
             let check = resolve(&layout)?;
             for &value in values {
                 if !value.holds(&check)? {
-                    return Err(Error::Refused(Refusal::FormattingDependency));
+                    return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
                 }
             }
             let mut after = style.to_le_bytes().to_vec();
@@ -214,7 +214,7 @@ impl Edit {
         }
         // A single-entry page needs two FCs, a BX and a count byte.
         if after.len() > 487 {
-            return Err(Error::Refused(Refusal::FormattingDependency));
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         if before != after {
             self.ensure_operation_capacity()?;
@@ -224,7 +224,7 @@ impl Edit {
             .replace_paragraph_layout(start, end, &before, after)
             .map_err(Error::Invalid)?
         {
-            return Err(Error::Refused(Refusal::FormattingDependency));
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         if before != after {
             self.changes.push(Change::Mark(MarkChange::ParagraphLayout {

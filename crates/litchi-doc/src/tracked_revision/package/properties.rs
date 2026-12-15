@@ -521,7 +521,7 @@ impl RevisionEditor {
 }
 
 /// Split the PAPX run containing `fc` (strictly inside it) in two.
-fn split_papx(runs: &mut Vec<PapxRun>, fc: u32) {
+pub(super) fn split_papx(runs: &mut Vec<PapxRun>, fc: u32) {
     if let Some(index) = runs.iter().position(|run| run.start < fc && fc < run.end) {
         let mut right = runs[index].clone();
         right.start = fc;

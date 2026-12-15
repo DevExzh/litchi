@@ -21,7 +21,15 @@ impl RevisionEditor {
         }
         let mut pieces = self.fc_intervals(0, self.pieces.last().map_or(0, |p| p.end))?;
         pieces.sort_unstable();
-        if pieces.windows(2).any(|w| w[0].1 > w[1].0) {
+        let header = super::FileInformationBlock::parse(&self.word)?
+            .minimum_serialized_size()
+            .ok_or_else(|| corrupted("truncated DOC header"))?;
+        if pieces.first().is_none_or(|&(fc, _)| (fc as usize) < header)
+            || pieces.windows(2).any(|w| w[0].1 > w[1].0)
+            || self.cp_tables.iter().any(|table| {
+                table.index == super::PLCFSED && table.cps.iter().any(|&cp| start < cp && cp < end)
+            })
+        {
             return Ok(None);
         }
         let mut ranges = self.fc_intervals(start, end)?;
@@ -72,6 +80,25 @@ impl RevisionEditor {
         let (bounds, pages) = parse_bte(&self.word, &self.table, PLCFBTE_PAPX)?;
         let (offset, size) = fib_pair(&self.word, PLCFBTE_PAPX)?;
         let plc = slice(&self.table, offset, size, "PlcfBtePapx")?;
+        // Readers scan forward until a PAPX end falls inside a piece.
+        // The preceding CR can be in a different piece, followed by a
+        // physical gap covered by the same run. End that run at the CR
+        // or the new formatting can appear on both paragraphs.
+        let mut stored = super::parse_papx(&self.word, &self.table)?;
+        let mut previous_end = None;
+        if let Some(previous) = start.checked_sub(1) {
+            let (a, b) = self.fc_intervals(previous, start)?[0];
+            let Some(run) = super::containing_papx(&stored, a) else {
+                return Ok(false);
+            };
+            if run.end < b {
+                return Ok(false);
+            }
+            if run.end != b {
+                previous_end = Some(b);
+                super::properties::split_papx(&mut stored, b);
+            }
+        }
         let mut candidate = self.clone();
         let base = align512(candidate.word.len())?;
         candidate.word.resize(base, 0);
@@ -81,15 +108,15 @@ impl RevisionEditor {
             let (first, last) = (window[0], window[1]);
             let left = ranges.partition_point(|&(_, b)| b <= first);
             let right = ranges.partition_point(|&(a, _)| a < last);
-            if left == right {
+            if left == right && !previous_end.is_some_and(|fc| first < fc && fc < last) {
                 fcs.extend_from_slice(&first.to_le_bytes());
                 numbers
                     .extend_from_slice(&u32_at(plc, (pages.len() + 1 + index) * 4)?.to_le_bytes());
                 continue;
             }
-            let from = self.papx.partition_point(|r| r.end <= first);
-            let to = self.papx.partition_point(|r| r.start < last);
-            let runs = &self.papx[from..to];
+            let from = stored.partition_point(|r| r.end <= first);
+            let to = stored.partition_point(|r| r.start < last);
+            let runs = &stored[from..to];
             if runs.first().is_none_or(|run| run.start != first)
                 || runs.windows(2).any(|pair| pair[0].end != pair[1].start)
             {
@@ -158,4 +185,57 @@ fn split_layout(runs: &[PapxRun], ranges: &[(u32, u32)], after: &[u8]) -> Result
         }
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tracked_revision::Limits;
+
+    fn editor() -> RevisionEditor {
+        let mut writer = crate::Builder::new();
+        writer.add_paragraph("one").unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        writer.build().unwrap().write_to(&mut bytes).unwrap();
+        RevisionEditor::open(bytes.into_inner(), Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn appended_paragraph_does_not_extend_its_layout_across_the_preceding_mark() {
+        let mut edit = editor();
+        let copy = edit
+            .template_paragraph(3, "two\r".encode_utf16().collect())
+            .unwrap();
+        edit.insert_paragraph_copy(4, &copy).unwrap();
+        let before = edit.paragraph_grpprl(7).unwrap();
+        let mut after = before.clone();
+        after.extend_from_slice(&[0x61, 0x24, 1]);
+        assert!(
+            edit.replace_paragraph_layout(4, 8, &before, &after)
+                .unwrap()
+        );
+        let reopened = RevisionEditor::open(edit.finish().unwrap(), Limits::default()).unwrap();
+        let mark = reopened.fc_at_cp(3).unwrap();
+        let prior = super::super::containing_papx(&reopened.papx, mark).unwrap();
+        assert_eq!(prior.end, mark + 2);
+        assert_eq!(prior.grpprl, before);
+        assert_eq!(reopened.paragraph_grpprl(7).unwrap(), after);
+        assert_eq!(reopened.papx_bin_table_mismatches().unwrap(), 0);
+    }
+
+    #[test]
+    fn shared_text_or_conflicting_piece_layout_has_no_unique_target() {
+        let mut edit = editor();
+        let original = edit.paragraph_grpprl(3).unwrap();
+        let mut alias = edit.pieces[0].clone();
+        alias.start = 4;
+        alias.end = 8;
+        edit.pieces.push(alias);
+        assert!(edit.layout_ranges(0, 4, &original).unwrap().is_none());
+        edit.pieces.pop();
+        let middle = edit.fc_at_cp(2).unwrap();
+        super::super::properties::split_papx(&mut edit.papx, middle);
+        edit.papx[0].grpprl.extend_from_slice(&[0x05, 0x24, 1]);
+        assert!(edit.layout_ranges(0, 4, &original).unwrap().is_none());
+    }
 }

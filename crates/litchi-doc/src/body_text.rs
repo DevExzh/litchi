@@ -571,6 +571,9 @@ pub enum Refusal {
     /// Character formatting or another CP-bound dependency is not uniform or
     /// cannot be shifted without changing its meaning.
     FormattingDependency,
+    /// Physical text ownership or competing paragraph settings prevent
+    /// an isolated change to the selected paragraph's layout.
+    ParagraphLayoutDependency,
     /// A known CP-indexed table has coupled records outside the resize model.
     PositionDependency { fib_index: usize },
     /// Non-main stories currently permit exact-length replacement only.
@@ -707,6 +710,7 @@ impl Refusal {
             | Self::ReplacementContainsStructuralContent
             | Self::AmbiguousReviewRanges
             | Self::FormattingDependency
+            | Self::ParagraphLayoutDependency
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
             | Self::ComplexField
@@ -755,6 +759,9 @@ impl std::fmt::Display for Refusal {
             Self::EmptyParagraph => {
                 formatter.write_str("empty body paragraph has no editable text formatting run")
             },
+            Self::ParagraphLayoutDependency => formatter.write_str(
+                "the DOC paragraph has shared text or layout controls that prevent an isolated layout change",
+            ),
             Self::FormattingDependency => formatter.write_str(
                 "body paragraph has character formatting or CP-bound dependencies that cannot be resized losslessly",
             ),
