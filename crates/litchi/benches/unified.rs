@@ -21,6 +21,8 @@
 //! - `detect`: format detection on the bytes alone;
 //! - `open`: `open_bytes` (detection plus owner construction);
 //! - `text`: `open_bytes` + `File::text` (full plain-text extraction);
+//! - `convert/odt_to_docx`: plain and restarted lists in 512 and 4096
+//!   endnotes by default, with the `conversion` feature;
 //! - `metadata`: `File::metadata` on an opened handle;
 //! - `get`: `File::get` of the middle element plus one property read;
 //! - `query`: `File::query` over all elements, counting matches;
@@ -80,11 +82,58 @@ mod bench {
         Props::from_wire([(spec.set_key, support::value(spec, i, generation))])
     }
 
+    #[cfg(feature = "conversion")]
+    fn convert_notes(c: &mut Criterion) {
+        use std::fmt::Write;
+        let mut group = c.benchmark_group("convert/odt_to_docx");
+        for count in numbers("LITCHI_BENCH_SIZES", "512,4096") {
+            group.throughput(Throughput::Elements(count as u64));
+            for (name, restart) in [
+                ("notes", ""),
+                ("restarted_notes", r#"text:start-value="4""#),
+            ] {
+                let mut xml = String::from(
+                    r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+                    <office:styles><text:list-style style:name="L">"#,
+                );
+                for level in 1..=9 {
+                    write!(xml, r#"<text:list-level-style-number text:level="{level}" style:num-format="1" style:num-suffix="."/>"#).unwrap();
+                }
+                xml.push_str("</text:list-style></office:styles><office:body><office:text>");
+                for i in 1..=count {
+                    write!(xml, r#"<text:p>Host{i}<text:note text:id="n{i}" text:note-class="endnote"><text:note-citation>{i}</text:note-citation><text:note-body><text:list text:style-name="L"><text:list-header><text:p>Title</text:p></text:list-header><text:list-item><text:p>First</text:p></text:list-item><text:list-item {restart}><text:p>Second</text:p></text:list-item></text:list></text:note-body></text:note></text:p>"#).unwrap();
+                }
+                xml.push_str("</office:text></office:body></office:document>");
+                let bytes = xml.into_bytes();
+                group.bench_with_input(BenchmarkId::new(name, count), &bytes, |b, bytes| {
+                    b.iter_batched(
+                        || bytes.clone(),
+                        |bytes| {
+                            let file = litchi::open_bytes(bytes).expect("open ODT");
+                            black_box(
+                                file.convert_to(litchi::FileFormat::Docx)
+                                    .expect("convert notes")
+                                    .output
+                                    .len(),
+                            )
+                        },
+                        BatchSize::LargeInput,
+                    );
+                });
+            }
+        }
+        group.finish();
+    }
+
     pub(crate) fn run(c: &mut Criterion) {
         let sizes = numbers("LITCHI_BENCH_SIZES", "100,1000,10000");
         let ops = numbers("LITCHI_BENCH_OPS", "1000,10000");
         for spec in selected() {
             let name = spec.name;
+            #[cfg(feature = "conversion")]
+            if name == "odt" {
+                convert_notes(c);
+            }
             let mut group = c.benchmark_group(format!("open/{name}"));
             group.warm_up_time(Duration::from_millis(500));
             for &n in &sizes {
