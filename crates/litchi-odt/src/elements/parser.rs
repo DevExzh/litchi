@@ -9,7 +9,7 @@
 
 use crate::elements::element::{ElementBase, try_owned_string, try_prefixed_name};
 use crate::elements::table::Table;
-use crate::elements::text::{Heading, List, Paragraph};
+use crate::elements::text::{Heading, List, ListLabel, Numbering, Paragraph};
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -112,6 +112,17 @@ impl Parser {
     /// assert_eq!(elements.len(), 3);
     /// ```
     pub fn parse_elements_in_order(xml_content: &str) -> Result<Vec<OrderElement>> {
+        Self::ordered(xml_content, None)
+    }
+
+    // A display projection expands lists into their flow of paragraphs.
+    // Keep the editable projection's nested list trees intact.
+    pub(crate) fn ordered(
+        xml_content: &str,
+        mut display: Option<(&mut Numbering, &mut Vec<(usize, ListLabel)>)>,
+    ) -> Result<Vec<OrderElement>> {
+        let mut block = 0;
+        let mut label_bytes = 0usize;
         let mut reader = NsReader::from_str(xml_content);
         reader.config_mut().expand_empty_elements = true;
         let mut buf = Vec::new();
@@ -165,10 +176,33 @@ impl Parser {
                         e.local_name().as_ref(),
                         e.name().as_ref(),
                     )?;
+                    let mut cell_label = None;
+                    if let Some((numbering, labels)) = &mut display
+                        && tag_name.starts_with("text:")
+                    {
+                        if let Some(label) = numbering.start(&reader, e, document_depth, block) {
+                            label_bytes = label_bytes.saturating_add(label.text.len());
+                            if label_bytes <= crate::elements::text::MAX_TEXT_BYTES {
+                                if table_depth == 0 {
+                                    try_push(
+                                        labels,
+                                        (elements.len(), label),
+                                        "ODT display labels",
+                                    )?;
+                                } else {
+                                    cell_label = Some(label.prefix());
+                                }
+                            }
+                        }
+                        if matches!(tag_name.as_str(), "text:p" | "text:h") {
+                            block += 1;
+                        }
+                    }
                     let stack_len = element_stack.len();
                     let mut opens_foreign = false;
 
                     match tag_name.as_str() {
+                        "text:list" | "text:numbered-paragraph" if display.is_some() => {},
                         "text:p" if table_depth == 0 && list_depth == 0 => {
                             // Start a paragraph outside of tables and lists
                             let mut element = super::element::Element::try_new(&tag_name)?;
@@ -264,7 +298,9 @@ impl Parser {
                             let mut element = super::element::Element::try_new(&tag_name)?;
 
                             copy_attributes(&reader, e, &mut element)?;
-
+                            if let Some(prefix) = cell_label {
+                                element.set_text_owned(prefix);
+                            }
                             try_push(
                                 &mut element_stack,
                                 (tag_name, element),
@@ -314,6 +350,9 @@ impl Parser {
                     }
                 },
                 Event::End(ref e) => {
+                    if let Some((numbering, _)) = &mut display {
+                        numbering.end(document_depth);
+                    }
                     document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                         Error::InvalidFormat("ODF document element stack underflow".to_string())
                     })?;
@@ -331,6 +370,7 @@ impl Parser {
                     )?;
 
                     match tag_name.as_str() {
+                        "text:list" | "text:numbered-paragraph" if display.is_some() => {},
                         "text:p" if table_depth == 0 && list_depth == 0 => {
                             // Complete a top-level paragraph
                             let (tag, element) = element_stack.pop().ok_or_else(|| {

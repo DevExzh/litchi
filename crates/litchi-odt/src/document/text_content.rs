@@ -9,6 +9,7 @@ use super::codec::{Hyperlinks, parse_hyperlinks};
 use super::{Document, SourceBackedDocument};
 use crate::elements::field::NoteBodies;
 use crate::elements::parser::{OrderElement, Parser};
+use crate::elements::text::{ListLabel, Numbering};
 use crate::elements::xml::{OFFICE_NAMESPACE, TEXT_NAMESPACE, XLINK_NAMESPACE, is_bound};
 use crate::note::Note;
 use crate::note::{NoteClass, Notes};
@@ -58,6 +59,26 @@ impl<'a> TextContent<'a> {
     /// Paragraphs, headings, lists and tables in document order.
     pub fn elements(&self) -> Result<Vec<OrderElement>> {
         Parser::parse_elements_in_order(&self.content)
+    }
+
+    /// Display blocks with lists expanded in place. Generated labels are
+    /// returned separately from paragraph text and included in table cells.
+    pub fn labeled_elements(
+        &self,
+    ) -> Result<impl Iterator<Item = (OrderElement, Option<ListLabel>)>> {
+        let mut labels = Vec::new();
+        let mut numbering = Numbering::new(&self.content, self.styles.as_deref());
+        let elements = Parser::ordered(&self.content, Some((&mut numbering, &mut labels)))?;
+        let mut labels = labels.into_iter().peekable();
+        Ok(elements
+            .into_iter()
+            .enumerate()
+            .map(move |(index, element)| {
+                let label = labels
+                    .next_if(|(slot, _)| *slot == index)
+                    .map(|(_, label)| label);
+                (element, label)
+            }))
     }
 
     /// The inline hyperlinks outside review comments.

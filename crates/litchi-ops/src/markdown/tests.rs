@@ -1381,3 +1381,30 @@ fn a_locked_file_is_refused_as_protected() {
         .expect_err("an encrypted file has no Markdown");
     assert_eq!(error.code(), Code::DocumentProtected, "{error:?}");
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_list_markers_keep_writer_counters_and_custom_labels() {
+    let file = crate::open(test_data("odf/odt/list-counters.fodt")).unwrap();
+    let md = file.to_markdown().unwrap();
+    for line in [
+        "# I. Heading",
+        "(C) Alpha",
+        "More",
+        "C.ii. Child",
+        "C.ii.1: Grandchild",
+        "C.iv. Fourth",
+        "D.ii. Reset",
+        "(E) Resume",
+        "6. New style",
+        "# V. Chapter",
+        "## V.1. Section",
+        "7. Seven",
+        "8. Eight",
+    ] {
+        assert!(
+            md.lines().any(|actual| actual == line),
+            "{line:?} in {md:?}"
+        );
+    }
+}

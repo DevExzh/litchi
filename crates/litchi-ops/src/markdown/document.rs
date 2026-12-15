@@ -365,7 +365,7 @@ fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Res
     if options.include_metadata {
         writer.write_metadata(&odt.metadata()?.unwrap_or_default())?;
     }
-    for element in content.elements().map_err(super::odt_error)? {
+    for (element, label) in content.labeled_elements().map_err(super::odt_error)? {
         let (paragraph, level) = match element {
             OrderElement::Paragraph(p) => (p, None),
             OrderElement::NumberedParagraph(p) => (p.into_paragraph(), None),
@@ -389,9 +389,10 @@ fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Res
             },
             OrderElement::List(_) => continue,
         };
+        let list = label.map(|label| ListItemInfo::odt(label, level.is_some()));
         writer.write_paragraph_with_projection(
             &Paragraph::Odt(paragraph),
-            None,
+            list.as_ref(),
             level,
             #[cfg(feature = "docx")]
             None,

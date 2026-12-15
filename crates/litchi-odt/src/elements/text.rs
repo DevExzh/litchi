@@ -35,7 +35,7 @@ const XLINK_NAMESPACE: &[u8] = b"http://www.w3.org/1999/xlink";
 const XML_NAMESPACE: &[u8] = b"http://www.w3.org/XML/1998/namespace";
 const MAX_TEXT_BLOCKS: usize = 1_000_000;
 const MAX_TEXT_DEPTH: usize = 4_096;
-const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum actual capacity retained by the one-buffer sink reuse slot.
 const MAX_SINK_TEXT_REUSE_CAPACITY: usize = 4_096;
 const MAX_SPACE_COUNT: usize = 1_000_000;

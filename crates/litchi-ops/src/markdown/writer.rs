@@ -63,7 +63,7 @@ enum ListType {
     /// Unordered list (bulleted)
     Unordered,
     /// A label CommonMark has no list marker for, written as literal text
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "odt"))]
     Label,
 }
 
@@ -76,7 +76,7 @@ enum ParagraphBlock {
 }
 
 impl ListItemInfo {
-    #[cfg(any(feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     pub(crate) fn bullet(level: usize) -> Self {
         Self {
             list_type: ListType::Unordered,
@@ -89,7 +89,7 @@ impl ListItemInfo {
         }
     }
 
-    #[cfg(any(feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     pub(crate) fn ordered(level: usize, marker: String) -> Self {
         Self {
             list_type: ListType::Ordered,
@@ -104,6 +104,23 @@ impl ListItemInfo {
 }
 
 impl ListItemInfo {
+    #[cfg(feature = "odt")]
+    pub(crate) fn odt(label: litchi_odt::elements::text::ListLabel, heading: bool) -> Self {
+        let level = label.level.saturating_sub(1);
+        if !heading && label.bullet {
+            return Self::bullet(level);
+        }
+        let marker = label.text.trim_end();
+        if !heading
+            && let Some(n) = marker.strip_suffix(['.', ')'])
+            && (1..=9).contains(&n.len())
+            && n.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Self::ordered(level, marker.to_owned());
+        }
+        Self::labeled(format!("{marker} "))
+    }
+
     /// The item with its marker `spaces` columns in from the margin.
     #[cfg(feature = "doc")]
     pub(crate) fn indented(mut self, spaces: usize) -> Self {
@@ -122,7 +139,7 @@ impl ListItemInfo {
 
     /// A list item whose label is written as literal text in front of the
     /// paragraph, without list indentation.
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "odt"))]
     pub(crate) fn labeled(label: String) -> Self {
         Self {
             list_type: ListType::Label,
@@ -939,7 +956,7 @@ impl MarkdownWriter {
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
-        #[cfg(feature = "doc")]
+        #[cfg(any(feature = "doc", feature = "odt"))]
         if list_info.list_type == ListType::Label {
             self.buffer.push_str(&escape::text(&list_info.marker));
             return Ok(());
@@ -962,7 +979,7 @@ impl MarkdownWriter {
             {
                 list_info.marker.clone()
             },
-            #[cfg(feature = "doc")]
+            #[cfg(any(feature = "doc", feature = "odt"))]
             ListType::Label => String::new(),
             ListType::Ordered => format!(
                 "{}.",
@@ -1095,6 +1112,14 @@ impl MarkdownWriter {
             self.buffer
                 .extend(std::iter::repeat_n('#', usize::from(level)));
             self.buffer.push(' ');
+        }
+
+        #[cfg(feature = "odt")]
+        if let (Paragraph::Odt(_), Some(list)) = (para, resolved_list) {
+            self.write_list_prefix(list)?;
+            self.write_literal(&displayed_paragraph_text(para)?);
+            self.end_block();
+            return Ok(());
         }
 
         #[cfg(feature = "odt")]
