@@ -140,6 +140,11 @@ document out as such a batch: replaying it onto
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
+DOCX table and cell padding uses signed 64-bit integers in twips (20 twips
+per point). Both `set` and batch replay preserve the full range. Other
+applications may clamp negative or unusually large values when displaying
+or exporting a document.
+
 ```rust
 use litchi::{BatchMode, FileFormat};
 
