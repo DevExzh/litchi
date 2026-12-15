@@ -207,3 +207,19 @@ fn fixed_date_keeps_its_cached_spans_and_does_not_refresh() {
             .any(|i| matches!(i, litchi_docx::compose::Inline::FieldCode { .. }))
     );
 }
+
+#[test]
+fn consecutive_bullets_remain_native_word_list_items() {
+    let pkg = numbered_xml(
+        r#"<text:list-style style:name="L" text:consecutive-numbering="true"><text:list-level-style-bullet text:level="1" text:bullet-char="◆"/></text:list-style>"#,
+        r#"<text:list text:style-name="L"><text:list-item><text:p>First</text:p></text:list-item><text:list-item><text:p>Second</text:p></text:list-item></text:list>"#,
+    );
+    let doc = pkg.document().unwrap();
+    let items = doc.list_items().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].text, "First");
+    assert_eq!(items[1].text, "Second");
+    for item in items {
+        assert_eq!(item.marker, ListMarker::Text("◆".into()));
+    }
+}

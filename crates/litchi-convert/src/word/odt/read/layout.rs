@@ -423,8 +423,9 @@ impl<'a> Reader<'a, '_, '_> {
         // properties inside the flattened text-box string.
         let literal = self.story == Story::TextBox
             || at >= 9
-            || self.consecutive.contains_key(&definition)
-            || value == 0
+            // A bullet never displays the shared counter. Keep its
+            // native glyph, font, and list membership.
+            || (!label.bullet && (self.consecutive.contains_key(&definition) || value == 0))
             || levels.get(at).is_none_or(|current| {
                 current.format == NumberFormat(255)
                     || (label.bullet && current.format != NumberFormat(23))
