@@ -121,6 +121,7 @@ impl Parser {
         xml_content: &str,
         mut display: Option<(&mut Numbering, &mut Vec<(usize, ListLabel)>)>,
     ) -> Result<Vec<OrderElement>> {
+        let mut frames = super::text::FrameText::default();
         let mut block = 0;
         let mut label_bytes = 0usize;
         let mut reader = NsReader::from_str(xml_content);
@@ -170,6 +171,12 @@ impl Parser {
                         try_push(&mut foreign, false, "ODT ordered-element shape stack")?;
                         buf.clear();
                         continue;
+                    }
+                    if display.is_some()
+                        && matches!(e.local_name().as_ref(), b"frame" | b"text-box")
+                        && super::xml::is_bound(&namespace, super::xml::DRAW_NAMESPACE)
+                    {
+                        frames.enter(e, document_depth, element_stack.len());
                     }
                     let tag_name = canonical_element_name(
                         &namespace,
@@ -278,10 +285,11 @@ impl Parser {
                             // Nested list
                             list_depth += 1;
                         },
-                        _ if matches!(
-                            element_stack.first().map(|(tag, _)| tag.as_str()),
-                            Some("text:p" | "text:h" | "text:numbered-paragraph")
-                        ) =>
+                        _ if table_depth == 0
+                            && matches!(
+                                element_stack.first().map(|(tag, _)| tag.as_str()),
+                                Some("text:p" | "text:h" | "text:numbered-paragraph")
+                            ) =>
                         {
                             if tag_name == "text:note-citation" {
                                 // The citation number is an inline marker, not
@@ -320,6 +328,8 @@ impl Parser {
                         "ODT ordered-element shape stack",
                     )?;
                 },
+                Event::Text(_) | Event::GeneralRef(_) | Event::CData(_)
+                    if frames.hidden(element_stack.len()) => {},
                 Event::Text(ref t) if citation_depth == 0 => {
                     // Add text content to the current element
                     if let Some((_, element)) = element_stack.last_mut() {
@@ -350,6 +360,7 @@ impl Parser {
                     }
                 },
                 Event::End(ref e) => {
+                    frames.end(document_depth);
                     if let Some((numbering, _)) = &mut display {
                         numbering.end(document_depth);
                     }

@@ -1940,11 +1940,52 @@ fn push_text_block_kind(kinds: &mut Vec<Kind>, kind: Kind) -> Result<()> {
     Ok(())
 }
 
+/// Text outside a text box's own blocks belongs to its drawing (layout
+/// whitespace, descriptions or embedded image data), never to the anchor.
+/// A nested paragraph re-enables text collection until that block closes.
+#[derive(Default)]
+pub(crate) struct FrameText {
+    scopes: Vec<(usize, Option<usize>)>,
+}
+
+impl FrameText {
+    pub(crate) fn enter(&mut self, tag: &BytesStart<'_>, depth: usize, blocks: usize) {
+        if tag.local_name().as_ref() == b"text-box" {
+            if let Some((parent, hidden)) = self.scopes.last_mut()
+                && *parent + 1 == depth
+            {
+                *hidden = Some(blocks);
+            } else {
+                self.scopes.push((depth, Some(blocks)));
+            }
+        } else {
+            let nested = self
+                .scopes
+                .last()
+                .is_some_and(|(_, hidden)| hidden.is_some());
+            self.scopes.push((depth, nested.then_some(blocks)));
+        }
+    }
+
+    pub(crate) fn end(&mut self, depth: usize) {
+        if self.scopes.last().is_some_and(|&(d, _)| d == depth) {
+            self.scopes.pop();
+        }
+    }
+
+    pub(crate) fn hidden(&self, blocks: usize) -> bool {
+        self.scopes
+            .last()
+            .is_some_and(|&(_, host)| host == Some(blocks))
+    }
+}
+
 fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result<Vec<TextBlock>> {
     let mut reader = NsReader::from_str(xml_content);
     let mut buffer = Vec::new();
     let mut blocks: Vec<Option<TextBlock>> = Vec::new();
     let mut active: Vec<ActiveTextBlock> = Vec::new();
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     // Depth of the note-citation/ruby-text subtree whose content is suppressed.
@@ -1968,6 +2009,15 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                     )));
                 }
 
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && crate::elements::xml::is_bound(
+                        &namespace,
+                        crate::elements::xml::DRAW_NAMESPACE,
+                    )
+                {
+                    frames.enter(element, document_depth, active.len());
+                }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
                     buffer.clear();
@@ -2027,6 +2077,8 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                     append_text_control(&reader, text_namespace, element, &mut current.text)?;
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded = value
@@ -2056,6 +2108,7 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 })?;
@@ -2297,6 +2350,7 @@ fn displayed_text_blocks(
     let mut pending_pop = false;
     let mut blocks: Vec<Option<String>> = Vec::new();
     let mut active: Vec<ActiveTextBlockText> = Vec::new();
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     // Depth of the note-citation/ruby-text subtree whose content is suppressed.
@@ -2390,6 +2444,19 @@ fn displayed_text_blocks(
                     )));
                 }
 
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && tracker
+                        .resolve_element(element.name())
+                        .is_ok_and(|(ns, _)| {
+                            crate::elements::xml::is_bound(
+                                &ns,
+                                crate::elements::xml::DRAW_NAMESPACE,
+                            )
+                        })
+                {
+                    frames.enter(element, document_depth, active.len());
+                }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
                     continue;
@@ -2485,6 +2552,8 @@ fn displayed_text_blocks(
                     )?;
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded = value
@@ -2514,6 +2583,7 @@ fn displayed_text_blocks(
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 // The deferred pop of this scope executes at the top of the
                 // next iteration; record now whether it will remove bindings.
                 // An unbalanced stack is malformed input the reader rejects
@@ -2856,6 +2926,7 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
     let mut pending_pop = false;
     let mut active: Vec<ActiveTextBlockText> = Vec::new();
     let mut pending = PendingSinkBlocks::new();
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     let mut skipped_depth = 0usize;
@@ -2922,6 +2993,19 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                     return Err(writer.document_error(Error::InvalidFormat(format!(
                         "ODF text nesting exceeds {MAX_TEXT_DEPTH} levels"
                     ))));
+                }
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && tracker
+                        .resolve_element(element.name())
+                        .is_ok_and(|(ns, _)| {
+                            crate::elements::xml::is_bound(
+                                &ns,
+                                crate::elements::xml::DRAW_NAMESPACE,
+                            )
+                        })
+                {
+                    frames.enter(element, document_depth, active.len());
                 }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
@@ -3014,6 +3098,8 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                     ));
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded_len =
@@ -3058,6 +3144,7 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 pending_pop = true;
                 if declared_stack.pop().unwrap_or(true) {
                     pop_removed_bindings = true;
@@ -3109,6 +3196,7 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
     let mut buffer = Vec::new();
     let mut active: Vec<ActiveSelectedTextBlock> = Vec::new();
     let mut block_count = 0usize;
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     let mut skipped_depth = 0usize;
@@ -3131,6 +3219,15 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                     )));
                 }
 
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && crate::elements::xml::is_bound(
+                        &namespace,
+                        crate::elements::xml::DRAW_NAMESPACE,
+                    )
+                {
+                    frames.enter(element, document_depth, active.len());
+                }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
                     buffer.clear();
@@ -3195,6 +3292,8 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                     )?;
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded = value
@@ -3224,6 +3323,7 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 })?;

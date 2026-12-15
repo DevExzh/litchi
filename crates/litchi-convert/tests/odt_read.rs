@@ -32,3 +32,16 @@ fn docx_numbering_reproduces_writer_labels_without_prefixing_run_text() {
     assert_eq!(items[1].text, "Alpha");
     assert_eq!(items[10].text, "New style");
 }
+
+#[test]
+fn docx_keeps_nested_caption_and_table_text_in_the_frame_story() {
+    let pkg = to_docx(include_bytes!(
+        "../../../test-data/odf/odt/frame-content.fodt"
+    ));
+    let text = pkg.document().unwrap().text().unwrap();
+    assert!(
+        text.contains("Before after\nNested caption\nNext line\nWest\tEast\nEnd of frame"),
+        "{text:?}"
+    );
+    assert_eq!(text.matches("Nested caption").count(), 1);
+}

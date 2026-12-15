@@ -44,7 +44,7 @@
 | Ruby annotations | 🟡 | ✅ | 🟡 |
 | Ruby layout | ❌ | ❌ | N/A |
 | Frames and text boxes in text flow | 🟡 | ✅ | ✅ |
-| Nested frame content | 🟡 | 🟡 | 🟡 |
+| Nested frame content | 🟡 | ✅ | 🟡 |
 | Header and footer text | ✅ | ✅ | ✅ |
 | Page breaks and inline structural markers | ✅ | ✅ | ✅ |
 | Plain-text extraction (no pagination or line wrapping) | 🟡 | ✅ | N/A |

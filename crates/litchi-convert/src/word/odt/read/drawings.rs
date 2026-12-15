@@ -3,6 +3,72 @@ use super::*;
 use base64::Engine as _;
 
 impl<'a> Reader<'a, '_, '_> {
+    fn frame_text(&mut self, blocks: &[Block], text: &mut String) -> Result<()> {
+        for (i, b) in blocks.iter().enumerate() {
+            if i > 0 {
+                self.budget.reserve_text(text, 1)?;
+                text.push('\n');
+            }
+            if let Block::Paragraph(p) = b {
+                if p.props != ParaProps::default() {
+                    self.loss(Category::ParagraphFormatting)?;
+                }
+                if p.mark != RunProps::default()
+                    || p.inlines
+                        .iter()
+                        .filter_map(crate::word::inline_props)
+                        .any(|run| *run != RunProps::default())
+                {
+                    self.loss(Category::CharacterFormatting)?;
+                }
+                for item in &p.inlines {
+                    match item {
+                        Inline::Text { text: s, .. } => {
+                            self.budget.reserve_text(text, s.len())?;
+                            text.push_str(s);
+                        },
+                        Inline::Break { .. } => {
+                            self.budget.reserve_text(text, 1)?;
+                            text.push('\n');
+                        },
+                        Inline::Tab(_) => {
+                            self.budget.reserve_text(text, 1)?;
+                            text.push('\t');
+                        },
+                        _ => self.loss(Category::Shapes)?,
+                    }
+                }
+                // Word composition carries a flat text box. Keep the nested
+                // story after its anchor paragraph, including its trailing runs.
+                for item in &p.inlines {
+                    if let Inline::TextBox { text: inner, .. } = item
+                        && !inner.is_empty()
+                    {
+                        self.budget.reserve_text(text, 1 + inner.len())?;
+                        text.push('\n');
+                        text.push_str(inner);
+                    }
+                }
+            } else if let Block::Table(table) = b {
+                self.loss(Category::Tables)?;
+                for (row_index, row) in table.rows.iter().enumerate() {
+                    if row_index > 0 {
+                        self.budget.reserve_text(text, 1)?;
+                        text.push('\n');
+                    }
+                    for (column, cell) in row.cells.iter().enumerate() {
+                        if column > 0 {
+                            self.budget.reserve_text(text, 1)?;
+                            text.push('\t');
+                        }
+                        self.frame_text(&cell.blocks, text)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn frame(
         &mut self,
         n: Element<'a>,
@@ -86,44 +152,7 @@ impl<'a> Reader<'a, '_, '_> {
         if let Some(box_node) = child(n, DRAWNS, "text-box") {
             let mut text = String::new();
             let blocks = self.substory(box_node, Story::TextBox)?;
-            for (i, b) in blocks.iter().enumerate() {
-                if i > 0 {
-                    self.budget.reserve_text(&mut text, 1)?;
-                    text.push('\n');
-                }
-                if let Block::Paragraph(p) = b {
-                    if p.props != ParaProps::default() {
-                        self.loss(Category::ParagraphFormatting)?;
-                    }
-                    if p.mark != RunProps::default()
-                        || p.inlines
-                            .iter()
-                            .filter_map(crate::word::inline_props)
-                            .any(|run| *run != RunProps::default())
-                    {
-                        self.loss(Category::CharacterFormatting)?;
-                    }
-                    for item in &p.inlines {
-                        match item {
-                            Inline::Text { text: s, .. } => {
-                                self.budget.reserve_text(&mut text, s.len())?;
-                                text.push_str(s);
-                            },
-                            Inline::Break { .. } => {
-                                self.budget.reserve_text(&mut text, 1)?;
-                                text.push('\n');
-                            },
-                            Inline::Tab(_) => {
-                                self.budget.reserve_text(&mut text, 1)?;
-                                text.push('\t');
-                            },
-                            _ => self.loss(Category::Shapes)?,
-                        }
-                    }
-                } else {
-                    self.loss(Category::Tables)?;
-                }
-            }
+            self.frame_text(&blocks, &mut text)?;
             // Transfer the reserved text buffer to the inline record.
             self.budget.used -= text.capacity();
             self.budget.push_inline(

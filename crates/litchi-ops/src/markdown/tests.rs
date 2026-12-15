@@ -1408,3 +1408,16 @@ fn odt_list_markers_keep_writer_counters_and_custom_labels() {
         );
     }
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_nested_frames_keep_caption_and_table_without_metadata() {
+    let file = crate::open(test_data("odf/odt/frame-content.fodt")).unwrap();
+    let md = file.to_markdown().unwrap();
+    assert!(
+        md.starts_with("Host tail\n\nBefore after\n\nNested caption\n\nNext line\n\n"),
+        "{md:?}"
+    );
+    assert!(md.contains("| West | East |"), "{md:?}");
+    assert!(md.ends_with("End of frame\n\n"));
+}
