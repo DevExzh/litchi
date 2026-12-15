@@ -87,8 +87,10 @@ LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
 Measure binary Word and PowerPoint reads on 1,000 and 10,000 generated
 paragraphs or text boxes, with 20 text boxes per slide. Each timed iteration
 opens a fresh input. The suite measures open alone and open followed by text,
-Markdown, metadata, a full query, an unchanged save or conversion. DOC targets
-are DOCX, ODT and RTF. PPT converts to PPTX. Use the Criterion filter
+Markdown, metadata, a full query, an unchanged save or conversion. The
+`query` workload visits every match. The `query_json` workload also serializes
+every matched node's view into a JSON array. DOC targets are DOCX, ODT and
+RTF. PPT converts to PPTX. Use the Criterion filter
 `large/doc/` or `large/ppt/` to select one format.
 
 ```sh

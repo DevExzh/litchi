@@ -77,6 +77,20 @@ fn run(c: &mut Criterion) {
                 }
                 assert_eq!(matches, count);
             });
+            measure("query_json", &|file| {
+                let mut json = vec![b'['];
+                let mut matches = 0;
+                for node in file.query(selector).unwrap() {
+                    if matches != 0 {
+                        json.push(b',');
+                    }
+                    serde_json::to_writer(&mut json, &node.unwrap().view()).unwrap();
+                    matches += 1;
+                }
+                json.push(b']');
+                assert_eq!(matches, count);
+                black_box(json);
+            });
             measure("save", &|file| {
                 black_box(file.to_bytes().unwrap());
             });
