@@ -552,8 +552,13 @@ mod zip {
                 .map_err(litchi_core::Error::from);
                 ensure_path_source_current(source.as_ref(), version)?;
                 Ok(File::Odp(
-                    crate::format::odp::Odp::from_source(presentation.map_err(error)?, options)?
-                        .with_origin(Some(super::stable_origin(path)?)),
+                    crate::format::odp::Odp::from_source(
+                        presentation.map_err(error)?,
+                        source,
+                        length,
+                        options,
+                    )?
+                    .with_origin(Some(super::stable_origin(path)?)),
                 ))
             },
             // The other packaged ODF formats have no source-backed owner:

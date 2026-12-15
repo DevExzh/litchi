@@ -440,3 +440,37 @@ fn pptx_slide_catalog_and_size_come_from_the_handle() {
     }
     assert!(compared > 0, "no PPTX fixture compared");
 }
+
+#[cfg(unix)]
+#[test]
+fn writerless_fifos_fail_before_format_detection() {
+    use litchi::common::detection::{SourceLimits, detect_file_format};
+    let directory = tempfile::tempdir().unwrap();
+    let fifo = directory.path().join("input.pages");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        for extension in [
+            "pages", "doc", "ppt", "xls", "docx", "pptx", "xlsx", "xlsb", "odt", "ods", "odp",
+            "rtf", "key", "numbers", "oth", "odm", "odg", "odc", "odi", "odb", "odf",
+        ] {
+            let path = fifo.with_extension(extension);
+            if path != fifo {
+                std::os::unix::fs::symlink(&fifo, &path).unwrap();
+            }
+            assert_eq!(litchi::open(&path).unwrap_err().code(), Code::IoError);
+            assert!(detect_file_format(&path, &SourceLimits::default()).is_none());
+        }
+        send.send(()).unwrap();
+    });
+    receive
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("opening a FIFO blocked");
+    worker.join().unwrap();
+}

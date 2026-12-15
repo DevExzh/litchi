@@ -1241,25 +1241,12 @@ fn read_source(src: &str, staged_limit: usize) -> Result<Vec<u8>> {
         }
         return Ok(output);
     }
-    let file =
-        std::fs::File::open(src).map_err(|source| Error::from(source).with_property_wire("src"))?;
-    let mut reader = file.take(u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1));
-    let mut output = Vec::with_capacity(maximum.min(8192));
-    let mut chunk = [0_u8; 8192];
-    loop {
-        let count = reader
-            .read(&mut chunk)
-            .map_err(|source| Error::from(source).with_property_wire("src"))?;
-        if count == 0 {
-            break;
-        }
-        let observed = output.len().saturating_add(count);
-        if observed > maximum {
+    crate::format::picture_bytes(src, maximum, |size| {
+        if size > maximum {
             return Err(invalid("src", "the image is too large"));
         }
-        output.extend_from_slice(&chunk[..count]);
-    }
-    Ok(output)
+        Ok(())
+    })
 }
 
 /// A zero-copy filtering reader for base64 payloads.  Data URI whitespace is

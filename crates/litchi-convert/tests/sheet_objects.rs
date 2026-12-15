@@ -1660,3 +1660,38 @@ fn preview_images_do_not_hide_the_loss_of_embedded_xls_objects() {
         assert_eq!(part.matches("<xdr:pic>").count(), 2);
     }
 }
+
+#[test]
+fn worksheet_extension_findings_have_a_stable_order() {
+    use litchi_xlsx::authoring::{
+        self,
+        model::{Sheet, Workbook},
+    };
+    let book = Workbook {
+        sheets: vec![Sheet::new("First"), Sheet::new("Second")],
+        ..Default::default()
+    };
+    let mut package = open(&authoring::write(&book, &authoring::Options::new()).unwrap());
+    let sheets = ["A1", "A0"].into_iter().enumerate().map(|(i, cell)| {
+        let name = PackURI::new(format!("/xl/worksheets/sheet{}.xml", i + 1)).unwrap();
+        let xml = format!(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><scenarios><scenario name="Budget"><inputCells r="{cell}" val="1"/></scenario></scenarios></worksheet>"#);
+        (name, xml.into_bytes())
+    }).collect();
+    package.replace_part_payloads(sheets).unwrap();
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    for _ in 0..20 {
+        let converted = convert(&input, FileFormat::Xls, &Options::new()).unwrap();
+        let reasons: Vec<_> = converted
+            .report
+            .findings()
+            .iter()
+            .filter(|finding| finding.category == Category::Scenarios)
+            .map(|finding| &finding.reason)
+            .collect();
+        assert_eq!(
+            reasons,
+            [&Reason::NotYetSupported, &Reason::UnreadableSource]
+        );
+    }
+}

@@ -971,13 +971,12 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
             .decode(payload.trim())
             .map_err(|_| invalid("src", "the data URI payload is not base64"));
     }
-    let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property_wire("src"))?
-        .len();
-    if length > MAX_IMAGE_BYTES as u64 {
-        return Err(invalid("src", "the image is too large"));
-    }
-    std::fs::read(src).map_err(|source| Error::from(source).with_property_wire("src"))
+    crate::format::picture_bytes(src, MAX_IMAGE_BYTES, |size| {
+        if size > MAX_IMAGE_BYTES {
+            return Err(invalid("src", "the image is too large"));
+        }
+        Ok(())
+    })
 }
 
 /// A geometry value in cells.
