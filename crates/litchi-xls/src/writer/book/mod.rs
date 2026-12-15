@@ -318,11 +318,41 @@ pub fn write_projected_with_rule_indices(
 }
 
 fn publish(
-    mut writer: Writer<'_>,
+    writer: Writer<'_>,
     options: crate::OpenOptions<'_>,
     property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
     indices: &mut Vec<usize>,
 ) -> Result<Written, WriteError> {
+    let book = writer.book;
+    prepare(writer, property_streams_override, indices)?.finish(book, options)
+}
+
+/// An internal BIFF8 image takes ownership of its legacy input. Once the
+/// stream is encoded, only the sheet features are needed for publication.
+/// Release the cell arrays before the container write and validation open.
+pub(crate) fn write_lowered(
+    mut book: Book,
+    options: crate::OpenOptions<'_>,
+) -> Result<Written, WriteError> {
+    let prepared = prepare(Writer::new(&book, None, &[]), None, &mut Vec::new())?;
+    for sheet in &mut book.sheets {
+        sheet.cells = Vec::new();
+    }
+    prepared.finish(&book, options)
+}
+
+struct Prepared {
+    ole: litchi_cfb::writer::OleWriter,
+    features: Vec<SheetFeatures>,
+    findings: Vec<Finding>,
+    summary: Summary,
+}
+
+fn prepare(
+    mut writer: Writer<'_>,
+    property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
+    indices: &mut Vec<usize>,
+) -> Result<Prepared, WriteError> {
     let book = writer.book;
     let features = writer.features(indices);
     let stream = writer.workbook_stream();
@@ -345,13 +375,9 @@ fn publish(
                 .map_err(WriteError::Container)?;
         }
     }
-    let mut output = std::io::Cursor::new(Vec::new());
-    ole.write_to(&mut output).map_err(WriteError::Container)?;
-    let package =
-        Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Reopen)?;
-    let package = writer.apply_features(package, features)?;
-    Ok(Written {
-        package,
+    Ok(Prepared {
+        ole,
+        features,
         findings: writer.findings,
         summary: writer.summary,
     })
@@ -1274,15 +1300,32 @@ impl<'a> Writer<'a> {
         }
         out
     }
+}
+
+impl Prepared {
+    fn finish(
+        mut self,
+        book: &Book,
+        options: crate::OpenOptions<'_>,
+    ) -> Result<Written, WriteError> {
+        let mut output = std::io::Cursor::new(Vec::new());
+        self.ole
+            .write_to(&mut output)
+            .map_err(WriteError::Container)?;
+        let package =
+            Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Reopen)?;
+        let package = self.apply_features(package, book)?;
+        Ok(Written {
+            package,
+            findings: self.findings,
+            summary: self.summary,
+        })
+    }
 
     /// Adds notes, hyperlinks, validations, conditional formats and auto
     /// filters to the written package; an item the edit refuses is left out.
-    fn apply_features(
-        &mut self,
-        package: Package,
-        features: Vec<SheetFeatures>,
-    ) -> Result<Package, WriteError> {
-        let book = self.book;
+    fn apply_features(&mut self, package: Package, book: &Book) -> Result<Package, WriteError> {
+        let features = &self.features;
         let has_any = book.sheets.iter().any(|sheet| {
             !sheet.notes.is_empty() || !sheet.hyperlinks.is_empty() || sheet.autofilter.is_some()
         }) || features
@@ -1378,7 +1421,9 @@ impl<'a> Writer<'a> {
             Err(error) => Err(WriteError::SheetFeatures(error)),
         }
     }
+}
 
+impl Writer<'_> {
     fn workbook_stream(&mut self) -> Vec<u8> {
         // Shared strings are collected while the sheets are written, so the
         // sheets go into a buffer first and the globals follow.

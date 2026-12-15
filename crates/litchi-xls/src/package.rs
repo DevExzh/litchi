@@ -622,9 +622,8 @@ impl Package {
             .leniency(options.leniency_value())
             .compatibility_profile(options.compatibility_profile_value())
             .external_link_limits(options.external_link_limits_value());
-        let written = crate::writer::book::write_with_options(&book, copy_options)
-            .map_err(legacy_write_error)?;
-        drop(book);
+        let written =
+            crate::writer::book::write_lowered(book, copy_options).map_err(legacy_write_error)?;
         crate::legacy::record_findings(version, &mut report, &written.findings);
         let image = written.package;
         let PackageState::Eager { reader, .. } = &image.inner.state else {
