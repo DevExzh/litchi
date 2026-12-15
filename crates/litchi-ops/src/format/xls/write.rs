@@ -795,10 +795,7 @@ fn stage_format(
             appearance.number_format,
             "numberformat",
             match value {
-                Some(Scalar::Text(code))
-                    if !code.is_empty()
-                        && !code.contains('\0')
-                        && code.encode_utf16().count() <= 255 =>
+                Some(Scalar::Text(code)) if litchi_xls::NumberFormat::is_valid_code(code) =>
                     Some(code.to_owned()),
                 None => Some("General".to_owned()),
                 _ => None,

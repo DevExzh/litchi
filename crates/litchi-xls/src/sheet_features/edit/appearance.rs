@@ -66,7 +66,7 @@ impl CellAppearance {
         if self
             .number_format
             .as_deref()
-            .is_some_and(|s| s.is_empty() || s.contains('\0') || s.encode_utf16().count() > 255)
+            .is_some_and(|code| !crate::NumberFormat::is_valid_code(code))
         {
             return Err(invalid("invalid BIFF8 number format code"));
         }

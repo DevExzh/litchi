@@ -828,3 +828,49 @@ fn font_size_must_fit_exactly_before_emu_rounding() {
         );
     }
 }
+
+#[test]
+fn malformed_codes_fail_atomically_and_dumps_report_unwritable_source_codes() {
+    use litchi_ops::{BatchMode, Key, create};
+    let bytes = fixture();
+    let source = open_owner(&bytes, true);
+    for code in [
+        "[foo]",
+        "0.0[Red",
+        "0.00;[Red](0.0);0;;@",
+        "\"",
+        "0\"kg",
+        "0_",
+    ] {
+        let err = source
+            .set(
+                "/Data/A1",
+                Props::new()
+                    .with(Key::wire("font.bold"), true)
+                    .with(Key::wire("numberformat"), code),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("numberformat"));
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+    }
+    let mut book = appearance_book();
+    book.styles.number_formats.push((164, "[foo]".into()));
+    book.styles.cell_xfs[0].number_format = 164;
+    let bytes = litchi_xls::writer::book::write(&book)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let dump = open_owner(&bytes, true).dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.property_wire() == Some("numberformat"))
+    );
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(text(replay.file(), "/Data/A1"), "12.5");
+}

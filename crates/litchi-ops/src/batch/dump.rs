@@ -315,6 +315,16 @@ impl Out {
             #[cfg(feature = "xls")]
             if self.format == FileFormat::Xls
                 && element == ElementKind::Cell
+                && key == "numberformat"
+                && let Value::Text(code) = prop.value()
+                && !litchi_xls::NumberFormat::is_valid_code(code)
+            {
+                dropped.push(key);
+                continue;
+            }
+            #[cfg(feature = "xls")]
+            if self.format == FileFormat::Xls
+                && element == ElementKind::Cell
                 && matches!(key, "font.color" | "fill" | "fillBg")
                 && let Value::Color(color) = prop.value()
                 && !crate::format::xls::default_palette_color(*color)

@@ -1,5 +1,6 @@
 //! Layered BIFF8 workbook-formatting owner.
 
+mod authoring;
 mod codec;
 mod model;
 
