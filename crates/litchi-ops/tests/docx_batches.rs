@@ -2252,7 +2252,7 @@ fn table_layout_batch_transaction_and_inverse_agree() {
                 edit.set(
                     TABLE_PATH,
                     props! {
-                        Key::wire("align")=>"center", Key::wire("layout")=>"fixed",
+                        Key::wire("ALIGN")=>"right", Key::wire("align")=>"center", Key::wire("layout")=>"fixed",
                         Key::wire("padding.left")=>44, Key::wire("padding.right")=>46,
                         Key::wire("padding.top")=>43, Key::wire("padding.bottom")=>45
                     },

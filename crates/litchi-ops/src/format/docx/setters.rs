@@ -39,26 +39,22 @@ impl LayoutKey {
             Some(Scalar::Token(raw)) => Ok(raw),
             _ => Err(bad()),
         };
-        let duplicate = match self {
-            Self::Top => update.top.replace(padding()?).is_some(),
-            Self::Bottom => update.bottom.replace(padding()?).is_some(),
-            Self::Left => update.left.replace(padding()?).is_some(),
-            Self::Right => update.right.replace(padding()?).is_some(),
-            Self::Align => update
-                .justification
-                .replace(direct::TableJustification::from_xml(token()?).ok_or_else(bad)?)
-                .is_some(),
-            Self::Layout => update
-                .layout
-                .replace(direct::TableLayout::from_xml(token()?).ok_or_else(bad)?)
-                .is_some(),
-            Self::VerticalAlign => update
-                .vertical_align
-                .replace(direct::VerticalJc::from_xml(token()?).ok_or_else(bad)?)
-                .is_some(),
-        };
-        if duplicate {
-            return Err(invalid("assign each table layout property once"));
+        match self {
+            Self::Top => update.top = Some(padding()?),
+            Self::Bottom => update.bottom = Some(padding()?),
+            Self::Left => update.left = Some(padding()?),
+            Self::Right => update.right = Some(padding()?),
+            Self::Align => {
+                update.justification =
+                    Some(direct::TableJustification::from_xml(token()?).ok_or_else(bad)?);
+            },
+            Self::Layout => {
+                update.layout = Some(direct::TableLayout::from_xml(token()?).ok_or_else(bad)?);
+            },
+            Self::VerticalAlign => {
+                update.vertical_align =
+                    Some(direct::VerticalJc::from_xml(token()?).ok_or_else(bad)?);
+            },
         }
         Ok(())
     }
