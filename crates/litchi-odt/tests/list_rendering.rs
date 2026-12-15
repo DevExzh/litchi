@@ -581,3 +581,49 @@ fn numbered_paragraphs_deep_lists_and_whitespace_in_end_tags() {
         "1. A   B\tC"
     );
 }
+
+#[test]
+fn missing_references_and_out_of_range_starts_do_not_hide_text() {
+    let l = style("L", &levels());
+    let cycle = list("L", r#"xml:id="one" text:continue-list="two""#, &rows("A"))
+        + &list("L", r#"xml:id="two" text:continue-list="one""#, &rows("B"))
+        + &list(
+            "L",
+            r#"text:continue-list="two" text:continue-numbering="false""#,
+            &rows("C"),
+        );
+    assert_eq!(render(&l, &cycle), "1. A 2. B 1. C");
+    let unresolved = list("L", r#"xml:id="one" text:continue-list="one""#, &rows("A"))
+        + &list(
+            "L",
+            r#"xml:id="two" text:continue-numbering="true" text:continue-list="missing""#,
+            &rows("B"),
+        );
+    assert_eq!(render(&l, &unresolved), "1. A 1. B");
+    let code = l.clone() + r#"<style:style style:name="Code" style:family="paragraph"/>"#;
+    let paragraph = r#"<text:list-item><text:p text:style-name="Code">A</text:p></text:list-item>"#;
+    assert_eq!(render(&code, &list("L", "", paragraph)), "1. A");
+    for start in [
+        "0",
+        "2147483647",
+        "4294967295",
+        "4294967296",
+        "18446744073709551615",
+        &"9".repeat(128),
+    ] {
+        let body = list(
+            "L",
+            "",
+            &(item("A", &format!(r#"text:start-value="{start}""#), "") + &rows("B")),
+        );
+        let text = render(&l, &body);
+        assert!(text.contains('A') && text.contains('B') && text.len() < 64);
+    }
+    let sync = style("L", &level(1, "a", r#"style:num-letter-sync="true""#));
+    let body = list(
+        "L",
+        "",
+        &(item("A", r#"text:start-value="4294967294""#, "") + &rows("BC")),
+    );
+    assert!(render(&sync, &body).len() < 64);
+}
