@@ -24,6 +24,7 @@ pub(in crate::format::ppt) struct SlideStyles(Mutex<Option<StyleIndex>>);
 
 struct StyleIndex {
     number: usize,
+    cluster: u32,
     styles: Option<HashMap<u32, ShapeStyle>>,
 }
 
@@ -35,18 +36,24 @@ impl SlideStyles {
         reader: &litchi_ppt::Presentation,
     ) -> Result<ShapeStyle> {
         let number = slide.slide_number();
+        // OfficeArt allocates shape IDs in clusters of 1,024. Index one
+        // cluster at a time so even large drawings benefit from reuse.
+        let cluster = id / 1024;
         {
             let mut cache = self
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(index) = cache.as_ref().filter(|index| index.number == number) {
-                if let Some(styles) = &index.styles {
+                if index.cluster == cluster
+                    && let Some(styles) = &index.styles
+                {
                     return Ok(styles.get(&id).cloned().unwrap_or_default());
                 }
             } else {
                 *cache = Some(StyleIndex {
                     number,
+                    cluster,
                     styles: None,
                 });
                 drop(cache);
@@ -56,21 +63,14 @@ impl SlideStyles {
         let Some(drawing) = slide.officeart_drawing()? else {
             return Ok(ShapeStyle::default());
         };
-        // Only index bounded drawings. An oversized drawing still uses the
-        // same single-ID lookup and its normal resource limits.
-        const MAX_INDEXED_SHAPES: usize = 16_384;
-        let mut shapes = Vec::new();
+        let mut styles = HashMap::new();
+        let mut masters = HashMap::new();
         let mut pending = drawing.shapes().iter().collect::<Vec<_>>();
         while let Some(shape) = pending.pop() {
-            if shapes.len() + pending.len() >= MAX_INDEXED_SHAPES {
-                return Ok(ShapeStyle::lookup(&drawing, slide, id, reader));
-            }
-            shapes.push(shape);
             pending.extend(shape.children());
-        }
-        let mut styles = HashMap::with_capacity(shapes.len());
-        let mut masters = HashMap::new();
-        for shape in shapes {
+            if shape.id() / 1024 != cluster {
+                continue;
+            }
             // Keep the first match in the same reverse depth-first walk as
             // ShapeStyle::read, including duplicate IDs in nested groups.
             styles.entry(shape.id()).or_insert_with(|| {
@@ -86,6 +86,7 @@ impl SlideStyles {
         if let Ok(mut cache) = self.0.lock() {
             *cache = Some(StyleIndex {
                 number,
+                cluster,
                 styles: Some(styles),
             });
         }
@@ -115,25 +116,16 @@ impl ShapeStyle {
         let Some(drawing) = slide.officeart_drawing()? else {
             return Ok(Self::default());
         };
-        Ok(Self::lookup(&drawing, slide, id, reader))
-    }
-
-    fn lookup(
-        drawing: &odraw::Drawing<'_>,
-        slide: &Slide<'_>,
-        id: u32,
-        reader: &litchi_ppt::Presentation,
-    ) -> Self {
         let mut pending = drawing.shapes().iter().collect::<Vec<_>>();
         while let Some(shape) = pending.pop() {
             if shape.id() == id {
                 let props = shape.props();
                 let defaults = reader.drawing_defaults(slide, props).unwrap_or_default();
-                return Self::from_shape(shape, &defaults);
+                return Ok(Self::from_shape(shape, &defaults));
             }
             pending.extend(shape.children());
         }
-        Self::default()
+        Ok(Self::default())
     }
 
     fn from_shape(
