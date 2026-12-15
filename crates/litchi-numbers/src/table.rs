@@ -65,6 +65,13 @@ pub struct Table(litchi_iwa_common::table::model::Table, Box<[(At, Decimal)]>);
 /// The decimal display settings carried by a native numeric cell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Decimal {
+    pub(crate) coefficient: u128,
+    pub(crate) exponent: i32,
+    pub(crate) style: DecimalStyle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DecimalStyle {
     pub(crate) places: Option<u8>,
     pub(crate) grouped: bool,
     pub(crate) percent: bool,
@@ -72,22 +79,49 @@ pub(crate) struct Decimal {
 }
 
 impl Decimal {
-    fn render(self, number: f64) -> Option<String> {
-        let value = if self.percent { number * 100.0 } else { number };
-        if !value.is_finite() {
-            return None;
+    fn render(self, number: f64) -> String {
+        let mut coefficient = self.coefficient;
+        let mut exponent = self.exponent + if self.style.percent { 2 } else { 0 };
+        // Round the unsigned coefficient at the requested decimal place.
+        // A divisor larger than u128 is more than twice any 113-bit coefficient.
+        if let Some(places) = self.style.places {
+            let shift = -i32::from(places) - exponent;
+            if shift > 0 {
+                coefficient = 10_u128.checked_pow(shift as u32).map_or(0, |divisor| {
+                    coefficient / divisor + u128::from(coefficient % divisor >= divisor / 2)
+                });
+                exponent += shift;
+            }
         }
-        let magnitude = value.abs();
-        let digits = match self.places {
-            Some(places) => format!("{magnitude:.prec$}", prec = usize::from(places)),
-            None => magnitude.to_string(),
-        };
+        if coefficient == 0 {
+            exponent = 0;
+        }
+        let mut digits = coefficient.to_string();
+        if exponent >= 0 {
+            digits.extend(std::iter::repeat_n('0', exponent as usize));
+        } else {
+            let fraction = (-exponent) as usize;
+            if digits.len() <= fraction {
+                digits = format!("{coefficient:0width$}", width = fraction + 1);
+            }
+            digits.insert(digits.len() - fraction, '.');
+            if self.style.places.is_none() {
+                digits.truncate(digits.trim_end_matches('0').trim_end_matches('.').len());
+            }
+        }
+        if let Some(places) = self.style.places.filter(|&n| n > 0) {
+            if exponent >= 0 {
+                digits.push('.');
+            }
+            let padding = i32::from(places) + exponent.min(0);
+            digits.extend(std::iter::repeat_n('0', padding as usize));
+        }
         let mut result = String::new();
-        if value.is_sign_negative() {
-            result.push(if self.parentheses { '(' } else { '-' });
+        if number.is_sign_negative() {
+            result.push(if self.style.parentheses { '(' } else { '-' });
         }
         let integer = digits.find('.').unwrap_or(digits.len());
-        if self.grouped && integer > 3 {
+        if self.style.grouped && integer > 3 {
             for (index, digit) in digits[..integer].chars().enumerate() {
                 if index != 0 && (integer - index).is_multiple_of(3) {
                     result.push(',');
@@ -98,13 +132,13 @@ impl Decimal {
         } else {
             result.push_str(&digits);
         }
-        if self.percent {
+        if self.style.percent {
             result.push('%');
         }
-        if value.is_sign_negative() && self.parentheses {
+        if number.is_sign_negative() && self.style.parentheses {
             result.push(')');
         }
-        Some(result)
+        result
     }
 }
 
@@ -153,7 +187,7 @@ impl Table {
             },
             _ => return None,
         };
-        self.1[index].1.render(number)
+        Some(self.1[index].1.render(number))
     }
 
     /// Consumes the Numbers facade and returns the shared table model.

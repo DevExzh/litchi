@@ -23,7 +23,7 @@ pub(super) struct Table {
     model: TableBuilder,
     comments: HashMap<(usize, usize), Comment>,
     dynamic_dimensions: bool,
-    pub(super) decimal_keys: Option<Vec<(At, u32)>>,
+    pub(super) decimal_keys: Option<Vec<(At, litchi_numbers_wire::cell_value::FormattedDecimal)>>,
     pub(super) decimals: Vec<(At, crate::table::Decimal)>,
 }
 

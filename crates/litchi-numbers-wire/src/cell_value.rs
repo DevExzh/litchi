@@ -130,6 +130,42 @@ pub fn decode_cell_value(source: &[u8], limits: &Limits) -> Result<CellValueSour
 /// metadata. Unsupported or conflicting format metadata yields no key.
 #[must_use]
 pub fn decimal_format_key(source: &[u8], limits: &Limits) -> Option<u32> {
+    decimal_view(source, limits)?.format_identifier()
+}
+
+/// Exact unsigned digits and power of ten for a formatted numeric cell.
+/// The sign is retained by the semantic scalar.
+#[derive(Debug, Clone, Copy)]
+pub struct FormattedDecimal {
+    pub key: u32,
+    pub coefficient: u128,
+    pub exponent: i32,
+}
+
+/// Decode the stored decimal before conversion to binary floating point.
+/// A binary-only scalar uses its shortest round-tripping decimal.
+#[must_use]
+pub fn formatted_decimal(source: &[u8], limits: &Limits) -> Option<FormattedDecimal> {
+    let cell = decimal_view(source, limits)?;
+    let key = cell.format_identifier()?;
+    let bytes = match cell.field(crate::DECIMAL_FLAG) {
+        Some(raw) => raw.try_into().ok()?,
+        None => {
+            let CachedScalar::Number(n) = cell.cached_scalar()? else {
+                return None;
+            };
+            crate::decimal128_le(n.get()).ok()?
+        },
+    };
+    let bits = u128::from_le_bytes(bytes);
+    Some(FormattedDecimal {
+        key,
+        coefficient: bits & ((1u128 << 113) - 1),
+        exponent: ((bits >> 113) & 0x3fff) as i32 - crate::DECIMAL128_EXPONENT_BIAS,
+    })
+}
+
+fn decimal_view<'a>(source: &'a [u8], limits: &Limits) -> Option<BncCellView<'a>> {
     if source.first() != Some(&5)
         || source.get(crate::EXPLICIT_FORMAT_FLAGS_START..crate::EXPLICIT_FORMAT_FLAGS_END)?
             != crate::EXPLICIT_DECIMAL_FORMAT.to_le_bytes()
@@ -140,7 +176,7 @@ pub fn decimal_format_key(source: &[u8], limits: &Limits) -> Option<u32> {
     if cell.cell_format_kind() == Some(crate::DECIMAL_CELL_FORMAT_KIND)
         && cell.has_only_decimal_format_metadata()
     {
-        cell.format_identifier()
+        Some(cell)
     } else {
         None
     }

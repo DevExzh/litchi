@@ -2488,7 +2488,7 @@ impl<'a> TableDataExtractor<'a> {
     fn decimal_formats(
         &self,
         id: u64,
-        keys: Vec<(crate::At, u32)>,
+        keys: Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>,
     ) -> Result<Vec<(crate::At, crate::table::Decimal)>> {
         use litchi_iwa_protos::numbers_table_cell_number_format_codec as codec;
         let mut convert = |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<
@@ -2523,7 +2523,7 @@ impl<'a> TableDataExtractor<'a> {
                 } else {
                     return Ok(None);
                 };
-            Ok(Some(crate::table::Decimal {
+            Ok(Some(crate::table::DecimalStyle {
                 places: (places != codec::NATIVE_AUTOMATIC_DECIMAL_PLACES).then_some(places as u8),
                 grouped,
                 percent,
@@ -2538,11 +2538,16 @@ impl<'a> TableDataExtractor<'a> {
         )?;
         Ok(keys
             .into_iter()
-            .filter_map(|(at, key)| {
-                compact_table_get(&formats, key)
-                    .copied()
-                    .flatten()
-                    .map(|format| (at, format))
+            .filter_map(|(at, digits)| {
+                let style = compact_table_get(&formats, digits.key).copied().flatten()?;
+                Some((
+                    at,
+                    crate::table::Decimal {
+                        style,
+                        coefficient: digits.coefficient,
+                        exponent: digits.exponent,
+                    },
+                ))
             })
             .collect())
     }
@@ -3412,7 +3417,7 @@ impl<'a> TableDataExtractor<'a> {
             if let Some(keys) = &mut table.decimal_keys
                 && (matches!(parsed.value, CellValue::Number(_))
                     || matches!(parsed.cached, Some(FormulaCachedValue::Number(_))))
-                && let Some(key) = litchi_numbers_wire::cell_value::decimal_format_key(
+                && let Some(key) = litchi_numbers_wire::cell_value::formatted_decimal(
                     cell_data,
                     &crate::cell::wire::limits_for_source(cell_data),
                 )
