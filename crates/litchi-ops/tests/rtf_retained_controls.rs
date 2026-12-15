@@ -559,3 +559,19 @@ fn a_unicode_tip_can_be_edited_again_and_cleared() {
         }
     }
 }
+
+#[test]
+fn target_changes_cannot_hide_a_retained_screen_tip() {
+    let input = source(1252, "").replace(
+        r#"HYPERLINK "old""#,
+        r#"HYPERLINK "https://old.example/test" \\o "Keep""#,
+    );
+    let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+    for key in ["anchor", "tgtFrame"] {
+        let error = file
+            .set(LINK, Props::new().with(Key::wire(key), "New"))
+            .unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    }
+    assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+}

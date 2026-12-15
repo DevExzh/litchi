@@ -200,6 +200,22 @@ impl super::super::Edit {
                 "an RTF hyperlink needs an address or bookmark",
             ));
         }
+        // Writer suppresses a tip on a framed link and when exporting
+        // an external address with a bookmark as a field instruction.
+        // Changing that layout must not change an untouched screen tip.
+        if patch.tooltip.is_none() && link.screen_tip().is_some_and(|tip| !tip.is_empty()) {
+            let visible = |url: Option<&str>, anchor: Option<&str>, frame: Option<&str>| {
+                frame.is_none_or(str::is_empty)
+                    && (url.is_none_or(str::is_empty) || anchor.is_none_or(str::is_empty))
+            };
+            if visible(link.external_target(), link.bookmark(), link.target_frame())
+                != visible(url, anchor, patch.target_frame.or(link.target_frame()))
+            {
+                return Err(Error::unsupported_source(
+                    "the RTF target change would alter screen tip visibility",
+                ));
+            }
+        }
         let mut edits = Vec::new();
         for (operand, value) in [
             (Operand::Url, patch.url),
