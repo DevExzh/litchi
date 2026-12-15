@@ -518,3 +518,69 @@ fn legacy_text_exports_to_impress() {
         }
     }
 }
+
+#[cfg(all(feature = "conversion", feature = "odp"))]
+#[test]
+fn legacy_export_preserves_modern_and_odp_conversion_refusals() {
+    use litchi_convert::{FileFormat, OnLoss, Options, Unsupported, convert};
+
+    // A workspace build may explicitly opt into general Impress conversions.
+    // This test covers the narrower feature enabled by the facade.
+    if litchi_convert::is_supported(FileFormat::Odp, FileFormat::Pptx) {
+        return;
+    }
+    for loss in [OnLoss::Degrade, OnLoss::Fail] {
+        let options = Options::new().on_loss(loss);
+        for path in [
+            "../../test-data/ole/ppt/graph-freeform.ppt",
+            "../../test-data/govdocs1/ppt/758901.ppt",
+        ] {
+            let bytes = std::fs::read(fixture_path(path)).unwrap();
+            assert!(matches!(
+                convert(&bytes, FileFormat::Odp, &options),
+                Err(litchi_convert::Error::Unsupported {
+                    reason: Unsupported::NotAPair,
+                    ..
+                })
+            ));
+            for file in owners(path) {
+                let error = file.convert_to_with(FileFormat::Odp, &options).unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "unsupported_capability: the format cannot perform the requested operation [Odp]"
+                );
+            }
+        }
+        for file in owners("../../test-data/odf/odp/cellspan.odp") {
+            for target in [FileFormat::Pptx, FileFormat::Odp] {
+                let error = file.convert_to_with(target, &options).unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "unsupported_format: the file format is not supported here"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "conversion", feature = "odp"))]
+#[test]
+fn legacy_impress_export_accepts_paths_and_rejects_loss_before_publication() {
+    use litchi_convert::{FileFormat, OnLoss, Options, convert, convert_file};
+    let dir = tempfile::tempdir().unwrap();
+    let source = fixture_path(FIXTURE);
+    let bytes = std::fs::read(&source).unwrap();
+    let output = dir.path().join("slides.odp");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(matches!(
+        convert(&bytes, FileFormat::Odp, &strict),
+        Err(litchi_convert::Error::LossRefused { .. })
+    ));
+    convert_file(&source, &output, &Options::new()).unwrap();
+    let published = std::fs::read(&output).unwrap();
+    for file in owners(FIXTURE) {
+        file.export(&output).unwrap();
+        assert!(file.export_with(&output, &strict).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), published);
+    }
+}

@@ -9,7 +9,7 @@ mod chart_preview;
 mod geometry;
 mod headers;
 pub(crate) mod ir;
-#[cfg(feature = "odp")]
+#[cfg(feature = "legacy-odp")]
 pub(crate) mod legacy_odp;
 mod metadata;
 mod model;

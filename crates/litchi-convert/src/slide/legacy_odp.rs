@@ -8,6 +8,30 @@ use crate::convert::write_limited;
 use crate::report::Recorder;
 use crate::{Category, Converted, Error, Location, OnLoss, Options, Reason, Result};
 
+/// Restrict the export-only feature to recognized pre-97 layouts. In
+/// particular, a dual document is always owned by the modern reader.
+#[cfg(not(feature = "odp"))]
+pub(crate) fn recognizes(input: &[u8]) -> bool {
+    let Ok(mut ole) = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(input),
+        litchi_cfb::OleFileLimits::default(),
+    ) else {
+        return false;
+    };
+    let document = &["PowerPoint Document"];
+    if ole.exists(&["PP97_DUALSTORAGE", "PowerPoint Document"]) {
+        return false;
+    }
+    if !ole.exists(document) {
+        return ole.exists(&["PP40"]);
+    }
+    let mut prefix = [0; 8];
+    ole.exists(&["Header"])
+        && ole.exists(&["PersistentStorage Directory"])
+        && ole.read_stream_range(document, 0, &mut prefix).is_ok()
+        && prefix == [3, 0, 0, 0, 255, 255, 0, 0]
+}
+
 pub(crate) fn convert_bytes(input: &[u8], options: &Options) -> Result<Converted<Vec<u8>>> {
     match Presentation::from_bytes_with_options(input, super::ppt_open_options(options)?) {
         Ok(source) => convert(&source, options),

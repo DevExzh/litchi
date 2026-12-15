@@ -168,8 +168,17 @@ pub fn convert(input: &[u8], target: FileFormat, options: &Options) -> Result<Co
         }
         dispatch(Family::Sheet, source, target, input, options)?
     } else {
-        let family = check_pair(source, target)?;
-        crate::route::convert(family, source, target, input, options)?
+        let family = check_pair(source, target);
+        #[cfg(all(feature = "legacy-odp", not(feature = "odp")))]
+        let family = family.or_else(|error| {
+            if (source, target) == (FileFormat::Ppt, FileFormat::Odp)
+                && crate::slide::legacy_odp::recognizes(input)
+            {
+                return Ok(Family::Slide);
+            }
+            Err(error)
+        });
+        crate::route::convert(family?, source, target, input, options)?
     };
     let output_len = u64::try_from(converted.output.len()).unwrap_or(u64::MAX);
     charge(LimitKind::OutputBytes, output_len, options)?;
@@ -200,6 +209,10 @@ pub fn convert_file(
     ) {
         (Some(format), _) => Ok(format),
         (None, Some(packaged)) => Err(packaged),
+        #[cfg(all(feature = "legacy-odp", not(feature = "odp")))]
+        (None, None) if extension.is_some_and(|e| e.eq_ignore_ascii_case("odp")) => {
+            Ok(FileFormat::Odp)
+        },
         (None, None) => {
             return Err(Error::UnknownTarget {
                 path: target.to_path_buf(),
@@ -219,6 +232,12 @@ pub fn convert_file(
         .map_err(io(source))?;
     check_limit(LimitKind::InputBytes, input.len() as u64, options)?;
     let format = format.map_err(|packaged| refuse_variant(&input, packaged, options))?;
+    #[cfg(all(feature = "legacy-odp", not(feature = "odp")))]
+    if format == FileFormat::Odp && !crate::slide::legacy_odp::recognizes(&input) {
+        return Err(Error::UnknownTarget {
+            path: target.to_path_buf(),
+        });
+    }
     let macro_options;
     let xlsm = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));
     let options = if format == FileFormat::Xlsx && options.xlsm != xlsm {

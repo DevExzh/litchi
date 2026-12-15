@@ -3,7 +3,9 @@
 //! Each family is behind a Cargo feature: `word`, `sheet` and `slide`. The
 //! features `odt` and `rtf` (word), `ods` (sheet) and `odp` (slide) add the
 //! `OpenDocument` and RTF formats to the recognized sources, targets and
-//! pairs of their family. With `odt`, DOC and DOCX can be converted to ODT,
+//! pairs of their family. The narrower `legacy-odp` feature enables text
+//! export from `PowerPoint` 4.0 and 95 without enabling ODP input or other
+//! ODP conversion pairs. With `odt`, DOC and DOCX can be converted to ODT,
 //! and with `ods`, XLS, XLSX and XLSB to ODS. Ordinary conversions awaiting
 //! an adapter return [`Unsupported::NotImplemented`]. With [`OnLoss::Fail`],
 //! enabled ODS imports and conversions to or from ODP instead return
@@ -166,7 +168,7 @@ pub mod opened {
                 (Self::PowerPoint95(ppt), FileFormat::Pptx) => {
                     publish!(crate::slide::powerpoint95_to_pptx(ppt, options))
                 },
-                #[cfg(feature = "odp")]
+                #[cfg(feature = "legacy-odp")]
                 (Self::PowerPoint95(ppt), FileFormat::Odp) => {
                     crate::slide::legacy_odp::convert(ppt, options)
                 },

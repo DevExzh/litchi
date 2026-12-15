@@ -313,8 +313,7 @@ impl File {
             },
             (Self::Ppt(handle), target)
                 if target != FileFormat::Ppt
-                    && (target == FileFormat::Odp
-                        || !litchi_convert::is_supported(FileFormat::Ppt, target))
+                    && !litchi_convert::is_supported(FileFormat::Ppt, target)
                     && options.budget.is_none() =>
             {
                 // A disabled target is refused before decoding the source.
@@ -379,7 +378,16 @@ impl File {
                 }));
         }
         let destination = path.as_ref().to_path_buf();
-        let target = target_for_path(&destination)?;
+        let target = if cfg!(feature = "odp")
+            && matches!(self, Self::Ppt(handle) if handle.powerpoint95().is_some())
+            && destination
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("odp"))
+        {
+            FileFormat::Odp
+        } else {
+            target_for_path(&destination)?
+        };
         let macro_options;
         let xlsm = destination
             .extension()

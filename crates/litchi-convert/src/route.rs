@@ -75,13 +75,13 @@ fn through_ir(
     // No independent source check is available for Calc imports or either
     // direction of Impress conversion. Refuse before parsing values, even
     // when the caller has disabled output verification.
-    #[cfg(any(feature = "ods", feature = "odp"))]
+    #[cfg(any(feature = "ods", feature = "legacy-odp"))]
     if options.on_loss == crate::OnLoss::Fail
         && (matches!(source, FileFormat::Ods | FileFormat::Odp) || target == FileFormat::Odp)
     {
         return Err(unverified(source, target, crate::Category::Other));
     }
-    #[cfg(feature = "odp")]
+    #[cfg(feature = "legacy-odp")]
     if (source, target) == (FileFormat::Ppt, FileFormat::Odp) {
         return crate::slide::legacy_odp::convert_bytes(input, options);
     }
@@ -101,7 +101,7 @@ fn through_ir(
     }
 }
 
-#[cfg(any(feature = "ods", feature = "odp"))]
+#[cfg(any(feature = "ods", feature = "legacy-odp"))]
 pub(crate) fn unverified(
     source: FileFormat,
     target: FileFormat,
