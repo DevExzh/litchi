@@ -1835,3 +1835,47 @@ fn a_split_after_replacement_checks_the_original_run_markup() -> Result<()> {
     assert!(after.contains(">ZZ ok<"));
     Ok(())
 }
+
+#[test]
+fn replacement_text_refuses_frame_drawing_and_border_formatting() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let mut wrap = super::TextFrameFormat::default();
+    wrap.wrap = Some(None);
+    let mut insets = super::TextFrameFormat::default();
+    insets.insets = Some(Some([1750, 1400, 1100, 1000]));
+    let mut rotation = super::DrawingFormat::default();
+    rotation.rotation = Some(5_400_000);
+    let borders = [(
+        crate::table::CellEdge::Left,
+        Some(crate::table::CellBorder::NoFill),
+    )];
+    let shape = TextTarget::Shape { shape: at(0) };
+    let cell = TextTarget::Cell {
+        shape: at(1),
+        row: at(0),
+        column: at(0),
+    };
+    let cases = [
+        (shape, TextProperties::default().with_text_frame(wrap)),
+        (
+            shape,
+            TextProperties::default().with_drawing_format(rotation),
+        ),
+        (cell, TextProperties::default().with_text_frame(insets)),
+        (cell, TextProperties::default().with_cell_borders(&borders)),
+    ];
+    for (target, properties) in cases {
+        for text in ["", "CHANGE"] {
+            let edits = [TextAssignment::new(target, properties.with_text(text))];
+            assert_eq!(
+                refusal(stage(&source, &edits)),
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "{target:?} {properties:?} {text:?}"
+            );
+        }
+        // Each format still applies on its own.
+        stage(&source, &[TextAssignment::new(target, properties)])?;
+    }
+    Ok(())
+}
+
