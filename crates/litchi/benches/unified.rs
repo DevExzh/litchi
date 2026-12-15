@@ -86,7 +86,12 @@ mod bench {
     #[cfg(feature = "rtf")]
     fn cold_rtf(c: &mut Criterion) {
         use std::fmt::Write as _;
-        let mut source = String::from(r"{\rtf1\ansi{\info{\title Lists}}{\*\listtable");
+        let mut source = String::from(r"{\rtf1\ansi{\stylesheet");
+        // A cold open validates each style's typed identity and inheritance.
+        for id in 0..5 {
+            write!(source, r"{{\s{id} Style {id};}}").unwrap();
+        }
+        source.push_str(r"}{\info{\title Lists}}{\*\listtable");
         for id in 1..=10 {
             write!(source,r"{{\list\listtemplateid{id}{{\listlevel\levelnfc0\levelstartat1{{\leveltext\'02\'00.;}}{{\levelnumbers\'01;}}}}\listid{id}}}").unwrap();
         }
@@ -100,7 +105,7 @@ mod bench {
         }
         source.push_str(r"}\sectd\cols2");
         for i in 0..400 {
-            write!(source,r"\pard\plain\ls{}\ilvl0\li720\fi-360\fs22 Item {i} with {{\b bold}} and {{\i italic}} text.\par ",i%10+1).unwrap();
+            write!(source, r"\pard\plain\s{}\ls{}\ilvl0\li720\fi-360\fs22 Item {i} with {{\b bold}} and {{\i italic}} text.\par ", i % 5, i % 10 + 1).unwrap();
         }
         source.push('}');
         let bytes = source.into_bytes();

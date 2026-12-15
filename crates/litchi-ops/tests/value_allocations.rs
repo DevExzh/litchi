@@ -735,9 +735,11 @@ fn rtf_view_materializes_each_body_paragraph_only_once() {
 #[test]
 fn rtf_metadata_and_clean_save_do_not_build_an_edit_index() {
     let probe = |count| {
-        let mut source = String::from(r"{\rtf1\ansi{\info{\title Lists}}\sectd\cols2");
+        let mut source = String::from(
+            r"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1\sbasedon0 Heading;}}{\info{\title Lists}}\sectd\cols2",
+        );
         for _ in 0..count {
-            source.push_str(r"\pard{\uc2\u945??}{\b Heading}\par ");
+            source.push_str(r"\pard\s1{\uc2\u945??}{\b Heading}\par ");
         }
         source.push('}');
         let file = litchi_ops::open_bytes(source.as_bytes().to_vec()).unwrap();
