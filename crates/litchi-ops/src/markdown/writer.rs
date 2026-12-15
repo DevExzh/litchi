@@ -105,7 +105,12 @@ impl ListItemInfo {
 
 impl ListItemInfo {
     #[cfg(feature = "odt")]
-    pub(crate) fn odt(label: litchi_odt::elements::text::ListLabel, heading: bool) -> Self {
+    pub(crate) fn odt(
+        label: litchi_odt::elements::text::ListLabel,
+        heading: bool,
+        previous: &mut Option<(usize, u32)>,
+    ) -> Self {
+        let last = previous.take();
         let level = label.level.saturating_sub(1);
         if !heading && label.bullet {
             return Self::bullet(level);
@@ -115,7 +120,12 @@ impl ListItemInfo {
             && let Some(n) = marker.strip_suffix(['.', ')'])
             && (1..=9).contains(&n.len())
             && n.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(value) = n.parse::<u32>()
+            // CommonMark renumbers adjacent items from the first marker.
+            // A literal paragraph preserves an explicit restart and splits the list.
+            && last.is_none_or(|(depth, prior)| depth != level || value == prior + 1)
         {
+            *previous = Some((level, value));
             return Self::ordered(level, marker.to_owned());
         }
         Self::labeled(format!("{marker} "))

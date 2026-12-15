@@ -1430,3 +1430,39 @@ fn odt_markdown_formats_empty_field_and_table_displays() {
     assert!(markdown.contains(r"Day 2025\-04\-06"), "{markdown:?}");
     assert!(markdown.contains("| 9,876.50 | 12.5% |"), "{markdown:?}");
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_deep_list_headings_remain_exportable_and_restarts_survive_commonmark() {
+    let list = |items: &str| format!(r#"<text:list text:style-name="N">{items}</text:list>"#);
+    let md = |body: &str| {
+        let source = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
+        <office:body><office:text>{body}<text:p>End</text:p></office:text></office:body></office:document>"#
+        );
+        crate::open_bytes(source.into_bytes())
+            .unwrap()
+            .to_markdown()
+            .unwrap()
+    };
+    let first = "<text:list-item><text:p>One</text:p></text:list-item>";
+    let second = "<text:list-item><text:p>Two</text:p></text:list-item>";
+    for level in [7, 8, 9, 10] {
+        let body = list(&format!(
+            r#"<text:list-item><text:h text:outline-level="{level}">One</text:h></text:list-item>{second}"#
+        ));
+        assert_eq!(md(&body), "1. One\n\n2. Two\n\nEnd\n\n");
+    }
+    let body = list(&format!(
+        r#"{first}{second}<text:list-item text:start-value="8"><text:p>Eight</text:p></text:list-item><text:list-item><text:p>Nine</text:p></text:list-item>"#
+    ));
+    assert_eq!(
+        md(&body),
+        "1. One\n\n2. Two\n\n8\\. Eight\n\n9. Nine\n\nEnd\n\n"
+    );
+    assert_eq!(
+        md(&list(first).repeat(3)),
+        "1. One\n\n1\\. One\n\n1. One\n\nEnd\n\n"
+    );
+}

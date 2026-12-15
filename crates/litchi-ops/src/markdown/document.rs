@@ -365,6 +365,7 @@ fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Res
     if options.include_metadata {
         writer.write_metadata(&odt.metadata()?.unwrap_or_default())?;
     }
+    let mut previous = None;
     for (element, label) in content.labeled_elements().map_err(super::odt_error)? {
         let (paragraph, level) = match element {
             OrderElement::Paragraph(p) => (p, None),
@@ -384,12 +385,18 @@ fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Res
                 )
             },
             OrderElement::Table(t) => {
+                previous = None;
                 writer.write_table(&Table::Odt(Box::new(t)))?;
                 continue;
             },
             OrderElement::List(_) => continue,
         };
-        let list = label.map(|label| ListItemInfo::odt(label, level.is_some()));
+        let list = if let Some(label) = label {
+            Some(ListItemInfo::odt(label, level.is_some(), &mut previous))
+        } else {
+            previous = None;
+            None
+        };
         writer.write_paragraph_with_projection(
             &Paragraph::Odt(paragraph),
             list.as_ref(),
