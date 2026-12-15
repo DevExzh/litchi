@@ -1879,3 +1879,24 @@ fn replacement_text_refuses_frame_drawing_and_border_formatting() -> Result<()> 
     Ok(())
 }
 
+#[test]
+fn checked_replacement_text_refuses_markup_it_would_discard() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let xml = source.replacen(">alpha<", "><!--KEEP-->alpha<", 1);
+    assert_ne!(xml, source);
+    for text in ["", "ZZ"] {
+        let checked = [TextAssignment::new(
+            run(0, 0),
+            TextProperties::default()
+                .with_text(text)
+                .with_plain_run_markup(),
+        )];
+        assert_eq!(
+            refusal(stage(&xml, &checked)),
+            litchi_core::edit::RefusalKind::UnsupportedContent
+        );
+        assert!(stage(&source, &checked)?.contains(&format!(">{text}<")));
+    }
+    Ok(())
+}
+

@@ -568,13 +568,20 @@ fn search_formatting_with_replacement_checks_the_original_text() {
         "<a:t>Learning PPTX</a:t>",
         "<a:t>Le<!--KEEP-->arning PPTX</a:t>",
     );
-    for format in [("font.ea", "NewFace"), ("bold", "true")] {
-        refused(
-            &bytes,
-            SHAPE,
-            Props::from_wire([("find", "PPTX"), ("replace", "ZZ"), format]),
-            Code::UnsupportedCapability,
-        );
+    for format in [
+        ("font.ea", "NewFace"),
+        ("bold", "true"),
+        ("highlight", "FFFF00"),
+    ] {
+        // An empty replacement formats nothing but still replaces the text.
+        for replacement in ["ZZ", ""] {
+            refused(
+                &bytes,
+                SHAPE,
+                Props::from_wire([("find", "PPTX"), ("replace", replacement), format]),
+                Code::UnsupportedCapability,
+            );
+        }
     }
     // Formatting alone splits nothing it cannot keep, and a plain
     // replacement still rewrites the matching run's text.

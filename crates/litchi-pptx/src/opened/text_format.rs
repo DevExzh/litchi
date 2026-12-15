@@ -248,6 +248,15 @@ impl<'a> TextProperties<'a> {
         self.text = Some(text);
         self
     }
+    /// Refuse a run's replacement text when the run holds markup other
+    /// than its properties and plain text, such as a comment or a nested
+    /// element, which the replacement would discard. Search with
+    /// formatting replaces the text of the runs it matches this way.
+    #[must_use]
+    pub const fn with_plain_run_markup(mut self) -> Self {
+        self.keep_markup = true;
+        self
+    }
     /// Set or remove `a:rPr@b` on every addressed run.
     #[must_use]
     pub const fn with_bold(mut self, value: Option<bool>) -> Self {
@@ -702,10 +711,10 @@ fn stage_admitted_text_edits(
                 TextTarget::Run { .. } | TextTarget::CellRun { .. }
             )
             && run_body(original_edit.target).is_some_and(|body| split_bodies.contains(&body));
-        let edit = if strict || keep_markup {
+        let edit = if strict || (keep_markup && !original_edit.properties.keep_markup) {
             adjusted = *original_edit;
             adjusted.properties.strict = strict;
-            adjusted.properties.keep_markup = keep_markup;
+            adjusted.properties.keep_markup |= keep_markup;
             &adjusted
         } else {
             original_edit
