@@ -1108,13 +1108,8 @@ mod tests {
             next(r#"text:list text:style-name="Numeric" text:continue-list="named""#),
             "2."
         );
-        assert_eq!(numbering.story.lists.instances.len(), 2);
-        assert!(
-            numbering
-                .story
-                .instances
-                .iter()
-                .all(|c| c.deeper.capacity() == 0)
-        );
+        let instances = &numbering.story.lists.instances;
+        assert_eq!(instances.len(), 2);
+        assert!(instances.iter().all(|c| c.deeper.capacity() == 0));
     }
 }
