@@ -396,6 +396,15 @@ impl NumberCache {
         date_1904: bool,
     ) -> Result<()> {
         let (row, col) = position;
+        // General and the plain text placeholder preserve a string verbatim.
+        // Other codes can have a custom fourth section for text.
+        if let litchi_core::sheet::CellValue::String(text) = value
+            && matches!(code, "General" | "@")
+        {
+            let start = grid.arena.text.len();
+            grid.arena.write_str(text).map_err(byte_limit)?;
+            return grid.record(row, col, start..grid.arena.text.len());
+        }
         let display = litchi_sheet::number_format::display(value, code, date_1904);
         let litchi_core::sheet::CellValue::Float(number) = value else {
             return grid.cell(row, col, display);
@@ -565,6 +574,44 @@ mod tests {
         }
         book.table(grid)?;
         assert_eq!(book.out.text, "| 1.0 |\n|----------|\n| 4.0 |\n| 1.0 |\n\n");
+        Ok(())
+    }
+
+    #[cfg(any(feature = "xls", feature = "xlsb"))]
+    #[test]
+    fn string_tables_keep_custom_formats_and_escaping_with_a_tight_budget() -> Result<()> {
+        use litchi_core::sheet::CellValue;
+        let options = MarkdownOptions::new();
+        let expected = "| A\\|B |\n|----------|\n| 中 |\n| Name Bob |\n\n";
+        for limit in [expected.len(), expected.len() - 1] {
+            let mut book = Book {
+                options: &options,
+                out: Limited::new(limit),
+            };
+            let mut grid = book.grid();
+            let mut numbers = NumberCache::default();
+            for (row, code, text) in [
+                (0, "General", "A|B"),
+                (1, "@", "中"),
+                (2, r#"0;0;0;"Name "@"#, "Bob"),
+            ] {
+                numbers.cell(
+                    &mut grid,
+                    (row, 0),
+                    row,
+                    &CellValue::String(text.into()),
+                    code,
+                    false,
+                )?;
+            }
+            let result = book.table(grid);
+            if limit == expected.len() {
+                result?;
+                assert_eq!(book.out.text, expected);
+            } else {
+                assert_eq!(result.unwrap_err().code(), Code::LimitExceeded);
+            }
+        }
         Ok(())
     }
 
