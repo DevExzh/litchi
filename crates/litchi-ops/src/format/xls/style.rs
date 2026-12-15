@@ -271,3 +271,9 @@ pub(crate) fn rgb(value: Option<Scalar<'_>>) -> Option<XlsColor> {
         _ => None,
     }
 }
+
+/// Batch replay starts from a fresh file with the standard BIFF8 palette.
+pub(crate) fn default_palette_color(color: Color) -> bool {
+    rgb(Some(Scalar::Color(color)))
+        .is_some_and(|rgb| Palette::default().palette_colors().contains(&rgb))
+}

@@ -312,6 +312,23 @@ impl Out {
             if !allowed {
                 continue;
             }
+            #[cfg(feature = "xls")]
+            if self.format == FileFormat::Xls
+                && element == ElementKind::Cell
+                && matches!(key, "font.color" | "fill" | "fillBg")
+                && let Value::Color(color) = prop.value()
+                && !crate::format::xls::default_palette_color(*color)
+            {
+                self.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("dump skipped {key} at {} because the color is absent from the default XLS palette", node.positional_path()),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Xls),
+                );
+                continue;
+            }
             let value = match prop.value() {
                 Value::Bool(value) => PropValue::Bool(*value),
                 Value::Int(value) => PropValue::Int(*value),

@@ -676,3 +676,53 @@ fn merged_formatting_requires_the_displayed_anchor() {
         }
     }
 }
+
+#[test]
+fn custom_font_color_warns_and_keeps_other_assignments_replayable() {
+    use litchi_ops::{BatchMode, Key, create};
+    let mut book = appearance_book();
+    let mut palette = [litchi_core::RGBColor::new(0, 0, 0); 56];
+    palette[2] = litchi_core::RGBColor::new(0x12, 0x34, 0x56);
+    book.palette = Some(palette);
+    let bytes = litchi_xls::writer::book::write(&book)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let path = "/Data/A1";
+    for eager in [true, false] {
+        let file = open_owner(&bytes, eager)
+            .set(
+                path,
+                Props::new()
+                    .with(Key::wire("font.color"), "#123456")
+                    .with(Key::wire("font.italic"), true),
+            )
+            .unwrap();
+        assert_eq!(
+            property(&file, path, "font.color").as_deref(),
+            Some("#123456")
+        );
+        let dump = file.dump().unwrap();
+        let warning = dump
+            .warnings()
+            .iter()
+            .find(|w| w.property_wire() == Some("font.color"))
+            .unwrap();
+        assert_eq!(warning.code(), Code::UnsupportedProperty);
+        assert!(warning.message().contains("A1"));
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            rendered(replay.file(), path, "font.italic").as_deref(),
+            Some("true")
+        );
+        assert_ne!(
+            rendered(replay.file(), path, "font.color").as_deref(),
+            Some("#123456")
+        );
+        assert_eq!(text(replay.file(), path), "12.5");
+    }
+}
