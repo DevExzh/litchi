@@ -571,3 +571,34 @@ fn each_run_table_has_a_typed_header_and_exact_coverage() {
         }
     }
 }
+
+#[test]
+fn text_metadata_and_master_reads_leave_run_slices_unallocated() {
+    for name in ["405073.ppt", "435894.ppt", "922301.ppt"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/ppt")
+            .join(name);
+        let bytes = std::fs::read(&path).unwrap();
+        let eager = Presentation::from_bytes(&bytes).unwrap();
+        let positional = Presentation::open(path).unwrap();
+        assert_eq!(eager.text(), positional.text());
+        assert_eq!(eager.metadata().title, positional.metadata().title);
+        for deck in [&eager, &positional] {
+            for shape in deck
+                .slides()
+                .iter()
+                .flat_map(|s| s.texts().iter().chain(s.notes()))
+                .chain(deck.masters().iter().flat_map(|m| m.texts()))
+            {
+                assert!(!shape.runs.is_expanded());
+                let streamed = shape.character_runs().collect::<Vec<_>>();
+                assert!(!shape.runs.is_expanded());
+                assert_eq!(shape.runs(), streamed);
+                if !streamed.is_empty() {
+                    assert!(shape.runs.is_expanded());
+                }
+            }
+        }
+        assert_eq!(eager.slides(), positional.slides());
+    }
+}

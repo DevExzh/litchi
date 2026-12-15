@@ -126,7 +126,7 @@ pub use crate::powerpoint95::{
 };
 
 use crate::package::{Error, Result, SourceLimitKind, SourceLimits};
-use crate::powerpoint95::{Deck, Decoder, RichText};
+use crate::powerpoint95::{Deck, Decoder, Layout, RichText};
 
 /// The stream that holds a `PowerPoint` 4.0 presentation.
 pub(crate) const STREAM: &[&str] = &["PP40"];
@@ -550,33 +550,37 @@ fn read_page(objects: &mut Objects<'_>, drawing: u32, text: &mut Decoder) -> Res
     // Bound that work when many drawings name the same shape table.
     objects.charge(shapes)?;
     let text_object = objects.text(text_id)?;
-    let blocks = read_text_object(order, text_object)
-        .ok_or_else(|| corrupt(format!("invalid text object {text_id} or run table")))?;
+    let invalid = || corrupt(format!("invalid text object {text_id} or run table"));
+    let offset = |at| {
+        order
+            .u32(text_object, at)
+            .map(|v| v as usize)
+            .ok_or_else(invalid)
+    };
+    let title = offset(0)?;
+    let body = offset(4)?;
+    let placeholders = offset(10)?;
+    if !(TEXT_HEADER_BYTES..=text_object.len()).contains(&placeholders) {
+        return Err(invalid());
+    }
+    // The placeholders follow the text boxes on disk. Visit them first to
+    // produce presentation order without staging a second list of blocks.
     let mut texts = Vec::new();
+    let count = usize::from(title != 0) + usize::from(body != 0);
+    let boxes = (placeholders - TEXT_HEADER_BYTES) / BLOCK_HEADER_BYTES;
+    let allocation = || Error::AllocationFailed("PowerPoint 4.0 text");
     texts
-        .try_reserve_exact(blocks.len())
-        .map_err(|_| Error::AllocationFailed("PowerPoint 4.0 text"))?;
-    for block in blocks {
-        objects.count()?;
-        objects.charge(crate::powerpoint95::break_count(block.characters))?;
-        let mut rich = RichText::default();
-        let mut remaining = block.characters;
-        for run in block.runs.chunks_exact(CHARACTER_RUN_BYTES) {
-            objects.count()?;
-            let invalid = || corrupt("invalid character run");
-            let length =
-                usize::try_from(order.u32(run, 0).ok_or_else(invalid)?).map_err(|_| invalid())?;
-            let (part, rest) = remaining.split_at_checked(length).ok_or_else(invalid)?;
-            rich.append(
-                text,
-                part,
-                order.u16(run, 4).ok_or_else(invalid)?,
-                order.u16(run, 6).ok_or_else(invalid)?,
-                order.u16(run, 8).ok_or_else(invalid)?,
-            )?;
-            remaining = rest;
-        }
-        let rich = rich.finish();
+        .try_reserve_exact(count + boxes.min(shapes))
+        .map_err(|_| allocation())?;
+    let layout = match order {
+        Order::Little => Layout::Windows,
+        Order::Big => Layout::Macintosh,
+    };
+    let mut append = |block: Block<'_>| -> Result<()> {
+        objects.charge(1 + block.runs.len() / CHARACTER_RUN_BYTES)?;
+        let rich = RichText::read(text, block.characters, block.runs, layout)?;
+        objects.charge(rich.breaks)?;
+        texts.try_reserve(1).map_err(|_| allocation())?;
         texts.push(ShapeText {
             role: block.role,
             placement: None,
@@ -584,6 +588,32 @@ fn read_page(objects: &mut Objects<'_>, drawing: u32, text: &mut Decoder) -> Res
             text: rich.text,
             runs: rich.runs,
         });
+        Ok(())
+    };
+    let mut title_extent = None;
+    for (start, role) in [(title, TextRole::Title), (body, TextRole::Body)] {
+        if start == 0 {
+            continue;
+        }
+        if start < placeholders {
+            return Err(invalid());
+        }
+        let (end, block) = read_block(order, text_object, start, role).ok_or_else(invalid)?;
+        if let Some((left, right)) = title_extent
+            && start < right
+            && left < end
+        {
+            return Err(invalid());
+        }
+        title_extent = Some((start, end));
+        append(block)?;
+    }
+    let mut at = TEXT_HEADER_BYTES;
+    while at < placeholders {
+        let (end, block) = read_block(order, &text_object[..placeholders], at, TextRole::TextBox)
+            .ok_or_else(invalid)?;
+        append(block)?;
+        at = end;
     }
     Ok(Page { texts, shapes })
 }
@@ -594,54 +624,6 @@ struct Block<'a> {
     bounds: Option<Bounds>,
     characters: &'a [u8],
     runs: &'a [u8],
-}
-
-/// The text blocks of a text object, title first, then body, then the
-/// other shapes in stored order; `None` when the object does not decode.
-fn read_text_object(order: Order, bytes: &[u8]) -> Option<Vec<Block<'_>>> {
-    if bytes.len() < TEXT_HEADER_BYTES {
-        return None;
-    }
-    let offset = |at: usize| usize::try_from(order.u32(bytes, at)?).ok();
-    let title = offset(0)?;
-    let body = offset(4)?;
-    let placeholders = offset(10)?;
-    if !(TEXT_HEADER_BYTES..=bytes.len()).contains(&placeholders) {
-        return None;
-    }
-    let mut others = Vec::new();
-    let mut at = TEXT_HEADER_BYTES;
-    while at < placeholders {
-        let (end, block) = read_block(order, bytes, at, TextRole::TextBox)?;
-        others.try_reserve(1).ok()?;
-        others.push(block);
-        at = end;
-    }
-    if at != placeholders {
-        return None;
-    }
-    let mut blocks = Vec::new();
-    blocks.try_reserve_exact(others.len() + 2).ok()?;
-    let mut title_extent = None;
-    for (start, role) in [(title, TextRole::Title), (body, TextRole::Body)] {
-        if start == 0 {
-            continue;
-        }
-        if start < placeholders {
-            return None;
-        }
-        let (end, block) = read_block(order, bytes, start, role)?;
-        if let Some((left, right)) = title_extent
-            && start < right
-            && left < end
-        {
-            return None;
-        }
-        title_extent = Some((start, end));
-        blocks.push(block);
-    }
-    blocks.extend(others);
-    Some(blocks)
 }
 
 /// The text block at `start` and the offset after it; `None` when it does

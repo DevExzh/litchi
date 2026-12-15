@@ -60,73 +60,243 @@ impl CharacterRun {
     }
 }
 
-#[derive(Default)]
+/// The byte layout of a validated character-format entry.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Layout {
+    Windows,
+    Macintosh,
+    Ppt95,
+}
+
+impl Layout {
+    fn width(self) -> usize {
+        match self {
+            Self::Ppt95 => 44,
+            Self::Windows | Self::Macintosh => 16,
+        }
+    }
+
+    #[inline]
+    fn unpack(self, entry: &[u8]) -> Packed {
+        let count = [entry[0], entry[1], entry[2], entry[3]];
+        let word = |at: usize| {
+            let bytes = [entry[at], entry[at + 1]];
+            match self {
+                Self::Macintosh => u16::from_be_bytes(bytes),
+                _ => u16::from_le_bytes(bytes),
+            }
+        };
+        let (index, step) = if matches!(self, Self::Ppt95) {
+            (20, 4)
+        } else {
+            (4, 2)
+        };
+        Packed {
+            length: if matches!(self, Self::Macintosh) {
+                u32::from_be_bytes(count)
+            } else {
+                u32::from_le_bytes(count)
+            },
+            font: word(index),
+            size: word(index + step),
+            flags: word(index + step * 2),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Packed {
+    length: u32,
+    font: u16,
+    size: u16,
+    flags: u16,
+}
+
+pub(super) type Pool = Arc<std::sync::OnceLock<Tables>>;
+
+/// Sealed regular streams stay in place. Fragmented streams can be much
+/// larger than their text, so only compact entries survive the initial read.
+pub(super) struct Tables {
+    stream: Option<litchi_cfb::ContiguousStream>,
+    fonts: Vec<Option<Arc<str>>>,
+    compact: Vec<Packed>,
+}
+
+impl Decoder {
+    pub(crate) fn seal(
+        self,
+        stream: Option<litchi_cfb::ContiguousStream>,
+    ) -> crate::leniency::ToleranceReport {
+        let _ = self.pool.set(Tables {
+            stream,
+            fonts: self.fonts,
+            compact: self.compact,
+        });
+        self.report
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Runs {
+    pool: Pool,
+    layout: Option<Layout>,
+    offset: u32,
+    pub(super) count: u32,
+    cache: std::sync::OnceLock<Box<[CharacterRun]>>,
+}
+
+impl std::fmt::Debug for Runs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Runs")
+            .field("count", &self.count)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Runs {
+    pub(super) fn iter(&self, end: usize) -> impl Iterator<Item = CharacterRun> + '_ {
+        let tables = self
+            .pool
+            .get()
+            .expect("the reader seals the run pool before returning slides");
+        let mut start = 0;
+        (0..self.count as usize).filter_map(move |i| {
+            let packed = if let Some(layout) = self.layout {
+                let bytes = tables.stream.as_ref()?.as_ref();
+                let at = self.offset as usize + i * layout.width();
+                layout.unpack(&bytes[at..at + layout.width()])
+            } else {
+                tables.compact[self.offset as usize + i]
+            };
+            let next = if i + 1 == self.count as usize {
+                end
+            } else {
+                (start + packed.length as usize).min(end)
+            };
+            let range = start..next;
+            start = next;
+            (!range.is_empty()).then(|| CharacterRun {
+                range,
+                font_index: packed.font,
+                font: tables
+                    .fonts
+                    .get(usize::from(packed.font))
+                    .cloned()
+                    .flatten(),
+                points: packed.size,
+                flags: packed.flags,
+            })
+        })
+    }
+
+    pub(crate) fn get(&self, end: usize) -> &[CharacterRun] {
+        if self.count == 0 {
+            return &[];
+        }
+        self.cache.get_or_init(|| self.iter(end).collect())
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_expanded(&self) -> bool {
+        self.cache.get().is_some()
+    }
+}
+
 pub(crate) struct RichText {
+    pub(crate) breaks: usize,
     pub(crate) text: String,
-    pub(crate) runs: Vec<CharacterRun>,
+    pub(crate) runs: Runs,
 }
 
 impl RichText {
-    pub(crate) fn append(
-        &mut self,
+    /// Coverage and entry sizes have been checked before this projection.
+    /// Store offsets alone whenever source byte counts still identify the
+    /// decoded run boundaries.
+    pub(crate) fn read(
         decoder: &mut Decoder,
         bytes: &[u8],
-        font_index: u16,
-        points: u16,
-        flags: u16,
-    ) -> Result<()> {
-        let start = self.text.len();
-        if let Some(map) = decoder.glyphs(font_index) {
-            self.text
-                .try_reserve(bytes.len().saturating_mul(3))
-                .map_err(|_| Error::AllocationFailed("symbol text"))?;
-            self.text
-                .extend(bytes.iter().copied().map(map).filter_map(normalize));
-        } else {
-            self.append_text(decoder, bytes)?;
+        table: &[u8],
+        layout: Layout,
+    ) -> Result<Self> {
+        let width = layout.width();
+        let count = table.len() / width;
+        let mut text = String::new();
+        let offset = (table.as_ptr() as usize)
+            .checked_sub(decoder.stream_start)
+            .filter(|_| decoder.stream_start != 0)
+            .and_then(|n| u32::try_from(n).ok());
+        let mut native = offset.is_some();
+        let compact_start = decoder.compact.len();
+        let mut remaining = bytes;
+        let mut breaks = 0;
+        for (index, entry) in table.chunks_exact(width).enumerate() {
+            let mut packed = layout.unpack(entry);
+            let (part, rest) = remaining.split_at(packed.length as usize);
+            remaining = rest;
+            let before = text.len();
+            if let Some(map) = decoder.glyphs(packed.font) {
+                text.try_reserve(part.len().saturating_mul(4))
+                    .map_err(|_| Error::AllocationFailed("symbol text"))?;
+                for byte in part {
+                    if let Some(c) = normalize(map(*byte)) {
+                        breaks += usize::from(matches!(c, '\n' | '\x0b'));
+                        text.push(c);
+                    }
+                }
+            } else {
+                let decoded = decoder.decode(part);
+                if index == 0 {
+                    text.try_reserve_exact(decoded.len().max(bytes.len()))
+                        .map_err(|_| Error::AllocationFailed("shape text"))?;
+                }
+                let mut copied = 0;
+                for (at, &b) in decoded.as_bytes().iter().enumerate() {
+                    if b < b' ' && b != b'\t' {
+                        text.push_str(&decoded[copied..at]);
+                        if let Some(c) = normalize(char::from(b)) {
+                            breaks += 1;
+                            text.push(c);
+                        }
+                        copied = at + 1;
+                    }
+                }
+                text.push_str(&decoded[copied..]);
+            }
+            if native && text.len() - before != packed.length as usize && index + 1 < count {
+                native = false;
+                decoder
+                    .compact
+                    .try_reserve(count)
+                    .map_err(|_| Error::AllocationFailed("legacy run offsets"))?;
+                decoder.compact.extend(
+                    table[..index * width]
+                        .chunks_exact(width)
+                        .map(|chunk| layout.unpack(chunk)),
+                );
+            }
+            if !native {
+                packed.length = (text.len() - before) as u32;
+                decoder
+                    .compact
+                    .try_reserve(1)
+                    .map_err(|_| Error::AllocationFailed("legacy run offsets"))?;
+                decoder.compact.push(packed);
+            }
         }
-        if start != self.text.len() {
-            self.runs
-                .try_reserve(1)
-                .map_err(|_| Error::AllocationFailed("character runs"))?;
-            self.runs.push(CharacterRun {
-                range: start..self.text.len(),
-                font_index,
-                font: decoder.fonts.get(&font_index).cloned(),
-                points,
-                flags,
-            });
-        }
-        Ok(())
+        text.truncate(text.trim_end_matches('\n').len());
+        let runs = Runs {
+            pool: Arc::clone(&decoder.pool),
+            layout: native.then_some(layout),
+            offset: if native {
+                offset.unwrap_or_default()
+            } else {
+                compact_start as u32
+            },
+            count: count as u32,
+            cache: std::sync::OnceLock::new(),
+        };
+        Ok(Self { breaks, text, runs })
     }
-
-    fn append_text(&mut self, decoder: &mut Decoder, bytes: &[u8]) -> Result<()> {
-        let decoded = decoder.decode(bytes);
-        self.text
-            .try_reserve(decoded.len())
-            .map_err(|_| Error::AllocationFailed("shape text"))?;
-        self.text.extend(decoded.chars().filter_map(normalize));
-        Ok(())
-    }
-
-    pub(crate) fn finish(mut self) -> Self {
-        let end = self.text.trim_end_matches('\n').len();
-        self.text.truncate(end);
-        while self.runs.last().is_some_and(|run| run.range.start >= end) {
-            self.runs.pop();
-        }
-        if let Some(run) = self.runs.last_mut() {
-            run.range.end = end;
-        }
-        self
-    }
-}
-
-pub(crate) fn break_count(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .filter(|&&b| matches!(b, b'\r' | b'\n' | b'\x0b'))
-        .count()
 }
 
 fn normalize(c: char) -> Option<char> {
@@ -191,16 +361,9 @@ pub(super) fn read<'a>(
     validate::<72>(walk, &paragraphs, records::PARAGRAPH_ATOM, bytes.len())?;
     validate::<24>(walk, &fields, records::FIELD_ATOM, bytes.len())?;
     validate::<44>(walk, &styles, records::CHARACTER_ATOM, bytes.len())?;
-    walk.charge(break_count(bytes))?;
-    let mut out = RichText::default();
-    let mut start = 0;
-    for entry in styles.payload.as_chunks::<44>().0 {
-        let word = |at: usize| u16::from_le_bytes([entry[at], entry[at + 1]]);
-        let end = start + u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]) as usize;
-        out.append(decoder, &bytes[start..end], word(20), word(24), word(28))?;
-        start = end;
-    }
-    Ok(out.finish())
+    let result = RichText::read(decoder, bytes, styles.payload, Layout::Ppt95)?;
+    walk.charge(result.breaks)?;
+    Ok(result)
 }
 
 #[inline]

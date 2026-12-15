@@ -571,10 +571,21 @@ fn symbol_fonts_use_glyph_positions_in_both_byte_orders() {
         );
         decoder.font(0, b"Symbol");
         decoder.font(1, b"Zapf Dingbats");
-        let mut text = super::RichText::default();
-        text.append(&mut decoder, b"df\xb3", 0, 18, 0).unwrap();
-        text.append(&mut decoder, b"F", 1, 14, 1).unwrap();
+        let writer = Writer(order);
+        let mut runs = Vec::new();
+        for (length, face) in [(3, 0), (1, 1)] {
+            runs.extend(writer.u32(length));
+            runs.extend(writer.u16(face));
+            runs.extend([0; 10]);
+        }
+        let layout = if order == Order::Little {
+            super::Layout::Windows
+        } else {
+            super::Layout::Macintosh
+        };
+        let text = super::RichText::read(&mut decoder, b"df\xb3F", &runs, layout).unwrap();
+        decoder.seal(None);
         assert_eq!(text.text, "δφ≥✦");
-        assert_eq!(&text.text[text.runs[1].range()], "✦");
+        assert_eq!(&text.text[text.runs.get(text.text.len())[1].range()], "✦");
     }
 }

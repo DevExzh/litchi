@@ -1200,6 +1200,16 @@ impl ToleranceReport {
         self.unrecorded = self.unrecorded.saturating_add(container.unrecorded());
     }
 
+    pub(crate) fn append_properties(
+        &mut self,
+        parsed: &litchi_ole_common::leniency::ToleranceReport,
+    ) {
+        for tolerated in parsed.defects() {
+            self.record(Defect::PropertySet(tolerated.defect), tolerated.context);
+        }
+        self.unrecorded = self.unrecorded.saturating_add(parsed.unrecorded());
+    }
+
     /// Merge the repairs the property-set reader applies to the
     /// presentation's metadata streams, as [`Defect::PropertySet`] entries
     /// in discovery order, each stream's overflow count joining this
@@ -1242,11 +1252,7 @@ impl ToleranceReport {
                 },
                 Err(_) => continue,
             };
-            let parsed = stream.tolerance_report();
-            for tolerated in parsed.defects() {
-                self.record(Defect::PropertySet(tolerated.defect), tolerated.context);
-            }
-            self.unrecorded = self.unrecorded.saturating_add(parsed.unrecorded());
+            self.append_properties(stream.tolerance_report());
         }
     }
 

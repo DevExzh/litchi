@@ -57,7 +57,7 @@ mod records;
 pub(crate) use records::{check_aggregate, check_size};
 mod runs;
 pub use runs::CharacterRun;
-pub(crate) use runs::{RichText, break_count};
+pub(crate) use runs::{Layout, RichText};
 #[cfg(test)]
 mod tests;
 
@@ -84,8 +84,6 @@ const HEADER_STREAM: &[&str] = &["Header"];
 const PERSISTENT_STORAGE_DIRECTORY: &[&str] = &["PersistentStorage Directory"];
 /// The document stream of a dual-format file's `PowerPoint` 97 copy.
 const DUAL_DOCUMENT: &[&str] = &["PP97_DUALSTORAGE", "PowerPoint Document"];
-/// The property-set stream whose code page the text is decoded with.
-const SUMMARY_INFORMATION: &[&str] = &["\u{5}SummaryInformation"];
 /// The product name the `Header` stream opens with.
 const HEADER_PRODUCT: &[u8] = b"Microsoft (R) PowerPoint (R) Windows";
 /// The offset of the major and minor version bytes in the `Header` stream.
@@ -185,14 +183,26 @@ pub struct SlideSize {
 }
 
 /// The text of one shape.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ShapeText {
     pub(crate) role: TextRole,
     pub(crate) placement: Option<u8>,
     pub(crate) bounds: Option<Bounds>,
     pub(crate) text: String,
-    pub(crate) runs: Vec<CharacterRun>,
+    pub(crate) runs: runs::Runs,
 }
+
+impl PartialEq for ShapeText {
+    fn eq(&self, other: &Self) -> bool {
+        self.role == other.role
+            && self.placement == other.placement
+            && self.bounds == other.bounds
+            && self.text == other.text
+            && self.character_runs().eq(other.character_runs())
+    }
+}
+
+impl Eq for ShapeText {}
 
 impl ShapeText {
     /// What the text is on its page.
@@ -239,7 +249,18 @@ impl ShapeText {
     /// the font names unset. Unformatted text may have no runs.
     #[must_use]
     pub fn runs(&self) -> &[CharacterRun] {
-        &self.runs
+        self.runs.get(self.text.len())
+    }
+
+    /// Iterate over validated styles without materializing the run slice.
+    pub fn character_runs(&self) -> impl Iterator<Item = CharacterRun> + '_ {
+        self.runs.iter(self.text.len())
+    }
+
+    /// The number of encoded character runs, including paragraph marks.
+    #[must_use]
+    pub fn run_count(&self) -> usize {
+        self.runs.count as usize
     }
 
     /// The paragraphs of the text.
@@ -341,20 +362,36 @@ impl Slide {
 
 /// Join non-empty shape texts with line feeds, line breaks as line feeds.
 fn plain_text(texts: &[ShapeText]) -> String {
-    let mut out = String::new();
-    for text in texts.iter().filter(|text| !text.text.trim().is_empty()) {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.extend(text.text.chars().map(|character| {
-            if character == '\u{b}' {
-                '\n'
-            } else {
-                character
-            }
-        }));
-    }
+    let mut out = String::with_capacity(texts.iter().map(|t| t.text.len() + 1).sum());
+    append_page(&mut out, texts);
     out
+}
+
+/// Append without constructing a temporary string for each page.
+fn append_page(out: &mut String, texts: &[ShapeText]) {
+    let mut first = true;
+    for shape in texts {
+        if shape.text.trim().is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if first { "\n\n" } else { "\n" });
+        }
+        first = false;
+        let mut rest = shape.text.as_str();
+        while let Some((before, after)) = rest.split_once('\x0b') {
+            out.push_str(before);
+            out.push('\n');
+            rest = after;
+        }
+        out.push_str(rest);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Release {
+    PowerPoint95,
+    PowerPoint40,
 }
 
 struct Inner {
@@ -510,7 +547,6 @@ impl Presentation {
     ///
     /// As [`Self::from_shared`].
     pub fn from_ole_file(ole: OleFile<Cursor<Vec<u8>>>, options: OpenOptions<'_>) -> Result<Self> {
-        crate::package::preflight_ole_file(&ole, options.source_limits_value())?;
         Self::from_shared(crate::package::seal_ole_file(ole)?, options)
     }
 
@@ -527,7 +563,14 @@ impl Presentation {
         if !ole_is_powerpoint95(&mut ole) {
             return Ok(Err(ole));
         }
-        Self::from_ole_file(ole, options).map(Ok)
+        let limits = options.source_limits_value();
+        crate::package::preflight_ole_file(&ole, limits)?;
+        Self::read_admitted(
+            crate::package::seal_ole_file(ole)?,
+            limits,
+            Release::PowerPoint95,
+        )
+        .map(Ok)
     }
 
     /// Read the presentation `ole` holds when it is a `PowerPoint` 4.0
@@ -543,7 +586,14 @@ impl Presentation {
         if !ole_is_powerpoint40(&mut ole) {
             return Ok(Err(ole));
         }
-        Self::from_ole_file(ole, options).map(Ok)
+        let limits = options.source_limits_value();
+        crate::package::preflight_ole_file(&ole, limits)?;
+        Self::read_admitted(
+            crate::package::seal_ole_file(ole)?,
+            limits,
+            Release::PowerPoint40,
+        )
+        .map(Ok)
     }
 
     /// Whether `shared` holds a `PowerPoint` 95 presentation: a root
@@ -606,54 +656,94 @@ impl Presentation {
     /// property-set error of a stream that cannot be read.
     pub fn from_shared(shared: Arc<SharedOleFile>, options: OpenOptions<'_>) -> Result<Self> {
         let limits = options.source_limits_value();
-        let expected_source = shared.source_version()?;
         crate::package::preflight_shared_ole_file(&shared, limits)?;
-        let (version, deck, decoder) = if Self::is_powerpoint95(&shared) {
-            let version = read_version(&shared.open_stream(HEADER_STREAM)?)?;
-            let mut decoder = Decoder::new(
-                text_code_page(&shared).mbcs(),
-                PowerPoint95Defect::MalformedText,
-            );
-            let length = usize::try_from(shared.stream_len(DOCUMENT_STREAM)?).unwrap_or(usize::MAX);
-            let payload = length.saturating_sub(records::HEADER_BYTES);
-            check_size(limits, payload, records::HEADER_BYTES)?;
-            check_aggregate(limits, payload)?;
-            let document = shared.open_stream(DOCUMENT_STREAM)?;
-            let mut walk = Walk::new(&document, limits);
-            let deck = read_deck(&mut walk, &mut decoder)?;
-            (version, deck, decoder)
+        let release = if Self::is_powerpoint95(&shared) {
+            Release::PowerPoint95
         } else if Self::is_powerpoint40(&shared) {
-            let stream = shared.open_stream(crate::powerpoint40::STREAM)?;
-            // A Macintosh file stores its text in a Mac code page: the
-            // property set's when it names one, Mac OS Roman otherwise.
-            let code_page = match crate::powerpoint40::Order::sniff(&stream) {
-                Some(crate::powerpoint40::Order::Big) => property_set_code_page(&shared)
-                    .filter(|id| MAC_CODE_PAGES.contains(id))
-                    .and_then(litchi_codepage::Mbcs::new)
-                    .unwrap_or(litchi_codepage::Mbcs::MACINTOSH),
-                _ => text_code_page(&shared).mbcs(),
-            };
-            let mut decoder = Decoder::new(code_page, PowerPoint40Defect::MalformedText);
-            let deck = crate::powerpoint40::read_deck(&stream, limits, &mut decoder)?;
-            (
-                Version {
-                    major: 4,
-                    minor: 0,
-                    powerpoint40: true,
-                },
-                deck,
-                decoder,
-            )
+            Release::PowerPoint40
         } else {
             return Err(Error::InvalidFormat(
                 "the file is not a PowerPoint 95 or PowerPoint 4.0 presentation".to_owned(),
             ));
         };
+        Self::read_admitted(shared, limits, release)
+    }
+
+    /// The sealed and positional paths both preflight their directory
+    /// before reaching this point. The release has already been identified.
+    fn read_admitted(
+        shared: Arc<SharedOleFile>,
+        limits: crate::SourceLimits,
+        release: Release,
+    ) -> Result<Self> {
+        let expected_source = shared.source_version()?;
+        let (metadata, properties) = shared.metadata_with_report()?;
+        let ansi = metadata
+            .codepage
+            .and_then(litchi_codepage::Ansi::new)
+            .unwrap_or(litchi_codepage::Ansi::WINDOWS_1252);
+        let (version, deck, report) = match release {
+            Release::PowerPoint95 => {
+                let version = read_version(&shared.open_stream(HEADER_STREAM)?)?;
+                let mut decoder = Decoder::new(ansi.mbcs(), PowerPoint95Defect::MalformedText);
+                let length =
+                    usize::try_from(shared.stream_len(DOCUMENT_STREAM)?).unwrap_or(usize::MAX);
+                let payload = length.saturating_sub(records::HEADER_BYTES);
+                check_size(limits, payload, records::HEADER_BYTES)?;
+                check_aggregate(limits, payload)?;
+                let source = shared.contiguous_stream(DOCUMENT_STREAM)?;
+                let owned;
+                let document = if let Some(view) = &source {
+                    decoder.stream_start = view.as_ref().as_ptr() as usize;
+                    view.as_ref()
+                } else {
+                    owned = shared.open_stream(DOCUMENT_STREAM)?;
+                    owned.as_slice()
+                };
+                let mut walk = Walk::new(document, limits);
+                let deck = read_deck(&mut walk, &mut decoder)?;
+                (version, deck, decoder.seal(source))
+            },
+            Release::PowerPoint40 => {
+                let source = shared.contiguous_stream(crate::powerpoint40::STREAM)?;
+                let owned;
+                let stream = if let Some(view) = &source {
+                    view.as_ref()
+                } else {
+                    owned = shared.open_stream(crate::powerpoint40::STREAM)?;
+                    owned.as_slice()
+                };
+                // A Macintosh file stores its text in a Mac code page: the
+                // property set's when it names one, Mac OS Roman otherwise.
+                let code_page = match crate::powerpoint40::Order::sniff(stream) {
+                    Some(crate::powerpoint40::Order::Big) => metadata
+                        .codepage
+                        .filter(|id| MAC_CODE_PAGES.contains(id))
+                        .and_then(litchi_codepage::Mbcs::new)
+                        .unwrap_or(litchi_codepage::Mbcs::MACINTOSH),
+                    _ => ansi.mbcs(),
+                };
+                let mut decoder = Decoder::new(code_page, PowerPoint40Defect::MalformedText);
+                if source.is_some() {
+                    decoder.stream_start = stream.as_ptr() as usize;
+                }
+                let deck = crate::powerpoint40::read_deck(stream, limits, &mut decoder)?;
+                (
+                    Version {
+                        major: 4,
+                        minor: 0,
+                        powerpoint40: true,
+                    },
+                    deck,
+                    decoder.seal(source),
+                )
+            },
+        };
         let mut tolerance = ToleranceReport::default();
         tolerance.append_container(shared.tolerance_report());
-        tolerance.append(&decoder.report);
-        tolerance.append_property_sets(|path| shared.property_set_stream(path));
-        let metadata = shared.get_metadata().map(Metadata::from)?;
+        tolerance.append(&report);
+        tolerance.append_properties(&properties);
+        let metadata = Metadata::from(metadata);
         let embedded_objects = count_root_storages(&shared);
         let observed = shared.source_version()?;
         if observed != expected_source {
@@ -740,17 +830,11 @@ impl Presentation {
     #[must_use]
     pub fn text(&self) -> String {
         let mut out = String::new();
-        let pages = self
-            .inner
-            .slides
-            .iter()
-            .map(Slide::text)
-            .chain(self.inner.slides.iter().filter_map(Slide::notes_text));
-        for page in pages.filter(|page| !page.is_empty()) {
-            if !out.is_empty() {
-                out.push_str("\n\n");
-            }
-            out.push_str(&page);
+        for slide in self.slides() {
+            append_page(&mut out, &slide.texts);
+        }
+        for slide in self.slides() {
+            append_page(&mut out, &slide.notes);
         }
         out
     }
@@ -872,31 +956,10 @@ fn read_version(header: &[u8]) -> Result<Version> {
     }
 }
 
-/// The code page of the `SummaryInformation` property set, Windows-1252
-/// when there is none or it is not an ANSI code page.
-fn text_code_page(shared: &SharedOleFile) -> litchi_codepage::Ansi {
-    property_set_code_page(shared)
-        .and_then(litchi_codepage::Ansi::new)
-        .unwrap_or(litchi_codepage::Ansi::WINDOWS_1252)
-}
-
 /// The Macintosh code pages (Windows identifiers 10000 to 10082: Roman,
 /// Japanese, Chinese, Korean, Arabic, Hebrew, Greek, Cyrillic and the
 /// others), of which the decoder supports those it can validate.
 const MAC_CODE_PAGES: std::ops::RangeInclusive<u32> = 10000..=10082;
-
-/// The code page the `SummaryInformation` property set names, if any.
-fn property_set_code_page(shared: &SharedOleFile) -> Option<u32> {
-    shared
-        .property_set_stream(SUMMARY_INFORMATION)
-        .ok()
-        .and_then(|stream| {
-            litchi_ole_common::property_set::summary_information::Snapshot::from_stream(&stream)
-                .ok()
-        })
-        .and_then(|summary| summary.codepage())
-        .map(|page| u32::from(page.id()))
-}
 
 /// The storages directly under the root: the embedded and linked objects.
 fn count_root_storages(shared: &SharedOleFile) -> usize {
@@ -921,7 +984,11 @@ fn count_root_storages(shared: &SharedOleFile) -> usize {
 pub(crate) struct Decoder {
     code_page: litchi_codepage::Mbcs,
     malformed: Defect,
-    fonts: std::collections::BTreeMap<u16, Arc<str>>,
+    fonts: Vec<Option<Arc<str>>>,
+    maps: Vec<Option<fn(u8) -> char>>,
+    pool: runs::Pool,
+    compact: Vec<runs::Packed>,
+    stream_start: usize,
     pub(crate) report: ToleranceReport,
 }
 
@@ -930,24 +997,35 @@ impl Decoder {
         Self {
             code_page,
             malformed: malformed.into(),
-            fonts: std::collections::BTreeMap::new(),
+            fonts: Vec::new(),
+            maps: Vec::new(),
+            pool: Arc::default(),
+            compact: Vec::new(),
+            stream_start: 0,
             report: ToleranceReport::default(),
         }
     }
 
     fn glyphs(&self, index: u16) -> Option<fn(u8) -> char> {
-        if matches!(self.malformed, Defect::PowerPoint40(_)) {
-            crate::powerpoint40::symbols::glyphs(self.fonts.get(&index)?)
-        } else {
-            None
-        }
+        self.maps.get(usize::from(index)).copied().flatten()
     }
 
     pub(crate) fn font(&mut self, index: u16, bytes: &[u8]) {
         let name = bytes.split(|b| *b == 0).next().unwrap_or_default();
         if !name.is_empty() {
-            let name = Arc::from(self.decode(name).as_ref());
-            self.fonts.insert(index, name);
+            let index = usize::from(index);
+            let name: Arc<str> = Arc::from(self.decode(name).as_ref());
+            if self.fonts.len() <= index {
+                self.fonts.resize(index + 1, None);
+                self.maps.resize(index + 1, None);
+            }
+            // PowerPoint 95 stores the Symbol face in the document code
+            // page. Its dingbat faces and the older release use glyph codes.
+            self.maps[index] = match (&self.malformed, name.as_ref()) {
+                (Defect::PowerPoint95(_), "Symbol" | "SymbolMT") => None,
+                _ => crate::powerpoint40::symbols::glyphs(&name),
+            };
+            self.fonts[index] = Some(name);
         }
     }
 
@@ -1025,13 +1103,13 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
     }
     let entries = read_list(walk, list)?;
     let mut slides = Vec::new();
+    slides
+        .try_reserve_exact(entries.len() - 1)
+        .map_err(|_| Error::AllocationFailed("PowerPoint 95 slides"))?;
     for record in entries
         .iter()
         .filter(|record| record.record_type == records::SLIDE && record.is_container())
     {
-        slides
-            .try_reserve(1)
-            .map_err(|_| Error::AllocationFailed("PowerPoint 95 slides"))?;
         let number = slides.len() + 1;
         slides.push(read_slide(walk, record, number, text)?);
     }
@@ -1197,6 +1275,11 @@ impl Page {
                 records::SHAPE | records::PLACEHOLDER if shape.is_container() => {
                     self.shapes += 1;
                     if let Some(shape_text) = read_shape_text(walk, &shape, depth + 1, text)? {
+                        if self.texts.is_empty() {
+                            self.texts
+                                .try_reserve_exact(2)
+                                .map_err(|_| Error::AllocationFailed("PowerPoint 95 text"))?;
+                        }
                         self.texts
                             .try_reserve(1)
                             .map_err(|_| Error::AllocationFailed("PowerPoint 95 text"))?;
