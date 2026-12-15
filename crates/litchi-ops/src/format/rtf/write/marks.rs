@@ -695,18 +695,6 @@ pub(super) fn set(
                 tooltip: operand("tooltip")?,
                 target_frame: operand("tgtFrame")?,
             };
-            for &target in targets {
-                if let Target::Hyperlink(index) = target
-                    && let Some(link) = package.fields()[index].hyperlink()
-                    && patch
-                        .url
-                        .or(link.external_target())
-                        .is_none_or(str::is_empty)
-                    && patch.anchor.or(link.bookmark()).is_none_or(str::is_empty)
-                {
-                    return Err(invalid("url", "a hyperlink needs an address or bookmark"));
-                }
-            }
             publish(file, targets.len(), limits, |edit| {
                 for &target in targets {
                     if let Target::Hyperlink(index) = target {

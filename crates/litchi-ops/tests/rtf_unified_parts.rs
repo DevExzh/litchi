@@ -297,13 +297,16 @@ fn section_sets_rewrite_page_setup_controls() {
         )
         .unwrap();
     assert_one_splice(&file, &margin, r"\marglsxn1440", r"\marglsxn2160");
-    let error = file
+    let numbered = file
         .set(
             "/section[1]",
             props! { litchi_ops::Key::wire("pageStart") => 3 },
         )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&numbered), "/section[1]", "pageStart").as_deref(),
+        Some("3")
+    );
 }
 
 #[test]

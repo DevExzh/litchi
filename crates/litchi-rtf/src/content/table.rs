@@ -1097,8 +1097,8 @@ impl<'a> Row<'a> {
         &self.cells
     }
 
-    pub(crate) fn cell_mut(&mut self, index: usize) -> &mut Cell<'a> {
-        &mut self.cells[index]
+    pub(crate) fn cell_mut(&mut self, index: usize) -> Option<&mut Cell<'a>> {
+        self.cells.get_mut(index)
     }
 
     /// Return the table-style handle referenced by this row.

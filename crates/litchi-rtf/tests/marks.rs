@@ -321,7 +321,7 @@ fn field_lock_and_link_choose_one_of_two_identical_instructions() {
     assert_eq!(
         bytes,
         format!(
-            r#"{{\rtf1\ansi\pard one{field} two{{\field\fldlock{{\*\fldinst {{ HYPERLINK "new" }}}}{{\fldrslt{{\b label}}}}}}\par}}"#
+            r#"{{\rtf1\ansi\pard one{field} two{{\field\fldlock{{\*\fldinst {{HYPERLINK "new"}}}}{{\fldrslt{{\b label}}}}}}\par}}"#
         )
     );
 }

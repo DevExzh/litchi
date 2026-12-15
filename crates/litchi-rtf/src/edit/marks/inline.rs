@@ -54,9 +54,14 @@ impl super::super::Edit {
         }
         let goal = |extent: i32, scale: Option<i32>| {
             let scale = scale.unwrap_or(100);
-            if !(1..=31680).contains(&extent) || scale <= 0 || (extent * 100) % scale != 0 {
+            if !(1..=31680).contains(&extent) {
+                return Err(Error::invalid_value(
+                    "RTF picture dimensions must be between 1 and 31680 twips",
+                ));
+            }
+            if scale <= 0 || (extent * 100) % scale != 0 {
                 return Err(Error::unsupported_source(
-                    "RTF picture extent must be in range and exactly representable at its existing scale",
+                    "RTF picture extent must be exactly representable at its existing scale",
                 ));
             }
             Ok(extent * 100 / scale)
@@ -176,17 +181,22 @@ impl super::super::Edit {
             .filter(|s| !s.is_empty());
         let anchor = patch.anchor.or(link.bookmark()).filter(|s| !s.is_empty());
         if url.is_none() && anchor.is_none() {
-            return Err(Error::unsupported_source(
+            return Err(Error::invalid_value(
                 "an RTF hyperlink needs an address or bookmark",
             ));
         }
         let mut instruction = String::from("HYPERLINK");
+        if link.opens_in_new_window() {
+            instruction.push_str(" \\n");
+        }
         for (switch, value) in [
             ("", url),
             ("\\l ", anchor),
-            ("\\o ", patch.tooltip.or(link.screen_tip())),
             ("\\t ", patch.target_frame.or(link.target_frame())),
             ("\\m ", link.coordinates()),
+            // Some importers consume the remainder of the instruction
+            // as part of the screen tip, including trailing whitespace.
+            ("\\o ", patch.tooltip.or(link.screen_tip())),
         ] {
             if let Some(value) = value.filter(|s| !s.is_empty()) {
                 if value.contains(['"', '\\']) || value.chars().any(char::is_control) {
@@ -200,9 +210,6 @@ impl super::super::Edit {
                 instruction.push_str(value);
                 instruction.push('"');
             }
-        }
-        if link.opens_in_new_window() {
-            instruction.push_str(" \\n");
         }
         self.stage_mark(Mark::Hyperlink { field, instruction })
     }
@@ -264,10 +271,10 @@ pub(super) fn field_splices(
                 "cannot replace an RTF field instruction containing groups, binary data or other controls",
             ));
         }
-        let skip = if instruction.is_ascii() { "" } else { "\\uc1" };
+        let skip = if instruction.is_ascii() { "" } else { "\\uc1 " };
         out.push(Splice {
             range: inst.word_span.end..inst.range.end - 1,
-            bytes: format!("{{{skip} {} }}", super::escape(instruction)),
+            bytes: format!("{{{skip}{}}}", super::escape(instruction)),
         });
     }
     Ok(())

@@ -146,7 +146,7 @@ impl Rows {
                 }
                 for (&at, cell) in def.cells.iter().zip(row.cells()) {
                     if !cell.nested_tables().is_empty()
-                        || !matches!(source.tokens[at], Token::Control(ControlWord::CellX(x)) if Some(x) == cell.right_boundary())
+                        || !matches!(source.tokens.get(at), Some(Token::Control(ControlWord::CellX(x))) if Some(*x) == cell.right_boundary())
                     {
                         return Err(refuse());
                     }
@@ -168,6 +168,13 @@ impl Rows {
         mark: &Mark,
         out: &mut Vec<Splice>,
     ) -> Result<(), Error> {
+        let bounds = || Error::unsupported_source("RTF table definition is out of bounds");
+        let definition = |table: usize, row: usize| {
+            self.0
+                .get(table)
+                .and_then(|rows| rows.get(row))
+                .ok_or_else(bounds)
+        };
         match *mark {
             Mark::Row {
                 table,
@@ -175,8 +182,12 @@ impl Rows {
                 patch,
             } => {
                 let row = row(package, table, index)?;
-                let def = &self.0[table][index];
-                let anchor = source.spans[def.controls.start].start;
+                let def = definition(table, index)?;
+                let anchor = source
+                    .spans
+                    .get(def.controls.start)
+                    .ok_or_else(bounds)?
+                    .start;
                 for (value, name) in [(patch.header, "trhdr"), (patch.keep_together, "trkeep")] {
                     if let Some(on) = value {
                         source.control_splice(
@@ -213,13 +224,13 @@ impl Rows {
                 cell,
                 alignment,
             } => {
-                let def = &self.0[table][row];
+                let def = definition(table, row)?;
                 let start = if cell == 0 {
                     def.controls.start
                 } else {
-                    def.cells[cell - 1] + 1
+                    def.cells.get(cell - 1).ok_or_else(bounds)? + 1
                 };
-                let end = def.cells[cell];
+                let end = *def.cells.get(cell).ok_or_else(bounds)?;
                 let control = match alignment {
                     TableCellVerticalAlignment::Top => "\\clvertalt",
                     TableCellVerticalAlignment::Center => "\\clvertalc",
@@ -227,7 +238,7 @@ impl Rows {
                 };
                 source.control_splice(
                     start..end,
-                    source.spans[end].start,
+                    source.spans.get(end).ok_or_else(bounds)?.start,
                     &[b"clvertalt", b"clvertalc", b"clvertalb"],
                     control.to_owned(),
                     out,
@@ -262,7 +273,9 @@ pub(super) fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> b
                         cell,
                         alignment,
                     } if (t, r) == (table, row) => {
-                        let cell = expected.to_mut().cell_mut(cell);
+                        let Some(cell) = expected.to_mut().cell_mut(cell) else {
+                            return false;
+                        };
                         let mut layout = *cell.layout();
                         layout.vertical_alignment = Some(alignment);
                         cell.set_layout(layout);

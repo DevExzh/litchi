@@ -107,7 +107,7 @@ impl SectionValue {
             | Self::HeaderDistance(value)
             | Self::FooterDistance(value)
             | Self::ColumnSpacing(value) => twips(value, true),
-            Self::PageStart(0 | 32768..) => Err(Error::unsupported_source(
+            Self::PageStart(0 | 32768..) => Err(Error::invalid_value(
                 "an RTF page start must be between 1 and 32767",
             )),
             Self::Columns(count) => {
@@ -402,7 +402,7 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
                 .is_some_and(|value| !(1..=31680).contains(&value))
                 || *patch == RowPatch::default()
             {
-                return Err(Error::unsupported_source(
+                return Err(Error::invalid_value(
                     "RTF row layout needs a property and heights from 1 to 31680 twips",
                 ));
             }
@@ -627,8 +627,16 @@ impl<'s> Source<'s> {
     ) -> Result<(), Error> {
         let mut depth = 0usize;
         let mut found = None;
-        for index in tokens {
-            match &self.tokens[index] {
+        let bounds = || Error::unsupported_source("invalid RTF definition bounds");
+        let spans = self.spans.get(tokens.clone()).ok_or_else(bounds)?;
+        for (token, span) in self
+            .tokens
+            .get(tokens)
+            .ok_or_else(bounds)?
+            .iter()
+            .zip(spans)
+        {
+            match token {
                 Token::OpenBrace => depth += 1,
                 Token::CloseBrace => {
                     depth = depth
@@ -636,8 +644,7 @@ impl<'s> Source<'s> {
                         .ok_or(Error::unsupported_source("unbalanced RTF definition"))?
                 },
                 Token::Control(_) if depth == 0 => {
-                    let span = &self.spans[index];
-                    let raw = &self.bytes()[span.clone()];
+                    let raw = self.bytes().get(span.clone()).ok_or_else(bounds)?;
                     if family.contains(&control_name(raw)) && found.replace(span.clone()).is_some()
                     {
                         return Err(Error::unsupported_source(
@@ -655,7 +662,10 @@ impl<'s> Source<'s> {
         }
         let range = found.unwrap_or(anchor..anchor);
         if !value.is_empty()
-            && (self.bytes()[range.clone()].ends_with(b" ")
+            && (self
+                .bytes()
+                .get(range.clone())
+                .is_some_and(|raw| raw.ends_with(b" "))
                 || self
                     .bytes()
                     .get(range.end)
@@ -985,7 +995,7 @@ fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
             Token::CloseBrace => {
                 destinations.pop();
             },
-            Token::Control(crate::lexer::ControlWord::Section)
+            Token::Control(ControlWord::Section)
                 if !destinations.last().copied().unwrap_or(false) =>
             {
                 out.push(span.clone())

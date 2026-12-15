@@ -1392,6 +1392,10 @@ pub enum Error {
 pub use litchi_core::edit::{Refusal, RefusalKind};
 
 impl Error {
+    const fn invalid_value(reason: &'static str) -> Self {
+        Self::Refused(Refusal::new(RefusalKind::InvalidValue, "edit", reason))
+    }
+
     pub(crate) const fn unsupported_source(reason: &'static str) -> Self {
         Self::Refused(Refusal::new(
             RefusalKind::UnsupportedContent,
