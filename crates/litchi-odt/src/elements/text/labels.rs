@@ -420,9 +420,7 @@ impl<'a> Numbering<'a> {
             }
         }
         let rest = &xml[root.buffer_position() as usize..];
-        let part = rest
-            .split_once("<office:body")
-            .map_or(rest, |(prefix, _)| prefix);
+        let part = find(rest.as_bytes(), b"<office:body").map_or(rest, |end| &rest[..end]);
         if !is_bound(
             &root.resolver().resolve_element(QName(b"text:list-style")).0,
             TEXT_NAMESPACE,

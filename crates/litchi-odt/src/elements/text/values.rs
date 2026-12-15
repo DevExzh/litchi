@@ -39,6 +39,15 @@ impl ValueStyles {
     #[must_use]
     pub fn from_xml(content: &str, styles: Option<&str>) -> Self {
         let mut catalog = Self::default();
+        // Other vocabularies also have value attributes. With no supported
+        // declarations there is no need to walk either part for cell styles.
+        if !styles.into_iter().chain([content]).any(|xml| {
+            ["number-style", "date-style", "percentage-style"]
+                .iter()
+                .any(|tag| memchr::memmem::find(xml.as_bytes(), tag.as_bytes()).is_some())
+        }) {
+            return catalog;
+        }
         if let Some(styles) = styles {
             catalog.read(styles);
         }

@@ -48,6 +48,23 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
                 depth = depth.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text nesting depth overflow".into())
                 })?;
+                // Automatic styles cannot contain the document body. Skip
+                // their contents here, retaining XML end-tag validation.
+                if content_root
+                    && depth == 2
+                    && element.name().as_ref() == b"office:automatic-styles"
+                    && office_name(
+                        &reader.resolver().resolve_element(element.name()).0,
+                        &element,
+                        b"automatic-styles",
+                    )
+                {
+                    reader.read_to_end(element.name()).map_err(|error| {
+                        Error::InvalidFormat(format!("invalid ODF text XML: {error}"))
+                    })?;
+                    depth -= 1;
+                    continue;
+                }
                 if depth != 1 && !matches!(element.local_name().as_ref(), b"body" | b"text") {
                     continue;
                 }
