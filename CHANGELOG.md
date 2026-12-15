@@ -650,6 +650,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Streamed XLSB cells report the same grid bounds errors as worksheet drafts and reject oversized style indices and formula metadata on scalar values.
 - Compressed RTF preserves overlapping text across dictionary wraps. Unix document and picture readers reject named pipes without waiting for a writer. Stream readers still accept piped process descriptors. PPT slide insertion explains refusals, and PPTX comments and XLSX conversion findings have a stable order.
 - ODP edits and saves use the opened file even after a path replacement. ODS export keeps case-distinct names, prefers user declarations in exact collisions with Excel built-ins and reports the original source positions. OPC and OOXML attribute wildcard imports work together again. Evaluator documentation builds with default features, and XML asset checks ignore the checkout name.
 - XLSX and XLSB refuse appearance edits and note moves through shared parts or links Calc cannot display, including directory case mismatches, literal `./` segments and filename case changes in XLSB comment links.
