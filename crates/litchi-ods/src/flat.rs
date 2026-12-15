@@ -1,6 +1,6 @@
 //! Source-bound flat `OpenDocument` Spreadsheet (`.fods`) support.
 
-use crate::worksheet::codec::{WorksheetHandler, namespace_kind};
+use crate::worksheet::codec::WorksheetHandler;
 use crate::{Cell, CellValue, CellView, Row, Sheet};
 use litchi_core::{Error as CoreError, Metadata, Result};
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
@@ -269,7 +269,9 @@ impl Workbook {
         if source.len() > limits.input_bytes {
             return Err(limits.input_exceeded(source.len()));
         }
-        let (sheets, tolerance, has_meta) = validate_flat_xml(&source)?.finish_flat(&source)?;
+        // Refuse a malformed envelope before allocating physical cell runs.
+        validate_flat_xml(&source)?;
+        let (sheets, tolerance, has_meta) = WorksheetHandler::parse_flat(&source)?;
         crate::dde::Snapshot::parse_shared_with_context(
             Arc::clone(&source),
             crate::dde::Limits::default(),
@@ -699,15 +701,13 @@ enum RootPhase {
     Closed,
 }
 
-fn validate_flat_xml(xml: &str) -> Result<WorksheetHandler> {
+fn validate_flat_xml(xml: &str) -> Result<()> {
     if xml.is_empty() || xml.as_bytes().starts_with(b"PK\x03\x04") {
         return Err(invalid("flat ODS input is not XML"));
     }
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
-    let mut worksheet = WorksheetHandler::new();
-    let mut worksheet_error = crate::worksheet::validation::validate_content_xml_size(xml).err();
     let mut depth = 0usize;
     let mut elements = 0usize;
     let mut phase = RootPhase::Prolog;
@@ -721,7 +721,6 @@ fn validate_flat_xml(xml: &str) -> Result<WorksheetHandler> {
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| invalid(format!("invalid flat ODS XML: {error}")))?;
-        let worksheet_namespace = namespace_kind(&namespace);
         let namespace = flat_namespace(&namespace);
         match &event {
             Event::Start(element) => {
@@ -846,19 +845,6 @@ fn validate_flat_xml(xml: &str) -> Result<WorksheetHandler> {
                 return Err(invalid("flat ODS XML has markup outside its root"));
             },
         }
-        // Structural validation checks every attribute, including duplicates.
-        // Keep scanning after a worksheet failure so a later structural error
-        // retains precedence over the deferred projection failure.
-        if worksheet_error.is_none() {
-            worksheet_error = worksheet
-                .on_event(
-                    worksheet_namespace,
-                    &event,
-                    reader.resolver(),
-                    reader.decoder(),
-                )
-                .err();
-        }
     }
 
     let root_complete = match phase {
@@ -868,10 +854,7 @@ fn validate_flat_xml(xml: &str) -> Result<WorksheetHandler> {
     if depth != 0 || !root_complete || !body_seen || !spreadsheet_seen {
         return Err(invalid("flat ODS XML is structurally incomplete"));
     }
-    if let Some(error) = worksheet_error {
-        return Err(error);
-    }
-    Ok(worksheet)
+    Ok(())
 }
 
 fn validate_attributes(
@@ -1063,7 +1046,7 @@ mod envelope_matrix_tests {
                 "entity reference after root => InvalidFormat(\"flat ODS XML contains an unsupported entity\")",
             ],
             |xml| match validate_flat_xml(xml) {
-                Ok(_) => "Ok".to_owned(),
+                Ok(()) => "Ok".to_owned(),
                 Err(error) => format!("{error:?}"),
             },
         );

@@ -730,3 +730,69 @@ fn rtf_view_materializes_each_body_paragraph_only_once() {
         size_of::<litchi_rtf::ParagraphContent<'_>>() + 4 * size_of::<litchi_rtf::Run<'_>>() + 256;
     assert!(bytes <= count * per_paragraph, "requested {bytes} bytes");
 }
+
+#[cfg(feature = "ods")]
+#[test]
+fn late_spreadsheet_structure_errors_do_not_allocate_cell_runs() {
+    use std::io::{Cursor, Write};
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    const MIME: &str = "application/vnd.oasis.opendocument.spreadsheet";
+    fn package(xml: &[u8]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file("mimetype", stored).unwrap();
+        zip.write_all(MIME.as_bytes()).unwrap();
+        zip.start_file(
+            "content.xml",
+            stored.compression_method(CompressionMethod::Deflated),
+        )
+        .unwrap();
+        zip.write_all(xml).unwrap();
+        zip.start_file("META-INF/manifest.xml", stored).unwrap();
+        write!(zip, r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    let cells = "<table:table-cell/>".repeat(10);
+    let rows = format!("<table:table-row>{cells}</table:table-row>").repeat(12_000);
+    for root in ["document", "document-content"] {
+        let flat = root == "document";
+        let mime = if flat {
+            format!(r#" office:mimetype="{MIME}""#)
+        } else {
+            String::new()
+        };
+        let input = |rows: &str, end: &str| {
+            let xml = format!(
+                r#"<office:{root} xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"{mime}><office:body><office:spreadsheet><table:table table:name="Data">{rows}{end}"#
+            );
+            if flat {
+                xml.into_bytes()
+            } else {
+                package(xml.as_bytes())
+            }
+        };
+        let close = format!("</office:spreadsheet></office:body></office:{root}>");
+        litchi_ops::open_bytes(input("", &format!("</table:table>{close}"))).unwrap();
+        for end in [
+            String::new(),
+            format!("</table:table><office:body/>{close}"),
+        ] {
+            let expected = litchi_ops::open_bytes(input("", &end)).unwrap_err();
+            assert_eq!(expected.code(), litchi_ops::Code::CorruptFile);
+            let bytes = input(&rows, &end);
+            let (_, requested) = allocation_measure(|| {
+                let error = litchi_ops::open_bytes(bytes).unwrap_err();
+                assert_eq!(error.code(), expected.code());
+                assert_eq!(error.to_string(), expected.to_string());
+            });
+            // Allow input buffers, inflation and parser scratch. Storing a
+            // worksheet would require at least one Cell per physical run.
+            assert!(
+                requested < 5 * rows.len() + 1_048_576,
+                "{root} requested {requested} bytes"
+            );
+        }
+    }
+}

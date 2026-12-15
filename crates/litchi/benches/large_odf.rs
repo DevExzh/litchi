@@ -45,6 +45,64 @@ fn generate(family: &str, count: usize) -> Vec<u8> {
     xml.into_bytes()
 }
 
+/// Fail after the last row, either at EOF or on a second misplaced body.
+fn invalid_spreadsheet(flat: bool, truncate: bool) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    const MIME: &str = "application/vnd.oasis.opendocument.spreadsheet";
+    let root = if flat { "document" } else { "document-content" };
+    let mut xml = format!(
+        r#"<office:{root} xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0""#
+    );
+    if flat {
+        write!(xml, r#" office:mimetype="{MIME}""#).unwrap();
+    }
+    xml.push_str(r#"><office:body><office:spreadsheet><table:table table:name="Sheet1">"#);
+    let cells = "<table:table-cell/>".repeat(10);
+    xml.push_str(&format!("<table:table-row>{cells}</table:table-row>").repeat(12_000));
+    if !truncate {
+        write!(
+            xml,
+            "</table:table><office:body/></office:spreadsheet></office:body></office:{root}>"
+        )
+        .unwrap();
+    }
+    if flat {
+        return xml.into_bytes();
+    }
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    zip.start_file("mimetype", stored).unwrap();
+    zip.write_all(MIME.as_bytes()).unwrap();
+    zip.start_file(
+        "content.xml",
+        stored.compression_method(CompressionMethod::Deflated),
+    )
+    .unwrap();
+    zip.write_all(xml.as_bytes()).unwrap();
+    zip.start_file("META-INF/manifest.xml", stored).unwrap();
+    write!(zip, r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+fn late_failures(c: &mut Criterion) {
+    for (name, flat) in [("ods", false), ("fods", true)] {
+        let mut group = c.benchmark_group(format!("large/{name}"));
+        for (operation, truncate) in [("truncated", true), ("misplaced_body", false)] {
+            let bytes = invalid_spreadsheet(flat, truncate);
+            group.bench_function(BenchmarkId::new(operation, 120_000), |b| {
+                b.iter_batched(
+                    || bytes.clone(),
+                    |input| black_box(litchi::open_bytes(input).unwrap_err()),
+                    BatchSize::LargeInput,
+                );
+            });
+        }
+        group.finish();
+    }
+}
+
 fn run(c: &mut Criterion) {
     for (family, name, selector) in [
         ("spreadsheet", "ods", "cell"),
@@ -99,5 +157,5 @@ fn run(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, run);
+criterion_group!(benches, run, late_failures);
 criterion_main!(benches);

@@ -1780,25 +1780,41 @@ impl WorksheetHandler {
         Ok((self.sheets, self.tolerance))
     }
 
-    /// Flat worksheets admit duplicate names, and metadata errors precede
-    /// worksheet graph errors. Retain the normalized stream's metadata flag.
-    pub(crate) fn finish_flat(mut self, xml: &str) -> Result<(Vec<Sheet>, ToleranceReport, bool)> {
-        self.check_complete()?;
+    /// Project a structurally admitted flat document. Its first pass already
+    /// checked all attributes, including duplicate keys. Keep the same lexical
+    /// namespace resolution here and use normalized bindings for metadata.
+    pub(crate) fn parse_flat(xml: &str) -> Result<(Vec<Sheet>, ToleranceReport, bool)> {
+        validation::validate_content_xml_size(xml)?;
+        let mut reader = NsReader::from_str(xml);
+        let mut worksheet = Self::new();
+        loop {
+            let (namespace, event) = reader
+                .read_resolved_event()
+                .map_err(|error| Error::InvalidFormat(format!("invalid ODS XML: {error}")))?;
+            if matches!(event, Event::Eof) {
+                break;
+            }
+            let kind = namespace_kind(&namespace);
+            worksheet.on_event(kind, &event, reader.resolver(), reader.decoder())?;
+        }
+        // Flat worksheets admit duplicate names. Metadata errors precede
+        // worksheet graph errors.
+        worksheet.check_complete()?;
         let has_meta = apply_table_metadata(
             xml,
-            &mut self.sheets,
+            &mut worksheet.sheets,
             XmlStreamLimits::owner_default_value(),
         )?;
-        if self.sheets.len() > validation::MAX_PHYSICAL_RUNS {
+        if worksheet.sheets.len() > validation::MAX_PHYSICAL_RUNS {
             return Err(Error::InvalidFormat(format!(
                 "ODS sheet count exceeds the {} safety limit",
                 validation::MAX_PHYSICAL_RUNS
             )));
         }
-        for sheet in &self.sheets {
+        for sheet in &worksheet.sheets {
             validation::validate_sheet(sheet)?;
         }
-        Ok((self.sheets, self.tolerance, has_meta))
+        Ok((worksheet.sheets, worksheet.tolerance, has_meta))
     }
 
     fn check_complete(&self) -> Result<()> {

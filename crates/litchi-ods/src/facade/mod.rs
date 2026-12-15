@@ -187,15 +187,6 @@ impl Workbook {
         // source bytes retained by the package.
         let (settings, outputs) =
             crate::open_parse::OpenParse::run(package.content_xml(), xml_limits)?.finish()?;
-        Self::from_parsed(package, xml_limits, settings, outputs)
-    }
-
-    pub(crate) fn from_parsed(
-        package: Arc<crate::package::Archive>,
-        xml_limits: litchi_odf_common::XmlStreamLimits,
-        settings: Option<litchi_odf_common::calculation::Settings>,
-        outputs: crate::open_parse::OpenOutputs,
-    ) -> CoreResult<Self> {
         let definitions = outputs.definitions;
         let sheets = outputs.sheets;
         let mut tolerance = package.tolerance_report().clone();
