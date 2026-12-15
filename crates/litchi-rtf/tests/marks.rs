@@ -522,3 +522,17 @@ fn a_destination_replacement_owns_all_of_its_unicode_sequences() {
         );
     }
 }
+
+#[test]
+fn complete_unicode_replacements_do_not_discard_opaque_siblings() {
+    for extra in [r"\bin3 xyz", r"{\*\vendor\bin3 xyz}", r"\unknown42"] {
+        let input = format!(
+            r#"{{\rtf1\ansi\pard X{{\field{{\*\fldinst HYPERLINK "caf\u233?"{extra}}}{{\fldrslt Label}}}}Y\par}}"#
+        );
+        let source = Package::parse(&input).unwrap();
+        let mut edit = source.edit();
+        edit.set_field_instruction(0, "PAGE").unwrap();
+        assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{extra}");
+        assert_eq!(bytes(&source), input);
+    }
+}

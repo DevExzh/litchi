@@ -731,6 +731,32 @@ impl<'s> Source<'s> {
         out
     }
 
+    /// A text match alone cannot prove that the destination contains
+    /// nothing else. Its own marker is outside the replaced payload.
+    fn check_destination_payload(&self, group: &Group) -> Result<(), Error> {
+        let head = group.next_word_index(&self.tokens, self.bytes(), &self.spans);
+        let payload = self
+            .tokens
+            .get(head.saturating_add(1)..group.close)
+            .ok_or(Error::unsupported_source("invalid RTF destination bounds"))?;
+        if payload.iter().any(|token| {
+            matches!(
+                token,
+                Token::Binary(_)
+                    | Token::Control(
+                        ControlWord::Binary(_)
+                            | ControlWord::Unknown(..)
+                            | ControlWord::IgnorableDestination
+                    )
+            )
+        }) {
+            return Err(Error::unsupported_source(
+                "cannot replace opaque RTF destination content",
+            ));
+        }
+        Ok(())
+    }
+
     /// The first child group of `group` named `word`.
     fn child_named(&self, group: &Group, word: &[u8]) -> Option<&Group> {
         self.groups.iter().find(|child| {
@@ -911,6 +937,10 @@ fn bookmark_groups<'a>(
     let end = source.groups_named(b"bkmkend").find(|group| {
         group.range.start > start.range.start && source.group_text(group).trim() == name
     });
+    source.check_destination_payload(start)?;
+    if let Some(end) = end {
+        source.check_destination_payload(end)?;
+    }
     Ok((start, end))
 }
 
@@ -1420,6 +1450,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                     continue;
                 }
                 let group = field_group(&source, package, *field)?;
+                source.check_destination_payload(group)?;
                 splices.push(Splice {
                     range: group.word_span.end..group.range.end.saturating_sub(1),
                     bytes: format!("{{ {} }}", escape(instruction.trim())),
