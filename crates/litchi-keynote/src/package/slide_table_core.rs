@@ -1234,8 +1234,7 @@ pub(crate) fn rooted_table_name_catalog(
     rooted_tables(package, budget, None)
 }
 
-// Some metadata-only tables carry a required TileStorage envelope with
-// no fields. This is distinct from a tile reference that does not resolve.
+// A TileStorage envelope may carry optional settings without any tiles.
 fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<bool> {
     use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
     let mut nested = model;
@@ -1267,7 +1266,12 @@ fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<b
         budget.work(fields.work())?;
         nested = selected.ok_or(Error::InvalidSource)?;
     }
-    Ok(nested.is_empty())
+    // The only references decoded in this envelope are the tile routes.
+    let options = budget.storage_codec_options(package)?;
+    let (_, report) = storage_codec::decode_tile_storage_with_report(nested, options)
+        .map_err(|_| Error::Codec)?;
+    budget.storage_codec_report(report)?;
+    Ok(report.references() == 0)
 }
 
 pub(super) fn rooted_tables(

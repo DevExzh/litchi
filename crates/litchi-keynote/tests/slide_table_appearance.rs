@@ -1806,6 +1806,36 @@ fn slide_text_accepts_independent_reference_declarations_but_checks_ownership() 
 }
 
 #[test]
+fn populated_tile_storage_requires_a_nonzero_stride() -> TestResult {
+    for size in [None, Some(0)] {
+        let data = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+            let model = archive
+                .objects
+                .iter_mut()
+                .find(|o| o.messages[0].type_ == TABLE_MODEL_MESSAGE_TYPE)
+                .unwrap();
+            let mut payload = tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+            assert!(!payload.base_data_store.tiles.tiles.is_empty());
+            payload.base_data_store.tiles.tile_size = size;
+            model.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: TABLE_MODEL_MESSAGE_TYPE,
+                    data: payload.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            Ok(())
+        })?;
+        assert!(matches!(
+            Package::from_bytes(&data)?.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn missing_tile_is_a_corrupt_table_not_an_empty_slide() -> TestResult {
     let data = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
         let model = archive

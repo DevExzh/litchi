@@ -145,10 +145,14 @@ fn table_storage<'a>(
         storage::decode_tile_storage_with_report(data_store.tiles(), tile_options)
             .map_err(|_| core::Error::Codec)?;
     budget.storage_codec_report(tile_report)?;
-    let tile_size = tile_storage.tile_size().ok_or(core::Error::InvalidSource)?;
-    if tile_size == 0 {
-        return Err(core::Error::InvalidSource);
-    }
+    // The shared iterator requires a nonzero stride even for zero tiles.
+    // No coordinates are resolved in that case. Never infer a stride for
+    // a physical tile route.
+    let tile_size = match tile_storage.tile_size() {
+        Some(size) if size != 0 => size,
+        _ if routes.values.is_empty() => 1,
+        _ => return Err(core::Error::InvalidSource),
+    };
 
     let tile_count = usize::try_from(model.number_of_rows())
         .map_err(|_| core::Error::InvalidSource)?
