@@ -224,3 +224,17 @@ fn insertions_inherit_the_selected_property_block_namespace() {
         }
     }
 }
+
+#[test]
+fn matching_a_shadow_property_does_not_skip_admission() {
+    let bytes = variant(
+        r#"<a:bodyPr wrap="square" rtlCol="0"><a:spAutoFit/></a:bodyPr>"#,
+        r#"<a:bodyPr wrap="none"/><a:bodyPr wrap="square"/>"#,
+    );
+    refused(
+        &bytes,
+        SHAPE,
+        Props::from_wire([("wrap", "false")]),
+        Code::UnsupportedProperty,
+    );
+}

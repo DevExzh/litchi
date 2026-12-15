@@ -53,9 +53,13 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
         return false;
     };
     let requested = wanted.to_string();
-    current.as_scalar().display(Some(spec.ty)).to_string() == requested
+    let same = current.as_scalar().display(Some(spec.ty)).to_string() == requested
         || current.to_string() == requested
-        || paint::equivalent(spec.name, wanted, &current)
+        || paint::equivalent(spec.name, wanted, &current);
+    // A single-key projection can see a value in a competing property
+    // block even though the complete format is unreadable. In that case
+    // leave the assignment for the native owner check.
+    same && (!matches!(node.item(), Item::Tree(_)) || node.format_member().is_ok())
 }
 
 impl Pptx {
