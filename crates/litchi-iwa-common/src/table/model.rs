@@ -686,6 +686,33 @@ impl Table {
             .count()
     }
 
+    /// Join nonempty cell displays with tabs within rows and newlines
+    /// between rows. Missing cells and rows do not expand sparse ranges.
+    /// Returns `None` if the result cannot fit in `max_bytes`.
+    #[must_use]
+    pub fn display_text(&self, max_bytes: usize) -> Option<String> {
+        let mut text = String::new();
+        let mut previous = None;
+        for cell in self.iter_cells() {
+            let value = cell.display_text();
+            if value.is_empty() {
+                continue;
+            }
+            let more = value.len().checked_add(usize::from(previous.is_some()))?;
+            if more > max_bytes - text.len() {
+                return None;
+            }
+            text.try_reserve(more).ok()?;
+            let row = cell.position().row();
+            if let Some(last) = previous {
+                text.push(if row == last { '\t' } else { '\n' });
+            }
+            text.push_str(&value);
+            previous = Some(row);
+        }
+        Some(text)
+    }
+
     /// Projects the sparse table to RFC 4180-compatible CSV text.
     ///
     /// The projection walks only the declared addressable extent and never

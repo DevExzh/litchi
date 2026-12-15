@@ -117,6 +117,20 @@ pub(crate) fn selected_slide_table_storage<'source>(
 ) -> core::Result<SelectedSlideTableStorage<'source>> {
     let target = core::select_table(package, slide, table, budget)?;
     let payload = core::model_payload(package, &target)?;
+    let selected = table_storage(package, payload, budget)?;
+    if selected.model().number_of_rows() != target.rows
+        || selected.model().number_of_columns() != target.columns
+    {
+        return Err(core::Error::InvalidSource);
+    }
+    Ok(selected)
+}
+
+fn table_storage<'a>(
+    package: &Package,
+    payload: &'a [u8],
+    budget: &mut core::Budget,
+) -> core::Result<SelectedSlideTableStorage<'a>> {
     let options = budget.storage_codec_options(package)?;
     let mut routes = TileRoutes::default();
     let (projection, report) =
@@ -125,10 +139,6 @@ pub(crate) fn selected_slide_table_storage<'source>(
     budget.storage_codec_report(report)?;
 
     let model = projection.model();
-    if model.number_of_rows() != target.rows || model.number_of_columns() != target.columns {
-        return Err(core::Error::InvalidSource);
-    }
-
     let data_store = projection.data_store();
     let tile_options = budget.storage_codec_options(package)?;
     let (tile_storage, tile_report) =
@@ -140,7 +150,7 @@ pub(crate) fn selected_slide_table_storage<'source>(
         return Err(core::Error::InvalidSource);
     }
 
-    let tile_count = usize::try_from(target.rows)
+    let tile_count = usize::try_from(model.number_of_rows())
         .map_err(|_| core::Error::InvalidSource)?
         .checked_add(
             usize::try_from(tile_size)
@@ -207,6 +217,8 @@ pub(crate) fn resolve_messages<'source>(
 #[derive(Default)]
 struct TileRoutes {
     values: Vec<wire_cells::TileReference>,
+    tiles: std::collections::HashSet<u32>,
+    objects: std::collections::HashSet<u64>,
 }
 
 impl storage::StorageVisitor for TileRoutes {
@@ -214,27 +226,20 @@ impl storage::StorageVisitor for TileRoutes {
         &mut self,
         record: storage::TileReferenceRecord<'_>,
     ) -> Result<(), storage::DecodeError> {
-        if self
-            .values
-            .iter()
-            .any(|route| route.tile_index() == record.tile_id())
+        let object_id = record.reference().identifier();
+        self.tiles
+            .try_reserve(1)
+            .map_err(|_| storage::DecodeError::allocation(1))?;
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| storage::DecodeError::allocation(1))?;
+        if object_id == 0 || !self.tiles.insert(record.tile_id()) || !self.objects.insert(object_id)
         {
             return Err(storage::DecodeError::invalid_visitor_result());
         }
         self.values
             .try_reserve(1)
             .map_err(|_| storage::DecodeError::allocation(1))?;
-        let object_id = record.reference().identifier();
-        if object_id == 0 {
-            return Err(storage::DecodeError::invalid_visitor_result());
-        }
-        if self
-            .values
-            .iter()
-            .any(|route| route.object_id() == object_id)
-        {
-            return Err(storage::DecodeError::invalid_visitor_result());
-        }
         self.values
             .push(wire_cells::TileReference::new(record.tile_id(), object_id));
         Ok(())
@@ -949,6 +954,14 @@ impl FormulaNameResolver {
     fn build(package: &Package, budget: &mut ReadBudget<'_>) -> Result<Self, Error> {
         let rooted =
             core::rooted_table_name_catalog(package, &mut budget.budget).map_err(map_core_error)?;
+        Self::from_catalog(package, budget, rooted)
+    }
+
+    fn from_catalog(
+        package: &Package,
+        budget: &mut ReadBudget<'_>,
+        rooted: Vec<core::RootedTableName>,
+    ) -> Result<Self, Error> {
         let target_count = rooted.len();
         let mut table_names = Vec::new();
         if target_count != 0 {
@@ -1687,15 +1700,23 @@ impl Package {
         let selected =
             selected_slide_table_storage(self, slide.into(), table.into(), &mut budget.budget)
                 .map_err(map_core_error)?;
-        let sidecars = read_sidecars(self, selected.data_store(), &mut budget)?;
-        let formula_names = if sidecars
-            .list(SidecarKind::Formulas)
-            .is_some_and(|list| !list.is_empty())
+        self.read_table(&selected, &mut budget, &mut None)
+    }
+
+    fn read_table(
+        &self,
+        selected: &SelectedSlideTableStorage<'_>,
+        budget: &mut ReadBudget<'_>,
+        formula_names: &mut Option<FormulaNameResolver>,
+    ) -> Result<TableRead, Error> {
+        let sidecars = read_sidecars(self, selected.data_store(), budget)?;
+        if formula_names.is_none()
+            && sidecars
+                .list(SidecarKind::Formulas)
+                .is_some_and(|list| !list.is_empty())
         {
-            Some(FormulaNameResolver::build(self, &mut budget)?)
-        } else {
-            None
-        };
+            *formula_names = Some(FormulaNameResolver::build(self, budget)?);
+        }
         let dimensions = Dimensions::new(
             selected.model().number_of_rows(),
             selected.model().number_of_columns(),
@@ -1708,11 +1729,57 @@ impl Package {
                 resolve_messages(cell_budget.package, object_id, &mut cell_budget.budget)
                     .map_err(map_core_error)
             },
-            &mut budget,
+            budget,
             &mut sink,
         )?;
         sink.finish()
     }
+}
+
+/// Build the optional slide text in one catalog pass with a shared wire
+/// budget. Retain only the rendered text, never a dense cell rectangle.
+pub(super) fn presentation_tables(
+    package: &Package,
+    records: &[super::SlideRecord],
+) -> Result<HashMap<u64, String>, Error> {
+    let mut budget = ReadBudget::new(package)?;
+    let rooted =
+        core::rooted_tables(package, &mut budget.budget, Some(records)).map_err(map_core_error)?;
+    let routes: Vec<_> = rooted
+        .iter()
+        .map(|t| (t.table_info_identifier, t.model_identifier))
+        .collect();
+    let mut names = Some(FormulaNameResolver::from_catalog(
+        package,
+        &mut budget,
+        rooted,
+    )?);
+    let mut tables = HashMap::new();
+    let mut remaining = package.semantic_limits().max_text_bytes();
+    let mut cells = 0usize;
+    for (id, model) in routes {
+        let object = package.object(model).ok_or(Error::InvalidSource)?;
+        let payload = super::unique_payload(&object.messages, &[6_001], "Keynote table model")
+            .map_err(|_| Error::InvalidSource)?;
+        let selected =
+            table_storage(package, payload, &mut budget.budget).map_err(map_core_error)?;
+        budget.materialized_cells = 0;
+        let read = package.read_table(&selected, &mut budget, &mut names)?;
+        cells = cells.saturating_add(read.table().cell_count());
+        check_materialized_cell_limit(cells)?;
+        let text = read.table().display_text(remaining).ok_or_else(|| {
+            limit_error(
+                LimitKind::OutputBytes,
+                remaining.saturating_add(1),
+                remaining,
+            )
+        })?;
+        remaining -= text.len();
+        if !text.is_empty() {
+            tables.insert(id, text);
+        }
+    }
+    Ok(tables)
 }
 
 fn limit_error(kind: LimitKind, observed: usize, maximum: usize) -> Error {
@@ -1937,6 +2004,7 @@ mod tests {
             Some(&litchi_iwa_common::formula::FormulaCachedValue::number(13.5).unwrap())
         );
 
+        assert!(package.text().unwrap().contains("Café 北京\t12.5\tTRUE\t13.5"));
         let comment = read.get_comment_a1("D2").unwrap().expect("formula comment");
         assert_eq!(comment.text(), "Focused Keynote table read — Café 北京");
         assert_eq!(

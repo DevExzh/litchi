@@ -1215,6 +1215,7 @@ pub(crate) struct Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootedTableName {
     pub(crate) table_info_identifier: u64,
+    pub(super) model_identifier: u64,
     pub(crate) name: Box<str>,
 }
 
@@ -1230,17 +1231,25 @@ pub(crate) fn rooted_table_name_catalog(
     package: &Package,
     budget: &mut Budget,
 ) -> Result<Vec<RootedTableName>> {
-    let maximum = package.semantic_limits().max_slides();
+    rooted_tables(package, budget, None)
+}
+
+pub(super) fn rooted_tables(
+    package: &Package,
+    budget: &mut Budget,
+    records: Option<&[super::SlideRecord]>,
+) -> Result<Vec<RootedTableName>> {
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
-
-    for slide_position in 0..maximum {
-        let Some(record) = package
-            .slide_record_at(slide_position)
-            .map_err(read_error)?
-        else {
-            break;
+    let mut seen_models = HashSet::new();
+    for slide_position in 0..package.semantic_limits().max_slides() {
+        let record = match records {
+            Some(records) => records.get(slide_position).copied(),
+            None => package
+                .slide_record_at(slide_position)
+                .map_err(read_error)?,
         };
+        let Some(record) = record else { break };
         budget.work(1)?;
         let slide = locate_object(package, record.slide_identifier)?;
         let slide_object = object_at(package, &slide)?;
@@ -1260,6 +1269,7 @@ pub(crate) fn rooted_table_name_catalog(
         reject_duplicates(&z_order, budget)?;
         validate_slide_metadata(slide_object, slide_message_index, &owned, &z_order, budget)?;
 
+        let owned: HashSet<_> = owned.into_iter().collect();
         for table_info_identifier in z_order {
             let info_location = locate_object(package, table_info_identifier)?;
             let info_object = object_at(package, &info_location)?;
@@ -1281,12 +1291,7 @@ pub(crate) fn rooted_table_name_catalog(
             if info_count != 1 || has_role_alias {
                 return Err(Error::UnsupportedDependency);
             }
-            if owned
-                .iter()
-                .filter(|id| **id == table_info_identifier)
-                .count()
-                != 1
-            {
+            if !owned.contains(&table_info_identifier) {
                 return Err(Error::InvalidSource);
             }
             let (info_message_index, info_payload) =
@@ -1317,8 +1322,20 @@ pub(crate) fn rooted_table_name_catalog(
             if model_count != 1 || has_model_role_alias {
                 return Err(Error::UnsupportedDependency);
             }
-            let (_model_message_index, model_payload) =
+            let (model_message_index, model_payload) =
                 unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
+            if records.is_some() {
+                if !seen_models.insert(model_identifier) {
+                    return Err(Error::InvalidSource);
+                }
+                validate_model_storage(
+                    package,
+                    model_identifier,
+                    model_message_index,
+                    model_payload,
+                    budget,
+                )?;
+            }
             let options = budget.model_codec_options(package, model_payload)?;
             let (model, report) =
                 table_model_discovery_codec::decode_table_model_with_report(model_payload, options)
@@ -1346,6 +1363,7 @@ pub(crate) fn rooted_table_name_catalog(
             names.try_reserve(1).map_err(|_| Error::Allocation(1))?;
             names.push(RootedTableName {
                 table_info_identifier,
+                model_identifier,
                 name: owned_name.into_boxed_str(),
             });
         }
@@ -6569,18 +6587,12 @@ pub(crate) fn ensure_unique_identity(
     identifier: u64,
     budget: &mut Budget,
 ) -> Result<()> {
-    let mut count = 0usize;
-    for component in package.state.source.components().iter() {
-        budget.components(1)?;
-        for object in &component.archive().objects {
-            budget.payload_objects(1)?;
-            budget.work(1)?;
-            if object.archive_info.identifier == Some(identifier) {
-                count = count.checked_add(1).ok_or(Error::InvalidSource)?;
-            }
-        }
-    }
-    if count == 1 {
+    // The package object index rejects duplicates at ingress. Keep the
+    // original inventory charges without re-scanning every object per edge.
+    budget.components(package.state.source.components().len())?;
+    budget.payload_objects(package.state.total_objects)?;
+    budget.work(package.state.total_objects)?;
+    if package.object(identifier).is_some() {
         Ok(())
     } else {
         Err(Error::UnsupportedDependency)

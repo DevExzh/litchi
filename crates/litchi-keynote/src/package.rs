@@ -1262,9 +1262,25 @@ impl Package {
         {
             builder.set_title(Some(storage.into_text()));
         }
-        for (index, slide) in records.into_iter().enumerate() {
+        // Focused table admission can refuse a storage profile independently
+        // of slide text. Publish no table data from an incomplete traversal.
+        let mut tables = None;
+        let mut table_text = |id| {
+            tables
+                .get_or_insert_with(|| {
+                    slide_table_cells::presentation_tables(self, &records).unwrap_or_default()
+                })
+                .remove(&id)
+        };
+        for (index, slide) in records.iter().enumerate() {
             let object = self.required_object(slide.slide_identifier, "Keynote slide")?;
-            builder.push_slide(self.parse_slide(index, object, slide.is_skipped, &mut budget)?);
+            builder.push_slide(self.parse_slide(
+                index,
+                object,
+                slide.is_skipped,
+                &mut budget,
+                &mut table_text,
+            )?);
         }
         Ok(builder.build())
     }
@@ -1427,6 +1443,7 @@ impl Package {
         object: &ArchiveObject,
         is_skipped: bool,
         budget: &mut SemanticBudget,
+        table_text: &mut impl FnMut(u64) -> Option<String>,
     ) -> ReadResult<Slide> {
         let payload = unique_payload(&object.messages, &[SLIDE_MESSAGE_TYPE], "Keynote slide")?;
         let preflight = preflight_slide(payload, self.semantic_wire_limits()?, budget, index)?;
@@ -1556,6 +1573,15 @@ impl Package {
                 slide: index,
                 index: drawable_index,
             };
+            if self
+                .object(drawable_identifier)
+                .is_some_and(|object| object.messages.iter().any(|m| m.type_ == 6_000))
+                && let Some(text) = table_text(drawable_identifier)
+            {
+                budget.charge_text(text.len(), path)?;
+                builder.push_text(text);
+                continue;
+            }
             if let Some(payload) = self.group_payload(drawable_identifier)? {
                 if grouped.is_empty() {
                     grouped.extend(owned_drawables.iter().copied());

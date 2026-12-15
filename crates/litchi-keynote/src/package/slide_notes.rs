@@ -1022,7 +1022,13 @@ fn selected_slide_snapshot(package: &Package, position: Position) -> Result<crat
         .map_err(map_read_error)?;
     let mut budget = SemanticBudget::new(package.semantic_limits());
     package
-        .parse_slide(position.get(), slide, record.is_skipped, &mut budget)
+        .parse_slide(
+            position.get(),
+            slide,
+            record.is_skipped,
+            &mut budget,
+            &mut |_| None,
+        )
         .map_err(map_read_error)
 }
 
