@@ -249,3 +249,38 @@ fn bare_json_distances_require_exact_decimal_input() {
         );
     }
 }
+
+#[test]
+fn distance_input_supports_lending_owned_and_typed_transports() {
+    use litchi_ops::PropValue;
+    use serde::Deserialize;
+    use std::borrow::Cow;
+
+    let json = r#"{"rightIndent":635,"spaceBefore":"12pt"}"#;
+    let borrowed: Props<'_> = serde_json::from_str(json).unwrap();
+    assert!(matches!(
+        borrowed.get(Key::wire("spaceBefore")),
+        Some(PropValue::Text(Cow::Borrowed("12pt")))
+    ));
+    let materialized: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(Props::deserialize(&materialized).unwrap(), borrowed);
+    let mut reader = serde_json::Deserializer::from_reader(Cursor::new(json.as_bytes()));
+    assert_eq!(Props::deserialize(&mut reader).unwrap(), borrowed);
+    let values = [("spaceBefore", "12pt")];
+    let typed =
+        serde::de::value::MapDeserializer::<_, serde::de::value::Error>::new(values.into_iter());
+    assert_eq!(
+        Props::deserialize(typed)
+            .unwrap()
+            .get(Key::wire("spaceBefore")),
+        Some(&PropValue::from("12pt"))
+    );
+
+    let escaped = r#"{"space\u0041fter":31680.000000000001}"#;
+    let value: Props<'_> = serde_json::from_str(escaped).unwrap();
+    let file = layout_doc(1, ParagraphFormatting::default());
+    assert_eq!(
+        file.set("/body/p[1]", value).unwrap_err().code(),
+        Code::InvalidValue
+    );
+}

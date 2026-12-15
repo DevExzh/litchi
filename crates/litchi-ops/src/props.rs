@@ -1399,17 +1399,44 @@ impl<'de> Visitor<'de> for TextVisitor {
 /// OfficeCLI's batch `props` object takes them.
 impl<'de> Deserialize<'de> for PropValue<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        deserializer.deserialize_any(ValueVisitor)
+        deserializer.deserialize_any(ValueVisitor::Scalar)
     }
 }
 
-struct ValueVisitor;
+enum ValueVisitor {
+    Scalar,
+    #[cfg(feature = "doc")]
+    WordDistance {
+        borrow: bool,
+    },
+}
 
 impl<'de> Visitor<'de> for ValueVisitor {
     type Value = PropValue<'de>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a property value: a string, number, boolean, array of strings or null")
+    }
+
+    /// Bare Word distances must be integral in their wire unit. Preserve
+    /// the input spelling if rounding would erase a fractional part.
+    #[cfg(feature = "doc")]
+    fn visit_newtype_struct<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        use serde_json::value::RawValue;
+        match self {
+            Self::Scalar => PropValue::deserialize(deserializer),
+            Self::WordDistance { borrow: true } => {
+                let raw = <&RawValue>::deserialize(deserializer)?;
+                distance_token(raw.get())
+            },
+            Self::WordDistance { borrow: false } => {
+                let raw = Box::<RawValue>::deserialize(deserializer)?;
+                distance_token(raw.get()).map(PropValue::into_owned)
+            },
+        }
     }
 
     /// An array of strings: a [`PropValue::List`] (the metadata keywords).
@@ -1523,15 +1550,8 @@ impl<'de> Deserialize<'de> for Props<'de> {
     }
 }
 
-// Bare Word distances are integers (twips for spacing, EMUs for
-// indentation). If JSON numeric decoding would turn a fractional token
-// into an integer, pass the original spelling to the exact length parser.
-// Other property types and normally representable numbers stay typed.
 #[cfg(feature = "doc")]
-fn length_property<'de, A: MapAccess<'de>>(
-    map: &mut A,
-) -> std::result::Result<PropValue<'de>, A::Error> {
-    let raw = map.next_value::<&'de serde_json::value::RawValue>()?.get();
+fn distance_token<'de, E: de::Error>(raw: &'de str) -> std::result::Result<PropValue<'de>, E> {
     let numeric = matches!(raw.as_bytes().first(), Some(b'-' | b'0'..=b'9'));
     let integral = !numeric || crate::format::doc::integral_distance(raw);
     match serde_json::from_str::<PropValue<'de>>(raw) {
@@ -1540,6 +1560,31 @@ fn length_property<'de, A: MapAccess<'de>>(
         },
         Err(_) if numeric => Ok(PropValue::Text(Cow::Borrowed(raw))),
         other => other.map_err(de::Error::custom),
+    }
+}
+
+// The JSON deserializer enters the newtype and exposes the original
+// number token. Typed transports such as Python dictionaries dispatch
+// their scalars directly to the ordinary property visitor.
+#[cfg(feature = "doc")]
+struct WordDistance {
+    borrow: bool,
+}
+
+#[cfg(feature = "doc")]
+impl<'de> de::DeserializeSeed<'de> for WordDistance {
+    type Value = PropValue<'de>;
+
+    fn deserialize<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        deserializer.deserialize_newtype_struct(
+            "WordDistance",
+            ValueVisitor::WordDistance {
+                borrow: self.borrow,
+            },
+        )
     }
 }
 
@@ -1572,7 +1617,10 @@ impl<'de> Visitor<'de> for PropsVisitor {
             .iter()
             .any(|name| key.eq_ignore_ascii_case(name))
             {
-                length_property(&mut map)?
+                // serde_json lending input can also lend the raw token.
+                // Owned keys and materialized maps may require a copy.
+                let borrow = matches!(key, Cow::Borrowed(_)) && map.size_hint().is_none();
+                map.next_value_seed(WordDistance { borrow })?
             } else {
                 map.next_value::<PropValue<'de>>()?
             };
