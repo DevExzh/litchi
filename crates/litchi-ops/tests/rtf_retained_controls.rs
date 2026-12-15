@@ -1,0 +1,141 @@
+#![cfg(feature = "rtf")]
+//! Replaying edits to retained RTF controls through the unified surface.
+
+use litchi_ops::{BatchItem, BatchMode, File, Key, Props, open_bytes};
+
+const SECTION: &str = "/section[1]";
+const ROW: &str = "/body/tbl[1]/tr[1]";
+const CELL: &str = "/body/tbl[1]/tr[1]/tc[2]";
+const PICTURE: &str = "/body/p[1]/picture[1]";
+const FIELD: &str = "/field[1]";
+const LINK: &str = "/body/p[1]/hyperlink[1]";
+
+const EDITS: &[(&str, &str, &str)] = &[
+    (SECTION, "pageNumFmt", "lowerRoman"),
+    (SECTION, "pageStart", "7"),
+    (SECTION, "columns.separator", "true"),
+    (SECTION, "direction", "rtl"),
+    (ROW, "header", "true"),
+    (ROW, "cantSplit", "true"),
+    (ROW, "height", "24pt"),
+    (CELL, "valign", "bottom"),
+    (PICTURE, "width", "5.08cm"),
+    (PICTURE, "height", "2.54cm"),
+    (FIELD, "fldLock", "true"),
+    (LINK, "url", "https://example.org"),
+    (LINK, "anchor", "Start"),
+    (LINK, "tooltip", "New tip"),
+    (LINK, "tgtFrame", "_blank"),
+];
+
+fn source(codepage: u16, extra: &str) -> String {
+    format!(
+        r#"{{\rtf1\ansi\ansicpg{codepage}\sectd\cols2\pard Start{extra}{{\field{{\*\fldinst HYPERLINK "old"}}{{\fldrslt{{\b label}}}}}}{{\pict\pngblip\picw20\pich10\picwgoal1440\pichgoal720 89504e470d0a1a0a0000000d49484452}}end\par
+\trowd\cellx1440\clvertalt\cellx2880\pard\intbl One\cell Two\cell\row
+\pard Tail\par}}"#
+    )
+}
+
+fn check(file: &File, path: &str, key: &str, expected: &str) {
+    let property = file
+        .get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|prop| prop.key() == key)
+        .map(|prop| prop.to_string());
+    assert_eq!(property.as_deref(), Some(expected), "{path} {key}");
+}
+
+#[test]
+fn retained_controls_survive_opaque_and_multibyte_neighbors() {
+    for page in [1250, 1251, 1252, 1253] {
+        for extra in [
+            r"{\*\future\trkeep\picwgoal9 hidden}",
+            r"{\*\vendor\bin5 {}\\x}",
+            r"{\b outer{\i inner}}",
+            r"{\uc2\u945??}",
+            r"{\uc0\u12354}",
+            r"\'e9\future42 ",
+        ] {
+            let before = source(page, extra);
+            let original = open_bytes(before.as_bytes().to_vec()).unwrap();
+            for &(path, key, value) in EDITS {
+                let after = original
+                    .set(path, Props::new().with(Key::wire(key), value))
+                    .unwrap_or_else(|err| panic!("{page} {extra} {path} {key}: {err}"));
+                let bytes = after.to_bytes().unwrap();
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains(extra),
+                    "{key}: {extra}"
+                );
+                let reopened = open_bytes(bytes).unwrap();
+                check(&reopened, path, key, value);
+                assert_eq!(reopened.text().unwrap(), original.text().unwrap());
+            }
+            assert_eq!(original.to_bytes().unwrap(), before.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn serialized_sets_replay_atomically_and_reverse() {
+    let before = source(1252, r"{\*\vendor keep}");
+    let file = open_bytes(before.as_bytes().to_vec()).unwrap();
+    let items: Vec<_> = EDITS
+        .iter()
+        .map(|&(path, key, value)| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::new().with(Key::wire(key), value));
+            item
+        })
+        .collect();
+    let wire = serde_json::to_string(&items).unwrap();
+    let commands: Vec<BatchItem<'_>> = serde_json::from_str(&wire).unwrap();
+    let commit = file.batch(commands, BatchMode::Atomic).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let after = open_bytes(bytes.clone()).unwrap();
+    for &(path, key, value) in EDITS {
+        check(&after, path, key, value);
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before.as_bytes()
+    );
+    assert_eq!(
+        commit.patch().apply(&file).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn blank_document_dump_reports_retained_groups_and_only_emits_replayable_commands() {
+    let file = open_bytes(source(1252, "").into_bytes()).unwrap();
+    let mut changed = file;
+    for &(path, key, value) in EDITS {
+        changed = changed
+            .set(path, Props::new().with(Key::wire(key), value))
+            .unwrap();
+    }
+    let dump = changed.dump().unwrap();
+    for path in [SECTION, FIELD, LINK, PICTURE, "/body/tbl[1]"] {
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|warning| warning.message().contains(path)),
+            "{path}: {:?}",
+            dump.warnings()
+        );
+    }
+    let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+}
