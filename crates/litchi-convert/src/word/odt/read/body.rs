@@ -48,6 +48,31 @@ impl Line {
     }
 }
 
+// The Word writer flattens text boxes into runs. Bound the complete
+// story on both sides, including when the following run is in a span.
+fn separate_frames(items: &mut [Inline], budget: &mut Budget) -> Result<()> {
+    for index in 0..items.len() {
+        let before = index > 0 && !matches!(items[index - 1], Inline::Break { .. });
+        let after = index + 1 < items.len()
+            && !matches!(
+                items[index + 1],
+                Inline::Break { .. } | Inline::TextBox { .. }
+            );
+        if let Inline::TextBox { text, .. } = &mut items[index]
+            && !text.is_empty()
+        {
+            budget.reserve_text(text, usize::from(before) + usize::from(after))?;
+            if before && !text.starts_with('\n') {
+                text.insert(0, '\n');
+            }
+            if after && !text.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<'a> Reader<'a, '_, '_> {
     pub(super) fn blocks(
         &mut self,
@@ -64,11 +89,12 @@ impl<'a> Reader<'a, '_, '_> {
             self.story,
             self.paragraph,
             std::mem::take(&mut self.active_changes),
+            std::mem::take(&mut self.lists),
         );
         self.story = story;
         self.paragraph = 0;
         let blocks = self.blocks(n, None)?;
-        (self.story, self.paragraph, self.active_changes) = previous;
+        (self.story, self.paragraph, self.active_changes, self.lists) = previous;
         Ok(blocks)
     }
 
@@ -112,21 +138,40 @@ impl<'a> Reader<'a, '_, '_> {
                         }
                         p.props.outline_level = Some((level.clamp(1, 9) - 1) as u8);
                     }
-                    if let Some(pos) = list.take() {
-                        if !parent.has_tag_name((TEXTNS, "list-header")) {
+                    let marker = if let Some(pos) = list.take() {
+                        if parent.has_tag_name((TEXTNS, "list-header")) {
+                            Marker::None
+                        } else {
                             let start = parent
                                 .attribute((TEXTNS, "start-value"))
                                 .and_then(|v| v.parse().ok());
-                            p.props.numbering = Some(self.advance_list(pos, start)?);
+                            self.advance_list(self.item_style(pos, parent), start)?
                         }
                     } else if let Some(level) = p.props.outline_level
                         && n.has_tag_name((TEXTNS, "h"))
+                        && !self.lists.header
                     {
-                        p.props.numbering = self.heading_numbering(n, level)?.or(p.props.numbering);
-                    }
+                        self.heading_numbering(n, level)?
+                    } else {
+                        Marker::None
+                    };
                     self.paragraph += 1;
                     let mut line = Line::default();
+                    match marker {
+                        Marker::Native(num) => p.props.numbering = Some(num),
+                        Marker::Text(label) => {
+                            p.props.numbering = None;
+                            line.text(&label, &run, &mut self.budget)?;
+                            if !label.ends_with(char::is_whitespace) {
+                                line.text(" ", &run, &mut self.budget)?;
+                            }
+                        },
+                        Marker::None => {},
+                    }
                     self.inlines(n, &run, &mut line)?;
+                    if self.story != Story::TextBox {
+                        separate_frames(&mut line.inlines, &mut self.budget)?;
+                    }
                     // Writer includes one collapsed end space in line
                     // alignment. It has no corresponding run in our output.
                     if line.pending.is_some()
@@ -156,7 +201,10 @@ impl<'a> Reader<'a, '_, '_> {
                     n.consume();
                     let numbering = self.list_instance(n, parent_list)?;
                     for item in n.children().filter(Element::is_element) {
+                        let header = self.lists.header;
+                        self.lists.header |= item.has_tag_name((TEXTNS, "list-header"));
                         self.block_children(item, Some(numbering), blocks, main)?;
+                        self.lists.header = header;
                     }
                 },
                 (TEXTNS, "numbered-paragraph") => {
@@ -393,14 +441,10 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
                 (TEXTNS, name) => {
-                    // A fixed date without cached text must not become a
-                    // dynamic DATE field that shows the day of the export.
+                    // DATE updates on open. Keep a fixed date's existing
+                    // result, including any styled runs, ahead of formatting.
                     if name == "date"
-                        && !n.has_children()
-                        && matches!(n.raw.attribute((TEXTNS, "fixed")), Some("true" | "1"))
-                        && let Some(style) = n.raw.attribute((STYLENS, "data-style-name"))
-                        && let Some(raw) = n.raw.attribute((TEXTNS, "date-value"))
-                        && let Some(value) = self.value_styles.date(style, raw)
+                        && matches!(n.attribute((TEXTNS, "fixed")), Some("true" | "1"))
                     {
                         n.consume();
                         self.rec.degraded(
@@ -408,8 +452,15 @@ impl<'a> Reader<'a, '_, '_> {
                             self.location(),
                             Reason::FlattenedToText,
                         )?;
-                        line.flush(&mut self.budget)?;
-                        line.text(&value, &props, &mut self.budget)?;
+                        if n.has_children() {
+                            self.inlines(n, &props, line)?;
+                        } else if let Some(style) = n.attribute((STYLENS, "data-style-name"))
+                            && let Some(raw) = n.attribute((TEXTNS, "date-value"))
+                            && let Some(value) = self.value_styles.date(style, raw)
+                        {
+                            line.flush(&mut self.budget)?;
+                            line.text(&value, &props, &mut self.budget)?;
+                        }
                         continue;
                     }
                     let quoted =

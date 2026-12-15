@@ -20,7 +20,7 @@ use crate::word::{
     verified::Rendering,
 };
 use coverage::{Element, Xml};
-use layout::ListPosition;
+use layout::{ListPosition, Marker};
 use litchi_core::{FileFormat, Metadata};
 use litchi_odf_common::namespace::*;
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
@@ -209,10 +209,11 @@ struct Reader<'a, 'r, 'o> {
     value_styles: litchi_odt::elements::text::ValueStyles,
     list_defs: HashMap<&'a str, usize>,
     outline: Option<Element<'a>>,
-    outline_position: Option<ListPosition>,
+    list_styles: litchi_odt::elements::text::ListStyles<'a>,
+    lists: layout::ListStory<'a>,
     sequences: Vec<layout::Sequence>,
-    list_ids: HashMap<&'a str, usize>,
-    last_list: HashMap<usize, usize>,
+    last_instance: HashMap<usize, usize>,
+    consecutive: HashMap<usize, ()>,
     bookmark_ids: HashMap<&'a str, u32>,
     next_bookmark: u32,
     ends: HashMap<&'a str, ()>,
@@ -259,12 +260,9 @@ fn lower<'a>(
         .and_then(|b| child(b, OFFICENS, "text"))
         .ok_or_else(|| invalid("missing office:text"))?;
     let xml = content.root_element().document().input_text();
-    if xml.contains(":date-value") || xml.contains(":value=") {
-        reader.value_styles = litchi_odt::elements::text::ValueStyles::from_xml(
-            xml,
-            styles.map(|part| part.root_element().document().input_text()),
-        );
-    }
+    let style_xml = styles.map(|part| part.root_element().document().input_text());
+    reader.value_styles = litchi_odt::elements::text::ValueStyles::for_display(xml, style_xml);
+    reader.list_styles = litchi_odt::elements::text::ListStyles::from_xml(xml, style_xml);
     reader.doc.body = reader.blocks(body, None)?;
     reader.sections()?;
     if !reader.bookmark_ids.is_empty() {
@@ -303,10 +301,11 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             value_styles: Default::default(),
             list_defs: HashMap::new(),
             outline: None,
-            outline_position: None,
+            list_styles: Default::default(),
+            lists: Default::default(),
             sequences: Vec::new(),
-            list_ids: HashMap::new(),
-            last_list: HashMap::new(),
+            last_instance: HashMap::new(),
+            consecutive: HashMap::new(),
             bookmark_ids: HashMap::new(),
             next_bookmark: 0,
             ends: HashMap::new(),

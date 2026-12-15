@@ -95,3 +95,115 @@ fn docx_keeps_the_display_of_uncached_fixed_dates_and_numeric_cells() {
         .collect::<Vec<_>>();
     assert_eq!(cells, ["9,876.50", "12.5%"]);
 }
+
+fn numbered_xml(styles: &str, body: &str) -> Package {
+    let xml = format!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:styles>{styles}</office:styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+    );
+    to_docx(xml.as_bytes())
+}
+
+const DECIMAL: &str = r#"<text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"#;
+
+#[test]
+fn displaced_lists_resume_in_fresh_instances_seeded_with_their_actual_values() {
+    let pkg = numbered_xml(
+        DECIMAL,
+        r#"
+        <text:list text:style-name="L" xml:id="A"><text:list-item><text:p>First</text:p></text:list-item><text:list-item><text:p>Second</text:p></text:list-item></text:list>
+        <text:list text:style-name="L" xml:id="B"><text:list-item><text:p>Restart</text:p></text:list-item></text:list>
+        <text:list text:style-name="L" text:continue-list="A"><text:list-item><text:p>Third</text:p></text:list-item></text:list>
+        <text:list text:style-name="L" text:continue-list="B"><text:list-item><text:p>Other</text:p></text:list-item></text:list>"#,
+    );
+    let doc = pkg.document().unwrap();
+    assert_eq!(
+        doc.text_with_list_labels().unwrap().replace('\t', " "),
+        "1. First\n2. Second\n1. Restart\n3. Third\n2. Other"
+    );
+    let (model, _) = litchi_docx::compose::read(&pkg).unwrap();
+    let seeds = model
+        .numbering
+        .instances
+        .iter()
+        .map(|i| i.start_overrides.as_slice())
+        .collect::<Vec<_>>();
+    assert_eq!(seeds, [&[][..], &[(0, 1)], &[(0, 3)], &[(0, 2)]]);
+}
+
+#[test]
+fn frame_lists_keep_separate_counters_and_have_boundaries() {
+    let pkg = numbered_xml(
+        DECIMAL,
+        r#"
+        <text:list text:style-name="L"><text:list-item><text:p>Body</text:p></text:list-item></text:list>
+        <text:p>Host<draw:frame><draw:text-box><text:list text:style-name="L" text:continue-numbering="true"><text:list-item><text:p>Inside</text:p></text:list-item></text:list></draw:text-box></draw:frame>Tail</text:p>
+        <text:list text:style-name="L" text:continue-numbering="true"><text:list-item><text:p>Resume</text:p></text:list-item></text:list>"#,
+    );
+    assert_eq!(
+        pkg.document()
+            .unwrap()
+            .text_with_list_labels()
+            .unwrap()
+            .replace('\t', " "),
+        "1. Body\nHost\n1. Inside\nTail\n2. Resume"
+    );
+}
+
+#[test]
+fn literal_markers_cover_rollover_consecutive_numbering_and_tenth_level() {
+    let alphabet = DECIMAL.replace(
+        r#"style:num-format="1""#,
+        r#"style:num-format="A" text:start-value="26""#,
+    );
+    let pkg = numbered_xml(
+        &alphabet,
+        r#"<text:list text:style-name="L"><text:list-item><text:p>Last</text:p></text:list-item><text:list-item><text:p>First</text:p></text:list-item><text:list-item><text:p>Next</text:p></text:list-item></text:list>"#,
+    );
+    assert_eq!(
+        pkg.document()
+            .unwrap()
+            .text_with_list_labels()
+            .unwrap()
+            .replace('\t', " "),
+        "Z. Last\nAA. First\nAB. Next"
+    );
+    let mut body = String::new();
+    let mut levels = String::new();
+    for i in 1..=10 {
+        let format = if i == 2 { "a" } else { "1" };
+        levels += &format!(
+            r#"<text:list-level-style-number text:level="{i}" style:num-format="{format}" text:display-levels="{i}" style:num-suffix="."/>"#
+        );
+        body +=
+            &format!(r#"<text:list text:style-name="L"><text:list-item><text:p>Item{i}</text:p>"#);
+    }
+    body += &"</text:list-item></text:list>".repeat(10);
+    for (consecutive, expected) in [
+        (true, "1.b.3.4.5.6.7.8.9.10. Item10"),
+        (false, "1.a.1.1.1.1.1.1.1.1. Item10"),
+    ] {
+        let styles = format!(
+            r#"<text:list-style style:name="L" text:consecutive-numbering="{consecutive}">{levels}</text:list-style>"#
+        );
+        let pkg = numbered_xml(&styles, &body);
+        assert!(pkg.document().unwrap().text().unwrap().ends_with(expected));
+    }
+}
+
+#[test]
+fn fixed_date_keeps_its_cached_spans_and_does_not_refresh() {
+    let pkg = numbered_xml(
+        "",
+        r#"<text:p>Day <text:date text:fixed="true" text:date-value="2025-04-06"><text:span>Cached</text:span> date</text:date></text:p>"#,
+    );
+    assert_eq!(pkg.document().unwrap().text().unwrap(), "Day Cached date");
+    let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
+    let litchi_docx::compose::Block::Paragraph(p) = &doc.body[0] else {
+        panic!("expected date paragraph")
+    };
+    assert!(
+        !p.inlines
+            .iter()
+            .any(|i| matches!(i, litchi_docx::compose::Inline::FieldCode { .. }))
+    );
+}
