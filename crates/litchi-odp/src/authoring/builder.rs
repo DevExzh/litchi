@@ -31,8 +31,8 @@ use self::validation::{
     push_drawing_attributes, validate_drawing_shape_parent,
     validate_required_three_dimensional_attributes, validate_three_dimensional_child_order,
 };
-pub(crate) use self::xml::generate_text_paragraphs;
 use self::xml::push_optional_attribute;
+pub(crate) use self::xml::{generate_text_paragraphs, literal_space};
 
 /// Builder for creating new ODP presentations.
 ///
