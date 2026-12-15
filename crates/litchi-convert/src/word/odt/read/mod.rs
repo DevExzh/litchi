@@ -20,6 +20,7 @@ use crate::word::{
     verified::Rendering,
 };
 use coverage::{Element, Xml};
+use layout::ListPosition;
 use litchi_core::{FileFormat, Metadata};
 use litchi_odf_common::namespace::*;
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
@@ -206,6 +207,9 @@ struct Reader<'a, 'r, 'o> {
     package: Option<&'a litchi_odt::Document>,
     styles: styles::Catalog<'a>,
     list_defs: HashMap<&'a str, usize>,
+    outline: Option<Element<'a>>,
+    outline_position: Option<ListPosition>,
+    sequences: Vec<layout::Sequence>,
     list_ids: HashMap<&'a str, usize>,
     last_list: HashMap<usize, usize>,
     bookmark_ids: HashMap<&'a str, u32>,
@@ -289,6 +293,9 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             package,
             styles: styles::Catalog::default(),
             list_defs: HashMap::new(),
+            outline: None,
+            outline_position: None,
+            sequences: Vec::new(),
             list_ids: HashMap::new(),
             last_list: HashMap::new(),
             bookmark_ids: HashMap::new(),
@@ -407,12 +414,10 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                     self.rec,
                                 )?;
                             },
-                            (
-                                TEXTNS,
-                                "outline-style"
-                                | "notes-configuration"
-                                | "linenumbering-configuration",
-                            ) => self.loss(Category::Numbering)?,
+                            (TEXTNS, "outline-style") => self.outline = Some(definition),
+                            (TEXTNS, "notes-configuration" | "linenumbering-configuration") => {
+                                self.loss(Category::Numbering)?
+                            },
                             _ => self.loss(Category::Styles)?,
                         }
                     }

@@ -39,6 +39,21 @@ fn list_level(level: u8, budget: &mut Budget) -> Result<ListLevel> {
     })
 }
 
+// A single ODF list can continue with a different style. DOCX binds a
+// concrete instance to one definition, so retain the sequence independently
+// and seed a new instance only on style changes or explicit restarts.
+#[derive(Clone, Copy)]
+pub(super) struct ListPosition {
+    definition: usize,
+    sequence: usize,
+    level: u8,
+}
+
+#[derive(Default)]
+pub(super) struct Sequence {
+    levels: [Option<(u32, usize)>; 9],
+}
+
 impl<'a> Reader<'a, '_, '_> {
     pub(super) fn list_definition(&mut self, name: &'a str, n: Element<'a>) -> Result<()> {
         n.consume();
@@ -75,7 +90,9 @@ impl<'a> Reader<'a, '_, '_> {
                     ),
                     &mut self.budget,
                 )?;
-            } else if c.has_tag_name((TEXTNS, "list-level-style-number")) {
+            } else if c.has_tag_name((TEXTNS, "list-level-style-number"))
+                || c.has_tag_name((TEXTNS, "outline-level-style"))
+            {
                 c.consume();
                 l.format = match number_format(c.attribute((STYLENS, "num-format")).unwrap_or("1"))
                 {
@@ -163,6 +180,9 @@ impl<'a> Reader<'a, '_, '_> {
             levels,
             name: Some(name.into()),
         });
+        if n.has_tag_name((TEXTNS, "outline-style")) {
+            return Ok(());
+        }
         insert_definition(
             &mut self.budget,
             &mut self.list_defs,
@@ -177,17 +197,24 @@ impl<'a> Reader<'a, '_, '_> {
     pub(super) fn list_instance(
         &mut self,
         n: Element<'a>,
-        parent: Option<NumberingRef>,
-    ) -> Result<NumberingRef> {
+        parent: Option<ListPosition>,
+    ) -> Result<ListPosition> {
         let name = n.attribute((TEXTNS, "style-name"));
-        let level = parent.map_or(0, |v| v.level + 1);
+        let numbered = n.has_tag_name((TEXTNS, "numbered-paragraph"));
+        let level = if numbered {
+            n.attribute((TEXTNS, "level"))
+                .and_then(|v| v.parse::<u8>().ok())
+                .unwrap_or(1)
+                .saturating_sub(1)
+        } else {
+            parent.map_or(0, |v| v.level + 1)
+        };
         if level > 8 {
             self.loss(Category::Numbering)?;
         }
-        let parent_instance = parent.and_then(|p| p.instance);
         let def = name
             .and_then(|v| self.list_defs.get(v).copied())
-            .or_else(|| parent_instance.map(|i| self.doc.numbering.instances[i].definition));
+            .or_else(|| parent.map(|p| p.definition));
         let def = match def {
             Some(i) => i,
             None => {
@@ -211,35 +238,156 @@ impl<'a> Reader<'a, '_, '_> {
                 i
             },
         };
-        let continued = n
-            .attribute((TEXTNS, "continue-list"))
-            .and_then(|v| self.list_ids.get(v.trim_start_matches('#')).copied())
-            .or_else(|| {
-                (n.attribute((TEXTNS, "continue-numbering")) == Some("true"))
-                    .then(|| self.last_list.get(&def).copied())
-                    .flatten()
-            })
-            .or_else(|| {
-                parent_instance.filter(|i| self.doc.numbering.instances[*i].definition == def)
-            });
-        let instance = if let Some(instance) = continued {
-            instance
+        let id = if numbered {
+            n.attribute((TEXTNS, "list-id"))
         } else {
-            self.budget.reserve(&mut self.doc.numbering.instances, 1)?;
-            let i = self.doc.numbering.instances.len();
-            self.doc.numbering.instances.push(ListInstance {
-                definition: def,
-                start_overrides: Vec::new(),
-            });
-            i
+            n.attribute((XMLNS, "id"))
         };
-        self.budget.insert(&mut self.last_list, def, instance)?;
-        if let Some(id) = n.attribute((XMLNS, "id")) {
-            self.budget.insert(&mut self.list_ids, id, instance)?;
+        let reference = if numbered {
+            id
+        } else {
+            n.attribute((TEXTNS, "continue-list"))
+        };
+        let continued = reference
+            .and_then(|v| self.list_ids.get(v.trim_start_matches('#')).copied())
+            .or_else(|| parent.map(|p| p.sequence))
+            .or_else(|| {
+                matches!(
+                    n.attribute((TEXTNS, "continue-numbering")),
+                    Some("true" | "1")
+                )
+                .then(|| self.last_list.get(&def).copied())
+                .flatten()
+            });
+        let sequence = match continued {
+            Some(index) => index,
+            None => self.new_sequence()?,
+        };
+        if parent.is_none() {
+            self.budget.insert(&mut self.last_list, def, sequence)?;
         }
+        if let Some(id) = id {
+            self.budget.insert(&mut self.list_ids, id, sequence)?;
+        }
+        Ok(ListPosition {
+            definition: def,
+            sequence,
+            level: level.min(8),
+        })
+    }
+
+    fn new_sequence(&mut self) -> Result<usize> {
+        self.budget.reserve(&mut self.sequences, 1)?;
+        self.sequences.push(Sequence::default());
+        Ok(self.sequences.len() - 1)
+    }
+
+    pub(super) fn heading_numbering(
+        &mut self,
+        n: Element<'a>,
+        level: u8,
+    ) -> Result<Option<NumberingRef>> {
+        let Some(outline) = self.outline else {
+            return Ok(None);
+        };
+        if matches!(n.attribute((TEXTNS, "is-list-header")), Some("true" | "1")) {
+            return Ok(None);
+        }
+        let mut pos = if let Some(pos) = self.outline_position {
+            pos
+        } else {
+            if !outline.children().any(|c| {
+                c.raw
+                    .attribute((STYLENS, "num-format"))
+                    .is_some_and(|v| !v.is_empty())
+            }) {
+                self.outline = None;
+                return Ok(None);
+            }
+            let definition = self.doc.numbering.definitions.len();
+            self.list_definition(
+                outline.attribute((STYLENS, "name")).unwrap_or("Outline"),
+                outline,
+            )?;
+            let pos = ListPosition {
+                definition,
+                sequence: self.new_sequence()?,
+                level,
+            };
+            self.outline_position = Some(pos);
+            pos
+        };
+        pos.level = level;
+        if self.doc.numbering.definitions[pos.definition]
+            .levels
+            .get(usize::from(level))
+            .is_none_or(|l| l.format == NumberFormat(255))
+        {
+            return Ok(None);
+        }
+        let restart = matches!(
+            n.attribute((TEXTNS, "restart-numbering")),
+            Some("true" | "1")
+        );
+        let start = restart.then(|| {
+            n.attribute((TEXTNS, "start-value"))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1)
+        });
+        self.advance_list(pos, start).map(Some)
+    }
+
+    pub(super) fn advance_list(
+        &mut self,
+        pos: ListPosition,
+        start: Option<u32>,
+    ) -> Result<NumberingRef> {
+        let ListPosition {
+            definition,
+            sequence,
+            level,
+        } = pos;
+        let at = usize::from(level);
+        let counters = &mut self.sequences[sequence].levels;
+        let levels = &self.doc.numbering.definitions[definition].levels;
+        let default_start = |i| levels.get(i).map_or(1, |l: &ListLevel| l.start);
+        let previous = counters[at];
+        let value = start
+            .or_else(|| previous.and_then(|(v, _)| v.checked_add(1)))
+            .unwrap_or_else(|| default_start(at));
+        let current = previous.or_else(|| counters[..at].iter().rev().flatten().next().copied());
+        let instances = &mut self.doc.numbering.instances;
+        let instance = if let Some((_, id)) = current
+            && instances[id].definition == definition
+            && start.is_none()
+        {
+            id
+        } else {
+            let mut start_overrides = Vec::new();
+            for (i, ancestor) in counters[..at].iter().enumerate() {
+                if let Some((v, _)) = ancestor
+                    && *v != default_start(i)
+                {
+                    self.budget.reserve(&mut start_overrides, 1)?;
+                    start_overrides.push((i as u8, *v));
+                }
+            }
+            if start.is_some() || value != default_start(at) {
+                self.budget.reserve(&mut start_overrides, 1)?;
+                start_overrides.push((level, value));
+            }
+            self.budget.reserve(instances, 1)?;
+            instances.push(ListInstance {
+                definition,
+                start_overrides,
+            });
+            instances.len() - 1
+        };
+        counters[at] = Some((value, instance));
+        counters[at + 1..].fill(None);
         Ok(NumberingRef {
             instance: Some(instance),
-            level: level.min(8),
+            level,
         })
     }
 

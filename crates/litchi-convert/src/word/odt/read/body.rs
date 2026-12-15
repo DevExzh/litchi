@@ -52,7 +52,7 @@ impl<'a> Reader<'a, '_, '_> {
     pub(super) fn blocks(
         &mut self,
         n: Element<'a>,
-        list: Option<NumberingRef>,
+        list: Option<ListPosition>,
     ) -> Result<Vec<Block>> {
         let mut blocks = Vec::new();
         self.block_children(n, list, &mut blocks, n.has_tag_name((OFFICENS, "text")))?;
@@ -75,7 +75,7 @@ impl<'a> Reader<'a, '_, '_> {
     fn block_children(
         &mut self,
         parent: Element<'a>,
-        mut list: Option<NumberingRef>,
+        mut list: Option<ListPosition>,
         blocks: &mut Vec<Block>,
         main: bool,
     ) -> Result<()> {
@@ -112,7 +112,18 @@ impl<'a> Reader<'a, '_, '_> {
                         }
                         p.props.outline_level = Some((level.clamp(1, 9) - 1) as u8);
                     }
-                    p.props.numbering = list.take().or(p.props.numbering);
+                    if let Some(pos) = list.take() {
+                        if !parent.has_tag_name((TEXTNS, "list-header")) {
+                            let start = parent
+                                .attribute((TEXTNS, "start-value"))
+                                .and_then(|v| v.parse().ok());
+                            p.props.numbering = Some(self.advance_list(pos, start)?);
+                        }
+                    } else if let Some(level) = p.props.outline_level
+                        && n.has_tag_name((TEXTNS, "h"))
+                    {
+                        p.props.numbering = self.heading_numbering(n, level)?.or(p.props.numbering);
+                    }
                     self.paragraph += 1;
                     let mut line = Line::default();
                     self.inlines(n, &run, &mut line)?;
@@ -143,35 +154,14 @@ impl<'a> Reader<'a, '_, '_> {
                 },
                 (TEXTNS, "list") => {
                     n.consume();
-                    let mut numbering = self.list_instance(n, parent_list)?;
+                    let numbering = self.list_instance(n, parent_list)?;
                     for item in n.children().filter(Element::is_element) {
-                        if let Some(start) = item.attribute((TEXTNS, "start-value")) {
-                            if let (Some(i), Ok(start)) = (numbering.instance, start.parse::<u32>())
-                            {
-                                let definition = self.doc.numbering.instances[i].definition;
-                                let id = self.doc.numbering.instances.len();
-                                self.budget.reserve(&mut self.doc.numbering.instances, 1)?;
-                                self.charge(size_of::<(u8, u32)>())?;
-                                self.doc.numbering.instances.push(ListInstance {
-                                    definition,
-                                    start_overrides: vec![(numbering.level, start)],
-                                });
-                                self.budget.insert(&mut self.last_list, definition, id)?;
-                                if let Some(name) = n.attribute((XMLNS, "id")) {
-                                    self.budget.insert(&mut self.list_ids, name, id)?;
-                                }
-                                numbering.instance = Some(id);
-                            } else {
-                                self.loss(Category::Numbering)?;
-                            }
-                        }
-                        let num = if item.has_tag_name((TEXTNS, "list-header")) {
-                            None
-                        } else {
-                            Some(numbering)
-                        };
-                        self.block_children(item, num, blocks, main)?;
+                        self.block_children(item, Some(numbering), blocks, main)?;
                     }
+                },
+                (TEXTNS, "numbered-paragraph") => {
+                    let numbering = self.list_instance(n, None)?;
+                    self.block_children(n, Some(numbering), blocks, main)?;
                 },
                 (TEXTNS, "section") if main => {
                     n.consume();
