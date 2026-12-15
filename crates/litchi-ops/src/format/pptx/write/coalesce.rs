@@ -478,8 +478,14 @@ impl Run {
             mut items,
             allow_repeated,
             max_snapshot_bytes,
+            scene,
+            seen,
             ..
         } = self;
+        // Planning is over: release the detached scene and the scope index
+        // before staging reads and rewrites the slide.
+        drop(scene);
+        drop(seen);
         let authored_operations = items.len();
         items.retain(|item| !matches!(item.plan.change, ChangeReport::Reapplied(_)));
         let logical_noop = allow_repeated && logical_noop(&items);

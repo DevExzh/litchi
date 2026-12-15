@@ -622,6 +622,19 @@ impl<'a> Scanner<'a> {
     }
 
     fn scan(mut self, text_usage: &mut usize) -> Result<(Vec<Record>, String, ToleranceReport)> {
+        // Each shape has one non-visual drawing properties element
+        // (`cNvPr`), so their count bounds the records closely. Reserving it
+        // at once spares a dense tree the copies of a doubling record array,
+        // which leave the allocator holding every smaller array.
+        let estimate = memchr::memmem::find_iter(self.xml, b"cNvPr")
+            .count()
+            .min(self.limits.shapes);
+        self.records
+            .try_reserve_exact(estimate)
+            .map_err(|source| Error::Allocation {
+                resource: "shape records",
+                source,
+            })?;
         let mut reader = NsReader::from_reader(self.xml);
         // Spans are byte offsets into the owner XML, whose leading
         // byte-order mark precedes reader position zero.
