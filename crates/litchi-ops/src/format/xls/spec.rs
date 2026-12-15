@@ -161,6 +161,14 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &cell_props();
 /// array, or a data table before replacing its record group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
+    Bold,
+    Italic,
+    Strike,
+    Underline,
+    FontName,
+    FontSize,
+    FontColor,
+    NumberFormat,
     Locked,
     FormulaHidden,
     Value,
@@ -200,7 +208,7 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 17, 1> = Table::new(
+pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 25, 1> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -220,6 +228,20 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 17, 1> = Table::new(
             constraint: Constraint::None,
             clear: false,
         },
+        format_entry("font.bold", CellSetter::Bold, false),
+        format_entry("font.italic", CellSetter::Italic, false),
+        format_entry("strike", CellSetter::Strike, false),
+        format_entry("underline", CellSetter::Underline, true),
+        format_entry("font.name", CellSetter::FontName, false),
+        Entry {
+            constraint: Constraint::Length {
+                min: crate::value::Length::from_twips(20),
+                max: crate::value::Length::from_twips(8191),
+            },
+            ..format_entry("font.size", CellSetter::FontSize, false)
+        },
+        format_entry("font.color", CellSetter::FontColor, false),
+        format_entry("numberformat", CellSetter::NumberFormat, true),
         format_entry("alignment.horizontal", CellSetter::Horizontal, false),
         format_entry("alignment.vertical", CellSetter::Vertical, false),
         format_entry("alignment.wrapText", CellSetter::WrapText, false),
@@ -820,8 +842,8 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "set",
         "cell",
         "non-scalar-properties",
-        "XLS font and number-format setters",
-        "alignment, border line styles, palette fill colors and cell protection are writable in a formatting operation. Changing protection on an XF with a formatting extension requires copying that extension. Font, border colors, number format, rotation and reading order have no setter",
+        "XLS extended cell formatting",
+        "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources without moving another sheet’s index offsets. Colors must match the workbook palette. Border colors, rotation and reading order have no setter",
     ),
     operation_gap(
         "set",

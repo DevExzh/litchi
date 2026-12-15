@@ -449,6 +449,18 @@ impl Xls {
         }
     }
 
+    pub(super) fn set_appearance(
+        &self,
+        targets: &[(usize, litchi_xls::cell_values::Reference)],
+        change: &sf::edit::CellAppearance,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let (commit, ()) = publish!(self, limits, |edit| {
+            edit.set_cell_appearance(targets, change).map_err(native)?;
+        });
+        Ok(commit)
+    }
+
     pub(super) fn set_workbook(
         &self,
         props: &Props<'_>,

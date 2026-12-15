@@ -1068,6 +1068,9 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         content.push(crate::Key::wire("formula"), formula);
     } else if !text.is_empty() {
         let value = match kind.as_deref() {
+            Some("Date") if separate => text
+                .parse::<f64>()
+                .map_or_else(|_| PropValue::from(text.clone()), PropValue::Number),
             Some("Number" | "number" | "float" | "currency" | "percentage") => text
                 .parse::<f64>()
                 .map_or_else(|_| PropValue::from(text.clone()), PropValue::Number),
@@ -1081,6 +1084,11 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         content.push(crate::Key::wire("value"), value);
     }
     if separate {
+        if content.is_empty() && !props.is_empty() {
+            // A formatting-only BIFF8 Blank needs a physical record before
+            // the following font or number format assignment.
+            content.push(crate::Key::wire("value"), PropValue::Null);
+        }
         out.set(&path, content);
         out.set(&path, props);
     } else {

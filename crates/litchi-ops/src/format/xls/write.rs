@@ -10,6 +10,7 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_xls::cell_values::{Reference, Selector, Value as NativeValue};
+use litchi_xls::sheet_features::edit::CellAppearance;
 
 use super::node::{CellState, Item, Node};
 use super::spec::{CELL_WRITE_TABLE, CellSetter, Kind, SHEET_WRITE_TABLE, SheetSetter};
@@ -74,8 +75,8 @@ enum CellAssignment {
     Clear,
     /// A formula expression without its leading `=`.
     Formula(String),
-    /// Alignment, border-style and fill changes to the cell XF.
-    Format(litchi_xls::cell_values::FormatChange),
+    /// The formatting fields of a single cell assignment.
+    Format(CellAppearance),
     Noop,
 }
 
@@ -358,9 +359,13 @@ fn set_cells_with_limits(
         return Err(operation_limit(1, limits.max_operations()));
     }
     if let CellAssignment::Format(change) = &plan.assignment {
+        file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+        if change.number_format.is_some() || change.font != Default::default() {
+            let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
+            return file.set_appearance(&cells, change, limits);
+        }
         // Formatting rewrites only the cell's XF reference, so formula cells
         // and absent coordinates are admitted alike.
-        file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
         let mut edit = file
             .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
             .edit()
@@ -369,7 +374,7 @@ fn set_cells_with_limits(
             edit.set_cell_format(
                 Selector::Position(Position::new(target.sheet)),
                 target.reference,
-                change,
+                &change.format,
             )
             .map_err(format_error)?;
         }
@@ -565,7 +570,15 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                     assignment = CellAssignment::Clear;
                     Ok(())
                 },
-                CellSetter::Horizontal
+                CellSetter::Bold
+                | CellSetter::Italic
+                | CellSetter::Strike
+                | CellSetter::Underline
+                | CellSetter::FontName
+                | CellSetter::FontSize
+                | CellSetter::FontColor
+                | CellSetter::NumberFormat
+                | CellSetter::Horizontal
                 | CellSetter::Vertical
                 | CellSetter::WrapText
                 | CellSetter::Indent
@@ -599,6 +612,11 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                             .with_suggestion("apply the formatting in its own set call"));
                         },
                     };
+                    if let Some(Scalar::Text(text)) = &value {
+                        staged_bytes = staged_bytes.checked_add(text.len())
+                            .filter(|&n| n <= limits.max_staged_bytes())
+                            .ok_or_else(|| staged_limit(staged_bytes.saturating_add(text.len()), limits.max_staged_bytes()))?;
+                    }
                     stage_format(change, setter, value)?;
                     staged_bytes = staged_bytes
                         .checked_add(8)
@@ -642,11 +660,14 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
 
 /// Record one formatting assignment; each field may be named once.
 fn stage_format(
-    change: &mut litchi_xls::cell_values::FormatChange,
+    appearance: &mut CellAppearance,
     setter: CellSetter,
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
     use super::style;
+    use litchi_xls::FontUnderline;
+    let change = &mut appearance.format;
+    let font = &mut appearance.font;
     let invalid = |property: &'static str| {
         Error::new(
             Code::InvalidValue,
@@ -668,87 +689,134 @@ fn stage_format(
         _ => None,
     };
     macro_rules! assign {
-        ($field:ident, $property:literal, $value:expr) => {{
+        ($field:expr, $property:literal, $value:expr) => {{
             let value = $value.ok_or_else(|| invalid($property))?;
-            if change.$field.replace(value).is_some() {
+            if $field.replace(value).is_some() {
                 return Err(duplicate($property));
             }
         }};
     }
+    let flag = |value: &Option<Scalar<'_>>| match value {
+        Some(Scalar::Bool(on)) => Some(*on),
+        _ => None,
+    };
     match setter {
+        CellSetter::Bold => assign!(font.bold, "font.bold", flag(&value)),
+        CellSetter::Italic => assign!(font.italic, "font.italic", flag(&value)),
+        CellSetter::Strike => assign!(font.strike, "strike", flag(&value)),
+        CellSetter::Underline => assign!(
+            font.underline,
+            "underline",
+            match token(&value) {
+                Some("single") => Some(FontUnderline::Single),
+                Some("double") => Some(FontUnderline::Double),
+                Some("singleAccounting") => Some(FontUnderline::SingleAccounting),
+                Some("doubleAccounting") => Some(FontUnderline::DoubleAccounting),
+                None if value.is_none() => Some(FontUnderline::None),
+                _ => None,
+            }
+        ),
+        CellSetter::FontColor => assign!(font.color, "font.color", style::rgb(value)),
+        CellSetter::FontSize => assign!(
+            font.height_twips,
+            "font.size",
+            match value {
+                Some(Scalar::Length(n)) if n.emu() % 635 == 0 => u16::try_from(n.emu() / 635)
+                    .ok()
+                    .filter(|n| (20..=8191).contains(n)),
+                _ => None,
+            }
+        ),
+        CellSetter::FontName => assign!(
+            font.name,
+            "font.name",
+            match value {
+                Some(Scalar::Text(name))
+                    if !name.trim().is_empty()
+                        && !name.contains('\0')
+                        && name.encode_utf16().count() <= 31 =>
+                    Some(name.to_owned()),
+                _ => None,
+            }
+        ),
+        CellSetter::NumberFormat => assign!(
+            appearance.number_format,
+            "numberformat",
+            match value {
+                Some(Scalar::Text(code))
+                    if !code.is_empty()
+                        && !code.contains('\0')
+                        && code.encode_utf16().count() <= 255 =>
+                    Some(code.to_owned()),
+                None => Some("General".to_owned()),
+                _ => None,
+            }
+        ),
         CellSetter::Horizontal => assign!(
-            horizontal,
+            change.horizontal,
             "alignment.horizontal",
             token(&value).and_then(style::horizontal)
         ),
         CellSetter::Vertical => assign!(
-            vertical,
+            change.vertical,
             "alignment.vertical",
             token(&value).and_then(style::vertical)
         ),
-        CellSetter::WrapText => assign!(
-            wrap_text,
-            "alignment.wrapText",
-            match value {
-                Some(Scalar::Bool(value)) => Some(value),
-                _ => None,
-            }
-        ),
+        CellSetter::WrapText => assign!(change.wrap_text, "alignment.wrapText", flag(&value)),
         CellSetter::Indent => assign!(
-            indent,
+            change.indent,
             "alignment.indent",
             match value {
                 Some(Scalar::Int(value)) => u8::try_from(value).ok().filter(|value| *value <= 15),
                 _ => None,
             }
         ),
-        CellSetter::Locked => assign!(
-            locked,
-            "protection.locked",
-            match value {
-                Some(Scalar::Bool(value)) => Some(value),
-                _ => None,
-            }
-        ),
-        CellSetter::FormulaHidden => assign!(
-            formula_hidden,
-            "protection.hidden",
-            match value {
-                Some(Scalar::Bool(value)) => Some(value),
-                _ => None,
-            }
-        ),
-        CellSetter::ShrinkToFit => assign!(
-            shrink_to_fit,
-            "alignment.shrinkToFit",
-            match value {
-                Some(Scalar::Bool(value)) => Some(value),
-                _ => None,
-            }
-        ),
+        CellSetter::Locked => assign!(change.locked, "protection.locked", flag(&value)),
+        CellSetter::FormulaHidden => {
+            assign!(change.formula_hidden, "protection.hidden", flag(&value))
+        },
+        CellSetter::ShrinkToFit => {
+            assign!(change.shrink_to_fit, "alignment.shrinkToFit", flag(&value))
+        },
         CellSetter::BorderLeft => {
-            assign!(border_left, "border.left", style::border(token(&value)))
+            assign!(
+                change.border_left,
+                "border.left",
+                style::border(token(&value))
+            )
         },
         CellSetter::BorderRight => {
-            assign!(border_right, "border.right", style::border(token(&value)))
+            assign!(
+                change.border_right,
+                "border.right",
+                style::border(token(&value))
+            )
         },
-        CellSetter::BorderTop => assign!(border_top, "border.top", style::border(token(&value))),
+        CellSetter::BorderTop => assign!(
+            change.border_top,
+            "border.top",
+            style::border(token(&value))
+        ),
         CellSetter::BorderBottom => {
-            assign!(border_bottom, "border.bottom", style::border(token(&value)))
+            assign!(
+                change.border_bottom,
+                "border.bottom",
+                style::border(token(&value))
+            )
         },
         CellSetter::FillPattern => assign!(
-            fill_pattern,
+            change.fill_pattern,
             "fillPattern",
             token(&value).and_then(style::fill_pattern)
         ),
         CellSetter::Fill => {
-            assign!(fill_foreground, "fill", style::rgb(value));
+            assign!(change.fill_foreground, "fill", style::rgb(value));
             // A bare fill color is a solid fill, as in the XLSX adapter.
             if change.fill_pattern.is_none() {
                 change.fill_pattern = Some(litchi_xls::FillPattern::Solid);
             }
         },
-        CellSetter::FillBg => assign!(fill_background, "fillBg", style::rgb(value)),
+        CellSetter::FillBg => assign!(change.fill_background, "fillBg", style::rgb(value)),
         CellSetter::Value | CellSetter::Clear | CellSetter::Formula => {},
     }
     Ok(())
