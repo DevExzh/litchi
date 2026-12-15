@@ -10,8 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODT text and Markdown now show list and outline labels. DOCX conversion keeps numbering across list continuations, style changes and restarts.
-- ODT text, Markdown and Word conversion retain nested frame text and table cells and use supported data styles when fixed dates or numeric cells lack cached display text.
+- ODT text and Markdown now show list and outline labels. DOCX conversion keeps numbering across list continuations, style changes and restarts, using literal labels when Word cannot reproduce a sequence.
+- ODT text, Markdown and Word conversion retain nested frame text, table cells and cached fixed dates. Missing displays use supported date, decimal and percentage styles, including English, German and French number separators.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
 - `litchi_spreadsheet_drawing::shape::read_ignoring_invalid_run_flags` lets editors inspect shapes with malformed bold, italic or underline values. The default shape reader remains strict.
