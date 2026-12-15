@@ -197,3 +197,41 @@ fn numeric_literals_keep_nonbreaking_spaces_and_respect_style_kind() {
         }
     }
 }
+
+#[test]
+fn writer_numeric_literals_accept_unicode_space_separators() {
+    let spaces = [
+        ' ', '\u{a0}', '\u{1680}', '\u{202f}', '\u{205f}', '\u{3000}',
+    ]
+    .into_iter()
+    .chain('\u{2000}'..='\u{200a}');
+    for space in spaces {
+        let code = u32::from(space);
+        for token in [
+            space.to_string(),
+            format!("&#{code};"),
+            format!("&#x{code:X};"),
+        ] {
+            for locale in ["de-DE", "fr-FR"] {
+                let separator = if locale == "fr-FR" && space == '\u{a0}' {
+                    ' '
+                } else {
+                    space
+                };
+                let source = VALUES.replace(">%<", &format!(">{token}&#x25;<")).replace(
+                    r#"style:name="Rate""#,
+                    &format!(r#"style:name="Rate" number:rfc-language-tag="{locale}""#),
+                );
+                for (kind, display) in [("percentage", "12,5"), ("number", "0,1")] {
+                    let xml = source.replace("percentage-style", &format!("{kind}-style"));
+                    let doc = Document::from_bytes(xml.as_bytes()).unwrap();
+                    assert_eq!(
+                        doc.text().unwrap(),
+                        format!("Day 2025-04-06\n9,876.50\n{display}{separator}%"),
+                        "{kind} {locale} {code:X}"
+                    );
+                }
+            }
+        }
+    }
+}

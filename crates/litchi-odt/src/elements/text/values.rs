@@ -130,6 +130,15 @@ fn round_digits(digits: &mut Vec<u8>, keep: i64) {
     }
 }
 
+// Unicode Space_Separator (Zs) excludes line breaks and control characters.
+fn is_separator(ch: char) -> bool {
+    matches!(
+        ch,
+        '-' | '.' | '/' | ':' | '%' | ',' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
+}
+
 enum Part {
     Literal(String),
     Decimal {
@@ -221,7 +230,6 @@ impl ValueStyles {
     }
 
     fn read(&mut self, xml: &str) {
-        const SEPARATORS: &str = " \u{a0}-./:%,";
         let mut r = NsReader::from_str(xml);
         r.config_mut().expand_empty_elements = true;
         let mut current = None;
@@ -304,7 +312,7 @@ impl ValueStyles {
                     if parts.len() < 32
                         && t.len() <= 32
                         && let Ok(value) = std::str::from_utf8(&t)
-                        && value.chars().all(|ch| SEPARATORS.contains(ch))
+                        && value.chars().all(is_separator)
                     {
                         parts.push(Part::Literal(value.to_owned()));
                     } else {
@@ -314,7 +322,7 @@ impl ValueStyles {
                 Event::GeneralRef(reference) if literal && current.is_some() => {
                     if parts.len() < 32
                         && let Ok(Some(ch)) = reference.resolve_char_ref()
-                        && SEPARATORS.contains(ch)
+                        && is_separator(ch)
                     {
                         parts.push(Part::Literal(ch.to_string()));
                     } else {
@@ -329,6 +337,19 @@ impl ValueStyles {
                         b"number-style" | b"percentage-style" | b"date-style"
                     ) && let Some(name) = current.take()
                     {
+                        // Writer treats a literal French grouping separator
+                        // as a plain space. Actual digit groups keep U+00A0.
+                        if matches!(locale, Locale::French)
+                            && e.local_name().as_ref() != b"date-style"
+                        {
+                            for part in &mut parts {
+                                if let Part::Literal(value) = part
+                                    && value.contains('\u{a0}')
+                                {
+                                    *value = value.replace('\u{a0}', " ");
+                                }
+                            }
+                        }
                         self.formats.insert(name, std::mem::take(&mut parts));
                     }
                 },
