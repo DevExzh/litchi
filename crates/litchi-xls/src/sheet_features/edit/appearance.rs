@@ -366,6 +366,12 @@ impl FontReferences {
         let record = records[index];
         let payload = record.payload(bytes);
         match record.kind {
+            stream::BOF if index != 0 => {
+                self.opaque |= crate::chart::visit_fonts(record.bytes(bytes), |id| {
+                    self.used.insert(id);
+                })
+                .is_err();
+            },
             crate::phonetic_info::PHONETIC_INFO_RECORD_TYPE => {
                 // PhoneticInfo starts with the font index in Phs.
                 self.opaque |= payload.len() < 2;
@@ -639,7 +645,7 @@ impl Styles {
         let id = logical_font_index(self.fonts.len())?;
         if self.font_references.opaque || self.font_references.used.contains(&id) {
             return Err(unsupported(
-                "appending a font could change existing rich or phonetic text",
+                "appending a font could change existing chart, rich or phonetic text",
             ));
         }
         self.new_fonts.extend(stream::record(FONT, &p)?);

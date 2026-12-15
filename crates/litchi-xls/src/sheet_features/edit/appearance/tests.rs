@@ -291,3 +291,113 @@ fn style_growth_relocates_index_fields_and_keeps_neighbor_records() {
     corrupt.stream[index.start + 16..index.start + 20].copy_from_slice(&1u32.to_le_bytes());
     refused_unchanged(&mut corrupt);
 }
+
+#[test]
+fn a_dangling_font_x_in_a_real_chart_blocks_only_the_colliding_slot() {
+    let package = crate::Package::from_bytes(include_bytes!(
+        "../../../../../../test-data/ole/xls/SimpleChart.xls"
+    ))
+    .unwrap();
+    for collision in [false, true] {
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.ensure_ready().unwrap();
+        let (globals, sheet) = edit.sheet(0).unwrap();
+        let next = logical_font_index(table(&globals, FONT).unwrap().len()).unwrap();
+        let chart = sheet
+            .records
+            .iter()
+            .skip(1)
+            .find(|r| r.kind == stream::BOF)
+            .unwrap();
+        let inner = stream::substream(&edit.stream, chart.start).unwrap();
+        let font = inner.iter().find(|r| r.kind == 0x1026).unwrap();
+        let index = if collision { next } else { next + 1 };
+        edit.stream[font.start + 4..font.end].copy_from_slice(&index.to_le_bytes());
+        if collision {
+            refused_unchanged(&mut edit);
+        } else {
+            let original = chart.bytes(&edit.stream).to_vec();
+            edit.set_cell_appearance(&[target()], &change()).unwrap();
+            let (_, sheet) = edit.sheet(0).unwrap();
+            let after = sheet
+                .records
+                .iter()
+                .skip(1)
+                .find(|r| r.kind == stream::BOF)
+                .unwrap();
+            assert_eq!(after.bytes(&edit.stream), original);
+        }
+    }
+}
+
+fn chart_with(records: &[Vec<u8>]) -> Edit {
+    let mut edit = fixture(true);
+    let (_, sheet) = edit.sheet(1).unwrap();
+    let at = sheet.records[sheet.eof()].start;
+    let mut bof = [0u8; 16];
+    bof[..4].copy_from_slice(&[0, 6, 0x20, 0]);
+    let mut chart = stream::record(stream::BOF, &bof).unwrap();
+    chart.extend(stream::record(0x1002, &[0; 16]).unwrap());
+    chart.extend(stream::record(0x1033, &[]).unwrap());
+    for record in records {
+        chart.extend_from_slice(record);
+    }
+    chart.extend(stream::record(0x1034, &[]).unwrap());
+    chart.extend(stream::record(stream::EOF, &[]).unwrap());
+    edit.stream.splice(at..at, chart);
+    edit
+}
+
+#[test]
+fn embedded_chart_text_reserves_fonts_across_worksheets() {
+    for id in [5_u8, 6] {
+        let basis = [120, 0, 80, 0, 200, 0, 0, 0, id, 0];
+        let mut txo = [0; 18];
+        txo[10] = 1;
+        txo[12] = 16;
+        let mut runs = [0; 16];
+        runs[2] = id;
+        runs[8] = 1;
+        for record in [
+            stream::record(0x1026, &[id, 0]).unwrap(),
+            stream::record(0x1050, &[2, 0, 0, 0, 1, 0, 1, 0, id, 0]).unwrap(),
+            stream::record(0x1060, &basis).unwrap(),
+            stream::record(0x1068, &basis).unwrap(),
+            stream::record(0x085a, &[0x5a, 8, 0, 0, 9, 0, 1, 0, 1, 0, id, 0]).unwrap(),
+            stream::record(0x0851, &[0x51, 8, 0, 0, 0x26, 0x10, 2, 0, id, 0, 0, 0]).unwrap(),
+            [
+                stream::record(stream::TXO, &txo).unwrap(),
+                stream::record(stream::CONTINUE, &[0, b'X']).unwrap(),
+                stream::record(stream::CONTINUE, &runs).unwrap(),
+            ]
+            .concat(),
+        ] {
+            let mut edit = chart_with(&[record]);
+            if id == 5 {
+                refused_unchanged(&mut edit);
+            } else {
+                edit.set_cell_appearance(&[target()], &change()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn ambiguous_chart_records_refuse_font_growth_but_allow_reuse() {
+    for (kind, data) in [
+        (0x1026, vec![0]),
+        (0x1060, vec![0; 9]),
+        (0x1050, vec![2, 0, 0, 0, 1, 0]),
+        (0x085a, vec![0x5a, 8, 0, 0, 9, 0, 1, 0]),
+        (0x0851, vec![0; 6]),
+        (0x1033, vec![]),
+        (FONT, vec![0; 20]),
+        (0x7777, vec![5, 0]),
+    ] {
+        let mut edit = chart_with(&[stream::record(kind, &data).unwrap()]);
+        refused_unchanged(&mut edit);
+        let mut reuse = CellAppearance::default();
+        reuse.font.bold = Some(true);
+        edit.set_cell_appearance(&[target()], &reuse).unwrap();
+    }
+}
