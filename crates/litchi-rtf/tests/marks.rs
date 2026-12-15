@@ -478,3 +478,47 @@ fn instruction_splice_cannot_swallow_a_fallback_control() {
     edit.set_field_instruction(0, "PAGE").unwrap();
     assert!(matches!(edit.commit(), Err(Error::Refused(_))));
 }
+
+#[test]
+fn a_destination_replacement_owns_all_of_its_unicode_sequences() {
+    for name in [
+        r"caf\u233\'e9",
+        r"caf\u233?",
+        r"c\u97af\u233\'e9",
+        r"\u65A",
+        r"\u66B\u67C",
+        r"\u65\'41\'42",
+    ] {
+        let input = format!(
+            r#"{{\rtf1\ansi\ansicpg1252\pard X{{\*\bkmkstart {name}}}Label{{\*\bkmkend {name}}}{{\field{{\*\fldinst HYPERLINK "https://example.org/{name}"}}{{\fldrslt Label}}}}Y\par}}"#
+        );
+        let source = Package::parse(&input).unwrap();
+        let mut edit = source.edit();
+        edit.rename_bookmark(0, "NewName").unwrap();
+        edit.set_field_instruction(0, r#"HYPERLINK "https://new.example/test""#)
+            .unwrap();
+        let result = edit.commit().unwrap();
+        let after = result.package();
+        let expected = input.replacen(name, "NewName", 2).replace(
+            &format!(r#"HYPERLINK "https://example.org/{name}""#),
+            r#"{ HYPERLINK "https://new.example/test" }"#,
+        );
+        assert_eq!(bytes(after), expected, "{name}");
+        let reopened = Package::parse(&bytes(after)).unwrap();
+        assert!(reopened.raw().bookmarks().contains("NewName"));
+        assert_eq!(
+            reopened.fields()[0].hyperlink().unwrap().external_target(),
+            Some("https://new.example/test")
+        );
+        assert_eq!(reopened.fields()[0].result, "Label");
+        assert_eq!(
+            bytes(
+                &after
+                    .apply(&result.patch().inverse())
+                    .unwrap()
+                    .into_package()
+            ),
+            input
+        );
+    }
+}

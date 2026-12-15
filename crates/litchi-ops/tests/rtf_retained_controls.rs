@@ -531,3 +531,31 @@ fn producer_section_edits_leave_the_following_layout_unchanged() {
         assert_eq!(file.text().unwrap(), reopened.text().unwrap());
     }
 }
+
+#[test]
+fn a_unicode_tip_can_be_edited_again_and_cleared() {
+    for skip in [0, 1, 2, 3] {
+        let input = source(1252, "").replace(r"\ansi", &format!(r"\ansi\uc{skip}"));
+        let mut file = open_bytes(input.into_bytes()).unwrap();
+        for value in ["café", "🦊 à 東京", "new", "é", ""] {
+            let edited = file
+                .set(LINK, Props::new().with(Key::wire("tooltip"), value))
+                .unwrap();
+            file = open_bytes(edited.to_bytes().unwrap()).unwrap();
+            check(&file, LINK, "url", "old");
+            if value.is_empty() {
+                assert!(
+                    !file
+                        .get(LINK)
+                        .unwrap()
+                        .view()
+                        .format()
+                        .unwrap()
+                        .any(|p| p.key() == "tooltip")
+                );
+            } else {
+                check(&file, LINK, "tooltip", value);
+            }
+        }
+    }
+}

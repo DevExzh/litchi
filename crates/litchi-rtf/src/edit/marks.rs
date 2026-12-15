@@ -609,7 +609,7 @@ impl<'s> Source<'s> {
             }
         }
         let fallbacks = if unicode {
-            fallback::Fallbacks::collect(&tokens, &spans)
+            fallback::Fallbacks::collect(bytes, &tokens, &spans)
         } else {
             fallback::Fallbacks::default()
         };
@@ -697,17 +697,36 @@ impl<'s> Source<'s> {
         self.groups.iter().filter(move |group| group.word == word)
     }
 
-    /// The text tokens of `group`, concatenated, nested groups included.
+    /// Match instructions and bookmark names by their Unicode characters,
+    /// even when the fallback spells a different character or a question mark.
     fn group_text(&self, group: &Group) -> String {
         let mut out = String::new();
-        for token in self
+        let mut units = Vec::new();
+        let range = group.open.saturating_add(1)..group.close;
+        for (token, span) in self
             .tokens
-            .get(group.open.saturating_add(1)..group.close)
+            .get(range.clone())
             .unwrap_or_default()
+            .iter()
+            .zip(self.spans.get(range).unwrap_or_default())
         {
-            if let Token::Text(text) = token {
-                out.push_str(text);
+            match token {
+                Token::Control(ControlWord::Unicode(unit)) => units.push(*unit as u16),
+                Token::Text(text) => {
+                    let text = self.fallbacks.visible_text(span, text);
+                    if !text.is_empty() {
+                        if !units.is_empty() {
+                            out.push_str(&String::from_utf16_lossy(&units));
+                            units.clear();
+                        }
+                        out.push_str(text);
+                    }
+                },
+                _ => {},
             }
+        }
+        if !units.is_empty() {
+            out.push_str(&String::from_utf16_lossy(&units));
         }
         out
     }
