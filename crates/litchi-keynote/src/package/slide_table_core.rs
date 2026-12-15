@@ -1270,9 +1270,71 @@ pub(super) fn rooted_tables(
         validate_slide_metadata(slide_object, slide_message_index, &owned, &z_order, budget)?;
 
         let owned: HashSet<_> = owned.into_iter().collect();
-        for table_info_identifier in z_order {
+        let mut pending: Vec<_> = z_order
+            .into_iter()
+            .rev()
+            .map(|id| (record.slide_identifier, id))
+            .collect();
+        let mut visited = HashSet::new();
+        while let Some((parent, table_info_identifier)) = pending.pop() {
+            if !visited.insert(table_info_identifier) {
+                return Err(Error::InvalidSource);
+            }
             let info_location = locate_object(package, table_info_identifier)?;
             let info_object = object_at(package, &info_location)?;
+            // Full-show reads also follow the children of each owned group.
+            // Parent checks prevent crossing into another slide's table graph.
+            let top_level = parent == record.slide_identifier;
+            if records.is_some()
+                && info_object
+                    .messages
+                    .iter()
+                    .any(|m| m.type_ == super::GROUP_MESSAGE_TYPE)
+            {
+                use litchi_iwa_protos::drawable_container_codec as groups;
+                if (top_level && !owned.contains(&table_info_identifier))
+                    || info_object
+                        .messages
+                        .iter()
+                        .any(|m| m.type_ == TABLE_INFO_MESSAGE_TYPE)
+                {
+                    return Err(Error::InvalidSource);
+                }
+                let (_, payload) = unique_message(info_object, super::GROUP_MESSAGE_TYPE, budget)?;
+                budget.work(payload.len())?;
+                let options = groups::DecodeOptions::for_source(payload)
+                    .with_max_references(budget.remaining_references()?);
+                let group =
+                    groups::decode_group_references(payload, options).map_err(
+                        |error| match error.resource_limit() {
+                            Some(groups::DecodeLimit::References { observed, maximum }) => {
+                                Error::Limit {
+                                    kind: LimitKind::References,
+                                    observed: observed as u64,
+                                    maximum: maximum as u64,
+                                }
+                            },
+                            _ => Error::InvalidSource,
+                        },
+                    )?;
+                if group.parent().is_some_and(|id| id.get() != parent) {
+                    return Err(Error::InvalidSource);
+                }
+                budget.references(group.references().count())?;
+                let children = group.into_parts().1;
+                budget.allocations(children.len())?;
+                budget.scratch(children.len().saturating_mul(size_of::<(u64, u64)>()))?;
+                pending
+                    .try_reserve(children.len())
+                    .map_err(|_| Error::Allocation(children.len()))?;
+                pending.extend(
+                    children
+                        .into_iter()
+                        .rev()
+                        .map(|id| (table_info_identifier, id.get())),
+                );
+                continue;
+            }
             let info_count = info_object
                 .messages
                 .iter()
@@ -1291,13 +1353,13 @@ pub(super) fn rooted_tables(
             if info_count != 1 || has_role_alias {
                 return Err(Error::UnsupportedDependency);
             }
-            if !owned.contains(&table_info_identifier) {
+            if top_level != owned.contains(&table_info_identifier) {
                 return Err(Error::InvalidSource);
             }
             let (info_message_index, info_payload) =
                 unique_message(info_object, TABLE_INFO_MESSAGE_TYPE, budget)?;
             let info = decode_table_info(info_payload, package, budget)?;
-            if table_parent(info_payload, limits, budget)? != record.slide_identifier {
+            if table_parent(info_payload, limits, budget)? != parent {
                 return Err(Error::InvalidSource);
             }
             let model_identifier = info.table_model().identifier().get();
@@ -6143,21 +6205,7 @@ fn validate_slide_metadata(
             *count = count.checked_add(1).ok_or(Error::InvalidSource)?;
         }
     }
-    if owned.iter().chain(z_order).any(|identifier| {
-        info.object_references
-            .iter()
-            .filter(|id| *id == identifier)
-            .count()
-            != 1
-    }) {
-        return Err(Error::InvalidSource);
-    }
-    for identifier in owned.iter().chain(z_order) {
-        if let Some(count) = expected.get_mut(identifier) {
-            *count = count.checked_add(1).ok_or(Error::InvalidSource)?;
-        }
-    }
-    if expected.values().any(|count| *count == 0 || *count > 3) {
+    if expected.values().any(|count| *count != 1) {
         return Err(Error::InvalidSource);
     }
     Ok(())

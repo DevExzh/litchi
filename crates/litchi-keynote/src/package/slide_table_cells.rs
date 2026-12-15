@@ -164,7 +164,7 @@ fn table_storage<'a>(
     // shared reader treats that as an empty semantic result; only routes that
     // cannot fit the selected tile grid are malformed.
     if routes.values.len() > tile_count {
-        return Err(core::Error::UnsupportedDependency);
+        return Err(core::Error::InvalidSource);
     }
     for tile in &routes.values {
         let _ = core::locate_object(package, tile.object_id())?;
@@ -1775,11 +1775,40 @@ pub(super) fn presentation_tables(
             )
         })?;
         remaining -= text.len();
-        if !text.is_empty() {
-            tables.insert(id, text);
-        }
+        tables.insert(id, text);
     }
     Ok(tables)
+}
+
+pub(super) fn projection_error(error: Error) -> super::ReadError {
+    use super::{PayloadLimitKind, ReadError, SemanticPath};
+    match error {
+        Error::UnsupportedSource | Error::UnsupportedTopology | Error::UnsupportedDependency => {
+            ReadError::UnsupportedTable
+        },
+        Error::Allocation { amount } => ReadError::Allocation {
+            resource: "Keynote table text",
+            amount,
+        },
+        Error::Limit {
+            kind,
+            observed,
+            maximum,
+        } => ReadError::PayloadLimit {
+            kind: match kind {
+                LimitKind::WireNesting => PayloadLimitKind::Nesting,
+                LimitKind::WireFields | LimitKind::PayloadItems | LimitKind::References => {
+                    PayloadLimitKind::Fields
+                },
+                LimitKind::WireWork => PayloadLimitKind::Work,
+                _ => PayloadLimitKind::Bytes,
+            },
+            observed: usize::try_from(observed).unwrap_or(usize::MAX),
+            maximum: usize::try_from(maximum).unwrap_or(usize::MAX),
+            path: SemanticPath::Show,
+        },
+        _ => ReadError::InvalidFormat("invalid Keynote table or reference".into()),
+    }
 }
 
 fn limit_error(kind: LimitKind, observed: usize, maximum: usize) -> Error {

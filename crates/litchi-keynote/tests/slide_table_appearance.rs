@@ -1758,3 +1758,130 @@ fn reference_payload(identifier: u64) -> Vec<u8> {
     append_varint_field(&mut payload, 1, identifier).expect("Vec cannot fail");
     payload
 }
+
+const NATIVE_CELLS: &[u8] =
+    include_bytes!("../../../test-data/iwork/keynote/slide-table-read-native.key");
+
+#[test]
+fn missing_tile_is_a_corrupt_table_not_an_empty_slide() -> TestResult {
+    let data = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+        let model = archive
+            .objects
+            .iter_mut()
+            .find(|o| o.messages[0].type_ == TABLE_MODEL_MESSAGE_TYPE)
+            .unwrap();
+        let mut payload = tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+        payload.base_data_store.tiles.tiles[0].tile = reference(999_999_999);
+        model.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: TABLE_MODEL_MESSAGE_TYPE,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&data)?;
+    assert!(matches!(
+        package.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    assert!(package.slides().is_err());
+    Ok(())
+}
+
+#[test]
+fn nested_group_keeps_table_between_text_children() -> TestResult {
+    let slide_member = "Index/Slide-2652150.iwa";
+    let slide = 2_652_150;
+    let table = 2_653_181;
+    let group = 5_000_001;
+    let nested = 5_000_002;
+    let data = replace_member_archive(NATIVE_CELLS, slide_member, |archive| {
+        let owner = archive.object_mut(slide).unwrap();
+        let mut payload = kn::SlideArchive::decode(owner.messages[0].data.as_slice())?;
+        for item in payload
+            .owned_drawables
+            .iter_mut()
+            .chain(&mut payload.drawables_z_order)
+        {
+            if item.identifier == table {
+                item.identifier = group;
+            }
+        }
+        owner.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: SLIDE_MESSAGE_TYPE,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        let info = &mut owner.archive_info.message_infos[0];
+        for id in info.object_references.iter_mut().chain(
+            info.field_infos
+                .iter_mut()
+                .flat_map(|f| &mut f.object_references),
+        ) {
+            if *id == table {
+                *id = group;
+            }
+        }
+        for (id, parent, ids) in [
+            (group, slide, vec![5_100_000, nested, 5_100_002]),
+            (nested, group, vec![5_100_004, table]),
+        ] {
+            let payload = tsd::GroupArchive {
+                super_: tsd::DrawableArchive {
+                    parent: Some(reference(parent)),
+                    ..Default::default()
+                },
+                children: ids.iter().copied().map(reference).collect(),
+                ..Default::default()
+            };
+            archive
+                .objects
+                .push(object(id, 3_008, payload.encode_to_vec(), &ids)?);
+        }
+        for (id, name) in [
+            (5_100_000, "Before"),
+            (5_100_002, "After"),
+            (5_100_004, "Inside"),
+        ] {
+            let shape = tswp::ShapeInfoArchive {
+                owned_storage: Some(reference(id + 1)),
+                ..Default::default()
+            };
+            let text = tswp::StorageArchive {
+                text: vec![name.to_owned()],
+                ..Default::default()
+            };
+            archive.objects.push(object(
+                id,
+                SHAPE_INFO_MESSAGE_TYPE,
+                shape.encode_to_vec(),
+                &[id + 1],
+            )?);
+            archive
+                .objects
+                .push(object(id + 1, 2_001, text.encode_to_vec(), &[])?);
+        }
+        Ok(())
+    })?;
+    let data = rewrite_object_message(&data, MODEL_MEMBER, table, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.super_.parent = Some(reference(nested));
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&data)?;
+    let text = package.text()?;
+    assert!(text.contains("Before\nInside\nBuffa discovery"), "{text}");
+    assert!(
+        text.contains("Café 北京\t12.5\tTRUE\t13.5\nAfter"),
+        "{text}"
+    );
+    assert_eq!(text.matches("Café 北京").count(), 1);
+    Ok(())
+}

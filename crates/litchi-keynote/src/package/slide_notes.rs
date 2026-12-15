@@ -1027,7 +1027,7 @@ fn selected_slide_snapshot(package: &Package, position: Position) -> Result<crat
             slide,
             record.is_skipped,
             &mut budget,
-            &mut |_| None,
+            &mut |_| Ok(None),
         )
         .map_err(map_read_error)
 }

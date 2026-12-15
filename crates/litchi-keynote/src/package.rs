@@ -365,6 +365,9 @@ pub enum ReadError {
         /// Content-free semantic location of the referenced storage.
         path: SemanticPath,
     },
+    /// The table uses an unsupported storage profile or dependency.
+    #[error("unsupported Keynote table storage or dependency")]
+    UnsupportedTable,
     /// The package properties plist could not be read.
     #[error("could not read Keynote package properties: {0}")]
     Metadata(#[from] plist::Error),
@@ -1262,15 +1265,23 @@ impl Package {
         {
             builder.set_title(Some(storage.into_text()));
         }
-        // Focused table admission can refuse a storage profile independently
-        // of slide text. Publish no table data from an incomplete traversal.
+        // Defer catalog admission until the first table, then consume each
+        // validated table exactly once. Empty tables still have an entry.
         let mut tables = None;
         let mut table_text = |id| {
-            tables
-                .get_or_insert_with(|| {
-                    slide_table_cells::presentation_tables(self, &records).unwrap_or_default()
-                })
-                .remove(&id)
+            if tables.is_none() {
+                tables = Some(
+                    slide_table_cells::presentation_tables(self, &records)
+                        .map_err(slide_table_cells::projection_error)?,
+                );
+            }
+            let text = tables
+                .as_mut()
+                .and_then(|map| map.remove(&id))
+                .ok_or_else(|| {
+                    ReadError::InvalidFormat("Keynote table has no unique owner".into())
+                })?;
+            Ok((!text.is_empty()).then_some(text))
         };
         for (index, slide) in records.iter().enumerate() {
             let object = self.required_object(slide.slide_identifier, "Keynote slide")?;
@@ -1443,7 +1454,7 @@ impl Package {
         object: &ArchiveObject,
         is_skipped: bool,
         budget: &mut SemanticBudget,
-        table_text: &mut impl FnMut(u64) -> Option<String>,
+        table_text: &mut impl FnMut(u64) -> ReadResult<Option<String>>,
     ) -> ReadResult<Slide> {
         let payload = unique_payload(&object.messages, &[SLIDE_MESSAGE_TYPE], "Keynote slide")?;
         let preflight = preflight_slide(payload, self.semantic_wire_limits()?, budget, index)?;
@@ -1576,7 +1587,7 @@ impl Package {
             if self
                 .object(drawable_identifier)
                 .is_some_and(|object| object.messages.iter().any(|m| m.type_ == 6_000))
-                && let Some(text) = table_text(drawable_identifier)
+                && let Some(text) = table_text(drawable_identifier)?
             {
                 budget.charge_text(text.len(), path)?;
                 builder.push_text(text);
@@ -1587,7 +1598,14 @@ impl Package {
                     grouped.extend(owned_drawables.iter().copied());
                 }
                 builder.start_group(drawable_index);
-                self.group_text(payload, path, &mut grouped, budget, &mut builder)?;
+                self.group_text(
+                    payload,
+                    path,
+                    &mut grouped,
+                    budget,
+                    &mut builder,
+                    table_text,
+                )?;
                 builder.finish_group();
                 continue;
             }
@@ -1632,6 +1650,7 @@ impl Package {
         seen: &mut std::collections::HashSet<u64>,
         budget: &mut SemanticBudget,
         builder: &mut crate::slide::Builder,
+        table_text: &mut impl FnMut(u64) -> ReadResult<Option<String>>,
     ) -> ReadResult<()> {
         use litchi_iwa_protos::drawable_container_codec as groups;
         let mut pending = Vec::new();
@@ -1656,6 +1675,22 @@ impl Package {
             }
             if let Some(group) = self.group_payload(id)? {
                 pending.extend(children(group, budget)?.into_iter().rev());
+            } else if self
+                .object(id)
+                .is_some_and(|object| object.messages.iter().any(|m| m.type_ == 6_000))
+            {
+                if let Some(text) = table_text(id)? {
+                    budget.charge_text(text.len(), path)?;
+                    budget.charge_fragments(1, path)?;
+                    budget.text_storages = checked_semantic_charge(
+                        budget.text_storages,
+                        1,
+                        SemanticLimitKind::TextStorages,
+                        budget.limits.max_text_storages(),
+                        path,
+                    )?;
+                    builder.push_text_storage(Storage::from_text(text));
+                }
             } else if let Some(storage) = self.drawable_storage(id, false, budget, path)?
                 && !storage.is_empty()
             {
