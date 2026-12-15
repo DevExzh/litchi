@@ -329,6 +329,9 @@ impl<'a> ResolvedReader<'a> {
     /// Read an event and maintain its namespace scope under the same XML
     /// limits as the resolved reader. Callers can resolve selected names
     /// through [`Self::resolver`] before reading the next event.
+    // Keep the borrowed event in the caller. An out-of-line return
+    // copies the event and its error discriminant on every XML token.
+    #[inline(always)]
     pub fn read_event(&mut self) -> Result<Event<'a>> {
         let (event, start) = self.next_slice_event()?;
         if self.document.enabled {
@@ -338,6 +341,7 @@ impl<'a> ResolvedReader<'a> {
         Ok(event)
     }
 
+    #[inline(always)]
     fn next_slice_event(&mut self) -> Result<(Event<'a>, u64)> {
         self.pop_pending_scope();
         self.admit_event()?;
