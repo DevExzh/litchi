@@ -39,6 +39,8 @@ enum Malformation {
     AmbiguousTitleOwner,
     DuplicateObjectIdentity,
     DuplicateSlideReference,
+    NestedGroups,
+    CyclicGroup,
 }
 
 fn reference(identifier: u64) -> tsp::Reference {
@@ -121,6 +123,11 @@ fn synthetic_package(malformed: Malformation) -> TestResult<Vec<u8>> {
     } else {
         kn::TransitionArchive::default()
     };
+    let grouped = matches!(
+        malformed,
+        Malformation::NestedGroups | Malformation::CyclicGroup
+    );
+    let drawable = if grouped { 15 } else { 7 };
     let slide = kn::SlideArchive {
         style: reference(90),
         builds: matches!(
@@ -133,8 +140,8 @@ fn synthetic_package(malformed: Malformation) -> TestResult<Vec<u8>> {
         transition,
         title_placeholder: Some(reference(5)),
         body_placeholder: Some(reference(6)),
-        owned_drawables: vec![reference(5), reference(6), reference(7)],
-        drawables_z_order: vec![reference(5), reference(6), reference(7)],
+        owned_drawables: vec![reference(5), reference(6), reference(drawable)],
+        drawables_z_order: vec![reference(5), reference(6), reference(drawable)],
         note: Some(reference(8)),
         in_document: true,
         ..Default::default()
@@ -365,6 +372,23 @@ fn synthetic_package(malformed: Malformation) -> TestResult<Vec<u8>> {
             }],
             Default::default(),
         )?);
+    }
+    if grouped {
+        let last = if matches!(malformed, Malformation::CyclicGroup) {
+            15
+        } else {
+            7
+        };
+        for (id, child) in [(15, 16), (16, last)] {
+            objects.push(object(
+                id,
+                3_008,
+                &litchi_iwa_protos::tsd::GroupArchive {
+                    children: vec![reference(child)],
+                    ..Default::default()
+                },
+            )?);
+        }
     }
     let archive = Archive { objects };
     let compressed =
@@ -746,5 +770,17 @@ fn native_storage_messages_match_the_prost_oracle() -> TestResult<()> {
         }
     }
     assert!(checked > 0);
+    Ok(())
+}
+
+#[test]
+fn nested_groups_preserve_child_text_and_reject_cycles() -> TestResult<()> {
+    let package = Package::from_bytes(&synthetic_package(Malformation::NestedGroups)?)?;
+    assert_eq!(
+        package.text()?,
+        "Rich title\nBody fragment\nShape text\nNote run"
+    );
+    let bad = Package::from_bytes(&synthetic_package(Malformation::CyclicGroup)?)?;
+    assert!(bad.slides().is_err());
     Ok(())
 }

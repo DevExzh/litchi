@@ -215,6 +215,7 @@ const NOTE_MESSAGE_TYPE: u32 = 15;
 const STORAGE_MESSAGE_TYPE: u32 = 2_001;
 const SHAPE_INFO_MESSAGE_TYPE: u32 = 2_011;
 const MOVIE_MESSAGE_TYPE: u32 = 3_007;
+const GROUP_MESSAGE_TYPE: u32 = 3_008;
 const MOVIE_REFLECTION_FLAG: u32 = 1 << 2;
 
 /// A result returned by a native Keynote package operation.
@@ -1519,6 +1520,7 @@ impl Package {
         {
             builder.push_text_storage(storage);
         }
+        let mut grouped = std::collections::HashSet::new();
         for (drawable_index, &drawable_identifier) in owned_drawables.iter().enumerate() {
             if let Some(role) =
                 slide_placeholder_role(drawable_identifier, title, body, slide_number)
@@ -1550,6 +1552,17 @@ impl Package {
                 builder.push_movie(movie);
                 continue;
             }
+            let path = SemanticPath::SlideDrawable {
+                slide: index,
+                index: drawable_index,
+            };
+            if let Some(payload) = self.group_payload(drawable_identifier)? {
+                if grouped.is_empty() {
+                    grouped.extend(owned_drawables.iter().copied());
+                }
+                self.group_text(payload, path, &mut grouped, budget, &mut builder)?;
+                continue;
+            }
             if let Some(storage) = self.drawable_storage(
                 drawable_identifier,
                 false,
@@ -1574,6 +1587,54 @@ impl Package {
             }
         }
         Ok(builder.build())
+    }
+
+    fn group_payload(&self, id: u64) -> ReadResult<Option<&[u8]>> {
+        let object = self.required_object(id, "Keynote drawable")?;
+        optional_unique_payload(&object.messages, &[GROUP_MESSAGE_TYPE], "Keynote group")
+    }
+
+    // Walk groups iteratively in child order. Every edge spends the same
+    // reference budget as a slide edge, and no child can own itself or
+    // appear under more than one parent.
+    fn group_text(
+        &self,
+        payload: &[u8],
+        path: SemanticPath,
+        seen: &mut std::collections::HashSet<u64>,
+        budget: &mut SemanticBudget,
+        builder: &mut crate::slide::Builder,
+    ) -> ReadResult<()> {
+        use litchi_iwa_protos::drawable_container_codec as groups;
+        let mut pending = Vec::new();
+        let children = |source: &[u8], budget: &mut SemanticBudget| {
+            let remaining = budget
+                .limits
+                .max_references()
+                .saturating_sub(budget.references);
+            let options = groups::DecodeOptions::for_source(source).with_max_references(remaining);
+            let refs = groups::decode_group_references(source, options)
+                .map_err(|_| ReadError::InvalidFormat("invalid Keynote group references".into()))?;
+            budget.charge_references(refs.references().count(), path)?;
+            Ok::<_, ReadError>(refs.into_parts().1)
+        };
+        pending.extend(children(payload, budget)?.into_iter().rev());
+        while let Some(child) = pending.pop() {
+            let id = child.get();
+            if !seen.insert(id) {
+                return Err(ReadError::InvalidFormat(
+                    "repeated or cyclic Keynote group child".into(),
+                ));
+            }
+            if let Some(group) = self.group_payload(id)? {
+                pending.extend(children(group, budget)?.into_iter().rev());
+            } else if let Some(storage) = self.drawable_storage(id, false, budget, path)?
+                && !storage.is_empty()
+            {
+                builder.push_text_storage(storage);
+            }
+        }
+        Ok(())
     }
 
     fn movie_payload(&self, identifier: u64) -> ReadResult<Option<&[u8]>> {
