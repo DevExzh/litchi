@@ -76,10 +76,16 @@ require plain text for string cells. Edits refuse ambiguous records and
 extended styles. Number formats accept up to four sections. Close quoted
 literals and use recognized bracket directives such as `[Red]` or `[h]`.
 
-An XLS dump includes built-in format codes so dates replay as dates.
-A new XLS uses the standard palette. If a cell uses a color outside that
-palette or a number format the writer cannot reproduce, the dump omits
-that property and records a warning in `Dump::warnings`.
+A font change that needs a new workbook font can fail if the addition
+could change text in an embedded chart. This includes charts whose font
+references cannot be read reliably.
+
+An XLS dump preserves the typeface and size of stored cells, including
+those that use the source workbook’s default font. It includes built-in
+number formats unless the workbook supplies its own code for that ID.
+When a font name or format code cannot be written, or a color is outside
+the standard palette, the dump omits that property and records a warning
+in `Dump::warnings`.
 
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
