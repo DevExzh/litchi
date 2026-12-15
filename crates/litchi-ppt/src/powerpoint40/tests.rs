@@ -2,7 +2,6 @@
 //! layout of the `PP40` stream, in both byte orders.
 
 use super::{Order, Presentation, TextRole};
-use crate::leniency::{Defect, PowerPoint40Defect};
 use crate::package::{Error, OpenOptions, SourceLimitKind, SourceLimits};
 
 /// Little- or big-endian integer encoding for one stream.
@@ -432,7 +431,7 @@ fn a_slide_count_its_holder_disagrees_with_is_corrupt() {
 }
 
 #[test]
-fn an_undecodable_text_object_leaves_its_page_without_text_recorded() {
+fn an_undecodable_text_object_refuses_the_deck() {
     for damage in [
         // The run lengths no longer add up to the text length.
         |object: &mut Vec<u8>| {
@@ -453,19 +452,8 @@ fn an_undecodable_text_object_leaves_its_page_without_text_recorded() {
         let first = builder.slide(first, None);
         let second = builder.slide(second, None);
         let stream = builder.finish(&[first, second], 2);
-        let presentation = Presentation::from_bytes(&presentation_file(&stream)).unwrap();
-        assert!(presentation.slides()[0].texts().is_empty());
-        assert_eq!(presentation.slides()[0].shape_count(), 2);
-        assert_eq!(presentation.slides()[1].title(), Some("Kept"));
-        let defects: Vec<_> = presentation
-            .tolerance_report()
-            .defects()
-            .iter()
-            .filter(|entry| {
-                entry.defect == Defect::PowerPoint40(PowerPoint40Defect::UnreadablePage)
-            })
-            .collect();
-        assert_eq!(defects.len(), 1);
+        let error = Presentation::from_bytes(&presentation_file(&stream)).unwrap_err();
+        assert!(matches!(error, Error::Corrupted(_)), "{error}");
     }
 }
 
@@ -554,4 +542,39 @@ fn macintosh_text_keeps_a_mac_code_page_and_ignores_a_windows_one() {
         presentation.slides()[0].notes()[0].text(),
         "Speaker \u{201c}notes\u{201d}"
     );
+}
+
+#[test]
+fn distinct_ids_cannot_alias_text_storage() {
+    for order in [Order::Little, Order::Big] {
+        let mut stream = sample_stream(order);
+        let table = order.u32(&stream, 8).unwrap() as usize;
+        stream.copy_within(table..table + 8, table + 8);
+        let error = Presentation::from_bytes(&presentation_file(&stream)).unwrap_err();
+        assert!(
+            matches!(&error, Error::Corrupted(message) if message.contains("overlap")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn symbol_fonts_use_glyph_positions_in_both_byte_orders() {
+    for order in [Order::Little, Order::Big] {
+        let mut decoder = crate::powerpoint95::Decoder::new(
+            if order == Order::Big {
+                litchi_codepage::Mbcs::MACINTOSH
+            } else {
+                litchi_codepage::Ansi::WINDOWS_1252.mbcs()
+            },
+            crate::PowerPoint40Defect::MalformedText,
+        );
+        decoder.font(0, b"Symbol");
+        decoder.font(1, b"Zapf Dingbats");
+        let mut text = super::RichText::default();
+        text.append(&mut decoder, b"df\xb3", 0, 18, 0).unwrap();
+        text.append(&mut decoder, b"F", 1, 14, 1).unwrap();
+        assert_eq!(text.text, "δφ≥✦");
+        assert_eq!(&text.text[text.runs[1].range()], "✦");
+    }
 }

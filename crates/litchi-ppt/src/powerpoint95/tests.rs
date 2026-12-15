@@ -35,12 +35,17 @@ fn text_shape(placement: Option<u8>, bounds: [i32; 4], text: &[u8]) -> Vec<u8> {
     }
     children.push(atom(3009, &anchor));
     children.push(atom(3005, &[0; 56]));
+    let mut character_run = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+    let mut style = [0; 24];
+    style[4] = 24;
+    style[8] = 3;
+    character_run.extend(atom(4066, &style));
     let runs = container(
         4064,
         0,
         &[
             record(2030, 0, 53, text),
-            container(2028, 47, &[atom(2030, &[0; 44])]),
+            container(2028, 47, &[record(2030, 0, 47, &character_run)]),
             atom(4013, &[]),
         ],
     );
@@ -419,4 +424,27 @@ fn a_header_naming_version_4_is_not_powerpoint_40() {
     assert_eq!(version.major(), 4);
     assert!(!version.is_powerpoint40());
     assert_eq!(version.name(), "PowerPoint 95 or earlier");
+}
+
+#[test]
+fn runs_cover_the_normalized_utf8_text_and_refuse_bad_lengths() {
+    let shape = text_shape(None, [0, 0, 1, 1], b"A\x96B\r");
+    let mut document = document_stream(&[slide(&[shape], None)], 1);
+    let source = Presentation::from_bytes(&presentation_file(&document)).unwrap();
+    let shape = &source.slides()[0].texts()[0];
+    let run = &shape.runs()[0];
+    assert_eq!(&shape.text()[run.range()], "A–B");
+    assert_eq!(run.font_size(), Some(24));
+    assert!(run.bold() && run.italic() && !run.underline());
+    let at = document
+        .windows(4)
+        .position(|b| b == 4066_u32.to_le_bytes())
+        .unwrap();
+    for length in [0_u32, 3, 5, u32::MAX] {
+        document[at - 4..at].copy_from_slice(&length.to_le_bytes());
+        assert!(matches!(
+            Presentation::from_bytes(&presentation_file(&document)),
+            Err(Error::Corrupted(_))
+        ));
+    }
 }

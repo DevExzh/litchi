@@ -67,6 +67,14 @@ pub(super) const TEXT_RUNS: u32 = 4064;
 /// [`TEXT_RUNS`]: `\r` ends a paragraph and `\x0b` breaks a line.
 pub(super) const TEXT_CHARS: u32 = 2030;
 
+pub(super) const RUN_TABLE: u32 = 2028;
+pub(super) const CHARACTER_FORMAT: u32 = 47;
+pub(super) const CHARACTER_ATOM: u32 = 4066;
+pub(super) const FONT_COLLECTION: u32 = 2005;
+pub(super) const FONT: u32 = 4022;
+pub(super) const FONT_ATOM: u32 = 4023;
+pub(super) const COLLECTION_INDEX: u32 = 2017;
+
 /// One record of the document stream.
 #[derive(Clone, Copy)]
 pub(super) struct Record<'a> {
@@ -191,7 +199,7 @@ impl<'a> Walk<'a> {
         Ok(children)
     }
 
-    fn count(&mut self) -> Result<()> {
+    pub(super) fn count(&mut self) -> Result<()> {
         self.events += 1;
         if self.events > self.limits.max_events() {
             return Err(Error::Limit {

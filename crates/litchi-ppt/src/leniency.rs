@@ -871,6 +871,8 @@ pub enum PowerPoint40Defect {
     /// the sequence reads as U+FFFD (REPLACEMENT CHARACTER), as Windows
     /// decodes it. The context is the code page.
     MalformedText,
+    /// Historical repair retained for reports from older readers. The reader
+    /// now rejects malformed page data as a corruption error.
     /// A slide's or notes page's drawing or text object did not decode as
     /// the documented layout: the drawing object was too short, or a text
     /// block, its run tables or its placeholder offsets did not frame inside

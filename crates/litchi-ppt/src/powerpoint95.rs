@@ -7,7 +7,8 @@
 //! module reads their text: [`Presentation`] opens one and lists its slides
 //! in presentation order, each with the text of its placeholders and text
 //! boxes and of its notes page, and projects the OLE document properties.
-//! Formatting, pictures, embedded objects, drawings without text, masters
+//! Character runs include font, size, bold, italics and underline.
+//! Pictures, embedded objects, drawings without text, masters
 //! and slide-show settings are not read. Nothing here writes: the exact
 //! source bytes are the only output ([`Presentation::to_bytes`]).
 //!
@@ -53,6 +54,9 @@
 //! ```
 
 mod records;
+mod runs;
+pub use runs::CharacterRun;
+pub(crate) use runs::RichText;
 #[cfg(test)]
 mod tests;
 
@@ -186,6 +190,7 @@ pub struct ShapeText {
     pub(crate) placement: Option<u8>,
     pub(crate) bounds: Option<Bounds>,
     pub(crate) text: String,
+    pub(crate) runs: Vec<CharacterRun>,
 }
 
 impl ShapeText {
@@ -213,6 +218,13 @@ impl ShapeText {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Character formatting in text order. A missing font table leaves
+    /// the font names unset. Unformatted text may have no runs.
+    #[must_use]
+    pub fn runs(&self) -> &[CharacterRun] {
+        &self.runs
     }
 
     /// The paragraphs of the text.
@@ -852,15 +864,33 @@ fn count_root_storages(shared: &SharedOleFile) -> usize {
 pub(crate) struct Decoder {
     code_page: litchi_codepage::Mbcs,
     malformed: Defect,
+    fonts: std::collections::BTreeMap<u16, Arc<str>>,
     pub(crate) report: ToleranceReport,
 }
 
 impl Decoder {
-    fn new(code_page: litchi_codepage::Mbcs, malformed: impl Into<Defect>) -> Self {
+    pub(crate) fn new(code_page: litchi_codepage::Mbcs, malformed: impl Into<Defect>) -> Self {
         Self {
             code_page,
             malformed: malformed.into(),
+            fonts: std::collections::BTreeMap::new(),
             report: ToleranceReport::default(),
+        }
+    }
+
+    fn glyphs(&self, index: u16) -> Option<fn(u8) -> char> {
+        if matches!(self.malformed, Defect::PowerPoint40(_)) {
+            crate::powerpoint40::symbols::glyphs(self.fonts.get(&index)?)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn font(&mut self, index: u16, bytes: &[u8]) {
+        let name = bytes.split(|b| *b == 0).next().unwrap_or_default();
+        if !name.is_empty() {
+            let name = Arc::from(self.decode(name).as_ref());
+            self.fonts.insert(index, name);
         }
     }
 
@@ -895,6 +925,37 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
         .and_then(|atom| read_i32_pair(atom.payload))
         .map(|(width, height)| SlideSize { width, height })
         .ok_or_else(|| records::corrupt(document.offset, "the Document holds no DocumentAtom"))?;
+    let mut pictures = 0_usize;
+    for environment in children
+        .iter()
+        .filter(|record| record.record_type == records::ENVIRONMENT)
+    {
+        for collection in walk.children(environment, 3)? {
+            if collection.record_type == records::FONT_COLLECTION && collection.reference == 25 {
+                let mut face = None;
+                for item in walk.children(&collection, 4)? {
+                    if item.record_type == records::FONT {
+                        face = walk
+                            .children(&item, 5)?
+                            .into_iter()
+                            .find(|atom| atom.record_type == records::FONT_ATOM)
+                            .and_then(|atom| atom.payload.get(28..60));
+                    } else if item.record_type == records::COLLECTION_INDEX
+                        && let Some(name) = face.take()
+                        && let Ok(index) = u16::try_from(item.reference)
+                    {
+                        text.font(index, name);
+                    }
+                }
+            } else if collection.record_type == records::PICTURE_COLLECTION {
+                pictures += walk
+                    .children(&collection, 4)?
+                    .iter()
+                    .filter(|record| record.record_type == records::PICTURE)
+                    .count();
+            }
+        }
+    }
     let list = children
         .iter()
         .find(|record| {
@@ -911,6 +972,12 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
         .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
         .ok_or_else(|| records::corrupt(list.offset, "the slide list holds no count"))?;
     let mut slides = Vec::new();
+    if entries
+        .iter()
+        .any(|r| r.record_type == records::SLIDE && !r.is_container())
+    {
+        return Err(records::corrupt(list.offset, "slide is not a container"));
+    }
     for record in entries
         .iter()
         .filter(|record| record.record_type == records::SLIDE && record.is_container())
@@ -926,21 +993,6 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
             list.offset,
             "the slide list count does not match its slides",
         ));
-    }
-    let mut pictures = 0_usize;
-    for environment in children
-        .iter()
-        .filter(|record| record.record_type == records::ENVIRONMENT)
-    {
-        for collection in walk.children(environment, 3)? {
-            if collection.record_type == records::PICTURE_COLLECTION {
-                pictures += walk
-                    .children(&collection, 4)?
-                    .iter()
-                    .filter(|record| record.record_type == records::PICTURE)
-                    .count();
-            }
-        }
     }
     Ok(Deck {
         slide_size,
@@ -995,6 +1047,12 @@ impl Page {
         depth: usize,
         text: &mut Decoder,
     ) -> Result<()> {
+        if !drawing.is_container() {
+            return Err(records::corrupt(
+                drawing.offset,
+                "drawing is not a container",
+            ));
+        }
         for shape in walk.children(drawing, depth)? {
             match shape.record_type {
                 records::LIST_COUNT => {},
@@ -1015,6 +1073,9 @@ impl Page {
                         self.texts.push(shape_text);
                     }
                 },
+                records::SHAPE | records::PLACEHOLDER | records::GROUP => {
+                    return Err(records::corrupt(shape.offset, "shape is not a container"));
+                },
                 _ => self.shapes += 1,
             }
         }
@@ -1030,7 +1091,7 @@ fn read_shape_text<'a>(
     text: &mut Decoder,
 ) -> Result<Option<ShapeText>> {
     let children = walk.children(shape, depth)?;
-    let Some(characters) = find_characters(walk, &children, depth + 1)? else {
+    let Some(characters) = find_characters(walk, &children, depth + 1, text)? else {
         return Ok(None);
     };
     let placement = (shape.record_type == records::PLACEHOLDER)
@@ -1050,17 +1111,12 @@ fn read_shape_text<'a>(
         .iter()
         .find(|record| record.record_type == records::SHAPE_BOUNDS)
         .and_then(|atom| read_bounds(atom.payload));
-    let decoded = text.decode(characters);
-    let text = decoded
-        .trim_end_matches(['\r', '\0'])
-        .chars()
-        .map(|character| if character == '\r' { '\n' } else { character })
-        .collect();
     Ok(Some(ShapeText {
         role,
         placement,
         bounds,
-        text,
+        text: characters.text,
+        runs: characters.runs,
     }))
 }
 
@@ -1074,30 +1130,35 @@ fn find_characters<'a>(
     walk: &mut Walk<'a>,
     children: &[Record<'a>],
     depth: usize,
-) -> Result<Option<&'a [u8]>> {
-    let Some(text) = children
+    decoder: &mut Decoder,
+) -> Result<Option<RichText>> {
+    let mut result = None;
+    for text in children
         .iter()
-        .find(|record| record.record_type == records::TEXT && record.is_container())
-    else {
-        return Ok(None);
-    };
-    for body in walk.children(text, depth)? {
-        if !records::TEXT_BODIES.contains(&body.record_type) {
-            continue;
+        .filter(|record| record.record_type == records::TEXT)
+    {
+        if !text.is_container() {
+            return Err(records::corrupt(text.offset, "text is not a container"));
         }
-        for runs in walk.children(&body, depth + 1)? {
-            if runs.record_type != records::TEXT_RUNS {
+        for body in walk.children(text, depth)? {
+            if !records::TEXT_BODIES.contains(&body.record_type) {
                 continue;
             }
-            let characters = walk
-                .children(&runs, depth + 2)?
-                .into_iter()
-                .find(|record| record.record_type == records::TEXT_CHARS)
-                .map(|record| record.payload);
-            return Ok(characters);
+            for runs in walk.children(&body, depth + 1)? {
+                if runs.record_type != records::TEXT_RUNS {
+                    continue;
+                }
+                if result.is_some() || !runs.is_container() {
+                    return Err(records::corrupt(
+                        runs.offset,
+                        "invalid or duplicate text runs",
+                    ));
+                }
+                result = runs::read(walk, &runs, depth + 2, decoder)?;
+            }
         }
     }
-    Ok(None)
+    Ok(result)
 }
 
 /// The rectangle of a shape-bounds atom, when its edges are ordered.
