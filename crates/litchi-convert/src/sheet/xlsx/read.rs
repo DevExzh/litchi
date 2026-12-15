@@ -1067,6 +1067,7 @@ fn read_names(
             comment: name.comment.clone(),
             formula,
         });
+        recorder.published_name(index, workbook.names.len());
     }
     Ok(bindings)
 }

@@ -69,7 +69,9 @@ pub(super) fn write_names(
     }
     let mut opened = false;
     for (index, name) in scoped {
-        let location = Location::DefinedName { index };
+        let location = Location::DefinedName {
+            index: rec.name_ordinal(index),
+        };
         if owners.get(name.name.as_str()) != Some(&index) {
             rec.dropped(Category::DefinedNames, location, Reason::NotRepresentable)?;
             continue;

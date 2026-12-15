@@ -829,6 +829,10 @@ pub(crate) struct Recorder<'options> {
     // identify the source document's rule positions.
     #[cfg(feature = "sheet")]
     rule_positions: BTreeMap<(usize, Category), Vec<usize>>,
+    // Each projected name, including a generated alias, belongs to a
+    // declaration in the original workbook.
+    #[cfg(feature = "sheet")]
+    name_positions: Option<Vec<usize>>,
     options: &'options Options,
     report: Report,
     // Package relationships can provide a fallback finding when a sheet
@@ -880,6 +884,8 @@ impl<'options> Recorder<'options> {
             report: Report::new(),
             #[cfg(feature = "sheet")]
             rule_positions: Default::default(),
+            #[cfg(feature = "sheet")]
+            name_positions: None,
             #[cfg(feature = "ods")]
             dropped_categories: None,
         }
@@ -891,8 +897,45 @@ impl<'options> Recorder<'options> {
     }
 
     #[cfg(feature = "ods")]
-    pub(crate) fn track_dropped_categories(&mut self) {
+    pub(crate) fn track_ods_sources(&mut self) {
         self.dropped_categories = Some(Default::default());
+        self.name_positions = Some(Vec::new());
+    }
+
+    /// The strict pass reuses the projected workbook with a fresh loss budget.
+    #[cfg(feature = "ods")]
+    pub(crate) fn ods_recheck(&mut self) -> Self {
+        let mut checked = Self::new(self.options);
+        checked.dropped_categories = Some(Default::default());
+        checked.name_positions = self.name_positions.take();
+        checked
+    }
+
+    /// Attribute every declaration and alias just appended to the same input name.
+    #[cfg(feature = "sheet")]
+    pub(crate) fn published_name(&mut self, source: usize, total: usize) {
+        if let Some(positions) = &mut self.name_positions {
+            positions.resize(total, source);
+        }
+    }
+
+    #[cfg(feature = "sheet")]
+    pub(crate) fn name_ordinal(&self, index: usize) -> usize {
+        self.name_positions
+            .as_ref()
+            .map_or(index, |indices| indices[index])
+    }
+
+    #[cfg(feature = "sheet")]
+    pub(crate) fn filter_names(&mut self, unavailable: &std::collections::HashSet<usize>) {
+        if let Some(positions) = &mut self.name_positions {
+            let mut ordinal = 0;
+            positions.retain(|_| {
+                let keep = !unavailable.contains(&ordinal);
+                ordinal += 1;
+                keep
+            });
+        }
     }
 
     /// A package-wide fallback must not duplicate a detailed loss, even
@@ -1079,7 +1122,7 @@ mod tests {
     fn a_package_fallback_respects_detailed_losses_omitted_from_the_report() {
         let options = Options::new().limits(Limits::new().max_findings(0));
         let mut recorder = Recorder::new(&options);
-        recorder.track_dropped_categories();
+        recorder.track_ods_sources();
         recorder
             .dropped(
                 Category::Charts,

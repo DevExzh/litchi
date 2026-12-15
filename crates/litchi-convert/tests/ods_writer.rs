@@ -444,3 +444,42 @@ fn case_distinct_criteria_names_survive_both_scopes_and_orders() {
         }
     }
 }
+
+#[test]
+fn name_findings_identify_source_declarations_after_aliases_and_omissions() {
+    use litchi_convert::{Category, Location, Reason};
+    for omitted in [false, true] {
+        let input = criteria_workbook(|builtin, user| {
+            let mut records = Vec::new();
+            if omitted {
+                // A declaration without formula tokens is omitted by the XLS reader.
+                let mut empty = user[..19].to_vec();
+                empty.extend_from_slice(b"NoBodyXY");
+                empty[2] = (empty.len() - 4) as u8;
+                empty[8] = 0;
+                records.push(empty);
+            }
+            records.extend([builtin.clone(), user.clone()]);
+            let (mut global, mut range) = (user, builtin);
+            global[12] = 0;
+            range[12] = 0;
+            records.extend([global, range]);
+            records
+        });
+        let converted = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+        let mut collisions = Vec::new();
+        let first = usize::from(omitted);
+        for finding in converted.report.findings() {
+            if let Location::DefinedName { index } = finding.location {
+                assert!(index < first + 4, "{finding:?}");
+                if finding.category == Category::DefinedNames
+                    && finding.reason == Reason::NotRepresentable
+                {
+                    collisions.push(index);
+                }
+            }
+        }
+        collisions.sort_unstable();
+        assert_eq!(collisions, [first, first + 3]);
+    }
+}
