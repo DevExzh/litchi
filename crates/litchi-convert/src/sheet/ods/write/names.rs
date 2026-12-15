@@ -54,7 +54,7 @@ pub(super) fn write_names(
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     // Excel has separate built-in and user namespaces. ODF has a single
-    // namespace per scope, so the user declaration wins in either order.
+    // namespace per scope and exact spelling, so the user declaration wins in either order.
     let scoped = book
         .names
         .iter()
@@ -62,7 +62,7 @@ pub(super) fn write_names(
         .filter(|(_, n)| n.scope == scope);
     let mut owners = std::collections::BTreeMap::new();
     for (index, name) in scoped.clone() {
-        let owner = owners.entry(name.name.to_lowercase()).or_insert(index);
+        let owner = owners.entry(name.name.as_str()).or_insert(index);
         if name.builtin.is_none() && book.names[*owner].builtin.is_some() {
             *owner = index;
         }
@@ -70,7 +70,7 @@ pub(super) fn write_names(
     let mut opened = false;
     for (index, name) in scoped {
         let location = Location::DefinedName { index };
-        if owners.get(&name.name.to_lowercase()) != Some(&index) {
+        if owners.get(name.name.as_str()) != Some(&index) {
             rec.dropped(Category::DefinedNames, location, Reason::NotRepresentable)?;
             continue;
         }

@@ -364,3 +364,83 @@ fn builtin_criteria_does_not_replace_the_user_defined_name() {
             ))
     );
 }
+
+// Replace the two BIFF Lbl records in this workbook, keeping both sheet
+// offsets current when a test adds more declarations.
+fn criteria_workbook(project: impl FnOnce(Vec<u8>, Vec<u8>) -> Vec<Vec<u8>>) -> Vec<u8> {
+    use std::io::Cursor;
+
+    let input = include_bytes!("../../../test-data/biff8/builtin-and-user-name.xls");
+    let mut source =
+        litchi_cfb::OleFile::open(Cursor::new(input.as_slice()), Default::default()).unwrap();
+    let mut stream = source.open_stream(&["Workbook"]).unwrap();
+    let mut offsets = Vec::new();
+    let mut names = Vec::new();
+    let mut start = 0;
+    while names.len() < 2 {
+        let id = u16::from_le_bytes(stream[start..start + 2].try_into().unwrap());
+        let length = u16::from_le_bytes(stream[start + 2..start + 4].try_into().unwrap()) as usize;
+        let end = start + 4 + length;
+        match id {
+            0x85 => offsets.push(start + 4),
+            0x18 => names.push(start..end),
+            _ => {},
+        }
+        start = end;
+    }
+    assert_eq!(names[0].end, names[1].start);
+    let replacement = project(
+        stream[names[0].clone()].to_vec(),
+        stream[names[1].clone()].to_vec(),
+    )
+    .concat();
+    let span = names[0].start..names[1].end;
+    let extra = u32::try_from(replacement.len() - span.len()).unwrap();
+    for offset in offsets {
+        let bytes = &mut stream[offset..offset + 4];
+        let value = u32::from_le_bytes(bytes.try_into().unwrap());
+        bytes.copy_from_slice(&(value + extra).to_le_bytes());
+    }
+    stream.splice(span, replacement);
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer.create_stream_owned(&["Workbook"], stream).unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+#[test]
+fn case_distinct_criteria_names_survive_both_scopes_and_orders() {
+    for global in [false, true] {
+        for reverse in [false, true] {
+            let input = criteria_workbook(|mut builtin, mut user| {
+                user[19] = b'c';
+                if global {
+                    builtin[12] = 0;
+                    user[12] = 0;
+                }
+                if reverse {
+                    vec![user, builtin]
+                } else {
+                    vec![builtin, user]
+                }
+            });
+            let converted = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+            let workbook = litchi_ods::Package::from_bytes(&converted.output)
+                .unwrap()
+                .workbook()
+                .unwrap();
+            let scope = (!global).then_some("Data");
+            assert!(
+                workbook
+                    .ranges()
+                    .any(|n| n.name == "Criteria" && n.scope.sheet_name() == scope)
+            );
+            assert!(
+                workbook
+                    .expressions()
+                    .any(|n| n.name == "criteria" && n.scope.sheet_name() == scope)
+            );
+        }
+    }
+}
