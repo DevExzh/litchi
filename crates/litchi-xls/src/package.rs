@@ -438,7 +438,7 @@ impl Package {
             unreadable_stream(|path| ole_file.check_stream_readable(path)),
             || ole_file.readable_metadata(),
         )?;
-        let reader = match RawReader::from_ole_file_or_password_required(ole_file, options) {
+        let reader = match RawReader::from_memory(ole_file, options) {
             Ok(Ok(reader)) => reader,
             Ok(Err(ole_file)) => return Ok(Err(ole_file)),
             Err(error) => return Err(Error::Reader(error)),
@@ -463,7 +463,8 @@ impl Package {
             unreadable_stream(|path| ole_file.check_stream_readable(path)),
             || ole_file.readable_metadata(),
         )?;
-        let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
+        let reader = RawReader::from_memory(ole_file, options)?
+            .map_err(|_| ReaderError::PasswordRequired)?;
         Self::from_reader_parts(reader, options, metadata, unreadable, signed)
     }
 
@@ -534,7 +535,8 @@ impl Package {
             unreadable_stream(|path| ole_file.check_stream_readable(path)),
             || ole_file.readable_metadata(),
         )?;
-        let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
+        let reader = RawReader::from_memory(ole_file, options)?
+            .map_err(|_| ReaderError::PasswordRequired)?;
         Self::from_reader_parts(reader, options, metadata, unreadable, signed)
     }
 
