@@ -2597,3 +2597,36 @@ fn excel_binary_links_are_writable_by_set_and_batch() {
     assert_eq!(properties["link"], "https://example.org/report");
     assert_eq!(properties["tooltip"], "Report");
 }
+
+#[test]
+fn blank_ppt_slide_refusal_explains_the_drawing_conflict() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("conflict.ppt");
+    let mut bytes = std::fs::read(fixture("ole/ppt/SampleShow.ppt")).unwrap();
+    // Give the first OfficeArtFDG the ID that the drawing group will
+    // allocate to the new slide, without changing the cluster table.
+    let header = [0x10, 0, 0x08, 0xf0, 8, 0, 0, 0];
+    let pos = bytes
+        .windows(header.len())
+        .position(|w| w == header)
+        .unwrap();
+    bytes[pos] = 0x70;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let file = litchi_ops::open(&path).unwrap();
+    let error = file
+        .add("/", litchi_ops::NewNode::wire("slide"))
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(
+        error.message().contains("shape identifier clusters"),
+        "{error}"
+    );
+
+    let run = expect(5, ["add", arg(&path), "/", "--type", "slide", "--json"]);
+    let json: Value = serde_json::from_str(&run.stderr).unwrap();
+    assert_eq!(json["code"], "unsupported_capability");
+    assert_eq!(json["error"], error.message());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
