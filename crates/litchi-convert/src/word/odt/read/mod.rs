@@ -206,6 +206,7 @@ struct Reader<'a, 'r, 'o> {
     rec: &'r mut Recorder<'o>,
     package: Option<&'a litchi_odt::Document>,
     styles: styles::Catalog<'a>,
+    value_styles: litchi_odt::elements::text::ValueStyles,
     list_defs: HashMap<&'a str, usize>,
     outline: Option<Element<'a>>,
     outline_position: Option<ListPosition>,
@@ -257,6 +258,13 @@ fn lower<'a>(
     let body = child(content.root_element(), OFFICENS, "body")
         .and_then(|b| child(b, OFFICENS, "text"))
         .ok_or_else(|| invalid("missing office:text"))?;
+    let xml = content.root_element().document().input_text();
+    if xml.contains(":date-value") || xml.contains(":value=") {
+        reader.value_styles = litchi_odt::elements::text::ValueStyles::from_xml(
+            xml,
+            styles.map(|part| part.root_element().document().input_text()),
+        );
+    }
     reader.doc.body = reader.blocks(body, None)?;
     reader.sections()?;
     if !reader.bookmark_ids.is_empty() {
@@ -292,6 +300,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             rec,
             package,
             styles: styles::Catalog::default(),
+            value_styles: Default::default(),
             list_defs: HashMap::new(),
             outline: None,
             outline_position: None,

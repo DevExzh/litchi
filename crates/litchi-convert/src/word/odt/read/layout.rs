@@ -784,6 +784,22 @@ impl<'a> Reader<'a, '_, '_> {
                                     self.budget.reserve(&mut cell.blocks, 1)?;
                                     cell.blocks.push(Block::Paragraph(Paragraph::default()));
                                 }
+                                if let [Block::Paragraph(p)] = cell.blocks.as_mut_slice()
+                                    && p.inlines.is_empty()
+                                    && let Some(style) = c.raw.attribute((TABLENS, "style-name"))
+                                    && let Some(kind) = c.raw.attribute((OFFICENS, "value-type"))
+                                    && let Some(raw) = c.raw.attribute((
+                                        OFFICENS,
+                                        if kind == "date" {
+                                            "date-value"
+                                        } else {
+                                            "value"
+                                        },
+                                    ))
+                                    && let Some(value) = self.value_styles.cell(style, kind, raw)
+                                {
+                                    self.budget.text(&mut p.inlines, &value, &p.mark)?;
+                                }
                                 row.cells.push(cell);
                             } else {
                                 self.loss(Category::Tables)?;

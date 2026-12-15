@@ -62,3 +62,36 @@ fn docx_keeps_nested_caption_and_table_text_in_the_frame_story() {
     );
     assert_eq!(text.matches("Nested caption").count(), 1);
 }
+
+#[test]
+fn docx_keeps_the_display_of_uncached_fixed_dates_and_numeric_cells() {
+    let pkg = to_docx(include_bytes!(
+        "../../../test-data/odf/odt/uncached-values.fodt"
+    ));
+    let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
+    use litchi_docx::compose::{Block, Inline};
+    let [Block::Paragraph(p), Block::Table(table), ..] = &doc.body[..] else {
+        panic!("expected a date and a table")
+    };
+    let text = |p: &litchi_docx::compose::Paragraph| {
+        p.inlines
+            .iter()
+            .filter_map(|i| match i {
+                Inline::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>()
+    };
+    assert_eq!(text(p), "Day 2025-04-06");
+    let cells = table.rows[0]
+        .cells
+        .iter()
+        .map(|cell| {
+            let Block::Paragraph(p) = &cell.blocks[0] else {
+                panic!("expected a value")
+            };
+            text(p)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cells, ["9,876.50", "12.5%"]);
+}

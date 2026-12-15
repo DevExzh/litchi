@@ -5,12 +5,9 @@
 
 mod codec;
 mod labels;
-pub use labels::ListLabel;
-pub(crate) use labels::Numbering;
 mod model;
 mod validation;
 mod values;
-pub(crate) use values::display_source;
 
 use super::element::{Element, ElementBase, try_owned_string, try_prefixed_name};
 use litchi_core::{Error, Result, SequentialTextWriter, TextObjectKind, TextOutputError};
@@ -24,7 +21,11 @@ use quick_xml::reader::{NsReader, Reader};
 use std::{collections::VecDeque, io::Write};
 
 pub use codec::Elements;
+pub use labels::ListLabel;
+pub(crate) use labels::Numbering;
 pub use model::{Block, Kind, LinkActuate, LinkShow};
+pub use values::ValueStyles;
+pub(crate) use values::display_source;
 
 /// Compatibility facade for the historic text-element collection name.
 pub type TextElements = Elements;

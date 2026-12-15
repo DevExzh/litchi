@@ -25,13 +25,45 @@ enum Part {
     Day(bool),
 }
 
+/// Simple numeric and date styles for reconstructing missing displays.
+/// Unsupported formats and locales yield no substitute for cached content.
 #[derive(Default)]
-struct Styles {
+pub struct ValueStyles {
     formats: HashMap<String, Vec<Part>>,
     cells: HashMap<String, String>,
 }
 
-impl Styles {
+impl ValueStyles {
+    /// Read supported declarations from packaged content and optional styles,
+    /// or from a flat document. Automatic styles take precedence.
+    #[must_use]
+    pub fn from_xml(content: &str, styles: Option<&str>) -> Self {
+        let mut catalog = Self::default();
+        if let Some(styles) = styles {
+            catalog.read(styles);
+        }
+        catalog.read(content);
+        catalog
+    }
+
+    /// Format the stored ISO date of a fixed field using its data style.
+    #[must_use]
+    pub fn date(&self, data_style: &str, value: &str) -> Option<String> {
+        self.render(data_style, value, true)
+    }
+
+    /// Format an office value using a named table-cell style. The value
+    /// type is the cell's `office:value-type` attribute.
+    #[must_use]
+    pub fn cell(&self, style: &str, value_type: &str, value: &str) -> Option<String> {
+        let data_style = self.cells.get(style)?;
+        match value_type {
+            "date" => self.date(data_style, value),
+            "float" | "percentage" => self.render(data_style, value, false),
+            _ => None,
+        }
+    }
+
     fn read(&mut self, xml: &str) {
         let mut r = NsReader::from_str(xml);
         r.config_mut().expand_empty_elements = true;
@@ -39,6 +71,9 @@ impl Styles {
         let mut parts = Vec::new();
         let mut literal = false;
         while let Ok(ev) = r.read_event() {
+            if self.cells.len() + self.formats.len() >= crate::list_style::MAX_STYLES {
+                break;
+            }
             match ev {
                 Event::Start(e) => {
                     let ns = r.resolver().resolve_element(e.name()).0;
@@ -133,20 +168,22 @@ impl Styles {
                 return None;
             }
             // Field styles are referenced directly on the field.
-            return self.render(
+            return self.date(
                 &attr(reader, e, STYLE_NAMESPACE, b"data-style-name")?,
                 &value(b"date-value")?,
-                true,
             );
         }
-        let style = self
-            .cells
-            .get(&attr(reader, e, TABLENS.as_bytes(), b"style-name")?)?;
-        match value(b"value-type")?.as_str() {
-            "date" => self.render(style, &value(b"date-value")?, true),
-            "float" | "percentage" => self.render(style, &value(b"value")?, false),
-            _ => None,
-        }
+        let kind = value(b"value-type")?;
+        let raw = if kind == "date" {
+            value(b"date-value")?
+        } else {
+            value(b"value")?
+        };
+        self.cell(
+            &attr(reader, e, TABLENS.as_bytes(), b"style-name")?,
+            &kind,
+            &raw,
+        )
     }
 
     fn render(&self, style: &str, raw: &str, date: bool) -> Option<String> {
@@ -192,7 +229,7 @@ impl Styles {
                     let mut n: f64 = raw.parse().ok()?;
                     if parts
                         .iter()
-                        .any(|p| matches!(p,Part::Literal(s) if s.contains('%')))
+                        .any(|p| matches!(p, Part::Literal(s) if s.contains('%')))
                     {
                         n *= 100.0;
                     }
@@ -258,11 +295,7 @@ pub(crate) fn display_source<'a>(xml: &'a str, styles: Option<&str>) -> Cow<'a, 
     {
         return Cow::Borrowed(xml);
     }
-    let mut catalog = Styles::default();
-    if let Some(styles) = styles {
-        catalog.read(styles);
-    }
-    catalog.read(xml);
+    let catalog = ValueStyles::from_xml(xml, styles);
     if catalog.formats.is_empty() {
         return Cow::Borrowed(xml);
     }

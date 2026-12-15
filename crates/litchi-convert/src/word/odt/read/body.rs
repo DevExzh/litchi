@@ -393,6 +393,25 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
                 (TEXTNS, name) => {
+                    // A fixed date without cached text must not become a
+                    // dynamic DATE field that shows the day of the export.
+                    if name == "date"
+                        && !n.has_children()
+                        && matches!(n.raw.attribute((TEXTNS, "fixed")), Some("true" | "1"))
+                        && let Some(style) = n.raw.attribute((STYLENS, "data-style-name"))
+                        && let Some(raw) = n.raw.attribute((TEXTNS, "date-value"))
+                        && let Some(value) = self.value_styles.date(style, raw)
+                    {
+                        n.consume();
+                        self.rec.degraded(
+                            Category::Fields,
+                            self.location(),
+                            Reason::FlattenedToText,
+                        )?;
+                        line.flush(&mut self.budget)?;
+                        line.text(&value, &props, &mut self.budget)?;
+                        continue;
+                    }
                     let quoted =
                         |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
                     let code = match name {
