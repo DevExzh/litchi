@@ -401,15 +401,21 @@ impl ListIds {
 }
 
 #[derive(Default)]
-struct Story {
-    headings: ListCounters,
-    in_note: bool,
-    first_note_block: bool,
+struct ListHistory {
     // Slot zero is reused by anonymous top-level lists. Only sequences
     // addressable through an ID need to outlive the next unrelated list.
     instances: Vec<ListCounters>,
     ids: ListIds,
     previous: Option<(usize, usize)>,
+}
+
+#[derive(Default)]
+struct Story {
+    headings: ListCounters,
+    in_note: bool,
+    first_note_block: bool,
+    lists: ListHistory,
+    notes: Option<ListHistory>,
     active: Vec<Active>,
     header: Option<usize>,
 }
@@ -826,7 +832,10 @@ impl<'a> Numbering<'a> {
         if self.suspended.last().is_some_and(|(d, _)| *d == depth)
             && let Some((_, outer)) = self.suspended.pop()
         {
-            self.story = outer;
+            let completed = std::mem::replace(&mut self.story, outer);
+            if completed.in_note {
+                self.story.notes = Some(completed.lists);
+            }
         }
     }
 
@@ -865,7 +874,7 @@ impl<'a> Numbering<'a> {
                 let style = if let Some(style) = style {
                     style
                 } else {
-                    self.story.previous = None;
+                    self.story.lists.previous = None;
                     self.catalog.default_list?
                 };
                 let story = &mut self.story;
@@ -877,7 +886,7 @@ impl<'a> Numbering<'a> {
                 let previous = if attrs.resume == Some(false) {
                     None
                 } else {
-                    reference.and_then(|v| story.ids.lookup(v.trim_start_matches('#')))
+                    reference.and_then(|v| story.lists.ids.lookup(v.trim_start_matches('#')))
                 };
                 let instance = if let Some(parent) = parent {
                     let i = parent.instance;
@@ -887,7 +896,7 @@ impl<'a> Numbering<'a> {
                     if parent.item.is_some() {
                         story.active.last_mut()?.item = None;
                     } else if attrs.resume != Some(true) {
-                        story.instances[i].reset(level);
+                        story.lists.instances[i].reset(level);
                     }
                     i
                 } else {
@@ -899,13 +908,19 @@ impl<'a> Numbering<'a> {
                         && reference.is_none()
                         && let Some((_, outer)) = self.suspended.last_mut()
                     {
-                        outer.previous = None;
+                        outer.lists.previous = None;
                     }
-                    if story.instances.is_empty() {
-                        story.instances.push(ListCounters::default());
+                    if attrs.resume != Some(true)
+                        && let Some(notes) = &mut story.notes
+                    {
+                        notes.previous = None;
+                    }
+                    if story.lists.instances.is_empty() {
+                        story.lists.instances.push(ListCounters::default());
                     }
                     let continued = previous.or_else(|| {
                         story
+                            .lists
                             .previous
                             .filter(|(prev, _)| {
                                 *prev == style && attrs.resume == Some(true) && reference.is_none()
@@ -914,28 +929,28 @@ impl<'a> Numbering<'a> {
                     });
                     let i = if continued == Some(0)
                         && attrs.id.is_some()
-                        && story.ids.len() < super::MAX_TEXT_BLOCKS
+                        && story.lists.ids.len() < super::MAX_TEXT_BLOCKS
                     {
-                        let promoted = std::mem::take(&mut story.instances[0]);
-                        story.instances.push(promoted);
-                        story.instances.len() - 1
+                        let promoted = std::mem::take(&mut story.lists.instances[0]);
+                        story.lists.instances.push(promoted);
+                        story.lists.instances.len() - 1
                     } else if let Some(i) = continued {
                         i
-                    } else if attrs.id.is_some() && story.ids.len() < super::MAX_TEXT_BLOCKS {
-                        story.instances.push(ListCounters::default());
-                        story.instances.len() - 1
+                    } else if attrs.id.is_some() && story.lists.ids.len() < super::MAX_TEXT_BLOCKS {
+                        story.lists.instances.push(ListCounters::default());
+                        story.lists.instances.len() - 1
                     } else {
-                        story.instances[0].reset(1);
+                        story.lists.instances[0].reset(1);
                         0
                     };
-                    story.previous = Some((style, i));
+                    story.lists.previous = Some((style, i));
                     i
                 };
                 if let Some(id) = attrs.id
                     && instance != 0
-                    && story.ids.len() < super::MAX_TEXT_BLOCKS
+                    && story.lists.ids.len() < super::MAX_TEXT_BLOCKS
                 {
-                    story.ids.insert(&id, instance);
+                    story.lists.ids.insert(&id, instance);
                 }
                 let item = numbered.then(|| (depth, start(), style));
                 story.active.push(Active {
@@ -950,9 +965,16 @@ impl<'a> Numbering<'a> {
                 self.story.header.get_or_insert(depth);
             },
             b"note-body" => {
-                self.enter_story(depth);
-                self.story.in_note = true;
-                self.story.first_note_block = true;
+                // Keep the note sequence history across citations, including
+                // changes of note class. Paragraph scope stays local.
+                let note = Story {
+                    lists: self.story.notes.take().unwrap_or_default(),
+                    in_note: true,
+                    first_note_block: true,
+                    ..Default::default()
+                };
+                self.suspended
+                    .push((depth, std::mem::replace(&mut self.story, note)));
             },
             b"list-item" => {
                 let a = self
@@ -987,7 +1009,7 @@ impl<'a> Numbering<'a> {
                     return self
                         .catalog
                         .next(
-                            &mut self.story.instances[instance],
+                            &mut self.story.lists.instances[instance],
                             style_id,
                             level,
                             start,
@@ -1086,7 +1108,7 @@ mod tests {
             next(r#"text:list text:style-name="Numeric" text:continue-list="named""#),
             "2."
         );
-        assert_eq!(numbering.story.instances.len(), 2);
+        assert_eq!(numbering.story.lists.instances.len(), 2);
         assert!(
             numbering
                 .story

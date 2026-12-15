@@ -553,3 +553,160 @@ fn note_start_cache_distinguishes_styles_and_ancestor_counters() {
     assert_eq!(defs[4].levels[0].start, 4);
     assert_eq!(defs[4].levels[1].start, 7);
 }
+
+fn note_list(index: usize, attr: &str, inner: &str) -> String {
+    format!(
+        r#"<text:list text:style-name="L" {attr}><text:list-header><text:p>Head{index}</text:p></text:list-header>{inner}</text:list>"#
+    )
+}
+
+fn check_note_continuation(styles: &str, body: &str, first: u32, nested: bool) {
+    use litchi_docx::compose::{Block, Inline};
+    let xml = numbered_source(styles, body);
+    let flat = litchi_odt::flat::Document::from_bytes(xml.as_bytes()).unwrap();
+    let text = flat.text().unwrap();
+    assert!(
+        text.lines().any(|l| l == format!("{first}. N2Alpha")),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(|l| l == format!("{}. N2Beta", first + 1)),
+        "{text}"
+    );
+    if nested {
+        assert!(text.contains("6.6. N2Child\n6.6.vii. N2Deep"), "{text}");
+    }
+    let packed = flat.to_package().unwrap();
+    assert_eq!(packed.document().unwrap().text().unwrap(), text);
+    for bytes in [xml.as_bytes(), packed.to_bytes().unwrap().as_slice()] {
+        let (doc, _) = litchi_docx::compose::read(&to_docx(bytes)).unwrap();
+        let note_start = |name: &str| {
+            let p = doc
+                .footnotes
+                .iter()
+                .chain(&doc.endnotes)
+                .flat_map(|n| &n.blocks)
+                .find_map(|block| {
+                    let Block::Paragraph(p) = block else {
+                        return None;
+                    };
+                    p.inlines
+                        .iter()
+                        .any(|v| matches!(v, Inline::Text { text, .. } if text==name))
+                        .then_some(p)
+                })
+                .unwrap();
+            let num = p.props.numbering.unwrap();
+            let id = num.instance.unwrap();
+            let instance = &doc.numbering.instances[id];
+            assert!(instance.start_overrides.is_empty());
+            let levels = &doc.numbering.definitions[instance.definition].levels;
+            (
+                id,
+                levels[..=usize::from(num.level)]
+                    .iter()
+                    .map(|l| l.start)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (id, starts) = note_start("N2Alpha");
+        assert_ne!(note_start("N1Alpha").0, id);
+        assert_eq!(starts, [first]);
+        if nested {
+            assert_eq!(note_start("N2Child").1, [6, 6]);
+            assert_eq!(note_start("N2Deep").1, [6, 6, 7]);
+        }
+    }
+}
+
+#[test]
+fn implicit_note_continuation_breaks_on_an_independent_body_list_but_ids_survive() {
+    let interrupt = r#"<text:list text:style-name="L"><text:list-item text:start-value="7"><text:p>Body</text:p></text:list-item></text:list>"#;
+    for kind in ["footnote", "endnote"] {
+        let first = numbered_note(
+            kind,
+            1,
+            &note_list(
+                1,
+                r#"xml:id="first""#,
+                "<text:list-item><text:p>N1Alpha</text:p></text:list-item><text:list-item><text:p>N1Beta</text:p></text:list-item>",
+            ),
+        );
+        for (attr, expected, interrupted) in [
+            (r#"text:continue-numbering="true""#, 3, 1),
+            (r#"text:continue-list="first""#, 3, 3),
+            ("", 1, 1),
+        ] {
+            let second = numbered_note(
+                kind,
+                2,
+                &note_list(
+                    2,
+                    attr,
+                    "<text:list-item><text:p>N2Alpha</text:p></text:list-item><text:list-item><text:p>N2Beta</text:p></text:list-item>",
+                ),
+            );
+            for (between, start) in [("", expected), (interrupt, interrupted)] {
+                check_note_continuation(
+                    DECIMAL,
+                    &format!("{first}{between}{second}"),
+                    start,
+                    false,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn completed_note_counters_continue_across_classes_and_seed_nested_starts() {
+    let styles = DECIMAL.replace("</text:list-style>", r#"<text:list-level-style-number text:level="2" text:display-levels="2" style:num-format="1" style:num-suffix="."/><text:list-level-style-number text:level="3" text:display-levels="3" style:num-format="i" style:num-suffix="."/></text:list-style>"#);
+    let resume = r#"text:continue-numbering="true""#;
+    let child = r#"<text:list><text:list-item text:start-value="6"><text:p>N2Child</text:p><text:list><text:list-item text:start-value="7"><text:p>N2Deep</text:p></text:list-item></text:list></text:list-item></text:list>"#;
+    for (kind, other) in [("footnote", "endnote"), ("endnote", "footnote")] {
+        for (first_attr, second_kind, inner) in [
+            (resume, kind, ""),
+            ("", kind, ""),
+            ("", other, ""),
+            (resume, kind, child),
+        ] {
+            let first = numbered_note(
+                kind,
+                1,
+                &note_list(
+                    1,
+                    first_attr,
+                    r#"<text:list-item><text:p>N1Alpha</text:p></text:list-item><text:list-item text:start-value="4"><text:p>N1Beta</text:p></text:list-item><text:list-item><text:p>N1Gamma</text:p></text:list-item>"#,
+                ),
+            );
+            let second = numbered_note(
+                second_kind,
+                2,
+                &note_list(
+                    2,
+                    resume,
+                    &format!(
+                        "<text:list-item><text:p>N2Alpha</text:p>{inner}</text:list-item><text:list-item><text:p>N2Beta</text:p></text:list-item>"
+                    ),
+                ),
+            );
+            let body = format!(
+                r#"<text:list text:style-name="L" xml:id="body"><text:list-item text:start-value="8"><text:p>Before</text:p></text:list-item></text:list>{first}{second}<text:list text:style-name="L" {resume}><text:list-item><text:p>After</text:p></text:list-item></text:list>"#
+            );
+            check_note_continuation(&styles, &body, 6, !inner.is_empty());
+            let source = numbered_source(&styles, &body);
+            let text = litchi_odt::flat::Document::from_bytes(source.as_bytes())
+                .unwrap()
+                .text()
+                .unwrap();
+            assert!(
+                text.ends_with(if first_attr.is_empty() {
+                    "1. After"
+                } else {
+                    "9. After"
+                }),
+                "{text}"
+            );
+        }
+    }
+}
