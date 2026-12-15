@@ -477,6 +477,10 @@
         "height": {
           "type": "length",
           "unit": "twip",
+          "constraint": {
+            "minEmu": 635,
+            "maxEmu": 20116800
+          },
           "add": false,
           "set": true,
           "get": true
@@ -894,6 +898,10 @@
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 635,
+            "maxEmu": 20116800
+          },
           "add": false,
           "set": true,
           "get": true
@@ -901,6 +909,10 @@
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 635,
+            "maxEmu": 20116800
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1332,6 +1344,10 @@
         },
         "pageStart": {
           "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 32767
+          },
           "add": false,
           "set": true,
           "get": true

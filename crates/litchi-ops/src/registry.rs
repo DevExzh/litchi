@@ -256,7 +256,7 @@ impl Constraint {
         }
     }
 
-    fn check(self, value: Scalar<'_>) -> Result<()> {
+    pub(crate) fn check(self, value: Scalar<'_>) -> Result<()> {
         let valid = match (self, value) {
             (Self::None, _) => true,
             (Self::Int { min, max }, Scalar::Int(value)) => min <= value && value <= max,

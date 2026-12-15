@@ -142,13 +142,15 @@ fn scalar<T>(
     value: &PropValue<'_>,
     read: impl for<'s> FnOnce(Scalar<'s>) -> Option<T>,
 ) -> Result<T> {
-    let ty = specs
+    let spec = specs
         .iter()
         .find(|spec| spec.name == key)
-        .map(|spec| spec.ty)
         .ok_or_else(|| invalid(key, "the RTF property has no declared type"))?;
     value
-        .with_coerced(ty, |value| {
+        .with_coerced(spec.ty, |value| {
+            if let Some(scalar) = value {
+                spec.admission.constraint.check(scalar)?;
+            }
             value
                 .and_then(read)
                 .ok_or_else(|| invalid(key, "the RTF property value is out of range"))
@@ -234,10 +236,9 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
             "columns.separator" => SectionValue::ColumnSeparator(boolean(specs, key, value)?),
             "pageStart" => {
                 let start = integer(specs, key, value)?;
-                if !(1..=32767).contains(&start) {
-                    return Err(invalid(key, "RTF page numbers start between 1 and 32767"));
-                }
-                SectionValue::PageStart(start as u16)
+                SectionValue::PageStart(
+                    u16::try_from(start).map_err(|_| invalid(key, "invalid RTF page start"))?,
+                )
             },
             "pageNumFmt" => SectionValue::PageNumberFormat(match value.as_text() {
                 Some("decimal") => PageNumberFormat::Decimal,
@@ -494,16 +495,7 @@ pub(super) fn set_pictures(
     let extent = |key| {
         props
             .get(crate::Key::wire(key))
-            .map(|value| {
-                let length = twips(specs, key, value)?;
-                if !(1..=31680).contains(&length) {
-                    return Err(invalid(
-                        key,
-                        "RTF picture dimensions must be between 1 and 31680 twips",
-                    ));
-                }
-                Ok(length)
-            })
+            .map(|value| twips(specs, key, value))
             .transpose()
     };
     let width = extent("width")?;
@@ -564,14 +556,8 @@ fn row_patch(props: &Props<'_>) -> Result<litchi_rtf::edit::RowPatch> {
     let height = props
         .get(crate::Key::wire("height"))
         .map(|value| {
-            let height = twips(specs, "height", value)?;
-            if !(1..=litchi_rtf::table::MAX_TABLE_GEOMETRY_TWIPS).contains(&height) {
-                return Err(invalid(
-                    "height",
-                    "RTF row height must be between 1 and 31680 twips",
-                ));
-            }
-            Ok(height as u16)
+            u16::try_from(twips(specs, "height", value)?)
+                .map_err(|_| invalid("height", "invalid RTF row height"))
         })
         .transpose()?;
     Ok(litchi_rtf::edit::RowPatch {

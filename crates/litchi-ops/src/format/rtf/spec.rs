@@ -8,7 +8,10 @@ use crate::node::spec::{
 };
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
-use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
+use crate::registry::Constraint;
+use crate::value::{
+    ColorContext, Length, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType,
+};
 
 /// A RTF node kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -629,11 +632,22 @@ pub(crate) const TABLE_PROPS: &[PropSpec] = &[
     prop("cols", ValueType::Int, Access::READ),
 ];
 
+const fn bounded(name: &'static str, ty: ValueType, constraint: Constraint) -> PropSpec {
+    let mut spec = prop(name, ty, READ_SET);
+    spec.admission.constraint = constraint;
+    spec
+}
+
+const DIMENSION: Constraint = Constraint::Length {
+    min: Length::from_twips(1),
+    max: Length::from_twips(31_680),
+};
+
 /// Row properties, in node property-table order.
 pub(crate) const ROW_PROPS: &[PropSpec] = &[
     prop("header", ValueType::Bool, READ_SET),
     prop("cantSplit", ValueType::Bool, READ_SET),
-    prop("height", ValueType::Length(SPACING), READ_SET),
+    bounded("height", ValueType::Length(SPACING), DIMENSION),
 ];
 
 /// Cell properties, in node property-table order.
@@ -676,8 +690,8 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
 
 /// Picture properties: the displayed extent and the native media format.
 pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
-    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET),
-    prop("height", ValueType::Length(LengthSpec::EXTENT), READ_SET),
+    bounded("width", ValueType::Length(LengthSpec::EXTENT), DIMENSION),
+    bounded("height", ValueType::Length(LengthSpec::EXTENT), DIMENSION),
     prop("type", ValueType::Token(&PICTURE_TYPE), Access::READ),
 ];
 
@@ -764,7 +778,14 @@ pub(crate) const SECTION_PROPS: &[PropSpec] = &[
     prop("columns.separator", ValueType::Bool, READ_SET),
     prop("titlePage", ValueType::Bool, READ_SET),
     prop("pageNumFmt", ValueType::Text, READ_SET),
-    prop("pageStart", ValueType::Int, READ_SET),
+    bounded(
+        "pageStart",
+        ValueType::Int,
+        Constraint::Int {
+            min: 1,
+            max: 32_767,
+        },
+    ),
     prop("direction", ValueType::Token(&DIRECTION), READ_SET),
     prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET),
 ];
@@ -1284,8 +1305,7 @@ const fn read_gap(element: &'static str) -> GapSpec {
     }
 }
 
-/// Elements the unified RTF writer sets: main-story paragraphs and runs, and
-/// the text of retained destination stories.
+/// Elements with a writable property on retained RTF sources.
 pub(crate) const SETTABLE: &[&str] = &[
     "p",
     "r",
