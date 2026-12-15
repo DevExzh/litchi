@@ -345,7 +345,7 @@ fn walk(
         let mut data = Vec::new();
         data.try_reserve_exact(amount)
             .map_err(|_error| CaptureError::Allocation { amount })?;
-        fs::File::open(&path)?
+        litchi_core::source::open_regular_file(&path)?
             .take(length.saturating_add(1))
             .read_to_end(&mut data)?;
         if u64::try_from(data.len()).unwrap_or(u64::MAX) != length {

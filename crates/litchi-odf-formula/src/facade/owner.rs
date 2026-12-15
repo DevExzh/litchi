@@ -66,7 +66,7 @@ impl Package {
     ///
     /// As [`Self::open`].
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self, Error> {
-        let file = std::fs::File::open(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_options(file, options)
     }
 

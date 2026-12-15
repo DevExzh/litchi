@@ -135,13 +135,15 @@ fn plan(target: Target, props: &Props<'_>) -> Result<Option<Plan>> {
         if assignment
             .entry
             .prepare(Operation::Set, &assignment.value, |setter, _| {
+                // Layout assignments must reach the guarded editor together.
                 // Lists stage numbering definitions: a barrier.
                 // A hyperlink target changes a relationship, which only the
                 // owning package editor can do: a barrier.
                 Ok(setter.is_text()
                     || matches!(
                         setter,
-                        super::Setter::ParagraphListStyle
+                        super::Setter::TableLayout(_)
+                            | super::Setter::ParagraphListStyle
                             | super::Setter::ParagraphListStart
                             | super::Setter::HyperlinkUrl
                     ))

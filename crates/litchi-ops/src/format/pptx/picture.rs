@@ -14,7 +14,7 @@ use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, v
 use super::{Editable, Nav, Pptx, steps};
 use crate::path::PathArg;
 use crate::registry::Operation;
-use crate::transaction::{Error as TxError, LimitKind, SemanticLimits};
+use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 use crate::{Code, NewNode, Placement, Result};
 use litchi_core::Position;
@@ -23,10 +23,6 @@ use std::sync::Arc;
 
 /// Default picture extent when the caller supplies none: 2in × 1.5in.
 const DEFAULT_EXTENT: (i64, i64) = (1_828_800, 1_371_600);
-
-fn allocation(source: std::collections::TryReserveError) -> crate::Error {
-    crate::Error::from(TxError::Allocation { source })
-}
 
 /// The image content type and file extension of `data`, by signature.
 pub(super) fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
@@ -72,23 +68,9 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
                     .with_property_wire("src")
             });
     }
-    let length = std::fs::metadata(src)
-        .map_err(|source| crate::Error::from(source).with_property_wire("src"))?
-        .len();
-    bound(
-        LimitKind::StagedBytes,
-        usize::try_from(length).unwrap_or(usize::MAX),
-        maximum,
-    )?;
-    use std::io::Read as _;
-    let mut data = Vec::new();
-    data.try_reserve_exact(usize::try_from(length).unwrap_or(0))
-        .map_err(allocation)?;
-    std::fs::File::open(src)
-        .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
-        .map_err(|source| crate::Error::from(source).with_property_wire("src"))?;
-    bound(LimitKind::StagedBytes, data.len(), maximum)?;
-    Ok(data)
+    crate::format::picture_bytes(src, maximum, |size| {
+        bound(LimitKind::StagedBytes, size, maximum)
+    })
 }
 
 impl Pptx {

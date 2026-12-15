@@ -38,7 +38,11 @@ impl Package {
         options: OpenOptions,
     ) -> Result<Self> {
         options.check_owning()?;
-        Self::from_reader_with_password_and_options(std::fs::File::open(path)?, password, options)
+        Self::from_reader_with_password_and_options(
+            litchi_core::source::open_input_file(path)?,
+            password,
+            options,
+        )
     }
 
     /// Open ordinary or encrypted XLSB bytes with a password.

@@ -20,7 +20,7 @@ use crate::path::vocabulary::{self, Vocabulary};
 use crate::registry::Constraint;
 use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
 
-use super::setters::{ParagraphEdge, Setter};
+use super::setters::{LayoutKey, ParagraphEdge, Setter};
 
 /// The element kinds of a DOCX document.
 ///
@@ -841,16 +841,16 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("rowBandSize", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("colBandSize", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("width", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("align", ValueType::Token(&TABLE_ALIGN))),
+    read_set("align", ValueType::Token(&TABLE_ALIGN), Setter::TableLayout(LayoutKey::Align), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("indent", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("cellSpacing", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("layout", ValueType::Token(&TABLE_LAYOUT))),
+    read_set("layout", ValueType::Token(&TABLE_LAYOUT), Setter::TableLayout(LayoutKey::Layout), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("tblLook", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("direction", ValueType::Token(&DIRECTION))),
-    crate::registry::Entry::read(PropSpec::new("padding.top", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("padding.bottom", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("padding.left", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("padding.right", ValueType::Int)),
+    read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
+    read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
+    read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), Constraint::None),
+    read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("firstRow", ValueType::Bool)),
     crate::registry::Entry::read(PropSpec::new("lastRow", ValueType::Bool)),
     crate::registry::Entry::read(PropSpec::new("firstCol", ValueType::Bool)),
@@ -911,14 +911,14 @@ crate::registry::registry! {
     // `width` and `text` seed a new cell (OfficeCLI's
     // `AddCell` honours only these two at add time).
     read_add("width", ValueType::Text, Setter::CellWidth, Constraint::NotEmpty),
-    crate::registry::Entry::read(PropSpec::new("valign", ValueType::Token(&VALIGN))),
+    read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("vmerge", ValueType::Token(&MERGE))),
     crate::registry::Entry::read(PropSpec::new("hmerge", ValueType::Token(&MERGE))),
     crate::registry::Entry::read(PropSpec::new("colspan", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("padding.top", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("padding.bottom", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("padding.left", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("padding.right", ValueType::Int)),
+    read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
+    read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
+    read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), Constraint::None),
+    read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), Constraint::None),
     crate::registry::Entry::read(PropSpec::new("textDirection", ValueType::Token(&TEXT_DIRECTION))),
     crate::registry::Entry::read(PropSpec::new("nowrap", ValueType::Bool)),
     crate::registry::Entry::read(PropSpec::new("hideMark", ValueType::Bool)),

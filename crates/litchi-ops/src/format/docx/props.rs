@@ -1502,6 +1502,93 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
+/// No properties means no layout. Also skip ordinary width-only cells,
+/// but preserve the old warnings for invalid widths, duplicate containers
+/// and other malformed properties even when they cannot contribute a key.
+fn plain_cell(xml: &[u8]) -> bool {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+
+    let mut containers = memchr::memmem::find_iter(xml, b"tcPr");
+    let Some(start) = containers.next() else {
+        return true;
+    };
+    let Some(end) = containers.next() else {
+        return xml[start..].starts_with(b"tcPr/>");
+    };
+    if containers.next().is_some() {
+        return false;
+    }
+    // Look only between the two names. A match in text, a namespace
+    // alias or an unusual spelling can always take the checked path.
+    let Some(inner) = xml[start..end].strip_prefix(b"tcPr>") else {
+        return false;
+    };
+    let Some(close) = memchr::memrchr(b'<', inner) else {
+        return false;
+    };
+    if !inner[close..].starts_with(b"</") {
+        return false;
+    }
+    let content = inner[..close].trim_ascii();
+    if content.is_empty() {
+        return true;
+    }
+    let mut reader = quick_xml::Reader::from_reader(content);
+    // Markup compatibility can expand an empty tag into a start/end pair.
+    let width = match reader.read_event() {
+        Ok(Event::Empty(width)) => width,
+        Ok(Event::Start(width)) if matches!(reader.read_event(), Ok(Event::End(_))) => width,
+        _ => return false,
+    };
+    if width.local_name().as_ref() != b"tcW" || !matches!(reader.read_event(), Ok(Event::Eof)) {
+        return false;
+    }
+    width.checked_attributes().all(|attr| {
+        let Ok(attr) = attr else { return false };
+        let raw = attr.value.as_ref();
+        match attr.key.local_name().as_ref() {
+            b"w" => (1..=18).contains(&raw.len()) && raw.iter().all(u8::is_ascii_digit),
+            b"type" => matches!(raw, b"dxa" | b"auto" | b"nil" | b"pct"),
+            _ => false,
+        }
+    })
+}
+
+impl Node<'_> {
+    /// Only the five direct cell layout keys can follow a table add. Use
+    /// the same projection and key order as the public cell view.
+    pub(crate) fn dump_cell_layout(&self) -> Result<Option<crate::Props<'static>>> {
+        let Value::Cell(source) = &self.value else {
+            return Ok(None);
+        };
+        if plain_cell(source.xml_bytes()) {
+            return Ok(None);
+        }
+        let direct = source.properties()?;
+        require_valid(direct.invalid_properties().next().is_some())?;
+        if direct.vertical_align.is_none() && direct.margins.is_none() {
+            return Ok(None);
+        }
+        let mut props = crate::Props::new();
+        for index in [
+            C_VALIGN,
+            C_PADDING_TOP,
+            C_PADDING_BOTTOM,
+            C_PADDING_LEFT,
+            C_PADDING_RIGHT,
+        ] {
+            let key = crate::Key::wire(CELL_PROPS[index].name);
+            match cell(&direct, index) {
+                Some(NodeValue::Token(value)) => props.push(key, value),
+                Some(NodeValue::Int(value)) => props.push(key, value),
+                _ => {},
+            }
+        }
+        Ok(Some(props))
+    }
+}
+
 const S_TYPE: usize = index_of(SDT_PROPS, "type");
 const S_LOCK: usize = index_of(SDT_PROPS, "lock");
 const S_ALIAS: usize = index_of(SDT_PROPS, "alias");
@@ -1600,6 +1687,33 @@ impl<'f> Project<'f> for Node<'f> {
         match Nav::new(self.docx).children(self, view_kinds(self.kind)) {
             Ok(children) => Children::docx(children),
             Err(error) => Children::failed(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_cell;
+
+    #[test]
+    fn plain_cells_include_expanded_width_tags_but_exclude_layout_and_invalid_values() {
+        for width in [
+            r#"<w:tcW w:w="2160" w:type="dxa"/>"#,
+            r#"<w:tcW w:w="2160" w:type="dxa"></w:tcW>"#,
+            r#"<q:tcW q:type="auto" q:w="0"></q:tcW>"#,
+        ] {
+            let xml = format!("<w:tc><w:tcPr> {width} </w:tcPr><w:p/></w:tc>");
+            assert!(plain_cell(xml.as_bytes()), "{width}");
+        }
+        for properties in [
+            r#"<w:tcW w:w="2160"/><w:vAlign w:val="center"/>"#,
+            r#"<w:tcMar><w:start w:w="-5"/></w:tcMar>"#,
+            r#"<w:tcW w:w="bad"/>"#,
+            r#"<w:tcW w:w="20" w:type="unknown"/>"#,
+            r#"<w:tcW w:w="20"/></w:tcPr><w:tcPr>"#,
+        ] {
+            let xml = format!("<w:tc><w:tcPr>{properties}</w:tcPr><w:p/></w:tc>");
+            assert!(!plain_cell(xml.as_bytes()), "{properties}");
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Byte- and file-level entry points.
 
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 
 use litchi_core::atomic::{self, Overwrite};
@@ -210,9 +210,14 @@ pub fn convert_file(
         let path = path.to_path_buf();
         move |source| Error::Io { path, source }
     };
-    let size = std::fs::metadata(source).map_err(io(source))?.len();
+    let file = litchi_core::source::open_input_file(source).map_err(io(source))?;
+    let size = file.metadata().map_err(io(source))?.len();
     check_limit(LimitKind::InputBytes, size, options)?;
-    let input = std::fs::read(source).map_err(io(source))?;
+    let mut input = Vec::new();
+    file.take(options.limits.max_input_bytes.saturating_add(1))
+        .read_to_end(&mut input)
+        .map_err(io(source))?;
+    check_limit(LimitKind::InputBytes, input.len() as u64, options)?;
     let format = format.map_err(|packaged| refuse_variant(&input, packaged, options))?;
     let macro_options;
     let xlsm = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));

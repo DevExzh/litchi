@@ -14,6 +14,116 @@ mod file;
 #[cfg(any(unix, windows))]
 pub use file::{FileSource, FileVersionPolicy};
 
+/// Open a regular file for positional I/O.
+///
+/// # Errors
+///
+/// Returns the filesystem error or `InvalidInput` for a non-regular file.
+#[doc(hidden)]
+pub fn open_regular_file(path: impl AsRef<std::path::Path>) -> io::Result<std::fs::File> {
+    open_input(path.as_ref(), false)
+}
+
+/// Open a stream reader's input. On Unix an explicit process descriptor
+/// can supply a pipe, including a shell pipeline redirected to stdin.
+///
+/// # Errors
+///
+/// Returns the filesystem error or `InvalidInput` for other special files.
+#[doc(hidden)]
+pub fn open_input_file(path: impl AsRef<std::path::Path>) -> io::Result<std::fs::File> {
+    open_input(path.as_ref(), true)
+}
+
+#[cfg(unix)]
+fn process_descriptor(path: &std::path::Path) -> bool {
+    use std::path::Path;
+
+    path == Path::new("/dev/stdin")
+        || (path
+            .parent()
+            .is_some_and(|p| p == Path::new("/dev/fd") || p == Path::new("/proc/self/fd"))
+            && path
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().iter().all(u8::is_ascii_digit)))
+}
+
+fn open_input(path: &std::path::Path, stream: bool) -> io::Result<std::fs::File> {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Opening a FIFO for reading waits for a writer even before metadata
+        // is available. Check the opened handle so symlinks and pathname
+        // replacement cannot change the object between validation and use.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let opened = options.open(path);
+    #[cfg(target_os = "linux")]
+    if let Err(error) = &opened
+        && error.kind() == io::ErrorKind::WouldBlock
+    {
+        // O_NONBLOCK also refuses a regular file under a write lease. Pin
+        // the object without opening it for I/O, then wait for the lease
+        // on that same, verified regular file.
+        use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+        let pinned = regular_file(
+            std::fs::File::options()
+                .read(true)
+                .custom_flags(libc::O_PATH)
+                .open(path)?,
+        )?;
+        return std::fs::File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    }
+    let file = opened?;
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::FileTypeExt;
+        let kind = file.metadata()?.file_type();
+        if !(kind.is_file() || stream && kind.is_fifo() && process_descriptor(path)) {
+            return Err(non_regular_input());
+        }
+        restore_blocking(&file)?;
+        file
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let _ = stream;
+        regular_file(file)?
+    };
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn restore_blocking(file: &std::fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let fd = file.as_raw_fd();
+    // SAFETY: the borrowed file owns fd throughout both calls. F_GETFL takes
+    // no extra argument and F_SETFL takes the integer status flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn non_regular_input() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "positional filesystem source must be a regular file",
+    )
+}
+
+fn regular_file(file: std::fs::File) -> io::Result<std::fs::File> {
+    if !file.metadata()?.is_file() {
+        return Err(non_regular_input());
+    }
+    Ok(file)
+}
+
 static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Opaque identity and revision for one stable source snapshot.

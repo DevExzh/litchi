@@ -3,7 +3,6 @@
 //! Uses a combined fixed-signature check before invoking format-specific
 //! detectors owned by their leaf crates.
 
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -63,7 +62,7 @@ pub fn detect_file_format_with_tail<P: AsRef<Path>, T: ZipTail>(
     limits: &SourceLimits,
     tail: &T,
 ) -> Option<FileFormat> {
-    let mut file = File::open(path).ok()?;
+    let mut file = litchi_core::source::open_regular_file(path).ok()?;
     detect_format_from_reader_with_tail(&mut file, limits, tail)
 }
 

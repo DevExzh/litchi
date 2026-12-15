@@ -477,7 +477,8 @@ fn payload(args: &cli::Batch, limits: &SourceLimits) -> Result<Vec<u8>> {
     let result = if input.as_os_str() == "-" {
         std::io::stdin().lock().take(bound).read_to_end(&mut bytes)
     } else {
-        std::fs::File::open(input).and_then(|file| file.take(bound).read_to_end(&mut bytes))
+        litchi_core::source::open_input_file(input)
+            .and_then(|file| file.take(bound).read_to_end(&mut bytes))
     };
     result.map_err(|error| {
         let code = if error.kind() == std::io::ErrorKind::NotFound {

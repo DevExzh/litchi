@@ -143,14 +143,7 @@ pub(crate) fn add_part(args: &cli::AddPart, json: bool, out: &mut impl Write) ->
             .data
             .as_ref()
             .ok_or_else(|| missing("a custom part needs --data"))?;
-        let bytes = std::fs::read(data).map_err(|error| {
-            let code = if error.kind() == std::io::ErrorKind::NotFound {
-                Code::FileNotFound
-            } else {
-                Code::IoError
-            };
-            Error::new(code, format!("reading the part data failed: {error}"))
-        })?;
+        let bytes = crate::limits::read_input(data, "part data")?;
         NewPart::new(
             args.content_type
                 .clone()

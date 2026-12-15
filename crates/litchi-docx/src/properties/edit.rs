@@ -31,6 +31,10 @@
 //! the elements edited here are the elements the readers read, and every
 //! splice is checked by reading the result back with those readers.
 
+mod layout;
+
+pub use layout::TableLayoutUpdate;
+
 use std::borrow::Cow;
 
 use litchi_core::xml::ReaderOrigin;
