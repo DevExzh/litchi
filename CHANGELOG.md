@@ -353,6 +353,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XML readers check for duplicate attributes in one pass and keep short name lists inline. OLE and OPC retain distinct `CheckedAttributes` types and `BytesStartExt` traits. Reading OOXML application properties skips the layout used for edits.
 - ODF signature verification avoids copying package entries that need no transformation. Signing APIs and XML template macros remain available with default features disabled.
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
+- Batches of PPTX cell and run formatting reuse the slide data they already read when checking for unchanged values. Namespace lookups no longer walk the whole part when the only other declarations are on extension elements that close earlier.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
   for `ExecutionRequirements` now require `max_depth`. Exhaustive matches on
@@ -688,6 +689,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPTX group edits reject a hyperlink or tooltip combined with a name, position or size change, including in warning mode. Warnings for skipped cell formatting retain the supplied spelling and order.
 - PPTX formatting edits reject competing property blocks, including those hidden by a local namespace binding or a character reference. New typefaces and highlights use the namespace of the selected run properties.
 - PPTX edits to autofit, spacing, outlines, highlights, bullets, cell fills, borders and themes preserve vendor attributes, unknown children, embedded extensions and namespace declarations. If a replacement would discard that content or unexpected text, the whole edit is refused.
+- PPTX formatting replacements accept ordinary gradient and pattern fills and outlines, and picture bullets.
+- PPTX picture replacement changes the displayed image, not an image inside an extension. Text replaced together with formatting, and formatting applied with `find`, is refused when the run's text holds comments or other markup. Legacy and newer formatting properties in one request resolve the same paragraph and run children.
 - Apply extended PPTX formatting separately from text and hyperlink replacements. Replacing text or hyperlinks can discard vendor extensions in the replaced XML. Set picture names when inserting pictures.
 - PPTX text edits and slide insertion and removal retain patch replay on slides with extension markup and manifests with unused namespace declarations. Root metadata stays available when an optional theme exceeds its XML limits.
 - PPTX SmartArt paths keep their original node order when connection numbers contain Unicode whitespace or XML character references. Edits reject ambiguous point identities before changing the diagram.
