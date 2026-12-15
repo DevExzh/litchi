@@ -318,13 +318,70 @@ struct Active {
     item: Option<(usize, Option<u32>, usize)>,
 }
 
+// Writer often gives each continuation a fresh ID and refers only to the
+// preceding one. Keep those aliases in one buffer. An out-of-order reference
+// indexes each older name once, so forks never require a backwards scan.
+#[derive(Default)]
+struct ListIds {
+    indexed: HashMap<Box<str>, usize>,
+    names: String,
+    starts: Vec<usize>,
+    sequence: usize,
+}
+
+impl ListIds {
+    fn len(&self) -> usize {
+        self.indexed.len() + self.starts.len()
+    }
+
+    fn index(&mut self) {
+        let ends = self
+            .starts
+            .iter()
+            .copied()
+            .skip(1)
+            .chain(std::iter::once(self.names.len()));
+        for (&start, end) in self.starts.iter().zip(ends) {
+            self.indexed
+                .insert(self.names[start..end].into(), self.sequence);
+        }
+        self.starts.clear();
+        self.names.clear();
+    }
+
+    fn lookup(&mut self, id: &str) -> Option<usize> {
+        if let Some(&start) = self.starts.last() {
+            if &self.names[start..] == id {
+                return Some(self.sequence);
+            }
+            self.index();
+        }
+        self.indexed.get(id).copied()
+    }
+
+    fn insert(&mut self, id: &str, sequence: usize) {
+        if self.sequence != sequence {
+            self.index();
+            self.sequence = sequence;
+        } else if self
+            .starts
+            .last()
+            .is_some_and(|&start| &self.names[start..] == id)
+        {
+            return;
+        }
+        self.starts.push(self.names.len());
+        self.names.push_str(id);
+    }
+}
+
 #[derive(Default)]
 struct Story {
     headings: ListCounters,
     // Slot zero is reused by anonymous top-level lists. Only sequences
     // addressable through an ID need to outlive the next unrelated list.
     instances: Vec<ListCounters>,
-    ids: HashMap<Box<str>, usize>,
+    ids: ListIds,
     previous: Option<(usize, usize)>,
     active: Vec<Active>,
     header: Option<usize>,
@@ -777,7 +834,7 @@ impl<'a> Numbering<'a> {
                 let previous = if attrs.resume == Some(false) {
                     None
                 } else {
-                    reference.and_then(|v| story.ids.get(v.trim_start_matches('#')).copied())
+                    reference.and_then(|v| story.ids.lookup(v.trim_start_matches('#')))
                 };
                 let instance = if let Some(parent) = parent {
                     let i = parent.instance;
@@ -820,7 +877,7 @@ impl<'a> Numbering<'a> {
                     && instance != 0
                     && story.ids.len() < super::MAX_TEXT_BLOCKS
                 {
-                    story.ids.insert(id.into_owned().into_boxed_str(), instance);
+                    story.ids.insert(&id, instance);
                 }
                 let item = numbered.then(|| (depth, start(), style));
                 story.active.push(Active {
@@ -893,6 +950,22 @@ impl<'a> Numbering<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linear_continuations_only_build_an_index_when_forked() {
+        let mut ids = ListIds::default();
+        for i in 0..1000 {
+            let key = format!("list{i}");
+            ids.insert(&key, 1);
+            assert_eq!(ids.lookup(&key), Some(1));
+        }
+        assert!(ids.indexed.is_empty());
+        assert_eq!(ids.lookup("list19"), Some(1));
+        assert_eq!(ids.indexed.len(), 1000);
+        ids.insert("separate", 2);
+        assert_eq!(ids.lookup("list999"), Some(1));
+        assert_eq!(ids.lookup("separate"), Some(2));
+    }
 
     #[test]
     fn anonymous_lists_reuse_the_inline_counter_without_discarding_a_named_list() {
