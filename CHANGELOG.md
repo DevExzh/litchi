@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_spreadsheet_drawing::shape::read_ignoring_invalid_run_flags` lets editors inspect shapes with malformed bold, italic or underline values. The default shape reader remains strict.
 - XLSX and XLSB edits can move notes, reorder conditional rules, select existing styles, format shapes and chart series, adjust axes, and change picture titles. Picture `anchorMode` can be set only at creation, and series `smooth` is read-only. XLSX also supports sheet visibility and linked data bar colors and axis position.
 - XLSX and XLSB sheets now support editing `header`, `footer` and `orientation`. Conversion between them carries repeating page text and reports landscape print-size differences.
 - With the corresponding OpenDocument features enabled, `litchi-convert` reports `Reason::IndependentSourceVerificationUnavailable` for strict ODS imports and strict conversions to or from ODP.
