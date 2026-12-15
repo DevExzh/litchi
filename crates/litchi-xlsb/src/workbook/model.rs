@@ -24,6 +24,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DrawingLoadPolicy {
     Eager,
+    PreserveRunFlags,
     Skipped,
 }
 
@@ -540,7 +541,7 @@ impl Workbook {
     /// no drawing parts. Those parts remain preserved for lossless publication.
     #[must_use]
     pub const fn drawings_parsed(&self) -> bool {
-        matches!(self.drawing_load_policy, DrawingLoadPolicy::Eager)
+        !matches!(self.drawing_load_policy, DrawingLoadPolicy::Skipped)
     }
 
     /// Look up the drawing inventory of one sheet, selected by zero-based

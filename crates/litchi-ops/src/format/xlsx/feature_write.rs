@@ -18,6 +18,12 @@
 //! adapter is stricter (an unknown CF `type`, a list literal with quotes) it
 //! refuses rather than guesses.
 
+#[cfg(feature = "xlsb")]
+use crate::format::xlsb::appearance;
+#[cfg(not(feature = "xlsb"))]
+#[path = "../xlsx_appearance.rs"]
+mod appearance;
+
 use std::io::Read as _;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -829,7 +835,44 @@ impl Xlsx {
         let mut text = note.text.clone();
         let mut font = NoteFont::default();
         let mut runs = None;
-        for (key, name, arg) in admit(&features::COMMENT_TABLE, Operation::Set, props)? {
+        let admitted = admit(&features::COMMENT_TABLE, Operation::Set, props)?;
+        if let Some((_, key, value)) = admitted
+            .iter()
+            .find(|(key, _, _)| *key == CommentKey::AnchoredTo)
+        {
+            if admitted.len() != 1 {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set anchoredTo separately from other note properties",
+                ));
+            }
+            let sheet_name = super::node::sheet_name(self, sheet);
+            let target = litchi_sheet::note::anchor(&value.text().unwrap_or_default(), sheet_name)
+                .ok_or_else(|| invalid(key, "use a cell path on this sheet such as /Sheet1/C5"))?;
+            let from = litchi_sheet::Cell::from_a1(note.reference.as_str())
+                .map_err(|_| invalid(key, "invalid note cell"))?;
+            appearance::check_staged(
+                props,
+                size_of::<litchi_sheet::Cell>(),
+                limits,
+                FileFormat::Xlsx,
+            )?;
+            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = source.edit_comments_with_options(part_edit_options(
+                &source,
+                limits.max_snapshot_bytes(),
+            ))?;
+            edit.move_note(sheet, from, target).map_err(authored)?;
+            let (after, changed, charge) = split(edit.commit()?);
+            return self.publish_with_limit(
+                source,
+                after,
+                changed,
+                charge,
+                limits.max_snapshot_bytes(),
+            );
+        }
+        for (key, name, arg) in admitted {
             if font.admit(key, name, &arg)? {
                 continue;
             }
@@ -1799,6 +1842,47 @@ impl Xlsx {
         let picture = feature.kind == Kind::Picture;
         // A new image for the picture.
         let mut image = None;
+        let style = if picture {
+            appearance::take(
+                props,
+                &features::PICTURE_TABLE,
+                true,
+                FileFormat::Xlsx,
+                limits,
+            )?
+        } else {
+            appearance::take(
+                props,
+                &features::SHAPE_TABLE,
+                false,
+                FileFormat::Xlsx,
+                limits,
+            )?
+        };
+        if let Some(style) = style {
+            let id = element.id.ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the drawing object has no unique ID",
+                )
+            })?;
+            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = source.edit_drawings_with_options(part_edit_options(
+                &source,
+                limits.max_snapshot_bytes(),
+            ))?;
+            edit.set_appearance(sheet, id, &style).map_err(authored)?;
+            let commit = edit.commit()?;
+            let changed = commit.diagnostics().changed();
+            let charge = commit.patch().retained_bytes();
+            return self.publish_with_limit(
+                source,
+                commit.into_package(),
+                changed,
+                charge,
+                limits.max_snapshot_bytes(),
+            );
+        }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
             admit(&features::PICTURE_TABLE, Operation::Set, props)?
                 .into_iter()
@@ -2605,6 +2689,161 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        if props.iter().any(|(k, _)| {
+            features::CF_TABLE.lookup(k.as_str()).is_some_and(|(_, e)| {
+                matches!(e.spec.name, "axisColor" | "axisPosition" | "negativeColor")
+            })
+        }) {
+            let Data::Cf(cf) = &feature.data else {
+                return Err(error(Code::InternalError, "missing conditional format"));
+            };
+            let id = cf
+                .formatting
+                .rules
+                .first()
+                .and_then(|rule| rule.extension_id.as_deref())
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedCapability,
+                        "the rule has no linked x14 data bar",
+                    )
+                })?;
+            let (mut axis, mut negative, mut position) = (None, None, None);
+            for (key, name, arg) in admit(&features::CF_TABLE, Operation::Set, props)? {
+                match key {
+                    CfKey::NegativeColor | CfKey::AxisColor => {
+                        let Arg::Color(color) = arg else {
+                            return Err(invalid(name, "expected an RGB color"));
+                        };
+                        let crate::value::Base::Rgb(rgb) = color.base() else {
+                            return Err(invalid(name, "expected an RGB color"));
+                        };
+                        if !color.transforms().is_empty() || rgb.alpha() != 255 {
+                            return Err(invalid(name, "expected an opaque RGB color"));
+                        }
+                        let value = Some(xlsx::Rgb::new(rgb.red(), rgb.green(), rgb.blue()));
+                        if key == CfKey::NegativeColor {
+                            negative = value;
+                        } else {
+                            axis = value;
+                        }
+                    },
+                    CfKey::AxisPosition => {
+                        position = Some(match arg.text().as_deref() {
+                            Some("automatic") => xlsx::conditional_formatting::Axis::Automatic,
+                            Some("middle") => xlsx::conditional_formatting::Axis::Middle,
+                            _ => return Err(invalid(name, "expected automatic or middle")),
+                        })
+                    },
+                    _ => {
+                        return Err(error(
+                            Code::InvalidArgument,
+                            "set x14 data-bar styling separately from classic rule properties",
+                        ));
+                    },
+                }
+            }
+            appearance::check_staged(
+                props,
+                size_of_val(&(negative, axis, position)),
+                limits,
+                FileFormat::Xlsx,
+            )?;
+            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
+                &source,
+                limits.max_snapshot_bytes(),
+            ))?;
+            edit.set_data_bar_style(sheet, id, negative, axis, position)
+                .map_err(authored)?;
+            let (after, changed, charge) = split(edit.commit()?);
+            return self.publish_with_limit(
+                source,
+                after,
+                changed,
+                charge,
+                limits.max_snapshot_bytes(),
+            );
+        }
+        if props.iter().any(|(key, _)| {
+            features::CF_TABLE
+                .lookup(key.as_str())
+                .is_some_and(|(_, e)| matches!(e.spec.name, "priority" | "dxfId"))
+        }) {
+            let Data::Cf(cf) = &feature.data else {
+                return Err(error(Code::InternalError, "missing conditional format"));
+            };
+            let rule = cf.formatting.rules.first().ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the conditional format has no rule",
+                )
+            })?;
+            let old = rule
+                .priority
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| invalid("priority", "no usable rule priority"))?;
+            let mut priority = None;
+            let mut style = None;
+            for (key, value) in props.iter() {
+                let (_, entry) = features::CF_TABLE.resolve(key.as_str())?;
+                let name = entry.spec.name;
+                let slot = match name {
+                    "priority" => &mut priority,
+                    "dxfId" => &mut style,
+                    _ => {
+                        return Err(error(
+                            Code::InvalidArgument,
+                            "set the priority and style reference separately from rule content",
+                        ));
+                    },
+                };
+                if value
+                    .as_text()
+                    .is_some_and(|s| !s.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return Err(invalid(name, "expected an unsigned decimal integer"));
+                }
+                entry.prepare(Operation::Set, value, |_, value| {
+                    let Some(Scalar::Int(n)) = value else {
+                        return Err(invalid(name, "expected an integer"));
+                    };
+                    let n =
+                        u32::try_from(n).map_err(|_| invalid(name, "the index is out of range"))?;
+                    if name == "priority" && !(1..=i32::MAX as u32).contains(&n) {
+                        return Err(invalid(
+                            name,
+                            "the priority must be a positive signed integer",
+                        ));
+                    }
+                    if slot.replace(n).is_some() {
+                        return Err(error(Code::InvalidArgument, "duplicate rule assignment"));
+                    }
+                    Ok(())
+                })?;
+            }
+            appearance::check_staged(
+                props,
+                size_of_val(&(priority, style)),
+                limits,
+                FileFormat::Xlsx,
+            )?;
+            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
+                &source,
+                limits.max_snapshot_bytes(),
+            ))?;
+            edit.set_rule_properties(sheet, old, priority, style)
+                .map_err(authored)?;
+            let (after, changed, charge) = split(edit.commit()?);
+            return self.publish_with_limit(
+                source,
+                after,
+                changed,
+                charge,
+                limits.max_snapshot_bytes(),
+            );
+        }
         let request = cf_request(Operation::Set, props)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source.edit_conditional_formats_with_options(part_edit_options(

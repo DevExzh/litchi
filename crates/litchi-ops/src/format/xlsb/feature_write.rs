@@ -19,6 +19,7 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
+use super::appearance;
 use std::sync::OnceLock;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -425,6 +426,167 @@ impl Xlsb {
         ))
     }
 
+    fn set_chart_axes(
+        &self,
+        sheet: usize,
+        item: &super::chart::ChartItem,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        use crate::format::chart::Role;
+        use litchi_drawingml::chart::TitleText;
+        let summary = item.summary()?;
+        let axis = |role| {
+            let mut matches = summary.axes.iter().filter(|axis| axis.role == role);
+            let first = matches.next();
+            first
+                .filter(|a| {
+                    matches.next().is_none()
+                        && summary.axes.iter().filter(|b| b.id == a.id).count() == 1
+                })
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedCapability,
+                        "the chart needs one unambiguous axis of the selected role",
+                    )
+                })
+        };
+        let mut titles = Vec::new();
+        let mut min = None;
+        let mut max = None;
+        let mut interval = None;
+        let mut seen = [false; 5];
+        // majorUnit is admitted and charged by the axis edit below.
+        if !props.iter().any(|(key, _)| key.as_str() == "majorUnit") {
+            appearance::check_staged(props, size_of_val(&titles), limits, FileFormat::Xlsb)?;
+        }
+        for (key, value) in props.iter() {
+            let name = key.as_str();
+            let Some(slot) = ["catTitle", "axisTitle", "axisMin", "axisMax", "majorUnit"]
+                .iter()
+                .position(|&v| v == name)
+            else {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set chart axis properties separately from other chart options",
+                ));
+            };
+            if std::mem::replace(&mut seen[slot], true) {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "duplicate chart axis property",
+                ));
+            }
+            if slot < 2 {
+                let current = axis(if slot == 0 {
+                    Role::Category
+                } else {
+                    Role::Value
+                })?;
+                let next = if value.is_null() {
+                    None
+                } else {
+                    Some(
+                        value
+                            .as_text()
+                            .filter(|s| {
+                                !s.is_empty()
+                                    && !s.chars().any(|c| {
+                                        c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}')
+                                    })
+                            })
+                            .ok_or_else(|| invalid("axisTitle", "expected non-empty label text"))?,
+                    )
+                };
+                if current.title.as_deref() != next {
+                    titles.push((
+                        current.id,
+                        next.map(|t| TitleText::from_string(t.to_owned())),
+                    ));
+                }
+            } else {
+                let current = axis(Role::Value)?;
+                if !current.numeric {
+                    return Err(error(
+                        Code::UnsupportedCapability,
+                        "the chart requires a numeric axis",
+                    ));
+                }
+                if slot == 4 {
+                    if props.len() != 1 {
+                        return Err(error(Code::InvalidArgument, "set majorUnit on its own"));
+                    }
+                    let at = summary
+                        .axes
+                        .iter()
+                        .position(|a| a.id == current.id)
+                        .ok_or_else(|| invalid("majorUnit", "missing axis"))?;
+                    interval = item.part.change(
+                        true,
+                        u32::try_from(at)
+                            .map_err(|_overflow| invalid("majorUnit", "too many axes"))?,
+                        props,
+                        limits,
+                    )?;
+                    continue;
+                }
+                let next = if value.is_null() {
+                    None
+                } else {
+                    Some(
+                        value
+                            .to_string()
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| invalid("axisMin", "expected a finite axis bound"))?,
+                    )
+                };
+                if slot == 2 {
+                    min = Some(next);
+                } else {
+                    max = Some(next);
+                }
+            }
+        }
+        let mut bounds = None;
+        if min.is_some() || max.is_some() {
+            let current = axis(Role::Value)?;
+            let lo = min.unwrap_or(current.min);
+            let hi = max.unwrap_or(current.max);
+            if lo.zip(hi).is_some_and(|(l, h)| l >= h) {
+                return Err(invalid(
+                    "axisMin",
+                    "the axis minimum must be below the maximum",
+                ));
+            }
+            if lo != current.min || hi != current.max {
+                bounds = Some((current.id, lo, hi));
+            }
+        }
+        let base = self.editor_for_write()?;
+        let mut edit = base.edit_drawings_with_options(feature_edit_options!(
+            drawing,
+            limits.max_snapshot_bytes()
+        ))?;
+        if let Some(change) = interval {
+            edit.set_plot(sheet, item.part.digest, &change)
+                .map_err(native)?;
+        } else if !titles.is_empty() || bounds.is_some() {
+            edit.update_matching_chart(sheet, item.part.digest, |editor| {
+                for (id, title) in titles {
+                    editor.set_axis_title(id, title)?;
+                }
+                if let Some((id, lo, hi)) = bounds {
+                    editor.set_axis_range(id, lo, hi)?;
+                }
+                Ok(())
+            })
+            .map_err(authored)?;
+        }
+        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+    }
+
     pub(super) fn try_set_chart(
         &self,
         target: &TargetArg<'_>,
@@ -439,7 +601,7 @@ impl Xlsb {
             .path()
             .steps()
             .last()
-            .is_some_and(|v| matches!(v.name(), "chart" | "axis"))
+            .is_some_and(|v| matches!(v.name(), "chart" | "axis" | "series"))
         {
             return Ok(None);
         }
@@ -447,8 +609,38 @@ impl Xlsb {
         let (item, kind) = match node.item() {
             Item::Chart(c) => (c, Kind::Chart),
             Item::Axis(c) => (c, Kind::Axis),
+            Item::Series(c) => (c, Kind::Series),
             _ => return Ok(None),
         };
+        if kind == Kind::Chart
+            && props.iter().any(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "axisTitle" | "catTitle" | "axisMin" | "axisMax" | "majorUnit"
+                )
+            })
+        {
+            return self
+                .set_chart_axes(node.sheet_position(), item, props, limits)
+                .map(Some);
+        }
+        if kind != Kind::Chart
+            && let Some(change) = item
+                .part
+                .change(kind == Kind::Axis, item.child, props, limits)
+                .map_err(|e| e.with_format(FileFormat::Xlsb))?
+        {
+            let base = self.editor_for_write()?;
+            let mut edit = base.edit_drawings_with_options(feature_edit_options!(
+                drawing,
+                limits.max_snapshot_bytes()
+            ))?;
+            edit.set_plot(node.sheet_position(), item.part.digest, &change)
+                .map_err(native)?;
+            return self
+                .publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+                .map(Some);
+        }
         let mut title = None;
         let mut legend = None;
         let mut min = None;
@@ -618,11 +810,11 @@ impl Xlsb {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        use crate::format::workbook::settings;
         use xlsb::package::chartsheet::{Color as TabColor, ColorType};
-        let (change, rest) = settings::take(props, FileFormat::Xlsb)?;
+        let (change, print, rest) = super::spec::print::take(props, FileFormat::Xlsb)?;
         let Some(c) = change else { return Ok(None) };
         let positions = super::write::resolve_sheet_targets(self, target, limits)?;
+        super::spec::print::check_limits(&print, positions.len(), limits, FileFormat::Xlsb)?;
         let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
         let tab_color = c
             .tab_color
@@ -677,7 +869,11 @@ impl Xlsb {
             limits.max_snapshot_bytes()
         ))?;
         for pos in positions {
-            edit.set(pos.tab, &change).map_err(authored)?;
+            if print.is_empty() {
+                edit.set(pos.tab, &change).map_err(authored)?;
+            } else {
+                edit.set_print_settings(pos.tab, &print).map_err(authored)?;
+            }
             if let Some(areas) = &c.print_area {
                 edit.set_print_areas(pos.tab, areas).map_err(authored)?;
             }
@@ -1214,7 +1410,43 @@ impl Xlsb {
         let mut cell = (note.row, note.col);
         let mut author = note.author.clone();
         let mut text = note.text.clone();
-        for (key, name, arg) in admit(&features::COMMENT_TABLE, Operation::Set, props)? {
+        let admitted = admit(&features::COMMENT_TABLE, Operation::Set, props)?;
+        if let Some((_, key, value)) = admitted
+            .iter()
+            .find(|(key, _, _)| *key == CommentKey::AnchoredTo)
+        {
+            if admitted.len() != 1 {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set anchoredTo separately from other note properties",
+                ));
+            }
+            let catalog = self.catalog()?;
+            let sheet_name = catalog
+                .get(sheet)
+                .ok_or_else(|| error(Code::PathNotFound, "missing worksheet"))?
+                .name();
+            let target = litchi_sheet::note::anchor(&value.text().unwrap_or_default(), sheet_name)
+                .ok_or_else(|| invalid(key, "use a cell path on this sheet such as /Sheet1/C5"))?;
+            let from = litchi_sheet::Cell::from_a1(note.reference.as_str())
+                .map_err(|_| invalid(key, "invalid note cell"))?;
+            appearance::check_staged(
+                props,
+                size_of::<litchi_sheet::Cell>(),
+                limits,
+                FileFormat::Xlsb,
+            )?;
+            let source = self.editor_for_write()?;
+            let mut edit = source
+                .edit_comments_with_options(feature_edit_options!(
+                    comments,
+                    limits.max_snapshot_bytes()
+                ))
+                .map_err(native)?;
+            edit.move_note(sheet, from, target).map_err(authored)?;
+            return publish!(self, edit, limits);
+        }
+        for (key, name, arg) in admitted {
             match key {
                 CommentKey::Ref => cell = check_cell(name, &arg.text().unwrap_or_default())?,
                 CommentKey::Author => author = arg.text().unwrap_or_default(),
@@ -1974,6 +2206,40 @@ impl Xlsb {
         let mut geometry = Geometry::default();
         let (mut flip_h, mut flip_v) = (None, None);
         let picture = feature.kind == Kind::Picture;
+        let style = if picture {
+            appearance::take(
+                props,
+                &features::PICTURE_TABLE,
+                true,
+                FileFormat::Xlsb,
+                limits,
+            )?
+        } else {
+            appearance::take(
+                props,
+                &features::SHAPE_TABLE,
+                false,
+                FileFormat::Xlsb,
+                limits,
+            )?
+        };
+        if let Some(style) = style {
+            let id = element.id.ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the drawing object has no unique ID",
+                )
+            })?;
+            let source = self.editor_for_write()?;
+            let mut edit = source
+                .edit_drawings_with_options(feature_edit_options!(
+                    drawing,
+                    limits.max_snapshot_bytes()
+                ))
+                .map_err(native)?;
+            edit.set_appearance(sheet, id, &style).map_err(authored)?;
+            return publish!(self, edit, limits);
+        }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
             admit(&features::PICTURE_TABLE, Operation::Set, props)?
                 .into_iter()
@@ -2858,6 +3124,77 @@ impl Xlsb {
                 "a conditional-format node holds no format",
             ));
         };
+        if props.iter().any(|(key, _)| {
+            features::CF_TABLE
+                .lookup(key.as_str())
+                .is_some_and(|(_, e)| matches!(e.spec.name, "priority" | "dxfId"))
+        }) {
+            let Data::Cf(cf) = &feature.data else {
+                return Err(error(Code::InternalError, "missing conditional format"));
+            };
+            let rule = cf.formatting.rules.first().ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the conditional format has no rule",
+                )
+            })?;
+            let old = rule.priority;
+            let mut priority = None;
+            let mut style = None;
+            for (key, value) in props.iter() {
+                let (_, entry) = features::CF_TABLE.resolve(key.as_str())?;
+                let name = entry.spec.name;
+                let slot = match name {
+                    "priority" => &mut priority,
+                    "dxfId" => &mut style,
+                    _ => {
+                        return Err(error(
+                            Code::InvalidArgument,
+                            "set the priority and style reference separately from rule content",
+                        ));
+                    },
+                };
+                if value
+                    .as_text()
+                    .is_some_and(|s| !s.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return Err(invalid(name, "expected an unsigned decimal integer"));
+                }
+                entry.prepare(Operation::Set, value, |_, value| {
+                    let Some(Scalar::Int(n)) = value else {
+                        return Err(invalid(name, "expected an integer"));
+                    };
+                    let n =
+                        u32::try_from(n).map_err(|_| invalid(name, "the index is out of range"))?;
+                    if name == "priority" && !(1..=i32::MAX as u32).contains(&n) {
+                        return Err(invalid(
+                            name,
+                            "the priority must be a positive signed integer",
+                        ));
+                    }
+                    if slot.replace(n).is_some() {
+                        return Err(error(Code::InvalidArgument, "duplicate rule assignment"));
+                    }
+                    Ok(())
+                })?;
+            }
+            appearance::check_staged(
+                props,
+                size_of_val(&(priority, style)),
+                limits,
+                FileFormat::Xlsb,
+            )?;
+            let editor = self.editor_for_write()?;
+            let mut edit = editor
+                .edit_conditional_formats_with_options(feature_edit_options!(
+                    conditional_formatting,
+                    limits.max_snapshot_bytes()
+                ))
+                .map_err(native)?;
+            edit.set_rule_properties(sheet, old, priority, style)
+                .map_err(authored)?;
+            return publish!(self, edit, limits);
+        }
         let request = cf_request(Operation::Set, props)?;
         let mut format = cf.formatting.clone();
         if let Some(ranges) = &request.ranges {

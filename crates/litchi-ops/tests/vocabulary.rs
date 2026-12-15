@@ -577,7 +577,13 @@ fn render_keys(registry: &Registry) -> String {
     let (_, property_enum) = token_enums(registry);
     let mut root = Namespace::default();
     for (name, property) in &registry.properties {
-        let flat_type = key_type(property, property_enum.get(name));
+        // The original flat chart key accepts style text. Axis gridlines
+        // have their own boolean key in the scoped vocabulary.
+        let flat_type = if name == "minorGridlines" {
+            KeyType::Plain("Text")
+        } else {
+            key_type(property, property_enum.get(name))
+        };
         if matches!(
             flat_type,
             KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar") | KeyType::Tokens(_)

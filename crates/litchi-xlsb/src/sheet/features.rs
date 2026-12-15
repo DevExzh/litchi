@@ -63,6 +63,8 @@ pub struct Features {
     pub validations: Vec<Validation>,
     /// Classic conditional formats (`BrtBeginConditionalFormatting`).
     pub formats: Vec<Formatting>,
+    /// Office 2013 data bars linked to the priority of a classic rule.
+    pub linked_bars: Vec<(u32, crate::conditional_formatting::Bar14)>,
     /// Manual page breaks.
     pub page_breaks: PageBreaks,
     /// Typed page and print settings.
@@ -82,9 +84,10 @@ pub(crate) fn read(
 ) -> Result<Features> {
     let layout = once_cell::unsync::OnceCell::new();
     let layout = || layout.get_or_try_init(|| SheetLayout::scan_with_limits(bytes, raw_limits));
+    let mut linked_bars = Vec::new();
     let (validations, formats) = if select.intersects(FeatureSet::VALIDATIONS | FeatureSet::FORMATS)
     {
-        let pass = crate::part_edit::feature_pass(bytes, context, sheet, raw_limits, leniency)?;
+        let mut pass = crate::part_edit::feature_pass(bytes, context, sheet, raw_limits, leniency)?;
         (
             if select.contains(FeatureSet::VALIDATIONS) {
                 crate::data_validation::edit::classic(pass.validations)
@@ -92,6 +95,15 @@ pub(crate) fn read(
                 Vec::new()
             },
             if select.contains(FeatureSet::FORMATS) {
+                for rule in pass.formats.iter_mut().flat_map(|group| &mut group.rules) {
+                    if let Some(priority) = rule
+                        .extension14
+                        .and_then(|meta| meta.linked_classic_priority)
+                        && let Some(bar) = rule.data_bar14.take()
+                    {
+                        linked_bars.push((priority, bar));
+                    }
+                }
                 crate::conditional_formatting::edit::classic(pass.formats)
             } else {
                 Vec::new()
@@ -165,6 +177,7 @@ pub(crate) fn read(
         },
         validations,
         formats,
+        linked_bars,
         page_breaks: if select.contains(FeatureSet::PAGE_BREAKS) {
             crate::page_breaks::read_layout(bytes, layout()?, raw_limits)?
         } else {

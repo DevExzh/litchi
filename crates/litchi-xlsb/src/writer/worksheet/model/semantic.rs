@@ -88,6 +88,7 @@ pub struct Worksheet {
     pub(crate) view: Option<View>,
     /// Optional worksheet page and print settings.
     pub(crate) page_setup: Option<PageSetup>,
+    pub(crate) header_footer: Option<crate::sheet::settings::HeaderFooter>,
     /// Data validation rules.
     pub(crate) data_validations: Vec<Validation>,
     pub(crate) validation_payloads: Vec<Vec<u8>>,
@@ -177,6 +178,7 @@ impl Worksheet {
             sheet_protection: None,
             view: None,
             page_setup: None,
+            header_footer: None,
             data_validations: Vec::new(),
             validation_payloads: Vec::new(),
             data_validation_settings: Settings::default(),
@@ -220,6 +222,19 @@ impl Worksheet {
     /// Remove worksheet page and print settings.
     pub fn clear_page_setup(&mut self) {
         self.page_setup = None;
+    }
+
+    /// Set the same header and footer on every page. Excel format codes
+    /// are retained. Each string occupies at most 255 UTF-16 units.
+    pub fn set_header_footer(&mut self, header: Option<&str>, footer: Option<&str>) -> Result<()> {
+        self.header_footer = if header.is_none() && footer.is_none() {
+            None
+        } else {
+            Some(crate::sheet::settings::HeaderFooter::repeating(
+                header, footer,
+            )?)
+        };
+        Ok(())
     }
 
     /// Set a cell value
@@ -841,12 +856,6 @@ impl Worksheet {
             return Ok(());
         }
 
-        let position = match (freeze_cols > 0, freeze_rows > 0) {
-            (true, true) => Position::BottomRight,
-            (true, false) => Position::TopRight,
-            (false, true) => Position::BottomLeft,
-            (false, false) => unreachable!("zero freeze panes return early"),
-        };
         let top_left = Cell::at(freeze_rows, freeze_cols).map_err(|_error| {
             Error::refused(
                 litchi_core::edit::RefusalKind::InvalidValue,
@@ -854,6 +863,35 @@ impl Worksheet {
                 "the worksheet view freeze position is outside the XLSB range",
             )
         })?;
+        self.freeze_panes_at(freeze_rows, freeze_cols, top_left)
+    }
+
+    /// Freeze rows and columns and scroll the unfrozen pane to `top_left`.
+    ///
+    /// The selection starts at the first visible cell. The origin must be
+    /// outside the frozen rows and columns.
+    pub fn freeze_panes_at(
+        &mut self,
+        freeze_rows: u32,
+        freeze_cols: u32,
+        top_left: Cell,
+    ) -> Result<()> {
+        if (freeze_rows == 0 && freeze_cols == 0)
+            || top_left.row().get() < freeze_rows
+            || top_left.column().get() < freeze_cols
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "build_xlsb",
+                "the scroll origin must lie in the unfrozen pane",
+            ));
+        }
+        let position = match (freeze_cols > 0, freeze_rows > 0) {
+            (true, true) => Position::BottomRight,
+            (true, false) => Position::TopRight,
+            (false, true) => Position::BottomLeft,
+            (false, false) => unreachable!("zero freeze panes return early"),
+        };
         let horizontal = (freeze_cols > 0)
             .then(|| Split::new(f64::from(freeze_cols)))
             .transpose()

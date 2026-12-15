@@ -86,6 +86,42 @@ impl Workbook {
         )
     }
 
+    /// Header and footer strings at a complete-catalog worksheet position.
+    pub fn sheet_header_footer(
+        &self,
+        sheet: usize,
+    ) -> Result<Option<crate::sheet::settings::HeaderFooter>> {
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        let data = self.package.get_part(&uri)?.blob();
+        let layout = crate::part_edit::SheetLayout::scan_with_limits(data, self.raw_limits)?;
+        crate::sheet::settings::print::sections(data, &layout, self.raw_limits)
+    }
+
+    /// Inspect both direct and alternate print content before exporting a worksheet.
+    pub fn sheet_print_content(
+        &self,
+        sheet: usize,
+    ) -> Result<crate::sheet::settings::PrintContent> {
+        use crate::sheet::settings::print::{self, PrintContent};
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        let data = self.package.get_part(&uri)?.blob();
+        let layout = crate::part_edit::SheetLayout::scan_with_limits(data, self.raw_limits)?;
+        let (alternate_sections, alternate_setup) =
+            print::alternate(data, &layout, self.raw_limits)?;
+        Ok(PrintContent {
+            sections: print::sections(data, &layout, self.raw_limits)?,
+            alternate_sections,
+            alternate_setup,
+        })
+    }
+
+    /// Printed page orientation and odd-page text at a complete-catalog worksheet position.
+    pub fn sheet_print_settings(&self, sheet: usize) -> Result<litchi_sheet::print::Settings> {
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        let part = self.package.get_part(&uri)?;
+        crate::sheet::settings::print::read(part.blob(), self.raw_limits)
+    }
+
     /// The notes of the worksheet at complete-catalog position `sheet`, in
     /// stream order.
     ///
