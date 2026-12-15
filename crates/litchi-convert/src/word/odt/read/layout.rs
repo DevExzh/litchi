@@ -450,6 +450,11 @@ impl<'a> Reader<'a, '_, '_> {
             });
         if literal {
             state.restart = true;
+            // A native first marker is replaced by the note citation.
+            // A literal marker would otherwise appear beside it.
+            if matches!(self.story, Story::Footnote | Story::Endnote) && self.paragraph == 0 {
+                return Ok(Marker::None);
+            }
             self.rec.degraded(
                 Category::Numbering,
                 self.location(),

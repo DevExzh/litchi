@@ -133,6 +133,7 @@ impl<'a> Reader<'a, '_, '_> {
                             self.mark_section(n, name, blocks.len())?;
                         }
                     }
+                    let mut heading_level = None;
                     if n.has_tag_name((TEXTNS, "h")) {
                         let level = n
                             .attribute((TEXTNS, "outline-level"))
@@ -142,6 +143,9 @@ impl<'a> Reader<'a, '_, '_> {
                             self.loss(Category::ParagraphFormatting)?;
                         }
                         p.props.outline_level = Some((level.clamp(1, 9) - 1) as u8);
+                        // Writer has a tenth display level even though
+                        // Word outline properties stop at the ninth.
+                        heading_level = Some((level.clamp(1, 10) - 1) as u8);
                     }
                     let marker = if let Some(pos) = list.take() {
                         if parent.has_tag_name((TEXTNS, "list-header"))
@@ -158,8 +162,7 @@ impl<'a> Reader<'a, '_, '_> {
                                 .and_then(|v| v.parse().ok());
                             self.advance_list(self.item_style(pos, parent), start)?
                         }
-                    } else if let Some(level) = p.props.outline_level
-                        && n.has_tag_name((TEXTNS, "h"))
+                    } else if let Some(level) = heading_level
                         && parent_list.is_none()
                         && !self.lists.header
                     {
