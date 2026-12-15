@@ -339,7 +339,7 @@ impl Pptx {
     ) -> Result<Option<Plan>> {
         self.check_source_for_write()?;
         let mut scene = None;
-        let result = shape_plan(self, target, props, limits, &mut scene);
+        let result = shape_plan(self, target, props, limits, &mut scene, &|_| false);
         self.check_source_for_write().and(result)
     }
 }
@@ -385,7 +385,15 @@ impl Run {
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
         self.base.check_source_for_write()?;
-        let result = shape_plan(&self.base, target, props, limits, &mut self.scene);
+        let (seen, allow_repeated) = (&self.seen, self.allow_repeated);
+        let result = shape_plan(
+            &self.base,
+            target,
+            props,
+            limits,
+            &mut self.scene,
+            &|plan| overlaps(seen, allow_repeated, plan),
+        );
         self.base.check_source_for_write().and(result)
     }
 
@@ -413,13 +421,7 @@ impl Run {
     /// aggregate setters instead of reparsing the same slide per command.
     /// Whether `plan` touches text an earlier plan of the run touches.
     fn overlaps(&self, plan: &Plan) -> bool {
-        if self.allow_repeated && plan.text.is_some() && plan.format.is_none() && !plan.notes {
-            return false;
-        }
-        let scope = plan.scope();
-        self.seen
-            .get(&plan.key())
-            .is_some_and(|touched| touched.overlaps(scope))
+        overlaps(&self.seen, self.allow_repeated, plan)
     }
 
     pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
@@ -545,6 +547,19 @@ impl Run {
     }
 }
 
+fn overlaps(
+    seen: &HashMap<(usize, usize, bool), Touched>,
+    allow_repeated: bool,
+    plan: &Plan,
+) -> bool {
+    if allow_repeated && plan.text.is_some() && plan.format.is_none() && !plan.notes {
+        return false;
+    }
+    let scope = plan.scope();
+    seen.get(&plan.key())
+        .is_some_and(|touched| touched.overlaps(scope))
+}
+
 fn proof_is_noop(proof: &Proof) -> bool {
     proof.is_noop()
 }
@@ -643,12 +658,15 @@ fn unchanged_plan(
 }
 
 /// The path and payload admission shared by the one-shot and run planners.
+/// `pending` reports whether a plan overlaps an unpublished edit of the
+/// run; such a plan is planned again after a barrier publishes that edit.
 fn shape_plan(
     file: &Pptx,
     target: &TargetArg<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
+    pending: &dyn Fn(&Plan) -> bool,
 ) -> Result<Option<Plan>> {
     let Some(path) = target.path() else {
         return Ok(None);
@@ -669,10 +687,20 @@ fn shape_plan(
         return Ok(None);
     }
     let request = super::Request::admit(kind, props, limits)?;
-    if super::reapply::candidate(target, props) {
+    if !super::reapply::candidate(target, props) {
+        return ordinary_plan(file, path, direct, props, limits, scene_cache);
+    }
+    // A possible no-op must be resolved against the published owner. When
+    // the ordinary plan overlaps a pending edit, the barrier publishes that
+    // edit first and the replanned assignment is compared then.
+    let ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache);
+    if let Ok(Some(plan)) = &ordinary
+        && pending(plan)
+    {
+        return ordinary;
+    }
+    {
         // Reuse the same direct-shape cache that native admission uses.
-        // A possible no-op must be resolved against the published owner
-        // after any pending edits to this target have been flushed.
         let node = if let Some((slide, kind, ordinal, None)) = direct {
             if scene_cache
                 .as_ref()
@@ -700,7 +728,23 @@ fn shape_plan(
                 super::super::node::Item::Tree(tree),
             ))
         } else {
-            crate::path::resolve::get(&super::super::Nav::new(file), path).ok()
+            // A text or story step reads the slide scene the ordinary plan
+            // cached.
+            let target = direct
+                .map(|(slide, ..)| slide)
+                .or_else(|| story_path(path.path()).map(|story| story.slide));
+            let nav = match (target, scene_cache.as_ref()) {
+                (Some(target), Some((slide, cached))) if *slide == target => {
+                    match (cached.scene.as_ref(), u32::try_from(*slide)) {
+                        (Some(scene), Ok(position)) => {
+                            super::super::Nav::with_slide_scene(file, position, scene)
+                        },
+                        _ => super::super::Nav::new(file),
+                    }
+                },
+                _ => super::super::Nav::new(file),
+            };
+            crate::path::resolve::get(&nav, path).ok()
         };
         if let Some(node) = node {
             let matches = props
@@ -717,6 +761,18 @@ fn shape_plan(
             }
         }
     }
+    ordinary
+}
+
+/// The native plan of an assignment that is not a reported value.
+fn ordinary_plan(
+    file: &Pptx,
+    path: &crate::path::PathArg<'_>,
+    direct: Option<(usize, DirectKind, usize, Option<TextStep>)>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+    scene_cache: &mut Option<(usize, CachedScene)>,
+) -> Result<Option<Plan>> {
     if super::paint::has_rich_color(props) {
         return Ok(None);
     }

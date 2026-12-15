@@ -47,11 +47,26 @@ use crate::query::inspect::Inspect;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Nav<'f> {
     file: &'f Pptx,
+    /// A slide scene the caller already read from `file`, by position.
+    pinned: Option<(u32, &'f litchi_pptx::shape::owned::Scene)>,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(file: &'f Pptx) -> Self {
-        Self { file }
+        Self { file, pinned: None }
+    }
+
+    /// Navigate `file` reusing the scene of slide `position` the caller
+    /// already read from it.
+    pub(super) fn with_slide_scene(
+        file: &'f Pptx,
+        position: u32,
+        scene: &'f litchi_pptx::shape::owned::Scene,
+    ) -> Self {
+        Self {
+            file,
+            pinned: Some((position, scene)),
+        }
     }
 
     /// The presentation root.
@@ -69,10 +84,15 @@ impl<'f> Nav<'f> {
         };
         Ok(
             match position.and_then(|position| u32::try_from(position).ok()) {
-                Some(position) => Lookup::Found(Node::new(
-                    self.file,
-                    Item::Slide(SlideItem::new(position, false)),
-                )),
+                Some(position) => {
+                    let item = SlideItem::new(position, false);
+                    if let Some((pinned, scene)) = self.pinned
+                        && pinned == position
+                    {
+                        item.pin_scene(scene.clone());
+                    }
+                    Lookup::Found(Node::new(self.file, Item::Slide(item)))
+                },
                 None => Lookup::Missing,
             },
         )

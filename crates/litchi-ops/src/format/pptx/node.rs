@@ -172,6 +172,11 @@ impl SlideItem {
         }
     }
 
+    /// Pin a scene already read from this slide's current part.
+    pub(super) fn pin_scene(&self, scene: SharedScene) {
+        let _ = self.scene.set(scene);
+    }
+
     /// The slide's scene, read and pinned on first use.
     pub(super) fn scene(&self, file: &Pptx) -> Result<&SharedScene> {
         if let Some(scene) = self.scene.get() {
