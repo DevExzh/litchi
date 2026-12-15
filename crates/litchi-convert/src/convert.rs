@@ -202,42 +202,26 @@ pub fn convert_file(
 ) -> Result<Converted<()>> {
     let (source, target) = (source.as_ref(), target.as_ref());
     let extension = target.extension().and_then(|extension| extension.to_str());
-    // `Err` holds the packaged format of a flat XML or template target.
-    let format = match (
+    let unknown = || Error::UnknownTarget {
+        path: target.to_path_buf(),
+    };
+    let (format, input) = match (
         extension.and_then(format_for_extension),
         extension.and_then(variant_for_extension),
     ) {
-        (Some(format), _) => Ok(format),
-        (None, Some(packaged)) => Err(packaged),
+        (Some(format), _) => (format, read_input(source, options)?),
+        (None, Some(packaged)) => {
+            let input = read_input(source, options)?;
+            return Err(refuse_variant(&input, packaged, options));
+        },
         #[cfg(all(feature = "legacy-odp", not(feature = "odp")))]
         (None, None) if extension.is_some_and(|e| e.eq_ignore_ascii_case("odp")) => {
-            Ok(FileFormat::Odp)
+            let input =
+                crate::slide::legacy_odp::read_candidate(source, options).ok_or_else(unknown)?;
+            (FileFormat::Odp, input)
         },
-        (None, None) => {
-            return Err(Error::UnknownTarget {
-                path: target.to_path_buf(),
-            });
-        },
+        (None, None) => return Err(unknown()),
     };
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| Error::Io { path, source }
-    };
-    let file = litchi_core::source::open_input_file(source).map_err(io(source))?;
-    let size = file.metadata().map_err(io(source))?.len();
-    check_limit(LimitKind::InputBytes, size, options)?;
-    let mut input = Vec::new();
-    file.take(options.limits.max_input_bytes.saturating_add(1))
-        .read_to_end(&mut input)
-        .map_err(io(source))?;
-    check_limit(LimitKind::InputBytes, input.len() as u64, options)?;
-    let format = format.map_err(|packaged| refuse_variant(&input, packaged, options))?;
-    #[cfg(all(feature = "legacy-odp", not(feature = "odp")))]
-    if format == FileFormat::Odp && !crate::slide::legacy_odp::recognizes(&input) {
-        return Err(Error::UnknownTarget {
-            path: target.to_path_buf(),
-        });
-    }
     let macro_options;
     let xlsm = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));
     let options = if format == FileFormat::Xlsx && options.xlsm != xlsm {
@@ -274,6 +258,22 @@ pub fn convert_file(
         },
     })?;
     Ok(converted.map(|_| ()))
+}
+
+fn read_input(source: &Path, options: &Options) -> Result<Vec<u8>> {
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| Error::Io { path, source }
+    };
+    let file = litchi_core::source::open_input_file(source).map_err(io(source))?;
+    let size = file.metadata().map_err(io(source))?.len();
+    check_limit(LimitKind::InputBytes, size, options)?;
+    let mut input = Vec::new();
+    file.take(options.limits.max_input_bytes.saturating_add(1))
+        .read_to_end(&mut input)
+        .map_err(io(source))?;
+    check_limit(LimitKind::InputBytes, input.len() as u64, options)?;
+    Ok(input)
 }
 
 /// The refusal of a flat XML or template target whose packaged form is

@@ -710,3 +710,42 @@ fn symbol_glyphs_are_read_in_text_and_queries_and_survive_text_exports() {
         }
     }
 }
+
+#[cfg(all(feature = "conversion", feature = "odp"))]
+#[test]
+fn file_conversion_recognizes_impress_only_for_admitted_legacy_sources() {
+    use litchi_convert::{Error, FileFormat, Limits, OnLoss, Options, convert_file};
+
+    if litchi_convert::is_supported(FileFormat::Odp, FileFormat::Pptx) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out.ODP");
+    let limited = |n| Options::new().limits(Limits::new().max_input_bytes(n));
+    for name in [
+        "../../test-data/ole/ppt/graph-freeform.ppt",
+        "../../test-data/govdocs1/ppt/758901.ppt",
+        "../../test-data/odf/odp/cellspan.odp",
+    ] {
+        for options in [
+            Options::new(),
+            Options::new().on_loss(OnLoss::Fail),
+            limited(1),
+        ] {
+            assert!(matches!(
+                convert_file(fixture_path(name), &target, &options),
+                Err(Error::UnknownTarget { path }) if path == target
+            ));
+        }
+    }
+    assert!(!target.exists());
+    for name in [FIXTURE, POWERPOINT_4_WINDOWS] {
+        let source = fixture_path(name);
+        let size = source.metadata().unwrap().len();
+        assert!(matches!(
+            convert_file(&source, &target, &limited(size - 1)),
+            Err(Error::UnknownTarget { .. })
+        ));
+        convert_file(&source, &target, &limited(size)).unwrap();
+    }
+}

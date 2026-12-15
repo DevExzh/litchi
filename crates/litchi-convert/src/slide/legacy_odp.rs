@@ -8,6 +8,32 @@ use crate::convert::write_limited;
 use crate::report::Recorder;
 use crate::{Category, Converted, Error, Location, OnLoss, Options, Reason, Result};
 
+/// The export-only feature recognizes an ODP destination only when the
+/// complete source can be identified within the input budget. All other
+/// sources keep the disabled target's original refusal, even if unreadable.
+#[cfg(not(feature = "odp"))]
+pub(crate) fn read_candidate(path: &std::path::Path, options: &Options) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+
+    let mut file = litchi_core::source::open_input_file(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size > options.limits.max_input_bytes
+        || size > litchi_cfb::OleFileLimits::DEFAULT_MAX_INPUT_BYTES
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    // Reject ZIP and unrelated sources after at most one large CFB sector.
+    let mut input = file.by_ref().take(size);
+    input.by_ref().take(4096).read_to_end(&mut bytes).ok()?;
+    if !litchi_cfb::is_ole_file(&bytes) {
+        return None;
+    }
+    input.read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 == size && file.metadata().ok()?.len() == size && recognizes(&bytes))
+        .then_some(bytes)
+}
+
 /// Restrict the export-only feature to recognized pre-97 layouts. In
 /// particular, a dual document is always owned by the modern reader.
 #[cfg(not(feature = "odp"))]
