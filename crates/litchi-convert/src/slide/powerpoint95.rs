@@ -288,8 +288,10 @@ fn body(shape: &ShapeText, target: FileFormat) -> TextBody {
             + 1,
     );
     let mut paragraph = Paragraph::default();
-    let mut append = |text: &str, props: RunProps| {
+    let mut append = |text: &str, mut props: RunProps| {
+        let mut left = text.len();
         for piece in text.split_inclusive(['\n', '\x0b']) {
+            left -= piece.len();
             let content = piece.trim_end_matches(['\n', '\x0b']);
             if !content.is_empty() {
                 if let Some(previous) = paragraph.runs.last_mut()
@@ -303,7 +305,13 @@ fn body(shape: &ShapeText, target: FileFormat) -> TextBody {
                     }
                     paragraph.runs.push(Run {
                         text: content.to_owned(),
-                        props: props.clone(),
+                        // Move the typeface into the final run. Only a split
+                        // paragraph or a following soft break needs a copy.
+                        props: if left == 0 && !piece.ends_with('\x0b') {
+                            std::mem::take(&mut props)
+                        } else {
+                            props.clone()
+                        },
                         line_break: false,
                         field: None,
                     });
