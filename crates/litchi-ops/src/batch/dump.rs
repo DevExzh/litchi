@@ -625,6 +625,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
 }
 
 fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+    let first_item = out.items.len();
     let mut paragraphs = 0_usize;
     let mut tables = 0_usize;
     for child in children(body) {
@@ -650,6 +651,12 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             ElementKind::Section => {},
             _ => out.skip(&child),
         }
+    }
+    if out.format == FileFormat::Doc {
+        // New binary Word paragraphs inherit the preceding paragraph's
+        // formatting. Create them from the blank template before setting
+        // any layout, so absent indents and spacing stay absent on replay.
+        out.items[first_item..].sort_by_key(|item| item.command == "set");
     }
     Ok(())
 }

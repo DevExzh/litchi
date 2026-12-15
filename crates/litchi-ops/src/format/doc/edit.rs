@@ -4,9 +4,9 @@
 //! Targets resolve against the caller's immutable handle. One call stages
 //! every selected operation into one native edit and publishes one commit:
 //!
-//! - `set` on `/body/p[N]`: `text`, and run formatting (`bold`, `italic`,
+//! - `set` on `/body/p[N]`: text, paragraph layout, styles, and run formatting (`bold`, `italic`,
 //!   `underline`, `size`, `color`, `font`) over the whole paragraph;
-//! - `set` on `/body/p[N]/r[M]`: the same keys on one run;
+//! - `set` on `/body/p[N]/r[M]`: text, character style and run formatting;
 //! - `add` of a paragraph under `/body`, `remove` of paragraphs or runs,
 //!   `move_to` and `swap` of paragraphs.
 //!
@@ -17,7 +17,7 @@
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{CharacterProperty, CharacterValue, TextTarget};
+use litchi_doc::body_text::{CharacterProperty, CharacterValue, ParagraphValue, TextTarget};
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -88,6 +88,7 @@ impl Format {
 struct Assignment {
     text: Option<String>,
     formats: Vec<Format>,
+    layout: Vec<ParagraphValue>,
     /// `style`, `styleId` or `styleName`: a paragraph style, by id or name.
     style: Option<String>,
     /// `rStyle`: a character style, by id or name.
@@ -122,6 +123,8 @@ impl Assignment {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
                 assignment.formats.push(Format::Color(color(value)?));
+            } else if let Some(layout) = paragraph_value(name, value)? {
+                assignment.layout.push(layout);
             } else if ["style", "styleId", "styleName"]
                 .iter()
                 .any(|key| name.eq_ignore_ascii_case(key))
@@ -149,6 +152,7 @@ impl Assignment {
 
     const fn len(&self) -> usize {
         self.formats.len()
+            + self.layout.len()
             + if self.text.is_some() { 1 } else { 0 }
             + if self.style.is_some() { 1 } else { 0 }
             + if self.run_style.is_some() { 1 } else { 0 }
@@ -166,6 +170,64 @@ impl Assignment {
             .map(|name| resolve_style(doc, name, litchi_doc::parts::styles::StyleKind::Paragraph))
             .transpose()
     }
+}
+
+fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Option<ParagraphValue>> {
+    use litchi_doc::parts::pap::Justification;
+
+    let setting = if name.eq_ignore_ascii_case("align") {
+        let token =
+            super::marks_write::token(value, ValueType::Token(&super::spec::ALIGNMENT), "align")?;
+        let alignment = (0..=9)
+            .filter_map(|code| Justification::try_from(code).ok())
+            .find(|&j| super::spec::alignment_name(j) == token)
+            .ok_or_else(|| invalid("unknown DOC paragraph alignment", "align"))?;
+        ParagraphValue::Alignment(alignment)
+    } else if name.eq_ignore_ascii_case("keepNext") {
+        ParagraphValue::KeepNext(boolean(value, "keepNext")?)
+    } else if name.eq_ignore_ascii_case("keepLines") {
+        ParagraphValue::KeepLines(boolean(value, "keepLines")?)
+    } else if name.eq_ignore_ascii_case("pageBreakBefore") {
+        ParagraphValue::PageBreakBefore(boolean(value, "pageBreakBefore")?)
+    } else if name.eq_ignore_ascii_case("indent") {
+        ParagraphValue::LeftIndent(layout_twips(value, "indent", true)?)
+    } else if name.eq_ignore_ascii_case("rightIndent") {
+        ParagraphValue::RightIndent(layout_twips(value, "rightIndent", true)?)
+    } else if name.eq_ignore_ascii_case("firstLineIndent") {
+        ParagraphValue::FirstLineIndent(layout_twips(value, "firstLineIndent", true)?)
+    } else if name.eq_ignore_ascii_case("spaceBefore") {
+        ParagraphValue::SpaceBefore(layout_twips(value, "spaceBefore", false)?.unsigned_abs())
+    } else if name.eq_ignore_ascii_case("spaceAfter") {
+        ParagraphValue::SpaceAfter(layout_twips(value, "spaceAfter", false)?.unsigned_abs())
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(setting))
+}
+
+fn layout_twips(value: &PropValue<'_>, key: &'static str, signed: bool) -> Result<i16> {
+    let spec = if signed {
+        super::spec::SIGNED_POINTS
+    } else {
+        super::spec::SPACING
+    };
+    value
+        .with_coerced(ValueType::Length(spec), |parsed| {
+            let Some(Scalar::Length(length)) = parsed else {
+                return Err(invalid("DOC paragraph layout requires a length", key));
+            };
+            let emu = length.emu();
+            let minimum = if signed { -31_680 } else { 0 };
+            if emu % 635 != 0 || !(minimum..=31_680).contains(&(emu / 635)) {
+                return Err(invalid(
+                    "DOC paragraph lengths require whole twips within 22 inches",
+                    key,
+                ));
+            }
+            i16::try_from(emu / 635)
+                .map_err(|_| invalid("DOC paragraph length is out of range", key))
+        })
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
 fn style_value(value: &PropValue<'_>, key: &'static str) -> Result<String> {
@@ -241,7 +303,7 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
     value
         .with_coerced(ValueType::Bool, |value| match value {
             Some(Scalar::Bool(value)) => Ok(value),
-            _ => Err(invalid("DOC character formatting requires a boolean", key)),
+            _ => Err(invalid("DOC formatting requires a boolean", key)),
         })
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
@@ -606,12 +668,26 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             }
             let paragraph_style = assignment.resolve_styles(self)?;
-            let targets = resolve_targets(
+            let mut targets = resolve_targets(
                 self,
                 &target,
                 limits.max_expanded_targets(),
                 !assignment.formats.is_empty(),
             )?;
+            if !assignment.layout.is_empty() {
+                // CR-terminated edit slots exclude section marks. Resolve once,
+                // including for styles and text in the same assignment.
+                for target in &mut targets {
+                    let Target::Paragraph { position, .. } = target else {
+                        return Err(Error::new(
+                            Code::UnsupportedCapability,
+                            "DOC paragraph layout requires an ordinary main-story paragraph",
+                        )
+                        .with_format(FileFormat::Doc));
+                    };
+                    *position = self.edit_position(*position)?;
+                }
+            }
             if paragraph_style.is_some()
                 && targets
                     .iter()
@@ -651,10 +727,21 @@ impl Doc {
                     edit.set_paragraph_style(*position, istd)?;
                     operations += 1;
                 }
+                if !assignment.layout.is_empty()
+                    && let Target::Paragraph { position, .. } = target
+                {
+                    edit.set_paragraph_values(*position, &assignment.layout)?;
+                    operations += assignment.layout.len();
+                }
                 if let Some(text) = &assignment.text {
                     match target {
                         Target::Paragraph { position, .. } => {
-                            edit.replace_displayed_paragraph(self.edit_position(*position)?, text)?;
+                            let slot = if assignment.layout.is_empty() {
+                                self.edit_position(*position)?
+                            } else {
+                                *position
+                            };
+                            edit.replace_displayed_paragraph(slot, text)?;
                             operations += 1;
                         },
                         Target::Run { run, .. } => {
