@@ -881,3 +881,66 @@ fn repeated_odp_conversion_refusals_do_not_copy_the_archive() {
         );
     }
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups() {
+    fn document(count: usize, align: &str, weight: &str) -> litchi_ops::File {
+        let body = r#"<text:p text:style-name="P">ordinary</text:p><text:h text:style-name="P" text:outline-level="2"><text:span text:style-name="R">title</text:span></text:h>"#.repeat(count);
+        let xml = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Common"><style:paragraph-properties fo:text-align="{align}"/><style:text-properties fo:font-weight="{weight}"/></style:style><style:style style:name="R" style:family="text"><style:text-properties fo:font-weight="{weight}"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        litchi_ops::open_bytes(xml.into_bytes()).unwrap()
+    }
+
+    fn measure(file: &litchi_ops::File, selector: &str, expected: usize) -> (usize, usize) {
+        let exhaust = || {
+            let mut seen = 0;
+            for node in file.query(selector).unwrap() {
+                std::hint::black_box(node.unwrap());
+                seen += 1;
+            }
+            assert_eq!(seen, expected, "{selector}");
+        };
+        exhaust();
+        allocation_measure(exhaust)
+    }
+
+    let small = document(8, "center", "bold");
+    let large = document(512, "center", "bold");
+    for selector in [
+        "p[align=center]",
+        "p[bold=true]",
+        "p[text=ordinary]",
+        "p[style=Common]",
+        "p[align=center][bold=true]",
+        "h[align=center]",
+        "h[bold=true]",
+        "r[bold=true]",
+    ] {
+        assert_eq!(
+            measure(&small, selector, 8),
+            measure(&large, selector, 512),
+            "{selector}"
+        );
+    }
+    for selector in ["p", "h", "r[bold=true]"] {
+        let node = large.query(selector).unwrap().next().unwrap().unwrap();
+        assert_eq!(allocations(|| node.view().format().unwrap()), 0);
+        assert_eq!(allocations(|| node.view().format().unwrap().next()), 0);
+    }
+    // Reading an escaped property forces the leaf to decode it into an
+    // owned string. An unused group must not do that work.
+    for (selector, align, weight) in [
+        ("p[align=center]", "center", "b&#111;ld"),
+        ("p[bold=true]", "c&#101;nter", "bold"),
+        ("p[text=ordinary]", "c&#101;nter", "b&#111;ld"),
+    ] {
+        let escaped = document(512, align, weight);
+        assert_eq!(
+            measure(&large, selector, 512),
+            measure(&escaped, selector, 512),
+            "{selector}"
+        );
+    }
+}

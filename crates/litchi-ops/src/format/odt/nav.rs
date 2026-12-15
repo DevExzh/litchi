@@ -12,7 +12,7 @@ use super::node::{Address, Node, Step, Target};
 use super::spec::{ABSENT, Kind, SPEC};
 use crate::error::Result;
 use crate::node::spec::FormatSpec;
-use crate::node::{Format, PathStep};
+use crate::node::{Format, PathStep, Value};
 use crate::path::navigate::{Available, KindSet, Lookup, Navigate, Resolved, Select};
 use crate::query::inspect::Inspect;
 
@@ -371,6 +371,10 @@ impl<'f> Inspect<'f> for Nav<'f> {
 
     fn format<'n>(&'n self, node: &'n Node<'f>) -> Result<Format<'n>> {
         crate::node::Project::format(node)
+    }
+
+    fn prop<'n>(&'n self, node: &'n Node<'f>, index: usize) -> Result<Option<Value<'n>>> {
+        super::Props::single(node, index)
     }
 
     fn childless(&self, node: &Node<'f>, kinds: KindSet<Kind>) -> bool {

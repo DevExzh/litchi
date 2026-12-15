@@ -250,14 +250,14 @@ impl Serialize for FormatOut<'_, '_, '_> {
         let format =
             Project::format(self.node).map_err(|error| self.walk.fail::<S::Error>(error))?;
         let mut map = serializer.serialize_map(None)?;
-        for prop in format {
+        format.visit_all(|prop| {
             if matches!(prop.value(), super::Value::Number(value) if !value.is_finite()) {
                 return Err(self
                     .walk
                     .fail(Error::new(Code::InvalidValue, "node number must be finite")));
             }
-            map.serialize_entry(prop.key(), &prop)?;
-        }
+            map.serialize_entry(prop.key(), &prop)
+        })?;
         map.end()
     }
 }

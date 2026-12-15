@@ -43,35 +43,43 @@ impl std::fmt::Debug for PartRef<'_> {
 }
 
 /// A leaf node with a `Debug` that omits authored content.
-pub(crate) struct LeafNodeRef<'a> {
-    node: LeafNode<'a>,
-    local: Option<Box<LocalStyle<'a>>>,
-}
+#[derive(Clone, Copy)]
+pub(crate) struct LeafNodeRef<'a>(LeafNode<'a>);
 
-// The property iterator visits every key. Resolve the automatic style once
-// per iterator and leave unstyled nodes free of property storage.
+// A complete format map needs both groups. Keep them on the serializer's
+// stack for this one node, never on a query candidate or a Format iterator.
 struct LocalStyle<'a> {
     text: TextProperties<'a>,
     paragraph: ParagraphProperties<'a>,
 }
 
-impl<'a> LeafNodeRef<'a> {
-    fn new(node: LeafNode<'a>, kind: Kind) -> Self {
-        let local = match kind {
-            Kind::Paragraph | Kind::Heading | Kind::Run => node.automatic_style().map(|style| {
-                Box::new(LocalStyle {
-                    text: style.text_properties(),
-                    paragraph: if kind == Kind::Run {
-                        ParagraphProperties::default()
-                    } else {
-                        style.paragraph_properties()
-                    },
-                })
-            }),
-            _ => None,
-        };
-        Self { node, local }
-    }
+#[cfg(test)]
+thread_local! {
+    static STYLE_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn read_paragraph(style: Style<'_>) -> ParagraphProperties<'_> {
+    #[cfg(test)]
+    STYLE_READS.with(|counts| {
+        let (paragraphs, text) = counts.get();
+        counts.set((paragraphs + 1, text));
+    });
+    style.paragraph_properties()
+}
+
+fn read_text(style: Style<'_>) -> TextProperties<'_> {
+    #[cfg(test)]
+    STYLE_READS.with(|counts| {
+        let (paragraphs, text) = counts.get();
+        counts.set((paragraphs, text + 1));
+    });
+    style.text_properties()
+}
+
+#[derive(Clone, Copy)]
+enum Read<'s, 'a> {
+    Single,
+    All(Option<&'s LocalStyle<'a>>),
 }
 
 impl std::fmt::Debug for LeafNodeRef<'_> {
@@ -94,7 +102,7 @@ impl<'a> Props<'a> {
     pub(super) fn of(node: &Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
-                Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf, node.kind)),
+                Some(leaf) => Self::Body(node.kind, LeafNodeRef(leaf)),
                 None => Self::Empty,
             },
             Target::Style(style) => Self::Style(StyleRef(style)),
@@ -110,10 +118,41 @@ impl<'a> Props<'a> {
         })
     }
 
+    /// A compiled predicate already has its property index. Read the leaf
+    /// directly without constructing the format iterator.
+    pub(super) fn single(node: &Node<'a>, index: usize) -> Result<Option<Value<'a>>> {
+        if let Some(leaf) = node.leaf() {
+            return Ok(body_value(node.kind, leaf, index, Read::Single));
+        }
+        Ok(Self::of(node)?.get(index))
+    }
+
     /// The value at `index` of the kind's property table.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
+        self.read(index, Read::Single)
+    }
+
+    /// Resolve a style once when serializing the complete property table.
+    pub(crate) fn all_values(&self) -> impl Fn(usize) -> Option<Value<'a>> + '_ {
+        let local = match self {
+            Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
+                leaf.0.automatic_style().map(|style| LocalStyle {
+                    text: read_text(style),
+                    paragraph: if *kind == Kind::Run {
+                        ParagraphProperties::default()
+                    } else {
+                        read_paragraph(style)
+                    },
+                })
+            },
+            _ => None,
+        };
+        move |index| self.read(index, Read::All(local.as_ref()))
+    }
+
+    fn read(&self, index: usize, read: Read<'_, 'a>) -> Option<Value<'a>> {
         match self {
-            Self::Body(kind, leaf) => body_value(*kind, leaf, index),
+            Self::Body(kind, leaf) => body_value(*kind, leaf.0, index, read),
             Self::Style(style) => style_value(style.0, index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
@@ -205,19 +244,40 @@ fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<
     }
 }
 
-fn body_value<'a>(kind: Kind, source: &LeafNodeRef<'a>, index: usize) -> Option<Value<'a>> {
-    let leaf = source.node;
+fn body_value<'a>(
+    kind: Kind,
+    leaf: LeafNode<'a>,
+    index: usize,
+    read: Read<'_, 'a>,
+) -> Option<Value<'a>> {
     match kind {
-        Kind::Paragraph | Kind::Heading => paragraph_value(source, index),
-        Kind::Run => match index {
-            0 => leaf.text().ok().map(Value::Text),
-            1 => text(leaf.common_style_name()),
-            2..=9 => character(&source.local.as_ref()?.text, index - 2),
-            10 => source.local.as_ref()?.text.superscript().map(Value::Bool),
-            11 => source.local.as_ref()?.text.subscript().map(Value::Bool),
-            12 => source.local.as_ref()?.text.caps().map(Value::Bool),
-            13 => source.local.as_ref()?.text.small_caps().map(Value::Bool),
-            _ => None,
+        Kind::Paragraph | Kind::Heading | Kind::Run => {
+            match index {
+                0 => return leaf.text().ok().map(Value::Text),
+                1 => return text(leaf.common_style_name()),
+                20 if kind != Kind::Run => return int(leaf.attribute(Attribute::OutlineLevel)),
+                _ => {},
+            }
+            if kind != Kind::Run && index < 12 {
+                let paragraph = match read {
+                    Read::Single => &read_paragraph(leaf.automatic_style()?),
+                    Read::All(style) => &style?.paragraph,
+                };
+                return paragraph_value(paragraph, index);
+            }
+            let properties = match read {
+                Read::Single => &read_text(leaf.automatic_style()?),
+                Read::All(style) => &style?.text,
+            };
+            let offset = if kind == Kind::Run { 2 } else { 12 };
+            match index - offset {
+                i @ 0..=7 => character(properties, i),
+                8 => properties.superscript().map(Value::Bool),
+                9 => properties.subscript().map(Value::Bool),
+                10 => properties.caps().map(Value::Bool),
+                11 => properties.small_caps().map(Value::Bool),
+                _ => None,
+            }
         },
         Kind::Hyperlink => match index {
             0 => leaf.text().ok().map(Value::Text),
@@ -318,15 +378,7 @@ fn body_value<'a>(kind: Kind, source: &LeafNodeRef<'a>, index: usize) -> Option<
     }
 }
 
-fn paragraph_value<'a>(source: &LeafNodeRef<'a>, index: usize) -> Option<Value<'a>> {
-    let leaf = source.node;
-    let style = match index {
-        0 => return leaf.text().ok().map(Value::Text),
-        1 => return text(leaf.common_style_name()),
-        20 => return int(leaf.attribute(Attribute::OutlineLevel)),
-        _ => source.local.as_ref()?,
-    };
-    let paragraph = &style.paragraph;
+fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Option<Value<'a>> {
     match index {
         2 => align(paragraph.align()),
         3 => length(lexical(paragraph.space_before()).as_deref()),
@@ -340,7 +392,6 @@ fn paragraph_value<'a>(source: &LeafNodeRef<'a>, index: usize) -> Option<Value<'
         9 => paragraph.keep_next().map(Value::Bool),
         10 => paragraph.page_break_before().map(Value::Bool),
         11 => rgb(paragraph.shading()),
-        12..=19 => character(&style.text, index - 12),
         _ => None,
     }
 }
@@ -383,5 +434,46 @@ fn metadata_value(metadata: &Metadata, index: usize) -> Option<Value<'static>> {
         9 => owned(&metadata.application),
         10 => owned(&metadata.revision),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::STYLE_READS;
+
+    #[test]
+    fn filtered_paragraphs_decode_only_the_requested_property_group() {
+        // Count actual style decodes, independent of machine speed or test
+        // scheduling. Every paragraph has both groups, and all match.
+        const COUNT: usize = 128;
+        let body = r#"<text:p text:style-name="P">ordinary</text:p>"#.repeat(COUNT);
+        let xml = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Body"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        let file = crate::open_bytes(xml.into_bytes()).unwrap();
+        for (selector, expected) in [
+            ("p[text=ordinary]", (0, 0)),
+            ("p[style=Body]", (0, 0)),
+            ("p[align=center]", (COUNT, 0)),
+            ("p[bold=true]", (0, COUNT)),
+            ("p[align=center][bold=true]", (COUNT, COUNT)),
+        ] {
+            STYLE_READS.set((0, 0));
+            let mut matched = 0;
+            for node in file.query(selector).unwrap() {
+                let node = node.unwrap();
+                // The first visible entry is the common style name.
+                assert_eq!(node.view().format().unwrap().next().unwrap().key(), "style");
+                matched += 1;
+            }
+            assert_eq!(matched, COUNT, "{selector}");
+            assert_eq!(STYLE_READS.get(), expected, "{selector}");
+        }
+
+        STYLE_READS.set((0, 0));
+        for node in file.query("p").unwrap() {
+            serde_json::to_writer(std::io::sink(), &node.unwrap().view()).unwrap();
+        }
+        assert_eq!(STYLE_READS.get(), (COUNT, COUNT));
     }
 }

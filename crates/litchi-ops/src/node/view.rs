@@ -487,23 +487,54 @@ impl<'a> Format<'a> {
             None
         }
     }
+
+    fn next_visible(
+        props: &'static [PropSpec],
+        hidden: &[&str],
+        next: &mut usize,
+        read: impl Fn(usize) -> Option<Value<'a>>,
+    ) -> Option<Prop<'a>> {
+        while let Some(spec) = props.get(*next) {
+            let index = *next;
+            *next += 1;
+            if spec.raw || hidden.contains(&spec.name) {
+                continue;
+            }
+            if let Some(value) = read(index) {
+                return Some(Prop { spec, value });
+            }
+        }
+        None
+    }
+
+    /// Consume the whole visible map, allowing adapters to share work
+    /// across its entries without charging callers that read only one key.
+    pub(super) fn visit_all<E>(
+        mut self,
+        visit: impl FnMut(Prop<'a>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        #[cfg(feature = "odt")]
+        if let Source::Odt(props) = &self.source {
+            let mut visit = visit;
+            let read = props.all_values();
+            while let Some(prop) =
+                Self::next_visible(self.props, self.hidden, &mut self.next, &read)
+            {
+                visit(prop)?;
+            }
+            return Ok(());
+        }
+        self.try_for_each(visit)
+    }
 }
 
 impl<'a> Iterator for Format<'a> {
     type Item = Prop<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while let Some(spec) = self.props.get(self.next) {
-            let index = self.next;
-            self.next += 1;
-            if spec.raw || self.hidden.contains(&spec.name) {
-                continue;
-            }
-            if let Some(value) = self.source.get(index) {
-                return Some(Prop { spec, value });
-            }
-        }
-        None
+        Self::next_visible(self.props, self.hidden, &mut self.next, |index| {
+            self.source.get(index)
+        })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
