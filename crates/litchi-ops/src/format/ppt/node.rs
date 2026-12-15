@@ -432,7 +432,7 @@ impl<'f> Node<'f> {
             (Item::Shape(_), Some(ShapeEnum::Placeholder(_))) => ElementKind::Placeholder,
             (Item::Element(element), _)
                 if let Element::Legacy(text) = &**element
-                    && matches!(text.kind, Kind::Shape | Kind::Placeholder)
+                    && text.kind == Kind::Placeholder
                     && text
                         .source(self.file)
                         .is_some_and(|s| s.role() == litchi_ppt::powerpoint95::TextRole::Title) =>

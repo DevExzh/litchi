@@ -571,7 +571,11 @@ impl<'f> Children<'f> {
             },
             State::LegacyShapes { slide, next, end } => {
                 for index in next..end {
-                    let kind = if self.kinds.contains(Kind::Placeholder)
+                    // The implicit walk has always exposed every legacy
+                    // shape. Only an explicit placeholder axis narrows it.
+                    let kind = if self.kinds.contains(Kind::Shape) {
+                        Kind::Shape
+                    } else if self.kinds.contains(Kind::Placeholder)
                         && self
                             .file
                             .powerpoint95()
@@ -581,8 +585,6 @@ impl<'f> Children<'f> {
                             .is_some()
                     {
                         Kind::Placeholder
-                    } else if self.kinds.contains(Kind::Shape) {
-                        Kind::Shape
                     } else {
                         continue;
                     };
