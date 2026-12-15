@@ -896,6 +896,7 @@ fn tracked_character_formatting_blocks_only_intersecting_layout() {
         Some("right")
     );
 }
+
 #[test]
 fn plain_doc_dump_uses_the_original_text_commands_and_fits_a_default_batch() {
     use litchi_ops::{BatchMode, Key};
@@ -930,4 +931,77 @@ fn plain_doc_dump_uses_the_original_text_commands_and_fits_a_default_batch() {
     let rebuilt = reopen(replay.file());
     assert_eq!(body_texts(&rebuilt), body_texts(&file));
     assert_eq!(rebuilt.dump().unwrap().items(), items);
+}
+
+#[test]
+fn layout_and_style_refuse_an_overriding_paragraph_style_atomically() {
+    use litchi_doc::{StyleKind, writer::StyleDefinition};
+    use litchi_ops::Key;
+    let mut writer = litchi_doc::Builder::new();
+    let style = writer
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Decorated")
+                .with_base_style(0)
+                .with_property_sets(vec![vec![5, 36, 1], vec![]]),
+        )
+        .unwrap();
+    writer.add_paragraph("First").unwrap();
+    writer
+        .add_paragraph_with_format(
+            "Content",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                style_index: Some(style),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut bytes).unwrap();
+    let source = bytes.into_inner();
+    let file = open_bytes(source.clone()).unwrap();
+    let path = "/body/p[2]";
+    assert_eq!(prop(&file, path, "styleName").as_deref(), Some("Decorated"));
+    for alias in ["style", "styleName", "styleId"] {
+        let error = file
+            .set(
+                path,
+                props! {Key::wire(alias) => "Normal", Key::wire("align") => "center"},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+    let error = file
+        .set(
+            "/body/p[1]",
+            props! {
+                Key::wire("style") => "Normal",
+                Key::wire("styleId") => "Decorated",
+                Key::wire("align") => "center"
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(file.to_bytes().unwrap(), source);
+    let edited = reopen(
+        &file
+            .set(
+                "/body/p[1]",
+                props! { Key::wire("style")=>"Decorated",
+                Key::wire("align")=>"center", Key::wire("keepLines")=>false },
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "styleName").as_deref(),
+        Some("Decorated")
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "align").as_deref(),
+        Some("center")
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "keepLines").as_deref(),
+        Some("false")
+    );
 }

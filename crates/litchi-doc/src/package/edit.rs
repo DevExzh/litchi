@@ -737,6 +737,24 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Set a paragraph style and direct layout in one PAPX update.
+    /// Layout is resolved against the proposed style.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusals of [`Self::set_paragraph_values`] and rejects
+    /// missing paragraph styles or direct modifiers that override `istd`.
+    pub fn set_paragraph_values_with_style(
+        &mut self,
+        position: Position,
+        istd: u16,
+        values: &[body_text::ParagraphValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_paragraph_layout(position, Some(istd), values)
+            .map_err(Error::from)
+    }
+
     /// The effective tab stops of one ordinary main-story paragraph.
     pub fn paragraph_tabs(
         &mut self,

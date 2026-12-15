@@ -90,7 +90,7 @@ struct Assignment {
     formats: Vec<Format>,
     layout: Vec<ParagraphValue>,
     /// `style`, `styleId` or `styleName`: a paragraph style, by id or name.
-    style: Option<String>,
+    styles: Vec<String>,
     /// `rStyle`: a character style, by id or name.
     run_style: Option<String>,
 }
@@ -129,7 +129,7 @@ impl Assignment {
                 .iter()
                 .any(|key| name.eq_ignore_ascii_case(key))
             {
-                assignment.style = Some(style_value(value, "style")?);
+                assignment.styles.push(style_value(value, "style")?);
             } else if name.eq_ignore_ascii_case("rStyle") {
                 assignment.run_style = Some(style_value(value, "rStyle")?);
             } else if name.eq_ignore_ascii_case("font") {
@@ -154,7 +154,7 @@ impl Assignment {
         self.formats.len()
             + self.layout.len()
             + if self.text.is_some() { 1 } else { 0 }
-            + if self.style.is_some() { 1 } else { 0 }
+            + if self.styles.is_empty() { 0 } else { 1 }
             + if self.run_style.is_some() { 1 } else { 0 }
     }
 
@@ -165,10 +165,22 @@ impl Assignment {
             let istd = resolve_style(doc, &name, litchi_doc::parts::styles::StyleKind::Character)?;
             self.formats.push(Format::Style(istd));
         }
-        self.style
-            .as_deref()
-            .map(|name| resolve_style(doc, name, litchi_doc::parts::styles::StyleKind::Paragraph))
-            .transpose()
+        let Some((last, others)) = self.styles.split_last() else {
+            return Ok(None);
+        };
+        let kind = litchi_doc::parts::styles::StyleKind::Paragraph;
+        let selected = resolve_style(doc, last, kind)?;
+        if !self.layout.is_empty() {
+            for name in others {
+                if resolve_style(doc, name, kind)? != selected {
+                    return Err(invalid(
+                        "DOC layout requires one unambiguous paragraph style",
+                        "style",
+                    ));
+                }
+            }
+        }
+        Ok(Some(selected))
     }
 }
 
@@ -742,16 +754,16 @@ impl Doc {
                     format.stage(&mut edit, target.leaf())?;
                     operations += 1;
                 }
-                if let (Some(istd), Target::Paragraph { position, .. }) = (paragraph_style, target)
-                {
-                    edit.set_paragraph_style(*position, istd)?;
-                    operations += 1;
-                }
-                if !assignment.layout.is_empty()
-                    && let Target::Paragraph { position, .. } = target
-                {
-                    edit.set_paragraph_values(*position, &assignment.layout)?;
-                    operations += assignment.layout.len();
+                if let Target::Paragraph { position, .. } = target {
+                    match (paragraph_style, assignment.layout.as_slice()) {
+                        (Some(istd), []) => edit.set_paragraph_style(*position, istd)?,
+                        (Some(istd), values) => {
+                            edit.set_paragraph_values_with_style(*position, istd, values)?
+                        },
+                        (None, []) => {},
+                        (None, values) => edit.set_paragraph_values(*position, values)?,
+                    }
+                    operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
                 }
                 if let Some(text) = &assignment.text {
                     match target {

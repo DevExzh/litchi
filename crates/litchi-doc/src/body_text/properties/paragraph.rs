@@ -117,6 +117,15 @@ impl Edit {
         position: Position,
         values: &[ParagraphValue],
     ) -> Result<()> {
+        self.set_paragraph_layout(position, None, values)
+    }
+
+    pub(crate) fn set_paragraph_layout(
+        &mut self,
+        position: Position,
+        requested_style: Option<u16>,
+        values: &[ParagraphValue],
+    ) -> Result<()> {
         let mut encoded = Vec::new();
         let mut remove = Vec::new();
         for &value in values {
@@ -141,7 +150,17 @@ impl Edit {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let style = papx_style(&before)?;
+        // Resolve the proposed style on the original PAPX. A separate
+        // style write would split the run before the ownership check.
+        let original_style = papx_style(&before)?;
+        let style = requested_style.unwrap_or(original_style);
+        if requested_style.is_some()
+            && sheet.get(style).is_none_or(|definition| {
+                definition.kind != crate::parts::styles::StyleKind::Paragraph
+            })
+        {
+            return Err(Error::Refused(Refusal::StyleNotFound));
+        }
         let resolve = |data: &[u8]| {
             ParagraphProperties::cascade_styles(
                 Some(style),
@@ -152,6 +171,11 @@ impl Edit {
             .map_err(Error::Invalid)
         };
         let properties = resolve(&papx_body_without(body, &[])?)?;
+        // Direct sprmPIstd and sprmPIstdPermute can override the PAPX
+        // header. Preserve them and refuse an ineffective style change.
+        if requested_style.is_some() && properties.style_index != requested_style {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
         if properties.in_table
             || properties.table_nesting_level != 0
             || properties.table_properties.is_some()
@@ -167,7 +191,7 @@ impl Edit {
                 remove.extend_from_slice(value.opcodes());
             }
         }
-        let after = if !encoded.is_empty() {
+        let after = if !encoded.is_empty() || style != original_style {
             let mut layout = papx_body_without(body, &remove)?;
             layout.extend_from_slice(&encoded);
             let check = resolve(&layout)?;
