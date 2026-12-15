@@ -133,7 +133,7 @@ pub(crate) fn legacy_pptx_bytes(
     let opc = pptx::assemble(deck.into(), &mut recorder)?;
     let bytes = write_limited(
         options,
-        |sink| litchi_opc::PackageWriter::write_to(sink, &opc),
+        |sink| litchi_opc::PackageWriter::write_to_with_fast_relationships(sink, &opc),
         |error| Error::write(FileFormat::Pptx, litchi_pptx::Error::from(error)),
     )?;
     Ok(recorder.finish(bytes))

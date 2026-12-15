@@ -1046,10 +1046,25 @@ fn powerpoint95_text_reaches_pptx_slide_by_slide() {
         let converted = convert_ok(&bytes, FileFormat::Pptx, name);
         let editable =
             litchi_convert::slide::powerpoint95_to_pptx(&source, &Options::new()).unwrap();
+        // Only the relationship members may use fast Deflate. Check the
+        // size against the ordinary writer on the same formatted content.
+        let ordinary = editable.output.to_bytes().unwrap();
         assert!(
-            converted.output == editable.output.to_bytes().unwrap(),
+            converted.output.len() * 100 <= ordinary.len() * 105,
             "{name}"
         );
+        let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+        let authored = editable.output.opc().unwrap();
+        let exported = package.opc().unwrap();
+        assert_eq!(authored.part_count(), exported.part_count());
+        assert_eq!(authored.rels().to_xml(), exported.rels().to_xml());
+        for part in authored.try_iter_parts() {
+            let part = part.unwrap();
+            let other = exported.get_part(part.partname()).unwrap();
+            assert!(part.blob() == other.blob(), "{name} {}", part.partname());
+            assert_eq!(part.rels().to_xml(), other.rels().to_xml());
+            assert_eq!(part.content_type(), other.content_type());
+        }
         assert_eq!(
             converted.report.findings(),
             editable.report.findings(),
