@@ -249,7 +249,7 @@ fn continuation_is_separate_from_identity_and_style() {
                 r#"{anon}<text:p>Anchor<text:note text:id="n" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body>{notes}</text:note-body></text:note></text:p>{resume}"#
             )
         ),
-        "1. A Anchor 1. B 2. C 2. D"
+        "1. A Anchor B 2. C 2. D"
     );
     let latin = style("L", &levels()) + &style("K", &level(1, "a", ""));
     assert_eq!(
@@ -626,4 +626,102 @@ fn missing_references_and_out_of_range_starts_do_not_hide_text() {
         &(item("A", r#"text:start-value="4294967294""#, "") + &rows("BC")),
     );
     assert!(render(&sync, &body).len() < 64);
+}
+
+#[test]
+fn skipped_levels_retain_their_implicit_values() {
+    let jump = heading("A", 1, "") + &heading("B", 3, "") + &heading("C", 2, "");
+    assert_eq!(render(&outline(&levels()), &jump), "1. A 1.a.i. B 1.b. C");
+    let sublist = |s: &str| list("", "", s);
+    let wrapper = |s: &str| format!("<text:list-item>{}</text:list-item>", sublist(s));
+    let middle = wrapper(&rows("B")) + &rows("C");
+    let nested = list("L", "", &item("A", "", &sublist(&middle)));
+    assert_eq!(
+        render(&style("L", &levels()), &nested),
+        "1. A 1.a.i. B 1.b. C"
+    );
+    for first in [item("A", "", &sublist(&rows("B"))), wrapper(&rows("B"))] {
+        let body = list(
+            "L",
+            "",
+            &(first.clone() + &wrapper(&rows("C")) + &rows("D")),
+        );
+        let expected = if first.contains(">A<") {
+            "1. A 1.a. B 1.b. C 2. D"
+        } else {
+            "1.a. B 1.b. C 2. D"
+        };
+        assert_eq!(render(&style("L", &levels()), &body), expected);
+    }
+}
+
+#[test]
+fn missing_levels_have_decimal_defaults_only_in_ordinary_lists() {
+    let gap = level(1, "1", "") + &level(3, "i", "");
+    let body = heading("A", 1, "") + &heading("B", 2, "") + &heading("C", 3, "");
+    assert_eq!(render(&outline(&gap), &body), "1. A B 1.i. C");
+    assert_eq!(render(&outline(&level(2, "a", "")), &body), "A a. B C");
+    let nested = list(
+        "L",
+        "",
+        &item(
+            "A",
+            "",
+            &list("", "", &item("B", "", &list("", "", &rows("C")))),
+        ),
+    );
+    for definitions in [gap, level(3, "i", "")] {
+        let style = style("L", &definitions);
+        assert_eq!(render(&style, &nested), "1. A 1. B 1.1.i. C");
+        let consecutive = style.replace(
+            "style:name=",
+            r#"text:consecutive-numbering="true" style:name="#,
+        );
+        assert_eq!(render(&consecutive, &nested), "1. A 2. B 1.2.iii. C");
+    }
+    assert_eq!(
+        render(
+            r#"<text:list-style style:name="L"/>"#,
+            &list("L", "", &rows("AB"))
+        ),
+        "1. A 2. B"
+    );
+    let mut bullets = String::new();
+    for _ in 0..11 {
+        bullets = list("Missing", "", &item("X", "", &bullets));
+    }
+    assert_eq!(
+        render("", &bullets),
+        "• X ◦ X ▪ X • X ◦ X ▪ X • X ◦ X ▪ X • X • X"
+    );
+}
+
+#[test]
+fn opted_out_and_continuation_headings_consume_neither_counter() {
+    let styles = style("L", &levels()) + &outline(&level(1, "I", ""));
+    let opt_out = heading("A", 1, r#"text:is-list-header="true""#);
+    let first = format!("<text:list-item>{opt_out}</text:list-item>");
+    let second = item("B", "", &heading("C", 1, ""));
+    let body = list("L", "", &(first + &second + &rows("D"))) + &heading("E", 1, "");
+    assert_eq!(render(&styles, &body), "A 1. B C 2. D I. E");
+}
+
+#[test]
+fn note_citation_replaces_only_the_first_marker() {
+    for (lead, expected) in [
+        ("", "Host A 2. B"),
+        ("<text:p>Lead</text:p>", "Host Lead 1. A 2. B"),
+    ] {
+        let note = format!(
+            r#"<text:p>Host<text:note text:id="n" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body>{lead}{}</text:note-body></text:note></text:p>"#,
+            list("L", "", &rows("AB"))
+        );
+        let body = list("L", "", &rows("X"))
+            + &note
+            + &list("L", r#"text:continue-numbering="true""#, &rows("Y"));
+        assert_eq!(
+            render(&style("L", &levels()), &body),
+            format!("1. X {expected} 1. Y")
+        );
+    }
 }

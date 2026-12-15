@@ -28,11 +28,22 @@ pub struct ListLabel {
 }
 
 impl ListLabel {
+    /// Plain-text substitute for symbol-font bullets. Writer repeats its
+    /// tenth level for deeper items.
+    #[must_use]
+    pub fn plain_marker(&self) -> &str {
+        if self.bullet {
+            ["•", "◦", "▪"][self.level.clamp(1, 10).saturating_sub(1) % 3]
+        } else {
+            &self.text
+        }
+    }
+
     pub(crate) fn prefix(mut self) -> String {
         // Symbol-font bullets frequently use private character codes.
         // Writer's plain-text filter substitutes a glyph by nesting level.
         if self.bullet {
-            return ["• ", "◦ ", "▪ "][(self.level - 1) % 3].to_owned();
+            return format!("{} ", self.plain_marker());
         }
         if !self.text.ends_with(char::is_whitespace) {
             self.text.push(' ');
@@ -129,6 +140,7 @@ impl Level {
 struct Style {
     levels: HashMap<usize, Level>,
     consecutive: bool,
+    outline: bool,
     bullets: bool,
 }
 
@@ -143,7 +155,7 @@ impl Style {
 #[derive(Default)]
 pub struct ListCounters {
     first: Option<u32>,
-    deeper: Vec<(usize, u32)>,
+    deeper: Vec<u32>,
     last: Option<u32>,
 }
 
@@ -155,8 +167,7 @@ impl ListCounters {
             self.last = None;
             self.deeper.clear();
         } else {
-            self.deeper
-                .truncate(self.deeper.partition_point(|&(i, _)| i < level));
+            self.deeper.truncate(level - 2);
         }
     }
 
@@ -166,8 +177,7 @@ impl ListCounters {
         if level == 1 {
             return self.first;
         }
-        let i = self.deeper.binary_search_by_key(&level, |&(i, _)| i).ok()?;
-        Some(self.deeper[i].1)
+        self.deeper.get(level.checked_sub(2)?).copied()
     }
 
     fn advance(&mut self, style: &Style, level: usize, start: Option<u32>) {
@@ -179,21 +189,27 @@ impl ListCounters {
         let next = start
             .or_else(|| previous?.checked_add(1))
             .unwrap_or_else(|| style.start(level));
-        // A skipped level supplies an implicit parent. Do not allocate
-        // counters for every possible level in a numbered paragraph.
+        // Skipping a level consumes its initial counter. The display
+        // depth is bounded and single-level sequences stay inline.
         if level == 1 {
             self.first = Some(next);
             self.deeper.clear();
         } else {
             self.first.get_or_insert_with(|| style.start(1));
             self.reset(level);
-            self.deeper.push((level, next));
+            for i in self.deeper.len() + 2..level {
+                self.deeper.push(style.start(i));
+            }
+            self.deeper.push(next);
         }
         self.last = Some(next);
     }
 
     fn label(&self, style: &Style, level: usize, block_index: usize) -> Option<ListLabel> {
         let current = style.levels.get(&level);
+        if current.is_none() && style.outline {
+            return None;
+        }
         let mut text = String::new();
         let bullet = current.map_or(style.bullets, |l| l.bullet);
         if bullet {
@@ -206,6 +222,10 @@ impl ListCounters {
                 let mut separator = "";
                 for i in first..=level {
                     let Some(part) = style.levels.get(&i) else {
+                        if !style.outline {
+                            write!(text, "{separator}{}", self.value(i)?).ok()?;
+                            separator = ".";
+                        }
                         continue;
                     };
                     if part.format.is_empty() {
@@ -378,6 +398,8 @@ impl ListIds {
 #[derive(Default)]
 struct Story {
     headings: ListCounters,
+    in_note: bool,
+    first_note_block: bool,
     // Slot zero is reused by anonymous top-level lists. Only sequences
     // addressable through an ID need to outlive the next unrelated list.
     instances: Vec<ListCounters>,
@@ -436,21 +458,30 @@ pub struct ListStyles<'a> {
 }
 
 impl<'a> ListStyles<'a> {
+    pub(crate) fn needed(content: &str) -> bool {
+        use memchr::memmem::find;
+        let bytes = content.as_bytes();
+        find(bytes, b"list-item").is_some()
+            || find(bytes, b"numbered-paragraph").is_some()
+            || find(bytes, b":outline-level").is_some()
+    }
+
     /// Read the list styles used by a flat or packaged text document.
     #[must_use]
     pub fn from_xml(content: &'a str, styles: Option<&'a str>) -> Self {
         let mut this = Self::default();
-        if content.contains("list-item")
-            || content.contains("numbered-paragraph")
-            || content.contains(":outline-level")
-        {
+        if Self::needed(content) {
             if let Some(xml) = styles {
                 this.definitions(xml);
             }
             this.definitions(content);
             // Writer defaults a list with a missing style to bullets.
             // Standalone text fragments have no style context.
-            if styles.is_some() || !this.styles.is_empty() || content.contains(":styles") {
+            if styles.is_some()
+                || !this.styles.is_empty()
+                || memchr::memmem::find(content.as_bytes(), b":styles").is_some()
+                || memchr::memmem::find(content.as_bytes(), b":mimetype").is_some()
+            {
                 this.fallback();
             }
         }
@@ -458,7 +489,9 @@ impl<'a> ListStyles<'a> {
     }
 
     fn definitions(&mut self, xml: &'a str) {
-        if !xml.contains("level-style") && !xml.contains("list-style-name") {
+        if memchr::memmem::find(xml.as_bytes(), b"level-style").is_none()
+            && memchr::memmem::find(xml.as_bytes(), b"list-style").is_none()
+        {
             return;
         }
         if self.index_definitions(xml) {
@@ -524,6 +557,7 @@ impl<'a> ListStyles<'a> {
                     }
                     current = Some(id);
                     self.styles.push(Style {
+                        outline: name.as_ref() == b"outline-style",
                         consecutive: yes(t(b"consecutive-numbering")),
                         ..Default::default()
                     });
@@ -592,15 +626,6 @@ impl<'a> ListStyles<'a> {
         {
             return false;
         }
-        // An end tag may have whitespace before its closing bracket.
-        // Check every candidate before installing any pending definitions.
-        for closing in [b"</text:list-style".as_slice(), b"</text:outline-style"] {
-            if find_iter(part.as_bytes(), closing)
-                .any(|at| part.as_bytes().get(at + closing.len()) != Some(&b'>'))
-            {
-                return false;
-            }
-        }
         let read = |offset| match quick_xml::Reader::from_str(&part[offset..]).read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) => Some(e),
             _ => None,
@@ -624,29 +649,39 @@ impl<'a> ListStyles<'a> {
             scanned = offset;
         }
         for (tag, close, outline) in [
-            ("<text:list-style", "</text:list-style>", false),
-            ("<text:outline-style", "</text:outline-style>", true),
+            ("<text:list-style", "</text:list-style", false),
+            ("<text:outline-style", "</text:outline-style", true),
         ] {
+            // Match the name first. XML permits whitespace before '>'.
+            let closing = memchr::memmem::Finder::new(close.as_bytes());
             let mut end = 0;
             for offset in find_iter(part.as_bytes(), tag.as_bytes()) {
                 if offset < end || self.styles.len() >= crate::list_style::MAX_STYLES {
                     continue;
                 }
-                let Ok(Event::Start(e)) = quick_xml::Reader::from_str(&part[offset..]).read_event()
-                else {
-                    continue;
+                let mut reader = quick_xml::Reader::from_str(&part[offset..]);
+                let (e, empty) = match reader.read_event() {
+                    Ok(Event::Start(e)) => (e, false),
+                    Ok(Event::Empty(e)) => (e, true),
+                    _ => continue,
                 };
                 if e.name().as_ref() != &tag.as_bytes()[1..] {
                     continue;
                 }
-                let body = offset + e.len() + 2;
-                let Some(tail) = part.get(body..) else {
-                    continue;
-                };
-                let Some(len) = find(tail.as_bytes(), close.as_bytes()) else {
+                let body = offset + reader.buffer_position() as usize;
+                let tail = &part[body..];
+                let len = if empty {
+                    0
+                } else if let Some(len) = closing.find_iter(tail.as_bytes()).find(|&at| {
+                    tail.as_bytes()[at + close.len()..]
+                        .trim_ascii_start()
+                        .starts_with(b">")
+                }) {
+                    len
+                } else {
                     break;
                 };
-                end = body + len + close.len();
+                end = body + len;
                 let id = self.styles.len();
                 if outline {
                     self.outline = Some(id);
@@ -654,6 +689,7 @@ impl<'a> ListStyles<'a> {
                     self.names.insert(name, id);
                 }
                 self.styles.push(Style {
+                    outline,
                     consecutive: yes(attr(&root, &e, TEXT_NAMESPACE, b"consecutive-numbering")),
                     ..Default::default()
                 });
@@ -838,11 +874,26 @@ impl<'a> Numbering<'a> {
                 };
                 let instance = if let Some(parent) = parent {
                     let i = parent.instance;
-                    if attrs.resume != Some(true) {
+                    // A parent containing only a sublist is a structural
+                    // wrapper. Only another sublist under the same item
+                    // starts a fresh child sequence.
+                    if parent.item.is_some() {
+                        story.active.last_mut()?.item = None;
+                    } else if attrs.resume != Some(true) {
                         story.instances[i].reset(level);
                     }
                     i
                 } else {
+                    // An independent list in a note interrupts an implicit
+                    // continuation in the enclosing story. Explicit IDs
+                    // still refer to that story's original counters.
+                    if story.in_note
+                        && attrs.resume != Some(true)
+                        && reference.is_none()
+                        && let Some((_, outer)) = self.suspended.last_mut()
+                    {
+                        outer.previous = None;
+                    }
                     if story.instances.is_empty() {
                         story.instances.push(ListCounters::default());
                     }
@@ -891,34 +942,53 @@ impl<'a> Numbering<'a> {
             b"list-header" => {
                 self.story.header.get_or_insert(depth);
             },
-            b"note-body" => self.enter_story(depth),
+            b"note-body" => {
+                self.enter_story(depth);
+                self.story.in_note = true;
+                self.story.first_note_block = true;
+            },
             b"list-item" => {
                 let a = self
                     .story
                     .active
                     .last_mut()
                     .filter(|p| p.depth + 1 == depth)?;
+                if e.attributes_raw().trim_ascii().is_empty() {
+                    a.item = Some((depth, None, a.style));
+                    return None;
+                }
                 let style = t(b"style-override")
                     .and_then(|name| self.catalog.names.get(&name).copied())
                     .unwrap_or(a.style);
                 a.item = Some((depth, start(), style));
             },
             b"p" | b"h" => {
-                if let Some(a) = self.story.active.last_mut()
-                    && let Some((d, start, style_id)) = a.item
-                    && d + 1 == depth
-                {
+                let cited = std::mem::take(&mut self.story.first_note_block);
+                let heading = e.local_name().as_ref() == b"h";
+                if let Some(a) = self.story.active.last_mut() {
+                    // Only the first paragraph can consume an item. Later
+                    // headings are continuations, outside the outline.
+                    let (d, start, style_id) = a.item?;
+                    if d + 1 != depth {
+                        return None;
+                    }
                     a.item = None;
+                    if heading && yes(t(b"is-list-header")) {
+                        return None;
+                    }
                     let (level, instance) = (a.level, a.instance);
-                    return self.catalog.next(
-                        &mut self.story.instances[instance],
-                        style_id,
-                        level,
-                        start,
-                        block,
-                    );
+                    return self
+                        .catalog
+                        .next(
+                            &mut self.story.instances[instance],
+                            style_id,
+                            level,
+                            start,
+                            block,
+                        )
+                        .filter(|_| !cited);
                 }
-                if e.local_name().as_ref() == b"h" && self.story.header.is_none() {
+                if heading && self.story.header.is_none() {
                     let outline = self.catalog.outline?;
                     let level = valid_level(t(b"outline-level"))?;
                     if yes(t(b"is-list-header"))
@@ -932,13 +1002,10 @@ impl<'a> Numbering<'a> {
                     } else {
                         None
                     };
-                    return self.catalog.next(
-                        &mut self.story.headings,
-                        outline,
-                        level,
-                        restart,
-                        block,
-                    );
+                    return self
+                        .catalog
+                        .next(&mut self.story.headings, outline, level, restart, block)
+                        .filter(|_| !cited);
                 }
             },
             _ => {},
