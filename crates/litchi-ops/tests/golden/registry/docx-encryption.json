@@ -1889,7 +1889,7 @@
             "start"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "indent": {
@@ -1911,7 +1911,7 @@
             "autofit"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "tblLook": {
@@ -1932,26 +1932,42 @@
         },
         "padding.top": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "firstRow": {
@@ -2298,7 +2314,7 @@
             "bottom"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vmerge": {
@@ -2329,26 +2345,42 @@
         },
         "padding.top": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "textDirection": {

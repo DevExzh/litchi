@@ -1715,7 +1715,7 @@
             "start"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "indent": {
@@ -1737,7 +1737,7 @@
             "autofit"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "tblLook": {
@@ -1759,25 +1759,25 @@
         "padding.top": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "firstRow": {
@@ -2075,7 +2075,7 @@
             "bottom"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vmerge": {
@@ -2107,25 +2107,25 @@
         "padding.top": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "textDirection": {
