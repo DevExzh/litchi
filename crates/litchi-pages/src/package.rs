@@ -4295,6 +4295,7 @@ mod tests {
     #[test]
     fn section_box_and_header_share_one_budget_in_any_access_order()
     -> Result<(), Box<dyn std::error::Error>> {
+        use tswp::storage_archive::KindType;
         let reference = |identifier| Reference {
             identifier,
             ..Default::default()
@@ -4314,7 +4315,7 @@ mod tests {
             ..Default::default()
         };
         let body = tswp::StorageArchive {
-            kind: Some(tswp::storage_archive::KindType::Body as i32),
+            kind: Some(KindType::Body as i32),
             text: vec!["Story text\u{fffc}".into()],
             table_attachment: Some(ObjectAttributeTable {
                 entries: vec![ObjectAttribute {
@@ -4353,7 +4354,6 @@ mod tests {
             }
             .encode_to_vec()
         };
-        use tswp::storage_archive::KindType;
         let source = archive_package_bytes(
             vec![
                 object(1, 10_000, document.encode_to_vec(), &[42, 43]),
