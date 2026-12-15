@@ -166,7 +166,7 @@ pub mod opened {
                 },
                 #[cfg(feature = "slide")]
                 (Self::PowerPoint95(ppt), FileFormat::Pptx) => {
-                    publish!(crate::slide::powerpoint95_to_pptx(ppt, options))
+                    crate::slide::legacy_pptx_bytes(ppt, options)
                 },
                 #[cfg(feature = "legacy-odp")]
                 (Self::PowerPoint95(ppt), FileFormat::Odp) => {

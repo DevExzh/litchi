@@ -1044,6 +1044,17 @@ fn powerpoint95_text_reaches_pptx_slide_by_slide() {
         let bytes = powerpoint95_fixture(name);
         let source = litchi_ppt::powerpoint95::Presentation::from_bytes(&bytes).unwrap();
         let converted = convert_ok(&bytes, FileFormat::Pptx, name);
+        let editable =
+            litchi_convert::slide::powerpoint95_to_pptx(&source, &Options::new()).unwrap();
+        assert!(
+            converted.output == editable.output.to_bytes().unwrap(),
+            "{name}"
+        );
+        assert_eq!(
+            converted.report.findings(),
+            editable.report.findings(),
+            "{name}"
+        );
         let summary = summarize(&converted.output, FileFormat::Pptx);
         assert_eq!(summary.slides.len(), source.slide_count(), "{name}");
         for (slide, converted_slide) in source.slides().iter().zip(&summary.slides) {

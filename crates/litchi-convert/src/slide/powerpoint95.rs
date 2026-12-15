@@ -78,9 +78,10 @@ pub(super) fn read(
         recorder.converted(Category::Metadata, 1);
     }
 
+    deck.slides.reserve_exact(source.slide_count());
     let mut has_text = false;
     for (index, slide) in source.slides().iter().enumerate() {
-        let mut shapes = Vec::new();
+        let mut shapes = Vec::with_capacity(slide.texts().len());
         let mut next_id = 2_u32;
         let mut body_index = 0_u32;
         let title_slide = slide
@@ -119,9 +120,9 @@ pub(super) fn read(
             if holds_field(text.text()) {
                 recorder.degraded(Category::Fields, location, Reason::NotYetSupported)?;
             }
-            shape.text = Some(body(text));
+            shape.text = Some(body(text, target));
             if target != FileFormat::Odp {
-                recorder.converted(Category::CharacterFormatting, text.runs().len() as u64);
+                recorder.converted(Category::CharacterFormatting, text.run_count() as u64);
             }
             recorder.converted(Category::Shapes, 1);
             if placeholder.is_some() {
@@ -146,9 +147,9 @@ pub(super) fn read(
         let mut notes = None;
         for text in slide.notes().iter().filter(|s| !s.text().trim().is_empty()) {
             let page: &mut TextBody = notes.get_or_insert_with(TextBody::default);
-            page.paragraphs.extend(body(text).paragraphs);
+            page.paragraphs.extend(body(text, target).paragraphs);
             if target != FileFormat::Odp {
-                recorder.converted(Category::CharacterFormatting, text.runs().len() as u64);
+                recorder.converted(Category::CharacterFormatting, text.run_count() as u64);
             }
             has_text = true;
         }
@@ -274,22 +275,44 @@ fn frame_xfrm(frame: Frame, width: i64, height: i64) -> Xfrm {
 }
 
 /// Split styles across paragraphs and soft breaks in one forward pass.
-fn body(shape: &ShapeText) -> TextBody {
+fn body(shape: &ShapeText, target: FileFormat) -> TextBody {
     let mut body = TextBody::default();
     body.props.autofit = Some(Autofit::Normal);
+    body.paragraphs.reserve_exact(
+        shape
+            .text()
+            .as_bytes()
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count()
+            + 1,
+    );
     let mut paragraph = Paragraph::default();
     let mut append = |text: &str, props: RunProps| {
         for piece in text.split_inclusive(['\n', '\x0b']) {
             let content = piece.trim_end_matches(['\n', '\x0b']);
             if !content.is_empty() {
-                paragraph.runs.push(Run {
-                    text: content.to_owned(),
-                    props: props.clone(),
-                    line_break: false,
-                    field: None,
-                });
+                if let Some(previous) = paragraph.runs.last_mut()
+                    && !previous.line_break
+                    && previous.props == props
+                {
+                    previous.text.push_str(content);
+                } else {
+                    if paragraph.runs.is_empty() {
+                        paragraph.runs.reserve_exact(1);
+                    }
+                    paragraph.runs.push(Run {
+                        text: content.to_owned(),
+                        props: props.clone(),
+                        line_break: false,
+                        field: None,
+                    });
+                }
             }
             if piece.ends_with('\x0b') {
+                if paragraph.runs.is_empty() {
+                    paragraph.runs.reserve_exact(1);
+                }
                 paragraph.runs.push(Run {
                     text: String::new(),
                     props: props.clone(),
@@ -301,21 +324,28 @@ fn body(shape: &ShapeText) -> TextBody {
             }
         }
     };
-    if shape.runs().is_empty() {
+    if target == FileFormat::Odp || shape.run_count() == 0 {
         append(shape.text(), RunProps::default());
-    }
-    for run in shape.runs() {
-        append(
-            &shape.text()[run.range()],
-            RunProps {
-                bold: Some(run.bold()),
-                italic: Some(run.italic()),
-                underline: Some(run.underline()),
-                size: run.font_size().map(|points| u32::from(points) * 100),
-                latin: run.font_name().map(str::to_owned),
-                ..RunProps::default()
-            },
-        );
+    } else {
+        for run in shape.character_runs() {
+            append(
+                &shape.text()[run.range()],
+                RunProps {
+                    bold: run.bold().then_some(true),
+                    italic: run.italic().then_some(true),
+                    underline: run.underline().then_some(true),
+                    size: run.font_size().map(|points| u32::from(points) * 100),
+                    // Dingbat glyphs have already been decoded to Unicode.
+                    latin: run
+                        .font_name()
+                        .filter(|name| {
+                            !matches!(*name, "Monotype Sorts" | "Wingdings" | "Zapf Dingbats")
+                        })
+                        .map(str::to_owned),
+                    ..RunProps::default()
+                },
+            );
+        }
     }
     body.paragraphs.push(paragraph);
     body

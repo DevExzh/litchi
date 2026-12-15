@@ -584,3 +584,119 @@ fn legacy_impress_export_accepts_paths_and_rejects_loss_before_publication() {
         assert_eq!(std::fs::read(&output).unwrap(), published);
     }
 }
+
+/// Change one aspect of a real legacy document without modifying the fixture.
+fn changed_stream(name: &str, stream_name: &str, change: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    use std::io::Cursor;
+    let mut ole = litchi_cfb::OleFile::open(
+        Cursor::new(std::fs::read(fixture_path(name)).unwrap()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    let mut data = ole.open_stream(&[stream_name]).unwrap();
+    change(&mut data);
+    writer.create_stream(&[stream_name], &data).unwrap();
+    if stream_name == "PowerPoint Document" {
+        for stream in ["Header", "PersistentStorage Directory", "Current User"] {
+            writer
+                .create_stream(&[stream], &ole.open_stream(&[stream]).unwrap())
+                .unwrap();
+        }
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+#[test]
+#[cfg(all(feature = "conversion", feature = "odp"))]
+fn damaged_text_body_and_paragraph_coverage_refuse_both_exports() {
+    use litchi_core::FileFormat;
+    for (offset, value) in [(7086, 0_u32), (7332, u32::MAX)] {
+        let bytes = changed_stream(
+            "../../test-data/govdocs1/ppt/405073.ppt",
+            "PowerPoint Document",
+            |s| {
+                s[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            },
+        );
+        assert!(matches!(
+            litchi_ppt::powerpoint95::Presentation::from_bytes(&bytes),
+            Err(litchi_ppt::Error::Corrupted(_))
+        ));
+        for target in [FileFormat::Pptx, FileFormat::Odp] {
+            assert!(matches!(
+                litchi_convert::convert(&bytes, target, &litchi_convert::Options::new()),
+                Err(litchi_convert::Error::Read { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn symbol_glyphs_are_read_in_text_and_queries_and_survive_text_exports() {
+    let sorts = changed_stream(
+        "../../test-data/govdocs1/ppt/405073.ppt",
+        "PowerPoint Document",
+        |s| {
+            s[7276..7278].copy_from_slice(&2_u16.to_le_bytes());
+        },
+    );
+    let wings = changed_stream("../../test-data/govdocs1/ppt/435894.ppt", "PP40", |s| {
+        let start = s.windows(12).position(|v| v == b"Arial Black\0").unwrap();
+        s[start..start + 10].copy_from_slice(b"Wingdings\0");
+    });
+    let wingdings95 = changed_stream(
+        "../../test-data/govdocs1/ppt/405073.ppt",
+        "PowerPoint Document",
+        |s| {
+            let start = s
+                .windows(16)
+                .position(|v| v == b"Times New Roman\0")
+                .unwrap();
+            s[start..start + 10].copy_from_slice(b"Wingdings\0");
+        },
+    );
+    let sorts40 = changed_stream("../../test-data/govdocs1/ppt/435894.ppt", "PP40", |s| {
+        let start = s.windows(12).position(|v| v == b"Arial Black\0").unwrap();
+        s[start..start + 15].copy_from_slice(b"Monotype Sorts\0");
+    });
+    for (bytes, expected) in [
+        (sorts, "★❅❁●"),
+        (wings, "☼💣🚩"),
+        (wingdings95, "☟♏♋●"),
+        (sorts40, "✲✭✰"),
+    ] {
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        assert!(file.text().unwrap().contains(expected));
+        assert!(
+            file.query("run")
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .starts_with(expected)
+        );
+        #[cfg(feature = "markdown")]
+        {
+            use litchi_markdown::ToMarkdown as _;
+            assert!(file.to_markdown().unwrap().contains(expected));
+        }
+        #[cfg(all(feature = "conversion", feature = "odp"))]
+        for target in [litchi_core::FileFormat::Pptx, litchi_core::FileFormat::Odp] {
+            let output = file.convert_to(target).unwrap().output;
+            assert!(
+                litchi_ops::open_bytes(output)
+                    .unwrap()
+                    .text()
+                    .unwrap()
+                    .contains(expected)
+            );
+        }
+    }
+}

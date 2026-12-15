@@ -122,6 +122,23 @@ pub fn powerpoint95_to_pptx(
     Ok(recorder.finish(output))
 }
 
+/// Byte publication needs the authored package and the OPC writer's
+/// checks, but has no use for the editable owner's replay index.
+pub(crate) fn legacy_pptx_bytes(
+    source: &litchi_ppt::powerpoint95::Presentation,
+    options: &Options,
+) -> Result<Converted<Vec<u8>>> {
+    let mut recorder = Recorder::new(options);
+    let deck = powerpoint95::read(source, FileFormat::Pptx, &mut recorder)?;
+    let opc = pptx::assemble(deck.into(), &mut recorder)?;
+    let bytes = write_limited(
+        options,
+        |sink| litchi_opc::PackageWriter::write_to(sink, &opc),
+        |error| Error::write(FileFormat::Pptx, litchi_pptx::Error::from(error)),
+    )?;
+    Ok(recorder.finish(bytes))
+}
+
 /// Converts a PPTX package into a PPT presentation.
 ///
 /// # Errors
@@ -159,7 +176,7 @@ pub(crate) fn convert_bytes(
                     match litchi_ppt::powerpoint95::Presentation::from_bytes_with_options(
                         input, open,
                     ) {
-                        Ok(presentation) => powerpoint95_to_pptx(&presentation, options)?,
+                        Ok(presentation) => return legacy_pptx_bytes(&presentation, options),
                         Err(litchi_ppt::Error::InvalidFormat(_)) => {
                             return Err(Error::read(source, error));
                         },

@@ -49,16 +49,28 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
                 .texts()
                 .iter()
                 .position(|s| s.role() == litchi_ppt::powerpoint95::TextRole::Title);
-            write_slide_heading(
-                &mut out,
-                slide.number(),
-                &slide.title().unwrap_or("").replace('\n', " "),
-                options,
-            );
+            let heading = title.map_or("", |index| slide.texts()[index].text());
+            let normalized;
+            let heading = if heading.contains('\n') {
+                normalized = heading.replace('\n', " ");
+                &normalized
+            } else {
+                heading
+            };
+            write_slide_heading(&mut out, slide.number(), heading, options);
             out.push_str("\n\n");
             for (index, shape) in slide.texts().iter().enumerate() {
                 if Some(index) != title && !shape.text().trim().is_empty() {
-                    write_slide_text(&mut out, &shape.text().replace('\n', "\r"), options);
+                    for (n, line) in shape.paragraphs().enumerate() {
+                        if n != 0 {
+                            out.push_str("\n\n");
+                        }
+                        if line.contains(['\x0b', '\u{2028}']) {
+                            out.push_str(&escape::paragraph(line, options.line_break_style));
+                        } else {
+                            out.push_str(&escape::text(line));
+                        }
+                    }
                     out.push_str("\n\n");
                 }
             }
