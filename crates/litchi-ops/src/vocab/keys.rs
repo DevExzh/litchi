@@ -2126,7 +2126,7 @@ pub mod cell {
     /// Declared by xls, xlsb, xlsx.
     pub const UNDERLINE: PropKey<tokens::cell::Underline> = PropKey::new("underline");
 
-    /// `valign` (enum | string, read only), scoped to the `cell` element.
+    /// `valign` (enum | string), scoped to the `cell` element.
     /// Declared by docx, odm, odt, oth, rtf.
     pub const VALIGN: PropKey<tokens::cell::VAlign> = PropKey::new("valign");
 
@@ -8159,7 +8159,7 @@ pub mod tab {
 pub mod table {
     use super::*;
 
-    /// `align` (enum, read only), scoped to the `table` element.
+    /// `align` (enum), scoped to the `table` element.
     /// Declared by docx.
     pub const ALIGN: PropKey<tokens::table::Align> = PropKey::new("align");
 
@@ -8247,7 +8247,7 @@ pub mod table {
     /// Declared by docx, pptx.
     pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
 
-    /// `layout` (enum, read only), scoped to the `table` element.
+    /// `layout` (enum), scoped to the `table` element.
     /// Declared by docx.
     pub const LAYOUT: PropKey<tokens::table::Layout> = PropKey::new("layout");
 

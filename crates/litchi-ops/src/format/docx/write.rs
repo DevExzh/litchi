@@ -188,7 +188,7 @@ enum TargetKind {
     Run,
     Hyperlink,
     Cell,
-    /// A table's borders.
+    /// A table's direct properties.
     Table,
     /// A row's height and flags.
     Row,
@@ -470,6 +470,23 @@ impl Docx {
             return O::publish(WorkEdit::from(editor)?, self);
         }
         let mut assignments = admit_assignments(targets[0].kind, &props)?;
+        if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell)
+            && let Some(layout) = table_layout(&assignments)?
+        {
+            self.owner().check_source()?;
+            let mut work = WorkEdit::from(editor)?;
+            for target in &targets {
+                let Selection::Element(path) = &target.selection else {
+                    return Err(element::refusal(
+                        "table layout requires a main-body element",
+                    ));
+                };
+                both!(&mut work, |edit| edit
+                    .set_table_layout_at(path, &layout)
+                    .map(|_| ()))?;
+            }
+            return O::publish(work, self);
+        }
         self.resolve_style_names(&mut assignments)?;
         if targets
             .iter()
@@ -1614,6 +1631,36 @@ fn apply_story(
         })
 }
 
+/// Keep all layout assignments in a single guarded leaf edit. In particular,
+/// never route a cell text replacement through the layout writer.
+fn table_layout(
+    assignments: &[Assignment<'_>],
+) -> Result<Option<litchi_docx::properties::TableLayoutUpdate>> {
+    if !assignments.iter().any(|a| {
+        matches!(
+            a.entry.access,
+            crate::registry::Access::Set(Setter::TableLayout(_))
+        )
+    }) {
+        return Ok(None);
+    }
+    let mut update = litchi_docx::properties::TableLayoutUpdate::default();
+    for assignment in assignments {
+        assignment
+            .entry
+            .prepare(Operation::Set, &assignment.value, |setter, value| {
+                let Setter::TableLayout(key) = setter else {
+                    return Err(element::refusal(
+                        "set table layout separately from text, style or borders",
+                    ));
+                };
+                key.apply(&mut update, value)
+            })
+            .map_err(|error| property_error(error, &assignment.key))?;
+    }
+    Ok(Some(update))
+}
+
 fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<Assignment<'a>>> {
     match kind {
         TargetKind::Paragraph => admit_table(&PARAGRAPH_REGISTRY, kind, props),
@@ -1641,7 +1688,7 @@ fn admit_table<'a, const N: usize, const A: usize>(
                 // Run the format conversion on a disposable typed property
                 // now.  This keeps leaf-domain failures before any editor
                 // operation, preserving all-or-nothing assignment admission.
-                if setter.is_text() {
+                if setter.is_text() || matches!(setter, Setter::TableLayout(_)) {
                     Ok(setter)
                 } else {
                     match kind {
@@ -1661,7 +1708,7 @@ fn admit_table<'a, const N: usize, const A: usize>(
                             let mut probe = litchi_docx::properties::Row::default();
                             setter.apply_row(&mut probe, value)?;
                         },
-                        // Their registries hold only `text` as writable.
+                        // Dedicated editors validate these assignments.
                         TargetKind::Hyperlink | TargetKind::Cell => {},
                     }
                     Ok(setter)

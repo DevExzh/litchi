@@ -755,8 +755,12 @@ impl Cell {
         }
     }
 
+    /// Borrow the cell's XML fragment, including its content. Namespace
+    /// bindings inherited from the enclosing row may be absent. Use
+    /// [`Self::properties`] to resolve names in their original scope.
     #[inline]
-    fn xml_bytes(&self) -> &[u8] {
+    #[must_use]
+    pub fn xml_bytes(&self) -> &[u8] {
         self.xml_data.as_bytes()
     }
 
