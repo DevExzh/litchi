@@ -339,3 +339,28 @@ fn package_fallbacks_do_not_duplicate_reader_or_writer_findings() {
         }
     }
 }
+
+#[test]
+fn builtin_criteria_does_not_replace_the_user_defined_name() {
+    let input = include_bytes!("../../../test-data/biff8/builtin-and-user-name.xls");
+    let converted = convert(input, FileFormat::Ods, &Options::new()).unwrap();
+    let workbook = litchi_ods::Package::from_bytes(&converted.output)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let mut criteria = workbook.expressions().filter(|n| n.name == "Criteria");
+    let user = criteria.next().unwrap();
+    assert_eq!(user.scope.sheet_name(), Some("Data"));
+    assert_eq!(user.expression, "of:=30");
+    assert!(criteria.next().is_none());
+    assert!(
+        converted
+            .report
+            .findings()
+            .contains(&litchi_convert::Finding::dropped(
+                litchi_convert::Category::DefinedNames,
+                litchi_convert::Location::DefinedName { index: 0 },
+                litchi_convert::Reason::NotRepresentable,
+            ))
+    );
+}
