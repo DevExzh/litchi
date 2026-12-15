@@ -894,9 +894,13 @@ fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups(
     }
 
     fn measure(file: &litchi_ops::File, selector: &str, expected: usize) -> (usize, usize) {
+        // Compile outside the counter so plan-cache admission cannot
+        // affect the comparison between different document sizes.
+        let query = litchi_ops::query::Query::parse(selector).unwrap();
+        let plan = litchi_ops::query::Plan::compile(&query, litchi_core::FileFormat::Odt).unwrap();
         let exhaust = || {
             let mut seen = 0;
-            for node in file.query(selector).unwrap() {
+            for node in file.query(&plan).unwrap() {
                 std::hint::black_box(node.unwrap());
                 seen += 1;
             }
