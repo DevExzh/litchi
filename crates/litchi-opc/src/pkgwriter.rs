@@ -443,15 +443,15 @@ impl<'package> PublicationPlan<'package> {
         Ok(())
     }
 
-    fn write<W: Write>(&self, physical: &mut PhysPkgWriter<W>) -> Result<()> {
+    fn write<W: Write, const FAST: bool>(&self, physical: &mut PhysPkgWriter<W>) -> Result<()> {
         let (Some(content_types_xml), Some(package_rels_xml)) = (
             self.content_types_xml.as_ref(),
             self.package_rels_xml.as_ref(),
         ) else {
             return Err(unmaterialized_publication_error());
         };
-        physical.write(&self.content_types_uri, content_types_xml.bytes())?;
-        physical.write(&self.package_rels_uri, package_rels_xml.bytes())?;
+        physical.write_deflated::<FAST>(&self.content_types_uri, content_types_xml.bytes())?;
+        physical.write_deflated::<FAST>(&self.package_rels_uri, package_rels_xml.bytes())?;
         for part in &self.parts {
             if matches!(part.relationships, RelationshipsPlanState::Pristine) {
                 return Err(unmaterialized_publication_error());
@@ -459,9 +459,9 @@ impl<'package> PublicationPlan<'package> {
             let Some(blob) = part.blob.as_deref() else {
                 return Err(unmaterialized_publication_error());
             };
-            physical.write(part.partname, blob)?;
+            physical.write_deflated::<FAST>(part.partname, blob)?;
             if let Some(relationships) = part.relationships.planned() {
-                physical.write(&relationships.uri, relationships.bytes())?;
+                physical.write_deflated::<FAST>(&relationships.uri, relationships.bytes())?;
             }
         }
         Ok(())
@@ -1292,8 +1292,26 @@ impl PackageWriter {
         package: &OpcPackage,
         audit_limits: xml_minifier::audit::Limits,
     ) -> Result<()> {
+        Self::write_with_compression::<_, false>(writer, package, audit_limits)
+    }
+
+    /// Write an authored package using fast Deflate compression. This can
+    /// produce larger archives. Source-preserving publication and all XML
+    /// audits use the same policies as [`Self::write_to`].
+    ///
+    /// # Errors
+    /// As for [`Self::write_to`].
+    pub fn write_to_fast<W: Write>(writer: W, package: &OpcPackage) -> Result<()> {
+        Self::write_with_compression::<_, true>(writer, package, package.xml_audit_limits())
+    }
+
+    fn write_with_compression<W: Write, const FAST: bool>(
+        writer: W,
+        package: &OpcPackage,
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<()> {
         let mut written = 0_u64;
-        let result = Self::write_counted(
+        let result = Self::write_counted::<_, FAST>(
             Counted {
                 inner: writer,
                 written: &mut written,
@@ -1310,7 +1328,7 @@ impl PackageWriter {
         }
     }
 
-    fn write_counted<W: Write>(
+    fn write_counted<W: Write, const FAST: bool>(
         writer: W,
         package: &OpcPackage,
         audit_limits: xml_minifier::audit::Limits,
@@ -1336,7 +1354,7 @@ impl PackageWriter {
             },
         };
         let mut physical = PhysPkgWriter::with_writer(writer);
-        plan.write(&mut physical)?;
+        plan.write::<_, FAST>(&mut physical)?;
         let mut finished = physical.finish_into_inner()?;
         finished.flush()?;
         Ok(())
@@ -1387,7 +1405,7 @@ impl PackageWriter {
             },
         }
         let mut physical = PhysPkgWriter::new();
-        plan.write(&mut physical)?;
+        plan.write::<_, false>(&mut physical)?;
         physical.finish()
     }
 
