@@ -7,6 +7,14 @@ fn empty_fields_and_cells_use_the_writer_display() {
     let expected = "Day 2025-04-06\n9,876.50\n12.5%";
     for source in [
         VALUES.to_owned(),
+        VALUES.replace("<text:p/>", "\n  "),
+        VALUES.replace("<text:p/>", "<text:p>  <text:span/> </text:p>"),
+        VALUES.replace(
+            "<text:p/>",
+            r#"<text:p><text:span text:style-name="T"></text:span></text:p>"#,
+        ),
+        VALUES.replace(">%<", ">&#37;<"),
+        VALUES.replace(">%<", ">&#x25;<"),
         VALUES.replace("><text:p/></table:table-cell>", "/>"),
         VALUES.replace("<text:p/>", "<text:p></text:p>"),
     ] {
@@ -46,6 +54,8 @@ fn decimal_midpoints_grouping_and_suppressed_zeros_follow_writer() {
             .unwrap()
     };
     for (amount, rate, formatted) in [
+        ("1.2249999999999999", "0.12449999999999999", "1.23\n12.5%"),
+        ("9.9999999999999999", "0.125", "10.00\n12.5%"),
         ("2.125", "0.1225", "2.13\n12.3%"),
         ("-0.0001", "-0.0125", "0.00\n-1.3%"),
         ("1.005", "0.0525", "1.01\n5.3%"),
@@ -124,4 +134,30 @@ fn date_and_number_displays_require_valid_styles_and_do_not_replace_caches() {
             "Day 2025-04-06\n\n12.5%"
         );
     }
+}
+
+#[test]
+fn only_percentage_styles_scale_a_percent_token() {
+    let source = VALUES
+        .replace("0.125", "12.5")
+        .replace("value-type=\"percentage\"", "value-type=\"float\"");
+    for (style, expected) in [("number-style", "12.5%"), ("percentage-style", "1250.0%")] {
+        let xml = source.replace("percentage-style", style);
+        let doc = Document::from_bytes(xml.as_bytes()).unwrap();
+        assert_eq!(
+            doc.text().unwrap(),
+            format!("Day 2025-04-06\n9,876.50\n{expected}")
+        );
+    }
+    let xml = VALUES.replace(
+        "<text:p/>",
+        "<text:p><text:span>Stored</text:span></text:p>",
+    );
+    assert_eq!(
+        Document::from_bytes(xml.as_bytes())
+            .unwrap()
+            .text()
+            .unwrap(),
+        "Day 2025-04-06\nStored\nStored"
+    );
 }

@@ -69,7 +69,7 @@ impl Locale {
             .iter()
             .position(|&v| v != b'0')
             .unwrap_or(digits.len());
-        let point = mantissa.find('.').unwrap_or(mantissa.len()) as i64
+        let mut point = mantissa.find('.').unwrap_or(mantissa.len()) as i64
             + i64::from(exponent)
             + if percent { 2 } else { 0 }
             - first as i64;
@@ -80,24 +80,13 @@ impl Locale {
                 return None;
             }
             digits.drain(..first);
-            let keep = point + places as i64;
-            let round = keep >= 0 && digits.get(keep as usize).is_some_and(|&c| c >= b'5');
-            digits.resize(keep.max(0) as usize, b'0');
-            if round {
-                let mut carry = true;
-                for d in digits.iter_mut().rev() {
-                    if *d == b'9' {
-                        *d = b'0';
-                    } else {
-                        *d += 1;
-                        carry = false;
-                        break;
-                    }
-                }
-                if carry {
-                    digits.insert(0, b'1');
-                }
+            // Writer normalizes to 15 significant digits before applying
+            // the requested precision. A carry can shift the decimal point.
+            if digits.len() > 15 {
+                round_digits(&mut digits, 15);
+                point += (digits.len() - 15) as i64;
             }
+            round_digits(&mut digits, point + places as i64);
         }
         let (thousands, decimal) = match self {
             Self::English => (',', '.'),
@@ -126,12 +115,28 @@ impl Locale {
     }
 }
 
+fn round_digits(digits: &mut Vec<u8>, keep: i64) {
+    let round = keep >= 0 && digits.get(keep as usize).is_some_and(|&c| c >= b'5');
+    digits.resize(keep.max(0) as usize, b'0');
+    if round {
+        for d in digits.iter_mut().rev() {
+            if *d < b'9' {
+                *d += 1;
+                return;
+            }
+            *d = b'0';
+        }
+        digits.insert(0, b'1');
+    }
+}
+
 enum Part {
     Literal(String),
     Decimal {
         places: usize,
         digits: usize,
         grouping: bool,
+        percentage_style: bool,
         locale: Locale,
     },
     Year(bool),
@@ -140,6 +145,8 @@ enum Part {
 }
 
 /// Simple numeric and date styles for reconstructing missing displays.
+/// Decimal displays use up to 15 significant digits before rounding to
+/// the requested decimal places.
 /// Unsupported formats and locales yield no substitute for cached content.
 #[derive(Default)]
 pub struct ValueStyles {
@@ -175,19 +182,19 @@ impl ValueStyles {
     #[must_use]
     pub fn for_display(content: &str, styles: Option<&str>) -> Self {
         use memchr::memmem::{find, find_iter};
-        let references = [Some(content), styles]
-            .into_iter()
-            .flatten()
-            .any(|part| find(part.as_bytes(), b":data-style-name").is_some());
         // This is only a negative filter. The namespace-aware reader
         // identifies actual attributes and accepts any XML prefix.
-        if references
-            && (find(content.as_bytes(), b":date-value").is_some()
-                || find_iter(content.as_bytes(), b":value").any(|at| {
-                    content.as_bytes()[at + 6..]
-                        .trim_ascii_start()
-                        .starts_with(b"=")
-                }))
+        let has_values = find(content.as_bytes(), b":date-value").is_some()
+            || find_iter(content.as_bytes(), b":value").any(|at| {
+                content.as_bytes()[at + 6..]
+                    .trim_ascii_start()
+                    .starts_with(b"=")
+            });
+        if has_values
+            && [Some(content), styles]
+                .into_iter()
+                .flatten()
+                .any(|part| find(part.as_bytes(), b":data-style-name").is_some())
         {
             Self::from_xml(content, styles)
         } else {
@@ -219,6 +226,7 @@ impl ValueStyles {
         let mut current = None;
         let mut parts = Vec::new();
         let mut literal = false;
+        let mut percentage_style = false;
         let mut locale = Locale::default();
         while let Ok(ev) = r.read_event() {
             if self.cells.len() + self.formats.len() >= crate::list_style::MAX_STYLES {
@@ -249,6 +257,7 @@ impl ValueStyles {
                     match local.as_ref() {
                         b"number-style" | b"percentage-style" | b"date-style" => {
                             parts.clear();
+                            percentage_style = local.as_ref() == b"percentage-style";
                             current = st(b"name");
                             if let Some(selected) = Locale::resolve(
                                 num(b"rfc-language-tag"),
@@ -269,6 +278,7 @@ impl ValueStyles {
                                 && integer(b"min-decimal-places").is_none_or(|min| min == places)
                             {
                                 parts.push(Part::Decimal {
+                                    percentage_style,
                                     places,
                                     digits,
                                     locale,
@@ -290,8 +300,19 @@ impl ValueStyles {
                     }
                 },
                 Event::Text(t) if literal && current.is_some() => {
-                    if t.len() <= 32 && t.iter().all(|c| b" -./:%,".contains(c)) {
+                    if parts.len() < 32 && t.len() <= 32 && t.iter().all(|c| b" -./:%,".contains(c))
+                    {
                         parts.push(Part::Literal(String::from_utf8_lossy(&t).into_owned()));
+                    } else {
+                        current = None;
+                    }
+                },
+                Event::GeneralRef(reference) if literal && current.is_some() => {
+                    if parts.len() < 32
+                        && let Ok(Some(ch)) = reference.resolve_char_ref()
+                        && " -./:%,".contains(ch)
+                    {
+                        parts.push(Part::Literal(ch.to_string()));
                     } else {
                         current = None;
                     }
@@ -382,11 +403,13 @@ impl ValueStyles {
                     places,
                     digits,
                     grouping,
+                    percentage_style,
                     locale,
                 } if !date && !displayed => {
-                    let percent = parts
-                        .iter()
-                        .any(|p| matches!(p, Part::Literal(s) if s.contains('%')));
+                    let percent = *percentage_style
+                        && parts
+                            .iter()
+                            .any(|p| matches!(p, Part::Literal(s) if s.contains('%')));
                     out.push_str(&locale.decimal(raw, *places, *digits, *grouping, percent)?);
                 },
                 _ => return None,
@@ -397,38 +420,54 @@ impl ValueStyles {
     }
 }
 
-// A stored paragraph is replaceable only when it is the cell's sole
-// child and completely empty. A style alone is not a cached display.
-fn empty_paragraph(reader: &NsReader<&[u8]>, rest: &str) -> Option<usize> {
-    let stripped = rest.trim_start();
-    let mut r = quick_xml::Reader::from_str(stripped);
-    let ev = r.read_event().ok()?;
-    let tag = match &ev {
-        Event::Start(p) | Event::Empty(p) => p,
-        _ => return None,
-    };
-    if tag.local_name().as_ref() != b"p"
-        || tag.attributes().any(|a| {
-            !a.is_ok_and(|a| {
-                a.key.local_name().as_ref() == b"style-name"
-                    && is_bound(
-                        &reader.resolver().resolve_attribute(a.key).0,
+// An empty cell may contain indentation, a paragraph and styled empty
+// spans. Preserve every other child, especially explicit space controls.
+// Local namespace declarations take the conservative path as well.
+fn empty_cell(reader: &NsReader<&[u8]>, rest: &str) -> Option<usize> {
+    let mut r = quick_xml::Reader::from_str(rest);
+    let mut depth = 0usize;
+    let mut paragraph = false;
+    loop {
+        let at = r.buffer_position() as usize;
+        if depth == 0 && rest[at..].starts_with("</") {
+            return Some(at);
+        }
+        let event = r.read_event().ok()?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let expected = if depth == 0 && !paragraph {
+                    paragraph = true;
+                    b"p".as_slice()
+                } else if depth > 0 {
+                    b"span"
+                } else {
+                    return None;
+                };
+                if tag.local_name().as_ref() != expected
+                    || !is_bound(
+                        &reader.resolver().resolve_element(tag.name()).0,
                         TEXT_NAMESPACE,
                     )
-            })
-        })
-        || !is_bound(
-            &reader.resolver().resolve_element(tag.name()).0,
-            TEXT_NAMESPACE,
-        )
-    {
-        return None;
+                    || tag.attributes().any(|a| {
+                        !a.is_ok_and(|a| {
+                            a.key.local_name().as_ref() == b"style-name"
+                                && is_bound(
+                                    &reader.resolver().resolve_attribute(a.key).0,
+                                    TEXT_NAMESPACE,
+                                )
+                        })
+                    })
+                {
+                    return None;
+                }
+                depth += usize::from(matches!(event, Event::Start(_)));
+            },
+            Event::End(_) => depth = depth.checked_sub(1)?,
+            Event::Text(t) if t.trim_ascii().is_empty() => {},
+            Event::Comment(_) => {},
+            _ => return None,
+        }
     }
-    if matches!(ev, Event::Start(_)) && !matches!(r.read_event().ok()?, Event::End(_)) {
-        return None;
-    }
-    let len = rest.len() - stripped.len() + r.buffer_position() as usize;
-    rest[len..].trim_start().starts_with("</").then_some(len)
 }
 
 /// Supply only missing displays. A nonempty field or cell can contain an
@@ -461,7 +500,7 @@ pub(crate) fn display_source<'a>(xml: &'a str, styles: Option<&str>) -> Cow<'a, 
         };
         let consumed = if empty || rest.starts_with("</") {
             0
-        } else if cell && let Some(len) = empty_paragraph(&r, rest) {
+        } else if cell && let Some(len) = empty_cell(&r, rest) {
             len
         } else {
             continue;
