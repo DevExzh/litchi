@@ -182,6 +182,50 @@ impl Assignment {
         }
         Ok(Some(selected))
     }
+
+    fn stage_paragraph(
+        &self,
+        edit: &mut litchi_doc::Edit<'static>,
+        position: Position,
+        style: Option<u16>,
+    ) -> Result<()> {
+        match (style, self.layout.as_slice()) {
+            (Some(istd), []) => edit.set_paragraph_style(position, istd)?,
+            (Some(istd), values) => edit.set_paragraph_values_with_style(position, istd, values)?,
+            (None, []) => {},
+            (None, values) => edit.set_paragraph_values(position, values)?,
+        }
+        Ok(())
+    }
+
+    /// A mixed style assignment is accepted only if the serialized candidate
+    /// resolves to the requested style, layout, text and character formatting.
+    fn verify_styled(&self, doc: &Doc, position: Position, style: u16) -> Result<()> {
+        let refused = || {
+            Error::new(
+                Code::UnsupportedCapability,
+                "DOC could not preserve every requested style and formatting property",
+            )
+            .with_format(FileFormat::Doc)
+        };
+        let node = Node::paragraph(doc, position);
+        let paragraph = node.native_paragraph()?.ok_or_else(refused)?;
+        let properties = paragraph.properties();
+        let target = Target::of(&node, true)?;
+        if properties.style_index.unwrap_or(0) != style
+            || self.layout.iter().any(|value| !value.matches(properties))
+            || self.formats.iter().any(|format| !target.holds(format))
+        {
+            return Err(refused());
+        }
+        if let Some(text) = &self.text
+            && node.paragraph_text()?.as_deref()
+                != Some(litchi_doc::parts::text::display_text_breaks(text).as_ref())
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
 }
 
 fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Option<ParagraphValue>> {
@@ -747,13 +791,17 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             }
             let paragraph_style = assignment.resolve_styles(self)?;
+            let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
             let mut targets = resolve_targets(
                 self,
                 &target,
                 limits.max_expanded_targets(),
-                !assignment.formats.is_empty(),
+                !assignment.formats.is_empty() && mixed_style.is_none(),
             )?;
-            if !assignment.layout.is_empty() {
+            // Keep the original view positions even when the editor omits
+            // section marks from its paragraph numbering.
+            let mut view_positions = Vec::new();
+            if !assignment.layout.is_empty() || mixed_style.is_some() {
                 // CR-terminated edit slots exclude section marks. Resolve once,
                 // including for styles and text in the same assignment.
                 for target in &mut targets {
@@ -764,6 +812,9 @@ impl Doc {
                         )
                         .with_format(FileFormat::Doc));
                     };
+                    if mixed_style.is_some() {
+                        view_positions.push(*position);
+                    }
                     *position = self.edit_position(*position)?;
                 }
             }
@@ -791,31 +842,52 @@ impl Doc {
                     limits.max_staged_bytes(),
                 )?;
             }
+            if let Some(style) = mixed_style {
+                // Evaluate inherited character values after the style cascade.
+                // This private candidate is dropped before staging the single
+                // reversible edit on the caller's original source.
+                let mut preview = self.native_edit(limits)?;
+                for target in &targets {
+                    if let Target::Paragraph { position, .. } = target {
+                        assignment.stage_paragraph(&mut preview, *position, Some(style))?;
+                        for format in &assignment.formats {
+                            if matches!(format, Format::Style(_)) {
+                                format.stage(&mut preview, target.leaf())?;
+                            }
+                        }
+                    }
+                }
+                let proposed = self.publish(preview, targets.len(), limits)?;
+                for (target, &view) in targets.iter_mut().zip(&view_positions) {
+                    if let Target::Paragraph { runs, .. } = target
+                        && let Target::Paragraph {
+                            runs: effective, ..
+                        } = Target::of(&Node::paragraph(&proposed.after, view), true)?
+                    {
+                        *runs = effective;
+                    }
+                }
+            }
             let mut edit = self.native_edit(limits)?;
             let mut operations = 0usize;
             for target in &targets {
                 for format in &assignment.formats {
-                    if target.holds(format) {
+                    if target.holds(format)
+                        && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
+                    {
                         continue;
                     }
                     format.stage(&mut edit, target.leaf())?;
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {
-                    match (paragraph_style, assignment.layout.as_slice()) {
-                        (Some(istd), []) => edit.set_paragraph_style(*position, istd)?,
-                        (Some(istd), values) => {
-                            edit.set_paragraph_values_with_style(*position, istd, values)?
-                        },
-                        (None, []) => {},
-                        (None, values) => edit.set_paragraph_values(*position, values)?,
-                    }
+                    assignment.stage_paragraph(&mut edit, *position, paragraph_style)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
                 }
                 if let Some(text) = &assignment.text {
                     match target {
                         Target::Paragraph { position, .. } => {
-                            let slot = if assignment.layout.is_empty() {
+                            let slot = if assignment.layout.is_empty() && mixed_style.is_none() {
                                 self.edit_position(*position)?
                             } else {
                                 *position
@@ -832,7 +904,13 @@ impl Doc {
                     }
                 }
             }
-            self.publish(edit, operations, limits)
+            let candidate = self.publish(edit, operations, limits)?;
+            if let Some(style) = mixed_style {
+                for position in view_positions {
+                    assignment.verify_styled(&candidate.after, position, style)?;
+                }
+            }
+            Ok(candidate)
         })();
         self.check_source_for_write()?;
         result

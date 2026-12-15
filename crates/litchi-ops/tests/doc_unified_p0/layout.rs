@@ -1,6 +1,6 @@
 use super::{
-    CharacterFormatting, Cursor, File, ParagraphFormatting, body_texts, layout_doc,
-    open_bytes, prop, reopen,
+    CharacterFormatting, Cursor, File, ParagraphFormatting, body_texts, layout_doc, open_bytes,
+    prop, reopen,
 };
 use litchi_doc::{Builder, StyleKind, writer::StyleDefinition};
 use litchi_ops::{BatchMode, Key, Props, create, props};
@@ -172,5 +172,38 @@ fn repeated_layout_replays_within_default_snapshot_limits() {
                 active && sparse
             );
         }
+    }
+}
+
+#[test]
+fn direct_character_overrides_are_checked_against_the_proposed_style() {
+    let file = styled_doc();
+    for key in ["bold", "italic"] {
+        let props = Props::new()
+            .with(Key::wire("style"), "Alternate")
+            .with(Key::wire("align"), "center")
+            .with(Key::wire(key), false);
+        let edited = reopen(&file.set("/body/p[1]", props.clone()).unwrap());
+        assert_eq!(
+            prop(&edited, "/body/p[1]", "align").as_deref(),
+            Some("center")
+        );
+        assert_eq!(
+            prop(&edited, "/body/p[1]", "styleName").as_deref(),
+            Some("Alternate")
+        );
+        assert_eq!(
+            prop(&edited, "/body/p[1]/r[1]", key).as_deref(),
+            Some("false")
+        );
+        let other = if key == "bold" { "italic" } else { "bold" };
+        assert_eq!(
+            prop(&edited, "/body/p[1]/r[1]", other).as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            edited.set("/body/p[1]", props).unwrap().to_bytes().unwrap(),
+            edited.to_bytes().unwrap()
+        );
     }
 }

@@ -73,6 +73,13 @@ impl ParagraphValue {
         Ok(())
     }
 
+    /// Whether the resolved paragraph has this layout, without a competing
+    /// control such as automatic spacing that would override the value.
+    #[must_use]
+    pub fn matches(self, properties: &ParagraphProperties) -> bool {
+        self.holds(properties).unwrap_or(false)
+    }
+
     fn holds(self, p: &ParagraphProperties) -> Result<bool> {
         let horizontal = !p.bi_directional && !p.mirror_indents;
         let indent = horizontal
