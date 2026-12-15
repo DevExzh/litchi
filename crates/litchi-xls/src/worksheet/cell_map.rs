@@ -242,12 +242,29 @@ impl CellMap {
             {
                 values.push(value)
             },
-            Some(Chunk::Cells(cells)) if cells.len() < 32 => return false,
-            _ => chunks.push(Chunk::Scalars {
-                values: vec![value],
-                strings: Arc::clone(strings),
-                cells: OnceLock::new(),
-            }),
+            Some(Chunk::Cells(cells))
+                if cells.len() < 32 || cells.last().is_some_and(Cell::is_formula_record) =>
+            {
+                return false;
+            },
+            last => {
+                // A full block usually continues into another one. After a
+                // formula or blank range the next run may be very short.
+                let mut values = match last {
+                    Some(Chunk::Scalars { .. }) => Vec::with_capacity(BLOCK_LEN),
+                    Some(Chunk::Cells(cells)) => {
+                        cells.shrink_to_fit();
+                        Vec::new()
+                    },
+                    _ => Vec::new(),
+                };
+                values.push(value);
+                chunks.push(Chunk::Scalars {
+                    values,
+                    strings: Arc::clone(strings),
+                    cells: OnceLock::new(),
+                });
+            },
         }
         *len += 1;
         true
