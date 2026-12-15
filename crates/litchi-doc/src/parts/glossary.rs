@@ -233,7 +233,7 @@ impl AttachedGlossary {
     /// stream as the template FIB instead of copying its own suffix.
     pub(crate) fn parse(
         main_fib: &FileInformationBlock,
-        word_document: &Arc<Vec<u8>>,
+        word_document: &Arc<super::fib::StreamBytes>,
         table_stream: &[u8],
         data_stream: Option<&[u8]>,
     ) -> Result<Option<Self>> {

@@ -1,12 +1,12 @@
 //! Word binary stream codecs and bounded extraction helpers.
 
+use super::Input;
 use super::model::Document;
 #[cfg(feature = "equation")]
 use crate::package::Error as PackageError;
 use crate::package::Result;
 use crate::parts::fib::FileInformationBlock;
 use crate::parts::piece_table::PieceTable;
-use litchi_cfb::OleFile;
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 use std::sync::Arc;
@@ -23,7 +23,7 @@ impl Document {
     /// decoded, in ascending order, and every `Equation Native` stream keyed
     /// by its storage id.
     #[cfg(feature = "equation")]
-    pub(super) fn read_equations<R: Read + Seek>(ole: &mut OleFile<R>) -> Result<ReadEquations> {
+    pub(super) fn read_equations<R: Read + Seek>(ole: &mut Input<'_, R>) -> Result<ReadEquations> {
         let streams = crate::mtef_extractor::equation_native_streams(ole).map_err(|e| {
             PackageError::InvalidFormat(format!("Failed to list embedded equations: {e}"))
         })?;
@@ -42,7 +42,7 @@ impl Document {
 
     /// Without the `equation` feature, embedded equations are not read.
     #[cfg(not(feature = "equation"))]
-    pub(super) fn read_equations<R: Read + Seek>(_ole: &mut OleFile<R>) -> Result<ReadEquations> {
+    pub(super) fn read_equations<R: Read + Seek>(_ole: &mut Input<'_, R>) -> Result<ReadEquations> {
         Ok((HashMap::new(), Vec::new(), HashMap::new()))
     }
 

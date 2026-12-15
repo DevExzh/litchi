@@ -79,10 +79,10 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) fib: FileInformationBlock,
     /// The `WordDocument` stream - main document binary data
     /// Used during initialization for `TextExtractor` and `ChpBinTable` parsing
-    pub(in crate::document) word_document: Arc<Vec<u8>>,
+    pub(in crate::document) word_document: Arc<crate::parts::fib::StreamBytes>,
     /// The Data stream - contains embedded objects, pictures, etc.
     /// According to Apache POI, pictures are stored here, not in `WordDocument` stream.
-    pub(in crate::document) data_stream: Option<Vec<u8>>,
+    pub(in crate::document) data_stream: Option<crate::parts::fib::StreamBytes>,
     /// Bounded OfficeArtContent used to resolve floating picture anchors.
     pub(in crate::document) drawing_images: crate::image::DrawingSource,
     /// Text extractor - holds the extracted document text

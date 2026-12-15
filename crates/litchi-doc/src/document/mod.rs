@@ -3,6 +3,7 @@
 mod codec;
 mod model;
 mod package;
+pub(crate) use package::Input;
 #[cfg(test)]
 mod tests;
 

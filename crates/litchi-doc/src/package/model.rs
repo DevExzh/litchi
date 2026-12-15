@@ -250,6 +250,7 @@ impl std::fmt::Debug for Password {
 /// Options controlling how a legacy Word document is opened.
 #[derive(Debug, Default)]
 pub struct OpenOptions {
+    pub(crate) share_streams: bool,
     password: Option<Password>,
     source_limits: SourceLimits,
     /// Resource profile retained for inert MS-OFFCRYPTO `DataSpaces` reads.
@@ -264,6 +265,15 @@ pub struct OpenOptions {
 }
 
 impl OpenOptions {
+    /// Permit a retained document to share large contiguous streams with
+    /// the immutable package. Leave disabled for detached projections.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn share_streams(mut self, enabled: bool) -> Self {
+        self.share_streams = enabled;
+        self
+    }
+
     /// Select the validated physical source limits used by this open.
     ///
     /// ```rust
