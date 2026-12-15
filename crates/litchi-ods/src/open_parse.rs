@@ -454,6 +454,23 @@ mod tests {
     }
 
     #[test]
+    fn package_depth_refusal_precedes_recorded_handler_errors() {
+        let limits = crate::authoring::content_limits().unwrap();
+        let nesting = limits.max_depth();
+        let xml = format!(
+            r#"<o:document-content xmlns:o="{OFFICE}" xmlns:t="{TABLE}"><o:body><o:spreadsheet><t:table-row/>{}{}</o:spreadsheet></o:body></o:document-content>"#,
+            "<child>".repeat(nesting),
+            "</child>".repeat(nesting)
+        );
+        let expected = crate::authoring::validate_content_xml(&xml).unwrap_err();
+        let actual = OpenParse::run(&xml, limits)
+            .and_then(OpenParse::finish)
+            .unwrap_err();
+        assert!(matches!(actual, Error::ResourceLimit(_)));
+        assert_eq!(actual.to_string(), expected.to_string());
+    }
+
+    #[test]
     fn table_metadata_respects_local_bindings_and_ignored_subtrees() {
         for children in [
             r#"<t:title>A&amp;B</t:title><t:desc/>"#,

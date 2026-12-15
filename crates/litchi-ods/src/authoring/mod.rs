@@ -5,5 +5,5 @@ mod builder;
 pub use builder::Builder;
 
 pub(crate) use builder::{
-    ValidateHandler, is_office_namespace, validate_content_xml, validate_size,
+    ValidateHandler, content_limits, is_office_namespace, validate_content_xml, validate_size,
 };
