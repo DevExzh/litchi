@@ -889,3 +889,47 @@ impl<'a> Numbering<'a> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anonymous_lists_reuse_the_inline_counter_without_discarding_a_named_list() {
+        let xml = include_str!("../../../../../test-data/odf/odt/list-counters.fodt");
+        let mut reader = NsReader::from_str(xml);
+        while !matches!(reader.read_event().unwrap(), Event::Start(_)) {}
+        let mut numbering = Numbering::new(xml, None);
+        let mut next = |source: &str| {
+            let list = BytesStart::from_content(source, "text:list".len());
+            numbering.start(&reader, &list, 1, 0);
+            numbering.start(&reader, &BytesStart::new("text:list-item"), 2, 0);
+            let label = numbering
+                .start(&reader, &BytesStart::new("text:p"), 3, 0)
+                .unwrap();
+            for depth in (1..=3).rev() {
+                numbering.end(depth);
+            }
+            label.text
+        };
+        assert_eq!(
+            next(r#"text:list text:style-name="Numeric" xml:id="named""#),
+            "1."
+        );
+        for _ in 0..1000 {
+            assert_eq!(next(r#"text:list text:style-name="Numeric""#), "1.");
+        }
+        assert_eq!(
+            next(r#"text:list text:style-name="Numeric" text:continue-list="named""#),
+            "2."
+        );
+        assert_eq!(numbering.story.instances.len(), 2);
+        assert!(
+            numbering
+                .story
+                .instances
+                .iter()
+                .all(|c| c.deeper.capacity() == 0)
+        );
+    }
+}
