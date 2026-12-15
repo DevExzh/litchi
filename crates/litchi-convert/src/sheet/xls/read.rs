@@ -1150,7 +1150,20 @@ fn read_sheet(
     if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb) {
         read_validations(worksheet, context, sheet_index, sheet, recorder)?;
     }
-    for cell in worksheet.stored_cells() {
+    worksheet.visit_stored_cells(|view| -> Result<()> {
+        let cell = match view {
+            litchi_xls::worksheet::StoredCellView::Cell(cell) => cell,
+            litchi_xls::worksheet::StoredCellView::Blank { row, column, xf_index } => {
+                sheet.cells.push(Cell {
+                    row: row.into(),
+                    column: column.into(),
+                    xf: xf_map.cell(xf_index),
+                    value: Value::Blank,
+                    formula: None,
+                });
+                return Ok(());
+            },
+        };
         let (row, column) = (cell.row(), cell.column());
         let mut value = match cell.value() {
             CellValue::Empty => Value::Blank,
@@ -1207,7 +1220,8 @@ fn read_sheet(
             value,
             formula,
         });
-    }
+        Ok(())
+    })?;
     sheet.normalize();
 
     let merges = worksheet

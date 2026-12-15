@@ -1,6 +1,7 @@
 //! Worksheet implementation for XLS files
 
 mod cell_map;
+pub(crate) use cell_map::BlankFormats;
 pub use cell_map::{StoredCellView, StoredCellViews};
 pub mod layout;
 
@@ -244,8 +245,33 @@ impl Worksheet {
         Ok(())
     }
 
-    pub(crate) fn append_blank_range(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
-        if self.source_bound || !self.cells.append_blanks(row, first, formats) {
+    pub(crate) fn append_scalar(&mut self, record: &crate::records::CellRecord) -> bool {
+        if self.source_bound || self.cells.len() < 2048 {
+            return false;
+        }
+        let Some(strings) = &self.shared_strings else {
+            return false;
+        };
+        let Some(value) = crate::cell::Scalar::from_record(record, &self.formatting) else {
+            return false;
+        };
+        if !self.cells.append_scalar(value, strings) {
+            return false;
+        }
+        let (row, col) = value.position();
+        self.max_row = self.max_row.max(row);
+        self.max_col = self.max_col.max(col);
+        true
+    }
+
+    pub(crate) fn append_blank_range(
+        &mut self,
+        row: u16,
+        first: u16,
+        formats: &[[u8; 2]],
+        cache: &mut BlankFormats,
+    ) -> bool {
+        if self.source_bound || !self.cells.append_blanks(row, first, formats, cache) {
             return false;
         }
         self.max_row = self.max_row.max(u32::from(row));
@@ -257,10 +283,6 @@ impl Worksheet {
 
     pub(crate) fn stored_cell_count(&self) -> usize {
         self.cells.len()
-    }
-
-    pub(crate) fn text_cells(&self) -> impl Iterator<Item = &Cell> {
-        self.cells.text_cells()
     }
 
     /// Set worksheet dimensions
@@ -393,6 +415,20 @@ impl Worksheet {
     /// blanks. The positions and format indexes match [`Self::stored_cells`].
     pub fn stored_cell_views(&self) -> StoredCellViews<'_> {
         self.cells.views()
+    }
+
+    /// Visit the same positions and formats as [`Self::stored_cell_views`]
+    /// without retaining decoded blocks. A borrowed cell is valid for the
+    /// duration of its callback.
+    ///
+    /// # Errors
+    ///
+    /// Stops at the first error returned by `visit` and returns it unchanged.
+    pub fn visit_stored_cells<E>(
+        &self,
+        visit: impl FnMut(StoredCellView<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.cells.visit(visit)
     }
 
     pub(crate) fn get_cell_mut(&mut self, row: u32, col: u32) -> Option<&mut Cell> {
