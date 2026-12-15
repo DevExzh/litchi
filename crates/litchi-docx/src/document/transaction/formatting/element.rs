@@ -1189,6 +1189,29 @@ impl Edit {
         self.replace_element(path, &before, &Arc::new(after))
     }
 
+    /// Set layout properties on a direct main-body table or one of its
+    /// direct cells. Only changed attributes and missing elements are
+    /// written. Repeating an assignment preserves the exact source bytes.
+    ///
+    /// # Errors
+    /// Refuses ambiguous or projected targets, unsupported property content,
+    /// incompatible assignments and out-of-range padding before staging.
+    pub fn set_table_layout_at(
+        &mut self,
+        path: &ElementPath,
+        update: &properties::TableLayoutUpdate,
+    ) -> Result<&mut Self> {
+        self.ensure_unmanaged("set_table_layout")?;
+        let Some(after) = update
+            .rewrite(&self.projected, path)
+            .map_err(spliced(Position::new(0)))?
+        else {
+            return Ok(self);
+        };
+        let before = self.element_bytes(locate(&self.projected, path.steps())?)?;
+        self.replace_element(path, &before, &Arc::new(after))
+    }
+
     /// Change the direct properties (`w:trPr`) of the table row at `path`: its
     /// height and its `cantSplit`, `tblHeader` and `hidden` flags, with the
     /// rules of [`Self::format_table_at`].

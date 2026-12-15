@@ -505,6 +505,22 @@ impl<P: Clone> Edit<P> {
         Ok(self)
     }
 
+    /// Set direct layout properties on a main-body table or its cell.
+    ///
+    /// See [`super::raw::Tree::set_table_layout_at`].
+    ///
+    /// # Errors
+    /// Returns a typed selection, property or resource refusal without
+    /// changing the staged document.
+    pub fn set_table_layout_at(
+        &mut self,
+        path: &super::ElementPath,
+        update: &crate::properties::TableLayoutUpdate,
+    ) -> Result<&mut Self> {
+        self.inner_mut()?.set_table_layout_at(path, update)?;
+        Ok(self)
+    }
+
     /// Change the direct properties of the table row at `path`.
     ///
     /// See [`super::raw::Tree::format_row_at`].
