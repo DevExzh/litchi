@@ -792,7 +792,7 @@ impl Odp {
     /// Source-backed conversions retain the writer's source checks.
     #[cfg(feature = "conversion")]
     pub(crate) fn conversion_bytes(&self) -> Option<&[u8]> {
-        match self.owner() {
+        match &self.0.owner {
             OdpOwner::Eager { package, .. } => Some(package.as_bytes()),
             OdpOwner::Flat(flat) => Some(flat.as_bytes()),
             #[cfg(any(unix, windows))]

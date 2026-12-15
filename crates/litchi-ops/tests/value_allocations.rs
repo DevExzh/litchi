@@ -858,11 +858,18 @@ fn repeated_odp_conversion_refusals_do_not_copy_the_archive() {
         .unwrap();
     let bytes = writer.finish_to_bytes().unwrap();
     let size = bytes.len();
+    let expected =
+        litchi_convert::convert(&bytes, FileFormat::Pptx, &litchi_convert::Options::new())
+            .unwrap_err()
+            .to_string();
     for _ in 0..23 {
         let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
         let (_, requested) = allocation_measure(|| {
             let error = file.convert_to(FileFormat::Pptx).unwrap_err();
-            assert_eq!(error.code(), litchi_ops::Code::UnsupportedFormat);
+            let litchi_ops::error::Source::Conversion(reason) = error.leaf() else {
+                panic!("expected the converter's refusal");
+            };
+            assert_eq!(reason.to_string(), expected);
         });
         assert!(
             requested < size,
