@@ -230,7 +230,7 @@ impl Presentation {
         // The page parser collects transition definitions from every
         // content event. A flat document has no separate styles part.
         let (mut slides, tolerance) =
-            Parser::parse_slides_with_report_from_reader(bytes, None, manual_break)?;
+            Parser::parse_slides_with_report_from_reader(bytes, None, manual_break, None)?;
         let line_breaks = if manual_break == '\x0b' {
             take_line_breaks(&mut slides)
         } else {
