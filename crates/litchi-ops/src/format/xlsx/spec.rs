@@ -1076,10 +1076,100 @@ const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
 
 pub(crate) static SHEET_CAPABILITY_PROPS: &[PropSpec] = &sheet_capability_array();
 
-/// The workbook root's capability table: its document-property keys are
-/// settable on `/` through the metadata writer.
-pub(crate) static WORKBOOK_CAPABILITY_PROPS: [PropSpec; WORKBOOK_PROPS.len()] =
-    crate::format::metadata::root_capability(WORKBOOK_PROPS);
+/// The workbook settings and application statistics admitted on `/`.
+#[derive(Clone, Copy)]
+pub(crate) enum WorkbookSetter {
+    Date1904,
+    FirstSheet,
+    CalculationMode,
+    Application,
+    Pages,
+    Words,
+    Characters,
+    TotalTime,
+}
+
+const fn setting(
+    name: &'static str,
+    setter: WorkbookSetter,
+    constraint: Constraint,
+) -> Entry<WorkbookSetter> {
+    let mut i = 0;
+    while i < WORKBOOK_PROPS.len() {
+        if same_name(WORKBOOK_PROPS[i].name, name) {
+            return Entry {
+                spec: WORKBOOK_PROPS[i],
+                access: Access::Set(setter),
+                constraint,
+                clear: false,
+            };
+        }
+        i += 1;
+    }
+    panic!("workbook setter requires a readable property")
+}
+
+const COUNT: Constraint = Constraint::Int {
+    min: 0,
+    max: i32::MAX as i64,
+};
+pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 8, 2> = Table::new(
+    [
+        setting(
+            "workbook.date1904",
+            WorkbookSetter::Date1904,
+            Constraint::None,
+        ),
+        setting(
+            "firstSheet",
+            WorkbookSetter::FirstSheet,
+            Constraint::Int {
+                min: 0,
+                max: 32_766,
+            },
+        ),
+        setting(
+            "calc.mode",
+            WorkbookSetter::CalculationMode,
+            Constraint::None,
+        ),
+        setting(
+            "extended.application",
+            WorkbookSetter::Application,
+            Constraint::None,
+        ),
+        setting("extended.pages", WorkbookSetter::Pages, COUNT),
+        setting("extended.words", WorkbookSetter::Words, COUNT),
+        setting("extended.characters", WorkbookSetter::Characters, COUNT),
+        setting("extended.totalTime", WorkbookSetter::TotalTime, COUNT),
+    ],
+    [
+        Alias {
+            name: "date1904",
+            entry: 0,
+        },
+        Alias {
+            name: "calcmode",
+            entry: 2,
+        },
+    ],
+);
+
+pub(crate) static WORKBOOK_CAPABILITY_PROPS: [PropSpec; WORKBOOK_PROPS.len()] = {
+    let mut props =
+        crate::format::metadata::root_capability::<{ WORKBOOK_PROPS.len() }>(WORKBOOK_PROPS);
+    let setters = WORKBOOK_WRITE_TABLE.readable();
+    let mut i = 0;
+    while i < setters.len() {
+        let mut j = 0;
+        while !same_name(props[j].name, setters[i].name) {
+            j += 1;
+        }
+        props[j] = setters[i];
+        i += 1;
+    }
+    props
+};
 
 /// Row assignments supported by the native worksheet layout editor.
 ///

@@ -52,9 +52,9 @@ pub(super) fn commit(
 }
 
 impl Xlsx {
-    /// Set document properties on `/metadata`, or on the root `/`
-    /// (OfficeCLI's spelling): the root sets nothing else, so a
-    /// key that is not a document property is `unsupported_property`.
+    /// Workbook settings use their own guarded transaction on the root.
+    /// Existing document-property sets retain their original admission,
+    /// including refusal of mixed document and workbook assignments.
     /// `None` for other targets and for an empty root set.
     pub(super) fn try_set_metadata(
         &self,
@@ -66,9 +66,127 @@ impl Xlsx {
         if !(metadata::is_target(target) || root) {
             return Ok(None);
         }
+        if root
+            && props.iter().all(|(key, _)| {
+                super::spec::WORKBOOK_WRITE_TABLE
+                    .lookup(key.as_str())
+                    .is_some()
+            })
+        {
+            return self.set_settings(props, limits).map(Some);
+        }
         let assignments = metadata::admit(props, FileFormat::Xlsx)?;
         self.set_metadata(&assignments, props.len(), limits)
             .map(Some)
+    }
+
+    // The two native transactions operate on private immutable snapshots.
+    // Publish only the final pair of endpoints, including on signed no-ops.
+    fn set_settings(&self, props: &Props<'_>, limits: &SemanticLimits) -> Result<Commit> {
+        use super::spec::{WORKBOOK_WRITE_TABLE, WorkbookSetter as Key};
+        use crate::error::{Code, Error};
+        use crate::registry::Operation;
+        use crate::value::Scalar;
+        use xlsx::calculation_properties::Mode;
+        use xlsx::workbook::settings::{Extended, Update};
+
+        let mut update = Update::default();
+        let mut extended = Extended::default();
+        let mut seen = [false; WORKBOOK_WRITE_TABLE.readable().len()];
+        for (name, value) in props.iter() {
+            let (i, entry) = WORKBOOK_WRITE_TABLE.resolve(name.as_str())?;
+            if std::mem::replace(&mut seen[i], true) {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "a workbook property was assigned more than once",
+                )
+                .with_property_wire(entry.spec.name)
+                .with_format(FileFormat::Xlsx));
+            }
+            entry
+                .prepare(Operation::Set, value, |key, value| {
+                    match (key, value) {
+                        (Key::Date1904, Some(Scalar::Bool(v))) => update.date_1904 = Some(v),
+                        (Key::FirstSheet, Some(Scalar::Int(v))) => {
+                            if v as usize >= self.0.owner.len() {
+                                return Err(Error::new(
+                                    Code::InvalidValue,
+                                    "firstSheet must name a sheet in the workbook",
+                                ));
+                            }
+                            update.first_sheet = Some(v as u32);
+                        },
+                        (Key::CalculationMode, Some(Scalar::Token(v))) => {
+                            update.calculation_mode = Some(match v {
+                                "manual" => Mode::Manual,
+                                "auto" => Mode::Automatic,
+                                "autoExceptTables" => Mode::AutomaticExceptTables,
+                                _ => {
+                                    return Err(Error::new(
+                                        Code::InvalidValue,
+                                        "unknown calculation mode",
+                                    ));
+                                },
+                            });
+                        },
+                        (Key::Application, Some(Scalar::Text(v))) => {
+                            extended.application = Some(v.to_owned())
+                        },
+                        (Key::Pages, Some(Scalar::Int(v))) => extended.pages = Some(v as i32),
+                        (Key::Words, Some(Scalar::Int(v))) => extended.words = Some(v as i32),
+                        (Key::Characters, Some(Scalar::Int(v))) => {
+                            extended.characters = Some(v as i32)
+                        },
+                        (Key::TotalTime, Some(Scalar::Int(v))) => {
+                            extended.total_time = Some(v as i32)
+                        },
+                        _ => {
+                            return Err(Error::new(Code::InvalidValue, "invalid workbook setting"));
+                        },
+                    }
+                    Ok(())
+                })
+                .map_err(|error| error.with_format(FileFormat::Xlsx))?;
+        }
+
+        let maximum = limits.max_snapshot_bytes();
+        let source = self.editor_for_write_with_snapshot_limit(maximum)?;
+        let mut target = source.clone();
+        let mut changed = false;
+        let mut bytes = 0;
+        if update != Update::default() {
+            let options = xlsx::EditOptions::default().with_max_retained_bytes(maximum);
+            let commit = source.set_workbook_settings(update, options)?;
+            changed = commit.diagnostics().changed();
+            bytes = commit.patch().retained_bytes();
+            target = commit.into_package();
+        }
+        let app = extended != Extended::default();
+        if app {
+            let options =
+                xlsx::EditOptions::default().with_max_retained_bytes(maximum.saturating_sub(bytes));
+            let commit = target.set_extended_properties(extended, options)?;
+            changed |= commit.diagnostics().changed();
+            bytes = bytes.saturating_add(commit.patch().retained_bytes());
+            target = commit.into_package();
+        }
+        let after = if !changed {
+            self.clone()
+        } else if app {
+            self.adopt_metadata(target.clone(), target.metadata().map_err(native)?)
+        } else {
+            self.adopt_workbook(target.clone())
+        };
+        Commit::from_metadata(
+            self,
+            after,
+            source,
+            target,
+            changed,
+            props.len(),
+            bytes,
+            maximum,
+        )
     }
 
     fn set_metadata(

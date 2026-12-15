@@ -15,12 +15,15 @@ fn unregistered_formats_export_an_empty_pending_schema() {
 #[cfg(feature = "xlsx")]
 #[test]
 fn aliased_tables_are_exported() {
-    use crate::format::xlsx::{CELL_WRITE_TABLE, COLUMN_WRITE_TABLE, ROW_WRITE_TABLE};
+    use crate::format::xlsx::{
+        CELL_WRITE_TABLE, COLUMN_WRITE_TABLE, ROW_WRITE_TABLE, WORKBOOK_WRITE_TABLE,
+    };
 
     // Every aliased registry table, with an element that writes through it.
     // A table declared with aliases must add its arm to `prop_aliases` and
     // its row here.
-    let tables: [(&str, &[PropAlias]); 4] = [
+    let tables: [(&str, &[PropAlias]); 5] = [
+        ("workbook", &WORKBOOK_WRITE_TABLE.prop_aliases()),
         ("cell", &CELL_WRITE_TABLE.prop_aliases()),
         ("range", &CELL_WRITE_TABLE.prop_aliases()),
         ("row", &ROW_WRITE_TABLE.prop_aliases()),

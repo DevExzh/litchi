@@ -927,6 +927,38 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             Props::new().with(crate::Key::wire("hidden"), true),
         );
     }
+    // firstSheet is a catalog position. Emit it only after creating
+    // all tabs, and keep workbook assignments separate from metadata.
+    #[cfg(feature = "xlsx")]
+    if format == FileFormat::Xlsx {
+        let mut settings = Props::new();
+        for prop in root.view().format()? {
+            let key = prop.key();
+            if crate::format::xlsx::WORKBOOK_WRITE_TABLE
+                .lookup(key)
+                .is_none()
+            {
+                continue;
+            }
+            let value = match prop.value() {
+                Value::Int(n) if key == "firstSheet" && (*n < 0 || *n as usize >= sheets) => {
+                    out.warnings.push(
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "dump skipped a firstSheet outside the sheet catalog",
+                        )
+                        .with_property_wire("firstSheet"),
+                    );
+                    continue;
+                },
+                Value::Int(n) => PropValue::Int(*n),
+                Value::Bool(b) => PropValue::Bool(*b),
+                _ => PropValue::Text(Cow::Owned(prop.to_string())),
+            };
+            settings.push(crate::Key::wire(key), value);
+        }
+        out.set("/", settings);
+    }
     Ok(())
 }
 

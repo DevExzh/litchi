@@ -60,6 +60,24 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## XLSX workbook settings
+
+Use `set` on `/` to change these settings together. Submit other document
+properties such as `title` in a separate set in the same transaction.
+
+| Property | Value |
+|---|---|
+| `workbook.date1904` | Boolean. Changes the date system while keeping stored cell numbers, so displayed dates can change. |
+| `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
+| `calc.mode` | `auto`, `manual` or `autoExceptTables` |
+| `extended.application` | Producing application name |
+| `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
+| `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
+
+Workbook settings require a single direct view when views are present.
+Edits refuse ambiguous markup and shared property parts. A batch dump
+restores these settings after creating the sheets.
+
 ## XLSX cell selection
 
 The XLSX handle has a selector API that reads one sheet, cell or range

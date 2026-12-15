@@ -221,9 +221,9 @@ fn the_root_claims_set_for_its_document_property_keys() {
             let property = root.property(litchi_ops::Key::wire(key)).expect(key);
             assert!(property.get() && property.set(), "{format:?} {key}");
         }
-        // Derived counts are read only.
+        // XLSX can author the producer’s reported page count.
         if let Some(property) = root.property(litchi_ops::Key::wire("extended.pages")) {
-            assert!(!property.set(), "{format:?}");
+            assert_eq!(property.set(), format == FileFormat::Xlsx, "{format:?}");
         }
     }
 }
