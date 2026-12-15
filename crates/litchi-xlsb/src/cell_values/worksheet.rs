@@ -960,13 +960,7 @@ impl Draft {
             return Ok(());
         }
         self.removed.remove(&reference);
-        let index = self.indexed_index(reference)?.ok_or_else(|| {
-            Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_cell_values",
-                "cell (, ) is absent or uses an unsupported cell-record family",
-            )
-        })?;
+        let index = self.required_index(reference)?;
         self.entries[index].cell.value = value;
         self.entries[index].cell.formula = None;
         Ok(())
@@ -992,16 +986,20 @@ impl Draft {
             return Ok(());
         }
         self.removed.remove(&reference);
-        let index = self.indexed_index(reference)?.ok_or_else(|| {
+        let index = self.required_index(reference)?;
+        self.entries[index].cell.value = cache;
+        self.entries[index].cell.formula = Some(formula);
+        Ok(())
+    }
+
+    fn required_index(&self, reference: Reference) -> Result<usize> {
+        self.indexed_index(reference)?.ok_or_else(|| {
             Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "edit_cell_values",
                 "cell (, ) is absent or uses an unsupported cell-record family",
             )
-        })?;
-        self.entries[index].cell.value = cache;
-        self.entries[index].cell.formula = Some(formula);
-        Ok(())
+        })
     }
 
     fn indexed_index(&self, reference: Reference) -> Result<Option<usize>> {
@@ -1045,7 +1043,7 @@ impl Draft {
             return Ok(());
         }
         self.removed.remove(&reference);
-        let index = required_index(&self.entries, reference)?;
+        let index = self.required_index(reference)?;
         validate_replacement(&self.entries[index].cell.value, &value)?;
         self.entries[index].cell.value = value;
         Ok(())
@@ -1058,7 +1056,7 @@ impl Draft {
     /// Returns an error for non-finite or inexact values, duplicates, or a
     /// coordinate represented by another cell-record family.
     pub fn set_number(&mut self, reference: Reference, value: f64) -> Result<()> {
-        let index = required_index(&self.entries, reference)?;
+        let index = self.required_index(reference)?;
         let replacement = match &self.entries[index].cell.value {
             Value::Number(_) => Value::Number(value),
             Value::RkNumber(_) => Value::RkNumber(value),
@@ -1184,7 +1182,7 @@ impl Draft {
             return Ok(());
         }
         self.removed.remove(&reference);
-        let index = required_index(&self.entries, reference)?;
+        let index = self.required_index(reference)?;
         self.entries[index].cell.style = style;
         Ok(())
     }
@@ -1200,7 +1198,7 @@ impl Draft {
             return Ok(());
         }
         self.removed.remove(&reference);
-        let index = required_index(&self.entries, reference)?;
+        let index = self.required_index(reference)?;
         self.entries[index].cell.show_phonetic = show;
         Ok(())
     }
@@ -1222,7 +1220,7 @@ impl Draft {
             return Ok(());
         }
         self.removed.remove(&reference);
-        let index = required_index(&self.entries, reference)?;
+        let index = self.required_index(reference)?;
         if self.entries[index].cell.formula.is_none() {
             return Err(storage_error(reference, "a formula cell"));
         }
@@ -1275,13 +1273,7 @@ impl Draft {
         if self.inserted.remove(&reference).is_some() {
             return Ok(());
         }
-        self.indexed_index(reference)?.ok_or_else(|| {
-            Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_cell_values",
-                "cell (, ) is absent or uses an unsupported cell-record family",
-            )
-        })?;
+        self.required_index(reference)?;
         self.removed.insert(reference);
         Ok(())
     }
@@ -2466,16 +2458,6 @@ fn unique_index(entries: &[Entry], reference: Reference) -> Result<Option<usize>
     Ok(found)
 }
 
-fn required_index(entries: &[Entry], reference: Reference) -> Result<usize> {
-    unique_index(entries, reference)?.ok_or_else(|| {
-        Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit_cell_values",
-            "cell (, ) is absent or uses an unsupported cell-record family",
-        )
-    })
-}
-
 fn validate_replacement(original: &Value, replacement: &Value) -> Result<()> {
     if !same_storage_family(original, replacement) {
         return Err(Error::refused(
@@ -3474,6 +3456,33 @@ mod tests {
         payload.extend_from_slice(&0_u16.to_le_bytes());
         payload.extend_from_slice(&0_u32.to_le_bytes());
         payload.extend_from_slice(&0_u32.to_le_bytes());
+    }
+
+    #[test]
+    fn style_lookups_preserve_unordered_and_duplicate_cell_errors() {
+        let mut snapshot = read(&stream()).unwrap();
+        snapshot.entries.reverse();
+        let reference = snapshot.entries[0].cell.reference;
+        let style = StyleIndex::new(13).unwrap();
+        let mut draft = snapshot.draft();
+        draft.set_style(reference, style).unwrap();
+        assert_eq!(draft.current_cell(reference).unwrap().unwrap().style, style);
+        snapshot.entries.push(snapshot.entries[0].clone());
+        let duplicate = snapshot.cell(reference).unwrap_err();
+        assert_eq!(
+            snapshot
+                .draft()
+                .set_style(reference, style)
+                .unwrap_err()
+                .to_string(),
+            duplicate.to_string()
+        );
+        assert!(
+            snapshot
+                .draft()
+                .set_style(Reference::new(999, 10).unwrap(), style)
+                .is_err()
+        );
     }
 
     fn with_cell_prefix(prefix: &[(Kind, &[u8])]) -> Vec<u8> {
