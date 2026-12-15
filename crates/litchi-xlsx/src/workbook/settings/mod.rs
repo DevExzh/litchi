@@ -239,26 +239,46 @@ fn create_app(
     }
     let limits = opc.read_limits();
     let root = PackURI::new("/").map_err(|_| Error::Internal("invalid root URI"))?;
-    let rels = opc.source_relationships(&root, limits)?;
-    let with_app = rels.with_relationship(
-        relationship_type::EXTENDED_PROPERTIES,
-        part.as_str().trim_start_matches('/'),
-        id,
-        TargetMode::Internal,
-        limits.max_relationship_xml_bytes(),
-    )?;
     let ty = content_type::OFC_EXTENDED_PROPERTIES;
-    let types = opc
-        .source_content_types(limits)?
-        .with_part_overrides(&[(part, ty)], limits.max_content_types_bytes())?;
+    let kind = relationship_type::EXTENDED_PROPERTIES;
+    let path = part.as_str().trim_start_matches('/');
+    // A newly authored graph has no producer manifests to splice.
+    // Leave its canonical views unbound, including across patch replay.
+    let types = if opc.retained_content_types_xml()?.is_some() {
+        Some(
+            opc.source_content_types(limits)?
+                .with_part_overrides(&[(part, ty)], limits.max_content_types_bytes())?,
+        )
+    } else {
+        None
+    };
     opc.try_add_part(Box::new(BlobPart::new(
         part.clone(),
         ty.to_owned(),
         xml.to_vec(),
     )))?;
-    opc.try_replace_relationships(&rels, &with_app, limits)?;
-    let current = opc.source_content_types(limits)?;
-    opc.try_replace_content_types(current.bytes(), &types, limits)?;
+    if opc.retained_relationships_xml(&root)?.is_some() {
+        let rels = opc.source_relationships(&root, limits)?;
+        let with_app = rels.with_relationship(
+            kind,
+            path,
+            id,
+            TargetMode::Internal,
+            limits.max_relationship_xml_bytes(),
+        )?;
+        opc.try_replace_relationships(&rels, &with_app, limits)?;
+    } else {
+        opc.rels_mut().try_add_relationship(
+            kind.to_owned(),
+            path.to_owned(),
+            id.to_owned(),
+            TargetMode::Internal,
+        )?;
+    }
+    if let Some(types) = types {
+        let current = opc.source_content_types(limits)?;
+        opc.try_replace_content_types(current.bytes(), &types, limits)?;
+    }
     Ok(())
 }
 
@@ -413,7 +433,14 @@ mod tests {
 
     #[test]
     fn application_properties_create_and_reopen() {
-        let package = Package::new().unwrap();
+        let fresh = Package::new().unwrap();
+        let opened = Package::from_bytes(&fresh.to_bytes().unwrap()).unwrap();
+        for package in [fresh, opened] {
+            check_application_properties(package);
+        }
+    }
+
+    fn check_application_properties(package: Package) {
         let update = Extended {
             application: Some("A & Ω".into()),
             pages: Some(0),
@@ -425,6 +452,12 @@ mod tests {
             .set_extended_properties(update.clone(), Default::default())
             .unwrap();
         let after = Package::from_bytes(&edit.package().to_bytes().unwrap()).unwrap();
+        let replay = package.apply_workbook_settings(edit.patch()).unwrap();
+        assert!(replay.same_content(edit.package()).unwrap());
+        let restored = replay
+            .apply_workbook_settings(&edit.patch().inverse())
+            .unwrap();
+        assert!(restored.same_content(&package).unwrap());
         let props = after.app_props().unwrap().unwrap();
         assert_eq!(props.application, update.application);
         assert_eq!(props.pages, update.pages);

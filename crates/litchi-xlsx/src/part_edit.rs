@@ -892,11 +892,9 @@ impl PartPatch {
             }
         }
         if let Some((before, after)) = &self.root {
-            let graph = target.rels_mut();
-            for relationship in &before.relationships {
-                graph.remove(&relationship.id);
-            }
-            add_relationships(graph, &after.relationships)?;
+            // Install retained XML against the original graph. Rebuilding
+            // its edges first can make a canonical image compare equal
+            // and skip the source binding required by inverse replay.
             if after.image.source {
                 let limits = target.read_limits();
                 let owner = PackURI::new("/").map_err(|error| invalid(error.to_string()))?;
@@ -907,6 +905,12 @@ impl PartPatch {
                     after.image.member_present,
                     limits,
                 )?;
+            } else {
+                let graph = target.rels_mut();
+                for relationship in &before.relationships {
+                    graph.remove(&relationship.id);
+                }
+                add_relationships(graph, &after.relationships)?;
             }
         }
         if let Some((before, after)) = &self.content_types {
@@ -922,7 +926,9 @@ impl PartPatch {
                 if before.matches_view(source)? {
                     let current = ContentTypesImage::publication_bytes(&target)?;
                     let replacement = after.bytes_for(&target)?;
-                    if current != replacement {
+                    if current != replacement
+                        || (self.exact_content_types && after.retained.is_some())
+                    {
                         target.try_replace_content_types_bytes(&current, replacement, limits)?;
                     }
                 } else if self.exact_content_types {
