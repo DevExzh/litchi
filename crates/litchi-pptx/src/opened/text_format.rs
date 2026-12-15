@@ -660,9 +660,15 @@ fn stage_admitted_text_edits(
             && edit.properties.has_body_properties()
             && checked.insert(shape_position(edit.target))
         {
+            let range = shape.common().span()?.range(xml.len())?;
+            if matches!(edit.target, TextTarget::Shape { .. }) {
+                let scope = crate::table::shape::navigation_scope(xml, range.start)?;
+                let fragment = &xml[range.clone()];
+                shape_children(fragment, &root(fragment)?, &scope)?;
+            }
             crate::namespace::positions::check(
                 xml,
-                shape.common().span()?.range(xml.len())?,
+                range,
                 crate::namespace::positions::Selection::Text,
                 "set_text_properties",
             )?;
@@ -1268,8 +1274,8 @@ fn root(xml: &[u8]) -> Result<Node> {
 
 /// The direct child elements inside `range` of `xml`.
 fn elements(xml: &[u8], range: Range<usize>) -> Result<Vec<Node>> {
-    let base = range.start;
-    let slice = &xml[range];
+    let slice = &xml[range.clone()];
+    let base = range.start + litchi_core::xml::ReaderOrigin::of(slice).skipped();
     let mut reader = Reader::from_reader(slice);
     reader.config_mut().check_end_names = true;
     let mut nodes = Vec::new();

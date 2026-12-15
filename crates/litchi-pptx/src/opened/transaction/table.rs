@@ -344,6 +344,7 @@ impl Edit {
             return Err(invalid("the selected shape is not a table"));
         };
         let span = target_shape.common().span()?.range(xml.len())?;
+        crate::opened::property_guard::table(xml, span.clone(), false)?;
         crate::table::shape::check_table_target(xml, span.clone())?;
         let layout = frame_table(xml, span.clone())?.layout()?;
         // The change callback works on effective flags. Compare only the
@@ -369,9 +370,6 @@ impl Edit {
             requested.clone_from(old);
         }
         let style_changed = target.style_id != base.style_id;
-        if style_changed {
-            crate::opened::property_guard::table(xml, span.clone(), false)?;
-        }
         if style_changed
             && let Some(id) = &target.style_id
             && crate::table::style::Id::parse(id).is_err()

@@ -544,6 +544,14 @@ pub(crate) fn edit_grid(
     change: Change<'_>,
     staged: bool,
 ) -> Result<EditGrid> {
+    if !staged && matches!(change, Change::UniformRowHeight(_) | Change::Widths(_)) {
+        crate::opened::property_guard::table(
+            xml,
+            frame.clone(),
+            matches!(change, Change::Widths(_)),
+        )?;
+        crate::opened::property_guard::bounds(xml, frame.clone())?;
+    }
     if !staged {
         super::shape::check_table_target(xml, frame.clone())?;
     }
@@ -558,14 +566,6 @@ pub(crate) fn edit_grid(
             },
             "edit_table",
         )?;
-    }
-    if !staged && matches!(change, Change::UniformRowHeight(_) | Change::Widths(_)) {
-        crate::opened::property_guard::table(
-            xml,
-            frame.clone(),
-            matches!(change, Change::Widths(_)),
-        )?;
-        crate::opened::property_guard::bounds(xml, frame.clone())?;
     }
     let grid = read_grid(xml, frame.clone())?;
     if !staged

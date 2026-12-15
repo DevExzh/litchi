@@ -109,10 +109,14 @@ pub fn load(package: &OpcPackage, theme_name: &str) -> Result<Theme> {
 pub(crate) fn load_for_edit(package: &OpcPackage, theme_name: &str) -> Result<Theme> {
     let uri = uri(theme_name, "theme part")?;
     require_type(package, &uri, ct::OFC_THEME)?;
-    Ok(codec::read_for_edit(
-        package.get_part(&uri)?.blob(),
-        codec::Limits::DEFAULT,
-    )?)
+    let xml = package.get_part(&uri)?.blob();
+    let result = codec::read_for_edit(xml, codec::Limits::DEFAULT);
+    if matches!(result, Err(litchi_drawingml::Error::Invalid(_))) {
+        // A competing owner prevents the typed theme from being built.
+        // Classify that conflict before returning a scalar decoding error.
+        crate::opened::property_guard::theme_owners(xml)?;
+    }
+    Ok(result?)
 }
 
 /// Read the permissive summary view used by producer-facing theme inspection.

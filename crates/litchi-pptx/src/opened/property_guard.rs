@@ -96,6 +96,22 @@ fn slot<'a>(parent: &[u8], name: &'a [u8], ns: Namespace) -> Option<&'a [u8]> {
     })
 }
 
+// Check the whole set of physical candidates before interpreting any
+// individual value. This also applies to choices nested inside a replaced
+// property (for example the color inside a highlight).
+fn unique(xml: &[u8], parent: &Node, kids: &[Node], ns: Namespace) -> Result<()> {
+    let mut seen = Vec::new();
+    for kid in kids {
+        if let Some(key) = slot(parent.local(xml), kid.local(xml), ns) {
+            if seen.contains(&key) {
+                return Err(ambiguous());
+            }
+            seen.push(key);
+        }
+    }
+    Ok(())
+}
+
 /// All subsequent property reads and splices use these exact physical nodes.
 /// An invisible namesake cannot stand in for a missing property on insertion.
 pub(super) fn resolve(
@@ -106,7 +122,7 @@ pub(super) fn resolve(
 ) -> Result<Vec<Node>> {
     let kids = children(xml, parent)?;
     let scope = child_scope(xml, parent, inherited)?;
-    let mut seen = Vec::new();
+    unique(xml, parent, &kids, ns)?;
     let mut result = Vec::with_capacity(kids.len());
     for kid in kids {
         let visible = match scope.as_deref() {
@@ -114,18 +130,13 @@ pub(super) fn resolve(
             None => true, // A generated fragment has no document owner yet.
         };
         if !visible
-            && matches!(
-                (parent.local(xml), kid.local(xml)),
-                (b"tblGrid", b"gridCol") | (b"tbl", b"tr")
-            )
+            && (slot(parent.local(xml), kid.local(xml), ns).is_some()
+                || matches!(
+                    (parent.local(xml), kid.local(xml)),
+                    (b"tblGrid", b"gridCol") | (b"tbl", b"tr")
+                ))
         {
             return Err(ambiguous());
-        }
-        if let Some(key) = slot(parent.local(xml), kid.local(xml), ns) {
-            if !visible || seen.contains(&key) {
-                return Err(ambiguous());
-            }
-            seen.push(key);
         }
         if visible {
             result.push(kid);
@@ -313,15 +324,9 @@ fn replacement(
     };
     let mut remaining = preserved.as_slice();
     let mut cursor = old.open_end;
-    let mut slots = Vec::new();
-    for kid in children(xml, old)? {
-        if let Some(key) = slot(name, kid.local(xml), Drawing) {
-            if slots.contains(&key) {
-                // A duplicate inside a discarded value is opaque content.
-                return Err(opaque());
-            }
-            slots.push(key);
-        }
+    let kids = children(xml, old)?;
+    unique(xml, old, &kids, Drawing)?;
+    for kid in kids {
         whitespace(&xml[cursor..kid.span.start])?;
         cursor = kid.span.end;
         let raw = &xml[kid.span.clone()];
@@ -437,7 +442,7 @@ pub(crate) fn table(xml: &[u8], span: Range<usize>, grid: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn theme(xml: &[u8], local: &[u8], fragment: &[u8]) -> Result<()> {
+fn scheme<'a>(xml: &'a [u8], local: &[u8]) -> Result<Path<'a>> {
     let owner = Path::new(xml, 0..xml.len())?;
     if !member(xml, &owner.node, &owner.inherited, Drawing)? {
         return Err(ambiguous());
@@ -451,6 +456,17 @@ pub(crate) fn theme(xml: &[u8], local: &[u8], fragment: &[u8]) -> Result<()> {
     for child in scheme.properties()? {
         resolve(xml, &child, Some(&scope), Drawing)?;
     }
+    Ok(scheme)
+}
+
+pub(crate) fn theme_owners(xml: &[u8]) -> Result<()> {
+    scheme(xml, b"clrScheme")?;
+    scheme(xml, b"fontScheme")?;
+    Ok(())
+}
+
+pub(crate) fn theme(xml: &[u8], local: &[u8], fragment: &[u8]) -> Result<()> {
+    let scheme = scheme(xml, local)?;
     change(
         xml,
         b"themeElements",

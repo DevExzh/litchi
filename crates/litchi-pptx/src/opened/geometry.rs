@@ -184,6 +184,7 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
             )
         })?;
         let span = shape.common().span()?.range(xml.len())?;
+        super::property_guard::bounds(xml, span.clone())?;
         let record = find_record(&scanned, &span)?;
         let current = checked_transform(record, true)?.ok_or_else(|| {
             Error::Invalid("opened-presentation selected shape has no direct geometry".into())
@@ -205,7 +206,6 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
         if current_bounds == requested {
             continue;
         }
-        super::property_guard::bounds(xml, span)?;
         append_replacements(&mut edits, current, requested)?;
     }
 
