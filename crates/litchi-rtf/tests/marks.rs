@@ -241,3 +241,34 @@ fn a_paragraph_moves_across_a_section_break_and_back() {
         matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
     );
 }
+
+#[test]
+fn section_numbering_replaces_one_family_and_leaves_destinations_intact() {
+    let source = Package::from_bytes(
+        br"{\rtf1\ansi\sectd\cols2\linebetcol\pgndbnum\pgncont\pgnstarts3\ltrsect{\*\vendor\pgndec\pgnstarts9}\pard x\par}",
+    ).unwrap();
+    let mut edit = source.edit();
+    edit.set_section_values(
+        0,
+        &[
+            SectionValue::PageStart(7),
+            SectionValue::PageNumberFormat(litchi_rtf::PageNumberFormat::LowerRoman),
+            SectionValue::ColumnSeparator(false),
+            SectionValue::Direction(litchi_rtf::TextDirection::RightToLeft),
+        ],
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_one_splice(
+        &bytes(&source),
+        &bytes(commit.package()),
+        r"\linebetcol\pgndbnum\pgncont\pgnstarts3\ltrsect",
+        r"\pgnlcrm\pgnrestart\pgnstarts7\rtlsect",
+    );
+    assert!(
+        source
+            .edit()
+            .set_section_values(0, &[SectionValue::PageStart(0)])
+            .is_err()
+    );
+}

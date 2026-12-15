@@ -21,7 +21,7 @@ use std::ops::Range;
 use bumpalo::Bump;
 
 use super::{Change, Commit, Error, Package};
-use crate::lexer::{Lexer, Token};
+use crate::lexer::{ControlWord, Lexer, Token};
 use crate::{
     PageOrientation, SectionBreakType, SectionProperties, TabAlignment, TabLeader, TabStop,
     VerticalAlignment,
@@ -61,6 +61,14 @@ pub enum SectionValue {
     Columns(u16),
     /// Space between equal-width columns in twips (`\colsxN`).
     ColumnSpacing(i32),
+    /// Draw a line between columns (`\linebetcol`).
+    ColumnSeparator(bool),
+    /// Restart page numbering at this value (1 through 32767).
+    PageStart(u16),
+    /// Section page numbering style.
+    PageNumberFormat(crate::PageNumberFormat),
+    /// Section reading direction.
+    Direction(crate::TextDirection),
     /// A distinct first page (`\titlepg`).
     TitlePage(bool),
     /// Vertical alignment (`\vertalt`, `\vertalc`, `\vertalj`, `\vertalb`).
@@ -94,6 +102,9 @@ impl SectionValue {
             | Self::HeaderDistance(value)
             | Self::FooterDistance(value)
             | Self::ColumnSpacing(value) => twips(value, true),
+            Self::PageStart(0 | 32768..) => Err(Error::unsupported_source(
+                "an RTF page start must be between 1 and 32767",
+            )),
             Self::Columns(count) => {
                 if count == 0 || count > crate::MAX_SECTION_COLUMNS {
                     return Err(Error::unsupported_source(
@@ -122,6 +133,13 @@ impl SectionValue {
             Self::FooterDistance(value) => properties.footer_distance = value,
             Self::Columns(count) => properties.columns.count = count,
             Self::ColumnSpacing(value) => properties.columns.default_spacing = value,
+            Self::ColumnSeparator(on) => properties.columns.separator = on,
+            Self::PageStart(start) => {
+                properties.page_number_start = i32::from(start);
+                properties.page_number_restart = Some(crate::PageNumberRestart::Restart);
+            },
+            Self::PageNumberFormat(format) => properties.page_number_format = format,
+            Self::Direction(direction) => properties.direction = Some(direction),
             Self::TitlePage(on) => properties.title_page = on,
             Self::VerticalAlignment(alignment) => properties.vertical_alignment = alignment,
         }
@@ -880,6 +898,28 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
         SectionValue::FooterDistance(value) => (format!("\\footery{value}"), &[b"footery"]),
         SectionValue::Columns(count) => (format!("\\cols{count}"), &[b"cols"]),
         SectionValue::ColumnSpacing(value) => (format!("\\colsx{value}"), &[b"colsx"]),
+        SectionValue::ColumnSeparator(on) => (
+            if on {
+                "\\linebetcol".to_owned()
+            } else {
+                String::new()
+            },
+            &[b"linebetcol"],
+        ),
+        SectionValue::PageStart(start) => (
+            format!("\\pgnrestart\\pgnstarts{start}"),
+            &[b"pgnstarts", b"pgnrestart", b"pgncont"],
+        ),
+        SectionValue::PageNumberFormat(format) => {
+            (format!("\\{}", format.control_word()), &[b"pgndec"])
+        },
+        SectionValue::Direction(direction) => (
+            match direction {
+                crate::TextDirection::LeftToRight => "\\ltrsect".to_owned(),
+                crate::TextDirection::RightToLeft => "\\rtlsect".to_owned(),
+            },
+            &[b"ltrsect", b"rtlsect"],
+        ),
         SectionValue::TitlePage(on) => (
             if on {
                 "\\titlepg".to_owned()
@@ -915,6 +955,7 @@ fn section_splices(
     let mut controls: Vec<(Vec<u8>, Range<usize>)> = Vec::new();
     let mut anchor: Option<usize> = None;
     let mut first_pard: Option<usize> = None;
+    let mut definitions = 0;
     for (token, span) in source.tokens.iter().zip(&source.spans) {
         match token {
             Token::OpenBrace => depth += 1,
@@ -923,8 +964,14 @@ fn section_splices(
                 if depth == 1 && span.start >= region.start && span.start < region.end =>
             {
                 let raw = bytes.get(span.clone()).unwrap_or_default();
-                let name = control_name(raw).to_vec();
+                // Match every native numbering format as one family.
+                let name = if matches!(token, Token::Control(ControlWord::PageNumberFormat(_))) {
+                    b"pgndec".to_vec()
+                } else {
+                    control_name(raw).to_vec()
+                };
                 if name == b"sectd" {
+                    definitions += 1;
                     anchor.get_or_insert(span.end);
                 } else if name == b"pard" {
                     first_pard.get_or_insert(span.start);
@@ -945,6 +992,35 @@ fn section_splices(
     let mut inserts = String::new();
     for value in values {
         let (control, family) = section_control(*value);
+        if matches!(
+            value,
+            SectionValue::ColumnSeparator(_)
+                | SectionValue::PageStart(_)
+                | SectionValue::Direction(_)
+                | SectionValue::PageNumberFormat(_)
+        ) {
+            let mut starts = 0;
+            let mut others = 0;
+            for (name, span) in &controls {
+                if family.contains(&name.as_slice()) {
+                    if name == b"pgnstarts" {
+                        starts += 1;
+                    } else {
+                        others += 1;
+                    }
+                    if span.start < anchor {
+                        return Err(Error::unsupported_source(
+                            "RTF section controls precede their definition",
+                        ));
+                    }
+                }
+            }
+            if definitions != 1 || starts > 1 || others > 1 {
+                return Err(Error::unsupported_source(
+                    "RTF page setup requires one unambiguous section definition",
+                ));
+            }
+        }
         let mut placed = false;
         for (name, range) in &controls {
             if family.contains(&name.as_slice()) {

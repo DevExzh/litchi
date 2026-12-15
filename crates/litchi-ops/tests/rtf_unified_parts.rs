@@ -320,3 +320,46 @@ fn read_only_parts_refuse_writes() {
     let error = file.remove("/section[1]").unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }
+
+#[test]
+fn section_numbering_columns_and_direction_are_local() {
+    let file = parts();
+    let path = "/section[2]";
+    let after = reopen(
+        &file
+            .set(
+                path,
+                props! {
+                    litchi_ops::Key::wire("columns.separator") => false,
+                    litchi_ops::Key::wire("pageNumFmt") => "upperRoman",
+                    litchi_ops::Key::wire("pageStart") => 9,
+                    litchi_ops::Key::wire("direction") => "rtl"
+                },
+            )
+            .unwrap(),
+    );
+    for (key, expected) in [
+        ("columns.separator", "false"),
+        ("pageNumFmt", "upperRoman"),
+        ("pageStart", "9"),
+        ("direction", "rtl"),
+    ] {
+        assert_eq!(prop(&after, path, key).as_deref(), Some(expected));
+        assert_eq!(
+            prop(&after, "/section[1]", key),
+            prop(&file, "/section[1]", key)
+        );
+    }
+    for (key, value) in [
+        ("pageStart", "0"),
+        ("pageStart", "32768"),
+        ("pageNumFmt", "bogus"),
+        ("direction", "down"),
+        ("columns.separator", "maybe"),
+    ] {
+        let error = file
+            .set(path, props! { litchi_ops::Key::wire(key) => value })
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{key}: {error}");
+    }
+}
