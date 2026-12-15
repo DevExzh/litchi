@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PowerPoint 4.0 and 95 readers now expose master text, placeholders and basic character formatting. Markdown includes speaker notes, PPTX export preserves font runs, and ODP export carries slide and notes text.
+- PowerPoint 4.0 and 95 readers now expose master text, placeholders and basic character formatting, decode Wingdings and Monotype Sorts glyphs, and reject malformed text runs. Markdown includes speaker notes, PPTX export preserves font runs, and ODP export carries slide and notes text.
 - Dual-format presentations use the PowerPoint 97 document when present and fall back to the PowerPoint 95 copy when it is absent.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
