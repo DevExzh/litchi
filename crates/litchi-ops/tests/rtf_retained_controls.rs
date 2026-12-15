@@ -196,3 +196,54 @@ fn producer_wrappers_and_document_defaults_stay_outside_the_splices() {
         check(&open_bytes(bytes).unwrap(), path, key, value);
     }
 }
+
+#[test]
+fn grouped_overrides_cannot_masquerade_as_section_noops() {
+    for (controls, key, value) in [
+        (r"{\linebetcol}", "columns.separator", "false"),
+        (r"{\b\linebetcol}", "columns.separator", "false"),
+        (r"\ltrsect{\rtlsect}", "direction", "ltr"),
+        (r"\pgndec{\pgnucrm}", "pageNumFmt", "decimal"),
+        (r"\pgnrestart\pgnstarts7{\pgnstarts10}", "pageStart", "7"),
+        (r"\linebetcol{\sectd}", "columns.separator", "true"),
+    ] {
+        let input = format!(r"{{\rtf1\ansi\sectd\cols2{controls}\pard X\par}}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let err = file
+            .set(SECTION, Props::new().with(Key::wire(key), value))
+            .unwrap_err();
+        assert_eq!(
+            err.code(),
+            litchi_ops::Code::UnsupportedCapability,
+            "{controls}"
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn row_controls_must_belong_to_one_flat_prefix() {
+    for (prefix, tail, key, value) in [
+        ("", r"\trhdr", "header", "false"),
+        ("", r"\trkeep", "cantSplit", "false"),
+        (r"\trrh500", r"\trrh400", "height", "25pt"),
+        (r"\trhdr", r"{\trhdr}", "header", "true"),
+        (r"\trkeep{\trkeep0}", "", "cantSplit", "false"),
+        (r"\trrh500{\trrh400}", "", "height", "25pt"),
+        (r"{\trhdr}", "", "header", "true"),
+        ("", r"\trhdr", "header", "true"),
+    ] {
+        let input =
+            format!(r"{{\rtf1\ansi\trowd{prefix}\cellx1500{tail}\pard\intbl Row\cell\row}}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let err = file
+            .set(ROW, Props::new().with(Key::wire(key), value))
+            .unwrap_err();
+        assert_eq!(
+            err.code(),
+            litchi_ops::Code::UnsupportedCapability,
+            "{prefix} {tail}"
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}

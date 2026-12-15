@@ -989,32 +989,61 @@ fn tab_splices(
     }
 }
 
-/// Visible body section breaks in source order, including formatting groups.
-fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
-    let bytes = source.bytes();
-    let mut destinations = Vec::new();
-    let mut out = Vec::new();
-    for (token, span) in source.tokens.iter().zip(&source.spans) {
-        match token {
-            Token::OpenBrace => destinations.push(
-                destinations.last().copied().unwrap_or(false)
-                    || super::producer_paragraphs::opens_destination(
-                        bytes.get(span.end..).unwrap_or_default(),
-                    ),
-            ),
-            Token::CloseBrace => {
-                destinations.pop();
-            },
-            Token::Control(ControlWord::Section)
-                if !destinations.last().copied().unwrap_or(false)
-                    && !source.fallbacks.skips(span.start) =>
-            {
-                out.push(span.clone())
-            },
-            _ => {},
+/// A section property can occur in a formatting group even though it
+/// affects the whole section. Keep its depth so the writer can refuse
+/// grouped definitions without interpreting separate destination stories.
+struct SectionControl<'s> {
+    name: &'s [u8],
+    span: Range<usize>,
+    grouped: bool,
+}
+
+#[derive(Default)]
+struct SectionSource<'s> {
+    breaks: Vec<Range<usize>>,
+    controls: Vec<SectionControl<'s>>,
+}
+
+impl<'s> SectionSource<'s> {
+    fn collect(source: &Source<'s>) -> Self {
+        let bytes = source.bytes();
+        let mut destinations = Vec::new();
+        let mut out = Self::default();
+        for (token, span) in source.tokens.iter().zip(&source.spans) {
+            match token {
+                Token::OpenBrace => destinations.push(
+                    destinations.last().copied().unwrap_or(false)
+                        || super::producer_paragraphs::opens_destination(
+                            bytes.get(span.end..).unwrap_or_default(),
+                        ),
+                ),
+                Token::CloseBrace => {
+                    destinations.pop();
+                },
+                Token::Control(word)
+                    if !destinations.last().copied().unwrap_or(false)
+                        && !source.fallbacks.skips(span.start) =>
+                {
+                    if matches!(word, ControlWord::Section) {
+                        out.breaks.push(span.clone());
+                        continue;
+                    }
+                    let raw = bytes.get(span.clone()).unwrap_or_default();
+                    let name = match word {
+                        ControlWord::PageNumberFormat(_) => b"pgndec".as_slice(),
+                        _ => control_name(raw),
+                    };
+                    out.controls.push(SectionControl {
+                        name,
+                        span: span.clone(),
+                        grouped: destinations.len() != 1,
+                    });
+                },
+                _ => {},
+            }
         }
+        out
     }
-    out
 }
 
 /// The control word and parameter that spell one section value, and the
@@ -1097,47 +1126,23 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
 /// `\sectd`, else opens the region's first paragraph.
 fn section_splices(
     source: &Source<'_>,
-    region: &Range<usize>,
+    controls: &[SectionControl<'_>],
     values: &[SectionValue],
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
     let bytes = source.bytes();
-    let mut depth = 0usize;
-    let mut controls: Vec<(Vec<u8>, Range<usize>)> = Vec::new();
-    let mut anchor: Option<usize> = None;
-    let mut first_pard: Option<usize> = None;
+    let mut anchor = None;
+    let mut first_pard = None;
     let mut definitions = 0;
-    for (token, span) in source.tokens.iter().zip(&source.spans) {
-        match token {
-            Token::OpenBrace => depth += 1,
-            Token::CloseBrace => depth = depth.saturating_sub(1),
-            Token::Control(_)
-                if depth == 1
-                    && span.start >= region.start
-                    && span.start < region.end
-                    && !source.fallbacks.skips(span.start) =>
-            {
-                let raw = bytes.get(span.clone()).unwrap_or_default();
-                // Match every native numbering format as one family.
-                let name = if matches!(token, Token::Control(ControlWord::PageNumberFormat(_))) {
-                    b"pgndec".to_vec()
-                } else {
-                    control_name(raw).to_vec()
-                };
-                if name == b"sectd" {
-                    definitions += 1;
-                    anchor.get_or_insert(span.end);
-                } else if name == b"pard" {
-                    first_pard.get_or_insert(span.start);
-                }
-                let end = if bytes.get(span.end) == Some(&b' ') && !raw.ends_with(b" ") {
-                    span.end + 1
-                } else {
-                    span.end
-                };
-                controls.push((name, span.start..end));
-            },
-            _ => {},
+    for item in controls {
+        if item.name == b"sectd" {
+            if item.grouped {
+                return Err(Error::unsupported_source("grouped RTF section reset"));
+            }
+            definitions += 1;
+            anchor.get_or_insert(item.span.end);
+        } else if !item.grouped && item.name == b"pard" {
+            first_pard.get_or_insert(item.span.start);
         }
     }
     let anchor = anchor.or(first_pard).ok_or(Error::unsupported_source(
@@ -1157,17 +1162,17 @@ fn section_splices(
         // New per-section settings must leave those defaults alone.
         let controls = if explicit {
             controls
-                .split_at(controls.partition_point(|(_, span)| span.start < anchor))
+                .split_at(controls.partition_point(|item| item.span.start < anchor))
                 .1
         } else {
-            controls.as_slice()
+            controls
         };
         if explicit {
             let mut starts = 0;
             let mut others = 0;
-            for (name, _) in controls {
-                if family.contains(&name.as_slice()) {
-                    if name == b"pgnstarts" {
+            for item in controls {
+                if family.contains(&item.name) {
+                    if item.name == b"pgnstarts" {
                         starts += 1;
                     } else {
                         others += 1;
@@ -1181,8 +1186,12 @@ fn section_splices(
             }
         }
         let mut placed = false;
-        for (name, range) in controls {
-            if family.contains(&name.as_slice()) {
+        for item in controls {
+            if family.contains(&item.name) {
+                if item.grouped {
+                    return Err(Error::unsupported_source("grouped RTF section property"));
+                }
+                let range = &item.span;
                 let spaced = bytes.get(range.end.wrapping_sub(1)) == Some(&b' ');
                 let replacement = if placed || control.is_empty() {
                     String::new()
@@ -1218,12 +1227,12 @@ fn section_splices(
 
 /// Resolve a retained section definition through the parser's actual body
 /// boundaries. Inherited sections need not have separate definitions.
-fn section_region(
+fn section_region<'a, 's>(
     package: &Package,
-    source: &Source<'_>,
+    layout: &'a SectionSource<'s>,
     section: usize,
-) -> Result<Range<usize>, Error> {
-    let breaks = section_breaks(source);
+) -> Result<&'a [SectionControl<'s>], Error> {
+    let breaks = &layout.breaks;
     let boundaries = package.raw().section_breaks().collect::<Vec<_>>();
     if breaks.len() != boundaries.len() {
         return Err(Error::unsupported_source(
@@ -1254,10 +1263,17 @@ fn section_region(
         None => 0,
     };
     let next = previous.map_or(0, |i| i + 1);
-    let end = breaks
-        .get(next)
-        .map_or(source.input.len(), |span| span.start);
-    Ok(start..end)
+    let end = breaks.get(next).map_or(usize::MAX, |span| span.start);
+    let first = layout
+        .controls
+        .partition_point(|item| item.span.start < start);
+    let last = layout
+        .controls
+        .partition_point(|item| item.span.start < end);
+    layout
+        .controls
+        .get(first..last)
+        .ok_or(Error::unsupported_source("invalid RTF section bounds"))
 }
 
 /// Apply `splices` to `input`; they must not overlap.
@@ -1292,6 +1308,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let mut splices = Vec::new();
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
     let mut rows = None;
+    let mut sections = None;
     for mark in marks {
         match mark {
             Mark::Picture {
@@ -1389,8 +1406,9 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 tab_splices(&source, &range, stops, &mut splices);
             },
             Mark::SectionValues { section, values } => {
-                let region = section_region(package, &source, *section)?;
-                section_splices(&source, &region, values, &mut splices)?;
+                let layout = sections.get_or_insert_with(|| SectionSource::collect(&source));
+                let controls = section_region(package, layout, *section)?;
+                section_splices(&source, controls, values, &mut splices)?;
             },
         }
     }
@@ -1627,6 +1645,9 @@ pub(super) fn commit(
     })?;
     let bytes = splice(&source, input, marks)?;
     if bytes == source_bytes {
+        // An unchanged spelling is only a no-op if it already expresses
+        // every requested value, including implicit and grouped properties.
+        verify(&source, &source, marks)?;
         return Ok(Commit::new(
             source.clone(),
             source,

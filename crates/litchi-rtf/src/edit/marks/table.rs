@@ -88,6 +88,7 @@ pub(super) fn row(package: &Package, table: usize, row: usize) -> Result<&Row<'_
 struct Definition {
     controls: Range<usize>,
     cells: Vec<usize>,
+    ambiguous: bool,
 }
 
 pub(super) struct Rows(Vec<Vec<Definition>>);
@@ -102,6 +103,7 @@ impl Rows {
         let mut depth = 0usize;
         let mut definitions = Vec::new();
         let mut current: Option<Definition> = None;
+        let mut pending_alignment = false;
         for (index, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
             if matches!(token, Token::Control(_)) && source.fallbacks.skips(span.start) {
                 continue;
@@ -116,6 +118,7 @@ impl Rows {
                     current = Some(Definition {
                         controls: index + 1..index + 1,
                         cells: Vec::new(),
+                        ambiguous: false,
                     });
                 },
                 Token::Control(ControlWord::CellX(_)) => {
@@ -123,12 +126,32 @@ impl Rows {
                         return Err(refuse());
                     }
                     current.as_mut().ok_or_else(refuse)?.cells.push(index);
+                    pending_alignment = false;
+                },
+                Token::Control(
+                    ControlWord::TableRowHeader(_)
+                    | ControlWord::TableRowKeep(_)
+                    | ControlWord::TableRowHeight(_),
+                ) => {
+                    if let Some(def) = &mut current {
+                        // A row control after a cell edge may override the
+                        // prefix. Never insert a second definition there.
+                        def.ambiguous |= depth != 1 || !def.cells.is_empty();
+                    }
+                },
+                Token::Control(ControlWord::TableCellVerticalAlignment(..)) => {
+                    if let Some(def) = &mut current {
+                        def.ambiguous |= depth != 1 || pending_alignment;
+                        pending_alignment = true;
+                    }
                 },
                 Token::Control(ControlWord::TableRow) => {
                     let mut def = current.take().ok_or_else(refuse)?;
                     // The terminator can have its own character formatting
                     // group. The row definition ends at its final cell edge,
                     // before any of the cell stories and the row terminator.
+                    def.ambiguous |= pending_alignment;
+                    pending_alignment = false;
                     def.controls.end = *def.cells.last().ok_or_else(refuse)?;
                     definitions.push(def);
                 },
@@ -176,7 +199,12 @@ impl Rows {
             self.0
                 .get(table)
                 .and_then(|rows| rows.get(row))
-                .ok_or_else(bounds)
+                .filter(|def| !def.ambiguous)
+                .ok_or_else(|| {
+                    Error::unsupported_source(
+                        "RTF row properties require an unambiguous flat row prefix",
+                    )
+                })
         };
         match *mark {
             Mark::Row {
