@@ -10,35 +10,30 @@ use std::borrow::Cow;
 /// required.
 #[must_use]
 pub fn text(input: &str) -> Cow<'_, str> {
-    let mut line_start = 0usize;
-    let first_special = input.char_indices().find_map(|(index, character)| {
-        let special = needs_backslash(input, line_start, index, character);
-        if character == '\n' {
-            line_start = index + character.len_utf8();
-        }
-        special.then_some(index)
-    });
-    let Some(first_special_index) = first_special else {
-        return Cow::Borrowed(input);
-    };
-
-    let mut output = String::with_capacity(input.len().saturating_add(8));
-    output.push_str(&input[..first_special_index]);
-    line_start = input[..first_special_index]
-        .rfind('\n')
-        .map_or(0, |index| index.saturating_add(1));
-
-    for (relative, character) in input[first_special_index..].char_indices() {
-        let index = first_special_index + relative;
-        if needs_backslash(input, line_start, index, character) {
+    // All syntax characters are ASCII. Copy untouched spans together,
+    // including any multibyte scalars, and allocate only at the first escape.
+    let mut line_start = 0;
+    let mut literal_start = 0;
+    let mut output = String::new();
+    for (index, byte) in input.bytes().enumerate() {
+        if byte == b'\n' {
+            line_start = index + 1;
+        } else if needs_backslash(input, line_start, index, char::from(byte)) {
+            if literal_start == 0 {
+                output.reserve(input.len().saturating_add(8));
+            }
+            output.push_str(&input[literal_start..index]);
             output.push('\\');
-        }
-        output.push(character);
-        if character == '\n' {
-            line_start = index + character.len_utf8();
+            output.push(char::from(byte));
+            literal_start = index + 1;
         }
     }
-    Cow::Owned(output)
+    if literal_start == 0 {
+        Cow::Borrowed(input)
+    } else {
+        output.push_str(&input[literal_start..]);
+        Cow::Owned(output)
+    }
 }
 
 /// Remove manual breaks outside the visible content of a complete block.
@@ -220,6 +215,10 @@ fn is_markup(character: char) -> bool {
 }
 
 fn is_ordered_list_delimiter(input: &str, line_start: usize, index: usize) -> bool {
+    // At most three spaces and nine digits can precede a delimiter.
+    if index - line_start > 12 {
+        return false;
+    }
     let prefix = &input[line_start..index];
     let indent = prefix.bytes().take_while(|byte| *byte == b' ').count();
     if indent > 3 {
@@ -238,6 +237,15 @@ fn is_ordered_list_delimiter(input: &str, line_start: usize, index: usize) -> bo
 mod tests {
     use super::{link_destination, link_title, text};
     use std::borrow::Cow;
+
+    #[test]
+    fn escapes_ascii_syntax_at_unicode_boundaries_and_literal_list_markers() {
+        assert_eq!(
+            text("α*β\n  123. 中\n1) 👋!"),
+            "α\\*β\n  123\\. 中\n1\\) 👋\\!"
+        );
+        assert!(matches!(text("ä.β\n    123. 紙"), Cow::Borrowed(_)));
+    }
 
     #[test]
     fn hard_breaks_have_text_on_both_sides() {
