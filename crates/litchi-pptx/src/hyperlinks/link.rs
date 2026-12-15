@@ -197,6 +197,27 @@ pub(crate) struct ShapeLinks {
     pub(crate) strict: bool,
     /// The end of the fragment root's start tag.
     pub(crate) root_open_end: usize,
+    /// Elements that place a link whose binding only decodes to DrawingML
+    /// or PresentationML, recorded by an edit scan.
+    decoded: Vec<Decoded>,
+}
+
+/// Where an element bound only through a character reference sits.
+#[derive(Debug, Clone, Copy)]
+enum Decoded {
+    /// Outside the text runs: it can shadow the shape's own click.
+    Shape,
+    /// A paragraph at this index, which shifts every later paragraph.
+    Paragraph(usize),
+    /// A run at (paragraph, run), which shifts the later runs of its
+    /// paragraph.
+    Run(usize, usize),
+    /// Inside the listed run at (paragraph, run).
+    Within(usize, usize),
+}
+
+fn is_run_name(local: &[u8]) -> bool {
+    matches!(local, b"r" | b"br" | b"fld")
 }
 
 fn is(namespace: &ResolveResult<'_>, wanted: [&[u8]; 2]) -> bool {
@@ -211,6 +232,43 @@ fn invalid(message: &str) -> Error {
 const AFTER_RUN_CLICK: [&[u8]; 3] = [b"hlinkMouseOver", b"rtl", b"extLst"];
 /// The children of `p:cNvPr` that follow `a:hlinkClick` (CT_NonVisualDrawingProps).
 const AFTER_SHAPE_CLICK: [&[u8]; 2] = [b"hlinkHover", b"extLst"];
+
+/// Elements whose identity places a hyperlink: a shape's non-visual
+/// properties, its text body, paragraphs, runs, run properties and clicks,
+/// and the children a new click must precede.
+const PLACING: [&[u8]; 13] = [
+    b"nvSpPr",
+    b"cNvPr",
+    b"txBody",
+    b"p",
+    b"r",
+    b"br",
+    b"fld",
+    b"rPr",
+    b"hlinkClick",
+    b"hlinkMouseOver",
+    b"hlinkHover",
+    b"rtl",
+    b"extLst",
+];
+
+/// Whether a binding that reads as another namespace decodes to
+/// DrawingML or PresentationML.
+fn decodes_to_markup(
+    namespace: &ResolveResult<'_>,
+    decoder: quick_xml::encoding::Decoder,
+) -> Result<bool> {
+    let ResolveResult::Bound(Namespace(uri)) = namespace else {
+        return Ok(false);
+    };
+    if !uri.contains(&b'&') {
+        return Ok(false);
+    }
+    let decoded = litchi_opc::xml_namespace::decoded_uri(uri, decoder)
+        .map_err(|error| Error::Xml(error.to_string()))?;
+    let decoded = ResolveResult::Bound(Namespace(decoded.as_bytes()));
+    Ok(is(&decoded, [DML, STRICT_DML]) || is(&decoded, [PML, STRICT_PML]))
+}
 
 fn attribute(
     reader: &NsReader<&[u8]>,
@@ -249,6 +307,36 @@ fn attribute(
 impl ShapeLinks {
     /// Scan a standalone shape fragment (its root is the shape element).
     pub(crate) fn scan(fragment: &[u8]) -> Result<Self> {
+        Self::scan_with(fragment, false)
+    }
+
+    /// [`Self::scan`] for a hyperlink edit of the run at `target`
+    /// (paragraph, run), or of the shape when `target` is `None`. The edit
+    /// is refused when an element that places the link has a binding that
+    /// reads as another namespace but decodes to DrawingML or
+    /// PresentationML, and that element could shift or shadow the target: a
+    /// reader that decodes the binding would see a different run, property
+    /// block or click than this scan, so a written link could repeat or miss
+    /// one.
+    pub(crate) fn scan_for_edit(fragment: &[u8], target: Option<(usize, usize)>) -> Result<Self> {
+        let links = Self::scan_with(fragment, true)?;
+        let shadowed = links.decoded.iter().any(|mark| match (target, *mark) {
+            (None, _) | (_, Decoded::Shape) => true,
+            (Some((paragraph, _)), Decoded::Paragraph(at)) => at <= paragraph,
+            (Some((paragraph, run)), Decoded::Run(p, at)) => p == paragraph && at <= run,
+            (Some(target), Decoded::Within(p, r)) => target == (p, r),
+        });
+        if shadowed {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_hyperlink",
+                "a hyperlink cannot be placed when a run, paragraph or property element before it is bound to its namespace only through a character reference",
+            ));
+        }
+        Ok(links)
+    }
+
+    fn scan_with(fragment: &[u8], edit: bool) -> Result<Self> {
         let origin = litchi_core::xml::ReaderOrigin::of(fragment);
         let mut reader = NsReader::from_reader(fragment);
         reader.config_mut().check_end_names = true;
@@ -265,12 +353,14 @@ impl ShapeLinks {
             let before = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(|| invalid("offset overflow"))?;
+            let decoder = reader.decoder();
             let (namespace, event) = reader
                 .read_resolved_event()
                 .map_err(|error| Error::Xml(error.to_string()))?;
             let dml = is(&namespace, [DML, STRICT_DML]);
             let pml = is(&namespace, [PML, STRICT_PML]);
             let strict = is(&namespace, [STRICT_DML, STRICT_PML]);
+            let decoded = edit && !dml && !pml && decodes_to_markup(&namespace, decoder)?;
             let after = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(|| invalid("offset overflow"))?;
@@ -278,6 +368,24 @@ impl ShapeLinks {
                 Event::Start(ref element) | Event::Empty(ref element) => {
                     let empty = matches!(event, Event::Empty(_));
                     let local = element.local_name().as_ref().to_vec();
+                    if decoded && PLACING.contains(&local.as_slice()) {
+                        let depth = stack.len();
+                        let paragraphs = out.paragraphs.len();
+                        let runs = out.paragraphs.last().map_or(0, Vec::len);
+                        out.decoded.push(if in_body && depth == 2 && local == b"p" {
+                            Decoded::Paragraph(paragraphs)
+                        } else if in_body && depth == 3 && is_run_name(&local) {
+                            Decoded::Run(paragraphs.saturating_sub(1), runs)
+                        } else if in_body && depth >= 4 && listed_run {
+                            Decoded::Within(paragraphs.saturating_sub(1), runs.saturating_sub(1))
+                        } else if in_body && depth >= 4 {
+                            // Inside a run this scan does not list, which
+                            // already marks its position.
+                            Decoded::Run(paragraphs.saturating_sub(1), runs)
+                        } else {
+                            Decoded::Shape
+                        });
+                    }
                     let prefix = element
                         .name()
                         .prefix()
@@ -492,6 +600,51 @@ mod tests {
         );
         assert!(runs[2].properties.is_none());
         assert_eq!(links.drawing_prefix.as_deref(), Some(&b"a"[..]));
+    }
+
+    #[test]
+    fn an_edit_refuses_link_owners_bound_only_through_a_reference() {
+        const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/mai&#x6e;";
+        let shape = |paragraphs: &str| {
+            SHAPE.replace(
+                r#"<a:p><a:r><a:rPr lang="en-US"><a:latin typeface="X"/><a:rtl val="0"/></a:rPr><a:t>a</a:t></a:r><a:br/><a:r><a:t>b</a:t></a:r></a:p>"#,
+                paragraphs,
+            )
+        };
+        let refused = |xml: &str, target| {
+            matches!(
+                ShapeLinks::scan_for_edit(xml.as_bytes(), target),
+                Err(Error::Refused(_))
+            )
+        };
+        // A property block the scan cannot see would be repeated by a new one.
+        let properties = shape(&format!(
+            r#"<a:p><a:r><g:rPr xmlns:g="{ENCODED}" lang="fr-CA"/><a:t>a</a:t></a:r></a:p>"#
+        ));
+        assert!(refused(&properties, Some((0, 0))));
+        assert!(refused(&properties, None));
+        // A paragraph or run before the target shifts it for a decoding
+        // reader; one after it does not.
+        let paragraph = format!(r#"<g:p xmlns:g="{ENCODED}"><a:r><a:t>x</a:t></a:r></g:p>"#);
+        let plain = r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>a</a:t></a:r></a:p>"#;
+        assert!(refused(
+            &shape(&format!("{paragraph}{plain}")),
+            Some((0, 0))
+        ));
+        let later = shape(&format!("{plain}{paragraph}"));
+        assert!(!refused(&later, Some((0, 0))));
+        assert!(refused(&later, None));
+        let run = format!(r#"<g:r xmlns:g="{ENCODED}"><a:t>x</a:t></g:r>"#);
+        let before = shape(&format!(r#"<a:p>{run}<a:r><a:t>a</a:t></a:r></a:p>"#));
+        assert!(refused(&before, Some((0, 0))));
+        let after = shape(&format!(r#"<a:p><a:r><a:t>a</a:t></a:r>{run}</a:p>"#));
+        assert!(!refused(&after, Some((0, 0))));
+        // A foreign namespace is no owner, and reads ignore the bindings.
+        let foreign = shape(
+            r#"<a:p><a:r><g:rPr xmlns:g="urn:non-drawing" lang="fr-CA"/><a:t>a</a:t></a:r></a:p>"#,
+        );
+        assert!(!refused(&foreign, Some((0, 0))));
+        assert!(ShapeLinks::scan(properties.as_bytes()).is_ok());
     }
 
     #[test]

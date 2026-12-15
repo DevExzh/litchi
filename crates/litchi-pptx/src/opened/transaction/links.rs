@@ -183,7 +183,13 @@ impl Edit {
         }
         let span = shape.common().span()?.range(xml.len())?;
         let fragment = shape.common().self_contained_xml()?;
-        let links = ShapeLinks::scan(&fragment)?;
+        let links = ShapeLinks::scan_for_edit(
+            &fragment,
+            match scope {
+                Scope::Shape => None,
+                Scope::Run { paragraph, run } => Some((paragraph, run)),
+            },
+        )?;
         let delta = fragment
             .len()
             .checked_sub(span.len())
