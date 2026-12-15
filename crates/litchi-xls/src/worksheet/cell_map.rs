@@ -17,6 +17,28 @@ use std::sync::{Arc, OnceLock};
 /// A cell's `(row, column)`.
 type Position = (u32, u32);
 
+/// A small dictionary for repeating bands of XF lists. Only the immutable
+/// wire data is shared. The decoded cells and replacements remain per row.
+#[derive(Default)]
+pub(crate) struct BlankFormats {
+    recent: Vec<Arc<[[u8; 2]]>>,
+}
+
+impl BlankFormats {
+    fn intern(&mut self, formats: &[[u8; 2]]) -> Arc<[[u8; 2]]> {
+        const CAPACITY: usize = 8;
+        if let Some(index) = self.recent.iter().position(|entry| **entry == *formats) {
+            self.recent.swap(0, index);
+        } else {
+            if self.recent.len() == CAPACITY {
+                self.recent.pop();
+            }
+            self.recent.insert(0, Arc::from(formats));
+        }
+        Arc::clone(&self.recent[0])
+    }
+}
+
 /// An ascending stretch of decoded cells, scalar values or blank formats.
 #[derive(Clone)]
 pub(super) enum Chunk {
@@ -272,7 +294,13 @@ impl CellMap {
 
     /// Keep a long, strictly ascending blank range in its two-byte-per-cell wire form.
     /// Short runs stay in the ordinary vector, avoiding a chunk per border or empty cell pair.
-    pub(super) fn append_blanks(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
+    pub(super) fn append_blanks(
+        &mut self,
+        row: u16,
+        first: u16,
+        formats: &[[u8; 2]],
+        cache: &mut BlankFormats,
+    ) -> bool {
         // Splitting a small cell vector for a short run can leave more
         // allocator pages resident than the blank cells themselves. Once
         // the sheet is large, avoid repeatedly growing that vector.
@@ -288,20 +316,11 @@ impl CellMap {
         if let Some(Chunk::Cells(cells)) = chunks.last_mut() {
             cells.shrink_to_fit();
         }
-        // Entire bands of formatted rows often repeat the same XF list.
-        // Share only the immutable wire data. Each row keeps its own
-        // decoded cells, including any replacement of a blank.
-        let formats = match chunks.last() {
-            Some(Chunk::Blanks {
-                formats: previous, ..
-            }) if **previous == *formats => Arc::clone(previous),
-            _ => Arc::from(formats),
-        };
         *len += formats.len();
         chunks.push(Chunk::Blanks {
             row,
             first,
-            formats,
+            formats: cache.intern(formats),
             cells: OnceLock::new(),
             modified: false,
         });
@@ -687,10 +706,13 @@ mod tests {
 
     #[test]
     fn repeated_formats_share_storage_but_replacements_are_local() {
+        let mut cache = BlankFormats::default();
         let mut map = CellMap::default();
         let formats = [[3, 0]; 32];
-        assert!(map.append_blanks(4, 1, &formats));
-        assert!(map.append_blanks(5, 0, &formats));
+        assert!(map.append_blanks(4, 1, &formats, &mut cache));
+        let other = cache.intern(&[[4, 0]; 32]);
+        assert_ne!(&*other, &formats);
+        assert!(map.append_blanks(5, 0, &formats, &mut cache));
         let CellMap::Packed { chunks, .. } = &map else {
             panic!("expected packed rows");
         };
@@ -712,11 +734,12 @@ mod tests {
 
     #[test]
     fn views_preserve_packed_formats_and_duplicate_cells_without_expansion() {
+        let mut cache = BlankFormats::default();
         let mut map = CellMap::default();
         map.insert(cell(0, 0, 1.0));
         let formats: Vec<_> = (16_u16..48).map(u16::to_le_bytes).collect();
-        assert!(map.append_blanks(1, 10, &formats));
-        assert!(map.append_blanks(2, 0, &formats));
+        assert!(map.append_blanks(1, 10, &formats, &mut cache));
+        assert!(map.append_blanks(2, 0, &formats, &mut cache));
         map.insert(cell(3, 0, 2.0));
         map.insert(cell(2, 11, 9.0));
         let views: Vec<_> = map
@@ -747,11 +770,12 @@ mod tests {
 
     #[test]
     fn packed_blanks_keep_positions_formats_and_replacements() {
+        let mut cache = BlankFormats::default();
         let mut map = CellMap::default();
         map.insert(cell(0, 0, 1.0));
         let formats: Vec<_> = (16_u16..48).map(u16::to_le_bytes).collect();
-        assert!(map.append_blanks(1, 10, &formats));
-        assert!(!map.append_blanks(1, 20, &formats));
+        assert!(map.append_blanks(1, 10, &formats, &mut cache));
+        assert!(!map.append_blanks(1, 20, &formats, &mut cache));
         map.insert(cell(2, 0, 2.0));
         assert_eq!(map.len(), 34);
         assert_eq!(

@@ -413,6 +413,7 @@ impl<R: Read + Seek> Reader<R> {
         let mut remaining_data_validations: Option<usize> = None;
 
         let mut previous_cell = false;
+        let mut blank_formats = crate::worksheet::BlankFormats::default();
         let mut validated_blank_formats = None;
         while let Some(record_result) = records_iter.next() {
             let record = record_result?;
@@ -1060,7 +1061,7 @@ impl<R: Read + Seek> Reader<R> {
 
                 0x00BE => { // MulBlank
                     let (row, first, formats) = CellRecord::packed_blanks(record.payload())?;
-                    if S::PACK_ASCENDING && worksheet.append_blank_range(row, first, formats) {
+                    if S::PACK_ASCENDING && worksheet.append_blank_range(row, first, formats, &mut blank_formats) {
                         // The XF table is immutable throughout this sheet. Only
                         // reuse clean checks, since each repair names its row.
                         if validated_blank_formats != Some(formats) {

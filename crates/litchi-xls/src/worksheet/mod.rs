@@ -1,6 +1,7 @@
 //! Worksheet implementation for XLS files
 
 mod cell_map;
+pub(crate) use cell_map::BlankFormats;
 pub use cell_map::{StoredCellView, StoredCellViews};
 pub mod layout;
 
@@ -263,8 +264,14 @@ impl Worksheet {
         true
     }
 
-    pub(crate) fn append_blank_range(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
-        if self.source_bound || !self.cells.append_blanks(row, first, formats) {
+    pub(crate) fn append_blank_range(
+        &mut self,
+        row: u16,
+        first: u16,
+        formats: &[[u8; 2]],
+        cache: &mut BlankFormats,
+    ) -> bool {
+        if self.source_bound || !self.cells.append_blanks(row, first, formats, cache) {
             return false;
         }
         self.max_row = self.max_row.max(u32::from(row));
