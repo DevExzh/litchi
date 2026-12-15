@@ -320,6 +320,11 @@ harness = false
 required-features = ["docx", "xlsx", "pptx"]
 
 [[bench]]
+name = "large_odf"
+harness = false
+required-features = ["ods", "odp", "odt", "markdown"]
+
+[[bench]]
 name = "large_ole"
 harness = false
 required-features = ["conversion", "markdown"]
