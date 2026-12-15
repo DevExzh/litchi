@@ -71,8 +71,8 @@ Use `null` to clear an underline or restore the General number format.
 Font sizes use points in increments of 0.05, from 1 through 409.55.
 Colors must match the workbook palette. Font names and number format codes
 can contain up to 31 and 255 UTF-16 code units respectively. Font changes
-require plain text for string cells. Edits refuse ambiguous records,
-extended styles and additions that would move another sheet’s index offsets.
+require plain text for string cells. Edits refuse ambiguous records and
+extended styles.
 
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed

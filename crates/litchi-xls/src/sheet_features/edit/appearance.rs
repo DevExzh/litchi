@@ -82,8 +82,7 @@ impl Edit {
     /// # Errors
     ///
     /// Refuses missing or ambiguous cells, continued records, rich-text font
-    /// overrides, extended XFs, and insertions that would move another sheet's
-    /// absolute index pointers. A refusal leaves every staged record unchanged.
+    /// overrides and extended XFs. A refusal leaves every staged record unchanged.
     pub fn set_cell_appearance(
         &mut self,
         targets: &[(usize, Reference)],
@@ -124,7 +123,7 @@ impl Edit {
             };
             output[offset..offset + 2].copy_from_slice(&new.to_le_bytes());
         }
-        styles.publish(&mut output, &globals, locations.movable)?;
+        styles.publish(&mut output, &globals)?;
         self.stream = output;
         self.operations = next;
         Ok(())
@@ -134,7 +133,6 @@ impl Edit {
 struct Locations {
     fields: Vec<(usize, u16)>,
     strings: HashSet<u32>,
-    movable: bool,
 }
 
 /// Resolve the full target set before authoring a resource. Validate all
@@ -162,7 +160,6 @@ fn resolve(
     let mut out = Locations {
         fields: Vec::new(),
         strings: HashSet::new(),
-        movable: true,
     };
     let mut names = HashSet::new();
     let mut bounds: Vec<_> = globals.bounds.iter().enumerate().collect();
@@ -190,7 +187,6 @@ fn resolve(
             ));
         }
         end = records[layout.eof()].end;
-        let before = out.fields.len();
         for (i, r) in records.iter().enumerate() {
             let p = r.payload(bytes);
             if let Some(refs) = references.as_deref_mut() {
@@ -285,9 +281,6 @@ fn resolve(
                 return Err(unsupported(
                     "the Index does not address this worksheet's records",
                 ));
-            }
-            if out.fields.len() == before && p[12..].iter().any(|&b| b != 0) {
-                out.movable = false;
             }
         }
     }
@@ -670,14 +663,9 @@ impl Styles {
         Ok(id)
     }
 
-    fn publish(self, bytes: &mut Vec<u8>, globals: &Globals, movable: bool) -> Result<()> {
+    fn publish(self, bytes: &mut Vec<u8>, globals: &Globals) -> Result<()> {
         if self.new_xfs.is_empty() {
             return Ok(());
-        }
-        if !movable {
-            return Err(unsupported(
-                "appending styles would move another worksheet's Index offsets",
-            ));
         }
         if let Some(crc) = unique(&globals.records, XFCRC_RECORD)? {
             bytes[crc.start + 18..crc.start + 20]

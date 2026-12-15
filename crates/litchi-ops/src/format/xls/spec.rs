@@ -843,7 +843,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "cell",
         "non-scalar-properties",
         "XLS extended cell formatting",
-        "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources without moving another sheet’s index offsets. Colors must match the workbook palette. Border colors, rotation and reading order have no setter",
+        "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources. Colors must match the workbook palette. Border colors, rotation and reading order have no setter",
     ),
     operation_gap(
         "set",

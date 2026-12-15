@@ -55,7 +55,6 @@ fn repeated_or_continued_targets_and_shared_tabs_are_not_rewritten() {
         refused_unchanged(&mut edit);
     }
     let mut edit = fixture(true);
-    refused_unchanged(&mut edit);
     let globals = globals(&edit.stream).unwrap();
     let at = globals.bounds[1].record.start + 4;
     edit.stream[at..at + 4].copy_from_slice(&(globals.bounds[0].position as u32).to_le_bytes());
@@ -251,4 +250,44 @@ fn worksheet_phonetic_and_drawing_text_fonts_also_reserve_their_slots() {
         edit.stream.splice(at..at, extra);
         refused_unchanged(&mut edit);
     }
+}
+
+#[test]
+fn style_growth_relocates_index_fields_and_keeps_neighbor_records() {
+    let mut edit = fixture(true);
+    let (before, neighbor) = edit.sheet(1).unwrap();
+    let original = edit.stream.clone();
+    edit.set_cell_appearance(&[target()], &change()).unwrap();
+    let (after, relocated) = edit.sheet(1).unwrap();
+    let delta = edit.stream.len() - original.len();
+    assert!(delta > 0);
+    for (a, b) in before.bounds.iter().zip(&after.bounds) {
+        assert_eq!(a.position + delta, b.position);
+    }
+    assert_eq!(neighbor.records.len(), relocated.records.len());
+    let mut pointers = 0;
+    for (a, b) in neighbor.records.iter().zip(&relocated.records) {
+        assert_eq!(a.start + delta, b.start);
+        if a.kind == INDEX {
+            let old = a.payload(&original);
+            let new = b.payload(&edit.stream);
+            assert_eq!(old[..12], new[..12]);
+            for at in (12..old.len()).step_by(4) {
+                let pos = u32_at(old, at) as usize;
+                assert_eq!(u32_at(new, at) as usize, pos + delta);
+                assert_eq!(
+                    u16_at(&edit.stream, pos + delta),
+                    if at == 12 { 0x55 } else { 0xd7 }
+                );
+                pointers += 1;
+            }
+        } else {
+            assert_eq!(a.bytes(&original), b.bytes(&edit.stream));
+        }
+    }
+    assert!(pointers >= 2);
+    let mut corrupt = fixture(true);
+    let index = neighbor.records[neighbor.find(INDEX).unwrap()];
+    corrupt.stream[index.start + 16..index.start + 20].copy_from_slice(&1u32.to_le_bytes());
+    refused_unchanged(&mut corrupt);
 }

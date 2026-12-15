@@ -588,3 +588,38 @@ fn styled_blanks_replay_and_scalar_edits_keep_the_new_xf() {
     );
     assert_eq!(rendered(&changed, path, "display").as_deref(), Some("4.0"));
 }
+
+#[test]
+fn other_indexed_sheets_allow_font_edits_and_replay() {
+    use litchi_ops::{BatchMode, Key, create};
+    let simple = include_bytes!("../../../test-data/ole/xls/Simple.xls");
+    let legacy =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-legacy-sheets.xls");
+    for eager in [false, true] {
+        let original = open_owner(simple, eager);
+        let updated = original
+            .set(
+                "/sheet[1]/A1",
+                Props::new().with(Key::wire("font.bold"), true),
+            )
+            .unwrap();
+        let saved = open_owner(&updated.to_bytes().unwrap(), !eager);
+        assert_eq!(
+            property(&saved, "/sheet[1]/A1", "font.bold").as_deref(),
+            Some("true")
+        );
+        let original = open_owner(legacy, eager);
+        let dump = original.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for path in ["/sheet[2]/A1", "/sheet[2]/B2"] {
+            assert_eq!(text(replay.file(), path), text(&original, path));
+            assert_eq!(
+                property(replay.file(), path, "font.color"),
+                property(&original, path, "font.color")
+            );
+        }
+    }
+}
