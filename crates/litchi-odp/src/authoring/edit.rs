@@ -316,7 +316,7 @@ impl Package {
         path: impl AsRef<Path>,
         options: OpenOptions,
     ) -> Result<Self, PackageError> {
-        Self::from_reader_with_options(litchi_core::source::open_regular_file(path)?, options)
+        Self::from_reader_with_options(litchi_core::source::open_input_file(path)?, options)
     }
 
     /// Open a password-encrypted ODP package from a path.
@@ -343,7 +343,7 @@ impl Package {
     ) -> Result<Self, PackageError> {
         let password = zeroize::Zeroizing::new(password.into());
         let package = OwnedPackage::from_reader_with_password_and_options(
-            litchi_core::source::open_regular_file(path)?,
+            litchi_core::source::open_input_file(path)?,
             password.as_str(),
             options,
         )?;

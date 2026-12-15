@@ -1832,7 +1832,7 @@ pub(crate) fn read_owned_path_with_limits<P: AsRef<Path>>(
     if metadata.is_file() {
         limits.check_input_bytes(metadata.len())?;
     }
-    read_limited(litchi_core::source::open_regular_file(path_ref)?, limits)
+    read_limited(litchi_core::source::open_input_file(path_ref)?, limits)
 }
 
 fn map_streaming_failure(failure: soapberry_zip::office::StreamingArchiveFailure) -> OpcError {

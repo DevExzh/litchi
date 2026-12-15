@@ -94,7 +94,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> Result<Self> {
-        let file = litchi_core::source::open_regular_file(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader(file, mimetype, body_marker, family_name)
     }
 
@@ -126,7 +126,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> Result<Self> {
-        let file = litchi_core::source::open_regular_file(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_zeroizing_password(
             file,
             limits,
@@ -394,7 +394,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> std::result::Result<Self, crate::Error> {
-        let file = litchi_core::source::open_regular_file(path).map_err(Error::from)?;
+        let file = litchi_core::source::open_input_file(path).map_err(Error::from)?;
         Self::from_reader_with_options(file, options, mimetype, body_marker, family_name)
     }
 
@@ -412,7 +412,7 @@ impl Package {
         body_marker: &str,
         family_name: &str,
     ) -> std::result::Result<Self, crate::Error> {
-        let file = litchi_core::source::open_regular_file(path).map_err(Error::from)?;
+        let file = litchi_core::source::open_input_file(path).map_err(Error::from)?;
         let archive = OwnedPackage::from_reader_with_zeroizing_password(
             file,
             options.source_limits_value(),

@@ -39,7 +39,7 @@ impl Package {
     ) -> Result<Self> {
         options.check_owning()?;
         Self::from_reader_with_password_and_options(
-            litchi_core::source::open_regular_file(path)?,
+            litchi_core::source::open_input_file(path)?,
             password,
             options,
         )

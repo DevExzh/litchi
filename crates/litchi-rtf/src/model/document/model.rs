@@ -67,7 +67,7 @@ fn read_limited_source<R: Read>(mut reader: R, limit: usize) -> crate::Result<Ve
 }
 
 fn read_file_with_limit(path: &Path, limit: usize) -> crate::Result<Vec<u8>> {
-    let file = litchi_core::source::open_regular_file(path)
+    let file = litchi_core::source::open_input_file(path)
         .map_err(|error| crate::Error::ParserError(format!("Failed to open file: {error}")))?;
 
     if let Ok(metadata) = file.metadata() {

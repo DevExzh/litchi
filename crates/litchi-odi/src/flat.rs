@@ -277,7 +277,7 @@ impl Image {
         path: impl AsRef<Path>,
         options: OpenOptions,
     ) -> std::result::Result<Self, Error> {
-        let file = litchi_core::source::open_regular_file(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_options(file, options)
     }
 

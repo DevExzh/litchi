@@ -41,7 +41,7 @@ impl Package {
         options: crate::OpenOptions,
     ) -> Result<Self> {
         options.check_owning()?;
-        let input = litchi_core::source::open_regular_file(path)?;
+        let input = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_password_and_options(input, password, options)
     }
 

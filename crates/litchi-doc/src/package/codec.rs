@@ -507,7 +507,7 @@ impl Package {
 
     /// Open an immutable DOC package under one merged options envelope.
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self> {
-        let mut file = litchi_core::source::open_regular_file(path)?;
+        let mut file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_options(&mut file, options)
     }
 

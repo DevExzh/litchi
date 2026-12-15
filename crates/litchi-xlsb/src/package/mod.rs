@@ -237,7 +237,7 @@ impl Package {
     /// errors, and the workbook validation errors.
     pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self> {
         options.check_owning()?;
-        let file = litchi_core::source::open_regular_file(path)
+        let file = litchi_core::source::open_input_file(path)
             .map_err(|error| PackageError::Opc(error.into()))?;
         let package = ingress::from_reader(file, options.source_limits)?;
         Self::from_opc_with_options(package, options)

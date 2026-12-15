@@ -2663,3 +2663,43 @@ fn view_refuses_a_fifo_without_waiting_for_a_writer() {
     let error: Value = serde_json::from_str(&run.stderr).unwrap();
     assert_eq!(error["code"], "io_error");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn import_accepts_piped_process_descriptors() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let sheet = fixture("ooxml/xlsx/SimpleNormal.xlsx");
+    let out = dir.path().join("out.xlsx");
+    for input in ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"] {
+        let mut child = Command::new(BIN)
+            .args([
+                "import",
+                arg(&sheet),
+                "/Sheet1",
+                input,
+                "--out",
+                arg(&out),
+                "--json",
+            ])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"data,22\n").unwrap();
+        let run = finish(child.wait_with_output().unwrap());
+        assert_eq!(run.status, 0, "{input}: {}", run.stderr);
+        assert_eq!(
+            litchi_ops::open(&out)
+                .unwrap()
+                .get("/Sheet1/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("data")
+        );
+    }
+}

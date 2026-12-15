@@ -210,11 +210,14 @@ pub fn convert_file(
         let path = path.to_path_buf();
         move |source| Error::Io { path, source }
     };
-    let mut file = litchi_core::source::open_regular_file(source).map_err(io(source))?;
+    let file = litchi_core::source::open_input_file(source).map_err(io(source))?;
     let size = file.metadata().map_err(io(source))?.len();
     check_limit(LimitKind::InputBytes, size, options)?;
     let mut input = Vec::new();
-    file.read_to_end(&mut input).map_err(io(source))?;
+    file.take(options.limits.max_input_bytes.saturating_add(1))
+        .read_to_end(&mut input)
+        .map_err(io(source))?;
+    check_limit(LimitKind::InputBytes, input.len() as u64, options)?;
     let format = format.map_err(|packaged| refuse_variant(&input, packaged, options))?;
     let macro_options;
     let xlsm = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));

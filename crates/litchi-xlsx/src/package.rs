@@ -125,7 +125,7 @@ impl Package {
         options: OpenOptions,
     ) -> Result<Self> {
         let file =
-            litchi_core::source::open_regular_file(path).map_err(crate::encryption::Error::Io)?;
+            litchi_core::source::open_input_file(path).map_err(crate::encryption::Error::Io)?;
         let opened = crate::encryption::load(file, password, &options.encryption_limits)?;
         Self::from_decrypted(opened, options)
     }

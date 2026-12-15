@@ -61,7 +61,7 @@ impl Package {
         path: impl AsRef<std::path::Path>,
         options: litchi_odf_common::OpenOptions,
     ) -> std::result::Result<Self, OdfError> {
-        let file = litchi_core::source::open_regular_file(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         Self::from_reader_with_options(file, options)
     }
 
@@ -89,7 +89,7 @@ impl Package {
         options: litchi_odf_common::OpenOptions,
     ) -> std::result::Result<Self, OdfError> {
         let password = zeroize::Zeroizing::new(password.into());
-        let file = litchi_core::source::open_regular_file(path)?;
+        let file = litchi_core::source::open_input_file(path)?;
         let package =
             OwnedPackage::from_reader_with_password_and_options(file, password.as_str(), options)?;
         Ok(Self::from_owned(package, options.xml_limits_value())?)

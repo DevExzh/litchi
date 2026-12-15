@@ -299,7 +299,7 @@ pub(crate) fn recalculate(args: &Recalculate, json: bool, out: &mut impl Write) 
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
-    litchi_core::source::open_regular_file(path)
+    litchi_core::source::open_input_file(path)
         .and_then(|mut file| {
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut bytes)?;
