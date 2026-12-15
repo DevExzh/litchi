@@ -112,7 +112,7 @@ fn table_layout_refuses_competing_or_unowned_properties_before_equality() {
         r#"<mc:AlternateContent><mc:Choice Requires="v"><w:vAlign w:val="top"/></mc:Choice><mc:Fallback><w:vAlign w:val="center"/></mc:Fallback></mc:AlternateContent>"#.into(),
     ] {
         let mut edit = tree(W, &format!("<w:tbl><w:tr><w:tc><w:tcPr>{props}</w:tcPr>{TEXT}</w:tc></w:tr></w:tbl>"));
-        assert!(matches!(edit.set_table_layout_at(&cell, &change), Err(Error::Refused { .. })), "{props}");
+        assert!(matches!(edit.set_table_layout_at(&cell, &change), Err(Error::Document(crate::Error::Refused(_)))), "{props}");
         assert_eq!(edit.projected().xml_bytes(), edit.source().xml_bytes());
     }
 }
@@ -139,7 +139,7 @@ fn table_layout_refuses_grid_ordinal_disagreement() {
         assert!(
             matches!(
                 edit.set_table_layout_at(&cell, &change),
-                Err(Error::Refused { .. })
+                Err(Error::Document(crate::Error::Refused(_)))
             ),
             "{prefix}"
         );

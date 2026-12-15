@@ -2411,3 +2411,86 @@ fn table_layout_dump_keeps_text_when_cell_format_is_unreadable() {
         .into_file();
     assert_eq!(replay.text().unwrap(), source.text().unwrap());
 }
+
+#[test]
+fn table_layout_refusals_name_the_owner_and_unsafe_markup() {
+    use litchi_ops::Key;
+    for (path, before, table, cell, key, value, cause) in [
+        (
+            TABLE_PATH,
+            r#"<x:tbl xmlns:x="urn:foreign"/>"#,
+            "",
+            "",
+            "align",
+            "center",
+            "element on the layout path has a foreign",
+        ),
+        (
+            TABLE_PATH,
+            "",
+            r#"<w:jc xmlns:v="urn:vendor" w:val="left" v:opaque="private"/>"#,
+            "",
+            "align",
+            "center",
+            "attribute has a foreign",
+        ),
+        (
+            TABLE_PATH,
+            "",
+            r#"<w:jc val="left"/>"#,
+            "",
+            "align",
+            "center",
+            "attribute is unqualified",
+        ),
+        (
+            CELL_PATH,
+            "",
+            "",
+            r#"<w:tcMar><w:top xmlns:v="urn:vendor" w:w="100" v:x="private"/></w:tcMar>"#,
+            "padding.top",
+            "120",
+            "attribute has a foreign",
+        ),
+        (
+            CELL_PATH,
+            "",
+            "",
+            r#"<w:vAlign w:val="center">private</w:vAlign>"#,
+            "valign",
+            "bottom",
+            "text or nested markup",
+        ),
+        (
+            CELL_PATH,
+            "",
+            "",
+            "<w:vMerge/>",
+            "valign",
+            "bottom",
+            "continues a horizontal or vertical merge",
+        ),
+    ] {
+        let body = format!(
+            "<w:body>{before}<w:tbl><w:tblPr>{table}</w:tblPr><w:tblGrid/><w:tr><w:tc><w:p/></w:tc><w:tc><w:tcPr>{cell}</w:tcPr><w:p/></w:tc></w:tr></w:tbl>"
+        );
+        let bytes = bytes_with_xml(&XML.replace("<w:body>", &body));
+        let source = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let error = source
+            .set(path, props! {Key::wire(key)=>value})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+        let owner = if path == TABLE_PATH {
+            "table layout"
+        } else {
+            "cell layout"
+        };
+        let message = error.message();
+        assert!(
+            message.contains(owner) && message.contains(cause),
+            "{message}"
+        );
+        assert!(!message.contains("paragraph") && !message.contains("private"));
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+    }
+}

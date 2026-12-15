@@ -1204,10 +1204,7 @@ impl Edit {
         update: &properties::TableLayoutUpdate,
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("set_table_layout")?;
-        let Some(after) = update
-            .rewrite(&self.projected, path)
-            .map_err(spliced(Position::new(0)))?
-        else {
+        let Some(after) = update.rewrite(&self.projected, path)? else {
             return Ok(self);
         };
         let before = self.element_bytes(locate(&self.projected, path.steps())?)?;
