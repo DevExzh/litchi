@@ -371,6 +371,19 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &[
     SHARED_WORKBOOK_PROPS[10],
 ];
 
+pub(super) const WORKBOOK_WRITE_TABLE: Table<(), 1, 0> = Table::new(
+    [Entry {
+        spec: SHARED_WORKBOOK_PROPS[10],
+        access: Access::Set(()),
+        constraint: Constraint::None,
+        clear: false,
+    }],
+    [],
+);
+
+static WORKBOOK_CAPABILITIES: [PropSpec; WORKBOOK_PROPS.len()] =
+    merged(WORKBOOK_PROPS, &WORKBOOK_WRITE_TABLE.readable());
+
 /// Row and column layout read through the eager reader's `Row` and `ColInfo`
 /// projection (a source-backed workbook materializes it on first use).
 pub(crate) use workbook::{COLUMN_PROPS, ROW_PROPS};
@@ -495,6 +508,7 @@ static COLUMN_CAPABILITY_PROPS: [PropSpec; 5] = merged(COLUMN_PROPS, COLUMN_WRIT
 /// from the read table.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
     match element {
+        "workbook" => Some(&WORKBOOK_CAPABILITIES),
         "namedrange" => Some(&NAME_CAPABILITIES),
         "cell" => Some(CELL_CAPABILITY_PROPS),
         "sheet" => Some(SHEET_CAPABILITY_PROPS),
@@ -707,6 +721,7 @@ check_format_spec!(SPEC);
 /// Elements whose properties the unified XLS writer sets (the worksheet
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
+    "workbook",
     "chart",
     "axis",
     "namedrange",

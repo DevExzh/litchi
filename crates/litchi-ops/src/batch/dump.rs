@@ -959,6 +959,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             Props::new().with(crate::Key::wire("hidden"), true),
         );
     }
+    if format == FileFormat::Xls {
+        let settings = out.props(root, ElementKind::Workbook, Command::Set, &[])?;
+        out.set("/", settings);
+    }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
     #[cfg(feature = "xlsx")]

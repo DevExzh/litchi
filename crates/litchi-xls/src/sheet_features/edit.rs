@@ -38,6 +38,7 @@ mod choices;
 mod links;
 mod names;
 mod priority;
+mod settings;
 
 #[path = "objects.rs"]
 mod objects;

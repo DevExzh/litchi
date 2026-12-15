@@ -289,3 +289,67 @@ fn hyperlink_cell_keeps_its_stored_protection_when_the_parent_differs() {
         );
     }
 }
+
+#[test]
+fn workbook_date_system_is_reversible_and_replays_after_the_cells() {
+    use litchi_ops::{BatchMode, FileFormat, Key, create};
+    let key = Key::wire("workbook.date1904");
+    let bytes = fixture();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let change = Props::new().with(key.clone(), true);
+        let commit = owner
+            .edit(|tx| {
+                tx.set("/", change.clone())?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        let reopened = open_owner(&saved, eager);
+        assert_eq!(
+            property(&reopened, "/", key.as_str()).as_deref(),
+            Some("true")
+        );
+        assert_eq!(text(&reopened, "/Data/A1"), "1.5");
+        assert_eq!(
+            reopened
+                .set("/", change.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let dump = reopened.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            property(replay.file(), "/", key.as_str()).as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            reopened
+                .set("/", Props::new().with(key.clone(), "invalid"))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        assert!(
+            owner
+                .set("/", change.with(Key::wire("title"), "mixed"))
+                .is_err()
+        );
+        assert_eq!(owner.to_bytes().unwrap(), bytes);
+    }
+}

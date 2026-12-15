@@ -137,6 +137,16 @@ pub(crate) fn set_with_limits<'p, 'v>(
     // sheet property: a worksheet named `metadata` stays renamable there.
     let result = if crate::format::ole_metadata::is_target(&target) && !is_sheet_property(&props) {
         file.set_metadata(&props, limits)
+    } else if target
+        .path()
+        .is_some_and(|path| path.path().is_absolute() && path.path().steps().is_empty())
+        && props.iter().any(|(key, _)| {
+            super::spec::WORKBOOK_WRITE_TABLE
+                .lookup(key.as_str())
+                .is_some()
+        })
+    {
+        file.set_workbook(&props, limits)
     } else if let Some(commit) = file.try_set_name(&target, &props, limits)? {
         Ok(commit)
     } else if let Some(commit) = file.try_set_feature(&target, &props, limits)? {

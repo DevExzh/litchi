@@ -137,7 +137,7 @@
       "element": "workbook",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -221,7 +221,7 @@
         "workbook.date1904": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       }
