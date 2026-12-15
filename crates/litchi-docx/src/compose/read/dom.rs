@@ -2,6 +2,7 @@
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use std::borrow::Cow;
 
 /// The deepest element nesting accepted.
 const MAX_DEPTH: usize = 256;
@@ -12,8 +13,8 @@ const MAX_NODES: usize = 4_000_000;
 /// relationship attributes, which keep `r:`.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Node {
-    pub(super) name: String,
-    attributes: Vec<(String, String)>,
+    pub(super) name: Cow<'static, str>,
+    attributes: Vec<(Cow<'static, str>, String)>,
     pub(super) children: Vec<Child>,
 }
 
@@ -25,6 +26,13 @@ pub(super) enum Child {
 }
 
 impl Node {
+    fn push_text(&mut self, text: String) {
+        if self.children.is_empty() {
+            self.children.reserve_exact(1);
+        }
+        self.children.push(Child::Text(text));
+    }
+
     /// The value of attribute `key` (a local name, or `r:id` style).
     pub(super) fn attr(&self, key: &str) -> Option<&str> {
         self.attributes
@@ -101,9 +109,9 @@ impl Node {
 #[cfg(feature = "equation")]
 fn write_xml(node: &Node, output: &mut String, root: bool) {
     let name = if node.name.contains(':') {
-        node.name.clone()
+        node.name.to_string()
     } else if matches!(
-        node.name.as_str(),
+        node.name.as_ref(),
         "rPr" | "rFonts" | "color" | "sz" | "vertAlign"
     ) {
         format!("w:{}", node.name)
@@ -119,7 +127,7 @@ fn write_xml(node: &Node, output: &mut String, root: bool) {
         output.push(' ');
         output.push_str(
             if key.contains(':') {
-                key.clone()
+                key.to_string()
             } else if node.name == "rFonts" {
                 format!("w:{key}")
             } else {
@@ -161,8 +169,39 @@ fn escape_xml(output: &mut String, value: &str, attribute: bool) {
     }
 }
 
-fn local(name: &[u8]) -> String {
-    String::from_utf8_lossy(quick_xml::name::QName(name).local_name().as_ref()).into_owned()
+// Conversion readback encounters the same short names in almost every
+// paragraph and run. Share these literals without interning input strings.
+fn local(name: &[u8]) -> Cow<'static, str> {
+    let local = quick_xml::name::QName(name).local_name();
+    Cow::Borrowed(match local.as_ref() {
+        b"r" => "r",
+        b"p" => "p",
+        b"t" => "t",
+        b"rPr" => "rPr",
+        b"pPr" => "pPr",
+        b"b" => "b",
+        b"i" => "i",
+        b"u" => "u",
+        b"sz" => "sz",
+        b"szCs" => "szCs",
+        b"color" => "color",
+        b"lang" => "lang",
+        b"rFonts" => "rFonts",
+        b"ascii" => "ascii",
+        b"hAnsi" => "hAnsi",
+        b"val" => "val",
+        b"space" => "space",
+        b"style" => "style",
+        b"rStyle" => "rStyle",
+        b"pStyle" => "pStyle",
+        b"spacing" => "spacing",
+        b"ind" => "ind",
+        b"tbl" => "tbl",
+        b"tr" => "tr",
+        b"tc" => "tc",
+        b"tcPr" => "tcPr",
+        other => return Cow::Owned(String::from_utf8_lossy(other).into_owned()),
+    })
 }
 
 fn start(element: &BytesStart<'_>) -> Node {
@@ -172,7 +211,7 @@ fn start(element: &BytesStart<'_>) -> Node {
     };
     for attribute in litchi_ooxml_common::xml::attributes::first_wins(element).flatten() {
         let key = if attribute.key.as_ref().starts_with(b"r:") {
-            String::from_utf8_lossy(attribute.key.as_ref()).into_owned()
+            Cow::Owned(String::from_utf8_lossy(attribute.key.as_ref()).into_owned())
         } else {
             local(attribute.key.as_ref())
         };
@@ -180,6 +219,10 @@ fn start(element: &BytesStart<'_>) -> Node {
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map(|value| value.into_owned())
             .unwrap_or_default();
+        // Most property elements have just one attribute, w:val.
+        if node.attributes.is_empty() {
+            node.attributes.reserve_exact(1);
+        }
         node.attributes.push((key, value));
     }
     node
@@ -214,11 +257,11 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
             },
             Event::Text(text) => {
                 let text = text.decode().ok()?.into_owned();
-                stack.last_mut()?.children.push(Child::Text(text));
+                stack.last_mut()?.push_text(text);
             },
             Event::CData(data) => {
                 let text = String::from_utf8_lossy(&data).into_owned();
-                stack.last_mut()?.children.push(Child::Text(text));
+                stack.last_mut()?.push_text(text);
             },
             Event::GeneralRef(reference) => {
                 let name = String::from_utf8_lossy(&reference).into_owned();
@@ -236,7 +279,7 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
                         .map(String::from)
                         .unwrap_or_default(),
                 };
-                stack.last_mut()?.children.push(Child::Text(text));
+                stack.last_mut()?.push_text(text);
             },
             Event::Eof => break,
             _ => {},
