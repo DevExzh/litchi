@@ -506,6 +506,8 @@ impl TreeItem {
     /// first use; `None` for an element without one.
     pub(super) fn body(&self) -> Result<Option<&Arc<Body>>> {
         let read = self.body.get_or_init(|| {
+            #[cfg(test)]
+            body_reads::note();
             self.handle
                 .view()
                 .text_body()
@@ -2849,3 +2851,23 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Node<'static>>();
 };
+
+/// Counts the text bodies items parse on the current thread, so a test can
+/// tell a reused body from a second parse.
+#[cfg(test)]
+pub(super) mod body_reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn note() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The bodies parsed since the previous call.
+    pub(in crate::format::pptx) fn take() -> usize {
+        READS.with(|reads| reads.replace(0))
+    }
+}

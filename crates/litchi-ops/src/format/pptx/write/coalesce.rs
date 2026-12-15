@@ -730,6 +730,12 @@ fn shape_plan(
             };
             let tree =
                 super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32);
+            // The ordinary plan parsed this shape's text body: the published
+            // value is compared against it rather than a second parse.
+            let tree = match parsed {
+                Some(body) => tree.with_body(body),
+                None => tree,
+            };
             Some(super::super::Node::new(
                 file,
                 super::super::node::Item::Tree(tree),
