@@ -113,6 +113,15 @@ fn unique(xml: &[u8], parent: &Node, kids: &[Node], ns: Namespace) -> Result<()>
     Ok(())
 }
 
+/// The children an edit reads or replaces.
+#[derive(Clone, Copy)]
+pub(super) enum Consumed<'a> {
+    /// Every property slot of the parent.
+    All,
+    /// Only the children with these local names.
+    Only(&'a [&'a [u8]]),
+}
+
 /// All subsequent property reads and splices use these exact physical nodes.
 /// An invisible namesake cannot stand in for a missing property on insertion.
 pub(super) fn resolve(
@@ -122,25 +131,55 @@ pub(super) fn resolve(
     ns: Namespace,
 ) -> Result<Vec<Node>> {
     let kids = children(xml, parent)?;
+    filter_consumed(xml, parent, &kids, inherited, ns, Consumed::All)
+}
+
+/// [`resolve`] over the parent's physical children `kids`, checking only
+/// the children the edit consumes: other children are filtered by
+/// namespace, and an invisible namesake of a property the edit leaves alone
+/// stays as it is.
+pub(super) fn filter_consumed(
+    xml: &[u8],
+    parent: &Node,
+    kids: &[Node],
+    inherited: Option<&NamespaceResolver>,
+    ns: Namespace,
+    consumed: Consumed<'_>,
+) -> Result<Vec<Node>> {
     let scope = child_scope(xml, parent, inherited)?;
-    unique(xml, parent, &kids, ns)?;
+    let owner = parent.local(xml);
+    let checked = |name: &[u8]| match consumed {
+        Consumed::All => {
+            slot(owner, name, ns).is_some()
+                || matches!((owner, name), (b"tblGrid", b"gridCol") | (b"tbl", b"tr"))
+        },
+        Consumed::Only(names) => names.contains(&name),
+    };
+    match consumed {
+        Consumed::All => unique(xml, parent, kids, ns)?,
+        Consumed::Only(names) => {
+            for name in names {
+                if kids
+                    .iter()
+                    .filter(|kid| kid.local(xml) == *name)
+                    .nth(1)
+                    .is_some()
+                {
+                    return Err(ambiguous());
+                }
+            }
+        },
+    }
     let mut result = Vec::with_capacity(kids.len());
     for kid in kids {
         let visible = match scope.as_deref() {
-            Some(scope) => member(xml, &kid, scope, ns)?,
+            Some(scope) => member(xml, kid, scope, ns)?,
             None => true, // A generated fragment has no document owner yet.
         };
-        if !visible
-            && (slot(parent.local(xml), kid.local(xml), ns).is_some()
-                || matches!(
-                    (parent.local(xml), kid.local(xml)),
-                    (b"tblGrid", b"gridCol") | (b"tbl", b"tr")
-                ))
-        {
-            return Err(ambiguous());
-        }
         if visible {
-            result.push(kid);
+            result.push(kid.clone());
+        } else if checked(kid.local(xml)) {
+            return Err(ambiguous());
         }
     }
     Ok(result)

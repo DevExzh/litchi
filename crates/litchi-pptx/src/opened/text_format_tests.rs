@@ -1583,3 +1583,255 @@ fn text_with_formatting_resolves_every_reused_template() -> Result<()> {
     assert!(matches!(result, Err(Error::Refused(_))));
     Ok(())
 }
+
+fn stage(xml: &str, edits: &[TextAssignment<'_>]) -> Result<String> {
+    let (output, _) = super::stage_text_properties_with_limits(
+        xml.as_bytes(),
+        edits,
+        1 << 20,
+        1 << 20,
+        crate::shape::Limits::DEFAULT,
+    )?;
+    Ok(String::from_utf8(output.unwrap_or_else(|| xml.as_bytes().to_vec())).unwrap())
+}
+
+fn refusal(result: Result<String>) -> litchi_core::edit::RefusalKind {
+    match result {
+        Err(Error::Refused(refusal)) => refusal.kind(),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn replacement_text_refuses_character_and_paragraph_formatting() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let character = super::CharacterFormat {
+        east_asian: Some(Some("NewFace")),
+        ..Default::default()
+    };
+    let paragraph = super::ParagraphFormat {
+        list: Some(Some(super::ListStyle::Character('*'))),
+        ..Default::default()
+    };
+    let paragraph_target = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    for target in [
+        TextTarget::Shape { shape: at(0) },
+        paragraph_target,
+        run(0, 0),
+    ] {
+        for text in ["", "CHANGE"] {
+            let edits = [TextAssignment::new(
+                target,
+                TextProperties::default()
+                    .with_character_format(character)
+                    .with_text(text),
+            )];
+            assert_eq!(
+                refusal(stage(&source, &edits)),
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "{target:?} {text:?}"
+            );
+        }
+    }
+    for target in [TextTarget::Shape { shape: at(0) }, paragraph_target] {
+        let edits = [TextAssignment::new(
+            target,
+            TextProperties::default()
+                .with_paragraph_format(paragraph)
+                .with_text("CHANGE"),
+        )];
+        assert_eq!(
+            refusal(stage(&source, &edits)),
+            litchi_core::edit::RefusalKind::UnsupportedProperty
+        );
+    }
+    // The original run properties still combine with replacement text, and
+    // each new format applies on its own.
+    let edits = [TextAssignment::new(
+        paragraph_target,
+        TextProperties::default()
+            .with_bold(Some(true))
+            .with_text("CHANGE"),
+    )];
+    let after = stage(&source, &edits)?;
+    assert!(after.contains(">CHANGE<") && after.contains(r#" b="1""#));
+    let edits = [TextAssignment::new(
+        paragraph_target,
+        TextProperties::default().with_character_format(character),
+    )];
+    assert!(stage(&source, &edits)?.contains(r#"typeface="NewFace""#));
+    Ok(())
+}
+
+#[test]
+fn plain_text_keeps_property_blocks_it_does_not_read() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let encoded = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    // A run property block in an encoded binding is not visible to
+    // navigation, but plain text neither reads nor discards it in place.
+    let block =
+        format!(r#"<f:rPr xmlns:f="{encoded}" lang="de-DE"><f:ea typeface="KEEP"/></f:rPr>"#);
+    let start = source.find("<a:r>").unwrap();
+    let end = source[start..].find("<a:t>").unwrap() + start;
+    let xml = format!("{}<a:r>{block}{}", &source[..start], &source[end..]);
+    let after = stage(
+        &xml,
+        &[TextAssignment::new(
+            run(0, 0),
+            TextProperties::default().with_text("Review"),
+        )],
+    )?;
+    assert!(
+        after.contains(&format!("<a:r>{block}<a:t>Review</a:t></a:r>")),
+        "{after}"
+    );
+    // Whole-body replacement copies the template with its own declaration
+    // spelled as before.
+    let after = stage(
+        &xml,
+        &[TextAssignment::new(
+            TextTarget::Shape { shape: at(0) },
+            TextProperties::default().with_text("Second"),
+        )],
+    )?;
+    assert!(
+        after.contains(&format!("{block}<a:t>Second</a:t>")),
+        "{after}"
+    );
+    // A declaration moved from the run keeps its lexical spelling, so the
+    // moved template stays invisible to later edits.
+    let xml = format!(
+        r#"{}<a:r xmlns:f="{encoded}"><a:rPr lang="en-US"><f:ea typeface="KEEP"/></a:rPr>{}"#,
+        &source[..start],
+        &source[end..]
+    );
+    let after = stage(
+        &xml,
+        &[TextAssignment::new(
+            TextTarget::Paragraph {
+                shape: at(0),
+                paragraph: at(0),
+            },
+            TextProperties::default().with_text("Second"),
+        )],
+    )?;
+    assert!(
+        after.contains(&format!(
+            r#"<a:rPr xmlns:f="{encoded}" lang="en-US"><f:ea typeface="KEEP"/></a:rPr><a:t>Second</a:t>"#
+        )),
+        "{after}"
+    );
+    // Two run property blocks leave the template ambiguous.
+    let xml = format!("{}<a:r><a:rPr/>{block}{}", &source[..start], &source[end..]);
+    let result = stage(
+        &xml,
+        &[TextAssignment::new(
+            TextTarget::Shape { shape: at(0) },
+            TextProperties::default().with_text("Second"),
+        )],
+    );
+    assert!(matches!(result, Err(Error::Refused(_))));
+    Ok(())
+}
+
+#[test]
+fn run_edits_do_not_read_foreign_paragraph_properties() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let foreign = r#"<v:pPr xmlns:v="urn:vendor"><v:t>KEEPME</v:t></v:pPr>"#;
+    let xml = source.replacen("<a:p>", &format!("<a:p>{foreign}"), 1);
+    let after = stage(
+        &xml,
+        &[TextAssignment::new(
+            run(0, 0),
+            TextProperties::default().with_bold(Some(true)),
+        )],
+    )?;
+    assert!(
+        after.contains(foreign) && after.contains(r#" b="1""#),
+        "{after}"
+    );
+    // Paragraph formatting still requires an unambiguous owner.
+    let result = stage(
+        &xml,
+        &[TextAssignment::new(
+            TextTarget::Paragraph {
+                shape: at(0),
+                paragraph: at(0),
+            },
+            TextProperties::default().with_align(Some(Alignment::Center)),
+        )],
+    );
+    assert!(matches!(result, Err(Error::Refused(_))));
+    Ok(())
+}
+
+#[test]
+fn run_ordinals_skip_foreign_children_but_not_foreign_runs() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let start = source.find("<a:r>").unwrap();
+    let end = source[start..].find("</a:r>").unwrap() + start + "</a:r>".len();
+    let first = &source[start..end];
+    let mut runs = String::new();
+    for i in 0..64 {
+        runs.push_str(&format!(r#"<v:x xmlns:v="urn:vendor">{i}</v:x>"#));
+        runs.push_str(first);
+    }
+    let xml = format!("{}{runs}{}", &source[..start], &source[end..]);
+    let after = stage(
+        &xml,
+        &[TextAssignment::new(
+            run(0, 63),
+            TextProperties::default().with_text("LAST"),
+        )],
+    )?;
+    assert_eq!(after.matches(">LAST<").count(), 1);
+    assert!(after.ends_with(&xml[xml.rfind("</a:r>").unwrap() + 6..]));
+    assert!(after.contains(r#"<v:x xmlns:v="urn:vendor">63</v:x>"#));
+    // A run in another namespace before the target would shift its ordinal.
+    let xml = format!(
+        r#"{}<v:r xmlns:v="urn:vendor"><v:t>X</v:t></v:r>{runs}{}"#,
+        &source[..start],
+        &source[end..]
+    );
+    let result = stage(
+        &xml,
+        &[TextAssignment::new(
+            run(0, 1),
+            TextProperties::default().with_text("LAST"),
+        )],
+    );
+    assert!(matches!(result, Err(Error::Refused(_))));
+    Ok(())
+}
+
+#[test]
+fn a_split_after_replacement_checks_the_original_run_markup() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let span = TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start: 0,
+        end: 2,
+    };
+    let edits = [
+        TextAssignment::new(run(0, 0), TextProperties::default().with_text("ZZ ok")),
+        TextAssignment::new(span, TextProperties::default().with_bold(Some(true))),
+    ];
+    let after = stage(&source, &edits)?;
+    assert!(after.contains(">ZZ<") && after.contains("> ok<"), "{after}");
+    // The replacement must not discard the comment the split would refuse.
+    let xml = source.replacen(">alpha<", "><!--KEEP-->alpha<", 1);
+    assert_ne!(xml, source);
+    assert_eq!(
+        refusal(stage(&xml, &edits)),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+    // Without a split the replacement behaves as before.
+    let after = stage(&xml, &edits[..1])?;
+    assert!(after.contains(">ZZ ok<"));
+    Ok(())
+}

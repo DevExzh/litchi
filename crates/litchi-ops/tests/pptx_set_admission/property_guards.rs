@@ -537,12 +537,65 @@ fn ordinary_gradient_pattern_and_picture_bullet_values_are_replaceable() {
             );
         }
     }
-    // A namesake attribute in another namespace is not a relationship.
-    let bytes = bullet(r#"<a:blip xmlns:v="urn:vendor" v:embed="rId2"/>"#);
+    // A namesake attribute in another namespace is not a relationship, and
+    // an undefined compression state is not an ordinary picture value.
+    for blip in [
+        r#"<a:blip xmlns:v="urn:vendor" v:embed="rId2"/>"#,
+        r#"<a:blip r:embed="rId2" cstate="vendor"/>"#,
+    ] {
+        refused(
+            &bullet(blip),
+            SHAPE,
+            Props::from_wire([("list", "numbered")]),
+            Code::UnsupportedCapability,
+        );
+    }
+}
+
+#[test]
+fn search_formatting_with_replacement_checks_the_original_text() {
+    let bytes = variant(
+        "<a:t>Learning PPTX</a:t>",
+        "<a:t>Le<!--KEEP-->arning PPTX</a:t>",
+    );
+    for format in [("font.ea", "NewFace"), ("bold", "true")] {
+        refused(
+            &bytes,
+            SHAPE,
+            Props::from_wire([("find", "PPTX"), ("replace", "ZZ"), format]),
+            Code::UnsupportedCapability,
+        );
+    }
+    // Formatting alone splits nothing it cannot keep, and a plain
+    // replacement still rewrites the matching run's text.
     refused(
         &bytes,
         SHAPE,
-        Props::from_wire([("list", "numbered")]),
+        Props::from_wire([("find", "PPTX"), ("font.ea", "NewFace")]),
         Code::UnsupportedCapability,
     );
+    for file in owners(&bytes) {
+        let edited = file
+            .set(
+                SHAPE,
+                Props::from_wire([("find", "PPTX"), ("replace", "ZZ")]),
+            )
+            .unwrap();
+        assert!(slide_xml(&edited.to_bytes().unwrap()).contains("<a:t>Learning ZZ</a:t>"));
+    }
+    // Without markup the replacement and its formatting both apply.
+    let plain = fixture("ooxml/pptx/shapes.pptx");
+    for file in owners(&plain) {
+        let edited = file
+            .set(
+                SHAPE,
+                Props::from_wire([("find", "PPTX"), ("replace", "ZZ"), ("font.ea", "NewFace")]),
+            )
+            .unwrap();
+        let xml = slide_xml(&edited.to_bytes().unwrap());
+        assert!(
+            xml.contains(r#"typeface="NewFace""#) && xml.contains(">ZZ<"),
+            "{xml}"
+        );
+    }
 }
