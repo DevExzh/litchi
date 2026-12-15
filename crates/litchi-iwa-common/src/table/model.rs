@@ -4,6 +4,7 @@
 //! and bounded views contain no native archive identifiers or producer state.
 
 use super::cell::value::{FormulaCachedValue, Value};
+use std::borrow::Cow;
 use std::fmt;
 
 /// Compact grid coordinates used by the shared model API.
@@ -191,11 +192,82 @@ impl Cell {
         self.formula_cache.as_ref()
     }
 
+    /// Readable text for export. Uses a stored result when available, otherwise
+    /// the formula itself. Dates are ISO dates or UTC timestamps and durations
+    /// use elapsed hours, minutes and seconds. No formula is evaluated.
+    #[must_use]
+    pub fn display_text(&self) -> Cow<'_, str> {
+        if let Value::Formula(_) = self.value
+            && let Some(cache) = self.formula_cache()
+        {
+            return match cache {
+                FormulaCachedValue::Text(s) => Cow::Borrowed(s),
+                FormulaCachedValue::Number(n) => Cow::Owned(n.get().to_string()),
+                FormulaCachedValue::Boolean(b) => Cow::Borrowed(if *b { "TRUE" } else { "FALSE" }),
+                FormulaCachedValue::Date(d) => Cow::Owned(date_text(d.get())),
+                FormulaCachedValue::Duration(d) => Cow::Owned(duration_text(d.get())),
+            };
+        }
+        match &self.value {
+            Value::Empty => Cow::Borrowed(""),
+            Value::Text(s) | Value::Formula(s) => Cow::Borrowed(s),
+            Value::Boolean(b) => Cow::Borrowed(if *b { "TRUE" } else { "FALSE" }),
+            Value::Date(d) => Cow::Owned(date_text(d.get())),
+            Value::Duration(d) => Cow::Owned(duration_text(d.get())),
+            value => Cow::Owned(value.as_text()),
+        }
+    }
+
     /// Returns the owned value.
     #[must_use]
     pub fn into_value(self) -> Value {
         self.value
     }
+}
+
+fn date_text(seconds: f64) -> String {
+    use super::cell::value::APPLE_EPOCH_UNIX_OFFSET_SECONDS;
+    let Some(epoch) = chrono::DateTime::from_timestamp(APPLE_EPOCH_UNIX_OFFSET_SECONDS as i64, 0)
+    else {
+        return seconds.to_string();
+    };
+    let Some(date) = chrono::TimeDelta::try_milliseconds((seconds * 1000.0).round() as i64)
+        .and_then(|delta| epoch.checked_add_signed(delta))
+    else {
+        return seconds.to_string();
+    };
+    if date.time() == chrono::NaiveTime::MIN {
+        date.date_naive().to_string()
+    } else {
+        date.naive_utc().to_string()
+    }
+}
+
+fn duration_text(seconds: f64) -> String {
+    let negative = seconds < 0.0;
+    let millis = (seconds.abs() * 1000.0).round();
+    if millis >= u64::MAX as f64 {
+        return format!("{seconds}s");
+    }
+    let millis = millis as u64;
+    let hours = millis / 3_600_000;
+    let minutes = millis / 60_000 % 60;
+    let seconds = millis % 60_000;
+    let mut parts = Vec::with_capacity(3);
+    if hours != 0 {
+        parts.push(format!("{hours}h"));
+    }
+    if minutes != 0 {
+        parts.push(format!("{minutes}m"));
+    }
+    if seconds != 0 || parts.is_empty() {
+        parts.push(format!("{}s", seconds as f64 / 1000.0));
+    }
+    let mut text = parts.join(" ");
+    if negative && millis > 0 {
+        text.insert(0, '-');
+    }
+    text
 }
 
 /// The result of looking up a coordinate without conflating missing and
@@ -1089,6 +1161,38 @@ mod tests {
 
     fn number(value: f64) -> Value {
         Value::number(value).expect("finite test number")
+    }
+
+    #[test]
+    fn export_text_formats_apple_seconds_and_keeps_uncached_formulas() {
+        let at = At::new(0, 0);
+        for (seconds, expected) in [
+            (0.0, "2001-01-01"),
+            (-0.5, "2000-12-31 23:59:59.500"),
+            (725_900_645.0, "2024-01-02 15:04:05"),
+        ] {
+            assert_eq!(
+                Cell::new(at, Value::date(seconds).unwrap()).display_text(),
+                expected
+            );
+        }
+        for (seconds, expected) in [
+            (5025.0, "1h 23m 45s"),
+            (-90_000.125, "-25h 0.125s"),
+            (0.0, "0s"),
+        ] {
+            let cell = Cell::with_formula_cache(
+                at,
+                Value::Formula("=A2".into()),
+                FormulaCachedValue::duration(seconds).unwrap(),
+            );
+            assert_eq!(cell.display_text(), expected);
+        }
+        assert_eq!(
+            Cell::new(at, Value::Formula("=A2".into())).display_text(),
+            "=A2"
+        );
+        assert_eq!(date_text(f64::MAX), f64::MAX.to_string());
     }
 
     #[test]
