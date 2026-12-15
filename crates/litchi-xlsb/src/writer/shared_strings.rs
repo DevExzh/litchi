@@ -11,11 +11,12 @@ use crate::raw::Encoder;
 use crate::raw::kind;
 use std::collections::HashMap;
 use std::io::Write;
+use std::sync::Arc;
 
 /// Shared strings table writer
 pub(crate) struct SharedStringsWriter {
-    strings: Vec<String>,
-    string_map: HashMap<String, u32>,
+    strings: Vec<Arc<str>>,
+    string_map: HashMap<Arc<str>, u32>,
     total_count: u64,
 }
 
@@ -32,13 +33,14 @@ impl SharedStringsWriter {
     /// Add a string to the shared strings table
     ///
     /// Returns the index of the string (existing or newly added)
-    pub(crate) fn add_string(&mut self, s: String) -> u32 {
+    pub(crate) fn add_string(&mut self, s: &str) -> u32 {
         self.total_count = self.total_count.saturating_add(1);
-        if let Some(&index) = self.string_map.get(&s) {
+        if let Some(&index) = self.string_map.get(s) {
             index
         } else {
             let index = self.strings.len() as u32;
-            self.string_map.insert(s.clone(), index);
+            let s = Arc::<str>::from(s);
+            self.string_map.insert(Arc::clone(&s), index);
             self.strings.push(s);
             index
         }
@@ -133,8 +135,8 @@ mod tests {
     #[test]
     fn test_add_string() {
         let mut writer = SharedStringsWriter::new();
-        let idx1 = writer.add_string("Hello".to_string());
-        let idx2 = writer.add_string("World".to_string());
+        let idx1 = writer.add_string("Hello");
+        let idx2 = writer.add_string("World");
 
         assert_eq!(idx1, 0);
         assert_eq!(idx2, 1);
@@ -145,9 +147,9 @@ mod tests {
     #[test]
     fn test_add_duplicate_string() {
         let mut writer = SharedStringsWriter::new();
-        let idx1 = writer.add_string("Test".to_string());
-        let idx2 = writer.add_string("Test".to_string());
-        let idx3 = writer.add_string("Other".to_string());
+        let idx1 = writer.add_string("Test");
+        let idx2 = writer.add_string("Test");
+        let idx3 = writer.add_string("Other");
 
         assert_eq!(idx1, 0);
         assert_eq!(idx2, 0); // Same index for duplicate
@@ -162,7 +164,7 @@ mod tests {
         let strings = ["A", "B", "C", "D", "E"];
 
         for (i, s) in strings.iter().enumerate() {
-            let idx = writer.add_string(s.to_string());
+            let idx = writer.add_string(s);
             assert_eq!(idx, i as u32);
         }
 
@@ -172,7 +174,7 @@ mod tests {
     #[test]
     fn test_add_empty_string() {
         let mut writer = SharedStringsWriter::new();
-        let idx = writer.add_string("".to_string());
+        let idx = writer.add_string("");
 
         assert_eq!(idx, 0);
         assert_eq!(writer.len(), 1);
@@ -181,7 +183,7 @@ mod tests {
     #[test]
     fn test_add_unicode_string() {
         let mut writer = SharedStringsWriter::new();
-        let idx = writer.add_string("Hello 世界 🌍".to_string());
+        let idx = writer.add_string("Hello 世界 🌍");
 
         assert_eq!(idx, 0);
         assert_eq!(writer.len(), 1);
@@ -190,9 +192,9 @@ mod tests {
     #[test]
     fn writes_total_and_unique_counts() {
         let mut table = SharedStringsWriter::new();
-        table.add_string("same".to_string());
-        table.add_string("same".to_string());
-        table.add_string("other".to_string());
+        table.add_string("same");
+        table.add_string("same");
+        table.add_string("other");
 
         let mut bytes = Vec::new();
         table

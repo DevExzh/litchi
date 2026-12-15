@@ -24,7 +24,7 @@ use super::model::{
 };
 use super::semantic::{materialize, resolve_shared_formulas};
 use super::validation::{
-    current, optional_bool, optional_u32, parse_a1, parse_defaults_element, parse_one_based_row,
+    current, optional_u32, parse_a1, parse_bool, parse_defaults_element, parse_one_based_row,
     text_target,
 };
 use super::x14ac;
@@ -1345,25 +1345,46 @@ impl<'c> Parser<'c> {
         if cell.formula_kind.is_some() {
             return Err(invalid("duplicate worksheet formula"));
         }
-        let formula_type = unqualified_attribute_value(element, b"t", decoder)?
-            .unwrap_or_else(|| "normal".to_owned());
-        let range = unqualified_attribute_value(element, b"ref", decoder)?;
+        // Inspect the tag once. Decode t during the scan as before, then
+        // validate ref, bx and finally the index of a shared formula. The
+        // common scalar case needs neither a default string nor a rescan.
+        let mut formula_type = None;
+        let mut range = None;
+        let mut bx = None;
+        let mut index = None;
+        for attribute in element.checked_attributes() {
+            let attribute = attribute
+                .map_err(|error| litchi_ooxml_common::XmlError::Malformed(error.to_string()))?;
+            match attribute.key.as_ref() {
+                b"t" => formula_type = Some(decode_cell_attribute(attribute, decoder)?),
+                b"ref" => range = Some(attribute),
+                b"bx" => bx = Some(attribute),
+                b"si" => index = Some(attribute),
+                _ => {},
+            }
+        }
+        let range = range
+            .map(|a| decode_cell_attribute(a, decoder))
+            .transpose()?;
         if let Some(value) = range.as_deref() {
             FormulaRange::parse(value)?;
         }
-        if optional_bool(element, b"bx", decoder, "formula bx")?.unwrap_or(false) {
+        if let Some(bx) = decode_cell_field(bx, decoder)?
+            && parse_bool(&bx, "formula bx")?
+        {
             return Err(invalid("Office requires formula bx to be false"));
         }
-        cell.formula_kind = Some(match formula_type.as_str() {
-            "normal" => RawFormulaKind::Scalar,
-            "array" => RawFormulaKind::Array(range),
-            "dataTable" => RawFormulaKind::DataTable(range),
-            "shared" => RawFormulaKind::Shared {
-                index: optional_u32(element, b"si", decoder, "shared formula index")?
+        cell.formula_kind = Some(match formula_type {
+            None => RawFormulaKind::Scalar,
+            Some(kind) if kind == "normal" => RawFormulaKind::Scalar,
+            Some(kind) if kind == "array" => RawFormulaKind::Array(range),
+            Some(kind) if kind == "dataTable" => RawFormulaKind::DataTable(range),
+            Some(kind) if kind == "shared" => RawFormulaKind::Shared {
+                index: parse_cell_u32(decode_cell_field(index, decoder)?, "shared formula index")?
                     .ok_or_else(|| invalid("shared formula is missing required si"))?,
                 range,
             },
-            _ => RawFormulaKind::Unknown(formula_type),
+            Some(kind) => RawFormulaKind::Unknown(kind),
         });
         Ok(())
     }
