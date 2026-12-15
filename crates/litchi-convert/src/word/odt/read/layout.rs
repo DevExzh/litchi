@@ -51,6 +51,7 @@ pub(super) struct ListPosition {
 
 #[derive(Default)]
 pub(super) struct Sequence {
+    restart: bool,
     levels: [Option<(u32, usize)>; 9],
 }
 
@@ -110,10 +111,25 @@ impl<'a> Reader<'a, '_, '_> {
                         &mut self.budget,
                     )?;
                 }
-                let ancestors = c
+                let mut ancestors = c
                     .attribute((TEXTNS, "display-levels"))
                     .and_then(|v| v.parse::<u8>().ok())
                     .unwrap_or(1);
+                if ancestors > 1
+                    && let Some(template) = c.raw.attribute((LOEXTNS, "num-list-format"))
+                    && template
+                        .strip_prefix(c.raw.attribute((STYLENS, "num-prefix")).unwrap_or(""))
+                        .and_then(|v| {
+                            v.strip_suffix(c.raw.attribute((STYLENS, "num-suffix")).unwrap_or(""))
+                        })
+                        .and_then(|v| v.strip_prefix('%'))
+                        .and_then(|v| v.strip_suffix('%'))
+                        .and_then(|v| v.parse::<u8>().ok())
+                        == Some(level + 1)
+                {
+                    c.attribute((LOEXTNS, "num-list-format"));
+                    ancestors = 1;
+                }
                 for index in (level + 1).saturating_sub(ancestors)..=level {
                     list_text(&mut l.text, LevelText::Level(index), &mut self.budget)?;
                     if index < level {
@@ -264,7 +280,12 @@ impl<'a> Reader<'a, '_, '_> {
             None => self.new_sequence()?,
         };
         if parent.is_none() {
-            self.budget.insert(&mut self.last_list, def, sequence)?;
+            let previous = self.budget.insert(&mut self.last_list, def, sequence)?;
+            if continued.is_none() && previous.is_some() {
+                // Writer joins instances of the same abstract list unless
+                // the new sequence explicitly restates its start value.
+                self.sequences[sequence].restart = true;
+            }
         }
         if let Some(id) = id {
             self.budget.insert(&mut self.list_ids, id, sequence)?;
@@ -290,7 +311,11 @@ impl<'a> Reader<'a, '_, '_> {
         let Some(outline) = self.outline else {
             return Ok(None);
         };
-        if matches!(n.attribute((TEXTNS, "is-list-header")), Some("true" | "1")) {
+        if matches!(n.attribute((TEXTNS, "is-list-header")), Some("true" | "1"))
+            || n.attribute((TEXTNS, "style-name"))
+                .and_then(|name| self.styles.node(n, "paragraph", name))
+                .is_some_and(|style| style.raw.attribute((STYLENS, "list-style-name")) == Some(""))
+        {
             return Ok(None);
         }
         let mut pos = if let Some(pos) = self.outline_position {
@@ -348,6 +373,7 @@ impl<'a> Reader<'a, '_, '_> {
             level,
         } = pos;
         let at = usize::from(level);
+        let restart = std::mem::take(&mut self.sequences[sequence].restart);
         let counters = &mut self.sequences[sequence].levels;
         let levels = &self.doc.numbering.definitions[definition].levels;
         let default_start = |i| levels.get(i).map_or(1, |l: &ListLevel| l.start);
@@ -372,7 +398,7 @@ impl<'a> Reader<'a, '_, '_> {
                     start_overrides.push((i as u8, *v));
                 }
             }
-            if start.is_some() || value != default_start(at) {
+            if restart || start.is_some() || value != default_start(at) {
                 self.budget.reserve(&mut start_overrides, 1)?;
                 start_overrides.push((level, value));
             }

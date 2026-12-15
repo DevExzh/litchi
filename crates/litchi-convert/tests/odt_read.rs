@@ -31,6 +31,23 @@ fn docx_numbering_reproduces_writer_labels_without_prefixing_run_text() {
     );
     assert_eq!(items[1].text, "Alpha");
     assert_eq!(items[10].text, "New style");
+    let (model, _) = litchi_docx::compose::read(&pkg).unwrap();
+    let restart = model
+        .body
+        .iter()
+        .find_map(|b| {
+            let litchi_docx::compose::Block::Paragraph(p) = b else {
+                return None;
+            };
+            match p.inlines.first()? {
+                litchi_docx::compose::Inline::Text { text, .. } if text == "Restart" => {
+                    p.props.numbering?.instance
+                },
+                _ => None,
+            }
+        })
+        .unwrap();
+    assert_eq!(model.numbering.instances[restart].start_overrides, [(0, 3)]);
 }
 
 #[test]
