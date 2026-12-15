@@ -57,9 +57,17 @@ pub(super) struct Sequence {
 }
 
 #[derive(Default)]
-pub(super) struct ListStory<'a> {
+pub(super) struct ListHistory<'a> {
     ids: HashMap<&'a str, usize>,
     pub(super) previous: Option<(usize, usize)>,
+    anonymous: Option<usize>,
+}
+
+#[derive(Default)]
+pub(super) struct ListStory<'a> {
+    pub(super) history: ListHistory<'a>,
+    pub(super) notes: ListHistory<'a>,
+    pub(super) first_instance: usize,
     outline: Option<ListPosition>,
     pub(super) header: bool,
     pub(super) interrupts_continuation: bool,
@@ -294,7 +302,7 @@ impl<'a> Reader<'a, '_, '_> {
             n.attribute((TEXTNS, "continue-list"))
         };
         let resume = n.attribute((TEXTNS, "continue-numbering"));
-        let previous = self.lists.previous;
+        let previous = self.lists.history.previous;
         let sequence = if let Some(parent) = parent {
             let state = &mut self.sequences[parent.sequence];
             if !structural_parent && !matches!(resume, Some("true" | "1")) && level <= 9 {
@@ -306,7 +314,13 @@ impl<'a> Reader<'a, '_, '_> {
             parent.sequence
         } else if let Some(seq) = reference
             .filter(|_| !matches!(resume, Some("false" | "0")))
-            .and_then(|name| self.lists.ids.get(name.trim_start_matches('#')).copied())
+            .and_then(|name| {
+                self.lists
+                    .history
+                    .ids
+                    .get(name.trim_start_matches('#'))
+                    .copied()
+            })
         {
             seq
         } else if reference.is_none()
@@ -315,16 +329,34 @@ impl<'a> Reader<'a, '_, '_> {
             && prior == def
         {
             seq
+        } else if id.is_none() && matches!(self.story, Story::Footnote | Story::Endnote) {
+            // Once replaced, an unnamed sequence can no longer be resumed.
+            // Keep its slot for the next independent note list.
+            if let Some(i) = self.lists.history.anonymous {
+                self.sequences[i] = Sequence::default();
+                i
+            } else {
+                let i = self.new_sequence()?;
+                self.lists.history.anonymous = Some(i);
+                i
+            }
         } else {
             self.new_sequence()?
         };
         if parent.is_none() {
+            if !matches!(resume, Some("true" | "1")) {
+                self.lists.notes.previous = None;
+            }
             self.lists.interrupts_continuation |=
                 reference.is_none() && !matches!(resume, Some("true" | "1"));
-            self.lists.previous = Some((def, sequence));
+            self.lists.history.previous = Some((def, sequence));
         }
         if let Some(id) = id {
-            self.budget.insert(&mut self.lists.ids, id, sequence)?;
+            if self.lists.history.anonymous == Some(sequence) {
+                self.lists.history.anonymous = None;
+            }
+            self.budget
+                .insert(&mut self.lists.history.ids, id, sequence)?;
         }
         Ok(ListPosition {
             definition: def,
@@ -479,23 +511,27 @@ impl<'a> Reader<'a, '_, '_> {
         // resume a displaced instance without seeding its current counters.
         let instance = if let Some(id) = current
             && Some(id) == last
+            // Word starts an instance over at a note boundary. A continued
+            // sequence needs a fresh instance seeded at its resolved values.
+            && id >= self.lists.first_instance
             && !restart
             && start.is_none()
         {
             id
         } else {
+            let note = self.target == FileFormat::Docx
+                && matches!(self.story, Story::Footnote | Story::Endnote);
             let mut start_overrides = Vec::new();
             for (i, l) in levels.iter().take(at + 1).enumerate() {
                 let v = state.counters.value(i + 1).unwrap_or(l.start);
-                if v != l.start || (i == at && (start.is_some() || restart || last.is_some())) {
+                if v != l.start
+                    || (!note && i == at && (start.is_some() || restart || last.is_some()))
+                {
                     self.budget.reserve(&mut start_overrides, 1)?;
                     start_overrides.push((i as u8, v));
                 }
             }
-            if !start_overrides.is_empty()
-                && self.target == FileFormat::Docx
-                && matches!(self.story, Story::Footnote | Story::Endnote)
-            {
+            if note && !start_overrides.is_empty() {
                 self.budget.reserve(&mut self.note_restarts, 1)?;
                 self.note_restarts.push(instances.len());
             }
@@ -517,15 +553,24 @@ impl<'a> Reader<'a, '_, '_> {
         }))
     }
 
-    // Writer ignores w:startOverride in footnotes and endnotes. Give
-    // each restarted note list its own abstractNum with the effective
-    // starts, including ancestors. Append these after lowering all stories
-    // so the body's numbering IDs and overrides stay unchanged.
+    // Writer ignores w:startOverride in notes. Instances can share an
+    // abstractNum when the source style and all effective starts match.
+    // Append definitions after lowering so body IDs remain unchanged.
     pub(super) fn materialize_note_starts(&mut self) -> Result<()> {
         let numbering = &mut self.doc.numbering;
+        let mut materialized = HashMap::new();
         for &id in &self.note_restarts {
             let instance = &mut numbering.instances[id];
             let source = &numbering.definitions[instance.definition];
+            // The overrides contain only non-default starts, in level order.
+            let key = (
+                instance.definition,
+                std::mem::take(&mut instance.start_overrides),
+            );
+            if let Some(&definition) = materialized.get(&key) {
+                instance.definition = definition;
+                continue;
+            }
             self.budget.charge(
                 source.name.as_ref().map_or(0, String::len)
                     + source
@@ -535,11 +580,13 @@ impl<'a> Reader<'a, '_, '_> {
                         .sum::<usize>(),
             )?;
             let mut definition = source.clone();
-            for (level, start) in std::mem::take(&mut instance.start_overrides) {
+            for &(level, start) in &key.1 {
                 definition.levels[usize::from(level)].start = start;
             }
             self.budget.reserve(&mut numbering.definitions, 1)?;
             instance.definition = numbering.definitions.len();
+            self.budget
+                .insert(&mut materialized, key, instance.definition)?;
             definition.id = instance.definition as u32 + 1;
             numbering.definitions.push(definition);
         }

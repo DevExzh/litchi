@@ -85,20 +85,30 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     pub(super) fn substory(&mut self, n: Element<'a>, story: Story) -> Result<Vec<Block>> {
+        let note = matches!(story, Story::Footnote | Story::Endnote);
+        let mut lists = layout::ListStory::default();
+        if note {
+            // Footnotes and endnotes share completed list identities, but
+            // each has its own headings, headers and native instances.
+            lists.history = std::mem::take(&mut self.lists.notes);
+            lists.first_instance = self.doc.numbering.instances.len();
+        }
         let previous = (
             self.story,
             self.paragraph,
             std::mem::take(&mut self.active_changes),
-            std::mem::take(&mut self.lists),
+            std::mem::replace(&mut self.lists, lists),
         );
         self.story = story;
         self.paragraph = 0;
         let blocks = self.blocks(n, None)?;
-        let interrupt =
-            matches!(story, Story::Footnote | Story::Endnote) && self.lists.interrupts_continuation;
+        let completed = std::mem::take(&mut self.lists);
         (self.story, self.paragraph, self.active_changes, self.lists) = previous;
-        if interrupt {
-            self.lists.previous = None;
+        if note {
+            self.lists.notes = completed.history;
+            if completed.interrupts_continuation {
+                self.lists.history.previous = None;
+            }
         }
         Ok(blocks)
     }

@@ -488,3 +488,68 @@ fn nested_note_restarts_keep_the_parent_start_and_leave_the_shared_style_intact(
     assert_eq!(doc.numbering.instances[0].definition, 0);
     assert_eq!(doc.numbering.instances[2].definition, 2);
 }
+
+fn numbered_note(kind: &str, index: usize, list: &str) -> String {
+    format!(
+        r#"<text:p>Host{index}<text:note text:id="n{index}" text:note-class="{kind}"><text:note-citation>{index}</text:note-citation><text:note-body>{list}</text:note-body></text:note></text:p>"#
+    )
+}
+
+#[test]
+fn repeated_notes_share_only_definitions_with_equivalent_starts() {
+    for (count, restart, definitions) in [
+        (512, "", 1),
+        (512, r#"text:start-value="4""#, 2),
+        (4096, "", 1),
+    ] {
+        let levels = (1..=9).map(|level| format!(r#"<text:list-level-style-number text:level="{level}" style:num-format="1" style:num-suffix="."/>"#)).collect::<String>();
+        let styles = format!(r#"<text:list-style style:name="L">{levels}</text:list-style>"#);
+        let list = format!(
+            r#"<text:list text:style-name="L"><text:list-header><text:p>Title</text:p></text:list-header><text:list-item><text:p>First</text:p></text:list-item><text:list-item {restart}><text:p>Second</text:p></text:list-item></text:list>"#
+        );
+        let body = (1..=count)
+            .map(|i| numbered_note("endnote", i, &list))
+            .collect::<String>();
+        let pkg = numbered_xml(&styles, &body);
+        let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
+        assert_eq!(doc.endnotes.len(), count);
+        assert_eq!(doc.numbering.definitions.len(), definitions);
+        assert_eq!(doc.numbering.instances.len(), count * definitions);
+        for (i, instance) in doc.numbering.instances.iter().enumerate() {
+            assert!(instance.start_overrides.is_empty());
+            assert_eq!(instance.definition, i % definitions);
+            assert_eq!(
+                doc.numbering.definitions[instance.definition].levels[0].start,
+                if i % definitions == 0 { 1 } else { 4 }
+            );
+        }
+    }
+}
+
+#[test]
+fn note_start_cache_distinguishes_styles_and_ancestor_counters() {
+    let styles = ["L","K"].iter().map(|name|format!(r#"<text:list-style style:name="{name}"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/><text:list-level-style-number text:level="2" style:num-format="1" text:display-levels="2" style:num-suffix="."/></text:list-style>"#)).collect::<String>();
+    let mut body = String::new();
+    for (i, (name, start)) in [("L", 1), ("L", 4), ("K", 4), ("L", 4)]
+        .into_iter()
+        .enumerate()
+    {
+        let list = format!(
+            r#"<text:list text:style-name="{name}"><text:list-header><text:p>Title</text:p></text:list-header><text:list-item text:start-value="{start}"><text:p>First</text:p><text:list><text:list-item text:start-value="7"><text:p>Child</text:p></text:list-item></text:list></text:list-item></text:list>"#
+        );
+        body.push_str(&numbered_note("footnote", i + 1, &list));
+    }
+    let (doc, _) = litchi_docx::compose::read(&numbered_xml(&styles, &body)).unwrap();
+    let instances = doc
+        .numbering
+        .instances
+        .iter()
+        .map(|i| i.definition)
+        .collect::<Vec<_>>();
+    assert_eq!(instances, [0, 2, 3, 4, 5, 6, 3, 4]);
+    let defs = &doc.numbering.definitions;
+    assert_eq!(defs.len(), 7);
+    assert_eq!(defs[2].levels[0].start, 1);
+    assert_eq!(defs[4].levels[0].start, 4);
+    assert_eq!(defs[4].levels[1].start, 7);
+}
