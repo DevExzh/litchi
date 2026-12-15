@@ -114,11 +114,18 @@ impl ListItemInfo {
         let level = label.level.saturating_sub(1);
         let prior = levels.get(level).and_then(|(_, value)| *value);
         levels.truncate(level);
-        let marker = label.text.trim_end();
-        if !heading && levels.len() == level {
-            // CommonMark requires a nested marker to start at or after
-            // the parent's text column, which depends on the marker width.
-            let spaces = levels.last().map_or(0, |(column, _)| *column);
+        let marker = label.plain_marker().trim_end();
+        // A restart must stay inside its parent item, even when written
+        // literally. Use the nearest native parent's text column.
+        let spaces = levels.last().map_or(0, |(column, _)| *column);
+        let literal = || {
+            let mut item = Self::labeled(format!("{marker} "));
+            item.indent = Some(spaces);
+            item
+        };
+        // CommonMark parsers can exhaust their block nesting limit after
+        // nine lists and their nine open items.
+        if !heading && levels.len() == level && level < 9 {
             let (mut item, width, value) = if label.bullet {
                 (Self::bullet(level), 2, None)
             } else if let Some(n) = marker.strip_suffix(['.', ')'])
@@ -134,13 +141,13 @@ impl ListItemInfo {
                 )
             } else {
                 // A literal paragraph splits a list at an explicit restart.
-                return Self::labeled(format!("{marker} "));
+                return literal();
             };
             item.indent = Some(spaces);
             levels.push((spaces.saturating_add(indent.max(width)), value));
             return item;
         }
-        Self::labeled(format!("{marker} "))
+        literal()
     }
 
     /// The item with its marker `spaces` columns in from the margin.
@@ -978,6 +985,12 @@ impl MarkdownWriter {
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
         #[cfg(any(feature = "doc", feature = "odt"))]
         if list_info.list_type == ListType::Label {
+            if let Some(spaces) = list_info.indent {
+                self.buffer
+                    .try_reserve(spaces)
+                    .map_err(|source| super::allocation("Markdown list output", source))?;
+                self.buffer.extend(std::iter::repeat_n(' ', spaces));
+            }
             self.buffer.push_str(&escape::text(&list_info.marker));
             return Ok(());
         }

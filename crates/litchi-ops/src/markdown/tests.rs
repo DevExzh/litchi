@@ -1473,6 +1473,16 @@ fn odt_deep_list_headings_remain_exportable_and_restarts_survive_commonmark() {
         md(&nested),
         "1. Outer\n\n   1. One\n\n   2. Two\n\n2. Two\n\nEnd\n\n"
     );
+    let children = list(&format!(
+        r#"{first}<text:list-item text:start-value="7"><text:p>Seven</text:p></text:list-item><text:list-item><text:p>Eight</text:p></text:list-item>"#
+    ));
+    let nested = list(&format!(
+        "<text:list-item><text:p>Outer</text:p>{children}</text:list-item>{second}"
+    ));
+    assert_eq!(
+        md(&nested),
+        "1. Outer\n\n   1. One\n\n   7\\. Seven\n\n   8. Eight\n\n2. Two\n\nEnd\n\n"
+    );
     let table = format!(
         "<table:table><table:table-column/><table:table-row><table:table-cell>{}</table:table-cell></table:table-row></table:table>",
         list(&format!("{first}{second}"))
