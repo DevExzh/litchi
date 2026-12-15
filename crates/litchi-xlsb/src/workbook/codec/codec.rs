@@ -30,6 +30,22 @@ impl Workbook {
         catalog_position: usize,
         context: &Context,
     ) -> Result<Worksheet> {
+        self.decode_worksheet(index, catalog_position, context, true)
+    }
+
+    pub(crate) fn validate_worksheet(&self, index: usize) -> Result<()> {
+        let position = self.catalog_position_for_worksheet(index)?;
+        self.decode_worksheet(index, position, &self.formula_context, false)
+            .map(drop)
+    }
+
+    fn decode_worksheet(
+        &self,
+        index: usize,
+        catalog_position: usize,
+        context: &Context,
+        keep_cells: bool,
+    ) -> Result<Worksheet> {
         let name = self
             .formula_context
             .worksheet_names
@@ -97,6 +113,7 @@ impl Workbook {
             self.styles.cell_xfs.len(),
             self.raw_limits,
             self.leniency,
+            keep_cells,
         )?;
         worksheet.set_slicers(
             crate::slicer::package::load_views(&self.package, &sheet_uri, self.raw_limits)?
@@ -241,6 +258,7 @@ impl Workbook {
         cell_xf_count: usize,
         raw_limits: crate::raw::Limits,
         leniency: crate::leniency::Leniency,
+        keep_cells: bool,
     ) -> Result<Worksheet> {
         let mut worksheet = Worksheet::new(name);
         let iter = crate::package::records::Stream::new(cursor, raw_limits);
@@ -254,7 +272,11 @@ impl Workbook {
             leniency,
         )?;
 
-        let flow = cells_reader.walk(&mut worksheet, usize::MAX)?;
+        let flow = if keep_cells {
+            cells_reader.walk(&mut worksheet, usize::MAX)?
+        } else {
+            cells_reader.walk(&mut crate::package::cells_reader::Validate, usize::MAX)?
+        };
         debug_assert!(flow.is_continue());
         let report = cells_reader.publish(&mut worksheet);
         worksheet.set_tolerance_report(report);

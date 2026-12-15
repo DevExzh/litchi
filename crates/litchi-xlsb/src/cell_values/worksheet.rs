@@ -1943,6 +1943,39 @@ pub(super) fn read_with_limits_and_leniency(
 }
 
 fn read_shared(source: Arc<[u8]>, limits: Limits, leniency: Leniency) -> Result<Snapshot> {
+    let mut entries = Vec::new();
+    let tolerance = scan_cells(&source, limits, leniency, |cell, record_offset| {
+        entries.try_reserve(1).map_err(|source| Error::Allocation {
+            resource: "cell-value snapshot entries",
+            source,
+        })?;
+        entries.push(Entry {
+            original: cell.clone(),
+            cell,
+            record_offset,
+        });
+        Ok(())
+    })?;
+    Ok(Snapshot {
+        source,
+        entries,
+        limits,
+        tolerance,
+        leniency,
+    })
+}
+
+/// Apply the snapshot parser's checks without retaining an editable image.
+pub(super) fn validate_cells(source: &[u8], limits: Limits, leniency: Leniency) -> Result<()> {
+    scan_cells(source, limits, leniency, |_, _| Ok(())).map(drop)
+}
+
+fn scan_cells(
+    source: &[u8],
+    limits: Limits,
+    leniency: Leniency,
+    mut visit: impl FnMut(StoredCell, usize) -> Result<()>,
+) -> Result<ToleranceReport> {
     limits.validate()?;
     if source.len() > limits.source_bytes {
         return Err(Error::Limit {
@@ -1952,13 +1985,13 @@ fn read_shared(source: Arc<[u8]>, limits: Limits, leniency: Leniency) -> Result<
         });
     }
 
-    let mut entries = Vec::new();
+    let mut count = 0usize;
     let mut tolerance = ToleranceReport::default();
     let mut in_sheet_data = false;
     let mut current_row = None;
     let mut frt_depth = 0usize;
 
-    for item in Records::new(&source, limits.raw) {
+    for item in Records::new(source, limits.raw) {
         let record = item?;
         match record.kind() {
             kind::BEGIN_SHEET_DATA => {
@@ -2002,27 +2035,22 @@ fn read_shared(source: Arc<[u8]>, limits: Limits, leniency: Leniency) -> Result<
                 current_row = Some(row);
             },
             cell_kind if in_sheet_data && frt_depth == 0 && is_supported_cell(cell_kind) => {
-                if entries.len() >= limits.cells {
+                if count >= limits.cells {
                     return Err(Error::Limit {
                         kind: LimitKind::Cells.into(),
-                        observed: entries.len().saturating_add(1),
+                        observed: count.saturating_add(1),
                         maximum: limits.cells,
                     });
                 }
                 let row = current_row.ok_or(Error::InvalidFormat("appears before a BrtRowHdr"))?;
-                let entry = parse_entry(
+                let cell = parse_cell(
                     &record,
                     row,
                     limits,
                     Tolerance::recording_with(&mut tolerance, leniency),
                 )?;
-                entries
-                    .try_reserve(1)
-                    .map_err(|allocation_error| Error::Allocation {
-                        resource: "cell-value snapshot entries",
-                        source: allocation_error,
-                    })?;
-                entries.push(entry);
+                visit(cell, record.offset())?;
+                count += 1;
             },
             _ => {},
         }
@@ -2032,13 +2060,7 @@ fn read_shared(source: Arc<[u8]>, limits: Limits, leniency: Leniency) -> Result<
             "worksheet stream ended before BrtEndSheetData",
         ));
     }
-    Ok(Snapshot {
-        source,
-        entries,
-        limits,
-        tolerance,
-        leniency,
-    })
+    Ok(tolerance)
 }
 
 fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata> {
@@ -2169,12 +2191,12 @@ fn scan_source_metadata(source: &[u8], limits: Limits) -> Result<SourceMetadata>
     })
 }
 
-fn parse_entry(
+fn parse_cell(
     record: &crate::raw::Record<'_>,
     row: u32,
     limits: Limits,
     mut tolerance: Tolerance<'_>,
-) -> Result<Entry> {
+) -> Result<StoredCell> {
     let payload = record.payload();
     if payload.len() < 8 {
         return Err(Error::InvalidLength {
@@ -2198,17 +2220,12 @@ fn parse_entry(
         u32::from(payload[4]) | (u32::from(payload[5]) << 8) | (u32::from(payload[6]) << 16);
     let style = StyleIndex::new(style_raw)?;
     let (value, formula) = parse_value(record.kind(), payload, limits.raw, row, &mut tolerance)?;
-    let cell = StoredCell {
+    Ok(StoredCell {
         reference,
         style,
         show_phonetic: payload[7] & 1 != 0,
         value,
         formula,
-    };
-    Ok(Entry {
-        original: cell.clone(),
-        cell,
-        record_offset: record.offset(),
     })
 }
 
