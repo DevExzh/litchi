@@ -209,6 +209,39 @@ fn custom_geometry_uses_the_shape_reader_policy() {
 }
 
 #[test]
+fn editing_projection_omits_only_malformed_run_flags() {
+    let xml = drawing(&two_cell_anchor(text_box_shape()))
+        .replace(r#"u="sng""#, r#"u = 'bogus'"#)
+        .replace("<a:defRPr ", r#"<a:defRPr b="01" "#)
+        .replace("<a:br/>", r#"<a:br/><a:endParaRPr i="yes"/>"#);
+    assert!(read(&xml, &Limits::DEFAULT).is_err());
+    let shapes = read_ignoring_invalid_run_flags(&xml, &Limits::DEFAULT)
+        .unwrap()
+        .unwrap();
+    let Object::Shape(shape) = &shapes[0].object else {
+        panic!("expected a shape");
+    };
+    let run = &shape.text_body.as_ref().unwrap().paragraphs[0].runs[0];
+    assert_eq!(run.text, "Bold");
+    assert_eq!(run.properties.bold, Some(true));
+    assert_eq!(run.properties.italic, Some(true));
+    assert_eq!(run.properties.underline, None);
+    let bad_size = xml.replace(r#"sz="1200""#, r#"sz="bogus""#);
+    assert!(read_ignoring_invalid_run_flags(&bad_size, &Limits::DEFAULT).is_err());
+    let limits = Limits {
+        max_drawing_part_bytes: xml.len() - 1,
+        ..Limits::DEFAULT
+    };
+    assert!(matches!(
+        read_ignoring_invalid_run_flags(&xml, &limits),
+        Err(Error::Limit {
+            kind: crate::LimitKind::DrawingBytes,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn shape_reader_checks_selected_part_bytes_before_mce_and_parse() {
     let xml = drawing(&two_cell_anchor(text_box_shape()));
     let limits = Limits {

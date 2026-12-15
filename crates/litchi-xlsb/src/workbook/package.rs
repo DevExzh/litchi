@@ -398,19 +398,14 @@ impl Workbook {
             crate::package::error::Error::Encoding("Drawings part is not UTF-8")
         })?;
         let shape_limits = crate::shapes::Limits::from_core(self.semantic_limits.xml_parts_value());
-        let shapes = match crate::shapes::read(drawing_xml, &shape_limits) {
-            Err(
-                error @ litchi_spreadsheet_drawing::Error::Drawing(
-                    litchi_drawingml::Error::Invalid(_),
-                ),
-            ) if self.drawing_load_policy == DrawingLoadPolicy::PreserveRunFlags => {
-                let projection =
-                    crate::shapes::without_invalid_run_flags(drawing_xml, &shape_limits)
-                        .ok_or(error)?;
-                crate::shapes::read(&projection, &shape_limits)?
-            },
-            result => result?,
-        }
+        let shapes = if self.drawing_load_policy == DrawingLoadPolicy::PreserveRunFlags {
+            litchi_spreadsheet_drawing::shape::read_ignoring_invalid_run_flags(
+                drawing_xml,
+                &shape_limits,
+            )
+        } else {
+            crate::shapes::read(drawing_xml, &shape_limits)
+        }?
         .unwrap_or_default();
         let drawing = crate::package::drawing::parse_drawing_part(
             drawing_part.blob(),
