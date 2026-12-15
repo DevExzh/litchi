@@ -67,7 +67,7 @@
 | Font-face declarations | ✅ | ✅ | ✅ |
 | Font loading | ❌ | ❌ | N/A |
 | Data and number styles | ✅ | ✅ | ✅ |
-| Value formatting with data styles | ❌ | ❌ | N/A |
+| Value formatting with data styles | 🟡 | 🟡 | N/A |
 | Drawing style resources | ✅ | ✅ | ✅ |
 | Style registry and inheritance | 🟡 | ✅ | 🟡 |
 | Complete style cascade resolution | ❌ | ❌ | N/A |

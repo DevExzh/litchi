@@ -255,6 +255,8 @@ impl Elements {
     }
 
     pub(crate) fn labels(xml_content: &str, styles: Option<&str>) -> Result<Vec<ListLabel>> {
+        let display = super::display_source(xml_content, styles);
+        let xml_content = display.as_ref();
         let source = body_text_source(xml_content)?;
         let mut labels = Vec::new();
         displayed_text_blocks(
@@ -266,6 +268,8 @@ impl Elements {
     }
 
     pub(crate) fn extract_with_styles(xml_content: &str, styles: Option<&str>) -> Result<String> {
+        let display = super::display_source(xml_content, styles);
+        let xml_content = display.as_ref();
         let source = body_text_source(xml_content)?;
         let mut texts =
             displayed_text_blocks(&source, Numbering::new(xml_content, styles), None)?.into_iter();
@@ -306,6 +310,8 @@ impl Elements {
         styles: Option<&str>,
         writer: &mut SequentialTextWriter<'options, 'output, W>,
     ) -> std::result::Result<(), TextOutputError<Error>> {
+        let display = super::display_source(xml_content, styles);
+        let xml_content = display.as_ref();
         let source = match body_text_source(xml_content) {
             Ok(source) => source,
             Err(error) => return Err(writer.document_error(error)),

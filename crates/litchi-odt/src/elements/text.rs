@@ -9,6 +9,8 @@ pub use labels::ListLabel;
 pub(crate) use labels::Numbering;
 mod model;
 mod validation;
+mod values;
+pub(crate) use values::display_source;
 
 use super::element::{Element, ElementBase, try_owned_string, try_prefixed_name};
 use litchi_core::{Error, Result, SequentialTextWriter, TextObjectKind, TextOutputError};
@@ -2188,6 +2190,28 @@ pub(crate) trait TextAttributeResolver {
     fn resolve_attribute<'n>(&self, name: QName<'n>) -> Result<(ResolveResult<'_>, LocalName<'n>)>;
     /// The driving reader's decoder, for attribute value normalization.
     fn decoder(&self) -> Decoder;
+}
+
+// Read only attributes relevant to the display. Extensions and unsupported
+// formats must not prevent access to the underlying paragraph.
+fn attr(
+    r: &impl TextAttributeResolver,
+    e: &BytesStart<'_>,
+    ns: &[u8],
+    key: &[u8],
+) -> Option<String> {
+    for a in e.attributes().with_checks(false).flatten() {
+        if a.key.local_name().as_ref() != key {
+            continue;
+        }
+        if super::xml::is_bound(&r.resolve_attribute(a.key).ok()?.0, ns) {
+            let v = a
+                .decoded_and_normalized_value(XmlVersion::Implicit1_0, r.decoder())
+                .ok()?;
+            return (v.len() <= crate::list_style::MAX_VALUE).then(|| v.into_owned());
+        }
+    }
+    None
 }
 
 impl TextAttributeResolver for NsReader<&[u8]> {

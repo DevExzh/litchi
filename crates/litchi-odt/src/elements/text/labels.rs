@@ -2,7 +2,7 @@
 //! A list instance owns counters. A continuation can change the style used
 //! to display them without changing which sequence is advanced.
 
-use super::{TEXT_NAMESPACE, TextAttributeResolver, XML_NAMESPACE};
+use super::{TEXT_NAMESPACE, TextAttributeResolver, XML_NAMESPACE, attr};
 use crate::elements::xml::{OFFICE_NAMESPACE, STYLE_NAMESPACE, is_bound};
 use quick_xml::{
     NsReader, XmlVersion,
@@ -248,28 +248,6 @@ fn number(out: &mut String, mut n: u32, format: &str, sync: bool) -> Option<()> 
         _ => return None,
     }
     Some(())
-}
-
-// Read only attributes relevant to the display. Extensions and unsupported
-// formats must not prevent access to the underlying paragraph.
-fn attr(
-    r: &impl TextAttributeResolver,
-    e: &BytesStart<'_>,
-    ns: &[u8],
-    key: &[u8],
-) -> Option<String> {
-    for a in e.attributes().with_checks(false).flatten() {
-        if a.key.local_name().as_ref() != key {
-            continue;
-        }
-        if is_bound(&r.resolve_attribute(a.key).ok()?.0, ns) {
-            let v = a
-                .decoded_and_normalized_value(XmlVersion::Implicit1_0, r.decoder())
-                .ok()?;
-            return (v.len() <= crate::list_style::MAX_VALUE).then(|| v.into_owned());
-        }
-    }
-    None
 }
 
 fn yes(v: Option<String>) -> bool {

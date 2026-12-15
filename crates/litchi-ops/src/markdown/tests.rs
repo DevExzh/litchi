@@ -1421,3 +1421,12 @@ fn odt_nested_frames_keep_caption_and_table_without_metadata() {
     assert!(md.contains("| West | East |"), "{md:?}");
     assert!(md.ends_with("End of frame\n\n"));
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_markdown_formats_empty_field_and_table_displays() {
+    let file = crate::open(test_data("odf/odt/uncached-values.fodt")).unwrap();
+    let markdown = file.to_markdown().unwrap();
+    assert!(markdown.contains(r"Day 2025\-04\-06"), "{markdown:?}");
+    assert!(markdown.contains("| 9,876.50 | 12.5% |"), "{markdown:?}");
+}

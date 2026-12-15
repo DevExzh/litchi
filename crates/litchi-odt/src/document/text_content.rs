@@ -67,8 +67,9 @@ impl<'a> TextContent<'a> {
         &self,
     ) -> Result<impl Iterator<Item = (OrderElement, Option<ListLabel>)>> {
         let mut labels = Vec::new();
-        let mut numbering = Numbering::new(&self.content, self.styles.as_deref());
-        let elements = Parser::ordered(&self.content, Some((&mut numbering, &mut labels)))?;
+        let content = crate::elements::text::display_source(&self.content, self.styles.as_deref());
+        let mut numbering = Numbering::new(&content, self.styles.as_deref());
+        let elements = Parser::ordered(&content, Some((&mut numbering, &mut labels)))?;
         let mut labels = labels.into_iter().peekable();
         Ok(elements
             .into_iter()
