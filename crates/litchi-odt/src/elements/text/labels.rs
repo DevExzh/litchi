@@ -91,7 +91,7 @@ impl Level {
                     properties.sync = matches!(value()?.as_ref(), "true" | "1")
                 },
                 (TEXT_NAMESPACE, b"start-value") => {
-                    properties.start = value()?.parse().unwrap_or(1)
+                    properties.start = value()?.parse::<u32>().unwrap_or(1).min(32767)
                 },
                 (TEXT_NAMESPACE, b"display-levels") => {
                     properties.display = value()?.parse().unwrap_or(1)
@@ -99,7 +99,11 @@ impl Level {
                 _ => {},
             }
         }
-        properties.format = format?;
+        properties.format = if bullet {
+            format?
+        } else {
+            format.unwrap_or_else(|| "1".into())
+        };
         // Writer can store a single placeholder despite display-levels
         // including the ancestors of an imported Word list.
         if properties.display > 1
@@ -125,78 +129,120 @@ impl Level {
 struct Style {
     levels: HashMap<usize, Level>,
     consecutive: bool,
+    bullets: bool,
 }
 
+impl Style {
+    fn start(&self, level: usize) -> u32 {
+        self.levels.get(&level).map_or(1, |l| l.start)
+    }
+}
+
+/// The numeric state of one list, including any later continuations.
+/// Use a separate state for each independent list and for the outline.
 #[derive(Default)]
-struct Counters {
-    values: Vec<(usize, u32)>,
+pub struct ListCounters {
+    first: Option<u32>,
+    deeper: Vec<(usize, u32)>,
+    last: Option<u32>,
 }
 
-impl Counters {
+impl ListCounters {
+    /// Restart this one-based level and discard its descendants.
+    pub fn reset(&mut self, level: usize) {
+        if level <= 1 {
+            self.first = None;
+            self.last = None;
+            self.deeper.clear();
+        } else {
+            self.deeper
+                .truncate(self.deeper.partition_point(|&(i, _)| i < level));
+        }
+    }
+
+    /// The current counter at the given one-based level, if visited.
+    #[must_use]
+    pub fn value(&self, level: usize) -> Option<u32> {
+        if level == 1 {
+            return self.first;
+        }
+        let i = self.deeper.binary_search_by_key(&level, |&(i, _)| i).ok()?;
+        Some(self.deeper[i].1)
+    }
+
     fn advance(&mut self, style: &Style, level: usize, start: Option<u32>) {
-        let index = if style.consecutive { 0 } else { level - 1 };
-        // Keep only visited levels. A numbered paragraph can jump directly
-        // to a high level without creating hundreds of ancestor counters.
-        let at = self.values.partition_point(|&(i, _)| i < index);
+        let previous = if style.consecutive {
+            self.last
+        } else {
+            self.value(level)
+        };
         let next = start
-            .or_else(|| {
-                self.values
-                    .get(at)
-                    .filter(|(i, _)| *i == index)?
-                    .1
-                    .checked_add(1)
-            })
-            .unwrap_or_else(|| style.levels.get(&level).map_or(1, |l| l.start));
-        self.values.truncate(at);
-        self.values.push((index, next));
+            .or_else(|| previous?.checked_add(1))
+            .unwrap_or_else(|| style.start(level));
+        // A skipped level supplies an implicit parent. Do not allocate
+        // counters for every possible level in a numbered paragraph.
+        if level == 1 {
+            self.first = Some(next);
+            self.deeper.clear();
+        } else {
+            self.first.get_or_insert_with(|| style.start(1));
+            self.reset(level);
+            self.deeper.push((level, next));
+        }
+        self.last = Some(next);
     }
 
     fn label(&self, style: &Style, level: usize, block_index: usize) -> Option<ListLabel> {
-        let current = style.levels.get(&level)?;
-        let mut text = current.prefix.clone();
-        if current.bullet {
-            text.push_str(&current.format);
-        } else {
-            let first = if style.consecutive {
-                level
-            } else {
-                level.saturating_sub(current.display.max(1)) + 1
-            };
-            let mut separator = "";
-            for i in first..=level {
-                let Some(part) = style.levels.get(&i) else {
-                    continue;
-                };
-                if part.bullet || part.format.is_empty() {
-                    continue;
+        let current = style.levels.get(&level);
+        let mut text = String::new();
+        let bullet = current.map_or(style.bullets, |l| l.bullet);
+        if bullet {
+            text.push_str(current.map_or("•", |l| l.format.as_str()));
+        } else if let Some(current) = current {
+            text.reserve(current.prefix.len() + current.suffix.len() + 12);
+            text.push_str(&current.prefix);
+            if !current.format.is_empty() {
+                let first = level.saturating_sub(current.display.max(1)) + 1;
+                let mut separator = "";
+                for i in first..=level {
+                    let Some(part) = style.levels.get(&i) else {
+                        continue;
+                    };
+                    if part.format.is_empty() {
+                        continue;
+                    }
+                    text.push_str(separator);
+                    if !part.bullet {
+                        number(
+                            &mut text,
+                            self.value(i).unwrap_or(part.start),
+                            &part.format,
+                            part.sync,
+                        )?;
+                    }
+                    if text.len() > crate::list_style::MAX_VALUE {
+                        return None;
+                    }
+                    separator = ".";
                 }
-                text.push_str(separator);
-                let index = if style.consecutive { 0 } else { i - 1 };
-                let value = self
-                    .values
-                    .binary_search_by_key(&index, |&(j, _)| j)
-                    .map_or(part.start, |at| self.values[at].1);
-                number(&mut text, value, &part.format, part.sync)?;
-                if text.len() > crate::list_style::MAX_VALUE {
-                    return None;
-                }
-                separator = ".";
             }
+            text.push_str(&current.suffix);
+        } else {
+            write!(text, "{}.", self.value(level)?).ok()?;
         }
-        text.push_str(&current.suffix);
         (!text.trim().is_empty()).then_some(ListLabel {
             block_index,
             level,
             text,
-            bullet: current.bullet,
+            bullet,
         })
     }
 }
 
 fn number(out: &mut String, mut n: u32, format: &str, sync: bool) -> Option<()> {
     match format {
-        "1" => write!(out, "{n}").ok()?,
-        "A" | "a" if n > 0 => {
+        _ if n == 0 => out.push('0'),
+        "A" | "a" => {
             let base = format.as_bytes()[0];
             if sync {
                 let repeats = (n - 1) / 26 + 1;
@@ -219,7 +265,10 @@ fn number(out: &mut String, mut n: u32, format: &str, sync: bool) -> Option<()> 
                 out.push_str(std::str::from_utf8(&digits[pos..]).ok()?);
             }
         },
-        "I" | "i" if (1..=3999).contains(&n) => {
+        "I" | "i" => {
+            if n / 1000 > crate::list_style::MAX_VALUE as u32 {
+                return None;
+            }
             let start = out.len();
             for (value, digit) in [
                 (1000, "M"),
@@ -245,7 +294,7 @@ fn number(out: &mut String, mut n: u32, format: &str, sync: bool) -> Option<()> 
                 out[start..].make_ascii_lowercase();
             }
         },
-        _ => return None,
+        _ => write!(out, "{n}").ok()?,
     }
     Some(())
 }
@@ -260,31 +309,79 @@ fn valid_level(v: Option<String>) -> Option<usize> {
         .filter(|i| (1..=usize::from(crate::list_style::MAX_LEVEL)).contains(i))
 }
 
+#[derive(Clone, Copy)]
 struct Active {
     depth: usize,
     style: usize,
     instance: usize,
     level: usize,
-    item: Option<(usize, Option<u32>)>,
+    item: Option<(usize, Option<u32>, usize)>,
 }
 
 #[derive(Default)]
-pub(crate) struct Numbering<'a> {
+struct Story {
+    headings: ListCounters,
+    // Slot zero is reused by anonymous top-level lists. Only sequences
+    // addressable through an ID need to outlive the next unrelated list.
+    instances: Vec<ListCounters>,
+    ids: HashMap<Box<str>, usize>,
+    previous: Option<(usize, usize)>,
+    active: Vec<Active>,
+    header: Option<usize>,
+}
+
+#[derive(Default)]
+struct ListAttrs<'a> {
+    style: Option<std::borrow::Cow<'a, str>>,
+    id: Option<std::borrow::Cow<'a, str>>,
+    reference: Option<std::borrow::Cow<'a, str>>,
+    resume: Option<bool>,
+}
+
+impl<'a> ListAttrs<'a> {
+    fn read(r: &impl TextAttributeResolver, e: &'a BytesStart<'_>, numbered: bool) -> Self {
+        let mut attrs = Self::default();
+        for a in e.attributes().with_checks(false).flatten() {
+            let Ok((ResolveResult::Bound(ns), key)) = r.resolve_attribute(a.key) else {
+                continue;
+            };
+            let value = || {
+                a.decoded_and_normalized_value(XmlVersion::Implicit1_0, r.decoder())
+                    .ok()
+                    .filter(|v| v.len() <= crate::list_style::MAX_VALUE)
+            };
+            match (ns.as_ref(), key.as_ref()) {
+                (TEXT_NAMESPACE, b"style-name") => attrs.style = value(),
+                (XML_NAMESPACE, b"id") if !numbered => attrs.id = value(),
+                (TEXT_NAMESPACE, b"list-id") if numbered => attrs.id = value(),
+                (TEXT_NAMESPACE, b"continue-list") => attrs.reference = value(),
+                (TEXT_NAMESPACE, b"continue-numbering") => {
+                    attrs.resume = value().map(|v| matches!(v.as_ref(), "true" | "1"))
+                },
+                _ => {},
+            }
+        }
+        attrs
+    }
+}
+
+/// Numbered and bulleted level definitions from ODT style declarations.
+/// A style can be applied to multiple independent sequences.
+#[derive(Default)]
+pub struct ListStyles<'a> {
     roots: Vec<NsReader<&'a [u8]>>,
     pending: HashMap<usize, (usize, &'a str)>,
     styles: Vec<Style>,
     names: HashMap<String, usize>,
     unnumbered: HashSet<String>,
     outline: Option<usize>,
-    headings: Counters,
-    instances: Vec<Counters>,
-    ids: HashMap<String, usize>,
-    last: HashMap<usize, usize>,
-    active: Vec<Active>,
+    default_list: Option<usize>,
 }
 
-impl<'a> Numbering<'a> {
-    pub(crate) fn new(content: &'a str, styles: Option<&'a str>) -> Self {
+impl<'a> ListStyles<'a> {
+    /// Read the list styles used by a flat or packaged text document.
+    #[must_use]
+    pub fn from_xml(content: &'a str, styles: Option<&'a str>) -> Self {
         let mut this = Self::default();
         if content.contains("list-item")
             || content.contains("numbered-paragraph")
@@ -294,6 +391,11 @@ impl<'a> Numbering<'a> {
                 this.definitions(xml);
             }
             this.definitions(content);
+            // Writer defaults a list with a missing style to bullets.
+            // Standalone text fragments have no style context.
+            if styles.is_some() || !this.styles.is_empty() || content.contains(":styles") {
+                this.fallback();
+            }
         }
         this
     }
@@ -433,6 +535,15 @@ impl<'a> Numbering<'a> {
         {
             return false;
         }
+        // An end tag may have whitespace before its closing bracket.
+        // Check every candidate before installing any pending definitions.
+        for closing in [b"</text:list-style".as_slice(), b"</text:outline-style"] {
+            if find_iter(part.as_bytes(), closing)
+                .any(|at| part.as_bytes().get(at + closing.len()) != Some(&b'>'))
+            {
+                return false;
+            }
+        }
         let read = |offset| match quick_xml::Reader::from_str(&part[offset..]).read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) => Some(e),
             _ => None,
@@ -527,13 +638,95 @@ impl<'a> Numbering<'a> {
         self.pending.remove(&id);
     }
 
+    fn fallback(&mut self) -> usize {
+        *self.default_list.get_or_insert_with(|| {
+            self.styles.push(Style {
+                bullets: true,
+                ..Default::default()
+            });
+            self.styles.len() - 1
+        })
+    }
+
+    /// Advance one numbered block. A missing style name selects the outline.
+    /// Returns no marker for an unnumbered level or an unavailable outline.
+    pub fn advance(
+        &mut self,
+        counters: &mut ListCounters,
+        name: Option<&str>,
+        level: usize,
+        start: Option<u32>,
+        block_index: usize,
+    ) -> Option<ListLabel> {
+        if !(1..=usize::from(crate::list_style::MAX_LEVEL)).contains(&level) {
+            return None;
+        }
+        let id = match name {
+            Some(name) => self
+                .names
+                .get(name)
+                .copied()
+                .unwrap_or_else(|| self.fallback()),
+            None => self.outline?,
+        };
+        self.next(counters, id, level, start, block_index)
+    }
+
+    fn next(
+        &mut self,
+        counters: &mut ListCounters,
+        id: usize,
+        level: usize,
+        start: Option<u32>,
+        block_index: usize,
+    ) -> Option<ListLabel> {
+        // Writer continues the tenth counter for deeper list items.
+        // Keep the actual nesting depth available to structural callers.
+        let display_level = level.min(10);
+        self.resolve(id, display_level);
+        let style = &self.styles[id];
+        counters.advance(style, display_level, start);
+        let mut label = counters.label(style, display_level, block_index)?;
+        label.level = level;
+        Some(label)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Numbering<'a> {
+    catalog: ListStyles<'a>,
+    story: Story,
+    suspended: Vec<(usize, Story)>,
+}
+
+impl<'a> Numbering<'a> {
+    pub(crate) fn new(content: &'a str, styles: Option<&'a str>) -> Self {
+        Self {
+            catalog: ListStyles::from_xml(content, styles),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn enter_story(&mut self, depth: usize) {
+        self.suspended
+            .push((depth, std::mem::take(&mut self.story)));
+    }
+
     pub(crate) fn end(&mut self, depth: usize) {
-        if let Some(a) = self.active.last_mut() {
+        if let Some(a) = self.story.active.last_mut() {
             if a.depth == depth {
-                self.active.pop();
-            } else if a.item.is_some_and(|(d, _)| d == depth) {
+                self.story.active.pop();
+            } else if a.item.is_some_and(|(d, _, _)| d == depth) {
                 a.item = None;
             }
+        }
+        if self.story.header == Some(depth) {
+            self.story.header = None;
+        }
+        if self.suspended.last().is_some_and(|(d, _)| *d == depth)
+            && let Some((_, outer)) = self.suspended.pop()
+        {
+            self.story = outer;
         }
     }
 
@@ -549,10 +742,13 @@ impl<'a> Numbering<'a> {
         match e.local_name().as_ref() {
             b"list" | b"numbered-paragraph" => {
                 let numbered = e.local_name().as_ref() == b"numbered-paragraph";
+                let attrs = ListAttrs::read(r, e, numbered);
                 let parent = self
+                    .story
                     .active
                     .last()
-                    .filter(|p| !numbered && p.depth + 2 == depth);
+                    .filter(|p| !numbered && p.depth + 2 == depth)
+                    .copied();
                 let level = if numbered {
                     valid_level(t(b"level")).unwrap_or(1)
                 } else {
@@ -561,44 +757,73 @@ impl<'a> Numbering<'a> {
                 if level > usize::from(crate::list_style::MAX_LEVEL) {
                     return None;
                 }
-                if self.instances.len() >= super::MAX_TEXT_BLOCKS
-                    || self.ids.len() >= super::MAX_TEXT_BLOCKS
-                {
-                    return None;
-                }
-                let style = t(b"style-name")
-                    .and_then(|n| self.names.get(&n).copied())
-                    .or_else(|| parent.map(|p| p.style))?;
-                let id = if numbered {
-                    t(b"list-id")
+                let style = attrs
+                    .style
+                    .as_deref()
+                    .and_then(|name| self.catalog.names.get(name).copied())
+                    .or_else(|| parent.map(|p| p.style));
+                let style = if let Some(style) = style {
+                    style
                 } else {
-                    attr(r, e, XML_NAMESPACE, b"id")
+                    self.story.previous = None;
+                    self.catalog.default_list?
                 };
-                let previous = if numbered {
-                    id.as_deref().and_then(|v| self.ids.get(v))
+                let story = &mut self.story;
+                let reference = if numbered {
+                    attrs.id.as_deref()
                 } else {
-                    t(b"continue-list").and_then(|v| self.ids.get(v.trim_start_matches('#')))
+                    attrs.reference.as_deref()
                 };
-                let instance = previous
-                    .copied()
-                    .or_else(|| parent.map(|p| p.instance))
-                    .or_else(|| {
-                        yes(t(b"continue-numbering"))
-                            .then(|| self.last.get(&style).copied())
-                            .flatten()
-                    })
-                    .unwrap_or_else(|| {
-                        self.instances.push(Counters::default());
-                        self.instances.len() - 1
+                let previous = if attrs.resume == Some(false) {
+                    None
+                } else {
+                    reference.and_then(|v| story.ids.get(v.trim_start_matches('#')).copied())
+                };
+                let instance = if let Some(parent) = parent {
+                    let i = parent.instance;
+                    if attrs.resume != Some(true) {
+                        story.instances[i].reset(level);
+                    }
+                    i
+                } else {
+                    if story.instances.is_empty() {
+                        story.instances.push(ListCounters::default());
+                    }
+                    let continued = previous.or_else(|| {
+                        story
+                            .previous
+                            .filter(|(prev, _)| {
+                                *prev == style && attrs.resume == Some(true) && reference.is_none()
+                            })
+                            .map(|(_, index)| index)
                     });
-                if let Some(id) = id {
-                    self.ids.insert(id, instance);
+                    let i = if continued == Some(0)
+                        && attrs.id.is_some()
+                        && story.ids.len() < super::MAX_TEXT_BLOCKS
+                    {
+                        let promoted = std::mem::take(&mut story.instances[0]);
+                        story.instances.push(promoted);
+                        story.instances.len() - 1
+                    } else if let Some(i) = continued {
+                        i
+                    } else if attrs.id.is_some() && story.ids.len() < super::MAX_TEXT_BLOCKS {
+                        story.instances.push(ListCounters::default());
+                        story.instances.len() - 1
+                    } else {
+                        story.instances[0].reset(1);
+                        0
+                    };
+                    story.previous = Some((style, i));
+                    i
+                };
+                if let Some(id) = attrs.id
+                    && instance != 0
+                    && story.ids.len() < super::MAX_TEXT_BLOCKS
+                {
+                    story.ids.insert(id.into_owned().into_boxed_str(), instance);
                 }
-                if parent.is_none() {
-                    self.last.insert(style, instance);
-                }
-                let item = numbered.then(|| (depth, start()));
-                self.active.push(Active {
+                let item = numbered.then(|| (depth, start(), style));
+                story.active.push(Active {
                     depth,
                     style,
                     instance,
@@ -606,40 +831,57 @@ impl<'a> Numbering<'a> {
                     item,
                 });
             },
+            b"list-header" => {
+                self.story.header.get_or_insert(depth);
+            },
+            b"note-body" => self.enter_story(depth),
             b"list-item" => {
-                let a = self.active.last_mut().filter(|p| p.depth + 1 == depth)?;
-                a.item = Some((depth, start()));
+                let a = self
+                    .story
+                    .active
+                    .last_mut()
+                    .filter(|p| p.depth + 1 == depth)?;
+                let style = t(b"style-override")
+                    .and_then(|name| self.catalog.names.get(&name).copied())
+                    .unwrap_or(a.style);
+                a.item = Some((depth, start(), style));
             },
             b"p" | b"h" => {
-                if let Some(a) = self.active.last_mut()
-                    && let Some((d, start)) = a.item
+                if let Some(a) = self.story.active.last_mut()
+                    && let Some((d, start, style_id)) = a.item
                     && d + 1 == depth
                 {
                     a.item = None;
-                    let (style_id, level, instance) = (a.style, a.level, a.instance);
-                    self.resolve(style_id, level);
-                    let style = &self.styles[style_id];
-                    let counters = &mut self.instances[instance];
-                    counters.advance(style, level, start);
-                    return counters.label(style, level, block);
+                    let (level, instance) = (a.level, a.instance);
+                    return self.catalog.next(
+                        &mut self.story.instances[instance],
+                        style_id,
+                        level,
+                        start,
+                        block,
+                    );
                 }
-                if e.local_name().as_ref() == b"h" {
-                    let outline = self.outline?;
+                if e.local_name().as_ref() == b"h" && self.story.header.is_none() {
+                    let outline = self.catalog.outline?;
                     let level = valid_level(t(b"outline-level"))?;
-                    self.resolve(outline, level);
-                    let style = &self.styles[outline];
                     if yes(t(b"is-list-header"))
-                        || t(b"style-name").is_some_and(|name| self.unnumbered.contains(&name))
+                        || t(b"style-name")
+                            .is_some_and(|name| self.catalog.unnumbered.contains(&name))
                     {
                         return None;
                     }
                     let restart = if yes(t(b"restart-numbering")) {
-                        Some(start().unwrap_or(1))
+                        Some(start().unwrap_or(0))
                     } else {
                         None
                     };
-                    self.headings.advance(style, level, restart);
-                    return self.headings.label(style, level, block);
+                    return self.catalog.next(
+                        &mut self.story.headings,
+                        outline,
+                        level,
+                        restart,
+                        block,
+                    );
                 }
             },
             _ => {},

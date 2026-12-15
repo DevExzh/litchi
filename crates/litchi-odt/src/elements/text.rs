@@ -21,8 +21,8 @@ use quick_xml::reader::{NsReader, Reader};
 use std::{collections::VecDeque, io::Write};
 
 pub use codec::Elements;
-pub use labels::ListLabel;
 pub(crate) use labels::Numbering;
+pub use labels::{ListCounters, ListLabel, ListStyles};
 pub use model::{Block, Kind, LinkActuate, LinkShow};
 pub use values::ValueStyles;
 pub(crate) use values::display_source;
@@ -2480,6 +2480,9 @@ fn displayed_text_blocks(
                             )
                         })
                 {
+                    if element.local_name().as_ref() == b"text-box" {
+                        numbering.enter_story(document_depth);
+                    }
                     frames.enter(element, document_depth, active.len());
                 }
                 if tracked_changes_depth > 0 {
@@ -3030,6 +3033,9 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                             )
                         })
                 {
+                    if element.local_name().as_ref() == b"text-box" {
+                        numbering.enter_story(document_depth);
+                    }
                     frames.enter(element, document_depth, active.len());
                 }
                 if tracked_changes_depth > 0 {

@@ -34,6 +34,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
     let mut body_depth = None;
     let mut root_is_text = false;
     let mut content_root = false;
+    let mut closing = "";
     let mut root_namespace_attributes = Vec::new();
     let mut text_start = None;
     let mut text_end = None;
@@ -71,8 +72,18 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
                 let namespace = reader.resolver().resolve_element(element.name()).0;
                 if depth == 1 {
                     root_is_text = office_name(&namespace, &element, b"text");
-                    content_root = element.name().as_ref() == b"office:document-content"
-                        && office_name(&namespace, &element, b"document-content");
+                    closing = match element.name().as_ref() {
+                        b"office:document-content"
+                            if office_name(&namespace, &element, b"document-content") =>
+                        {
+                            "</office:body></office:document-content>"
+                        },
+                        b"office:document" if office_name(&namespace, &element, b"document") => {
+                            "</office:body></office:document>"
+                        },
+                        _ => "",
+                    };
+                    content_root = !closing.is_empty();
                     root_namespace_attributes = namespace_attributes(&element)?;
                 }
                 if office_name(&namespace, &element, b"body") {
@@ -88,8 +99,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
                     if content_root
                         && depth == 3
                         && element.name().as_ref() == b"office:text"
-                        && let Some(body) =
-                            xml.strip_suffix("</office:body></office:document-content>")
+                        && let Some(body) = xml.trim_end().strip_suffix(closing)
                         && body.ends_with("</office:text>")
                     {
                         text_start = Some(event_start);

@@ -134,6 +134,7 @@ impl Parser {
         // Depth tracking to avoid parsing nested elements when inside a parent element
         let mut table_depth = 0;
         let mut list_depth = 0;
+        let mut expanded = 0usize;
         let mut document_depth = 0usize;
         // Whether each open start tag pushed an entry onto `element_stack`, so
         // that its end tag pops exactly that entry.
@@ -176,6 +177,11 @@ impl Parser {
                         && matches!(e.local_name().as_ref(), b"frame" | b"text-box")
                         && super::xml::is_bound(&namespace, super::xml::DRAW_NAMESPACE)
                     {
+                        if e.local_name().as_ref() == b"text-box"
+                            && let Some((numbering, _)) = &mut display
+                        {
+                            numbering.enter_story(document_depth);
+                        }
                         frames.enter(e, document_depth, element_stack.len());
                     }
                     let tag_name = canonical_element_name(
@@ -209,7 +215,9 @@ impl Parser {
                     let mut opens_foreign = false;
 
                     match tag_name.as_str() {
-                        "text:list" | "text:numbered-paragraph" if display.is_some() => {},
+                        "text:list" | "text:numbered-paragraph" if display.is_some() => {
+                            expanded += 1
+                        },
                         "text:p" if table_depth == 0 && list_depth == 0 => {
                             // Start a paragraph outside of tables and lists
                             let mut element = super::element::Element::try_new(&tag_name)?;
@@ -381,7 +389,9 @@ impl Parser {
                     )?;
 
                     match tag_name.as_str() {
-                        "text:list" | "text:numbered-paragraph" if display.is_some() => {},
+                        "text:list" | "text:numbered-paragraph" if display.is_some() => {
+                            expanded -= 1
+                        },
                         "text:p" if table_depth == 0 && list_depth == 0 => {
                             // Complete a top-level paragraph
                             let (tag, element) = element_stack.pop().ok_or_else(|| {
@@ -429,7 +439,15 @@ impl Parser {
                                 ));
                             }
                             let heading = Heading::from_element(element)?;
-                            fill_slot(&mut elements, &mut slots, OrderElement::Heading(heading))?;
+                            // A heading in an expanded list still has a usable
+                            // paragraph when its outline exceeds ATX heading levels.
+                            let block = if expanded != 0 && !matches!(heading.level(), Some(1..=6))
+                            {
+                                OrderElement::Paragraph(heading.try_into_paragraph()?)
+                            } else {
+                                OrderElement::Heading(heading)
+                            };
+                            fill_slot(&mut elements, &mut slots, block)?;
                         },
                         "table:table" if table_depth == 1 => {
                             // Complete a top-level table
