@@ -8,7 +8,7 @@
 //! in presentation order, each with the text of its placeholders and text
 //! boxes and of its notes page, and projects the OLE document properties.
 //! Character runs include font, size, bold, italics and underline.
-//! Pictures, embedded objects, drawings without text, masters
+//! Pictures, embedded objects, drawings without text
 //! and slide-show settings are not read. Nothing here writes: the exact
 //! source bytes are the only output ([`Presentation::to_bytes`]).
 //!
@@ -81,8 +81,8 @@ const DOCUMENT_STREAM: &[&str] = &["PowerPoint Document"];
 const HEADER_STREAM: &[&str] = &["Header"];
 /// The stream `PowerPoint` 95 writes beside its document stream.
 const PERSISTENT_STORAGE_DIRECTORY: &[&str] = &["PersistentStorage Directory"];
-/// The storage of a dual-format file's `PowerPoint` 97 copy.
-const DUAL_STORAGE: &[&str] = &["PP97_DUALSTORAGE"];
+/// The document stream of a dual-format file's `PowerPoint` 97 copy.
+const DUAL_DOCUMENT: &[&str] = &["PP97_DUALSTORAGE", "PowerPoint Document"];
 /// The property-set stream whose code page the text is decoded with.
 const SUMMARY_INFORMATION: &[&str] = &["\u{5}SummaryInformation"];
 /// The product name the `Header` stream opens with.
@@ -207,6 +207,20 @@ impl ShapeText {
         self.placement
     }
 
+    /// The placeholder role as displayed by the presentation adapter.
+    /// Text boxes have no placeholder role.
+    #[must_use]
+    pub const fn placeholder_name(&self) -> Option<&'static str> {
+        match (self.role, self.placement) {
+            (TextRole::TextBox, _) => None,
+            (_, Some(3 | CENTRE_TITLE)) => Some("CenterTitle"),
+            (_, Some(10 | 16)) => Some("SubTitle"),
+            (_, Some(5 | 14)) => Some("NotesBody"),
+            (TextRole::Title, _) => Some("Title"),
+            (TextRole::Body, _) => Some("Body"),
+        }
+    }
+
     /// The shape's rectangle, when the shape records one.
     #[must_use]
     pub const fn bounds(&self) -> Option<Bounds> {
@@ -230,6 +244,34 @@ impl ShapeText {
     /// The paragraphs of the text.
     pub fn paragraphs(&self) -> impl Iterator<Item = &str> {
         self.text.split('\n')
+    }
+}
+
+/// A master page. Master prompts and fields are kept separate from slide text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Master {
+    pub(crate) kind: crate::master::Kind,
+    pub(crate) texts: Vec<ShapeText>,
+    pub(crate) shape_count: usize,
+}
+
+impl Master {
+    /// The page's role in the presentation.
+    #[must_use]
+    pub const fn kind(&self) -> crate::master::Kind {
+        self.kind
+    }
+
+    /// The text shapes on this master, including placeholder prompts.
+    #[must_use]
+    pub fn texts(&self) -> &[ShapeText] {
+        &self.texts
+    }
+
+    /// Number of shapes, including non-text shapes.
+    #[must_use]
+    pub const fn shape_count(&self) -> usize {
+        self.shape_count
     }
 }
 
@@ -320,6 +362,7 @@ struct Inner {
     version: Version,
     slide_size: SlideSize,
     slides: Vec<Slide>,
+    masters: Vec<Master>,
     pictures: usize,
     embedded_objects: usize,
     metadata: Metadata,
@@ -504,14 +547,14 @@ impl Presentation {
 
     /// Whether `shared` holds a `PowerPoint` 95 presentation: a root
     /// `PowerPoint Document` stream beside `Header` and `PersistentStorage
-    /// Directory` streams, no `PP97_DUALSTORAGE` storage, and a document
+    /// Directory` streams, no `PP97_DUALSTORAGE` document, and a document
     /// stream that opens with a root record spanning it.
     #[must_use]
     pub fn is_powerpoint95(shared: &SharedOleFile) -> bool {
         let layout = [DOCUMENT_STREAM, HEADER_STREAM, PERSISTENT_STORAGE_DIRECTORY]
             .iter()
             .all(|path| shared.stream_len(path).is_ok())
-            && !(shared.exists(DUAL_STORAGE) && shared.stream_len(DUAL_STORAGE).is_err());
+            && !shared.exists(DUAL_DOCUMENT);
         if !layout {
             return false;
         }
@@ -621,6 +664,7 @@ impl Presentation {
                 version,
                 slide_size: deck.slide_size,
                 slides: deck.slides,
+                masters: deck.masters,
                 pictures: deck.pictures,
                 embedded_objects,
                 metadata,
@@ -645,6 +689,12 @@ impl Presentation {
     #[must_use]
     pub fn slides(&self) -> &[Slide] {
         &self.inner.slides
+    }
+
+    /// Master pages, kept apart from the slides in presentation order.
+    #[must_use]
+    pub fn masters(&self) -> &[Master] {
+        &self.inner.masters
     }
 
     /// The number of slides.
@@ -764,7 +814,7 @@ fn ole_is_powerpoint95(ole: &mut OleFile<Cursor<Vec<u8>>>) -> bool {
     let layout = [DOCUMENT_STREAM, HEADER_STREAM, PERSISTENT_STORAGE_DIRECTORY]
         .iter()
         .all(|path| ole.stream_len(path).is_ok())
-        && !ole.directory_exists(DUAL_STORAGE);
+        && !ole.exists(DUAL_DOCUMENT);
     if !layout {
         return false;
     }
@@ -850,7 +900,9 @@ fn count_root_storages(shared: &SharedOleFile) -> usize {
         &[],
         shared.directory_entry_count(),
         |entry| {
-            if entry.entry_type == litchi_cfb::consts::STGTY_STORAGE {
+            if entry.entry_type == litchi_cfb::consts::STGTY_STORAGE
+                && !entry.name.eq_ignore_ascii_case("PP97_DUALSTORAGE")
+            {
                 count += 1;
             }
             Ok(())
@@ -908,6 +960,7 @@ impl Decoder {
 pub(crate) struct Deck {
     pub(crate) slide_size: SlideSize,
     pub(crate) slides: Vec<Slide>,
+    pub(crate) masters: Vec<Master>,
     pub(crate) pictures: usize,
 }
 
@@ -994,11 +1047,56 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
             "the slide list count does not match its slides",
         ));
     }
+    let masters = read_masters(walk, &children, text)?;
     Ok(Deck {
+        masters,
         slide_size,
         slides,
         pictures,
     })
+}
+
+fn read_masters<'a>(
+    walk: &mut Walk<'a>,
+    children: &[Record<'a>],
+    decoder: &mut Decoder,
+) -> Result<Vec<Master>> {
+    use crate::master::Kind;
+    let mut masters = Vec::new();
+    let mut read = |walk: &mut Walk<'a>, record: &Record<'a>, depth, kind| -> Result<()> {
+        let mut page = Page::default();
+        for child in walk.children(record, depth)? {
+            if child.record_type == records::DRAWING {
+                page.read_drawing(walk, &child, depth + 1, decoder)?;
+            }
+        }
+        masters
+            .try_reserve(1)
+            .map_err(|_| Error::AllocationFailed("PowerPoint masters"))?;
+        masters.push(Master {
+            kind,
+            texts: page.texts,
+            shape_count: page.shapes,
+        });
+        Ok(())
+    };
+    for child in children {
+        match (child.record_type, child.reference) {
+            (records::LIST, 11) => {
+                for entry in walk.children(child, 3)? {
+                    match entry.record_type {
+                        records::MAIN_MASTER => read(walk, &entry, 4, Kind::Main)?,
+                        records::SLIDE => read(walk, &entry, 4, Kind::Title)?,
+                        _ => {},
+                    }
+                }
+            },
+            (records::NOTES, 39) => read(walk, child, 3, Kind::Notes)?,
+            (records::HANDOUT, 27) => read(walk, child, 3, Kind::Handout)?,
+            _ => {},
+        }
+    }
+    Ok(masters)
 }
 
 fn read_slide<'a>(
@@ -1103,7 +1201,7 @@ fn read_shape_text<'a>(
         })
         .flatten();
     let role = match (shape.record_type, placement) {
-        (records::PLACEHOLDER, Some(TITLE | CENTRE_TITLE)) => TextRole::Title,
+        (records::PLACEHOLDER, Some(1 | 3 | TITLE | CENTRE_TITLE)) => TextRole::Title,
         (records::PLACEHOLDER, _) => TextRole::Body,
         _ => TextRole::TextBox,
     };

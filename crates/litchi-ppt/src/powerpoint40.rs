@@ -15,7 +15,7 @@
 //! pictures and embedded objects, and the OLE document properties are read
 //! too. Character runs include font, size, bold, italics and underline.
 //! Pictures, embedded objects, drawings without text,
-//! masters and slide-show settings are not. Nothing here writes: the exact
+//! and slide-show settings are not. Nothing here writes: the exact
 //! source bytes are the only output ([`Presentation::to_bytes`]).
 //!
 //! ```rust,no_run
@@ -122,7 +122,7 @@
 pub(crate) mod symbols;
 
 pub use crate::powerpoint95::{
-    Bounds, CharacterRun, Presentation, ShapeText, Slide, SlideSize, TextRole, Version,
+    Bounds, CharacterRun, Master, Presentation, ShapeText, Slide, SlideSize, TextRole, Version,
 };
 
 use crate::package::{Error, Result, SourceLimitKind, SourceLimits};
@@ -437,11 +437,47 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
             shape_count: page.shapes,
         });
     }
+    let masters = read_masters(&mut objects, root, text)?;
     Ok(Deck {
+        masters,
         slide_size,
         slides,
         pictures,
     })
+}
+
+/// The main master owns the slide drawing and its notes drawing.
+/// The handout uses the portrait drawing slot of a separate page.
+fn read_masters(
+    objects: &mut Objects<'_>,
+    root: &[u8],
+    decoder: &mut Decoder,
+) -> Result<Vec<Master>> {
+    use crate::master::Kind;
+    let mut masters = Vec::new();
+    for (at, slot, kind) in [
+        (42, 8, Kind::Main),
+        (42, 12, Kind::Notes),
+        (46, 12, Kind::Handout),
+    ] {
+        let Some(id) = objects.order.u32(root, at).filter(|id| *id != 0) else {
+            continue;
+        };
+        let master = objects.get(id, "document master")?;
+        let drawing = objects
+            .order
+            .u32(master, slot)
+            .ok_or_else(|| corrupt("master ends before its drawing"))?;
+        if drawing != 0 {
+            let page = read_page(objects, drawing, decoder)?;
+            masters.push(Master {
+                kind,
+                texts: page.texts,
+                shape_count: page.shapes,
+            });
+        }
+    }
+    Ok(masters)
 }
 
 /// The font table has a reference count followed by each font's data.

@@ -262,7 +262,7 @@ fn a_powerpoint_97_presentation_is_not_read_here() {
 }
 
 #[test]
-fn a_dual_format_file_is_left_to_the_native_reader() {
+fn a_dual_storage_without_a_document_falls_back_to_the_root() {
     let document = document_stream(&[], 0);
     let mut writer = litchi_cfb::OleWriter::new();
     writer.create_storage(&["PP97_DUALSTORAGE"]).unwrap();
@@ -275,8 +275,12 @@ fn a_dual_format_file_is_left_to_the_native_reader() {
     }
     let mut output = std::io::Cursor::new(Vec::new());
     writer.write_to(&mut output).unwrap();
-    let error = Presentation::from_bytes(&output.into_inner()).unwrap_err();
-    assert!(matches!(error, Error::InvalidFormat(_)), "{error}");
+    let bytes = output.into_inner();
+    let deck = Presentation::from_bytes(&bytes).unwrap();
+    assert_eq!(deck.version().major(), 7);
+    assert_eq!(deck.embedded_object_count(), 0);
+    assert_eq!(deck.to_bytes().unwrap(), bytes);
+    assert!(Presentation::is_powerpoint95(deck.shared_ole_file()));
 }
 
 #[test]
