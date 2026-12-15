@@ -29,7 +29,7 @@ pub(super) struct EmbeddedImage {
     /// The title, when the source names the image.
     pub(super) title: Option<String>,
     /// The `data:` URI, or `None` for the alternative-text placeholder.
-    data_uri: Option<Rc<str>>,
+    data_uri: Option<Rc<String>>,
 }
 
 #[cfg(any(feature = "doc", feature = "docx"))]
@@ -103,7 +103,7 @@ pub(super) struct ImageBudget {
     remaining: Cell<u64>,
     /// The `data:` URIs already encoded, by the length and two keyed
     /// hashes of their source bytes.
-    uris: RefCell<HashMap<(usize, u64, u64), Rc<str>>>,
+    uris: RefCell<HashMap<(usize, u64, u64), Rc<String>>>,
     hashers: (RandomState, RandomState),
 }
 
@@ -167,7 +167,7 @@ impl ImageBudget {
                 if data_uri_len(mime, bytes.len()) > self.remaining.get() {
                     return EmbeddedImage::placeholder(alt);
                 }
-                let uri: Rc<str> = data_uri(mime, &bytes).into();
+                let uri = Rc::new(data_uri(mime, &bytes));
                 self.uris.borrow_mut().insert(key, Rc::clone(&uri));
                 uri
             },

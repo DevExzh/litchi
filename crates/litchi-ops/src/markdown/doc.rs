@@ -206,11 +206,11 @@ impl<'d> DocContext<'d> {
     /// instruction runs past its paragraph mark is not shown after it, and
     /// its instruction is not shown before it. Word ends an instruction in
     /// its paragraph, so this only affects damaged field structures.
-    pub(super) fn project(
+    pub(super) fn project<'p>(
         &self,
-        paragraph: &litchi_doc::Paragraph,
-    ) -> Result<(Vec<litchi_doc::Run>, Vec<(usize, Piece)>)> {
-        let runs = paragraph.runs()?;
+        paragraph: &'p litchi_doc::Paragraph,
+    ) -> Result<(&'p [litchi_doc::Run], Vec<(usize, Piece)>)> {
+        let runs = paragraph.iter_runs().as_slice();
         let paragraph_end = paragraph.cp_range().map(litchi_doc::CpRange::end);
         let mut output: Vec<(usize, Held)> = Vec::new();
         let mut stack: Vec<Frame<'_>> = Vec::new();
