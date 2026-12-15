@@ -139,3 +139,41 @@ fn blank_document_dump_reports_retained_groups_and_only_emits_replayable_command
     let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
     assert_eq!(replay.file().dump().unwrap().items(), dump.items());
 }
+
+#[test]
+fn ambiguous_definitions_and_decoy_destinations_refuse_every_setter() {
+    let before = source(
+        1252,
+        r"{\*\future{\field{\*\fldinst PAGE}}{\pict\pngblip 00}{\trowd\cellx900}}",
+    )
+    .replace(r"\sectd", r"\sectd\sectd");
+    let file = open_bytes(before.as_bytes().to_vec()).unwrap();
+    for &(path, key, value) in EDITS {
+        let error = file
+            .set(path, Props::new().with(Key::wire(key), value))
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            litchi_ops::Code::UnsupportedCapability,
+            "{key}: {error}"
+        );
+    }
+    assert_eq!(file.to_bytes().unwrap(), before.as_bytes());
+}
+
+#[test]
+fn a_late_refusal_discards_earlier_edits() {
+    let before = source(1252, "").replace(
+        r#"HYPERLINK "old""#,
+        r#"HYPERLINK "old"{\*\extra\bin3 {}x}"#,
+    );
+    let file = open_bytes(before.as_bytes().to_vec()).unwrap();
+    let error = file
+        .edit(|edit| {
+            edit.set(ROW, Props::new().with(Key::wire("header"), true))?;
+            edit.set(LINK, Props::new().with(Key::wire("url"), "new"))
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), before.as_bytes());
+}

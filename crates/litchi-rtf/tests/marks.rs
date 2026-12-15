@@ -352,3 +352,63 @@ fn opaque_instruction_content_cannot_be_rewritten() {
         assert_eq!(bytes(&package), before);
     }
 }
+
+#[test]
+fn layout_and_field_changes_share_a_durable_mark_patch() {
+    use litchi_rtf::edit::{HyperlinkPatch, RowPatch};
+    use litchi_rtf::table::TableCellVerticalAlignment;
+    let input = br#"{\rtf1\ansi\sectd\cols2\pard Start{\field{\*\fldinst HYPERLINK "old"}{\fldrslt label}}{\pict\pngblip\picw1\pich1 89504e470d0a1a0a0000000d49484452}end\par
+\trowd\cellx1440\cellx2880\pard\intbl One\cell Two\cell\row
+\pard Tail\par}"#;
+    let file = Package::from_bytes(input).unwrap();
+    let mut edit = file.edit();
+    edit.set_section_values(
+        0,
+        &[
+            SectionValue::ColumnSeparator(true),
+            SectionValue::PageStart(4),
+            SectionValue::Direction(litchi_rtf::TextDirection::RightToLeft),
+            SectionValue::PageNumberFormat(litchi_rtf::PageNumberFormat::UpperRoman),
+        ],
+    )
+    .unwrap();
+    edit.set_row_layout(
+        0,
+        0,
+        RowPatch {
+            header: Some(true),
+            keep_together: Some(true),
+            height: Some(720),
+        },
+    )
+    .unwrap();
+    edit.set_cell_alignment(0, 0, 1, TableCellVerticalAlignment::Bottom)
+        .unwrap();
+    edit.set_picture_extent(0, Some(2880), Some(1440)).unwrap();
+    edit.set_field_lock(0, true).unwrap();
+    edit.set_hyperlink(
+        0,
+        HyperlinkPatch {
+            url: Some("https://example.org"),
+            anchor: Some("Intro"),
+            tooltip: Some("Tips"),
+            target_frame: Some("_blank"),
+        },
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let limits = litchi_core::patch::PatchLimits::new(
+        litchi_core::patch::BlobLimits::new(0, 0, 0),
+        1024 * 1024,
+        8,
+        8,
+        64 * 1024,
+        256 * 1024,
+    );
+    let durable = commit.patch().to_durable(limits).unwrap();
+    let replayed = file.apply_durable(&durable).unwrap().into_package();
+    assert_eq!(bytes(&replayed), bytes(commit.package()));
+    assert!(bytes(&replayed).contains(r#"\pict\picwgoal2880\pichgoal1440\pngblip"#));
+    assert!(bytes(&replayed).contains(r#"\\o "Tips"}"#));
+    assert!(bytes(&replayed).contains(r#"\fldlock"#));
+}
