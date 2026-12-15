@@ -1050,7 +1050,7 @@ fn open_package_file(path: &Path) -> Result<(File, FileSnapshot)> {
 
 fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
     let _checked = archive_limits(limits)?;
-    let (mut file, before) = open_package_file(path)?;
+    let (file, before) = open_package_file(path)?;
     if before.len > limits.max_input_bytes {
         return Err(Error::LimitExceeded {
             kind: LimitKind::InputBytes,
@@ -1059,6 +1059,15 @@ fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
         });
     }
 
+    read_snapshot(path, file, before, limits.max_input_bytes)
+}
+
+fn read_snapshot(
+    path: &Path,
+    mut file: File,
+    before: FileSnapshot,
+    maximum: u64,
+) -> Result<Vec<u8>> {
     let capacity =
         usize::try_from(before.len).map_err(|_error| Error::Allocation { amount: usize::MAX })?;
     let mut bytes = Vec::new();
@@ -1066,14 +1075,14 @@ fn read_stable_package_file(path: &Path, limits: Limits) -> Result<Vec<u8>> {
         .try_reserve_exact(capacity)
         .map_err(|_error| Error::Allocation { amount: capacity })?;
     file.by_ref()
-        .take(limits.max_input_bytes.saturating_add(1))
+        .take(before.len.saturating_add(1))
         .read_to_end(&mut bytes)?;
     let observed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if observed > limits.max_input_bytes {
+    if observed > maximum {
         return Err(Error::LimitExceeded {
             kind: LimitKind::InputBytes,
             observed,
-            maximum: limits.max_input_bytes,
+            maximum,
         });
     }
 
@@ -1810,6 +1819,18 @@ fn directory(root: &Path, limits: Limits) -> Result<Option<Format>> {
     }
 }
 
+fn read_index_document(document_path: &Path, limits: Limits) -> Result<Vec<u8>> {
+    let (file, snapshot) = open_package_file(document_path)?;
+    let document_size = snapshot.len;
+    let limit = limits.max_input_bytes.min(limits.max_entry_size);
+    if document_size > limit {
+        return Err(Error::InvalidFormat(format!(
+            "iWork Document.iwa is {document_size} bytes, exceeding the {limit} byte limit"
+        )));
+    }
+    read_snapshot(document_path, file, snapshot, limit)
+}
+
 fn directory_outcome(index: &Path, limits: Limits) -> Result<Outcome> {
     let mut marks = Marks::default();
     let mut document = None;
@@ -1865,14 +1886,7 @@ fn directory_outcome(index: &Path, limits: Limits) -> Result<Outcome> {
             "iWork bundle index contains IWA components but no Document.iwa".to_owned(),
         ));
     };
-    let document_size = fs::metadata(&document_path)?.len();
-    if document_size > limits.max_input_bytes || document_size > limits.max_entry_size {
-        let limit = limits.max_input_bytes.min(limits.max_entry_size);
-        return Err(Error::InvalidFormat(format!(
-            "iWork Document.iwa is {document_size} bytes, exceeding the {limit} byte limit"
-        )));
-    }
-    let Some(format) = root_format(&fs::read(&document_path)?, limits)? else {
+    let Some(format) = root_format(&read_index_document(&document_path, limits)?, limits)? else {
         return Err(Error::InvalidFormat(
             "Document.iwa has no recognized iWork application root".to_owned(),
         ));
@@ -2978,6 +2992,43 @@ mod tests {
         invalid.set_position(4);
         assert_eq!(reader(&mut invalid, Limits::default()).unwrap(), None);
         assert_eq!(invalid.position(), 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_document_replaced_after_enumeration_is_not_followed() -> std::io::Result<()> {
+        let temp = Temp::new()?;
+        let document = temp.0.join("Document.iwa");
+        fs::write(&document, b"original")?;
+        let original = temp.0.join("moved");
+        fs::rename(&document, &original)?;
+        std::os::unix::fs::symlink(&original, &document)?;
+        assert!(read_index_document(&document, Limits::default()).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_document_does_not_wait_on_a_replacement_pipe() -> std::io::Result<()> {
+        let temp = Temp::new()?;
+        let document = temp.0.join("Document.iwa");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&document)
+                .status()?
+                .success()
+        );
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            send.send(read_index_document(&document, Limits::default()).is_err())
+                .unwrap();
+        });
+        assert!(
+            receive
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap()
+        );
+        Ok(())
     }
 
     #[test]
