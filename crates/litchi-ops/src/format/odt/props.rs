@@ -3,7 +3,9 @@
 use std::borrow::Cow;
 
 use litchi_core::Metadata;
-use litchi_odt::body::{Attribute, Kind as LeafKind, Node as LeafNode, Style};
+use litchi_odt::body::{
+    Attribute, Kind as LeafKind, Node as LeafNode, ParagraphProperties, Style, TextProperties,
+};
 
 use super::node::{Node, Target};
 use super::spec::Kind;
@@ -41,8 +43,36 @@ impl std::fmt::Debug for PartRef<'_> {
 }
 
 /// A leaf node with a `Debug` that omits authored content.
-#[derive(Clone, Copy)]
-pub(crate) struct LeafNodeRef<'a>(pub(crate) LeafNode<'a>);
+pub(crate) struct LeafNodeRef<'a> {
+    node: LeafNode<'a>,
+    local: Option<Box<LocalStyle<'a>>>,
+}
+
+// The property iterator visits every key. Resolve the automatic style once
+// per iterator and leave unstyled nodes free of property storage.
+struct LocalStyle<'a> {
+    text: TextProperties<'a>,
+    paragraph: ParagraphProperties<'a>,
+}
+
+impl<'a> LeafNodeRef<'a> {
+    fn new(node: LeafNode<'a>, kind: Kind) -> Self {
+        let local = match kind {
+            Kind::Paragraph | Kind::Heading | Kind::Run => node.automatic_style().map(|style| {
+                Box::new(LocalStyle {
+                    text: style.text_properties(),
+                    paragraph: if kind == Kind::Run {
+                        ParagraphProperties::default()
+                    } else {
+                        style.paragraph_properties()
+                    },
+                })
+            }),
+            _ => None,
+        };
+        Self { node, local }
+    }
+}
 
 impl std::fmt::Debug for LeafNodeRef<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -64,7 +94,7 @@ impl<'a> Props<'a> {
     pub(super) fn of(node: &Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
-                Some(leaf) => Self::Body(node.kind, LeafNodeRef(leaf)),
+                Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf, node.kind)),
                 None => Self::Empty,
             },
             Target::Style(style) => Self::Style(StyleRef(style)),
@@ -83,7 +113,7 @@ impl<'a> Props<'a> {
     /// The value at `index` of the kind's property table.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match self {
-            Self::Body(kind, leaf) => body_value(*kind, leaf.0, index),
+            Self::Body(kind, leaf) => body_value(*kind, leaf, index),
             Self::Style(style) => style_value(style.0, index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
@@ -159,8 +189,7 @@ fn count(value: usize) -> Value<'static> {
 }
 
 /// Character properties at `index` of the shared character block.
-fn character<'a>(leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
-    let properties = leaf.text_properties();
+fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<'a>> {
     match index {
         0 => properties.bold().map(Value::Bool),
         1 => properties.italic().map(Value::Bool),
@@ -176,17 +205,18 @@ fn character<'a>(leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
     }
 }
 
-fn body_value(kind: Kind, leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>> {
+fn body_value<'a>(kind: Kind, source: &LeafNodeRef<'a>, index: usize) -> Option<Value<'a>> {
+    let leaf = source.node;
     match kind {
-        Kind::Paragraph | Kind::Heading => paragraph_value(leaf, index),
+        Kind::Paragraph | Kind::Heading => paragraph_value(source, index),
         Kind::Run => match index {
             0 => leaf.text().ok().map(Value::Text),
             1 => text(leaf.common_style_name()),
-            2..=9 => character(leaf, index - 2),
-            10 => leaf.text_properties().superscript().map(Value::Bool),
-            11 => leaf.text_properties().subscript().map(Value::Bool),
-            12 => leaf.text_properties().caps().map(Value::Bool),
-            13 => leaf.text_properties().small_caps().map(Value::Bool),
+            2..=9 => character(&source.local.as_ref()?.text, index - 2),
+            10 => source.local.as_ref()?.text.superscript().map(Value::Bool),
+            11 => source.local.as_ref()?.text.subscript().map(Value::Bool),
+            12 => source.local.as_ref()?.text.caps().map(Value::Bool),
+            13 => source.local.as_ref()?.text.small_caps().map(Value::Bool),
             _ => None,
         },
         Kind::Hyperlink => match index {
@@ -288,25 +318,29 @@ fn body_value(kind: Kind, leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>>
     }
 }
 
-fn paragraph_value(leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>> {
-    let paragraph = || leaf.paragraph_properties();
+fn paragraph_value<'a>(source: &LeafNodeRef<'a>, index: usize) -> Option<Value<'a>> {
+    let leaf = source.node;
+    let style = match index {
+        0 => return leaf.text().ok().map(Value::Text),
+        1 => return text(leaf.common_style_name()),
+        20 => return int(leaf.attribute(Attribute::OutlineLevel)),
+        _ => source.local.as_ref()?,
+    };
+    let paragraph = &style.paragraph;
     match index {
-        0 => leaf.text().ok().map(Value::Text),
-        1 => text(leaf.common_style_name()),
-        2 => align(paragraph().align()),
-        3 => length(lexical(paragraph().space_before()).as_deref()),
-        4 => length(lexical(paragraph().space_after()).as_deref()),
-        5 => length(lexical(paragraph().indent()).as_deref()),
-        6 => length(lexical(paragraph().right_indent()).as_deref()),
-        7 => length(lexical(paragraph().first_line_indent()).as_deref()),
-        8 => paragraph()
+        2 => align(paragraph.align()),
+        3 => length(lexical(paragraph.space_before()).as_deref()),
+        4 => length(lexical(paragraph.space_after()).as_deref()),
+        5 => length(lexical(paragraph.indent()).as_deref()),
+        6 => length(lexical(paragraph.right_indent()).as_deref()),
+        7 => length(lexical(paragraph.first_line_indent()).as_deref()),
+        8 => paragraph
             .line_height()
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
-        9 => paragraph().keep_next().map(Value::Bool),
-        10 => paragraph().page_break_before().map(Value::Bool),
-        11 => rgb(paragraph().shading()),
-        12..=19 => character(leaf, index - 12),
-        20 => int(leaf.attribute(Attribute::OutlineLevel)),
+        9 => paragraph.keep_next().map(Value::Bool),
+        10 => paragraph.page_break_before().map(Value::Bool),
+        11 => rgb(paragraph.shading()),
+        12..=19 => character(&style.text, index - 12),
         _ => None,
     }
 }

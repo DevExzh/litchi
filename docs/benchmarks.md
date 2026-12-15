@@ -101,7 +101,8 @@ Compare packaged and flat OpenDocument reads at 1,000 and 10,000 numeric
 cells, text boxes or paragraphs. The generator creates ten cells per row and
 twenty text boxes per slide. Each sample opens a fresh input, either alone or
 followed by text extraction, Markdown, metadata, a full query or an unchanged
-save. Additional ODS and FODS inputs end prematurely or contain a misplaced
+save. The `query_json` case also serializes all matched node views into a JSON
+array. Additional ODS and FODS inputs end prematurely or contain a misplaced
 body after 120,000 cells. Use a Criterion filter such as `-- large/fods/query`
 or `-- large/ods/truncated` to select a workload.
 

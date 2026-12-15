@@ -796,3 +796,42 @@ fn late_spreadsheet_structure_errors_do_not_allocate_cell_runs() {
         }
     }
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn flat_paragraph_json_resolves_each_automatic_style_once() {
+    let mut xml = String::from(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Body"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:text>"#,
+    );
+    // An escaped name requires decoding. Looking it up independently for
+    // each character and paragraph key would allocate on every lookup.
+    for _ in 0..128 {
+        xml.push_str(r#"<text:p text:style-name="P&#49;"><text:span>A</text:span><text:span>B</text:span></text:p><text:p>Plain</text:p>"#);
+    }
+    xml.push_str("</office:text></office:body></office:document>");
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let mut json = Vec::with_capacity(4096);
+    let mut seen = 0;
+    for node in file.query("p").unwrap() {
+        let node = node.unwrap();
+        json.clear();
+        let count = allocations(|| serde_json::to_writer(&mut json, &node.view()).unwrap());
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        if seen % 2 == 0 {
+            assert_eq!(value["text"], "AB");
+            assert_eq!(value["style"], "Body");
+            assert_eq!(value["format"]["align"], "center");
+            assert_eq!(value["format"]["bold"], true);
+            assert!(
+                count < 18,
+                "serialized paragraph required {count} allocations"
+            );
+        } else {
+            assert_eq!(value["text"], "Plain");
+            assert!(value["format"].get("bold").is_none());
+            assert!(value["format"].get("align").is_none());
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 256);
+}

@@ -34,7 +34,7 @@ fn generate(family: &str, count: usize) -> Vec<u8> {
             for i in 0..count {
                 write!(
                     xml,
-                    "<text:p>Paragraph {i} with <text:span>inline text</text:span>.</text:p>"
+                    "<text:p>Paragraph {i} <text:span>One</text:span><text:span>two</text:span><text:span>three</text:span><text:span>four</text:span>.</text:p>"
                 )
                 .unwrap();
             }
@@ -147,6 +147,20 @@ fn run(c: &mut Criterion) {
                         matches += 1;
                     }
                     assert_eq!(matches, count);
+                });
+                measure("query_json", &|file| {
+                    let mut json = vec![b'['];
+                    let mut matches = 0;
+                    for node in file.query(selector).unwrap() {
+                        if matches != 0 {
+                            json.push(b',');
+                        }
+                        serde_json::to_writer(&mut json, &node.unwrap().view()).unwrap();
+                        matches += 1;
+                    }
+                    json.push(b']');
+                    assert_eq!(matches, count);
+                    black_box(json);
                 });
                 measure("save", &|file| {
                     black_box(file.to_bytes().unwrap());
