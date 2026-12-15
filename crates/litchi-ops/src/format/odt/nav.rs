@@ -374,7 +374,12 @@ impl<'f> Inspect<'f> for Nav<'f> {
     }
 
     fn prop<'n>(&'n self, node: &'n Node<'f>, index: usize) -> Result<Option<Value<'n>>> {
-        super::Props::single(node, index)
+        match node.kind {
+            Kind::Paragraph | Kind::Heading | Kind::Run => {
+                Ok(super::props::styled_property(node, index))
+            },
+            _ => Ok(self.format(node)?.get(index)),
+        }
     }
 
     fn childless(&self, node: &Node<'f>, kinds: KindSet<Kind>) -> bool {

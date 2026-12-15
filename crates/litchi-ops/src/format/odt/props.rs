@@ -118,15 +118,6 @@ impl<'a> Props<'a> {
         })
     }
 
-    /// A compiled predicate already has its property index. Read the leaf
-    /// directly without constructing the format iterator.
-    pub(super) fn single(node: &Node<'a>, index: usize) -> Result<Option<Value<'a>>> {
-        if let Some(leaf) = node.leaf() {
-            return Ok(body_value(node.kind, leaf, index, Read::Single));
-        }
-        Ok(Self::of(node)?.get(index))
-    }
-
     /// The value at `index` of the kind's property table.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         self.read(index, Read::Single)
@@ -244,6 +235,46 @@ fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<
     }
 }
 
+// The first eight character properties have the same order in all
+// three tables. Runs also expose script position and capitalization.
+fn styled_value<'a>(
+    kind: Kind,
+    leaf: LeafNode<'a>,
+    index: usize,
+    read: Read<'_, 'a>,
+) -> Option<Value<'a>> {
+    let slot = match (kind, index) {
+        (_, 0) => return leaf.text().ok().map(Value::Text),
+        (_, 1) => return text(leaf.common_style_name()),
+        (Kind::Heading, 20) => return int(leaf.attribute(Attribute::OutlineLevel)),
+        (Kind::Run, 2..=13) => index - 2,
+        (Kind::Paragraph | Kind::Heading, 12..=19) => index - 12,
+        (Kind::Paragraph | Kind::Heading, 2..=11) => {
+            let paragraph = match read {
+                Read::Single => &read_paragraph(leaf.automatic_style()?),
+                Read::All(style) => &style?.paragraph,
+            };
+            return paragraph_value(paragraph, index);
+        },
+        _ => return None,
+    };
+    let properties = match read {
+        Read::Single => &read_text(leaf.automatic_style()?),
+        Read::All(style) => &style?.text,
+    };
+    match slot {
+        8 => properties.superscript().map(Value::Bool),
+        9 => properties.subscript().map(Value::Bool),
+        10 => properties.caps().map(Value::Bool),
+        11 => properties.small_caps().map(Value::Bool),
+        _ => character(properties, slot),
+    }
+}
+
+pub(super) fn styled_property<'a>(node: &Node<'a>, index: usize) -> Option<Value<'a>> {
+    styled_value(node.kind, node.leaf()?, index, Read::Single)
+}
+
 fn body_value<'a>(
     kind: Kind,
     leaf: LeafNode<'a>,
@@ -251,34 +282,7 @@ fn body_value<'a>(
     read: Read<'_, 'a>,
 ) -> Option<Value<'a>> {
     match kind {
-        Kind::Paragraph | Kind::Heading | Kind::Run => {
-            match index {
-                0 => return leaf.text().ok().map(Value::Text),
-                1 => return text(leaf.common_style_name()),
-                20 if kind != Kind::Run => return int(leaf.attribute(Attribute::OutlineLevel)),
-                _ => {},
-            }
-            if kind != Kind::Run && index < 12 {
-                let paragraph = match read {
-                    Read::Single => &read_paragraph(leaf.automatic_style()?),
-                    Read::All(style) => &style?.paragraph,
-                };
-                return paragraph_value(paragraph, index);
-            }
-            let properties = match read {
-                Read::Single => &read_text(leaf.automatic_style()?),
-                Read::All(style) => &style?.text,
-            };
-            let offset = if kind == Kind::Run { 2 } else { 12 };
-            match index - offset {
-                i @ 0..=7 => character(properties, i),
-                8 => properties.superscript().map(Value::Bool),
-                9 => properties.subscript().map(Value::Bool),
-                10 => properties.caps().map(Value::Bool),
-                11 => properties.small_caps().map(Value::Bool),
-                _ => None,
-            }
-        },
+        Kind::Paragraph | Kind::Heading | Kind::Run => styled_value(kind, leaf, index, read),
         Kind::Hyperlink => match index {
             0 => leaf.text().ok().map(Value::Text),
             1 => text(leaf.attribute(Attribute::Href)),
