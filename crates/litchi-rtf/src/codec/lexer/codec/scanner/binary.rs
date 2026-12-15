@@ -39,14 +39,14 @@ impl<'a> Lexer<'a> {
             // Each scalar represents one source byte. Count only the gap
             // since the last payload, so repeated pictures stay linear.
             let gap = self.source_range(offset, self.pos)?.chars().count();
-            let payload = bytes
+            let (payload, remaining) = bytes
                 .get(gap..)
-                .and_then(|rest| rest.get(..size))
+                .and_then(|rest| rest.split_at_checked(size))
                 .ok_or(crate::Error::UnexpectedEof)?;
             // In the UTF-8 view each non-ASCII byte occupies two bytes.
             let extra = payload.iter().filter(|byte| !byte.is_ascii()).count();
             self.pos += size + extra;
-            self.transport = Some((&bytes[gap + size..], self.pos));
+            self.transport = Some((remaining, self.pos));
             self.total_binary_bytes = total_binary_bytes;
             return Ok(Token::Binary(Cow::Borrowed(payload)));
         }
