@@ -483,8 +483,7 @@ struct Doc {
     /// Whether a paragraph takes a `set` right after its `add` (RTF's
     /// created body has no literal source to splice into, so it does not).
     paragraph_sets: bool,
-    /// Without those sets: the properties a freshly added paragraph reads
-    /// back with, to report any paragraph whose formatting differs.
+    /// Layout supplied by the blank DOC paragraph or a fresh RTF paragraph.
     paragraph_defaults: Props<'static>,
 }
 
@@ -512,7 +511,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         paragraph_sets: format != FileFormat::Rtf,
         paragraph_defaults: Props::new(),
     };
-    if !doc.paragraph_sets {
+    if format == FileFormat::Doc {
+        let paragraph = blank.get("/body/p[1]")?;
+        doc.paragraph_defaults = out.props(
+            &paragraph,
+            ElementKind::Paragraph,
+            Command::Set,
+            paragraph_excluded(out),
+        )?;
+    } else if !doc.paragraph_sets {
         if let Ok(added) = blank.add("/body", crate::NewNode::wire("paragraph")) {
             let probe = added.file.get(&added.path)?;
             let excluded = paragraph_excluded(out);
@@ -624,6 +631,21 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
     }
 }
 
+fn doc_layout(key: &str) -> bool {
+    matches!(
+        key,
+        "align"
+            | "indent"
+            | "rightIndent"
+            | "firstLineIndent"
+            | "spaceBefore"
+            | "spaceAfter"
+            | "keepNext"
+            | "keepLines"
+            | "pageBreakBefore"
+    )
+}
+
 fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     let first_item = out.items.len();
     let mut paragraphs = 0_usize;
@@ -652,7 +674,13 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             _ => out.skip(&child),
         }
     }
-    if out.format == FileFormat::Doc {
+    if out.format == FileFormat::Doc
+        && out.items[first_item..].iter().any(|item| {
+            item.props
+                .as_ref()
+                .is_some_and(|props| props.iter().any(|(key, _)| doc_layout(key.as_str())))
+        })
+    {
         // New binary Word paragraphs inherit the preceding paragraph's
         // formatting. Create them from the blank template before setting
         // any layout, so absent indents and spacing stay absent on replay.
@@ -692,9 +720,24 @@ fn paragraph(
     } else {
         Some(text(node)?).filter(|text| !text.is_empty())
     };
+    // Only the blank template's actual values are redundant. In particular,
+    // a zero-length indent is distinct from an absent indent. Keep overrides
+    // if the paragraph will acquire a different style on replay.
+    let settings = |out: &mut Out, props| {
+        let props = out.known_styles(node, props, &doc.styles);
+        if out.format != FileFormat::Doc || props.get(crate::Key::wire("styleId")).is_some() {
+            return props;
+        }
+        props
+            .into_iter()
+            .filter(|(key, value)| {
+                !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
+            })
+            .collect()
+    };
     if existing {
         let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
-        props = out.known_styles(node, props, &doc.styles);
+        props = settings(out, props);
         if let Some(text) = text {
             props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }
@@ -702,7 +745,7 @@ fn paragraph(
     } else {
         let (add, rest) = out.split(node, ElementKind::Paragraph, excluded)?;
         let mut add = out.known_styles(node, add, &doc.styles);
-        let rest = out.known_styles(node, rest, &doc.styles);
+        let rest = settings(out, rest);
         if let Some(text) = text {
             add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }

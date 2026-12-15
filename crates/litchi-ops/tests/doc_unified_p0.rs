@@ -896,3 +896,38 @@ fn tracked_character_formatting_blocks_only_intersecting_layout() {
         Some("right")
     );
 }
+#[test]
+fn plain_doc_dump_uses_the_original_text_commands_and_fits_a_default_batch() {
+    use litchi_ops::{BatchMode, Key};
+    let mut writer = litchi_doc::Builder::new();
+    for index in 0..200 {
+        writer.add_paragraph(&format!("Paragraph{index}")).unwrap();
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut bytes).unwrap();
+    let file = open_bytes(bytes.into_inner()).unwrap();
+    let dump = file.dump().unwrap();
+    let items = dump.items();
+    assert_eq!(items.len(), 201);
+    assert_eq!(items[0].command.as_str(), "meta");
+    assert_eq!(items[1].path.as_deref(), Some("/body/p[1]"));
+    for (index, item) in items[1..].iter().enumerate() {
+        assert_eq!(
+            item.command.as_str(),
+            if index == 0 { "set" } else { "add" }
+        );
+        let props = item.props.as_ref().unwrap();
+        assert_eq!(props.len(), 1);
+        assert_eq!(
+            props.get(Key::wire("text")).unwrap().to_string(),
+            format!("Paragraph{index}")
+        );
+    }
+    let replay = litchi_ops::create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(items, BatchMode::Atomic)
+        .unwrap();
+    let rebuilt = reopen(replay.file());
+    assert_eq!(body_texts(&rebuilt), body_texts(&file));
+    assert_eq!(rebuilt.dump().unwrap().items(), items);
+}
