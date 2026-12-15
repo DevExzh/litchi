@@ -118,6 +118,12 @@ across pieces. To change text and layout together, supply both in one
 a conflicting style selector, or competing layout controls such as
 automatic spacing on the side being changed.
 
+You can apply a paragraph style and override its character formatting in
+one assignment. For example, setting `bold` to `false` alongside `style`
+keeps the paragraph nonbold even when the new style supplies bold.
+Batch dumps group paragraphs with the same layout, including nonadjacent
+paragraphs, so replay can apply the settings in fewer edits.
+
 ## Section settings in binary Word documents
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
