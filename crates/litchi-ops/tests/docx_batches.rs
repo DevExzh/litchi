@@ -2407,23 +2407,74 @@ fn table_layout_dump_replays_signed_padding_and_every_alignment() {
 }
 
 #[test]
-fn table_layout_dump_keeps_text_when_cell_format_is_unreadable() {
-    let source = layout_file(
-        SourceMode::Auto,
-        r#"<w:tcPr><w:vAlign w:val="unknown"/></w:tcPr>"#,
-    );
-    let dump = source.dump().unwrap();
-    assert!(
-        dump.warnings()
+fn table_layout_dump_emits_only_direct_keys_in_registry_order() {
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let plain = layout_file(mode, "").dump().unwrap();
+        for xml in [
+            "<w:tcPr/>",
+            r#"<w:tcPr><w:tcW w:w="2160" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:tcPr><w:tcW w:type="pct" w:w="50%"/><w:gridSpan w:val="2"/></w:tcPr>"#,
+            r#"<w:tcPr xmlns:x="urn:foreign"><x:vAlign w:val="bottom"/><x:tcMar><w:top w:w="10"/></x:tcMar></w:tcPr>"#,
+            r#"<w:tcPr><w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:vAlign w:val="top"/></w:tcPr></w:tcPrChange></w:tcPr>"#,
+        ] {
+            let dump = layout_file(mode, xml).dump().unwrap();
+            assert_eq!(dump.items(), plain.items(), "{xml}");
+            assert!(dump.warnings().is_empty());
+        }
+
+        let source = layout_file(
+            mode,
+            r#"<w:tcPr xmlns:q="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:tcW w:w="2160"/><q:tcMar><q:top q:w="-5"/><w:start w:w="17"/><w:bottom w:w="40000"/><w:end w:w="11"/></q:tcMar><q:vAlign q:val="center"/></w:tcPr>"#,
+        );
+        let dump = source.dump().unwrap();
+        let layout = dump
+            .items()
             .iter()
-            .any(|w| w.code() == Code::UnsupportedProperty && w.message().contains(CELL_PATH))
-    );
-    let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
-        .unwrap()
-        .batch(dump.items(), BatchMode::Atomic)
-        .unwrap()
-        .into_file();
-    assert_eq!(replay.text().unwrap(), source.text().unwrap());
+            .find(|item| item.path.as_deref() == Some(CELL_PATH))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&layout.props).unwrap(),
+            r#"{"valign":"center","padding.top":-5,"padding.bottom":40000,"padding.left":17,"padding.right":11}"#
+        );
+    }
+}
+
+#[test]
+fn table_layout_dump_keeps_text_when_cell_format_is_unreadable() {
+    for props in [
+        r#"<w:tcPr><w:vAlign w:val="unknown"/></w:tcPr>"#,
+        r#"<w:tcPr><w:tcW w:w="bad" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:tcPr><w:shd w:val="unknown"/></w:tcPr>"#,
+        "<w:tcPr/><w:tcPr/>",
+    ] {
+        let source = layout_file(SourceMode::Auto, props);
+        let dump = source.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.code() == Code::UnsupportedProperty && w.message().contains(CELL_PATH)),
+            "{props}"
+        );
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        assert_eq!(replay.text().unwrap(), source.text().unwrap());
+    }
+}
+
+#[test]
+fn docx_dump_checks_the_retained_source_on_each_call() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("table.docx");
+    let file = layout_file(SourceMode::Auto, r#"<w:tcPr><w:tcW w:w="800"/></w:tcPr>"#);
+    std::fs::write(&path, file.to_bytes().unwrap()).unwrap();
+    let source = litchi_ops::open(&path).unwrap();
+    assert_eq!(source.dump().unwrap().items(), file.dump().unwrap().items());
+    std::fs::write(&path, b"changed source").unwrap();
+    assert_eq!(source.dump().unwrap_err().code(), Code::IoError);
+    assert_eq!(source.get(CELL_PATH).unwrap_err().code(), Code::IoError);
 }
 
 #[test]

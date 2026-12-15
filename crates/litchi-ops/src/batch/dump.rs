@@ -161,10 +161,24 @@ impl File {
         let mut out = Out::new(format);
         out.items.push(meta());
         let root = self.root()?;
-        match plan {
-            Plan::Document => document(&mut out, &root, format)?,
-            Plan::Workbook => workbook(&mut out, &root, self, format)?,
-            Plan::Presentation => presentation(&mut out, &root, format)?,
+        match (plan, self) {
+            // A dump is one synchronous read. As in a query step, check
+            // the retained source around the walk and let a change observed
+            // at the end take precedence over any intermediate result.
+            #[cfg(feature = "docx")]
+            (Plan::Document, File::Docx(docx)) => {
+                let owner = docx.owner();
+                owner.ensure_current()?;
+                let result = {
+                    let _scope = crate::path::fence::Scope::enter(owner.fence_key());
+                    document(&mut out, &root, format)
+                };
+                owner.ensure_current()?;
+                result?;
+            },
+            (Plan::Document, _) => document(&mut out, &root, format)?,
+            (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
+            (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
         }
         Ok(Dump {
             items: out.items,
@@ -852,11 +866,13 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
     for (r, row_cells) in cells.iter().enumerate() {
         for (c, cell) in row_cells.iter().enumerate() {
             let cell_path = format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1);
-            if out.format == FileFormat::Docx {
+            #[cfg(feature = "docx")]
+            if let Some(docx) = cell.as_docx() {
                 // The table add created this cell. Keep layout separate from
                 // its paragraphs so no cell text replacement is needed.
-                match out.props(cell, ElementKind::Cell, Command::Set, &["text"]) {
-                    Ok(props) => out.set(&cell_path, props),
+                match docx.dump_cell_layout() {
+                    Ok(Some(props)) => out.set(&cell_path, props),
+                    Ok(None) => {},
                     // Malformed direct formatting must not prevent the
                     // existing paragraph dump from preserving cell content.
                     Err(error) if error.code() == Code::CorruptFile => {
