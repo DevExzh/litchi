@@ -10,8 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODT text and Markdown now show list and outline labels. Markdown preserves list restarts, nested numbering and item breaks in cells. DOCX conversion keeps native bullets and numbering across list continuations, style changes and restarts. It uses literal labels for sequences Word cannot reproduce.
-- ODT text, Markdown and Word conversion retain nested frame text, table cells and cached fixed dates. Missing displays use supported date, decimal and percentage styles, including English, German and French number separators.
+- ODT text and Markdown now show list and outline labels. Markdown keeps nested restarts under their parent items. Skipped levels, list headers and note citations follow Writer numbering. DOCX conversion keeps native bullets and numbering across list continuations, style changes and restarts. It uses literal labels for sequences Word cannot reproduce.
+- ODT text, Markdown and Word conversion retain nested frame text, table cells and cached fixed dates. Empty cells use supported date, decimal and percentage styles with English, German and French number separators. Literal percent signs in decimal styles leave the value unchanged.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
