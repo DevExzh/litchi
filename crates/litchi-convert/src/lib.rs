@@ -142,6 +142,14 @@ pub mod opened {
                 (Self::Doc(doc), FileFormat::Docx) => {
                     publish!(crate::word::doc_to_docx(doc, options))
                 },
+                #[cfg(feature = "odt")]
+                (Self::Doc(doc), FileFormat::Odt) => {
+                    crate::word::convert_open_doc(doc, target, options)
+                },
+                #[cfg(feature = "rtf")]
+                (Self::Doc(doc), FileFormat::Rtf) => {
+                    crate::word::convert_open_doc(doc, target, options)
+                },
                 #[cfg(feature = "sheet")]
                 (Self::Xls(book), FileFormat::Xlsb) => {
                     publish!(crate::sheet::xls_to_xlsb(book, options))

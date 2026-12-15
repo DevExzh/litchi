@@ -6,6 +6,8 @@ use litchi_ppt::odraw::prop::Id;
 use litchi_ppt::shapes::ShapeEnum;
 use litchi_ppt::{Slide, odraw};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 #[path = "geometry.rs"]
 mod geometry;
@@ -14,7 +16,89 @@ pub(in crate::format::ppt) fn preset(name: &str) -> Option<u16> {
     (1..=23).find(|&kind| geometry::name(kind).eq_ignore_ascii_case(name))
 }
 
+// Each style can own dozens of properties. Keep at most a quarter of
+// an OfficeArt ID cluster in the index, even on a densely populated slide.
+const STYLE_GROUP_SIZE: u32 = 256;
+
+/// Only build an index when a second lookup reaches the same slide.
+/// The entries belong to this immutable presentation and are replaced
+/// on the next slide. A single-shape lookup still resolves just its style.
 #[derive(Default)]
+pub(in crate::format::ppt) struct SlideStyles(Mutex<Option<StyleIndex>>);
+
+struct StyleIndex {
+    number: usize,
+    group: u32,
+    styles: Option<HashMap<u32, ShapeStyle>>,
+}
+
+impl SlideStyles {
+    pub(in crate::format::ppt) fn read(
+        &self,
+        slide: &Slide<'_>,
+        id: u32,
+        reader: &litchi_ppt::Presentation,
+    ) -> Result<ShapeStyle> {
+        let number = slide.slide_number();
+        let group = id / STYLE_GROUP_SIZE;
+        {
+            let mut cache = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(index) = cache.as_mut().filter(|index| index.number == number) {
+                if index.group == group
+                    && let Some(styles) = &index.styles
+                {
+                    return Ok(styles.get(&id).cloned().unwrap_or_default());
+                }
+                // Release the old property vectors before allocating the next group.
+                index.styles = None;
+            } else {
+                *cache = Some(StyleIndex {
+                    number,
+                    group,
+                    styles: None,
+                });
+                drop(cache);
+                return ShapeStyle::read(slide, id, reader);
+            }
+        }
+        let Some(drawing) = slide.officeart_drawing()? else {
+            return Ok(ShapeStyle::default());
+        };
+        let mut styles = HashMap::new();
+        let mut masters = HashMap::new();
+        let mut pending = drawing.shapes().iter().collect::<Vec<_>>();
+        while let Some(shape) = pending.pop() {
+            pending.extend(shape.children());
+            if shape.id() / STYLE_GROUP_SIZE != group {
+                continue;
+            }
+            // Keep the first match in the same reverse depth-first walk as
+            // ShapeStyle::read, including duplicate IDs in nested groups.
+            styles.entry(shape.id()).or_insert_with(|| {
+                let props = shape.props();
+                let key = props.get_int(Id::ShapeMaster);
+                let defaults = masters
+                    .entry(key)
+                    .or_insert_with(|| reader.drawing_defaults(slide, props).unwrap_or_default());
+                ShapeStyle::from_shape(shape, defaults)
+            });
+        }
+        let style = styles.get(&id).cloned().unwrap_or_default();
+        if let Ok(mut cache) = self.0.lock() {
+            *cache = Some(StyleIndex {
+                number,
+                group,
+                styles: Some(styles),
+            });
+        }
+        Ok(style)
+    }
+}
+
+#[derive(Clone, Default)]
 pub(in crate::format::ppt) struct ShapeStyle {
     pub(in crate::format::ppt) rotation: i32,
     direct: Vec<(&'static str, Value<'static>)>,
@@ -41,32 +125,40 @@ impl ShapeStyle {
             if shape.id() == id {
                 let props = shape.props();
                 let defaults = reader.drawing_defaults(slide, props).unwrap_or_default();
-                let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
-                let crops = [
-                    Id::BlipCropFromLeft,
-                    Id::BlipCropFromTop,
-                    Id::BlipCropFromRight,
-                    Id::BlipCropFromBottom,
-                ]
-                .map(scalar);
-                return Ok(Self {
-                    direct: super::super::styles::read(props, &defaults),
-                    rotation: scalar(Id::Rotation).unwrap_or(0),
-                    geometry: Some(shape.native_kind().raw()),
-                    flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
-                    flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
-                    width: scalar(Id::LineWidth),
-                    fill: color(&defaults, shape, Id::FillColor, Id::Filled),
-                    line: color(&defaults, shape, Id::LineColor, Id::AnyLine),
-                    crop: crops
-                        .iter()
-                        .any(Option::is_some)
-                        .then(|| crops.map(|v| f64::from(v.unwrap_or(0)) * 100.0 / 65536.0)),
-                });
+                return Ok(Self::from_shape(shape, &defaults));
             }
             pending.extend(shape.children());
         }
         Ok(Self::default())
+    }
+
+    fn from_shape(
+        shape: &odraw::Shape<'_>,
+        defaults: &litchi_ppt::slide_order::DrawingDefaults,
+    ) -> Self {
+        let props = shape.props();
+        let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
+        let crops = [
+            Id::BlipCropFromLeft,
+            Id::BlipCropFromTop,
+            Id::BlipCropFromRight,
+            Id::BlipCropFromBottom,
+        ]
+        .map(scalar);
+        Self {
+            direct: super::super::styles::read(props, defaults),
+            rotation: scalar(Id::Rotation).unwrap_or(0),
+            geometry: Some(shape.native_kind().raw()),
+            flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
+            flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
+            width: scalar(Id::LineWidth),
+            fill: color(defaults, shape, Id::FillColor, Id::Filled),
+            line: color(defaults, shape, Id::LineColor, Id::AnyLine),
+            crop: crops
+                .iter()
+                .any(Option::is_some)
+                .then(|| crops.map(|v| f64::from(v.unwrap_or(0)) * 100.0 / 65536.0)),
+        }
     }
 
     pub(in crate::format::ppt) fn value(&self, key: &str) -> Option<Value<'static>> {
@@ -368,5 +460,47 @@ pub(in crate::format::ppt) fn transition(
         T::Airplane => "airplane",
         T::Origami => "origami",
         T::Morph => "morph",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_slide_indexes_only_the_current_group_of_shape_ids() {
+        let mut builder = litchi_ppt::Builder::new();
+        let number = builder.add_slide().unwrap();
+        for _ in 0..520 {
+            builder.add_textbox(number, 0, 0, 200, 40, "Text").unwrap();
+        }
+        let reader = builder.build().unwrap().presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        let shapes = drawing.shapes();
+        let first = shapes.first().unwrap().id();
+        let boundary = (first / 256 + 1) * 256;
+        let cache = SlideStyles::default();
+        cache.read(&slide, first, &reader).unwrap();
+        assert!(cache.0.lock().unwrap().as_ref().unwrap().styles.is_none());
+
+        // Cross both boundaries, then revisit an evicted group.
+        for id in [
+            boundary - 1,
+            boundary,
+            boundary + 255,
+            boundary + 256,
+            first,
+        ] {
+            let style = cache.read(&slide, id, &reader).unwrap();
+            let direct = ShapeStyle::read(&slide, id, &reader).unwrap();
+            assert_eq!(style.geometry, direct.geometry);
+            assert_eq!(style.direct, direct.direct);
+            let guard = cache.0.lock().unwrap();
+            let styles = guard.as_ref().unwrap().styles.as_ref().unwrap();
+            assert!(styles.contains_key(&id));
+            assert!(styles.len() <= 256);
+            assert!(styles.keys().all(|key| key / 256 == id / 256));
+        }
     }
 }

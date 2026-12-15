@@ -210,3 +210,57 @@ fn raw_reader_retains_dataspaces_limits_for_graph_projections() {
         }))
     ));
 }
+
+#[test]
+fn retained_input_shares_only_the_large_stream_and_survives_owner_drop() {
+    let mut builder = crate::Builder::new();
+    builder.add_paragraph("A picture caption").unwrap();
+    let seed = builder.build().unwrap().to_bytes().unwrap();
+    let mut source = OleFile::open(Cursor::new(seed), Default::default()).unwrap();
+    let mut original = source.open_stream(&["WordDocument"]).unwrap();
+    let table = if source.exists(&["1Table"]) {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table_bytes = source.open_stream(&[table]).unwrap();
+
+    for large in ["Data", "WordDocument"] {
+        let mut writer = OleWriter::new();
+        if large == "Data" {
+            writer.create_stream(&["Data"], &vec![42; 1 << 20]).unwrap();
+        } else {
+            original.resize(1 << 20, 0);
+        }
+        writer.create_stream(&["WordDocument"], &original).unwrap();
+        writer.create_stream(&[table], &table_bytes).unwrap();
+        let mut output = Cursor::new(Vec::new());
+        writer.write_to(&mut output).unwrap();
+        let bytes = output.into_inner();
+        let retained = super::Package::from_ole_file_with_options(
+            OleFile::open(Cursor::new(bytes.clone()), Default::default()).unwrap(),
+            OpenOptions::default().share_streams(true),
+        )
+        .unwrap();
+        let span = retained
+            .shared_source()
+            .contiguous_stream(&[large])
+            .unwrap()
+            .unwrap();
+        let document = retained.document();
+        let stream = if large == "Data" {
+            document.data_stream().unwrap()
+        } else {
+            document.word_document()
+        };
+        assert!(std::ptr::eq(stream, span.as_ref()));
+        assert_eq!(retained.to_bytes().unwrap(), bytes);
+        drop(span);
+        drop(retained);
+        let other = super::Package::from_bytes(&bytes).unwrap().document();
+        assert_eq!(document.text().unwrap(), other.text().unwrap());
+        assert_eq!(document.data_stream(), other.data_stream());
+        assert_eq!(document.fib().raw_data(), other.fib().raw_data());
+        assert_eq!(document.tolerance_report(), other.tolerance_report());
+    }
+}

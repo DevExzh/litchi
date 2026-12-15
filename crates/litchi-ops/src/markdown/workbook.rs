@@ -229,9 +229,9 @@ impl Book<'_> {
                     continue;
                 }
                 while cells.next_if(|cell| cell.0 < (r, col)).is_some() {}
-                let text = cells
-                    .next_if(|cell| cell.0 == (r, col))
-                    .map_or("", |cell| &grid.arena.text[cell.1.clone()]);
+                let text = cells.next_if(|cell| cell.0 == (r, col)).map_or("", |cell| {
+                    &grid.arena.text[cell.1.start as usize..cell.1.end as usize]
+                });
                 if html {
                     if styled {
                         self.out.indent(indent.saturating_mul(2))?;
@@ -297,7 +297,7 @@ impl Rectangle {
 
 pub(crate) struct Grid {
     arena: Limited,
-    cells: Vec<((u32, u32), Range<usize>)>,
+    cells: Vec<((u32, u32), Range<u32>)>,
     merges: Vec<Rectangle>,
     bounds: Option<Rectangle>,
 }
@@ -309,7 +309,7 @@ impl Grid {
         self.record(r, c, start..self.arena.text.len())
     }
 
-    #[cfg(feature = "xls")]
+    #[cfg(any(feature = "xls", feature = "xlsb"))]
     fn repeat(&mut self, r: u32, c: u32, range: Range<usize>) -> Result<()> {
         // Reusing display text must charge exactly the bytes that formatting
         // it again would have written, even under a tight Markdown limit.
@@ -331,7 +331,11 @@ impl Grid {
             end_c: c,
         };
         self.bounds.get_or_insert(coordinate).include(coordinate)?;
-        self.cells.push(((r, c), range));
+        // The arena shares the workbook byte limit, so both offsets fit
+        // in 32 bits even on a sheet with millions of stored cells.
+        const { assert!(DEFAULT_MAX_TEXT_OUTPUT_BYTES <= u32::MAX as u64) }
+        self.cells
+            .push(((r, c), range.start as u32..range.end as u32));
         Ok(())
     }
 
@@ -340,6 +344,86 @@ impl Grid {
             return Err(cell_limit());
         }
         self.merges.push(Rectangle { r, c, end_r, end_c });
+        Ok(())
+    }
+}
+
+/// XLSB style IDs are workbook-wide. Keep common codes in a small
+/// direct lookup and sparse or large IDs in the map.
+#[cfg(feature = "xlsb")]
+#[derive(Default)]
+pub(crate) struct XlsbCodes {
+    common: [Option<String>; 32],
+    other: std::collections::HashMap<u32, Option<String>>,
+}
+
+#[cfg(feature = "xlsb")]
+impl XlsbCodes {
+    pub(crate) fn get(
+        &mut self,
+        id: u32,
+        resolve: impl FnOnce() -> Result<String>,
+    ) -> Result<&str> {
+        let slot = match self.common.get_mut(id as usize) {
+            Some(slot) => slot,
+            None => self.other.entry(id).or_default(),
+        };
+        Ok(match slot {
+            Some(code) => code,
+            None => slot.insert(resolve()?),
+        })
+    }
+}
+
+/// XLS and XLSB store a style index alongside each number. A sheet has a single
+/// date system and one resolved display code per style. Reuse the arena
+/// ranges of repeated numbers, including when rows alternate between styles.
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+#[derive(Default)]
+pub(crate) struct NumberCache {
+    entries: [Option<(u32, u64, Range<usize>)>; 32],
+}
+
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+impl NumberCache {
+    pub(crate) fn cell(
+        &mut self,
+        grid: &mut Grid,
+        position: (u32, u32),
+        style: u32,
+        value: &litchi_core::sheet::CellValue,
+        code: &str,
+        date_1904: bool,
+    ) -> Result<()> {
+        let (row, col) = position;
+        // General and the plain text placeholder preserve a string verbatim.
+        // Other codes can have a custom fourth section for text.
+        if let litchi_core::sheet::CellValue::String(text) = value
+            && matches!(code, "General" | "@")
+        {
+            let start = grid.arena.text.len();
+            grid.arena.write_str(text).map_err(byte_limit)?;
+            return grid.record(row, col, start..grid.arena.text.len());
+        }
+        let display = litchi_sheet::number_format::display(value, code, date_1904);
+        let litchi_core::sheet::CellValue::Float(number) = value else {
+            return grid.cell(row, col, display);
+        };
+        let bits = number.to_bits();
+        // Mix the exponent and high mantissa as well as the low bits so
+        // whole numbers do not all select the same entry.
+        let hash = bits ^ (bits >> 32) ^ (bits >> 48) ^ u64::from(style);
+        let index = hash as usize % self.entries.len();
+        let slot = &mut self.entries[index];
+        if let Some((previous_style, previous_bits, range)) = slot
+            && *previous_style == style
+            && *previous_bits == bits
+        {
+            return grid.repeat(row, col, range.clone());
+        }
+        let start = grid.arena.text.len();
+        grid.cell(row, col, display)?;
+        *slot = Some((style, bits, start..grid.arena.text.len()));
         Ok(())
     }
 }
@@ -379,7 +463,7 @@ fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
         };
         let sheet = reader.xls_worksheet(index)?;
         let mut grid = book.grid();
-        let mut last_number: Option<(u16, u64, Range<usize>)> = None;
+        let mut numbers = NumberCache::default();
         sheet.visit_stored_cells(|view| {
             let litchi_xls::worksheet::StoredCellView::Cell(cell) = view else {
                 return Ok(());
@@ -388,28 +472,19 @@ fn xls(file: &crate::format::xls::Xls, book: &mut Book<'_>) -> Result<()> {
             if matches!(cell.value(), CellValue::Empty) {
                 return Ok(());
             }
-            if let CellValue::Float(value) = cell.value()
-                && let Some((prev_xf, bits, range)) = &last_number
-                && *prev_xf == xf
-                && *bits == value.to_bits()
-            {
-                return grid.repeat(cell.row(), cell.column(), range.clone());
-            }
             let resolve = || crate::view::sheet::display::xls(styles, xf);
             let code = match codes.get_mut(usize::from(xf)) {
                 Some(slot) => *slot.get_or_insert_with(resolve),
                 None => resolve(),
             };
-            let start = grid.arena.text.len();
-            grid.cell(
-                cell.row(),
-                cell.column(),
-                litchi_sheet::number_format::display(cell.value(), code, date_1904),
-            )?;
-            if let CellValue::Float(value) = cell.value() {
-                last_number = Some((xf, value.to_bits(), start..grid.arena.text.len()));
-            }
-            Ok(())
+            numbers.cell(
+                &mut grid,
+                (cell.row(), cell.column()),
+                u32::from(xf),
+                cell.value(),
+                code,
+                date_1904,
+            )
         })?;
         for m in sheet.merged_cells() {
             grid.merge(
@@ -457,6 +532,125 @@ impl Book<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(feature = "xls", feature = "xlsb"))]
+    #[test]
+    fn repeated_workbook_numbers_preserve_format_and_consume_the_full_budget() -> Result<()> {
+        use litchi_core::sheet::CellValue::Float;
+        let options = MarkdownOptions::new();
+        let book = Book {
+            options: &options,
+            out: Limited::new(11),
+        };
+        let mut grid = book.grid();
+        let mut cache = NumberCache::default();
+        cache.cell(&mut grid, (0, 0), 1, &Float(0.5), "0.00", false)?;
+        cache.cell(&mut grid, (0, 1), 2, &Float(0.5), "0%", false)?;
+        cache.cell(&mut grid, (0, 2), 1, &Float(0.5), "0.00", false)?;
+        assert_eq!(grid.arena.text, "0.5050%");
+        assert_eq!(grid.cells[0].1, grid.cells[2].1);
+        assert_eq!(grid.arena.remaining(), 0);
+        let error = cache
+            .cell(&mut grid, (0, 3), 1, &Float(0.5), "0.00", false)
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert_eq!(grid.cells.len(), 3);
+        Ok(())
+    }
+
+    #[cfg(any(feature = "xls", feature = "xlsb"))]
+    #[test]
+    fn number_cache_collisions_do_not_replace_cell_values() -> Result<()> {
+        use litchi_core::sheet::CellValue::Float;
+        let options = MarkdownOptions::new();
+        let mut book = Book {
+            options: &options,
+            out: Limited::new(256),
+        };
+        let mut grid = book.grid();
+        let mut cache = NumberCache::default();
+        for (row, value) in [(0, 1.0), (1, 4.0), (2, 1.0)] {
+            cache.cell(&mut grid, (row, 0), 1, &Float(value), "0.0", false)?;
+        }
+        book.table(grid)?;
+        assert_eq!(book.out.text, "| 1.0 |\n|----------|\n| 4.0 |\n| 1.0 |\n\n");
+        Ok(())
+    }
+
+    #[cfg(any(feature = "xls", feature = "xlsb"))]
+    #[test]
+    fn string_tables_keep_custom_formats_and_escaping_with_a_tight_budget() -> Result<()> {
+        use litchi_core::sheet::CellValue;
+        let options = MarkdownOptions::new();
+        let expected = "| A\\|B |\n|----------|\n| 中 |\n| Name Bob |\n\n";
+        for limit in [expected.len(), expected.len() - 1] {
+            let mut book = Book {
+                options: &options,
+                out: Limited::new(limit),
+            };
+            let mut grid = book.grid();
+            let mut numbers = NumberCache::default();
+            for (row, code, text) in [
+                (0, "General", "A|B"),
+                (1, "@", "中"),
+                (2, r#"0;0;0;"Name "@"#, "Bob"),
+            ] {
+                numbers.cell(
+                    &mut grid,
+                    (row, 0),
+                    row,
+                    &CellValue::String(text.into()),
+                    code,
+                    false,
+                )?;
+            }
+            let result = book.table(grid);
+            if limit == expected.len() {
+                result?;
+                assert_eq!(book.out.text, expected);
+            } else {
+                assert_eq!(result.unwrap_err().code(), Code::LimitExceeded);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "xlsb")]
+    #[test]
+    fn xlsb_display_codes_resolve_once_for_small_and_sparse_style_ids() -> Result<()> {
+        let mut codes = XlsbCodes::default();
+        for id in [0, 31, 32, u32::MAX] {
+            let err = codes.get(id, || Err(cell_limit())).unwrap_err();
+            assert_eq!(err.code(), Code::LimitExceeded);
+            assert_eq!(codes.get(id, || Ok(id.to_string()))?, id.to_string());
+        }
+        for id in [u32::MAX, 0, 32, 31] {
+            assert_eq!(codes.get(id, || Err(cell_limit()))?, id.to_string());
+        }
+        assert_eq!(codes.other.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn compact_cell_offsets_retain_wide_utf8_ranges_after_sorting() -> Result<()> {
+        let options = MarkdownOptions::new();
+        let mut book = Book {
+            options: &options,
+            out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
+        };
+        let mut grid = book.grid();
+        let wide = "é".repeat(32_769);
+        grid.cell(2, 0, &wide)?;
+        grid.cell(1, 0, "First")?;
+        assert_eq!(size_of_val(&grid.cells[0]), 16);
+        assert_eq!(grid.cells[1].1, 65_538..65_543);
+        book.table(grid)?;
+        assert_eq!(
+            book.out.text,
+            format!("| First |\n|----------|\n| {wide} |\n\n")
+        );
+        Ok(())
+    }
 
     #[cfg(feature = "xls")]
     #[test]

@@ -285,12 +285,51 @@ impl File {
                     .conversion_package()
                     .map(|p| (Package::Doc(p), p.source_len())))
             },
+            (Self::Doc(handle), FileFormat::Odt | FileFormat::Rtf) => {
+                // A snapshot charges its budget and reports the first excess
+                // chunk as it streams. Keep that path for either bound and
+                // for sources whose bytes can change while being read.
+                let Some(doc) = handle.conversion_package() else {
+                    return Ok(None);
+                };
+                if options.budget.is_some()
+                    || doc.source_len() > options.limits.max_input_bytes
+                    || doc.is_flat_file()
+                    || !doc.shared_source().is_owned_immutable()
+                {
+                    return Ok(None);
+                }
+                Ok(Some((Package::Doc(doc), doc.source_len())))
+            },
             (Self::Ppt(handle), FileFormat::Pptx) => {
                 handle.check_source()?;
                 Ok(handle
                     .conversion_package()
                     .zip(handle.retained_source_len())
                     .map(|(p, n)| (p, n as u64)))
+            },
+            (Self::Ppt(handle), target)
+                if target != FileFormat::Ppt
+                    && !litchi_convert::is_supported(FileFormat::Ppt, target)
+                    && options.budget.is_none() =>
+            {
+                // A disabled target is refused before decoding the source.
+                // Reuse that decision only when byte detection would also
+                // select PPT and snapshotting has no input charge to report.
+                let Some(Package::Ppt(ppt)) = handle.conversion_package() else {
+                    return Ok(None);
+                };
+                let source = ppt.shared_ole_file();
+                if !source.is_owned_immutable()
+                    || source.file_size() > options.limits.max_input_bytes
+                    || source.file_size() > litchi_cfb::OleFileLimits::DEFAULT_MAX_INPUT_BYTES
+                    || !source.exists(&["PowerPoint Document"])
+                    || source.exists(&["WordDocument"])
+                    || (source.exists(&["EncryptionInfo"]) && source.exists(&["EncryptedPackage"]))
+                {
+                    return Ok(None);
+                }
+                Ok(Some((Package::Ppt(ppt), source.file_size())))
             },
             (Self::Xls(handle), FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Xls) => {
                 if target == FileFormat::Xls && !options.upgrade_biff8 {
@@ -429,6 +468,59 @@ mod tests {
             assert_eq!(converted.output, expected.output);
             assert_eq!(converted.report, expected.report);
         }
+    }
+
+    #[test]
+    fn retained_doc_converts_through_the_same_composition_as_a_snapshot() {
+        let bytes =
+            include_bytes!("../../../test-data/microsoft-office/word/word-text-structure.doc");
+        let file = crate::open_bytes(bytes.to_vec()).unwrap();
+        for target in [FileFormat::Odt, FileFormat::Rtf] {
+            let mut options = Options::new();
+            assert!(file.conversion_package(target, &options).unwrap().is_some());
+            let expected = litchi_convert::convert(bytes, target, &options).unwrap();
+            let actual = file.convert_to_with(target, &options).unwrap();
+            assert_eq!(actual.output, expected.output);
+            assert_eq!(actual.report, expected.report);
+            options.limits.max_input_bytes = 1;
+            assert!(file.conversion_package(target, &options).unwrap().is_none());
+            assert_eq!(
+                file.convert_to_with(target, &options).unwrap_err().code(),
+                Code::LimitExceeded
+            );
+        }
+    }
+
+    #[test]
+    fn unsupported_ppt_target_preserves_the_snapshot_error_and_limits() {
+        let bytes = include_bytes!("../../../test-data/ole/ppt/graph-freeform.ppt");
+        let file = crate::open_bytes(bytes.to_vec()).unwrap();
+        let mut options = Options::new();
+        for target in [FileFormat::Docx, FileFormat::Odp, FileFormat::Ppt] {
+            let expected = Error::from_conversion(
+                litchi_convert::convert(bytes, target, &options).unwrap_err(),
+            );
+            let actual = file.convert_to_with(target, &options).unwrap_err();
+            assert_eq!(actual.to_string(), expected.to_string());
+            assert_eq!(actual.code(), expected.code());
+        }
+        assert!(
+            file.conversion_package(FileFormat::Docx, &options)
+                .unwrap()
+                .is_some()
+        );
+        options.limits.max_input_bytes = 1;
+        assert!(
+            file.conversion_package(FileFormat::Docx, &options)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            file.convert_to_with(FileFormat::Docx, &options)
+                .unwrap_err()
+                .code(),
+            Code::LimitExceeded
+        );
     }
 
     #[test]

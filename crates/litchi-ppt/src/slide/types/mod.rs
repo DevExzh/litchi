@@ -96,6 +96,7 @@ type ParsedShapes = (Arc<[ShapeEnum<'static>]>, crate::leniency::ToleranceReport
 pub(crate) struct ShapeMemo(
     std::sync::Mutex<Option<(u32, MemoEntry)>>,
     std::sync::Mutex<Option<Box<TextMemo>>>,
+    std::sync::Mutex<Option<(usize, Arc<Vec<crate::ShapeInteractionEntry>>)>>,
 );
 
 // Like the shape memo, this retains at most one slide. Consecutive
@@ -109,6 +110,30 @@ struct TextMemo {
 }
 
 impl crate::Presentation {
+    /// A shape query looks up the click for each sibling. Decode the
+    /// drawing's interactions once, retaining only the last slide.
+    pub(crate) fn slide_interactions(
+        &self,
+        position: usize,
+    ) -> crate::package::Result<Option<Arc<Vec<crate::ShapeInteractionEntry>>>> {
+        self.check_source()?;
+        let memo = &self.inner.shape_memo.2;
+        if let Ok(guard) = memo.lock()
+            && let Some((saved, entries)) = &*guard
+            && *saved == position
+        {
+            return Ok(Some(Arc::clone(entries)));
+        }
+        let Some(slide) = self.slide_at(position)? else {
+            return Ok(None);
+        };
+        let entries = Arc::new(slide.shape_interactions()?);
+        if let Ok(mut guard) = memo.lock() {
+            *guard = Some((position, Arc::clone(&entries)));
+        }
+        Ok(Some(entries))
+    }
+
     /// Read a shape's runs, reusing the current slide drawing and the most
     /// recently requested shape. The slide position is zero-based.
     ///

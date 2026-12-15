@@ -1224,29 +1224,15 @@ impl OleFile<io::Cursor<Vec<u8>>> {
             return None;
         }
         self.ensure_stream_readable(entry.sid, path).ok()?;
-        let (start, size) = (entry.start_sector, entry.size);
-        let mut chain = EndChainScratch::default();
-        let (sectors, size) = self.fat_sectors(&mut chain, start, size).ok()?;
-        let mut range = None;
-        visit_sector_runs(
-            sectors,
+        let range = contiguous_fat_range(
+            &self.fat,
+            entry.start_sector,
+            usize::try_from(entry.size).ok()?,
             self.sector_size,
-            self.file_size,
-            size,
-            |position, _, requested| {
-                if requested == size
-                    && self.present_sector_bytes(position, requested) == size
-                    && let Ok(start) = usize::try_from(position)
-                    && let Some(end) = start.checked_add(size)
-                    && end <= self.reader.get_ref().len()
-                {
-                    range = Some(start..end);
-                }
-                Ok(())
-            },
-        )
-        .ok()?;
-        let range = range?;
+        )?;
+        if range.end > self.reader.get_ref().len() || range.end as u64 > self.file_size {
+            return None;
+        }
         self.reader.set_position(range.end as u64);
         Some(range)
     }
@@ -2169,6 +2155,19 @@ impl<R: Read + Seek> OleFile<R> {
                     .map_err(|_err| {
                         OleError::CorruptedFile("Regular stream is too large".to_string())
                     })?;
+                // Most large streams occupy one run. Neither a visited
+                // bitmap nor a list of sector IDs is needed in that case.
+                // Fall back without changing ownership on any conflict so
+                // the first conflicting sector is reported as usual.
+                if let Some(range) = contiguous_chain(&self.fat, start_sector, sector_count)
+                    && let Some(roles) = self.sector_roles.get_mut(range)
+                    && roles
+                        .iter()
+                        .all(|role| *role == PhysicalSectorRole::Unclaimed)
+                {
+                    roles.fill(PhysicalSectorRole::RegularStream);
+                    continue;
+                }
                 let end = match regular_scratch.collect_bounded(
                     &self.fat,
                     start_sector,
@@ -3326,6 +3325,19 @@ impl<R: Read + Seek> OleFile<R> {
         start_sector: u32,
         declared_size: u64,
     ) -> Result<Vec<u8>, OleError> {
+        // Small streams reuse the chain scratch. Avoid growing it for
+        // large streams that can be read with one seek.
+        if let Ok(size) = usize::try_from(declared_size)
+            && size >= SECTOR_BATCH_SCRATCH_BYTES
+            && let Some(range) =
+                contiguous_fat_range(&self.fat, start_sector, size, self.sector_size)
+            && (range.start as u64) < self.file_size
+        {
+            let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
+            self.read_physical_range(range.start as u64, &mut data)?;
+            return Ok(data);
+        }
+
         // The chain buffers are moved out while the batched read borrows the
         // reader, and put back whatever the outcome: `collect` leaves every
         // visited bit clear on success and on error alike. Until they are put
@@ -3346,24 +3358,6 @@ impl<R: Read + Seek> OleFile<R> {
         start_sector: u32,
         declared_size: u64,
     ) -> Result<Vec<u8>, OleError> {
-        let (sectors, size) = self.fat_sectors(chain, start_sector, declared_size)?;
-        // Allocate only the declared stream size. A valid chain may contain
-        // unused sectors after the logical end, and a corrupt file must not
-        // turn those into an avoidable allocation.
-        let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
-
-        // Batch read contiguous sectors
-        self.read_sectors_batched(sectors, &mut data)?;
-
-        Ok(data)
-    }
-
-    fn fat_sectors<'a>(
-        &self,
-        chain: &'a mut EndChainScratch,
-        start_sector: u32,
-        declared_size: u64,
-    ) -> Result<(&'a [u32], usize), OleError> {
         chain.collect(&self.fat, start_sector, "FAT")?;
         let sectors = chain.sectors();
         let size = usize::try_from(declared_size)
@@ -3375,7 +3369,15 @@ impl<R: Read + Seek> OleFile<R> {
             ));
         }
 
-        Ok((&sectors[..required_sectors], size))
+        // Allocate only the declared stream size. A valid chain may contain
+        // unused sectors after the logical end, and a corrupt file must not
+        // turn those into an avoidable allocation.
+        let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
+
+        // Batch read contiguous sectors
+        self.read_sectors_batched(&sectors[..required_sectors], &mut data)?;
+
+        Ok(data)
     }
 
     /// Read multiple sectors with batching optimization
@@ -4789,6 +4791,37 @@ fn walk_chain_to_end(
         sector = next;
     }
     Ok(())
+}
+
+/// An exactly terminated, consecutive chain cannot repeat a sector. Prove
+/// every link before returning the range, leaving repairs, markers and
+/// fragmented chains to the general walker.
+fn contiguous_chain(fat: &[u32], first: u32, count: usize) -> Option<Range<usize>> {
+    let start = usize::try_from(first).ok()?;
+    let end = start.checked_add(count)?;
+    if end > MAXREGSECT as usize {
+        return None;
+    }
+    let (&last, links) = fat.get(start..end)?.split_last()?;
+    (last == ENDOFCHAIN
+        && links
+            .iter()
+            .enumerate()
+            .all(|(i, &next)| next as usize == start + i + 1))
+    .then_some(start..end)
+}
+
+/// Translate one verified FAT run to its logical byte range. Borrowers
+/// require all bytes to be present. A copying reader can pad a short tail.
+pub(crate) fn contiguous_fat_range(
+    fat: &[u32],
+    first: u32,
+    size: usize,
+    sector_size: usize,
+) -> Option<Range<usize>> {
+    let chain = contiguous_chain(fat, first, size.div_ceil(sector_size))?;
+    let offset = chain.start.checked_add(1)?.checked_mul(sector_size)?;
+    Some(offset..offset.checked_add(size)?)
 }
 
 /// How a chain walked to its declared length ended.
@@ -6287,6 +6320,35 @@ mod tests {
     }
 
     #[test]
+    fn contiguous_views_agree_and_a_miss_does_not_move_the_cursor() {
+        for sector_size in [SECTOR_SIZE_V3, SECTOR_SIZE_V4] {
+            let payload = vec![9; 3 * sector_size + 4097];
+            let mut writer = OleWriter::with_sector_size(sector_size).unwrap();
+            writer.create_stream(&["Data"], &payload).unwrap();
+            writer.create_stream(&["Small"], b"short").unwrap();
+            let mut image = Cursor::new(Vec::new());
+            writer.write_to(&mut image).unwrap();
+            let mut file = OleFile::open(image, OleFileLimits::default()).unwrap();
+            let range = file.contiguous_stream_range(&["Data"]).unwrap();
+            assert_eq!(file.get_ref().position(), range.end as u64);
+            for name in ["Small", "Missing"] {
+                assert_eq!(file.contiguous_stream_range(&[name]), None);
+                assert_eq!(file.get_ref().position(), range.end as u64);
+            }
+            let ptr = file.get_ref().get_ref()[range].as_ptr();
+            let shared = crate::SharedOleFile::from_owned_ole_file(
+                file,
+                litchi_core::SourceVersion::new(1, 0),
+                Default::default(),
+            )
+            .unwrap();
+            let span = shared.contiguous_stream(&["Data"]).unwrap().unwrap();
+            assert_eq!(ptr, span.as_ref().as_ptr());
+            assert_eq!(span.as_ref(), payload);
+        }
+    }
+
+    #[test]
     fn contiguous_ranges_require_a_complete_readable_chain() {
         let file = |fat, len| {
             synthetic_range_file(vec![7; len], fat, vec![], vec![], 0, "Data", 0, 600, false)
@@ -6435,6 +6497,32 @@ mod tests {
         assert_eq!(&data[..3], b"one");
         assert!(data[3..512].iter().all(|&byte| byte == 0));
         assert_eq!(&data[512..], b"two");
+    }
+
+    #[test]
+    fn consecutive_runs_require_every_link_and_an_exact_terminator() {
+        let fat = [FREESECT, 2, 3, ENDOFCHAIN];
+        assert_eq!(contiguous_chain(&fat, 1, 3), Some(1..4));
+        assert_eq!(contiguous_chain(&fat, 3, 1), Some(3..4));
+        assert_eq!(contiguous_chain(&fat, 1, 0), None);
+        assert_eq!(contiguous_chain(&fat, 1, 2), None);
+        assert_eq!(contiguous_chain(&fat, 1, usize::MAX), None);
+        for link in [0, 1, 2, 4, FREESECT, ENDOFCHAIN] {
+            assert_eq!(contiguous_chain(&[1, 2, link, ENDOFCHAIN], 0, 4), None);
+        }
+    }
+
+    #[test]
+    fn large_consecutive_stream_skips_scratch_and_pads_its_last_sector() {
+        let size = SECTOR_BATCH_SCRATCH_BYTES;
+        let count = u32::try_from(size / SECTOR_SIZE_V3).unwrap();
+        let fat = (1..count).chain([ENDOFCHAIN]).collect();
+        let mut file = synthetic_fat_file(fat, vec![42; SECTOR_SIZE_V3 + size - 3]);
+        let data = file.read_stream_from_fat(0, size as u64).unwrap();
+        assert_eq!(data.len(), size);
+        assert!(data[..size - 3].iter().all(|&byte| byte == 42));
+        assert_eq!(&data[size - 3..], &[0; 3]);
+        assert_eq!(file.stream_chain.sectors.capacity(), 0);
     }
 
     #[test]

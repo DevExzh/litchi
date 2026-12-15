@@ -482,10 +482,10 @@ fn cell_parts(
             match doc {
                 Some(doc) => {
                     let (runs, pieces) = doc.project(paragraph)?;
-                    doc_cell_parts(&runs, pieces, &mut text, &mut parts)?;
+                    doc_cell_parts(runs, pieces, &mut text, &mut parts)?;
                 },
                 None => {
-                    for run in paragraph.runs()? {
+                    for run in paragraph.iter_runs() {
                         text.push_str(&run.displayed_text());
                     }
                 },
@@ -662,9 +662,7 @@ impl MarkdownWriter {
     fn reject_inline_images(&self, para: &Paragraph) -> Result<()> {
         match para {
             #[cfg(feature = "doc")]
-            Paragraph::Doc(paragraph)
-                if paragraph.runs()?.iter().any(litchi_doc::Run::has_image) =>
-            {
+            Paragraph::Doc(paragraph) if paragraph.iter_runs().any(litchi_doc::Run::has_image) => {
                 Err(unrepresentable(
                     "Markdown export cannot preserve DOC inline images without an image destination policy",
                 ))
@@ -1129,12 +1127,46 @@ impl MarkdownWriter {
         if let Some(doc) = doc
             && let Paragraph::Doc(paragraph) = para
         {
-            let (runs, pieces) = doc.project(paragraph)?;
-            if let Some(list_info) = resolved_list {
-                self.write_list_prefix(list_info)?;
+            // With styles enabled, each ordinary run is one independently
+            // formatted piece. Fields, objects and breaks need projection
+            // across runs. Unstyled output joins adjacent text before escaping.
+            let ordinary = self.options.include_styles
+                && paragraph.iter_runs().all(|run| {
+                    !run.has_mtef_equation()
+                        && !run.properties().is_spec
+                        && run
+                            .text()
+                            .is_ok_and(|text| text.bytes().all(|byte| byte >= b' '))
+                });
+            if ordinary {
+                if let Some(list_info) = resolved_list {
+                    self.write_list_prefix(list_info)?;
+                }
+                for run in paragraph.iter_runs() {
+                    let text = run.text()?;
+                    if !text.is_empty() {
+                        let position = run.properties().vertical_position;
+                        self.write_formatted_text(
+                            text,
+                            RunFormatting {
+                                bold: run.bold().unwrap_or(false),
+                                italic: run.italic().unwrap_or(false),
+                                strikethrough: run.strikethrough().unwrap_or(false),
+                                underline: run.underline().unwrap_or(false),
+                                vertical_pos: (position != litchi_core::VerticalPosition::Normal)
+                                    .then_some(position),
+                            },
+                        );
+                    }
+                }
+            } else {
+                let (runs, pieces) = doc.project(paragraph)?;
+                if let Some(list_info) = resolved_list {
+                    self.write_list_prefix(list_info)?;
+                }
+                let runs: Vec<Run> = runs.iter().cloned().map(Run::Doc).collect();
+                self.write_pieces(&runs, pieces)?;
             }
-            let runs: Vec<Run> = runs.into_iter().map(Run::Doc).collect();
-            self.write_pieces(&runs, pieces)?;
             self.close_formatting();
             return self.end_doc_paragraph(paragraph, paragraph_start);
         }
@@ -1780,7 +1812,7 @@ impl MarkdownWriter {
                 return Ok(());
             }
             (
-                text.to_string(),
+                text,
                 run.bold()?.unwrap_or(false),
                 run.italic()?.unwrap_or(false),
                 run.strikethrough()?.unwrap_or(false),
@@ -1795,7 +1827,7 @@ impl MarkdownWriter {
                 return Ok(());
             }
             (
-                text.to_string(),
+                text,
                 run.bold()?.unwrap_or(false),
                 run.italic()?.unwrap_or(false),
                 run.strikethrough()?.unwrap_or(false),
@@ -1818,7 +1850,6 @@ impl MarkdownWriter {
             )
         };
 
-        let text = self.normalize_line_endings(&text);
         let formatting = RunFormatting {
             bold,
             italic,
@@ -1827,6 +1858,12 @@ impl MarkdownWriter {
             #[cfg(any(feature = "doc", feature = "docx"))]
             vertical_pos,
         };
+        self.write_formatted_text(&text, formatting);
+        Ok(())
+    }
+
+    fn write_formatted_text(&mut self, text: &str, formatting: RunFormatting) {
+        let text = self.normalize_line_endings(text);
         if !text.contains(MANUAL_LINE_BREAKS)
             || (self.in_heading
                 && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft)
@@ -1848,7 +1885,6 @@ impl MarkdownWriter {
                 }
             }
         }
-        Ok(())
     }
 
     fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
@@ -2963,10 +2999,9 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
     match paragraph {
         #[cfg(feature = "doc")]
         Paragraph::Doc(doc) => {
-            let runs = doc.runs()?;
-            if runs.iter().any(|run| run.properties().is_spec) {
+            if doc.iter_runs().any(|run| run.properties().is_spec) {
                 let mut text = String::new();
-                for run in &runs {
+                for run in doc.iter_runs() {
                     text.push_str(&doc_run_markdown_text(run)?);
                 }
                 Ok(text)

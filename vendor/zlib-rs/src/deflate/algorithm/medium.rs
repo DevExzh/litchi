@@ -1,3 +1,4 @@
+// Locally modified for literal runs in the medium compression levels.
 #![forbid(unsafe_code)]
 
 use super::flush_block;
@@ -28,7 +29,7 @@ pub fn deflate_medium(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockS
         orgstart: 0,
     };
 
-    loop {
+    'outer: loop {
         let mut hash_head;
 
         /* Make sure that we always have enough lookahead, except
@@ -94,6 +95,56 @@ pub fn deflate_medium(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockS
                 /* Set up the match to be a 1 byte literal */
                 current_match.match_start = 0;
                 current_match.match_length = 1;
+            }
+        }
+
+        // Literals have no interior strings to insert and cannot fizzle
+        // with a following match. Keep consecutive literals in a tight
+        // loop until the normal lookahead, match or flush boundary.
+        if !early_exit && current_match.match_length == 1 {
+            while state.lookahead > MIN_LOOKAHEAD
+                && state.strstart + 1 < state.window_size - MIN_LOOKAHEAD
+            {
+                let literal = state.window.filled()[state.strstart];
+                state.strstart += 1;
+                let pos = state.strstart;
+                let head = StandardHashCalc::quick_insert_string(state, pos);
+                let candidate = head as usize;
+                let limit = pos.saturating_sub(state.max_dist());
+                let window = state.window.filled();
+                // An isolated hash collision cannot improve even a
+                // one-byte prefix. A second candidate or longer existing
+                // match still requires the full chain search. Test both
+                // conditions together to avoid branching on random heads.
+                let search = candidate + 2 > window.len()
+                    || ((window[candidate..candidate + 2] == window[pos..pos + 2])
+                        | (state.prev.as_slice()[candidate & state.w_mask()] as usize > limit)
+                        | (state.prev_length > 2));
+                if search & (head != 0) & (candidate < pos) & (candidate >= limit) {
+                    let (len, start) = crate::deflate::longest_match::longest_match(state, head);
+                    state.match_start = start;
+                    if len >= WANT_MIN_MATCH && (start as usize) < pos {
+                        next_match = Match {
+                            match_length: len as u16,
+                            match_start: start,
+                            strstart: pos as u16,
+                            orgstart: pos as u16,
+                        };
+                    }
+                }
+                state.lookahead -= 1;
+                current_match.strstart = pos as u16;
+                current_match.orgstart = pos as u16;
+                if state.tally_lit(literal) {
+                    if next_match.match_length == 0 {
+                        next_match = current_match;
+                    }
+                    flush_block!(stream, false);
+                    continue 'outer;
+                }
+                if next_match.match_length > 0 {
+                    continue 'outer;
+                }
             }
         }
 

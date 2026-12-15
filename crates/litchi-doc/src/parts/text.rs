@@ -15,18 +15,35 @@ use std::sync::{Arc, OnceLock};
 /// Each substitution preserves UTF-16 character positions.
 #[must_use]
 pub fn plain_text_breaks(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains(['\x0b', '\x0c', '\x0e']) {
+    fn is_break(byte: u8) -> bool {
+        matches!(byte, 0x0b | 0x0c | 0x0e)
+    }
+
+    // Only ASCII separators match, so every cut is at a UTF-8 boundary.
+    // Reduce a fixed-size block at once to vectorize the common no-break case.
+    let (blocks, tail) = text.as_bytes().as_chunks::<32>();
+    let first = blocks
+        .iter()
+        .position(|block| block.iter().fold(false, |found, &b| found | is_break(b)));
+    let start = first.map_or(text.len() - tail.len(), |index| index * 32);
+    let mut marks = text.as_bytes()[start..]
+        .iter()
+        .enumerate()
+        .filter(|&(_, &byte)| is_break(byte))
+        .peekable();
+    if marks.peek().is_none() {
         return std::borrow::Cow::Borrowed(text);
     }
-    std::borrow::Cow::Owned(text.chars().map(plain_text_char).collect())
-}
-
-fn plain_text_char(c: char) -> char {
-    match c {
-        '\x0b' => '\n',
-        '\x0c' | '\x0e' => '\r',
-        other => other,
+    let mut output = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (offset, &mark) in marks {
+        let at = start + offset;
+        output.push_str(&text[copied..at]);
+        output.push(if mark == 0x0b { '\n' } else { '\r' });
+        copied = at + 1;
     }
+    output.push_str(&text[copied..]);
+    std::borrow::Cow::Owned(output)
 }
 
 /// Display stored Word text in a paragraph, run or node. Manual, page,
@@ -140,7 +157,19 @@ impl TextExtractor {
     }
 
     fn from_units(units: &[u16]) -> Self {
-        Self::from_text(String::from_utf16_lossy(units), units.len())
+        // One extra byte above ASCII and another above U+07FF. This is
+        // exact except for valid surrogate pairs, which need four bytes
+        // together instead of three per replacement character.
+        let capacity = units
+            .iter()
+            .map(|&unit| 1 + usize::from(unit >= 0x80) + usize::from(unit >= 0x800))
+            .sum();
+        let mut bytes = vec![0; capacity];
+        let (read, written) = encoding_rs::mem::convert_utf16_to_utf8_partial(units, &mut bytes);
+        debug_assert_eq!(read, units.len());
+        bytes.truncate(written);
+        let text = String::from_utf8(bytes).expect("the UTF-16 decoder emits valid UTF-8");
+        Self::from_text(text, units.len())
     }
 
     fn from_text(text: String, units: usize) -> Self {
@@ -368,6 +397,20 @@ impl TextExtractor {
         // If we reach here, no piece table was found in the CLX
         // Return empty string to trigger fallback
         Ok(Self::from_text(String::new(), 0))
+    }
+
+    pub(super) fn from_pieces(
+        pieces: &[super::piece_table::TextPiece],
+        word: &[u8],
+    ) -> Option<Self> {
+        let descriptors = pieces.iter().map(|piece| PieceDescriptor {
+            cp_start: piece.cp_start,
+            cp_end: piece.cp_end,
+            file_pos: piece.fc as usize,
+            is_ansi: !piece.is_unicode,
+        });
+        let text = Self::decode_pieces(descriptors, word);
+        (text.units != 0).then_some(text)
     }
 
     fn decode_pieces(
@@ -778,6 +821,18 @@ mod tests {
             let decoded = TextExtractor::decode_pieces(pieces, &word);
             assert_eq!(decoded.text(), "€😀");
             assert_eq!(decoded.units, 3);
+            let mut clx = vec![2];
+            clx.extend((table.len() as u32).to_le_bytes());
+            clx.extend_from_slice(&table);
+            let (_, shared) =
+                crate::parts::piece_table::PieceTable::parse_with_text(&clx, Some(&word)).unwrap();
+            assert_eq!(shared.unwrap().text(), decoded.text());
+            // The high bit of the first FC is reserved. Keep the separate
+            // text interpretation for this inconsistent descriptor.
+            clx[5 + 16 + 2 + 3] |= 0x80;
+            let (_, shared) =
+                crate::parts::piece_table::PieceTable::parse_with_text(&clx, Some(&word)).unwrap();
+            assert!(shared.is_none());
             table.push(trailing);
         }
         for len in 0..16 {
@@ -817,6 +872,40 @@ mod tests {
         assert_eq!(extractor.text_at_range(1, 2), "");
         assert_eq!(extractor.text_at_range(2, 3), "");
         assert_eq!(extractor.text_at_range(99, 100), "");
+    }
+
+    #[test]
+    fn plain_text_borrows_clean_blocks_and_only_maps_word_break_bytes() {
+        for clean in ["x".repeat(299_439), "é中🦀\t\n\r".repeat(100)] {
+            assert!(matches!(
+                plain_text_breaks(&clean),
+                std::borrow::Cow::Borrowed(_)
+            ));
+        }
+        for offset in 0..65 {
+            let prefix = "é".to_owned() + &"a".repeat(offset);
+            for sep in ['\x0b', '\x0c', '\x0e'] {
+                let text = format!("{prefix}{sep}🦀\x0b\x0c\x0e\r\n");
+                assert_eq!(
+                    plain_text_breaks(&text),
+                    text.replace('\x0b', "\n").replace(['\x0c', '\x0e'], "\r")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn assembled_text_preserves_lone_surrogates_pairs_and_breaks() {
+        let units = [
+            0xfeff, 0x80, 0x7ff, 0x800, 0x41, 0xd800, 0xd83d, 0xde03, 0xdc00, 0xb, 0xc, 0xe, 0xd,
+        ];
+        let source = String::from_utf16_lossy(&units);
+        let text = TextExtractor::from_units(&units);
+        assert_eq!(text.text(), source);
+        assert_eq!(
+            text.extract_all_text().unwrap(),
+            source.replace('\x0b', "\n").replace(['\x0c', '\x0e'], "\r")
+        );
     }
 
     #[test]

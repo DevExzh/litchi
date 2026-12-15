@@ -686,7 +686,10 @@ impl<'a> Props<'a> {
                             | Kind::Connector
                             | Kind::Group
                     ) {
-                        visual::ShapeStyle::read(&slide, shape.id(), node.file.reader()?)?
+                        node.file
+                            .0
+                            .styles
+                            .read(&slide, shape.id(), node.file.reader()?)?
                     } else {
                         Default::default()
                     },

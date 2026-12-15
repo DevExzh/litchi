@@ -28,6 +28,24 @@ const COUNTED_TABLE_POINTER_NFIB: u16 = 0x0069;
 /// describes. Anything lower is a Word 6.0/95 file with a different layout.
 pub const WORD_97_NFIB: u16 = 0x00C1;
 
+/// A retained WordDocument or Data stream. A contiguous span is
+/// possible only for an immutable, unencrypted compound file.
+pub(crate) enum StreamBytes {
+    Owned(Vec<u8>),
+    Shared(litchi_cfb::ContiguousStream),
+}
+
+impl std::ops::Deref for StreamBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(span) => span.as_ref(),
+        }
+    }
+}
+
 /// File Information Block.
 ///
 /// The FIB is the primary metadata structure in a DOC file.
@@ -54,7 +72,7 @@ pub struct FileInformationBlock {
     /// Number of complete table pointers, absent if the declared array is truncated.
     table_pointer_count: Option<u16>,
     /// `WordDocument` bytes this FIB reads through, shared with whoever owns them.
-    stream: Arc<Vec<u8>>,
+    stream: Arc<StreamBytes>,
     /// Byte offset of this FIB within `stream`.
     offset: usize,
 }
@@ -98,7 +116,7 @@ impl FileInformationBlock {
                 "FIB offset {offset} is beyond the WordDocument stream"
             ))
         })?;
-        Self::parse_shared(Arc::new(data.to_vec()), 0)
+        Self::parse_shared(Arc::new(StreamBytes::Owned(data.to_vec())), 0)
     }
 
     /// Parse a FIB at a byte offset in a `WordDocument` stream the caller shares.
@@ -107,7 +125,7 @@ impl FileInformationBlock {
     /// the suffix that begins at the requested FIB. `raw_data` still yields
     /// exactly that suffix, so every reader sees the same bytes as
     /// [`Self::parse_at`] would have handed it.
-    pub(crate) fn parse_shared(word_document: Arc<Vec<u8>>, offset: usize) -> Result<Self> {
+    pub(crate) fn parse_shared(word_document: Arc<StreamBytes>, offset: usize) -> Result<Self> {
         let data = word_document.get(offset..).ok_or_else(|| {
             PackageError::Corrupted(format!(
                 "FIB offset {offset} is beyond the WordDocument stream"
@@ -706,7 +724,9 @@ mod tests {
         fib[2..4].copy_from_slice(&WORD_97_NFIB.to_le_bytes());
         fib[TABLE_POINTER_COUNT_OFFSET..TABLE_POINTERS_OFFSET].copy_from_slice(&1u16.to_le_bytes());
         fib[TABLE_POINTERS_OFFSET..].copy_from_slice(&[7, 0, 0, 0, 9, 0, 0, 0]);
-        let complete = FileInformationBlock::parse_shared(Arc::new(data.clone()), offset).unwrap();
+        let complete =
+            FileInformationBlock::parse_shared(Arc::new(StreamBytes::Owned(data.clone())), offset)
+                .unwrap();
         assert_eq!(
             complete.minimum_serialized_size(),
             Some(data.len() - offset)
@@ -714,7 +734,8 @@ mod tests {
         assert_eq!(complete.get_table_pointer(0), Some((7, 9)));
         assert_eq!(complete.get_table_pointer(usize::MAX), None);
         data.pop();
-        let truncated = FileInformationBlock::parse_shared(Arc::new(data), offset).unwrap();
+        let truncated =
+            FileInformationBlock::parse_shared(Arc::new(StreamBytes::Owned(data)), offset).unwrap();
         assert_eq!(truncated.table_pointer_count(), None);
         assert_eq!(truncated.get_table_pointer(0), None);
     }
