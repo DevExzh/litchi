@@ -97,6 +97,9 @@ fn add_cell<S: CellStore>(
     duplicate_cells: &mut HashSet<(u16, u16)>,
     maximum: usize,
 ) -> Result<()> {
+    if S::PACK_ASCENDING && worksheet.append_scalar(&record) {
+        return Ok(());
+    }
     let position = (record.row(), record.col());
     let occupied = || {
         if !duplicate_cells.contains(&position) && duplicate_cells.len() >= maximum {
@@ -1057,7 +1060,7 @@ impl<R: Read + Seek> Reader<R> {
 
                 0x00BE => { // MulBlank
                     let (row, first, formats) = CellRecord::packed_blanks(record.payload())?;
-                    if S::KEEP_BLANK_RANGES && worksheet.append_blank_range(row, first, formats) {
+                    if S::PACK_ASCENDING && worksheet.append_blank_range(row, first, formats) {
                         // The XF table is immutable throughout this sheet. Only
                         // reuse clean checks, since each repair names its row.
                         if validated_blank_formats != Some(formats) {

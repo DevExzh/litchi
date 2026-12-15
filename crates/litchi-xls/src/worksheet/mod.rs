@@ -244,6 +244,25 @@ impl Worksheet {
         Ok(())
     }
 
+    pub(crate) fn append_scalar(&mut self, record: &crate::records::CellRecord) -> bool {
+        if self.source_bound || self.cells.len() < 2048 {
+            return false;
+        }
+        let Some(strings) = &self.shared_strings else {
+            return false;
+        };
+        let Some(value) = crate::cell::Scalar::from_record(record, &self.formatting) else {
+            return false;
+        };
+        if !self.cells.append_scalar(value, strings) {
+            return false;
+        }
+        let (row, col) = value.position();
+        self.max_row = self.max_row.max(row);
+        self.max_col = self.max_col.max(col);
+        true
+    }
+
     pub(crate) fn append_blank_range(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
         if self.source_bound || !self.cells.append_blanks(row, first, formats) {
             return false;
