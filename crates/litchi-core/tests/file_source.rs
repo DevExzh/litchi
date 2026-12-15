@@ -304,3 +304,49 @@ fn fifo_without_a_writer_is_rejected_before_reading() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn validated_regular_files_use_blocking_io() {
+    use std::os::fd::AsRawFd;
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let file = litchi_core::source::open_regular_file(temp.path()).unwrap();
+    // SAFETY: F_GETFL takes only the borrowed descriptor and command.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(flags & libc::O_NONBLOCK, 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn opening_a_leased_file_waits_for_the_writer() {
+    use std::os::fd::AsRawFd;
+    use std::time::{Duration, Instant};
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let fd = file.as_file().as_raw_fd();
+    // SAFETY: file owns fd until after unlocking. Both commands take an int.
+    // Disable SIGIO delivery so only this test observes the lease break.
+    if unsafe { libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) } == -1 {
+        let err = io::Error::last_os_error();
+        if matches!(err.raw_os_error(), Some(libc::EINVAL | libc::EOPNOTSUPP)) {
+            return;
+        }
+        panic!("cannot take write lease: {err}");
+    }
+    assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETOWN, 0) }, 0);
+    let path = file.path().to_owned();
+    let worker = thread::spawn(move || FileSource::open(path));
+    let start = Instant::now();
+    // SAFETY: F_GETLEASE only inspects the open descriptor.
+    while unsafe { libc::fcntl(fd, libc::F_GETLEASE) } == libc::F_WRLCK {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        thread::sleep(Duration::from_millis(5));
+    }
+    // SAFETY: release the write lease while the descriptor is still live.
+    assert_eq!(
+        unsafe { libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) },
+        0
+    );
+    worker.join().unwrap().unwrap();
+}

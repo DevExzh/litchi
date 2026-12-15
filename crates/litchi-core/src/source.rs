@@ -22,6 +22,7 @@ pub use file::{FileSource, FileVersionPolicy};
 /// Returns the filesystem error or `InvalidInput` for a non-regular file.
 #[doc(hidden)]
 pub fn open_regular_file(path: impl AsRef<std::path::Path>) -> io::Result<std::fs::File> {
+    let path = path.as_ref();
     let mut options = std::fs::File::options();
     options.read(true);
     #[cfg(unix)]
@@ -33,7 +34,41 @@ pub fn open_regular_file(path: impl AsRef<std::path::Path>) -> io::Result<std::f
         // replacement cannot change the object between validation and use.
         options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
     }
-    regular_file(options.open(path)?)
+    let opened = options.open(path);
+    #[cfg(target_os = "linux")]
+    if let Err(error) = &opened
+        && error.kind() == io::ErrorKind::WouldBlock
+    {
+        // O_NONBLOCK also refuses a regular file under a write lease. Pin
+        // the object without opening it for I/O, then wait for the lease
+        // on that same, verified regular file.
+        use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+        let pinned = regular_file(
+            std::fs::File::options()
+                .read(true)
+                .custom_flags(libc::O_PATH)
+                .open(path)?,
+        )?;
+        return std::fs::File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    }
+    let file = regular_file(opened?)?;
+    #[cfg(unix)]
+    restore_blocking(&file)?;
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn restore_blocking(file: &std::fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let fd = file.as_raw_fd();
+    // SAFETY: the borrowed file owns fd throughout both calls. F_GETFL takes
+    // no extra argument and F_SETFL takes the integer status flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn regular_file(file: std::fs::File) -> io::Result<std::fs::File> {
