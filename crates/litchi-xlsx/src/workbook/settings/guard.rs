@@ -1,0 +1,327 @@
+//! Physical ownership and replacement boundaries for workbook settings.
+
+use std::ops::Range;
+
+use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_opc::{OpcPackage, PackURI};
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
+
+use super::unsupported;
+use crate::Result;
+use crate::part_edit::{exclusively_owned, is_referenced};
+use crate::raw::namespace::{SPREADSHEETML_NAMESPACE, STRICT_SPREADSHEETML_NAMESPACE};
+
+/// A tolerant graph may have discarded physical edges, including a second
+/// relationship with the same Id. Check the source manifests before using
+/// graph identity, even for equal assignments and proposed new parts.
+pub(super) fn exclusive(opc: &OpcPackage, part: &PackURI, present: bool) -> Result<()> {
+    let ambiguous = || unsupported("the package does not establish a unique property owner");
+    if !opc.tolerance_report().is_clean()
+        || opc
+            .non_part_members()
+            .iter()
+            .any(|member| member.name().to_ascii_lowercase().ends_with(".rels"))
+    {
+        return Err(ambiguous());
+    }
+    let root = PackURI::new("/").map_err(|_| ambiguous())?;
+    for owner in std::iter::once(&root).chain(opc.iter_parts().map(|p| p.partname())) {
+        if opc.has_retained_relationship_member(owner) {
+            opc.plan_source_relationships(owner, opc.read_limits())
+                .map_err(|_| ambiguous())?;
+        }
+    }
+    let unique = if present {
+        exclusively_owned(opc, [part]).map_err(|_| ambiguous())?
+    } else {
+        !is_referenced(opc, part)
+    };
+    if !unique {
+        return Err(ambiguous());
+    }
+    Ok(())
+}
+
+fn ambiguous() -> crate::Error {
+    unsupported("the property has competing or non-navigable XML owners")
+}
+
+// The catalog's lexical namespace comparison can disagree with a consumer
+// that expands character references. Do not reconstruct namespace scopes
+// from decoded attributes. Nor can a selected MCE branch prove ownership.
+fn direct(tag: &BytesStart<'_>) -> Result<()> {
+    if tag.local_name().as_ref() == b"AlternateContent" {
+        return Err(ambiguous());
+    }
+    for attr in tag.checked_attributes() {
+        let attr = attr.map_err(|_| ambiguous())?;
+        let name = attr.key.as_ref();
+        if name == b"xmlns" || name.starts_with(b"xmlns:") {
+            if attr.value.contains(&b'&') {
+                return Err(ambiguous());
+            }
+        } else if attr.key.local_name().as_ref() == b"ProcessContent" {
+            return Err(ambiguous());
+        }
+    }
+    Ok(())
+}
+
+const APP: &[u8] = b"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
+const STRICT_APP: &[u8] = b"http://purl.oclc.org/ooxml/officeDocument/extendedProperties";
+const SCALARS: &[&[u8]] = &[
+    b"Application",
+    b"Pages",
+    b"Words",
+    b"Characters",
+    b"TotalTime",
+];
+
+/// The application codec owns only scalar text. It replaces the complete
+/// content range, so a comment or processing instruction inside is material.
+pub(super) fn extended(xml: &[u8]) -> Result<()> {
+    let mut reader = NsReader::from_reader(xml);
+    let mut depth = 0usize;
+    let mut namespace = None;
+    let mut scalar = false;
+    let mut seen = [false; SCALARS.len()];
+    loop {
+        let (binding, event) = reader.read_resolved_event().map_err(|_| ambiguous())?;
+        let start = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                direct(&tag)?;
+                if scalar {
+                    return Err(unsupported(
+                        "an application property contains nested markup",
+                    ));
+                }
+                let local = tag.local_name();
+                let uri = match binding {
+                    ResolveResult::Bound(Namespace(APP)) => Some(APP),
+                    ResolveResult::Bound(Namespace(STRICT_APP)) => Some(STRICT_APP),
+                    _ => None,
+                };
+                if depth == 0 {
+                    if namespace.is_some() || uri.is_none() || local.as_ref() != b"Properties" {
+                        return Err(ambiguous());
+                    }
+                    namespace = uri;
+                } else if let Some(i) = SCALARS.iter().position(|&name| name == local.as_ref()) {
+                    if depth != 1 || uri != namespace || std::mem::replace(&mut seen[i], true) {
+                        return Err(ambiguous());
+                    }
+                    for attr in tag.checked_attributes() {
+                        let key = attr.map_err(|_| ambiguous())?.key;
+                        if key.as_ref() != b"xmlns" && !key.as_ref().starts_with(b"xmlns:") {
+                            return Err(unsupported(
+                                "an application property has unrecognized attributes",
+                            ));
+                        }
+                    }
+                    scalar = start;
+                }
+                depth += usize::from(start);
+            },
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or_else(ambiguous)?;
+                scalar = false;
+            },
+            Event::Comment(_) | Event::PI(_) | Event::CData(_) | Event::Decl(_) if scalar => {
+                return Err(unsupported(
+                    "an application property contains non-text markup",
+                ));
+            },
+            Event::DocType(_) => return Err(ambiguous()),
+            Event::Eof if depth == 0 && namespace.is_some() => return Ok(()),
+            Event::Eof => return Err(ambiguous()),
+            _ => {},
+        }
+    }
+}
+
+// CT_Workbook sequence. Require one physical slot per kind. Even an insertion
+// needs the real successor's namespace and its absolute source offset.
+const ORDER: &[&[u8]] = &[
+    b"fileVersion",
+    b"fileSharing",
+    b"workbookPr",
+    b"workbookProtection",
+    b"bookViews",
+    b"sheets",
+    b"functionGroups",
+    b"externalReferences",
+    b"definedNames",
+    b"calcPr",
+    b"oleSize",
+    b"customWorkbookViews",
+    b"pivotCaches",
+    b"smartTagPr",
+    b"smartTagTypes",
+    b"webPublishing",
+    b"fileRecoveryPr",
+    b"webPublishObjects",
+    b"extLst",
+];
+
+#[derive(Default)]
+pub(super) struct Layout {
+    pub(super) prefix: String,
+    pub(super) date: Option<Range<usize>>,
+    pub(super) first: Option<Range<usize>>,
+    pub(super) mode: Option<Range<usize>>,
+    offsets: [Option<usize>; ORDER.len()],
+    close: usize,
+}
+
+impl Layout {
+    pub(super) fn insert_at(&self, name: &[u8]) -> Result<usize> {
+        let index = ORDER
+            .iter()
+            .position(|&n| n == name)
+            .ok_or_else(ambiguous)?;
+        Ok(self.offsets[index..]
+            .iter()
+            .flatten()
+            .next()
+            .copied()
+            .unwrap_or(self.close))
+    }
+}
+
+/// Only the unqualified attribute's quoted value can be replaced. An
+/// absent attribute gets a zero-length range just after the tag name.
+/// All other bytes, including namespace declarations, stay in place.
+fn attribute(xml: &[u8], start: usize, tag: &BytesStart<'_>, key: &[u8]) -> Result<Range<usize>> {
+    let at = start + 1 + tag.name().as_ref().len();
+    let mut value = None;
+    for attr in tag.checked_attributes() {
+        let attr = attr.map_err(|_| ambiguous())?;
+        if attr.key.local_name().as_ref() != key {
+            continue;
+        }
+        if attr.key.as_ref() != key || value.is_some() {
+            return Err(ambiguous());
+        }
+        let offset = (attr.value.as_ptr() as usize)
+            .checked_sub(xml.as_ptr() as usize)
+            .ok_or_else(ambiguous)?;
+        let end = offset.checked_add(attr.value.len()).ok_or_else(ambiguous)?;
+        if offset <= at
+            || end > start + 1 + tag.as_ref().len()
+            || xml.get(offset..end) != Some(attr.value.as_ref())
+            || offset == end
+        {
+            return Err(ambiguous());
+        }
+        value = Some(offset..end);
+    }
+    Ok(value.unwrap_or(at..at))
+}
+
+pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    let mut depth = 0usize;
+    let mut namespace = None;
+    let mut layout = Layout::default();
+    let mut previous = None;
+    let mut views = false;
+    let mut catalog = false;
+    let mut tabs = 0usize;
+    loop {
+        let at = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(ambiguous)?;
+        let (binding, event) = reader.read_resolved_event().map_err(|_| ambiguous())?;
+        let start = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                direct(&tag)?;
+                let local = tag.local_name();
+                let name = local.as_ref();
+                let uri = match binding {
+                    ResolveResult::Bound(Namespace(SPREADSHEETML_NAMESPACE)) => {
+                        Some(SPREADSHEETML_NAMESPACE)
+                    },
+                    ResolveResult::Bound(Namespace(STRICT_SPREADSHEETML_NAMESPACE)) => {
+                        Some(STRICT_SPREADSHEETML_NAMESPACE)
+                    },
+                    _ => None,
+                };
+                if depth == 0 {
+                    if !start || namespace.is_some() || uri.is_none() || name != b"workbook" {
+                        return Err(ambiguous());
+                    }
+                    namespace = uri;
+                    if let Some(prefix) = tag.name().prefix() {
+                        layout.prefix = format!(
+                            "{}:",
+                            std::str::from_utf8(prefix.as_ref()).map_err(|_| ambiguous())?
+                        );
+                    }
+                } else if depth == 1 {
+                    let index = ORDER
+                        .iter()
+                        .position(|&n| n == name)
+                        .ok_or_else(ambiguous)?;
+                    if uri != namespace || previous.is_some_and(|p| index <= p) {
+                        return Err(ambiguous());
+                    }
+                    previous = Some(index);
+                    layout.offsets[index] = Some(at);
+                    match name {
+                        b"workbookPr" => layout.date = Some(attribute(xml, at, &tag, b"date1904")?),
+                        b"calcPr" => layout.mode = Some(attribute(xml, at, &tag, b"calcMode")?),
+                        b"bookViews" if start => views = true,
+                        b"sheets" if start => catalog = true,
+                        b"bookViews" | b"sheets" | b"workbookProtection" => return Err(ambiguous()),
+                        _ => {},
+                    }
+                } else if depth == 2 && views {
+                    if uri != namespace || name != b"workbookView" || layout.first.is_some() {
+                        return Err(ambiguous());
+                    }
+                    layout.first = Some(attribute(xml, at, &tag, b"firstSheet")?);
+                } else if depth == 2 && catalog {
+                    if uri != namespace || name != b"sheet" {
+                        return Err(ambiguous());
+                    }
+                    tabs += 1;
+                } else if matches!(
+                    name,
+                    b"workbookPr"
+                        | b"bookViews"
+                        | b"workbookView"
+                        | b"calcPr"
+                        | b"sheets"
+                        | b"sheet"
+                ) {
+                    return Err(ambiguous());
+                }
+                depth += usize::from(start);
+            },
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or_else(ambiguous)?;
+                if depth == 1 {
+                    if views && layout.first.is_none() {
+                        return Err(ambiguous());
+                    }
+                    views = false;
+                    catalog = false;
+                } else if depth == 0 {
+                    layout.close = at;
+                }
+            },
+            Event::DocType(_) => return Err(ambiguous()),
+            Event::Eof if depth == 0 && layout.close > 0 && tabs > 0 && tabs == sheets => {
+                return Ok(layout);
+            },
+            Event::Eof => return Err(ambiguous()),
+            _ => {},
+        }
+    }
+}
