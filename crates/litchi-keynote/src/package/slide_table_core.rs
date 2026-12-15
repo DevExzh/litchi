@@ -1215,7 +1215,7 @@ pub(crate) struct Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootedTableName {
     pub(crate) table_info_identifier: u64,
-    pub(super) model_identifier: u64,
+    pub(super) model_identifier: Option<u64>,
     pub(crate) name: Box<str>,
 }
 
@@ -1234,6 +1234,42 @@ pub(crate) fn rooted_table_name_catalog(
     rooted_tables(package, budget, None)
 }
 
+// Some metadata-only tables carry a required TileStorage envelope with
+// no fields. This is distinct from a tile reference that does not resolve.
+fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<bool> {
+    use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
+    let mut nested = model;
+    for number in [MODEL_STORAGE_FIELD, 3] {
+        // Unknown protobuf groups are legal on the model. Select only the
+        // immediate DataStore and TileStorage envelopes, even when a group
+        // contains a field with the same number.
+        let limits = budget.residual(package)?;
+        let raw = RawWireLimits::new(
+            limits.max_input_bytes(),
+            limits.max_fields(),
+            limits.max_nesting(),
+            limits.max_rewrite_work().min(RawWireLimits::MAX_WORK),
+        )
+        .map_err(|_| Error::Wire)?;
+        let mut fields = RawWireFields::new(nested, raw);
+        let mut selected = None;
+        while let Some(field) = fields.next().map_err(|_| Error::Wire)? {
+            if field.number() == number
+                && (field.wire_type() != 2
+                    || !field.key_is_canonical()
+                    || !field.length_is_canonical()
+                    || selected.replace(field.payload()).is_some())
+            {
+                return Err(Error::InvalidSource);
+            }
+        }
+        budget.fields(fields.fields())?;
+        budget.work(fields.work())?;
+        nested = selected.ok_or(Error::InvalidSource)?;
+    }
+    Ok(nested.is_empty())
+}
+
 pub(super) fn rooted_tables(
     package: &Package,
     budget: &mut Budget,
@@ -1241,6 +1277,7 @@ pub(super) fn rooted_tables(
 ) -> Result<Vec<RootedTableName>> {
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
+    let mut seen_slides = HashSet::new();
     let mut seen_models = HashSet::new();
     for slide_position in 0..package.semantic_limits().max_slides() {
         let record = match records {
@@ -1251,6 +1288,11 @@ pub(super) fn rooted_tables(
         };
         let Some(record) = record else { break };
         budget.work(1)?;
+        // A repeated navigator entry shares the original slide's graph.
+        // Keep both slide positions for selection and render its tables once.
+        if records.is_some() && !seen_slides.insert(record.slide_identifier) {
+            continue;
+        }
         let slide = locate_object(package, record.slide_identifier)?;
         let slide_object = object_at(package, &slide)?;
         let (slide_message_index, slide_payload) =
@@ -1386,10 +1428,11 @@ pub(super) fn rooted_tables(
             }
             let (model_message_index, model_payload) =
                 unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
-            if records.is_some() {
-                if !seen_models.insert(model_identifier) {
-                    return Err(Error::InvalidSource);
-                }
+            let empty = records.is_some() && empty_tiles(model_payload, package, budget)?;
+            if records.is_some() && !seen_models.insert(model_identifier) {
+                return Err(Error::InvalidSource);
+            }
+            if records.is_some() && !empty {
                 validate_model_storage(
                     package,
                     model_identifier,
@@ -1425,7 +1468,7 @@ pub(super) fn rooted_tables(
             names.try_reserve(1).map_err(|_| Error::Allocation(1))?;
             names.push(RootedTableName {
                 table_info_identifier,
-                model_identifier,
+                model_identifier: (!empty).then_some(model_identifier),
                 name: owned_name.into_boxed_str(),
             });
         }

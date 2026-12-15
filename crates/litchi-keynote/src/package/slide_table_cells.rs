@@ -1758,6 +1758,10 @@ pub(super) fn presentation_tables(
     let mut remaining = package.semantic_limits().max_text_bytes();
     let mut cells = 0usize;
     for (id, model) in routes {
+        let Some(model) = model else {
+            tables.insert(id, String::new());
+            continue;
+        };
         let object = package.object(model).ok_or(Error::InvalidSource)?;
         let payload = super::unique_payload(&object.messages, &[6_001], "Keynote table model")
             .map_err(|_| Error::InvalidSource)?;

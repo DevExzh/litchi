@@ -1265,23 +1265,36 @@ impl Package {
         {
             builder.set_title(Some(storage.into_text()));
         }
-        // Defer catalog admission until the first table, then consume each
-        // validated table exactly once. Empty tables still have an entry.
-        let mut tables = None;
-        let mut table_text = |id| {
-            if tables.is_none() {
-                tables = Some(
-                    slide_table_cells::presentation_tables(self, &records)
-                        .map_err(slide_table_cells::projection_error)?,
-                );
+        // Only a table needs the model catalog. Repeated slide positions
+        // borrow the same validated displays until the show is complete.
+        let tables = OnceCell::new();
+        let table_text = |id| {
+            // A drawable-only wrapper has no TableInfo model edge. It can
+            // still own comments, but has no table storage to traverse.
+            let object = self.required_object(id, "Keynote table")?;
+            let payload = unique_payload(&object.messages, &[6_000], "Keynote table")?;
+            let view = WireView::parse(payload, self.semantic_wire_limits()?).map_err(|error| {
+                map_wire_preflight_error(error, "Keynote table", SemanticPath::Show)
+            })?;
+            if view.len() == 1
+                && view.fields().any(|f| f.number() == 1 && f.wire_type() == 2)
+                && !object
+                    .archive_info
+                    .message_infos
+                    .iter()
+                    .flat_map(|info| &info.field_infos)
+                    .any(|field| field.path.as_slice() == [2])
+            {
+                return Ok(None);
             }
-            let text = tables
-                .as_mut()
-                .and_then(|map| map.remove(&id))
-                .ok_or_else(|| {
-                    ReadError::InvalidFormat("Keynote table has no unique owner".into())
-                })?;
-            Ok((!text.is_empty()).then_some(text))
+            let tables = tables.get_or_try_init(|| {
+                slide_table_cells::presentation_tables(self, &records)
+                    .map_err(slide_table_cells::projection_error)
+            })?;
+            let text = tables.get(&id).ok_or_else(|| {
+                ReadError::InvalidFormat("Keynote table has no unique owner".into())
+            })?;
+            Ok((!text.is_empty()).then_some(text.as_str()))
         };
         for (index, slide) in records.iter().enumerate() {
             let object = self.required_object(slide.slide_identifier, "Keynote slide")?;
@@ -1290,7 +1303,7 @@ impl Package {
                 object,
                 slide.is_skipped,
                 &mut budget,
-                &mut table_text,
+                &table_text,
             )?);
         }
         Ok(builder.build())
@@ -1448,13 +1461,13 @@ impl Package {
         Ok((name, payload.len()))
     }
 
-    fn parse_slide(
+    fn parse_slide<'text>(
         &self,
         index: usize,
         object: &ArchiveObject,
         is_skipped: bool,
         budget: &mut SemanticBudget,
-        table_text: &mut impl FnMut(u64) -> ReadResult<Option<String>>,
+        table_text: &impl Fn(u64) -> ReadResult<Option<&'text str>>,
     ) -> ReadResult<Slide> {
         let payload = unique_payload(&object.messages, &[SLIDE_MESSAGE_TYPE], "Keynote slide")?;
         let preflight = preflight_slide(payload, self.semantic_wire_limits()?, budget, index)?;
@@ -1590,7 +1603,7 @@ impl Package {
                 && let Some(text) = table_text(drawable_identifier)?
             {
                 budget.charge_text(text.len(), path)?;
-                builder.push_text(text);
+                builder.push_text(text.to_owned());
                 continue;
             }
             if let Some(payload) = self.group_payload(drawable_identifier)? {
@@ -1643,14 +1656,14 @@ impl Package {
     // Walk groups iteratively in child order. Every edge spends the same
     // reference budget as a slide edge, and no child can own itself or
     // appear under more than one parent.
-    fn group_text(
+    fn group_text<'text>(
         &self,
         payload: &[u8],
         path: SemanticPath,
         seen: &mut std::collections::HashSet<u64>,
         budget: &mut SemanticBudget,
         builder: &mut crate::slide::Builder,
-        table_text: &mut impl FnMut(u64) -> ReadResult<Option<String>>,
+        table_text: &impl Fn(u64) -> ReadResult<Option<&'text str>>,
     ) -> ReadResult<()> {
         use litchi_iwa_protos::drawable_container_codec as groups;
         let mut pending = Vec::new();
@@ -1689,7 +1702,7 @@ impl Package {
                         budget.limits.max_text_storages(),
                         path,
                     )?;
-                    builder.push_text_storage(Storage::from_text(text));
+                    builder.push_text_storage(Storage::from_text(text.to_owned()));
                 }
             } else if let Some(storage) = self.drawable_storage(id, false, budget, path)?
                 && !storage.is_empty()
