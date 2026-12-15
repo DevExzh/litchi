@@ -346,6 +346,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- XLS readers keep numbers and shared-string indices in compact blocks and share repeated blank formats. Text, Markdown and conversion can walk cells without retaining expanded blocks.
 - Byte comparisons, hexadecimal conversion and XOR now live in `litchi-simd`. The public `litchi_core::simd` paths and the `hex_fmt!` and `hex_fmt_lower!` macros remain available through re-exports.
 - OpenDocument readers reuse verified namespace bindings and repeated attribute lists. Office XML readers borrow event data and skip unnecessary namespace scans. Spreadsheet writers avoid temporary strings when formatting cell references.
 - XML escaping uses vector scans on supported x86-64, AArch64 and WebAssembly targets. XML validation skips a second attribute scan when it can prove the names are distinct, the count fits the limits and no `xml:space` value needs decoding.
