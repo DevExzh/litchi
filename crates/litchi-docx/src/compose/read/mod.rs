@@ -591,7 +591,13 @@ impl<'p> Reader<'p, '_> {
             part,
             revision: None,
         };
-        let mut blocks = Vec::new();
+        // Direct paragraphs and tables each produce exactly one block.
+        // Wrappers may add more, but never reserve for unknown elements.
+        let direct = body
+            .elements()
+            .filter(|child| matches!(child.name(), "p" | "tbl"))
+            .count();
+        let mut blocks = Vec::with_capacity(direct);
         let mut sections = Vec::new();
         self.body_blocks(body, context, &mut blocks, &mut sections)?;
         let final_section = match body.child("sectPr") {
@@ -660,7 +666,8 @@ impl<'p> Reader<'p, '_> {
 
     /// The blocks of a story container.
     fn blocks(&mut self, parent: Node<'_>, context: Context<'_>) -> Result<Vec<Block>> {
-        let mut blocks = Vec::new();
+        // Every story, including an empty table cell, gets a paragraph.
+        let mut blocks = Vec::with_capacity(1);
         let mut sections = Vec::new();
         self.body_blocks(parent, context, &mut blocks, &mut sections)?;
         if blocks.is_empty() {
@@ -719,10 +726,12 @@ impl<'p> Reader<'p, '_> {
                     .collect()
             })
             .unwrap_or_default();
-        let mut rows = Vec::new();
-        for row in row_nodes(node) {
-            let mut cells = Vec::new();
-            for cell in cell_nodes(row) {
+        let row_nodes = row_nodes(node);
+        let mut rows = Vec::with_capacity(row_nodes.len());
+        for row in row_nodes {
+            let cell_nodes = cell_nodes(row);
+            let mut cells = Vec::with_capacity(cell_nodes.len());
+            for cell in cell_nodes {
                 cells.push(Cell {
                     props: props::cell(cell.child("tcPr")),
                     blocks: self.blocks(cell, context)?,
@@ -741,7 +750,13 @@ impl<'p> Reader<'p, '_> {
         let properties = node.child("pPr");
         let props = props::paragraph(properties, &self.ids);
         let mark = props::run(properties.and_then(|ppr| ppr.child("rPr")), &self.ids);
-        let mut inlines = Vec::new();
+        // A run with nonempty text always contributes at least one inline.
+        // Avoid four large inline slots for each one-run paragraph.
+        let texts = node
+            .children_named("r")
+            .filter(|run| run.child("t").is_some_and(Node::has_text))
+            .count();
+        let mut inlines = Vec::with_capacity(texts);
         self.inlines(node, context, location, &mut inlines)?;
         Ok(Paragraph {
             props,

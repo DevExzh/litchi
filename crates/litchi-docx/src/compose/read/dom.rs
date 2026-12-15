@@ -102,6 +102,12 @@ impl<'a> Node<'a> {
         self.child(name).and_then(|node| node.attr("val"))
     }
 
+    pub(super) fn has_text(self) -> bool {
+        self.tree.entries[self.descendants()]
+            .iter()
+            .any(|entry| entry.end == 0 && !entry.value.is_empty())
+    }
+
     /// Concatenate character data without recursing through the tree.
     pub(super) fn text(self) -> String {
         let mut out = String::new();
