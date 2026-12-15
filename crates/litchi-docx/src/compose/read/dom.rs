@@ -214,6 +214,11 @@ fn start(element: &BytesStart<'_>) -> Node {
         name: local(element.name().as_ref()),
         ..Node::default()
     };
+    // Size common multi-attribute elements such as rFonts in one allocation.
+    // Probe at most eight names since malformed or duplicate attributes
+    // can be skipped by the first-wins iterator.
+    let initial = litchi_ooxml_common::xml::attributes::count_up_to(element, 7);
+    node.attributes.reserve_exact(initial);
     for attribute in litchi_ooxml_common::xml::attributes::first_wins(element).flatten() {
         let key = if attribute.key.as_ref().starts_with(b"r:") {
             Cow::Owned(String::from_utf8_lossy(attribute.key.as_ref()).into_owned())
@@ -224,10 +229,6 @@ fn start(element: &BytesStart<'_>) -> Node {
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map(|value| value.into_owned())
             .unwrap_or_default();
-        // Most property elements have just one attribute, w:val.
-        if node.attributes.is_empty() {
-            node.attributes.reserve_exact(1);
-        }
         node.attributes.push((key, value));
     }
     node
@@ -303,6 +304,24 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attribute_storage_fits_common_tags_and_bounds_duplicate_estimates() {
+        let fonts = parse(br#"<w:rFonts w:ascii="A=B" w:hAnsi="C"/>"#).unwrap();
+        assert_eq!(fonts.attributes.capacity(), 2);
+        assert_eq!(fonts.attr("ascii"), Some("A=B"));
+        assert_eq!(fonts.attr("hAnsi"), Some("C"));
+
+        let repeated = format!(
+            r#"<r val="first"{} r:id="x"/>"#,
+            r#" val="other""#.repeat(512)
+        );
+        let run = parse(repeated.as_bytes()).unwrap();
+        assert_eq!(run.attributes.len(), 2);
+        assert!(run.attributes.capacity() <= 8);
+        assert_eq!(run.attr("val"), Some("first"));
+        assert_eq!(run.attr("r:id"), Some("x"));
+    }
 
     #[test]
     fn common_runs_keep_two_child_slots_and_longer_runs_grow_in_order() {
