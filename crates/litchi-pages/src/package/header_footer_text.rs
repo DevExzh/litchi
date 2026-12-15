@@ -975,12 +975,16 @@ impl Package {
     /// A missing storage, inconsistent template or resource limit prevents
     /// publication of the complete slot list.
     pub fn header_footer_regions(&self) -> Result<&[HeaderFooter], PackageError> {
-        if let Some(regions) = self.state.regions.get() {
-            return Ok(regions);
-        }
+        Ok(&self.text_projection()?.regions)
+    }
+
+    pub(super) fn read_regions(
+        &self,
+        text: &mut super::RetainedTextBudget,
+    ) -> Result<Box<[HeaderFooter]>, PackageError> {
         let mut budget = TransactionBudget::new(self).map_err(region_error)?;
         let records =
-            discover_slots(self, &mut budget, SlotUse::Projection).map_err(region_error)?;
+            discover_slots(self, &mut budget, SlotUse::Projection(text)).map_err(region_error)?;
         budget
             .charge(
                 LimitKind::RetainedBytes,
@@ -1015,7 +1019,7 @@ impl Package {
                 record.text.into_boxed_str(),
             ));
         }
-        Ok(self.state.regions.get_or_init(|| values.into_boxed_slice()))
+        Ok(values.into_boxed_slice())
     }
 
     /// Stage an edit of one rooted logical header/footer slot.
@@ -1316,9 +1320,8 @@ fn discover_slots_with_budget(
     discover_slots(source, budget, SlotUse::Edit)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SlotUse {
-    Projection,
+enum SlotUse<'a> {
+    Projection(&'a mut super::RetainedTextBudget),
     Edit,
     Attachment,
 }
@@ -1328,7 +1331,7 @@ enum SlotUse {
 fn discover_slots(
     source: &Package,
     budget: &mut TransactionBudget,
-    usage: SlotUse,
+    mut usage: SlotUse<'_>,
 ) -> Result<Vec<SlotRecord>, Error> {
     charge_catalog_census(source, budget)?;
     let section_ids = rooted_section_ids(source, budget)?;
@@ -1368,17 +1371,6 @@ fn discover_slots(
             .copied()
             .flatten()
             .ok_or(Error::InvalidSource)
-    };
-    let mut retained_text = if usage == SlotUse::Projection {
-        source
-            .sections()
-            .iter()
-            .try_fold(0usize, |total, section| {
-                total.checked_add(section.checked_retained_text_len()?)
-            })
-            .ok_or(Error::InvalidSource)?
-    } else {
-        0
     };
     let mut records = Vec::new();
     for (section_index, section_id) in section_ids.into_iter().enumerate() {
@@ -1466,16 +1458,14 @@ fn discover_slots(
                         return Err(Error::Refused(Refusal::UnsupportedDependency));
                     }
                     budget.charge_text_validation(payload.len(), validation)?;
-                    if usage == SlotUse::Projection {
-                        retained_text = retained_text.saturating_add(validation.utf8_len());
-                        let maximum = source.state.semantic_limits.max_text_bytes();
-                        if retained_text > maximum {
-                            return Err(Error::Limit {
+                    if let SlotUse::Projection(text) = &mut usage {
+                        text.charge(validation.utf8_len(), 0)
+                            .map_err(|_| Error::Limit {
                                 kind: LimitKind::TextBytes,
-                                observed: retained_text as u64,
-                                maximum: maximum as u64,
-                            });
-                        }
+                                observed: text.retained_bytes.saturating_add(validation.utf8_len())
+                                    as u64,
+                                maximum: text.maximum_bytes as u64,
+                            })?;
                     }
                     budget.charge_text_allocation(validation)?;
                     let residual = residual_storage_limits(limits, budget)?;
@@ -1486,7 +1476,7 @@ fn discover_slots(
                     }
                     budget.charge_text_validation(payload.len(), decoded.validation())?;
                     let text = decoded.into_storage().into_text();
-                    if usage == SlotUse::Edit {
+                    if matches!(usage, SlotUse::Edit) {
                         validate_authored(&text)?;
                     }
                     let public = HeaderFooterSelector::new(

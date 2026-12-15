@@ -3,10 +3,55 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::{
-    Package, PackageError, PackageResult, body_drawable_graph as graph, body_drawable_text,
-    table_cells,
+    Package, PackageError, PackageResult, RetainedTextBudget, body_drawable_graph as graph,
+    body_drawable_text, table_cells,
 };
 use crate::body::Attachment;
+use crate::footnote::body::Footnote;
+use crate::header_footer::HeaderFooter;
+use litchi_iwa_common::table::cell::value::{FormulaCachedValue, Value};
+use litchi_iwa_common::table::read::{CommentAuthor, TableRead};
+
+#[derive(Debug)]
+pub(super) struct TextProjection {
+    attachments: Box<[(usize, Attachment)]>,
+    pub(super) notes: Box<[Footnote]>,
+    pub(super) regions: Box<[HeaderFooter]>,
+}
+
+impl RetainedTextBudget {
+    fn charge_table(&mut self, table: &TableRead) -> PackageResult<()> {
+        let mut retain = |value: &str| self.charge(value.len(), 0);
+        retain(table.name())?;
+        for header in table.column_headers().chain(table.row_headers()) {
+            retain(header)?;
+        }
+        for cell in table.iter_cells() {
+            if let Value::Text(s) | Value::Error(s) | Value::Formula(s) = cell.value() {
+                retain(s)?;
+            }
+            if let Some(FormulaCachedValue::Text(s)) = cell.formula_cache() {
+                retain(s)?;
+            }
+        }
+        let mut comment_text = |text: &str, author: Option<&CommentAuthor>| {
+            retain(text)?;
+            if let Some(author) = author {
+                retain(author.display_name().unwrap_or_default())?;
+                retain(author.public_id().unwrap_or_default())?;
+            }
+            Ok::<_, PackageError>(())
+        };
+        for cell in table.comments() {
+            let comment = cell.comment();
+            comment_text(comment.text(), comment.author())?;
+            for reply in comment.iter_replies() {
+                comment_text(reply.text(), reply.author())?;
+            }
+        }
+        Ok(())
+    }
+}
 
 fn invalid() -> PackageError {
     PackageError::InvalidFormat("invalid Pages body attachment graph".into())
@@ -43,17 +88,60 @@ impl Package {
     /// Returns a package error for an invalid attachment, an unreadable table
     /// or a resource limit. An incomplete graph yields no partial results.
     pub fn body_attachments(&self) -> PackageResult<&[(usize, Attachment)]> {
-        if let Some(attachments) = self.state.attachments.get() {
-            return Ok(attachments);
-        }
-        let attachments = self.read_attachments()?;
-        Ok(self
-            .state
-            .attachments
-            .get_or_init(|| attachments.into_boxed_slice()))
+        Ok(&self.text_projection()?.attachments)
     }
 
-    fn read_attachments(&self) -> PackageResult<Vec<(usize, Attachment)>> {
+    pub(super) fn has_footnote_markers(&self) -> bool {
+        self.sections().iter().any(|section| {
+            section
+                .text_storages()
+                .iter()
+                .any(|storage| storage.text().contains('\u{e}'))
+        })
+    }
+
+    // Publish the components together. No accessor can cache a partial
+    // projection or spend an independent allowance on a shared section name.
+    pub(super) fn text_projection(&self) -> PackageResult<&TextProjection> {
+        if let Some(projection) = self.state.projection.get() {
+            return Ok(projection);
+        }
+        let limits = self.state.source.limits();
+        let maximum =
+            super::effective_text_limit(limits).min(self.state.semantic_limits.max_text_bytes());
+        let mut text = RetainedTextBudget::new(maximum);
+        for section in self.sections() {
+            text.charge(
+                section
+                    .checked_retained_text_len()
+                    .ok_or_else(|| text_limit(maximum))?,
+                0,
+            )?;
+        }
+        let attachments = self.read_attachments(&mut text)?;
+        let notes = if self.has_footnote_markers() {
+            super::project_body_footnotes_with_budget(
+                self.state.source.components(),
+                limits,
+                super::effective_text_limit(limits),
+                &mut text,
+            )
+            .map_err(super::map_body_storage_decode_error)?
+        } else {
+            Vec::new()
+        };
+        let regions = self.read_regions(&mut text)?;
+        Ok(self.state.projection.get_or_init(|| TextProjection {
+            attachments: attachments.into_boxed_slice(),
+            notes: notes.into_boxed_slice(),
+            regions,
+        }))
+    }
+
+    fn read_attachments(
+        &self,
+        retained: &mut RetainedTextBudget,
+    ) -> PackageResult<Vec<(usize, Attachment)>> {
         if !self.sections().iter().any(|s| {
             s.text_storages()
                 .iter()
@@ -67,7 +155,6 @@ impl Package {
         let mut attachments = Vec::new();
         let mut tables = HashSet::new();
         let mut seen = HashSet::new();
-        let mut remaining = self.state.semantic_limits.max_text_bytes();
         for anchor in &body.anchors {
             let object = index.get(anchor.drawable).map_err(graph_error)?.object;
             let at = anchor.character_index as usize;
@@ -102,12 +189,23 @@ impl Package {
             budget.work(message.data.len()).map_err(graph_error)?;
             let limits =
                 body_drawable_text::text_limits(self, message.data.len()).map_err(|_| invalid())?;
+            let available = retained.maximum_bytes - retained.retained_bytes;
+            let limits = litchi_iwa_text_wire::Limits::new(
+                limits.max_message_bytes(),
+                limits.max_fields(),
+                limits.max_fragments(),
+                limits.max_text_bytes().min(available.max(1)),
+            )
+            .map_err(|_| invalid())?;
             let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
-                .map_err(|_| invalid())?
+                .map_err(|error| match error {
+                    litchi_iwa_text_wire::Error::TooManyTextBytes { .. } => {
+                        text_limit(retained.maximum_bytes)
+                    },
+                    _ => invalid(),
+                })?
                 .into_text();
-            remaining = remaining
-                .checked_sub(text.len())
-                .ok_or_else(|| text_limit(self.state.semantic_limits.max_text_bytes()))?;
+            retained.charge(text.len(), 0)?;
             attachments.push((at, Attachment::TextBox(text)));
         }
         if !tables.is_empty() {
@@ -121,11 +219,10 @@ impl Package {
                 table_cells::Error::Allocation { amount } => PackageError::Allocation { amount },
                 _ => PackageError::InvalidFormat(error.to_string()),
             })?;
-            attachments.extend(
-                reads
-                    .into_iter()
-                    .map(|(at, table)| (at, Attachment::Table(table))),
-            );
+            for (at, table) in reads {
+                retained.charge_table(&table)?;
+                attachments.push((at, Attachment::Table(table)));
+            }
             attachments.sort_unstable_by_key(|(at, _)| *at);
         }
         Ok(attachments)
@@ -140,20 +237,18 @@ impl Package {
     /// A malformed graph or exhausted text budget fails the whole projection.
     pub fn text_blocks(&self) -> PackageResult<Vec<Cow<'_, str>>> {
         let limit = self.state.semantic_limits.max_text_bytes();
-        let mut remaining = limit;
+        let projection = self.text_projection()?;
+        // Retained strings are already charged. Bound the transient grid
+        // displays separately, including generated dates and numbers.
+        let mut display_bytes = limit;
         let mut blocks = Vec::new();
-        let mut attachments = self.body_attachments()?.iter().peekable();
+        let mut attachments = projection.attachments.iter().peekable();
         let mut utf16 = 0;
-        let mut has_notes = false;
         for section in self.sections() {
             let body = section
                 .body_text()
                 .map(Cow::Borrowed)
                 .unwrap_or_else(|| Cow::Owned(section.plain_text()));
-            has_notes |= body.contains('\u{e}');
-            remaining = remaining
-                .checked_sub(body.len())
-                .ok_or_else(|| text_limit(limit))?;
             if attachments.peek().is_none() {
                 blocks.push(body);
                 continue;
@@ -166,21 +261,19 @@ impl Package {
                 {
                     let text = match attachment {
                         Attachment::TextBox(text) => Cow::Borrowed(text.as_str()),
-                        Attachment::Table(table) => Cow::Owned(
-                            table
+                        Attachment::Table(table) => {
+                            let display = table
                                 .table()
-                                .display_text(remaining)
-                                .ok_or_else(|| text_limit(limit))?,
-                        ),
+                                .display_text(display_bytes)
+                                .ok_or_else(|| text_limit(limit))?;
+                            display_bytes -= display.len();
+                            Cow::Owned(display)
+                        },
                     };
                     if !text.is_empty() {
                         let end = byte + ch.len_utf8();
                         let closing_break =
                             !body[end..].is_empty() && !body[end..].starts_with('\n');
-                        let added = text.len() + 1 + usize::from(closing_break);
-                        remaining = remaining
-                            .checked_sub(added)
-                            .ok_or_else(|| text_limit(limit))?;
                         output.push_str(&body[next..end]);
                         output.push('\n');
                         output.push_str(&text);
@@ -203,21 +296,13 @@ impl Package {
         if attachments.next().is_some() {
             return Err(invalid());
         }
-        if has_notes {
-            for note in self.body_footnotes()? {
-                if !note.text.is_empty() {
-                    remaining = remaining
-                        .checked_sub(note.text.len())
-                        .ok_or_else(|| text_limit(limit))?;
-                    blocks.push(Cow::Owned(note.text.into_string()));
-                }
+        for note in &projection.notes {
+            if !note.text.is_empty() {
+                blocks.push(Cow::Borrowed(note.text.as_ref()));
             }
         }
-        for region in self.header_footer_regions()? {
+        for region in &projection.regions {
             if !region.is_empty() {
-                remaining = remaining
-                    .checked_sub(region.text_bytes())
-                    .ok_or_else(|| text_limit(limit))?;
                 blocks.push(Cow::Borrowed(region.text()));
             }
         }
