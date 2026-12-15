@@ -120,7 +120,12 @@ pub fn xls_to_xlsb(
     let mut recorder = Recorder::new(options);
     let mut input = xls::read::read_with_drawings(source, FileFormat::Xlsb, &mut recorder, true)?;
     let styles = xls::binary_styles::Styles::prepare(&mut input.workbook, &mut recorder)?;
-    let package = xlsb::write::write(&input.workbook, &input.indexed_operands, &mut recorder)?;
+    let package = xlsb::write::write(
+        &input.workbook,
+        &input.blanks,
+        &input.indexed_operands,
+        &mut recorder,
+    )?;
     let hosts = xls::binary::hosts(input.drawing_hosts, input.workbook);
     if let Some(package) = styles.apply(package)
         && let Some(package) = xls::binary::attach(package, hosts, input.objects, &mut recorder)
@@ -131,7 +136,12 @@ pub fn xls_to_xlsb(
     // original grid. Discard the entire attempted graph and its counters.
     let mut recorder = Recorder::new(options);
     let input = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
-    let package = xlsb::write::write(&input.workbook, &input.indexed_operands, &mut recorder)?;
+    let package = xlsb::write::write(
+        &input.workbook,
+        &input.blanks,
+        &input.indexed_operands,
+        &mut recorder,
+    )?;
     Ok(recorder.finish(package))
 }
 

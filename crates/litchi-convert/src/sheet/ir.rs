@@ -22,6 +22,7 @@ pub(super) struct Model {
     pub(super) external_links: Vec<Option<litchi_xls::writer::book::ExternalLink>>,
     pub(super) indexed_operands: Vec<(usize, String)>,
     objects: litchi_xlsx::authoring::ObjectParts,
+    blanks: Vec<super::model::BlankRuns>,
     pub(super) workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
@@ -34,6 +35,7 @@ impl From<Workbook> for Model {
             external_links: Vec::new(),
             indexed_operands: Vec::new(),
             objects: Default::default(),
+            blanks: Vec::new(),
             workbook,
             #[cfg(feature = "ods")]
             iso_dates: Default::default(),
@@ -102,6 +104,7 @@ fn read(
             Ok(Model {
                 indexed_operands: input.indexed_operands,
                 objects: input.objects,
+                blanks: input.blanks,
                 ..Model::from(input.workbook)
             })
         },
@@ -122,6 +125,7 @@ fn read(
                     external_links: Vec::new(),
                     indexed_operands: Vec::new(),
                     objects: Default::default(),
+                    blanks: Vec::new(),
                     workbook,
                     iso_dates,
                 });
@@ -213,7 +217,12 @@ fn write(
             )
         }),
         FileFormat::Xlsb => {
-            let package = xlsb::write::write(&workbook, &model.indexed_operands, &mut recorder)?;
+            let package = xlsb::write::write(
+                &workbook,
+                &model.blanks,
+                &model.indexed_operands,
+                &mut recorder,
+            )?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,
