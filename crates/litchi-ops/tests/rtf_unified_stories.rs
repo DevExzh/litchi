@@ -321,7 +321,7 @@ fn unsupported_story_writes_are_typed_refusals() {
     assert_eq!(
         refusal(source.set(
             "/body/p[2]/hyperlink[1]",
-            props! {litchi_ops::Key::wire("url") => "x"}
+            props! {litchi_ops::Key::wire("text") => "x"}
         )),
         Code::UnsupportedCapability
     );
@@ -405,7 +405,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
             .set
     );
     assert!(
-        !capabilities
+        capabilities
             .element(ElementKind::Hyperlink)
             .unwrap()
             .operations()
@@ -749,4 +749,65 @@ fn picture_extent_preserves_scale_and_binary_bytes() {
             assert_eq!(err.code(), Code::InvalidValue, "{err}");
         }
     }
+}
+
+#[test]
+fn hyperlink_operands_and_lock_preserve_the_cached_result() {
+    let path = "/body/p[2]/hyperlink[1]";
+    let file = file();
+    let after = file
+        .edit(|edit| {
+            edit.set(
+                path,
+                props! {
+                    litchi_ops::Key::wire("url") => "https://example.org",
+                    litchi_ops::Key::wire("tooltip") => "Café {abc}",
+                    litchi_ops::Key::wire("anchor") => "Intro",
+                    litchi_ops::Key::wire("tgtFrame") => "_blank"
+                },
+            )?;
+            edit.set(
+                "/field[1]",
+                props! {litchi_ops::Key::wire("fldLock") => true},
+            )
+        })
+        .unwrap();
+    let reopened = open_bytes(after.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&reopened, path), "site");
+    for (key, expected) in [
+        ("url", "https://example.org"),
+        ("tooltip", "Café {abc}"),
+        ("anchor", "Intro"),
+        ("tgtFrame", "_blank"),
+    ] {
+        assert_eq!(property(&reopened, path, key).as_deref(), Some(expected));
+        let err = file
+            .set(path, props! {litchi_ops::Key::wire(key) => "bad\"value"})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+    }
+    assert_eq!(
+        property(&reopened, "/field[1]", "fldLock").as_deref(),
+        Some("true")
+    );
+    let cleared = reopened
+        .set(path, props! {litchi_ops::Key::wire("url") => ""})
+        .unwrap();
+    assert_eq!(property(&cleared, path, "url"), None);
+    assert_eq!(property(&cleared, path, "anchor").unwrap(), "Intro");
+    assert_eq!(
+        file.set(path, props! {litchi_ops::Key::wire("url") => ""})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    assert_eq!(
+        file.set(
+            "/field[1]",
+            props! {litchi_ops::Key::wire("fldLock") => "invalid"}
+        )
+        .unwrap_err()
+        .code(),
+        Code::InvalidValue
+    );
 }

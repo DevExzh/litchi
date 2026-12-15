@@ -299,3 +299,56 @@ fn flat_row_and_cell_splices_preserve_exact_height_mode_and_siblings() {
         r"\trkeep\trrh-360\cellx1000\clvertalc",
     );
 }
+
+#[test]
+fn field_lock_and_link_choose_one_of_two_identical_instructions() {
+    use litchi_rtf::edit::HyperlinkPatch;
+    let field = r#"{\field{\*\fldinst HYPERLINK "old"}{\fldrslt{\b label}}}"#;
+    let before = format!(r"{{\rtf1\ansi\pard one{field} two{field}\par}}");
+    let package = Package::from_bytes(before.as_bytes()).unwrap();
+    let mut edit = package.edit();
+    edit.set_field_lock(1, true).unwrap();
+    edit.set_hyperlink(
+        1,
+        HyperlinkPatch {
+            url: Some("new"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let bytes = bytes(commit.package());
+    assert_eq!(
+        bytes,
+        format!(
+            r#"{{\rtf1\ansi\pard one{field} two{{\field\fldlock{{\*\fldinst {{ HYPERLINK "new" }}}}{{\fldrslt{{\b label}}}}}}\par}}"#
+        )
+    );
+}
+
+#[test]
+fn opaque_instruction_content_cannot_be_rewritten() {
+    use litchi_rtf::edit::HyperlinkPatch;
+    for extra in [
+        r"\future42",
+        r"{\*\private}",
+        r"{\b }",
+        r"{\*\vendor\bin3 {}x}",
+    ] {
+        let before = format!(
+            r#"{{\rtf1\ansi\pard click{{\field{{\*\fldinst HYPERLINK "old"{extra}}}{{\fldrslt label}}}}\par}}"#
+        );
+        let package = Package::from_bytes(before.as_bytes()).unwrap();
+        let mut edit = package.edit();
+        edit.set_hyperlink(
+            0,
+            HyperlinkPatch {
+                url: Some("new"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{extra}");
+        assert_eq!(bytes(&package), before);
+    }
+}

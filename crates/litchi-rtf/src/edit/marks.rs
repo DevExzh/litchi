@@ -18,6 +18,7 @@
 
 mod inline;
 mod table;
+pub use inline::HyperlinkPatch;
 pub use table::RowPatch;
 
 use std::ops::Range;
@@ -280,6 +281,14 @@ impl super::Edit {
 /// One staged mark edit.
 #[derive(Debug, Clone)]
 pub(super) enum Mark {
+    FieldLock {
+        field: usize,
+        locked: bool,
+    },
+    Hyperlink {
+        field: usize,
+        instruction: String,
+    },
     Picture {
         picture: usize,
         width: Option<i32>,
@@ -325,7 +334,10 @@ impl Mark {
     /// The entry the mark edits, so two marks of one entry conflict.
     fn key(&self) -> (u8, usize, usize, usize) {
         match self {
-            Self::FieldInstruction { field, .. } => (0, *field, 0, 0),
+            Self::FieldLock { field, .. } => (8, *field, 0, 0),
+            Self::Hyperlink { field, .. } | Self::FieldInstruction { field, .. } => {
+                (0, *field, 0, 0)
+            },
             Self::BookmarkName { bookmark, .. } | Self::RemoveBookmark { bookmark } => {
                 (1, *bookmark, 0, 0)
             },
@@ -343,7 +355,10 @@ impl Mark {
     /// The bytes the mark authors, charged against the replacement limit.
     pub(super) fn replacement_bytes(&self) -> usize {
         match self {
-            Self::FieldInstruction { instruction, .. } => instruction.len(),
+            Self::FieldLock { .. } => 9,
+            Self::Hyperlink { instruction, .. } | Self::FieldInstruction { instruction, .. } => {
+                instruction.len()
+            },
             Self::BookmarkName { name, .. } | Self::InsertBookmark { name, .. } => {
                 name.len().saturating_mul(2)
             },
@@ -400,7 +415,13 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
                 .get(*cell)
                 .ok_or(Error::DestinationOutOfRange("table cell"))?;
         },
-        Mark::FieldInstruction { field, instruction } => {
+        Mark::FieldLock { field, .. } => {
+            source
+                .fields()
+                .get(*field)
+                .ok_or(Error::DestinationOutOfRange("field"))?;
+        },
+        Mark::Hyperlink { field, instruction } | Mark::FieldInstruction { field, instruction } => {
             if source.fields().get(*field).is_none() {
                 return Err(Error::DestinationOutOfRange("field"));
             }
@@ -1258,7 +1279,32 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 };
                 rows.splice(&source, package, mark, &mut splices)?;
             },
+            Mark::FieldLock { field, locked } => {
+                inline::field_splices(&source, package, *field, Some(*locked), None, &mut splices)?
+            },
+            Mark::Hyperlink { field, instruction } => inline::field_splices(
+                &source,
+                package,
+                *field,
+                None,
+                Some(instruction),
+                &mut splices,
+            )?,
             Mark::FieldInstruction { field, instruction } => {
+                if marks
+                    .iter()
+                    .any(|mark| matches!(mark,Mark::FieldLock {field:i,..} if field==i))
+                {
+                    inline::field_splices(
+                        &source,
+                        package,
+                        *field,
+                        None,
+                        Some(instruction),
+                        &mut splices,
+                    )?;
+                    continue;
+                }
                 let group = field_group(&source, package, *field)?;
                 splices.push(Splice {
                     range: group.word_span.end..group.range.end.saturating_sub(1),
@@ -1408,13 +1454,31 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         return refuse("the RTF mark edit changed the field count");
     }
     for (index, (left, right)) in fields_before.iter().zip(fields_after).enumerate() {
+        let mut expected_status = left.status;
+        for mark in marks {
+            if let Mark::FieldLock { field, locked } = mark
+                && *field == index
+            {
+                expected_status.locked = *locked;
+            }
+        }
+        if expected_status != right.status {
+            return refuse("RTF field status does not match the staged change");
+        }
         let staged = marks.iter().find_map(|mark| match mark {
+            Mark::Hyperlink { field, instruction } if *field == index => Some(instruction),
             Mark::FieldInstruction { field, instruction } if *field == index => Some(instruction),
             _ => None,
         });
         match staged {
             Some(instruction) => {
-                if normalized(&right.instruction) != normalized(instruction)
+                if (marks
+                    .iter()
+                    .any(|mark| matches!(mark, Mark::Hyperlink {field,..} if *field == index))
+                    && (right.instruction.trim() != instruction
+                        || right.hyperlink().is_none()
+                        || right.owner != left.owner))
+                    || normalized(&right.instruction) != normalized(instruction)
                     || left.result != right.result
                     || left.position != right.position
                 {

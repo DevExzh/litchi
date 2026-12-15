@@ -699,7 +699,8 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
         super::Kind::Paragraph if node.body_paragraph().is_some() => Some(MutationKind::Paragraph),
         super::Kind::Run => Some(MutationKind::Run),
         super::Kind::Picture => Some(MutationKind::Picture),
-        super::Kind::Row
+        super::Kind::Hyperlink
+        | super::Kind::Row
         | super::Kind::Section
         | super::Kind::Bookmark
         | super::Kind::Field

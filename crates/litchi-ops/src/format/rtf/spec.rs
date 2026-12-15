@@ -668,10 +668,10 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
 /// Main-story `HYPERLINK` field properties; the cached result is the text.
 pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, Access::READ),
-    prop("url", ValueType::Text, Access::READ),
-    prop("anchor", ValueType::Text, Access::READ),
-    prop("tooltip", ValueType::Text, Access::READ),
-    prop("tgtFrame", ValueType::Text, Access::READ),
+    prop("url", ValueType::Text, READ_SET),
+    prop("anchor", ValueType::Text, READ_SET),
+    prop("tooltip", ValueType::Text, READ_SET),
+    prop("tgtFrame", ValueType::Text, READ_SET),
 ];
 
 /// Picture properties: the displayed extent and the native media format.
@@ -776,7 +776,7 @@ pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[prop("name", ValueType::Text, R
 pub(crate) const FIELD_PROPS: &[PropSpec] = &[
     prop("fieldType", ValueType::Text, Access::READ),
     prop("instruction", ValueType::Text, READ_SET),
-    prop("fldLock", ValueType::Bool, Access::READ),
+    prop("fldLock", ValueType::Bool, READ_SET),
     prop("evaluated", ValueType::Bool, Access::READ),
 ];
 
@@ -1287,8 +1287,22 @@ const fn read_gap(element: &'static str) -> GapSpec {
 /// Elements the unified RTF writer sets: main-story paragraphs and runs, and
 /// the text of retained destination stories.
 pub(crate) const SETTABLE: &[&str] = &[
-    "p", "r", "tr", "tc", "picture", "header", "footer", "footnote", "endnote", "comment",
-    "section", "bookmark", "field", "toc", "tab",
+    "p",
+    "r",
+    "tr",
+    "tc",
+    "picture",
+    "hyperlink",
+    "header",
+    "footer",
+    "footnote",
+    "endnote",
+    "comment",
+    "section",
+    "bookmark",
+    "field",
+    "toc",
+    "tab",
 ];
 /// Elements the unified RTF writer creates: paragraphs (under the body)
 /// and runs. The body itself is a parent, never added.
@@ -1494,7 +1508,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "hyperlink",
         "native-field-editor",
         FIELD_EDITOR,
-        "hyperlink targets and results are read-only field metadata",
+        "hyperlink operands require a standalone field with a simple instruction and known switches. Cached results are read-only",
     ),
     operation_gap(
         "add",

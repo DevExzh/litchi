@@ -120,3 +120,155 @@ pub(super) fn verify_pictures(source: &Package, candidate: &Package, marks: &[Ma
                 }
             })
 }
+
+/// Changes to a HYPERLINK instruction. Omitted arguments are retained.
+/// An empty argument removes that operand. At least one target must remain.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HyperlinkPatch<'a> {
+    /// External address.
+    pub url: Option<&'a str>,
+    /// Bookmark in the target document.
+    pub anchor: Option<&'a str>,
+    /// Screen tip.
+    pub tooltip: Option<&'a str>,
+    /// Target frame.
+    pub target_frame: Option<&'a str>,
+}
+
+impl super::super::Edit {
+    /// Lock or unlock a field by zero-based index, retaining its cached result.
+    ///
+    /// # Errors
+    /// Returns an error for a missing field, conflicting edits or finite limits.
+    pub fn set_field_lock(&mut self, field: usize, locked: bool) -> Result<&mut Self, Error> {
+        self.stage_mark(Mark::FieldLock { field, locked })
+    }
+
+    /// Edit the operands of a body hyperlink by zero-based field index.
+    /// Does not open the target or refresh the displayed result.
+    ///
+    /// # Errors
+    /// Returns an error for missing or unsupported fields, invalid operands,
+    /// conflicting edits or finite limits.
+    pub fn set_hyperlink(
+        &mut self,
+        field: usize,
+        patch: HyperlinkPatch<'_>,
+    ) -> Result<&mut Self, Error> {
+        let link = self
+            .source
+            .fields()
+            .get(field)
+            .ok_or(Error::DestinationOutOfRange("field"))?
+            .hyperlink()
+            .ok_or(Error::unsupported_source("expected a parsed RTF hyperlink"))?;
+        if link.owner() != crate::field::FieldOwner::Body
+            || !link.unknown_switches().is_empty()
+            || patch == HyperlinkPatch::default()
+        {
+            return Err(Error::unsupported_source(
+                "RTF hyperlink edits require a body link with known switches",
+            ));
+        }
+        let url = patch
+            .url
+            .or(link.external_target())
+            .filter(|s| !s.is_empty());
+        let anchor = patch.anchor.or(link.bookmark()).filter(|s| !s.is_empty());
+        if url.is_none() && anchor.is_none() {
+            return Err(Error::unsupported_source(
+                "an RTF hyperlink needs an address or bookmark",
+            ));
+        }
+        let mut instruction = String::from("HYPERLINK");
+        for (switch, value) in [
+            ("", url),
+            ("\\l ", anchor),
+            ("\\o ", patch.tooltip.or(link.screen_tip())),
+            ("\\t ", patch.target_frame.or(link.target_frame())),
+            ("\\m ", link.coordinates()),
+        ] {
+            if let Some(value) = value.filter(|s| !s.is_empty()) {
+                if value.contains(['"', '\\']) || value.chars().any(char::is_control) {
+                    return Err(Error::unsupported_source(
+                        "unsupported quoting in RTF hyperlink operand",
+                    ));
+                }
+                instruction.push(' ');
+                instruction.push_str(switch);
+                instruction.push('"');
+                instruction.push_str(value);
+                instruction.push('"');
+            }
+        }
+        if link.opens_in_new_window() {
+            instruction.push_str(" \\n");
+        }
+        self.stage_mark(Mark::Hyperlink { field, instruction })
+    }
+}
+
+pub(super) fn field_splices(
+    source: &Source<'_>,
+    package: &Package,
+    field: usize,
+    locked: Option<bool>,
+    instruction: Option<&str>,
+    out: &mut Vec<Splice>,
+) -> Result<(), Error> {
+    use super::{ControlWord, Token};
+
+    let group = source.body_group(b"field", package.fields().len(), field)?;
+    let mut instructions = source.groups_named(b"fldinst").filter(|child| {
+        child.depth == group.depth + 1 && child.open > group.open && child.close < group.close
+    });
+    let inst = instructions
+        .next()
+        .filter(|_| instructions.next().is_none())
+        .ok_or(Error::unsupported_source(
+            "RTF field needs exactly one instruction destination",
+        ))?;
+    if let Some(on) = locked {
+        source.control_splice(
+            group.open + 2..group.close,
+            group.word_span.end,
+            &[b"fldlock"],
+            if on {
+                "\\fldlock".to_owned()
+            } else {
+                String::new()
+            },
+            out,
+        )?;
+    }
+    if let Some(instruction) = instruction {
+        // A plain character stream, optionally surrounded by a single pair
+        // of braces as emitted by Word. No group or control may disappear
+        // just because the native field-code projection ignores it.
+        let start = inst.next_word_index(&source.tokens, source.bytes(), &source.spans) + 1;
+        let mut tokens = source
+            .tokens
+            .get(start..inst.close)
+            .ok_or(Error::unsupported_source("invalid RTF instruction bounds"))?;
+        if let [Token::OpenBrace, inner @ .., Token::CloseBrace] = tokens {
+            tokens = inner;
+        }
+        if !tokens.iter().all(|token| {
+            matches!(
+                token,
+                Token::Text(_)
+                    | Token::Control(ControlWord::Unicode(_) | ControlWord::UnicodeSkip(1))
+            )
+        }) {
+            return Err(Error::unsupported_source(
+                "cannot replace an RTF field instruction containing groups, binary data or other controls",
+            ));
+        }
+        let skip = if instruction.is_ascii() { "" } else { "\\uc1" };
+        out.push(Splice {
+            range: inst.word_span.end..inst.range.end - 1,
+            bytes: format!("{{{skip} {} }}", super::escape(instruction)),
+        });
+    }
+    Ok(())
+}

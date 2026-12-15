@@ -31,6 +31,7 @@ pub(super) enum Target {
     Section(usize),
     Bookmark(usize),
     Field(usize),
+    Hyperlink(usize),
     Toc(usize),
     /// A tab stop: body paragraph and tab index.
     Tab(usize, usize),
@@ -43,6 +44,14 @@ impl Target {
             Item::Row { table, row, .. } => Self::Row(table, row),
             Item::Section { index, .. } => Self::Section(index),
             Item::Bookmark { index, .. } => Self::Bookmark(index),
+            Item::Hyperlink(value) => Self::Hyperlink(
+                node.doc
+                    .0
+                    .package
+                    .fields()
+                    .iter()
+                    .position(|field| std::ptr::eq(field, value))?,
+            ),
             Item::Field { index, .. } if node.element_kind() == Kind::Toc => Self::Toc(index),
             Item::Field { index, .. } => Self::Field(index),
             Item::Tab { index, .. } => Self::Tab(node.paragraph_position()?.get(), index),
@@ -57,6 +66,7 @@ impl Target {
             Self::Field(_) | Self::Toc(_) => 2,
             Self::Tab(..) => 3,
             Self::Row(..) => 4,
+            Self::Hyperlink(_) => 5,
         }
     }
 }
@@ -663,16 +673,61 @@ pub(super) fn set(
                 Ok(())
             })
         },
+        Some(Target::Hyperlink(_)) => {
+            admit_keys(props, spec::HYPERLINK_PROPS, false)?;
+            let operand = |key| {
+                let value = text(props, key)?;
+                if value.is_some_and(|s| {
+                    s.contains(['"', '\\'])
+                        || s.chars().any(char::is_control)
+                        || (!s.is_empty() && s.trim().is_empty())
+                }) {
+                    return Err(invalid(
+                        key,
+                        "an RTF hyperlink operand cannot contain quotes, backslashes, control characters or only whitespace",
+                    ));
+                }
+                Ok(value)
+            };
+            let patch = litchi_rtf::edit::HyperlinkPatch {
+                url: operand("url")?,
+                anchor: operand("anchor")?,
+                tooltip: operand("tooltip")?,
+                target_frame: operand("tgtFrame")?,
+            };
+            for &target in targets {
+                if let Target::Hyperlink(index) = target
+                    && let Some(link) = package.fields()[index].hyperlink()
+                    && patch
+                        .url
+                        .or(link.external_target())
+                        .is_none_or(str::is_empty)
+                    && patch.anchor.or(link.bookmark()).is_none_or(str::is_empty)
+                {
+                    return Err(invalid("url", "a hyperlink needs an address or bookmark"));
+                }
+            }
+            publish(file, targets.len(), limits, |edit| {
+                for &target in targets {
+                    if let Target::Hyperlink(index) = target {
+                        edit.set_hyperlink(index, patch)?;
+                    }
+                }
+                Ok(())
+            })
+        },
         Some(Target::Field(_) | Target::Toc(_)) => {
             let mut plans = Vec::with_capacity(targets.len());
             for target in targets {
                 let (index, instruction) = match *target {
                     Target::Field(index) => {
                         admit_keys(props, spec::FIELD_PROPS, false)?;
-                        let instruction = text(props, "instruction")?.ok_or_else(|| {
-                            invalid("instruction", "an RTF field instruction is text")
-                        })?;
-                        (index, instruction.to_owned())
+                        let instruction = text(props, "instruction")?.map(str::to_owned);
+                        let locked = props
+                            .get(crate::Key::wire("fldLock"))
+                            .map(|value| boolean(spec::FIELD_PROPS, "fldLock", value))
+                            .transpose()?;
+                        (index, (instruction, locked))
                     },
                     Target::Toc(index) => {
                         let current = package
@@ -680,15 +735,26 @@ pub(super) fn set(
                             .get(index)
                             .map(|field| field.instruction.trim().to_owned())
                             .unwrap_or_default();
-                        (index, toc_instruction(&current, props)?)
+                        (index, (Some(toc_instruction(&current, props)?), None))
                     },
                     _ => continue,
                 };
                 plans.push((index, instruction));
             }
-            publish(file, plans.len(), limits, |edit| {
-                for (index, instruction) in &plans {
-                    edit.set_field_instruction(*index, instruction.as_str())?;
+            let count = plans
+                .iter()
+                .map(|(_, (instruction, locked))| {
+                    usize::from(instruction.is_some()) + usize::from(locked.is_some())
+                })
+                .sum();
+            publish(file, count, limits, |edit| {
+                for (index, (instruction, locked)) in &plans {
+                    if let Some(instruction) = instruction {
+                        edit.set_field_instruction(*index, instruction.as_str())?;
+                    }
+                    if let Some(locked) = locked {
+                        edit.set_field_lock(*index, *locked)?;
+                    }
                 }
                 Ok(())
             })
