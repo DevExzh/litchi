@@ -100,3 +100,32 @@ impl Fallbacks {
         Ok(())
     }
 }
+
+impl super::Source<'_> {
+    /// The number of fallback characters to emit in an existing operand.
+    pub(super) fn unicode_skip_at(&self, at: usize) -> Result<usize, Error> {
+        let mut scopes = Vec::new();
+        let mut skip = 1usize;
+        for (token, span) in self.tokens.iter().zip(&self.spans) {
+            if span.start >= at {
+                break;
+            }
+            match token {
+                Token::OpenBrace => scopes.push(skip),
+                Token::CloseBrace => skip = scopes.pop().unwrap_or(1),
+                Token::Control(ControlWord::UnicodeSkip(n))
+                    if !self.fallbacks.skips(span.start) =>
+                {
+                    skip = (*n).max(0) as usize;
+                },
+                _ => {},
+            }
+        }
+        if skip > 32 {
+            return Err(Error::unsupported_source(
+                "Unicode fallback count is too large to author an RTF hyperlink",
+            ));
+        }
+        Ok(skip)
+    }
+}

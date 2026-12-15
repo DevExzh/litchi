@@ -1,6 +1,7 @@
 //! Control-only edits to retained inline objects.
 
-use super::{Error, Group, Mark, Package, Source, Splice};
+use super::hyperlink::{self, Operand};
+use super::{ControlWord, Error, Group, Mark, Package, Source, Splice, Token};
 
 impl Source<'_> {
     /// A field can have an extra pair of braces between it and the body.
@@ -181,11 +182,12 @@ impl super::super::Edit {
             .hyperlink()
             .ok_or(Error::unsupported_source("expected a parsed RTF hyperlink"))?;
         if link.owner() != crate::field::FieldOwner::Body
+            || link.coordinates().is_some()
             || !link.unknown_switches().is_empty()
             || patch == HyperlinkPatch::default()
         {
             return Err(Error::unsupported_source(
-                "RTF hyperlink edits require a body link with known switches",
+                "RTF hyperlink edits require a body link without coordinates or unknown switches",
             ));
         }
         let url = patch
@@ -198,33 +200,23 @@ impl super::super::Edit {
                 "an RTF hyperlink needs an address or bookmark",
             ));
         }
-        let mut instruction = String::from("HYPERLINK");
-        if link.opens_in_new_window() {
-            instruction.push_str(" \\n");
-        }
-        for (switch, value) in [
-            ("", url),
-            ("\\l ", anchor),
-            ("\\t ", patch.target_frame.or(link.target_frame())),
-            ("\\m ", link.coordinates()),
-            // Some importers consume the remainder of the instruction
-            // as part of the screen tip, including trailing whitespace.
-            ("\\o ", patch.tooltip.or(link.screen_tip())),
+        let mut edits = Vec::new();
+        for (operand, value) in [
+            (Operand::Url, patch.url),
+            (Operand::Anchor, patch.anchor),
+            (Operand::Frame, patch.target_frame),
+            (Operand::Tip, patch.tooltip),
         ] {
-            if let Some(value) = value.filter(|s| !s.is_empty()) {
+            if let Some(value) = value {
                 if value.contains(['"', '\\']) || value.chars().any(char::is_control) {
-                    return Err(Error::unsupported_source(
+                    return Err(Error::invalid_value(
                         "unsupported quoting in RTF hyperlink operand",
                     ));
                 }
-                instruction.push(' ');
-                instruction.push_str(switch);
-                instruction.push('"');
-                instruction.push_str(value);
-                instruction.push('"');
+                edits.push((operand, value.to_owned()));
             }
         }
-        self.stage_mark(Mark::Hyperlink { field, instruction })
+        self.stage_mark(Mark::Hyperlink { field, edits })
     }
 }
 
@@ -232,12 +224,9 @@ pub(super) fn field_splices(
     source: &Source<'_>,
     package: &Package,
     field: usize,
-    locked: Option<bool>,
-    instruction: Option<&str>,
+    change: &Mark,
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
-    use super::{ControlWord, Token};
-
     let group = source.body_group(b"field", package.fields().len(), field)?;
     let mut instructions = source.groups_named(b"fldinst").filter(|child| {
         child.depth == group.depth + 1 && child.open > group.open && child.close < group.close
@@ -248,47 +237,63 @@ pub(super) fn field_splices(
         .ok_or(Error::unsupported_source(
             "RTF field needs exactly one instruction destination",
         ))?;
-    if let Some(on) = locked {
-        source.control_splice(
-            group.open + 2..group.close,
-            group.word_span.end,
-            &[b"fldlock"],
-            if on {
-                "\\fldlock".to_owned()
-            } else {
-                String::new()
-            },
-            out,
-        )?;
-    }
-    if let Some(instruction) = instruction {
-        // A plain character stream, optionally surrounded by a single pair
-        // of braces as emitted by Word. No group or control may disappear
-        // just because the native field-code projection ignores it.
-        let start = inst.next_word_index(&source.tokens, source.bytes(), &source.spans) + 1;
-        let mut tokens = source
-            .tokens
-            .get(start..inst.close)
-            .ok_or(Error::unsupported_source("invalid RTF instruction bounds"))?;
-        if let [Token::OpenBrace, inner @ .., Token::CloseBrace] = tokens {
-            tokens = inner;
-        }
-        if !tokens.iter().all(|token| {
-            matches!(
-                token,
-                Token::Text(_)
-                    | Token::Control(ControlWord::Unicode(_) | ControlWord::UnicodeSkip(1))
-            )
-        }) {
-            return Err(Error::unsupported_source(
-                "cannot replace an RTF field instruction containing groups, binary data or other controls",
-            ));
-        }
-        let skip = if instruction.is_ascii() { "" } else { "\\uc1 " };
-        out.push(Splice {
-            range: inst.word_span.end..inst.range.end - 1,
-            bytes: format!("{{{skip}{}}}", super::escape(instruction)),
-        });
+    match change {
+        Mark::FieldLock { locked, .. } => {
+            source.control_splice(
+                group.open + 2..group.close,
+                group.word_span.end,
+                &[b"fldlock"],
+                if *locked {
+                    "\\fldlock".to_owned()
+                } else {
+                    String::new()
+                },
+                out,
+            )?;
+        },
+        Mark::Hyperlink { edits, .. } => hyperlink::splices(source, inst, edits, out)?,
+        Mark::FieldInstruction { instruction, .. } => {
+            simple_instruction(source, inst)?;
+            let skip = if instruction.is_ascii() { "" } else { "\\uc1 " };
+            out.push(Splice {
+                range: inst.word_span.end..inst.range.end - 1,
+                bytes: format!("{{{skip}{}}}", super::escape(instruction)),
+            });
+        },
+        _ => return Err(Error::Internal("expected an RTF field edit")),
     }
     Ok(())
+}
+
+pub(super) fn simple_instruction(
+    source: &Source<'_>,
+    inst: &Group,
+) -> Result<std::ops::Range<usize>, Error> {
+    // A plain character stream, optionally surrounded by a single pair
+    // of braces as emitted by Word. No group or control may disappear
+    // just because the native field-code projection ignores it.
+    let start = inst
+        .next_word_index(&source.tokens, source.bytes(), &source.spans)
+        .saturating_add(1);
+    let mut tokens = source
+        .tokens
+        .get(start..inst.close)
+        .ok_or(Error::unsupported_source("invalid RTF instruction bounds"))?;
+    let mut content = inst.word_span.end..inst.range.end.saturating_sub(1);
+    if let [Token::OpenBrace, inner @ .., Token::CloseBrace] = tokens {
+        content.start = content.start.saturating_add(1);
+        content.end = content.end.saturating_sub(1);
+        tokens = inner;
+    }
+    if !tokens.iter().all(|token| {
+        matches!(
+            token,
+            Token::Text(_) | Token::Control(ControlWord::Unicode(_) | ControlWord::UnicodeSkip(1))
+        )
+    }) {
+        return Err(Error::unsupported_source(
+            "cannot replace an RTF field instruction containing groups, binary data or other controls",
+        ));
+    }
+    Ok(content)
 }

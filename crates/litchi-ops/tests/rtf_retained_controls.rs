@@ -283,3 +283,87 @@ fn following_physical_section_needs_its_own_reset() {
     check(&reopened, SECTION, "columns.separator", "true");
     check(&reopened, "/section[2]", "columns.separator", "false");
 }
+
+#[test]
+fn hyperlink_switch_order_cannot_redirect_an_unrelated_edit() {
+    for instruction in [
+        r#"HYPERLINK \\m "1,2" "https://example.net/test""#,
+        r#"HYPERLINK "https://example.net/test" \\m "1,2""#,
+        r#"HYPERLINK \\t "_blank" "https://example.net/test""#,
+        r#"HYPERLINK \\n "https://example.net/test""#,
+    ] {
+        let input = source(1252, "").replace(r#"HYPERLINK "old""#, instruction);
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for &(path, key, value) in EDITS.iter().filter(|(path, _, _)| *path == LINK) {
+            let err = file
+                .set(path, Props::new().with(Key::wire(key), value))
+                .unwrap_err();
+            assert_eq!(
+                err.code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{instruction} {key}"
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn editing_one_hyperlink_operand_leaves_empty_operands_and_spelling_intact() {
+    let instruction = r#"{ HYPERLINK   "old" \\T ""  \\n   \\o "" \\l "Here" }"#;
+    let input = source(1252, "").replace(r#"HYPERLINK "old""#, instruction);
+    let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+    for (key, value, from, to) in [
+        ("url", "new", r#""old""#, r#""new""#),
+        ("anchor", "There", r#""Here""#, r#""There""#),
+        ("tgtFrame", "", r#"\\T """#, ""),
+        ("tooltip", "", r#"\\o """#, ""),
+        ("tooltip", "Tip", r#"\\o """#, r#"\\o "Tip""#),
+    ] {
+        let edited = file
+            .set(LINK, Props::new().with(Key::wire(key), value))
+            .unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        assert_eq!(bytes, input.replacen(from, to, 1).into_bytes(), "{key}");
+        let reopened = open_bytes(bytes).unwrap();
+        for other in ["tgtFrame", "tooltip"] {
+            if other != key {
+                check(&reopened, LINK, other, "");
+            }
+        }
+        if value.is_empty() {
+            assert!(
+                !reopened
+                    .get(LINK)
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|prop| prop.key() == key)
+            );
+        } else {
+            check(&reopened, LINK, key, value);
+        }
+    }
+}
+
+#[test]
+fn editing_a_link_preserves_unicode_fallbacks_in_untouched_operands() {
+    let input = source(1252, "")
+        .replace(r"\ansi", r"\ansi\uc2")
+        .replace(r#"HYPERLINK "old""#, r#"HYPERLINK "old" \\l "A\u945??""#);
+    let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+    let edited = file
+        .set(LINK, Props::new().with(Key::wire("tooltip"), "café"))
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    assert_eq!(
+        bytes,
+        input
+            .replace(r#"A\u945??""#, r#"A\u945??" \\o "caf\u233??""#)
+            .as_bytes()
+    );
+    let reopened = open_bytes(bytes).unwrap();
+    check(&reopened, LINK, "anchor", "Aα");
+    check(&reopened, LINK, "tooltip", "café");
+}

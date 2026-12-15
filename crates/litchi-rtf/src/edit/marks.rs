@@ -17,6 +17,7 @@
 //! unchanged otherwise. Anything else is a typed refusal.
 
 mod fallback;
+mod hyperlink;
 mod inline;
 mod table;
 pub use inline::HyperlinkPatch;
@@ -288,7 +289,7 @@ pub(super) enum Mark {
     },
     Hyperlink {
         field: usize,
-        instruction: String,
+        edits: Vec<(hyperlink::Operand, String)>,
     },
     Picture {
         picture: usize,
@@ -357,9 +358,10 @@ impl Mark {
     pub(super) fn replacement_bytes(&self) -> usize {
         match self {
             Self::FieldLock { .. } => 9,
-            Self::Hyperlink { instruction, .. } | Self::FieldInstruction { instruction, .. } => {
-                instruction.len()
-            },
+            Self::Hyperlink { edits, .. } => edits.iter().fold(0usize, |n, (_, value)| {
+                n.saturating_add(value.len()).saturating_add(8)
+            }),
+            Self::FieldInstruction { instruction, .. } => instruction.len(),
             Self::BookmarkName { name, .. } | Self::InsertBookmark { name, .. } => {
                 name.len().saturating_mul(2)
             },
@@ -416,13 +418,13 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
                 .get(*cell)
                 .ok_or(Error::DestinationOutOfRange("table cell"))?;
         },
-        Mark::FieldLock { field, .. } => {
+        Mark::FieldLock { field, .. } | Mark::Hyperlink { field, .. } => {
             source
                 .fields()
                 .get(*field)
                 .ok_or(Error::DestinationOutOfRange("field"))?;
         },
-        Mark::Hyperlink { field, instruction } | Mark::FieldInstruction { field, instruction } => {
+        Mark::FieldInstruction { field, instruction } => {
             if source.fields().get(*field).is_none() {
                 return Err(Error::DestinationOutOfRange("field"));
             }
@@ -755,6 +757,10 @@ fn normalized(text: &str) -> String {
 /// RTF-escape `text` for character data: backslash and braces, non-ASCII
 /// as `\uN?`.
 fn escape(text: &str) -> String {
+    escape_with_skip(text, 1)
+}
+
+fn escape_with_skip(text: &str, skip: usize) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for character in text.chars() {
         match character {
@@ -766,7 +772,12 @@ fn escape(text: &str) -> String {
                 let mut buffer = [0_u16; 2];
                 for unit in character.encode_utf16(&mut buffer) {
                     let signed = *unit as i16;
-                    out.push_str(&format!("\\u{signed}?"));
+                    out.push_str(&format!("\\u{signed}"));
+                    if skip == 0 {
+                        out.push(' ');
+                    } else {
+                        out.extend(std::iter::repeat_n('?', skip));
+                    }
                 }
             },
         }
@@ -1346,30 +1357,15 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 };
                 rows.splice(&source, package, mark, &mut splices)?;
             },
-            Mark::FieldLock { field, locked } => {
-                inline::field_splices(&source, package, *field, Some(*locked), None, &mut splices)?
+            Mark::FieldLock { field, .. } | Mark::Hyperlink { field, .. } => {
+                inline::field_splices(&source, package, *field, mark, &mut splices)?;
             },
-            Mark::Hyperlink { field, instruction } => inline::field_splices(
-                &source,
-                package,
-                *field,
-                None,
-                Some(instruction),
-                &mut splices,
-            )?,
             Mark::FieldInstruction { field, instruction } => {
                 if marks
                     .iter()
                     .any(|mark| matches!(mark,Mark::FieldLock {field:i,..} if field==i))
                 {
-                    inline::field_splices(
-                        &source,
-                        package,
-                        *field,
-                        None,
-                        Some(instruction),
-                        &mut splices,
-                    )?;
+                    inline::field_splices(&source, package, *field, mark, &mut splices)?;
                     continue;
                 }
                 let group = field_group(&source, package, *field)?;
@@ -1534,34 +1530,19 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         if expected_status != right.status {
             return refuse("RTF field status does not match the staged change");
         }
-        let staged = marks.iter().find_map(|mark| match mark {
-            Mark::Hyperlink { field, instruction } if *field == index => Some(instruction),
-            Mark::FieldInstruction { field, instruction } if *field == index => Some(instruction),
-            _ => None,
-        });
-        match staged {
-            Some(instruction) => {
-                if (marks
-                    .iter()
-                    .any(|mark| matches!(mark, Mark::Hyperlink {field,..} if *field == index))
-                    && (right.instruction.trim() != instruction
-                        || right.hyperlink().is_none()
-                        || right.owner != left.owner))
-                    || normalized(&right.instruction) != normalized(instruction)
-                    || left.result != right.result
-                    || left.position != right.position
-                {
-                    return refuse("the RTF field instruction does not read back as staged");
-                }
+        if left.result != right.result || left.position != right.position {
+            return refuse("an RTF field changed its result or position");
+        }
+        let staged = marks.iter().find(|mark| matches!(mark,Mark::Hyperlink {field,..}|Mark::FieldInstruction {field,..} if *field==index));
+        let matches = match staged {
+            Some(Mark::Hyperlink { edits, .. }) => hyperlink::verify(left, right, edits),
+            Some(Mark::FieldInstruction { instruction, .. }) => {
+                normalized(&right.instruction) == normalized(instruction)
             },
-            None => {
-                if left.instruction != right.instruction
-                    || left.result != right.result
-                    || left.field_type != right.field_type
-                {
-                    return refuse("an RTF field does not read back unchanged");
-                }
-            },
+            _ => left.instruction == right.instruction && left.field_type == right.field_type,
+        };
+        if !matches {
+            return refuse("the RTF field does not read back as staged");
         }
     }
     // Bookmarks: renamed, removed and inserted as staged.
