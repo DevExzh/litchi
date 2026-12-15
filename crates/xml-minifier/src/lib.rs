@@ -19,8 +19,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub mod audit;
-// Bounded attribute iteration, shared with `litchi-opc`, which re-exports it
-// as `litchi_opc::xml_attributes`. Not part of this crate's documented API.
+// Shared by the OPC, OLE, signature and data model readers.
 #[doc(hidden)]
 pub mod xml_attributes;
 

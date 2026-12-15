@@ -234,7 +234,7 @@ class BoundaryPolicyTests(unittest.TestCase):
         )
         self.assertEqual(
             {edge for edge in canonical if edge.dependent == owner},
-            set(),
+            {boundaries.Edge(owner, "xml-minifier")},
         )
         self.assertTrue(shared_edges.isdisjoint(self.policy.dev_only_edges))
 

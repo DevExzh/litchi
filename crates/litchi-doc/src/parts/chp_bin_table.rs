@@ -45,7 +45,7 @@ pub(crate) struct CharacterFormat {
     pub(crate) styled: OnceLock<(Arc<[u8]>, Arc<CharacterProperties>)>,
     pub(crate) direct_grpprl: Vec<u8>,
 }
-type StoredRun = BinRun<CharacterFormat>;
+type StoredRun = BinRun<Arc<CharacterFormat>>;
 
 /// `CHPBinTable` - manages character property bin table.
 ///
@@ -149,12 +149,13 @@ impl ChpBinTable {
                                 entry.grpprl,
                                 piece_modifier,
                                 || {
-                                    Self::parse_chpx(
+                                    let (format, clean) = Self::parse_chpx(
                                         entry.grpprl,
                                         piece_modifier,
                                         i,
                                         &mut tolerance,
-                                    )
+                                    );
+                                    (Arc::new(format), clean)
                                 },
                             );
                             all_runs.push(BinRun {

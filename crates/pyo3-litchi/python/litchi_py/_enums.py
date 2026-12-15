@@ -283,6 +283,7 @@ class ReasonKind(enum.Enum):
     NotRepresentable = "not_representable"
     NotYetSupported = "not_yet_supported"
     Approximated = "approximated"
+    IndependentSourceVerificationUnavailable = "independent_source_verification_unavailable"
     UnverifiedRendering = "unverified_rendering"
     OutputNotEquivalent = "output_not_equivalent"
     ImplicitPageSize = "implicit_page_size"

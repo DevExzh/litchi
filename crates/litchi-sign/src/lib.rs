@@ -12,7 +12,7 @@
 
 pub mod cfb;
 pub mod xml;
-mod xml_attributes;
+use xml_minifier::xml_attributes;
 
 use chrono::DateTime;
 use p256::ecdsa::{SigningKey as EcSigningKey, VerifyingKey as EcVerifyingKey};

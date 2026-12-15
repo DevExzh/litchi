@@ -129,6 +129,7 @@ pub mod section;
 pub mod shape;
 pub mod table;
 pub mod tracked_revision;
+mod transfer;
 /// Inert contextual metadata for the reserved user-defined `_PID_HLINKS` property.
 pub mod user_defined_hyperlinks;
 pub mod vba;

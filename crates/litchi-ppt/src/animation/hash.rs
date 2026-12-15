@@ -47,6 +47,20 @@ static RANDOM: std::sync::LazyLock<Vec<[u32; 256]>> = std::sync::LazyLock::new(|
 });
 
 impl Hash10 {
+    /// Compute the hash of the legacy animations on a slide. A mismatched
+    /// stored hash means that its extended timing tree may be stale.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a legacy animation cannot be encoded.
+    pub fn from_animations(animations: &[crate::animation::ShapeAnimation]) -> Result<Self> {
+        let mut hash = Self::default();
+        for animation in animations {
+            hash.include(animation.shape_id, &animation.animation)?;
+        }
+        Ok(hash)
+    }
+
     /// Include a shape's effective legacy animation. PowerPoint hashes the
     /// participating build and media shapes, using the atom payload with
     /// unused bytes cleared and without the record header.

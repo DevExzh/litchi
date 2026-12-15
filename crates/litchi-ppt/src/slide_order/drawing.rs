@@ -52,6 +52,8 @@ fn unsupported(reason: &'static str) -> Error {
     })
 }
 
+mod background;
+
 impl Transaction {
     pub(crate) fn set_drawing(
         &mut self,

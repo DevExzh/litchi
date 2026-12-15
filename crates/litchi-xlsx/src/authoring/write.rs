@@ -878,7 +878,7 @@ fn dxf_xml(xml: &mut String, dxf: &super::model::Dxf) {
 }
 
 fn cell_ref(row: u32, column: u32) -> String {
-    format!("{}{}", text::column_letters(column), row + 1)
+    litchi_core::text_output::format_cell_reference(row + 1, column + 1, false, false)
 }
 
 fn sheet_xml(

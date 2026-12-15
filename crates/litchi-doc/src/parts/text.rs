@@ -8,7 +8,7 @@
 use super::super::package::{Error as PackageError, Result};
 use super::fib::FileInformationBlock;
 use litchi_core::binary::{read_u16_le, read_u32_le};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Project stored Word breaks into plain text. A manual line break becomes LF.
 /// A page, section or column break becomes CR, Word's paragraph separator.
@@ -67,8 +67,60 @@ const UTF16_CODE_UNIT_BYTES: usize = 2;
 pub struct TextExtractor {
     /// The extracted text
     text: Arc<String>,
-    /// UTF-16 CP boundary to UTF-8 byte-offset mapping.
-    cp_to_byte: Arc<Vec<usize>>,
+    units: usize,
+    cp_to_byte: OnceLock<Arc<CpOffsets>>,
+}
+
+/// UTF-8 offsets of UTF-16 code units. ASCII positions are their own byte
+/// offsets. Elsewhere, one absolute offset per block suffices because 256
+/// code units occupy at most 768 UTF-8 bytes.
+pub(crate) struct CpOffsets {
+    pub(crate) units: usize,
+    bases: Vec<usize>,
+    relative: Vec<u16>,
+}
+
+impl CpOffsets {
+    const BLOCK: usize = 256;
+
+    pub(crate) fn new(text: &str, units: usize) -> Self {
+        let mut map = Self {
+            units,
+            bases: Vec::new(),
+            relative: Vec::new(),
+        };
+        if text.len() == units {
+            return map;
+        }
+        map.bases.reserve_exact(units / Self::BLOCK + 1);
+        map.relative.reserve_exact(units + 1);
+        let mut base = 0;
+        let mut push = |byte: usize| {
+            if map.relative.len().is_multiple_of(Self::BLOCK) {
+                map.bases.push(byte);
+                base = byte;
+            }
+            map.relative.push((byte - base) as u16);
+        };
+        for (byte, ch) in text.char_indices() {
+            push(byte);
+            if ch.len_utf16() == 2 {
+                push(byte);
+            }
+        }
+        push(text.len());
+        map
+    }
+
+    /// Byte offset at a CP in 0..=units, including the final boundary.
+    #[inline]
+    pub(crate) fn offset(&self, cp: usize) -> usize {
+        if self.relative.is_empty() {
+            cp
+        } else {
+            self.bases[cp / Self::BLOCK] + usize::from(self.relative[cp])
+        }
+    }
 }
 
 impl TextExtractor {
@@ -84,14 +136,19 @@ impl TextExtractor {
         word_document: &[u8],
         table_stream: &[u8],
     ) -> Result<Self> {
-        // Extract text using the piece table
-        let utf16 = Self::extract_text_from_pieces(fib, word_document, table_stream)?;
-        let (text, cp_to_byte) = Self::decode_with_cp_map(&utf16);
+        Self::extract_text_from_pieces(fib, word_document, table_stream)
+    }
 
-        Ok(Self {
+    fn from_units(units: &[u16]) -> Self {
+        Self::from_text(String::from_utf16_lossy(units), units.len())
+    }
+
+    fn from_text(text: String, units: usize) -> Self {
+        Self {
             text: Arc::new(text),
-            cp_to_byte: Arc::new(cp_to_byte),
-        })
+            units,
+            cp_to_byte: OnceLock::new(),
+        }
     }
 
     /// Extract all text from the document.
@@ -112,8 +169,13 @@ impl TextExtractor {
     }
 
     /// Share the UTF-16 CP boundary map with semantic readers without rebuilding it.
-    pub(crate) fn cp_to_byte_shared(&self) -> Arc<Vec<usize>> {
-        Arc::clone(&self.cp_to_byte)
+    pub(crate) fn cp_to_byte_shared(&self) -> Arc<CpOffsets> {
+        Arc::clone(self.offsets())
+    }
+
+    fn offsets(&self) -> &Arc<CpOffsets> {
+        self.cp_to_byte
+            .get_or_init(|| Arc::new(CpOffsets::new(&self.text, self.units)))
     }
 
     /// Extract text for a specific character position (CP) range.
@@ -134,60 +196,23 @@ impl TextExtractor {
     /// empty slice because Rust strings cannot represent an isolated surrogate code unit.
     #[must_use]
     pub fn text_at_range(&self, start_cp: u32, end_cp: u32) -> &str {
-        let start = usize::try_from(start_cp)
-            .unwrap_or(usize::MAX)
-            .min(self.cp_to_byte.len().saturating_sub(1));
-        let end = usize::try_from(end_cp)
-            .unwrap_or(usize::MAX)
-            .min(self.cp_to_byte.len().saturating_sub(1));
-        if start >= end
-            || (start > 0 && self.cp_to_byte[start] == self.cp_to_byte[start - 1])
-            || (end > 0 && self.cp_to_byte[end] == self.cp_to_byte[end - 1])
-        {
+        let start = (start_cp as usize).min(self.units);
+        let end = (end_cp as usize).min(self.units);
+        if start >= end {
             return "";
         }
-        &self.text[self.cp_to_byte[start]..self.cp_to_byte[end]]
+        let offsets = self.offsets();
+        let (from, to) = (offsets.offset(start), offsets.offset(end));
+        if (start > 0 && from == offsets.offset(start - 1)) || to == offsets.offset(end - 1) {
+            return "";
+        }
+        &self.text[from..to]
     }
 
     /// Whether a UTF-16 character position maps to a Rust string boundary.
     pub(crate) fn is_cp_boundary(&self, cp: u32) -> bool {
-        let Ok(index) = usize::try_from(cp) else {
-            return false;
-        };
-        index < self.cp_to_byte.len()
-            && (index == 0 || self.cp_to_byte[index] != self.cp_to_byte[index - 1])
-    }
-
-    /// Decode UTF-16 code units and record each unit's UTF-8 byte offset in one pass.
-    ///
-    /// This is the fused form of `String::from_utf16_lossy` followed by a
-    /// `char_indices` walk that pushes one entry per `len_utf16` unit and a final
-    /// terminator. `char::decode_utf16` yields exactly one scalar per valid
-    /// surrogate pair and one `U+FFFD` per unpaired surrogate, so the decoded
-    /// string spans exactly `utf16.len()` code units and the map holds
-    /// `utf16.len() + 1` entries. Both buffers are therefore sized exactly once
-    /// instead of counting the code units a second time.
-    fn decode_with_cp_map(utf16: &[u16]) -> (String, Vec<usize>) {
-        let mut text = Vec::with_capacity(utf16.len());
-        let mut cp_to_byte = Vec::with_capacity(utf16.len() + 1);
-        for run in utf16.chunk_by(|a, b| (*a < 0x80) == (*b < 0x80)) {
-            if run[0] < 0x80 {
-                // Every ASCII code unit occupies exactly one output byte.
-                cp_to_byte.extend(text.len()..text.len() + run.len());
-                text.extend(run.iter().map(|&unit| unit as u8));
-            } else {
-                // Both halves of a surrogate pair belong to the same run.
-                for decoded in char::decode_utf16(run.iter().copied()) {
-                    let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
-                    let offset = text.len();
-                    cp_to_byte.extend(std::iter::repeat_n(offset, character.len_utf16()));
-                    text.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
-                }
-            }
-        }
-        cp_to_byte.push(text.len());
-        let text = String::from_utf8(text).expect("ASCII and encoded Unicode scalars are UTF-8");
-        (text, cp_to_byte)
+        let cp = cp as usize;
+        cp <= self.units && (cp == 0 || self.offsets().offset(cp) != self.offsets().offset(cp - 1))
     }
 
     #[cfg(test)]
@@ -211,7 +236,7 @@ impl TextExtractor {
         fib: &FileInformationBlock,
         word_document: &[u8],
         table_stream: &[u8],
-    ) -> Result<Vec<u16>> {
+    ) -> Result<Self> {
         // Get the CLX (piece table) location from FIB
         // CLX is at FibRgFcLcb index 33 (fcClx, lcbClx) according to Apache POI's FIBFieldHandler
         let (clx_offset, clx_length) = fib
@@ -221,7 +246,7 @@ impl TextExtractor {
         if clx_length == 0 {
             // No piece table means text starts at offset 0x200 or 0x800
             // This is a simplified doc or Word 6.0 format
-            return Self::extract_text_simple(word_document);
+            return Ok(Self::extract_text_simple(word_document));
         }
 
         // Extract the CLX from the table stream
@@ -249,10 +274,10 @@ impl TextExtractor {
 
         // Try to parse the piece table from CLX
         match Self::parse_piece_table(clx_data, word_document) {
-            Ok(text) if !text.is_empty() => Ok(text),
+            Ok(text) if text.units != 0 => Ok(text),
             _ => {
                 // If CLX parsing fails or returns empty, fall back to simple text extraction
-                Self::extract_text_simple(word_document)
+                Ok(Self::extract_text_simple(word_document))
             },
         }
     }
@@ -264,7 +289,7 @@ impl TextExtractor {
     /// - `TEXT_PIECE_TABLE_TYPE` marker (0x02)
     /// - 4-byte size of the piece table data
     /// - The piece table data itself (`PlexOfCps` structure)
-    fn parse_piece_table(clx_data: &[u8], word_document: &[u8]) -> Result<Vec<u16>> {
+    fn parse_piece_table(clx_data: &[u8], word_document: &[u8]) -> Result<Self> {
         let mut offset = 0;
 
         // Skip GRPPR L sections (type 0x01) until we find the piece table
@@ -310,10 +335,10 @@ impl TextExtractor {
                     let piece_table_data = &clx_data[offset..offset + piece_table_size];
 
                     // Parse the piece table using PlexOfCps logic
-                    let pieces = Self::parse_plex_of_cps(piece_table_data)?;
+                    let pieces = Self::parse_plex_of_cps(piece_table_data);
 
                     // Extract text from the parsed pieces
-                    return Self::extract_text_from_piece_descriptors(&pieces, word_document);
+                    return Ok(Self::decode_pieces(pieces, word_document));
                 },
                 0x14 => {
                     // Document Properties Descriptor - contains document-wide properties
@@ -342,86 +367,58 @@ impl TextExtractor {
 
         // If we reach here, no piece table was found in the CLX
         // Return empty string to trigger fallback
-        Ok(Vec::new())
+        Ok(Self::from_text(String::new(), 0))
     }
 
-    /// Parse a `PlexOfCps` structure (Property List with Character Positions).
-    ///
-    /// Based on Apache POI's `PlexOfCps` implementation:
-    /// Format: [CP0] [CP1] ... [`CP_n`] [Struct0] [Struct1] ... [Struct_{n-1}]
-    /// - For n pieces, there are (n+1) CPs (4 bytes each)
-    /// - Followed by n `PieceDescriptor` structs (8 bytes each)
-    /// - Number of pieces: n = (size - 4) / (4 + 8)
-    fn parse_plex_of_cps(plex_data: &[u8]) -> Result<Vec<PieceDescriptor>> {
-        if plex_data.len() < 4 {
-            return Ok(Vec::new());
+    fn decode_pieces(
+        pieces: impl ExactSizeIterator<Item = PieceDescriptor> + Clone,
+        word_document: &[u8],
+    ) -> Self {
+        if pieces.len() == 1
+            && let Some(piece) = pieces.clone().next()
+            && let Some((bytes, ansi)) = Self::piece_run(&piece, word_document)
+        {
+            let (encoding, units) = if ansi {
+                (encoding_rs::WINDOWS_1252, bytes.len())
+            } else {
+                (encoding_rs::UTF_16LE, bytes.len() / UTF16_CODE_UNIT_BYTES)
+            };
+            let (text, _) = encoding.decode_without_bom_handling(bytes);
+            return Self::from_text(text.into_owned(), units);
         }
+        // A surrogate pair can cross a piece boundary. Decode the combined
+        // code units once when assembling multiple pieces.
+        let units = Self::extract_text_from_piece_descriptors(pieces, word_document);
+        Self::from_units(&units)
+    }
 
-        // Calculate number of pieces using Apache POI's formula:
-        // _iMac = (cb - 4) / (4 + cbStruct)
-        let num_pieces = (plex_data.len() - 4) / (4 + PIECE_DESCRIPTOR_SIZE);
-
-        if num_pieces == 0 {
-            return Ok(Vec::new());
-        }
-
-        // Validate size
-        let expected_size = 4 + num_pieces * (4 + PIECE_DESCRIPTOR_SIZE);
-        if plex_data.len() < expected_size {
-            return Err(PackageError::Corrupted(format!(
-                "PlexOfCps truncated: expected {} bytes, got {}",
-                expected_size,
-                plex_data.len()
-            )));
-        }
-
-        let mut pieces = Vec::with_capacity(num_pieces);
-
-        // Read all CPs first (they're at the beginning)
-        let mut cps = Vec::with_capacity(num_pieces + 1);
-        for i in 0..=num_pieces {
-            let offset = i * 4;
-            let cp = read_u32_le(plex_data, offset).unwrap_or(0);
-            cps.push(cp);
-        }
-
-        // Now read all PieceDescriptors (they're after all the CPs)
-        let struct_offset = (num_pieces + 1) * 4;
-        for i in 0..num_pieces {
-            let offset = struct_offset + i * PIECE_DESCRIPTOR_SIZE;
-
-            if offset + PIECE_DESCRIPTOR_SIZE > plex_data.len() {
-                return Err(PackageError::Corrupted(format!(
-                    "PieceDescriptor {i} truncated"
-                )));
-            }
-
-            let piece_data = &plex_data[offset..offset + PIECE_DESCRIPTOR_SIZE];
-
-            // Parse PieceDescriptor (matches Apache POI's PieceDescriptor constructor)
-            let _descriptor = read_u16_le(piece_data, 0).unwrap_or(0);
-            let mut fc = read_u32_le(piece_data, 2).unwrap_or(0);
-            let _prm = read_u16_le(piece_data, 6).unwrap_or(0);
-
-            // Extract encoding information from fc (bit 30 indicates encoding)
-            // From Apache POI PieceDescriptor.java lines 69-76:
-            // If bit 30 is clear, this is Unicode (UTF-16LE)
-            // If bit 30 is set, this is compressed ANSI (Windows-1252)
-            let is_ansi = (fc & 0x40000000) != 0;
-            if is_ansi {
-                fc &= !0x40000000; // Clear the encoding bit
-                fc /= 2; // Adjust for ANSI (1 byte per character vs 2 bytes for Unicode)
-            }
-
-            pieces.push(PieceDescriptor {
-                cp_start: cps[i],
-                cp_end: cps[i + 1],
-                file_pos: fc as usize,
-                is_ansi,
-            });
-        }
-
-        Ok(pieces)
+    /// The PlcPcd contains n+1 character positions followed by n descriptors.
+    /// Read both arrays in place, including on the sizing pass. As before,
+    /// only complete pieces count and a partial trailing record is ignored.
+    fn parse_plex_of_cps(
+        data: &[u8],
+    ) -> impl ExactSizeIterator<Item = PieceDescriptor> + Clone + '_ {
+        let count = data.len().saturating_sub(4) / (4 + PIECE_DESCRIPTOR_SIZE);
+        let (cps, records) = data.split_at(((count + 1) * 4).min(data.len()));
+        // Each start and end form a window over the same CP array. The
+        // windows also bound the number of records consumed by zip.
+        cps.as_chunks::<4>()
+            .0
+            .array_windows::<2>()
+            .zip(records.as_chunks::<PIECE_DESCRIPTOR_SIZE>().0)
+            .map(|([start, end], record)| {
+                let [_, _, a, b, c, d, _, _] = *record;
+                let fc = u32::from_le_bytes([a, b, c, d]);
+                let is_ansi = fc & 0x4000_0000 != 0;
+                // Compressed offsets are doubled and have bit 30 set.
+                let file_pos = if is_ansi { (fc & !0x4000_0000) / 2 } else { fc };
+                PieceDescriptor {
+                    cp_start: u32::from_le_bytes(*start),
+                    cp_end: u32::from_le_bytes(*end),
+                    file_pos: file_pos as usize,
+                    is_ansi,
+                }
+            })
     }
 
     /// Extract text from piece descriptors.
@@ -429,17 +426,17 @@ impl TextExtractor {
     /// Based on Apache POI's `TextPieceTable` logic, each piece descriptor maps
     /// a range of character positions (CP) to a location in the `WordDocument` stream.
     fn extract_text_from_piece_descriptors(
-        pieces: &[PieceDescriptor],
+        pieces: impl Iterator<Item = PieceDescriptor> + Clone,
         word_document: &[u8],
-    ) -> Result<Vec<u16>> {
+    ) -> Vec<u16> {
         // The run contributed by each piece is a pure function of the piece and
         // the stream, so the exact output length is known before decoding and
         // the buffer never grows. The reservation is bounded by the bytes the
         // stream actually holds, not by the character counts the piece table
         // claims.
         let units = pieces
-            .iter()
-            .filter_map(|piece| Self::piece_run(piece, word_document))
+            .clone()
+            .filter_map(|piece| Self::piece_run(&piece, word_document))
             .map(|(run, is_ansi)| {
                 if is_ansi {
                     run.len()
@@ -451,7 +448,7 @@ impl TextExtractor {
         let mut text = Vec::with_capacity(units);
 
         for piece in pieces {
-            let Some((run, is_ansi)) = Self::piece_run(piece, word_document) else {
+            let Some((run, is_ansi)) = Self::piece_run(&piece, word_document) else {
                 continue;
             };
             if is_ansi {
@@ -469,7 +466,7 @@ impl TextExtractor {
             }
         }
 
-        Ok(text)
+        text
     }
 
     /// Bytes one piece contributes, clipped to the stream, with its encoding.
@@ -515,24 +512,14 @@ impl TextExtractor {
     ///
     /// In older or simplified DOC files, text may start at a fixed offset
     /// without a piece table.
-    fn extract_text_simple(word_document: &[u8]) -> Result<Vec<u16>> {
-        // Text typically starts at 0x200 (512) or 0x800 (2048)
-        let start_offset = 0x200;
-
-        if word_document.len() <= start_offset {
-            return Ok(Vec::new());
-        }
-
-        // Try to extract as Windows-1252, stopping at the null terminator
-        let tail = &word_document[start_offset..];
+    fn extract_text_simple(word_document: &[u8]) -> Self {
+        let tail = word_document.get(0x200..).unwrap_or_default();
         let run = &tail[..tail
             .iter()
             .position(|&byte| byte == 0)
             .unwrap_or(tail.len())];
-        let mut text = Vec::with_capacity(run.len());
-        text.extend(run.iter().map(|&byte| WINDOWS_1252_TO_UTF16[byte as usize]));
-
-        Ok(text)
+        let (text, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(run);
+        Self::from_text(text.into_owned(), run.len())
     }
 }
 
@@ -648,11 +635,14 @@ mod tests {
     }
 
     #[test]
-    fn fused_decode_matches_lossy_decode_and_the_reference_map() {
+    fn compact_offsets_match_the_reference_map_across_blocks_and_surrogates() {
         // Valid text, an isolated high surrogate, an isolated low surrogate, a
         // well-formed pair, and a pair split across the seam of two runs.
         let cases: Vec<Vec<u16>> = vec![
             Vec::new(),
+            format!("{}😀{}", "é".repeat(255), "漢".repeat(768))
+                .encode_utf16()
+                .collect(),
             "plain ASCII".encode_utf16().collect(),
             "mixed é € 😀 text".encode_utf16().collect(),
             [
@@ -667,10 +657,37 @@ mod tests {
             vec![0x0041, 0xD83D, 0xDE00, 0xDC00, 0xD800],
         ];
         for units in cases {
-            let (text, cp_to_byte) = TextExtractor::decode_with_cp_map(&units);
-            assert_eq!(text, String::from_utf16_lossy(&units));
-            assert_eq!(cp_to_byte, TextExtractor::build_cp_to_byte_map(&text));
-            assert_eq!(cp_to_byte.len(), units.len() + 1);
+            let extractor = TextExtractor::from_units(&units);
+            assert!(extractor.cp_to_byte.get().is_none());
+            let offsets = extractor.cp_to_byte_shared();
+            let actual: Vec<_> = (0..=units.len()).map(|cp| offsets.offset(cp)).collect();
+            assert_eq!(
+                actual,
+                TextExtractor::build_cp_to_byte_map(extractor.text())
+            );
+            assert_eq!(offsets.relative.is_empty(), extractor.text().is_ascii());
+        }
+    }
+
+    #[test]
+    fn single_piece_decoding_preserves_code_units_and_leading_boms() {
+        let compressed: Vec<_> = [0xef, 0xbb, 0xbf].into_iter().chain(0..=u8::MAX).collect();
+        let unicode: Vec<_> = [0xfeffu16, 0xd800, 65, 0xd83d, 0xde00, 0xdc00]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for (bytes, ansi) in [(compressed, true), (unicode, false)] {
+            let pieces = [PieceDescriptor {
+                cp_start: 0,
+                cp_end: u32::MAX,
+                file_pos: 0,
+                is_ansi: ansi,
+            }];
+            let units =
+                TextExtractor::extract_text_from_piece_descriptors(pieces.iter().cloned(), &bytes);
+            let decoded = TextExtractor::decode_pieces(pieces.into_iter(), &bytes);
+            assert_eq!(decoded.units, units.len());
+            assert_eq!(decoded.text(), String::from_utf16_lossy(&units));
         }
     }
 
@@ -704,7 +721,7 @@ mod tests {
         ];
 
         let extracted =
-            TextExtractor::extract_text_from_piece_descriptors(&pieces, &word_document).unwrap();
+            TextExtractor::extract_text_from_piece_descriptors(pieces.into_iter(), &word_document);
 
         let mut expected: Vec<u16> = Vec::new();
         for byte in 0..=u8::MAX {
@@ -734,15 +751,38 @@ mod tests {
             0x00, 0x00, // prm
         ];
 
-        // Should parse successfully
-        let result = TextExtractor::parse_plex_of_cps(&minimal_plex);
-        assert!(result.is_ok());
-        let pieces = result.unwrap();
+        let mut pieces = TextExtractor::parse_plex_of_cps(&minimal_plex);
         assert_eq!(pieces.len(), 1);
-        assert_eq!(pieces[0].cp_start, 0);
-        assert_eq!(pieces[0].cp_end, 16);
-        assert_eq!(pieces[0].file_pos, 0);
-        assert!(!pieces[0].is_ansi); // Bit 30 not set = Unicode
+        let piece = pieces.next().unwrap();
+        assert_eq!(piece.cp_start, 0);
+        assert_eq!(piece.cp_end, 16);
+        assert_eq!(piece.file_pos, 0);
+        assert!(!piece.is_ansi); // Bit 30 not set = Unicode
+    }
+
+    #[test]
+    fn borrowed_piece_table_keeps_compressed_offsets_and_split_surrogates() {
+        let mut table = Vec::new();
+        for cp in [0u32, 1, 2, 3] {
+            table.extend(cp.to_le_bytes());
+        }
+        for fc in [0x4000_0008u32, 2, 0] {
+            table.extend([0, 0]);
+            table.extend(fc.to_le_bytes());
+            table.extend([0, 0]);
+        }
+        let word = [0x00, 0xde, 0x3d, 0xd8, 0x80];
+        for trailing in 0..12 {
+            let pieces = TextExtractor::parse_plex_of_cps(&table);
+            assert_eq!(pieces.len(), 3);
+            let decoded = TextExtractor::decode_pieces(pieces, &word);
+            assert_eq!(decoded.text(), "€😀");
+            assert_eq!(decoded.units, 3);
+            table.push(trailing);
+        }
+        for len in 0..16 {
+            assert_eq!(TextExtractor::parse_plex_of_cps(&table[..len]).len(), 0);
+        }
     }
 
     #[test]
@@ -760,7 +800,7 @@ mod tests {
         }];
 
         let extracted =
-            TextExtractor::extract_text_from_piece_descriptors(&pieces, &word_document).unwrap();
+            TextExtractor::extract_text_from_piece_descriptors(pieces.into_iter(), &word_document);
         assert_eq!(extracted, utf16);
         assert_eq!(String::from_utf16(&extracted).unwrap(), "A😀B");
     }
@@ -768,10 +808,7 @@ mod tests {
     #[test]
     fn text_ranges_are_utf16_code_unit_positions() {
         let utf16 = "A😀B".encode_utf16().collect::<Vec<_>>();
-        let extractor = TextExtractor {
-            text: Arc::new(String::from_utf16(&utf16).unwrap()),
-            cp_to_byte: Arc::new(TextExtractor::build_cp_to_byte_map("A😀B")),
-        };
+        let extractor = TextExtractor::from_units(&utf16);
 
         assert_eq!(extractor.text(), "A😀B");
         assert_eq!(extractor.text_at_range(0, 1), "A");
@@ -784,16 +821,12 @@ mod tests {
 
     #[test]
     fn shared_text_and_cp_map_retain_one_decoded_source() {
-        let extractor = TextExtractor {
-            text: Arc::new("A😀B".to_string()),
-            cp_to_byte: Arc::new(TextExtractor::build_cp_to_byte_map("A😀B")),
-        };
+        let extractor = TextExtractor::from_units(&"A😀B".encode_utf16().collect::<Vec<_>>());
 
         let text = extractor.text_shared();
         let cp_to_byte = extractor.cp_to_byte_shared();
         assert!(Arc::ptr_eq(&text, &extractor.text));
-        assert!(Arc::ptr_eq(&cp_to_byte, &extractor.cp_to_byte));
+        assert!(Arc::ptr_eq(&cp_to_byte, &extractor.cp_to_byte_shared()));
         assert_eq!(text.as_str(), "A😀B");
-        assert_eq!(&*cp_to_byte, &[0, 1, 1, 5, 6]);
     }
 }

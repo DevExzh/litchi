@@ -221,3 +221,103 @@ fn created_presentations_accept_slides() {
     let reopened = eager(&added.file.to_bytes().unwrap());
     assert_eq!(previews(&reopened).len(), count + 1);
 }
+
+#[test]
+fn a_duplicate_owns_its_drawing_and_text_at_the_insertion_position() {
+    let original = fixture("ole/ppt/text_shapes.ppt");
+    each_owner(&original, |file| {
+        let add = NewNode::wire("slide")
+            .prop(litchi_ops::Key::wire("duplicateFrom"), 1i64)
+            .at(Placement::Start);
+        let result = file.add("/", add).unwrap();
+        assert_eq!(result.path.to_string(), "/slide[1]");
+        let reopened = eager(&result.file.to_bytes().unwrap());
+        let slides = previews(&reopened);
+        assert_eq!(slides.len(), 2);
+        assert_eq!(slides[0], slides[1]);
+        let next = reopened
+            .set(
+                "/slide[1]/shape[3]",
+                litchi_ops::props! {litchi_ops::Key::wire("text")=>"Independent"},
+            )
+            .unwrap();
+        let inspect = |path: &str| {
+            next.get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned()
+        };
+        assert_eq!(inspect("/slide[1]/shape[3]"), "Independent");
+        assert_eq!(inspect("/slide[2]/shape[3]"), "Rectangle");
+        for source in [0i64, 2] {
+            assert!(
+                file.add(
+                    "/",
+                    NewNode::wire("slide").prop(litchi_ops::Key::wire("duplicateFrom"), source)
+                )
+                .is_err()
+            );
+        }
+        assert!(file.to_bytes().unwrap() == original);
+    });
+    let source = eager(&fixture(SAMPLE));
+    assert!(
+        source
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("duplicateFrom"), 1i64)
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn slide_add_charges_the_authored_value_and_destination_before_coercion() {
+    use litchi_ops::{EditOptions, Key, transaction::SemanticLimits};
+    let bytes = fixture("ole/ppt/text_shapes.ppt");
+    let file = eager(&bytes);
+    let add = |limit, node| {
+        let limits = SemanticLimits::builder()
+            .max_staged_bytes(limit)
+            .unwrap()
+            .build()
+            .unwrap();
+        file.edit_with_options(EditOptions::new().semantic_limits(limits), |edit| {
+            edit.add("/", node)
+        })
+        .map(|_| ())
+        .map_err(|error| error.code())
+    };
+    let action = size_of::<usize>();
+    let padded = "0".repeat(4000) + "1";
+    for (node, payload) in [
+        (NewNode::wire("slide"), 0),
+        (NewNode::wire("slide").prop(Key::wire("layout"), "blank"), 5),
+        (
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), 1i64),
+            size_of::<i64>(),
+        ),
+        (
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), "1"),
+            1,
+        ),
+        (
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), padded.as_str()),
+            padded.len(),
+        ),
+    ] {
+        assert_eq!(
+            add(action + payload - 1, node.clone()),
+            Err(Code::LimitExceeded)
+        );
+        assert_eq!(add(action + payload, node), Ok(()));
+    }
+    let too_long = NewNode::wire("slide").prop(Key::wire("duplicateFrom"), padded.as_str());
+    assert_eq!(add(action, too_long), Err(Code::LimitExceeded));
+    let invalid = NewNode::wire("slide").prop(Key::wire("duplicateFrom"), "unknown");
+    assert_eq!(add(action, invalid), Err(Code::LimitExceeded));
+    assert!(file.to_bytes().unwrap() == bytes);
+}

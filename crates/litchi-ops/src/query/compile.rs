@@ -175,7 +175,7 @@ pub(crate) fn native_key<K: ElementKind>(spec: &ElementSpec<K>, name: &str) -> b
 
 struct Compiler<'q, 'f, N> {
     plan: Plan<'q>,
-    /// The kinds a query can select: every kind without an element gap.
+    /// Kinds selectable without a named element test.
     all: u128,
     /// Whether the query names a scope, which `*` selects the children of.
     explicit_scope: bool,
@@ -223,7 +223,9 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         let all = elements
             .iter()
             .enumerate()
-            .filter(|(_, element)| element.gap.is_none())
+            .filter(|(_, element)| {
+                element.gap.is_none() && !N::EXPLICIT_ONLY.contains(&element.kind)
+            })
             .fold(0, |bits, (index, _)| bits | bit_of(index));
         let top_parents = N::TOP
             .iter()

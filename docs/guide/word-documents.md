@@ -101,6 +101,14 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
+## Section settings in binary Word documents
+
+Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
+
+DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt`. Explicit formats or starts that cannot be represented produce a section finding. Strict conversion refuses these values before publishing the DOC.
+
+LibreOffice can display the same stored page-number format differently when importing DOC and DOCX. For example, Litchi preserves `decimalZero` as DOC format code 22, but LibreOffice can display page seven as `07` in DOCX and `7` in DOC. Check the printed page numbers in the application that will render the document.
+
 ## Equations
 
 With the `equation` feature, `litchi::equation` converts MathType, Equation

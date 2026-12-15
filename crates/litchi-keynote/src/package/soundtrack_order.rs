@@ -1998,7 +1998,7 @@ struct ZipEntryFields {
 
 fn zip_entry_fields(entry: &litchi_iwa_archive::package::Entry) -> Option<ZipEntryFields> {
     Some(ZipEntryFields {
-        crc32: zip_crc32(entry.data()),
+        crc32: crc32fast::hash(entry.data()),
         compressed_size: u32::try_from(entry.raw_record().compressed_data().len()).ok()?,
         uncompressed_size: u32::try_from(entry.data().len()).ok()?,
     })
@@ -2206,21 +2206,6 @@ fn record_offset_delta(
     let before = i128::try_from(raw_slice_offset(before_source, before_record)?).ok()?;
     let after = i128::try_from(raw_slice_offset(after_source, after_record)?).ok()?;
     after.checked_sub(before)
-}
-
-fn zip_crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 0 {
-                crc >> 1
-            } else {
-                (crc >> 1) ^ 0xedb8_8320
-            };
-        }
-    }
-    !crc
 }
 
 /// Prove that the ZIP envelope outside the selected member's mutable bytes

@@ -5,7 +5,7 @@
 //!
 //! Uses `smallvec` to avoid heap allocations for common small result sets.
 
-use crate::simd::cmp::simd_eq_u8;
+use litchi_simd::cmp::simd_eq_u8;
 use smallvec::SmallVec;
 
 /// Bitmask representing which Office format signatures match.

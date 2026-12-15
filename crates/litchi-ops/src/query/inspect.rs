@@ -39,6 +39,10 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
     /// elements, `WordHandler.Query.cs` 1748-1774).
     const TOP: &'static [Self::Kind];
 
+    /// Additional kinds reached only when a selector names them. Keep the
+    /// format's existing wildcard and implicit selection domains stable.
+    const EXPLICIT_ONLY: &'static [Self::Kind] = &[];
+
     /// The element kind of `node`.
     fn kind(&self, node: &Self::Node) -> Self::Kind;
 
@@ -212,6 +216,7 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
 impl<'f, N: Inspect<'f>> Inspect<'f> for &N {
     const SPEC: &'static FormatSpec<Self::Kind> = N::SPEC;
     const TOP: &'static [Self::Kind] = N::TOP;
+    const EXPLICIT_ONLY: &'static [Self::Kind] = N::EXPLICIT_ONLY;
     const PLACEHOLDER_SHAPES: bool = N::PLACEHOLDER_SHAPES;
     const INDIVIDUAL_PROPERTIES: bool = N::INDIVIDUAL_PROPERTIES;
 

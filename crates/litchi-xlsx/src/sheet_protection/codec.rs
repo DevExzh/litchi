@@ -114,8 +114,8 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
 
     loop {
         let decoder = reader.decoder();
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
-        let resolver = reader.resolver().clone();
+        let event = reader.read_event().map_err(xml_error)?;
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
             Event::Start(element) => {
@@ -153,7 +153,7 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                     return Err(invalid("protected-range sqref must contain only text"));
                 }
                 if spreadsheet(&namespace) && element.local_name().as_ref() == b"ext" {
-                    if attribute(&element, decoder, &resolver, b"uri")?.as_deref()
+                    if attribute(&element, decoder, resolver, b"uri")?.as_deref()
                         == Some(PROTECTED_RANGES_EXTENSION_URI)
                     {
                         extension_depth = Some(depth);
@@ -166,7 +166,7 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                         return Err(invalid("duplicate sheetProtection element"));
                     }
                     metadata.sheet_protection =
-                        Some(parse_sheet_protection(&element, decoder, &resolver)?);
+                        Some(parse_sheet_protection(&element, decoder, resolver)?);
                     sheet_protection_depth = Some(depth);
                 } else if depth == 2
                     && spreadsheet(&namespace)
@@ -202,7 +202,7 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                     }
                     pending = Some((
                         depth,
-                        parse_pending_range(&element, decoder, &resolver, source)?,
+                        parse_pending_range(&element, decoder, resolver, source)?,
                     ));
                 } else if exact(&namespace, XM)
                     && element.local_name().as_ref() == b"sqref"
@@ -243,7 +243,7 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                         return Err(invalid("duplicate sheetProtection element"));
                     }
                     metadata.sheet_protection =
-                        Some(parse_sheet_protection(&element, decoder, &resolver)?);
+                        Some(parse_sheet_protection(&element, decoder, resolver)?);
                 } else if element.local_name().as_ref() == b"protectedRange" {
                     let source = collection_source(
                         depth + 1,
@@ -252,7 +252,7 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                         &x14_collection,
                     )?;
                     let range =
-                        finish_range(parse_pending_range(&element, decoder, &resolver, source)?)?;
+                        finish_range(parse_pending_range(&element, decoder, resolver, source)?)?;
                     push_range(range, &mut core_collection, &mut x14_collection)?;
                 } else if exact(&namespace, XM)
                     && element.local_name().as_ref() == b"sqref"
@@ -1143,13 +1143,13 @@ fn scan_protection_xml(xml: &[u8]) -> Result<ProtectionXmlScan> {
     let mut worksheet_close = None;
     loop {
         let start = previous;
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         let end = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("worksheet-protection XML offset exceeds platform size"))?;
         previous = end;
         let decoder = reader.decoder();
-        let resolver = reader.resolver().clone();
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
             Event::Start(element) => {
@@ -1179,7 +1179,7 @@ fn scan_protection_xml(xml: &[u8]) -> Result<ProtectionXmlScan> {
                 }
                 if spreadsheet(&namespace)
                     && local.as_ref() == b"ext"
-                    && attribute(&element, decoder, &resolver, b"uri")?.as_deref()
+                    && attribute(&element, decoder, resolver, b"uri")?.as_deref()
                         == Some(PROTECTED_RANGES_EXTENSION_URI)
                 {
                     matching_ext_depth = Some(depth);

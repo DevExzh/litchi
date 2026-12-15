@@ -62,6 +62,7 @@ impl ElementChange {
 /// The records an element edit reads: the exact persisted bytes of the
 /// selected slide and, when requested, the live document.
 pub(crate) struct View<'a> {
+    pub(crate) snapshot: &'a Snapshot,
     /// The selected slide's `SlideContainer`.
     pub(crate) slide: Option<SlideRecord<'a>>,
     /// The live `DocumentContainer`.
@@ -191,6 +192,13 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     )?;
     for rewrite in rewrites {
         let persist_id = owner_persist_id(snapshot, rewrite.owner)?;
+        if rewrite.before.is_empty()
+            && matches!(rewrite.owner, Owner::Persist(_))
+            && crate::record_wire::record_type(&rewrite.after)? == crate::RecordType::Notes.as_u16()
+        {
+            editor.insert_persisted_record(persist_id, rewrite.after.to_vec())?;
+            continue;
+        }
         if editor.persisted_record(persist_id)?.as_slice() != &*rewrite.before {
             return Err(PackageError::Corrupted(
                 "PPT element record changed before publication".into(),
@@ -331,4 +339,53 @@ pub(crate) fn apply_durable(
         return Err(Error::Refused(super::Refusal::Signed));
     }
     publish(snapshot, &rewrites)
+}
+
+/// Bound the recursive relationship reader and writer before a structural
+/// edit. Client data and text boxes contain nested PPT records even when
+/// their OfficeArt headers describe atoms.
+pub(super) fn check_drawing(drawing: &[u8], limits: crate::SourceLimits) -> Result<usize> {
+    inspect_shape_atoms(drawing, limits, |_| Ok(()))
+}
+
+/// Visit every physical FSP, including group headers and the background,
+/// under the same record and depth budget as structural admission.
+pub(super) fn inspect_shape_atoms(
+    drawing: &[u8],
+    limits: crate::SourceLimits,
+    mut visit: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<usize> {
+    use crate::record_wire as wire;
+    let mut stack = vec![(drawing, false)];
+    let mut remaining = limits.max_events();
+    let mut shapes = 0;
+    while let Some((bytes, host)) = stack.pop() {
+        if bytes.is_empty() {
+            continue;
+        }
+        let payload = wire::payload(bytes)?;
+        let ty = wire::record_type(bytes)?;
+        let rest = &bytes[wire::HEADER_LEN + payload.len()..];
+        remaining = remaining
+            .checked_sub(1)
+            .ok_or_else(|| PackageError::ResourceLimit("PPT structural drawing records".into()))?;
+        if !host && ty == 0xf00a {
+            visit(&bytes[..wire::HEADER_LEN + payload.len()])?;
+            shapes += 1;
+        }
+        stack.push((rest, host));
+        let embedded = !host && matches!(ty, 0xf00d | 0xf011);
+        if embedded
+            || (!host && wire::record_version(bytes)? == 15)
+            || (host && ty == crate::RecordType::InteractiveInfo.as_u16())
+        {
+            if stack.len() > limits.max_depth().min(64) {
+                return Err(
+                    PackageError::ResourceLimit("PPT structural drawing depth".into()).into(),
+                );
+            }
+            stack.push((payload, host || embedded));
+        }
+    }
+    Ok(shapes)
 }

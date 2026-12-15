@@ -590,8 +590,10 @@ enum PropKind<'a> {
         number: usize,
         slide_id: u32,
         persist_id: u32,
+        layout: Option<litchi_ppt::slide_order::SlideLayout>,
         timing: Option<litchi_ppt::ParsedSlideTiming>,
         background: Option<String>,
+        title: Option<String>,
         transition: Option<&'static str>,
         speed: Option<&'static str>,
         notes: Option<Arc<str>>,
@@ -599,6 +601,7 @@ enum PropKind<'a> {
     Shape {
         kind: Kind,
         shape: &'a ShapeEnum<'static>,
+        top_level: bool,
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
         style: visual::ShapeStyle,
@@ -631,6 +634,14 @@ impl<'a> Props<'a> {
                     number: selected.slide_number(),
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
+                    layout: selected.layout(),
+                    // An optional title must never make other slide properties
+                    // depend on successful decoding of the entire shape tree.
+                    title: selected
+                        .title_placeholder()
+                        .ok()
+                        .flatten()
+                        .and_then(|(_, shape)| shape.text().ok()),
                     timing: selected.timing(),
                     background: visual::background(&selected, node.file.reader()?)?,
                     transition: effect.as_ref().map(|t| transition(t.transition_type)),
@@ -665,6 +676,7 @@ impl<'a> Props<'a> {
                 PropKind::Shape {
                     kind,
                     shape,
+                    top_level: item.path.len() == 1,
                     space: enclosing_space(&item.source, &item.path),
                     style: if matches!(
                         kind,
@@ -733,42 +745,58 @@ impl<'a> Props<'a> {
                 number,
                 slide_id,
                 persist_id,
+                layout,
                 timing,
                 background,
+                title,
                 transition,
                 speed,
                 notes,
-            } => match Kind::Slide.spec().props.get(index)?.name {
-                "background" => background
-                    .as_deref()
-                    .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
-                "transitionSpeed" => speed.map(Value::Token),
-                "notes" => notes
-                    .as_ref()
-                    .map(|s| Value::Text(Cow::Owned(s.to_string()))),
-                "transition" => transition.map(|s| Value::Text(Cow::Borrowed(s))),
-                "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
-                "slideId" => Some(Value::Int(i64::from(*slide_id))),
-                "persistId" => Some(Value::Int(i64::from(*persist_id))),
-                "hidden" => timing.as_ref().map(|value| Value::Bool(value.hidden)),
-                "advanceClick" => timing
-                    .as_ref()
-                    .map(|value| Value::Bool(value.advance_on_click)),
-                "advanceTime" => timing
-                    .as_ref()
-                    .filter(|value| value.auto_advance)
-                    .map(|value| Value::Int(i64::from(value.advance_time_ms))),
-                _ => None,
+            } => {
+                match Kind::Slide.spec().props.get(index)?.name {
+                    "title" => title.as_ref().map(|s| Value::Text(Cow::Owned(s.clone()))),
+                    "background" => background
+                        .as_deref()
+                        .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
+                    "transitionSpeed" => speed.map(Value::Token),
+                    "notes" => notes
+                        .as_ref()
+                        .map(|s| Value::Text(Cow::Owned(s.to_string()))),
+                    "transition" => transition.map(|s| Value::Text(Cow::Borrowed(s))),
+                    "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
+                    "slideId" => Some(Value::Int(i64::from(*slide_id))),
+                    "persistId" => Some(Value::Int(i64::from(*persist_id))),
+                    "layout" => layout
+                        .map(|l| Value::Text(Cow::Borrowed(super::layout::names(l.geometry).0))),
+                    "layoutType" => layout
+                        .map(|l| Value::Text(Cow::Borrowed(super::layout::names(l.geometry).1))),
+                    "masterId" => layout
+                        .filter(|l| l.master_id != 0)
+                        .map(|l| Value::Int(i64::from(l.master_id))),
+                    "hidden" => timing.as_ref().map(|value| Value::Bool(value.hidden)),
+                    "advanceClick" => timing
+                        .as_ref()
+                        .map(|value| Value::Bool(value.advance_on_click)),
+                    "advanceTime" => timing
+                        .as_ref()
+                        .filter(|value| value.auto_advance)
+                        .map(|value| Value::Int(i64::from(value.advance_time_ms))),
+                    _ => None,
+                }
             },
             PropKind::Shape {
                 kind,
                 shape,
+                top_level,
                 space,
                 style,
                 paragraph,
                 click,
             } => {
                 let key = kind.spec().props.get(index)?.name;
+                if key == "zorder" && !top_level {
+                    return None;
+                }
                 if super::spec::is_link_key(key) {
                     return super::elements::link_value(click.as_deref(), key);
                 }
@@ -852,7 +880,7 @@ fn shape_value<'a>(
     index: usize,
 ) -> Option<Value<'a>> {
     let key = kind.spec().props.get(index)?.name;
-    if matches!(key, "name" | "alt" | "sourceIndex") {
+    if matches!(key, "name" | "alt" | "sourceIndex" | "zorder") {
         return identity_value(shape, key);
     }
     match kind {
@@ -969,6 +997,7 @@ fn identity_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<
             .description()
             .map(|alt| Value::Text(Cow::Borrowed(alt))),
         "sourceIndex" => shape.source_index().map(count),
+        "zorder" => shape.source_index().map(|i| count(i + 1)),
         _ => None,
     }
 }

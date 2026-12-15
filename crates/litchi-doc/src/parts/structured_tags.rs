@@ -128,21 +128,24 @@ pub struct DocumentStructuredTags {
 impl DocumentStructuredTags {
     /// Parse the three parallel structured document tag tables addressed by
     /// the FIB, or `None` when the document carries none of them.
+    #[inline]
     pub fn parse(
         fib: &FileInformationBlock,
         table_stream: &[u8],
     ) -> Result<Option<DocumentStructuredTags>> {
-        let lengths = [STTBF_BKMK_SDT, PLCF_BKF_SDT, PLCF_BKL_SDT]
-            .map(|index| fib.get_table_pointer(index).map_or(0, |(_, length)| length));
-        if lengths.iter().all(|&length| length == 0) {
+        if !fib.has_bookmark_tables(
+            [STTBF_BKMK_SDT, PLCF_BKF_SDT, PLCF_BKL_SDT],
+            "the three parallel structured document tag tables must be present together",
+        )? {
             return Ok(None);
         }
-        if lengths.contains(&0) {
-            return Err(corrupted(
-                "the three parallel structured document tag tables must be present together",
-            ));
-        }
+        Self::parse_present(fib, table_stream)
+    }
 
+    fn parse_present(
+        fib: &FileInformationBlock,
+        table_stream: &[u8],
+    ) -> Result<Option<DocumentStructuredTags>> {
         let infos = parse_infos(required_slice(
             fib,
             table_stream,

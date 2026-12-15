@@ -120,6 +120,24 @@ For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
 exceeded, publication returns the typed `limit_exceeded` error.
 
+The `litchi-convert` crate’s `ods` feature enables Excel to ODS export.
+With `OnLoss::Fail`, the exporter accepts a narrow XLSX subset whose printed
+cells fit on a single page. The occupied grid must stay within A1:C16.
+Cells must have explicit addresses and short, plain decimal values. Supported
+styles include General, the built-in integer format for integers, and
+selected direct Calibri font or horizontal alignment settings on a neutral
+Normal style. Rows can have the default height or an explicit height of
+18 points. Columns must use the default width. Strict exports set an
+explicit default master page with headers and footers disabled.
+Built-in names, other print settings and unverified parts or
+style fields cause a typed loss. `Reason::UnmappedSourceItem` names the
+source item outside the supported subset. Strict XLS and XLSB exports to
+ODS are refused because the binary style and print records are unverified.
+
+The `ods` and `odp` features recognize ODS imports and ODP conversions. Those routes
+return `Unsupported::NotImplemented` in ordinary mode and a typed loss
+in strict mode.
+
 With the `litchi-convert` crate’s `ods` feature, `Limits::max_xml_attributes`
 bounds the total attributes in the generated `content.xml`. Both the writer
 and the ODS reader support up to 1,000,000 attributes per member. Exceeding

@@ -190,6 +190,12 @@ impl fmt::Display for Error {
                 formatter.write_str("changed PPT writes require explicit signature removal")
             },
             Self::Package(_) => formatter.write_str("PPT package operation failed"),
+            Self::Native(slide_order::Error::Refused(
+                slide_order::Refusal::UnsupportedElement {
+                    element: "drawing",
+                    reason,
+                },
+            )) => formatter.write_str(reason),
             Self::Native(_) => formatter.write_str("PPT native edit operation failed"),
             Self::InvalidLimit {
                 kind,
@@ -379,6 +385,13 @@ impl Patch {
         &self,
         limits: litchi_core::patch::PatchLimits,
     ) -> Result<litchi_core::patch::Patch<litchi_core::patch::Reversible>> {
+        if self.inner.changes_persist_membership() {
+            return Err(Error::Native(slide_order::Error::Refused(
+                slide_order::Refusal::UnsupportedPatch {
+                    reason: "an inserted notes object needs the in-memory reversible patch",
+                },
+            )));
+        }
         if self.replayed && !self.is_noop() {
             return Err(Error::Native(slide_order::Error::Refused(
                 slide_order::Refusal::UnsupportedPatch {
@@ -611,9 +624,36 @@ impl Edit {
         self.stage(1, |inner| inner.insert_slide(position))
     }
 
+    /// Copy a self-contained slide to a new zero-based insertion position.
+    /// The copy has independent shape, drawing, slide and persist identifiers.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unresolved master references, speaker notes, linked objects,
+    /// media, pictures and unsupported animation or extension records.
+    pub fn duplicate_slide(&mut self, from: Position, destination: Position) -> Result<()> {
+        self.stage(1, |inner| inner.duplicate_slide(from, destination))
+    }
+
     /// Insert a dependency-checked transfer plan at a projected position.
     pub fn insert_transfer(&mut self, position: Position, plan: &TransferPlan) -> Result<()> {
         self.stage(1, |inner| inner.insert_transfer(position, plan))
+    }
+
+    /// Replace the single title of an existing slide.
+    ///
+    /// A change requires the unique title placeholder in slot zero to
+    /// reference the first outline body. The layout, master, text roles
+    /// and header instances must agree. Inline titles are read-only.
+    /// A title can use up to 65,534 bytes in a byte text atom or 32,767
+    /// UTF-16 code units in a Unicode text atom.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous owners, protected text and values other than a
+    /// nonempty single line without surrounding whitespace.
+    pub fn set_slide_title(&mut self, position: Position, value: &str) -> Result<()> {
+        self.stage_with(1, true, |inner| inner.set_slide_title(position, value))
     }
 
     /// Set one existing shape's text.
@@ -664,12 +704,46 @@ impl Edit {
         self.stage_with(charge, true, |inner| inner.set_shape_text_chunks(chunks))
     }
 
+    /// Attach a new speaker-notes page containing one line of text,
+    /// up to 32,767 UTF-16 code units.
+    ///
+    /// # Errors
+    ///
+    /// Requires an existing notes master, a slide without notes, a unique
+    /// native notes identifier and a representable text line. The in-memory
+    /// patch is reversible. Durable export cannot insert notes objects.
+    pub fn add_notes_page(&mut self, position: Position, text: &str) -> Result<()> {
+        self.stage(1, |inner| inner.change_notes_page(position, Some(text)))
+    }
+
+    /// Detach a slide's speaker-notes page, retaining the original history.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing or shared notes reference and a signed source.
+    pub fn remove_notes_page(&mut self, position: Position) -> Result<()> {
+        self.stage(1, |inner| inner.change_notes_page(position, None))
+    }
+
     /// Set the speaker-notes text of the slide at a zero-based position.
     ///
+    /// Replacements are limited to 65,534 encoded bytes (32,767 UTF-16 units
+    /// for a Unicode text atom).
     /// The slide's notes page must hold exactly one body placeholder. Equal
     /// text is an exact no-op; a signed source refuses a changed text.
     pub fn set_notes_text(&mut self, position: Position, value: impl Into<String>) -> Result<()> {
         self.stage(1, move |inner| inner.set_notes_text(position, value.into()))
+    }
+
+    /// Move a top-level shape, picture, table or group to a zero-based
+    /// back-to-front stacking position. Its complete drawing record moves
+    /// with it. Shape ordinals can change after the move.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous owners and out-of-range destinations.
+    pub fn set_shape_order(&mut self, target: Target, destination: Position) -> Result<()> {
+        self.stage(1, |inner| inner.set_shape_order(target, destination))
     }
 
     /// Set one existing shape's complete checked client anchor.
@@ -787,9 +861,67 @@ impl Edit {
         self.stage(1, |inner| inner.set_slide_dimensions(dimensions))
     }
 
+    /// Change a slide's layout hint or bind it to an existing master.
+    /// Omitted values retain the current assignment. Shapes keep their
+    /// positions and text. Inherited shapes follow matching placeholders
+    /// on the destination master.
+    ///
+    /// # Errors
+    ///
+    /// Refuses incompatible placeholders, unresolved inheritance, additional
+    /// round-trip layout bindings and changes to signed presentations.
+    pub fn set_slide_layout(
+        &mut self,
+        position: Position,
+        geometry: Option<crate::writer::spec::SlideLayoutType>,
+        master_id: Option<u32>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.set_slide_layout(position, geometry, master_id)
+        })
+    }
+
+    /// Assign an opaque solid RGB background to one slide. A changed fill
+    /// overrides just the background part of its master inheritance.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing, patterned, translucent or ambiguous backgrounds.
+    pub fn set_slide_background(&mut self, position: Position, rgb: [u8; 3]) -> Result<()> {
+        self.stage(1, |inner| inner.set_slide_background(position, rgb))
+    }
+
+    /// Insert or remove a row or column, or merge cells in a native table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unsupported drawings, dependent records, covered text that
+    /// would be lost, and edits outside the grid.
+    pub fn change_table(&mut self, target: Target, change: slide_order::TableChange) -> Result<()> {
+        self.stage(1, |inner| inner.change_table(target, change))
+    }
+
     /// Set one slide's hidden state.
     pub fn set_slide_hidden(&mut self, position: Position, hidden: bool) -> Result<()> {
         self.stage(1, |inner| inner.set_slide_hidden(position, hidden))
+    }
+
+    /// Create the timing record of a slide that does not yet have one.
+    /// An omitted visual selects no transition at medium speed.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a second timing record, a malformed slide or a signed presentation.
+    pub fn insert_slide_timing(
+        &mut self,
+        position: Position,
+        advance: SlideAdvance,
+        visual: Option<SlideTransitionVisual>,
+        hidden: bool,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.insert_slide_timing(position, advance, visual, hidden)
+        })
     }
 
     /// Set one slide's manual/automatic advance state.

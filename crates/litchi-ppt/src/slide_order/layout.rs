@@ -1,0 +1,436 @@
+//! Layout hints and shape inheritance in live presentation slides.
+use super::{Error, PackageError, Position, Refusal, Result, Transaction, records::Replacement};
+use crate::record_wire as wire;
+use crate::writer::spec::SlideLayoutType as Geometry;
+use crate::{PlaceholderAtom, PlaceholderContext, PlaceholderKind as P, RecordType, SourceLimits};
+
+mod title;
+
+/// The layout and inheritance fields of a presentation slide's `SlideAtom`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlideLayout {
+    /// Native layout hint. Changing this hint does not move shapes.
+    pub geometry: Geometry,
+    /// The eight `PlaceholderEnum` hints, including any unused slots.
+    pub placeholders: [u8; 8],
+    /// Main or title master identifier. Zero means no master.
+    pub master_id: u32,
+    /// Whether the slide inherits its master's objects.
+    pub master_objects: bool,
+    /// Whether the slide inherits its master's color scheme.
+    pub master_scheme: bool,
+    /// Whether the slide inherits its master's background.
+    pub master_background: bool,
+}
+
+impl SlideLayout {
+    fn parse(data: &[u8]) -> Option<Self> {
+        let data: &[u8; 24] = data.try_into().ok()?;
+        let geometry = match u32::from_le_bytes(data[..4].try_into().ok()?) {
+            0 => Geometry::TitleSlide,
+            1 => Geometry::TitleBody,
+            7 => Geometry::TitleOnly,
+            8 => Geometry::TwoColumns,
+            9 => Geometry::TwoRows,
+            10 => Geometry::ColumnTwoRows,
+            11 => Geometry::TwoRowsColumn,
+            13 => Geometry::TwoColumnsRow,
+            14 => Geometry::FourObjects,
+            15 => Geometry::BigObject,
+            16 => Geometry::Blank,
+            17 => Geometry::VerticalTitleBody,
+            18 => Geometry::VerticalTwoRows,
+            _ => return None,
+        };
+        Some(Self {
+            geometry,
+            placeholders: data[4..12].try_into().ok()?,
+            master_id: u32::from_le_bytes(data[12..16].try_into().ok()?),
+            master_objects: data[20] & 1 != 0,
+            master_scheme: data[20] & 2 != 0,
+            master_background: data[20] & 4 != 0,
+        })
+    }
+}
+
+impl crate::Slide<'_> {
+    /// Returns the unique native layout assignment, if present and recognized.
+    #[must_use]
+    pub fn layout(&self) -> Option<SlideLayout> {
+        let mut atoms = self
+            .record()
+            .children
+            .iter()
+            .filter(|c| c.record_type == RecordType::SlideAtom);
+        let atom = atoms.next()?;
+        if atoms.next().is_some() || atom.instance != 0 || atom.version != 2 {
+            return None;
+        }
+        SlideLayout::parse(&atom.data)
+    }
+}
+
+fn refuse(reason: &'static str) -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "slide layout",
+        reason,
+    })
+}
+
+fn incompatible() -> Error {
+    refuse("the layout must accommodate all existing positioned placeholders")
+}
+
+// [MS-PPT] 2.5.10. Fill empty slots with the default hint for the new
+// geometry, preserving the kind and position of each occupied slot.
+fn hints(geometry: Geometry, occupied: &[u8; 8]) -> Result<[u8; 8]> {
+    use P::{Body, CenterTitle, Graph, Object, SubTitle, Title, VerticalBody, VerticalTitle};
+    let defaults: &[P] = match geometry {
+        Geometry::TitleSlide => &[CenterTitle, SubTitle],
+        Geometry::TitleBody => &[Title, Body],
+        Geometry::TitleOnly => &[Title],
+        Geometry::TwoColumns => &[Title, Body, Body],
+        Geometry::TwoRows => &[Title, Body, Object],
+        Geometry::ColumnTwoRows => &[Title, Body, Object, Object],
+        Geometry::TwoRowsColumn => &[Title, Object, Object, Body],
+        Geometry::TwoColumnsRow => &[Title, Object, Object, Body],
+        Geometry::FourObjects => &[Title, Object, Object, Object, Object],
+        Geometry::BigObject => &[Object],
+        Geometry::Blank => &[],
+        Geometry::VerticalTitleBody => &[VerticalTitle, VerticalBody],
+        Geometry::VerticalTwoRows => &[VerticalTitle, VerticalBody, Graph],
+        Geometry::MasterTitle => return Err(incompatible()),
+    };
+    let mut result = [0; 8];
+    if occupied[defaults.len()..].iter().any(|&slot| slot != 0) {
+        return Err(incompatible());
+    }
+    for (i, &kind) in defaults.iter().enumerate() {
+        result[i] = if occupied[i] == 0 {
+            kind as u8
+        } else {
+            occupied[i]
+        };
+    }
+    if !geometry.accepts_slide_placeholders(&result)
+        || (geometry == Geometry::TitleSlide && result[0] != CenterTitle as u8)
+    {
+        return Err(incompatible());
+    }
+    Ok(result)
+}
+
+#[derive(Default)]
+struct Placeholders {
+    roles: [Option<u32>; 11],
+    occupied: [u8; 8],
+}
+
+fn ambiguous() -> Error {
+    refuse("a master shape or placeholder is missing or ambiguous")
+}
+
+impl Placeholders {
+    fn insert(
+        &mut self,
+        id: u32,
+        atom: PlaceholderAtom,
+        context: PlaceholderContext,
+    ) -> Result<()> {
+        if atom.position == -1 {
+            return Ok(());
+        }
+        if context == PlaceholderContext::PresentationSlide {
+            let pos = usize::try_from(atom.position).map_err(|_| incompatible())?;
+            let slot = self.occupied.get_mut(pos).ok_or_else(incompatible)?;
+            if *slot != 0 {
+                return Err(ambiguous());
+            }
+            *slot = atom.kind as u8;
+        } else {
+            let slot = self
+                .roles
+                .get_mut(atom.kind as usize)
+                .ok_or_else(ambiguous)?;
+            if slot.replace(id).is_some() {
+                return Err(ambiguous());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn master_field(shape: &[u8]) -> Result<Option<(usize, u32)>> {
+    scalar_field(shape, 0x0301)
+}
+
+/// Locate one scalar across all property tables. Refuse duplicate,
+/// complex or picture-backed owners.
+fn scalar_field(shape: &[u8], property: u16) -> Result<Option<(usize, u32)>> {
+    let mut at = wire::HEADER_LEN;
+    let mut field = None;
+    for child in wire::children(shape)? {
+        let child = child?;
+        if matches!(wire::record_type(child)?, 0xf00b | 0xf121 | 0xf122) {
+            let count = usize::from(wire::record_instance(child)?);
+            let entries = wire::payload(child)?
+                .get(..count * 6)
+                .ok_or_else(ambiguous)?;
+            for (i, entry) in entries.chunks_exact(6).enumerate() {
+                let opid = u16::from_le_bytes([entry[0], entry[1]]);
+                if opid & 0x3fff == property {
+                    if field.is_some() || opid != property {
+                        return Err(ambiguous());
+                    }
+                    field = Some((at + 10 + i * 6, super::read_payload_u32(entry, 2)?));
+                }
+            }
+        }
+        at += child.len();
+    }
+    Ok(field)
+}
+
+struct DrawingShape<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    depth: usize,
+    id: u32,
+    placeholder: Option<PlaceholderAtom>,
+}
+
+/// Walk each shape once, retaining offsets relative to the same persisted
+/// record. Only direct client data owns a placeholder.
+fn drawing(
+    record: &[u8],
+    context: PlaceholderContext,
+    limits: SourceLimits,
+    mut visit: impl FnMut(DrawingShape<'_>) -> Result<()>,
+) -> Result<Placeholders> {
+    let mut result = Placeholders::default();
+    let mut stack = Vec::new();
+    let mut at = wire::HEADER_LEN;
+    for child in wire::children(record)? {
+        let child = child?;
+        if wire::record_type(child)? == RecordType::PPDrawing.as_u16() {
+            stack.push((child, at, 0usize));
+        }
+        at += child.len();
+    }
+    if stack.len() != 1 {
+        return Err(ambiguous());
+    }
+    super::records::check_drawing(wire::payload(stack[0].0)?, limits)?;
+    let mut ids = std::collections::BTreeSet::new();
+    while let Some((container, start, depth)) = stack.pop() {
+        if depth > limits.max_depth() {
+            return Err(PackageError::ResourceLimit("PPT layout drawing depth".into()).into());
+        }
+        let mut offset = start + wire::HEADER_LEN;
+        for child in wire::children(container)? {
+            let child = child?;
+            match wire::record_type(child)? {
+                0xf002 | 0xf003 => stack.push((child, offset, depth + 1)),
+                0xf004 => {
+                    let mut id = None;
+                    let mut placeholder = None;
+                    for item in wire::children(child)? {
+                        let item = item?;
+                        match wire::record_type(item)? {
+                            0xf00a => {
+                                let value = super::read_payload_u32(item, 8)?;
+                                if item.len() != 16
+                                    || value == 0
+                                    || id.replace(value).is_some()
+                                    || !ids.insert(value)
+                                {
+                                    return Err(ambiguous());
+                                }
+                            },
+                            0xf011 => {
+                                for atom in wire::children(item)? {
+                                    let atom = atom?;
+                                    if wire::record_type(atom)?
+                                        == RecordType::OEPlaceholderAtom.as_u16()
+                                    {
+                                        if placeholder.is_some() || atom[..2] != [0, 0] {
+                                            return Err(ambiguous());
+                                        }
+                                        placeholder = Some(
+                                            PlaceholderAtom::parse_payload(
+                                                wire::payload(atom)?,
+                                                context,
+                                            )
+                                            .map_err(|_| ambiguous())?,
+                                        );
+                                    }
+                                }
+                            },
+                            _ => {},
+                        }
+                    }
+                    let id = id.ok_or_else(ambiguous)?;
+                    if let Some(atom) = placeholder {
+                        result.insert(id, atom, context)?;
+                    }
+                    visit(DrawingShape {
+                        bytes: child,
+                        offset,
+                        depth,
+                        id,
+                        placeholder,
+                    })?;
+                },
+                _ => {},
+            }
+            offset += child.len();
+        }
+    }
+    Ok(result)
+}
+
+pub(super) fn master_record(
+    snapshot: &super::Snapshot,
+    id: u32,
+    title: bool,
+) -> Result<(Vec<u8>, PlaceholderContext)> {
+    let mut matches = snapshot
+        .document
+        .masters()
+        .iter()
+        .filter(|m| m.master_id() == id);
+    let owner = matches
+        .next()
+        .ok_or(Error::Refused(Refusal::MissingMasterDependency {
+            master_id: id,
+        }))?;
+    if matches.next().is_some() || id < 0x8000_0000 {
+        return Err(ambiguous());
+    }
+    let bytes = super::persisted_record(snapshot, owner.persist_id())?;
+    let context = match wire::record_type(&bytes)? {
+        kind if kind == RecordType::MainMaster.as_u16() => PlaceholderContext::MainMaster,
+        kind if kind == RecordType::Slide.as_u16() && title => PlaceholderContext::TitleMaster,
+        _ => return Err(refuse("a title master requires a title slide")),
+    };
+    let atom = super::blank::find_nested(&bytes, &[RecordType::SlideAtom.as_u16()])?
+        .ok_or_else(ambiguous)?;
+    let expected = if context == PlaceholderContext::TitleMaster {
+        2
+    } else {
+        1
+    };
+    if atom.len() != 32
+        || atom[..2] != [2, 0]
+        || bytes.get(8..40) != Some(atom)
+        || super::read_payload_u32(atom, 8)? != expected
+    {
+        return Err(ambiguous());
+    }
+    Ok((bytes, context))
+}
+
+fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholders> {
+    let (bytes, context) = master_record(snapshot, id, title)?;
+    drawing(&bytes, context, snapshot.limits, |shape| {
+        if shape.placeholder.is_some() {
+            super::order::placeholder(shape.bytes)?;
+        }
+        Ok(())
+    })
+}
+
+impl Transaction {
+    pub(crate) fn set_slide_layout(
+        &mut self,
+        position: Position,
+        geometry: Option<Geometry>,
+        master_id: Option<u32>,
+    ) -> Result<()> {
+        self.stage_records(Some(position), false, |view| {
+            let source = view.slide.ok_or_else(ambiguous)?.bytes;
+            let mut atom = None;
+            let mut round_trip = false;
+            for child in wire::children(source)? {
+                let child = child?;
+                let ty = wire::record_type(child)?;
+                if ty == RecordType::SlideAtom.as_u16() {
+                    if atom.is_some() || child[..2] != [2, 0] || source.get(8..40) != Some(child) {
+                        return Err(ambiguous());
+                    }
+                    atom = SlideLayout::parse(wire::payload(child)?);
+                    if atom.is_none() {
+                        return Err(incompatible());
+                    }
+                }
+                round_trip |= ty == RecordType::RoundTripContentMasterId12Atom.as_u16();
+            }
+            let old = atom.ok_or_else(ambiguous)?;
+            let geometry = geometry.unwrap_or(old.geometry);
+            let id = master_id.unwrap_or(old.master_id);
+            if geometry == old.geometry && id == old.master_id {
+                return Ok(Replacement::default());
+            }
+            if round_trip {
+                return Err(refuse(
+                    "the slide also has a PowerPoint 2007 layout binding",
+                ));
+            }
+            let mut output = source.to_vec();
+            let new_title = geometry == Geometry::TitleSlide;
+            let remap = if id == old.master_id {
+                if old.geometry == Geometry::TitleSlide && !new_title {
+                    master(view.snapshot, id, false)?;
+                }
+                None
+            } else {
+                Some((
+                    master(
+                        view.snapshot,
+                        old.master_id,
+                        old.geometry == Geometry::TitleSlide,
+                    )?,
+                    master(view.snapshot, id, new_title)?,
+                ))
+            };
+            let slide = drawing(
+                source,
+                PlaceholderContext::PresentationSlide,
+                view.snapshot.limits,
+                |shape| {
+                    let binding = match &remap {
+                        Some(masters) => master_field(shape.bytes)?
+                            .filter(|&(_, id)| id != 0)
+                            .map(|field| (masters, field)),
+                        None => None,
+                    };
+                    if shape.placeholder.is_some() || binding.is_some() {
+                        super::order::placeholder(shape.bytes)?;
+                    }
+                    if let Some(((before, after), (pos, reference))) = binding {
+                        let role = before
+                            .roles
+                            .iter()
+                            .position(|&value| value == Some(reference))
+                            .ok_or_else(ambiguous)?;
+                        let new_id = after.roles[role].ok_or_else(ambiguous)?;
+                        output[shape.offset + pos..shape.offset + pos + 4]
+                            .copy_from_slice(&new_id.to_le_bytes());
+                    }
+                    Ok(())
+                },
+            )?;
+            if old.geometry != geometry {
+                let placeholders = hints(geometry, &slide.occupied)?;
+                output[16..20].copy_from_slice(&(geometry as u32).to_le_bytes());
+                output[20..28].copy_from_slice(&placeholders);
+            }
+            output[28..32].copy_from_slice(&id.to_le_bytes());
+            Ok(Replacement {
+                slide: Some(output),
+                document: None,
+            })
+        })
+        .map(drop)
+    }
+}

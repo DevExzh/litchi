@@ -128,6 +128,8 @@ fn comment_target(node: &Node<'_>) -> Result<(Position, Position)> {
 /// lets the caller check the complete request before eliding equal properties.
 #[derive(Debug, Clone)]
 pub(super) enum Action {
+    Order(super::NativeTarget, Position),
+    Table(super::NativeTarget, litchi_ppt::slide_order::TableChange),
     Comment(Position, Position, CommentChange),
     CellText(super::NativeTarget, Position, Position, String),
     CellStyle(
@@ -159,6 +161,8 @@ impl Action {
     ) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
         match self {
             Self::Comment(slide, comment, change) => edit.set_comment(slide, comment, &change),
+            Self::Order(target, position) => edit.set_shape_order(target, position),
+            Self::Table(target, change) => edit.change_table(target, change),
             Self::CellText(target, row, col, text) => {
                 edit.set_table_cell_text(target, row, col, &text)
             },
@@ -291,23 +295,6 @@ pub(super) fn add_comment(
     ))
 }
 
-/// The refusal of a table row, column or cell insertion or removal.
-///
-/// A legacy table is a group of cell shapes and border lines laid out by
-/// position; inserting or removing a band would re-lay out every cell and
-/// line after it and the group's anchor, which the leaf does not model.
-pub(super) fn table_layout_refusal(verb: &'static str) -> Error {
-    Error::new(
-        Code::UnsupportedCapability,
-        match verb {
-            "add" => "PPT table rows and columns cannot be inserted: the leaf does not re-lay out a table's cell shapes and border lines",
-            _ => "PPT table rows, columns and cells cannot be removed: the leaf does not re-lay out a table's cell shapes and border lines",
-        },
-    )
-    .with_format(FileFormat::Ppt)
-    .with_suggestion("set cell text instead; table layout edits remain a follow-up")
-}
-
 /// Row c1 through c20 select existing cells. Resolve all positions before
 /// staging any text, so a shorter row or covered cell fails the entire call.
 fn plan_rows(
@@ -375,6 +362,13 @@ fn plan_cells(
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<super::Plan>> {
+    if assignments
+        .props
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("colspan") || k.eq_ignore_ascii_case("rowspan"))
+    {
+        return super::table::merge(nodes, assignments.props);
+    }
     let mut targets = Vec::with_capacity(nodes.len());
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {

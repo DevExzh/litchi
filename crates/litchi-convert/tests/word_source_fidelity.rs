@@ -642,6 +642,11 @@ fn hidden_note_references_cannot_appear_in_strict_output() {
 }
 
 #[test]
+fn alternating_rtf_pages_without_even_stories_still_report_a_binary_setting_loss() {
+    loss(br"{\rtf1\ansi\facingp Body}", F::Doc, Category::Settings);
+}
+
+#[test]
 fn dormant_even_rtf_headers_are_reported_before_binary_publication() {
     let input = br"{\rtf1\ansi {\headerl OnlyEven}{\headerr OnlyOdd}Body}";
     loss(input, F::Doc, Category::HeadersFooters);

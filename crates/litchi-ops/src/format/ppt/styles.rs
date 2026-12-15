@@ -102,7 +102,7 @@ fn fixed(n: f64, scale: f64) -> Result<i32> {
     }
     Ok(v as i32)
 }
-fn paint(text: &str) -> Result<Option<[u8; 3]>> {
+pub(super) fn paint(text: &str) -> Result<Option<[u8; 3]>> {
     if text.eq_ignore_ascii_case("none") {
         return Ok(None);
     }

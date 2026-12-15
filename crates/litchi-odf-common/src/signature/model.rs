@@ -12,6 +12,7 @@ use quick_xml::{
     name::{Namespace, ResolveResult},
     reader::NsReader,
 };
+use xml_minifier::xml_attributes::BytesStartExt as _;
 
 const ODF_SIGNATURE_NAMESPACE: &[u8] =
     b"urn:oasis:names:tc:opendocument:xmlns:digitalsignature:1.0";
@@ -551,7 +552,7 @@ fn finish_text_target(target: &TextTarget, signature: &mut Option<SignatureBuild
 fn attribute(decoder: Decoder, element: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>> {
     let mut result = None;
     let mut count = 0usize;
-    for raw_attribute in element.attributes().with_checks(true) {
+    for raw_attribute in element.checked_attributes() {
         count += 1;
         if count > 64 {
             return invalid("signature element has too many attributes");

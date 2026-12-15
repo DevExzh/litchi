@@ -24,7 +24,7 @@ use litchi_core::{FileFormat, Position};
 use super::super::node::{Item, Node, has_text_body, paragraphs};
 use super::super::spec::Kind;
 use super::super::{Nav, Ppt};
-use super::{NotesPlan, Plan, ShapePlan, WriteCommit, finish_commit, stage_plans};
+use super::{Plan, ShapePlan, SlideTextPlan, WriteCommit, finish_commit, stage_plans};
 use crate::error::{Code, Error, Result};
 use crate::find::Spec;
 use crate::find::surface::{self, Change, Run};
@@ -283,7 +283,7 @@ fn commit(
                     "a nested PPT shape was planned for a change",
                 ));
             },
-            Holder::Notes(slide) => Plan::Notes(NotesPlan {
+            Holder::Notes(slide) => Plan::Notes(SlideTextPlan {
                 position: Position::new(slide),
                 text,
             }),

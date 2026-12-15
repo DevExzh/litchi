@@ -816,6 +816,7 @@ impl<R: Read + Seek> std::fmt::Debug for Reader<R> {
 /// next immutable revision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EditProfile {
+    pub(crate) section_bounds: crate::tracked_revision::SectionBounds,
     pub(crate) revision_limits: crate::tracked_revision::Limits,
     pub(crate) transaction_limits: crate::body_text::TransactionLimits,
     pub(crate) protection_policy: crate::parts::protection::ProtectionPolicy,

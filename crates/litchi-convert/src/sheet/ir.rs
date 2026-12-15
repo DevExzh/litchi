@@ -80,7 +80,7 @@ pub(crate) fn convert(
         recorder.track_dropped_categories();
     }
     let workbook = read(source, target, input, &mut recorder)?;
-    write(workbook, source, target, recorder)
+    write(workbook, source, target, recorder, input)
 }
 
 /// Reads `input` as `source` into the workbook model, recording what the
@@ -152,6 +152,7 @@ fn write(
     source: FileFormat,
     target: FileFormat,
     mut recorder: Recorder<'_>,
+    _input: &[u8],
 ) -> Result<Converted<Vec<u8>>> {
     let workbook = model.workbook;
     let options = recorder.options();
@@ -174,7 +175,18 @@ fn write(
                     &mut recorder,
                 )?;
             }
-            let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            // Complete the ordinary writer's loss checks, limits and reopen
+            // audit first. Strict admission may only narrow this result and
+            // must never replace an existing refusal or its source location.
+            let mut bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            if options.on_loss == crate::OnLoss::Fail {
+                drop(bytes);
+                let page = super::ods::strict::admit(source, _input, options)?;
+                let mut checked = Recorder::new(options);
+                checked.track_dropped_categories();
+                bytes =
+                    super::ods::write_with_page(&workbook, &model.iso_dates, &mut checked, page)?;
+            }
             Ok(recorder.finish(bytes))
         },
         FileFormat::Xlsx => {

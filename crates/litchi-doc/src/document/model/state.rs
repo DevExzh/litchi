@@ -300,3 +300,28 @@ impl Document {
         Self(Arc::new(state))
     }
 }
+
+impl Document {
+    /// Stored CHPX and piece modifiers overlapping a run selected by the
+    /// ordinary reader. Keep the lookup off the run construction path.
+    pub(crate) fn character_groups(
+        &self,
+        run: &crate::Run,
+    ) -> impl Iterator<Item = (crate::CpRange, &[u8])> {
+        let range = run.cp_range();
+        let groups = self
+            .0
+            .chp_bin_table
+            .as_ref()
+            .zip(range)
+            .map_or(&[][..], |(table, r)| {
+                table.stored_runs_in_range(r.start(), r.end())
+            });
+        groups.iter().filter_map(move |record| {
+            let r = range?;
+            let part =
+                crate::CpRange::new(r.start().max(record.start_cp), r.end().min(record.end_cp))?;
+            (!part.is_empty()).then_some((part, record.direct_grpprl.as_slice()))
+        })
+    }
+}

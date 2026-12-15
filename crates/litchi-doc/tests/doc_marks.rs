@@ -437,3 +437,65 @@ fn same_column_count_preserves_sepx_when_mixed_with_page_setup() {
     assert_eq!(mixed.to_bytes().unwrap(), page_only.to_bytes().unwrap());
     assert_eq!(mixed.document().sections()[1].columns.count(), 3);
 }
+
+#[test]
+fn duplicate_section_values_use_the_last_assignment_even_for_implicit_defaults() {
+    use SectionValue::*;
+    use litchi_doc::NumberFormat;
+    let source = fixture("NoHeadFoot.doc");
+    let apply = |package: &Package, values: &[SectionValue]| {
+        let mut edit = package.edit().unwrap();
+        edit.set_section_values(Position::new(0), values).unwrap();
+        edit.commit().unwrap().into_package().to_bytes().unwrap()
+    };
+    for (first, last) in [
+        (RightToLeft(true), RightToLeft(false)),
+        (RightToLeftGutter(true), RightToLeftGutter(false)),
+        (ColumnSeparator(true), ColumnSeparator(false)),
+        (
+            PageNumberFormat(NumberFormat::UpperRoman),
+            PageNumberFormat(NumberFormat::Arabic),
+        ),
+        (PageNumberStart(Some(12)), PageNumberStart(None)),
+        (Columns(3), Columns(1)),
+        (MarginLeft(360), MarginLeft(720)),
+    ] {
+        for request in [[first, last], [last, first]] {
+            let once = apply(&source, &request);
+            assert!(once == apply(&source, &request[1..]), "{request:?}");
+            let reopened = Package::from_bytes(&once).unwrap();
+            assert!(once == apply(&reopened, &request), "{request:?}");
+        }
+    }
+}
+
+#[test]
+fn a_later_character_edit_in_the_same_session_extends_the_section_stream_bound() {
+    use litchi_doc::body_text::CharacterProperty;
+
+    let source = fixture("NoHeadFoot.doc");
+    let first = Position::new(0);
+    let mut section = source.edit().unwrap();
+    section
+        .set_section_values(first, &[SectionValue::TitlePage(true)])
+        .unwrap();
+    let section = section.commit().unwrap().into_package();
+    let before = section.document().word_document().len();
+
+    // Start a separate edit on the committed package, without reopening it.
+    let mut character = section.edit().unwrap();
+    character
+        .set_character_property(
+            TextTarget::body_paragraph(first),
+            CharacterProperty::Bold,
+            true,
+        )
+        .unwrap();
+    let changed = character.commit().unwrap().into_package();
+    let doc = reopen(&changed);
+    let length = doc.word_document().len();
+    assert!(length > before);
+    assert_eq!(doc.fib().word_document_size().unwrap() as usize, length);
+    let paragraph = doc.body_paragraph(first).unwrap().unwrap();
+    assert_eq!(paragraph.iter_runs().next().unwrap().bold(), Some(true));
+}

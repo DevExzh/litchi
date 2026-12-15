@@ -79,7 +79,7 @@ pub fn replace_worksheet_page_setup(xml: &[u8], value: Option<&Setup>) -> Result
 fn relationship_namespace_for_worksheet(xml: &[u8]) -> Result<&'static str> {
     let mut reader = NsReader::from_reader(xml);
     loop {
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
@@ -300,7 +300,7 @@ fn parse_selected(
 
     loop {
         let decoder = reader.decoder();
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
