@@ -99,7 +99,7 @@ impl<'a> OpenParse<'a> {
         let mut calculation = CalculationHandler::default();
         let mut locate = LocateHandler::default();
         let mut named = NamesHandler::default();
-        let mut worksheet = WorksheetHandler::new(true);
+        let mut worksheet = WorksheetHandler::new();
         let mut validate_error = None;
 
         loop {
@@ -216,8 +216,6 @@ impl<'a> OpenParse<'a> {
                     &event,
                     reader.resolver(),
                     reader.decoder(),
-                    pos_before,
-                    pos_after,
                 )
             {
                 worksheet_error = Some(error);

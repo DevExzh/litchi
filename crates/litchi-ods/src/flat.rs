@@ -1,5 +1,6 @@
 //! Source-bound flat `OpenDocument` Spreadsheet (`.fods`) support.
 
+use crate::worksheet::codec::{WorksheetHandler, namespace_kind};
 use crate::{Cell, CellValue, CellView, Row, Sheet};
 use litchi_core::{Error as CoreError, Metadata, Result};
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
@@ -268,18 +269,30 @@ impl Workbook {
         if source.len() > limits.input_bytes {
             return Err(limits.input_exceeded(source.len()));
         }
-        validate_flat_xml(&source)?;
-        let mut tolerance = litchi_odf_common::leniency::ToleranceReport::default();
-        let sheets = crate::worksheet::codec::parse_flat(&source, &mut tolerance)?;
-        crate::dde::Snapshot::parse(&source).map_err(|error| {
+        let (sheets, tolerance, has_meta) = validate_flat_xml(&source)?.finish_flat(&source)?;
+        crate::dde::Snapshot::parse_shared_with_context(
+            Arc::clone(&source),
+            crate::dde::Limits::default(),
+            &crate::dde::default_context(),
+            false,
+        )
+        .map_err(|error| {
             CoreError::InvalidFormat(format!("flat ODS DDE metadata inspection failed: {error}"))
         })?;
-        crate::scenario::Snapshot::parse(&source).map_err(|error| {
+        crate::scenario::Snapshot::parse_shared(&source).map_err(|error| {
             CoreError::InvalidFormat(format!(
                 "flat ODS scenario metadata inspection failed: {error}"
             ))
         })?;
-        let odf_metadata = OdfMetadata::from_xml(&source, limits.options.xml_limits_value())?;
+        // The table metadata scan already admitted the complete XML stream
+        // under the owner policy. A custom policy must still be applied here.
+        let policy = limits.options.xml_limits_value();
+        let odf_metadata =
+            if has_meta || policy != litchi_odf_common::XmlStreamLimits::owner_default_value() {
+                OdfMetadata::from_xml(&source, policy)?
+            } else {
+                OdfMetadata::default()
+            };
         let metadata = odf_metadata.clone().into();
         Ok(Self {
             state: Arc::new(State {
@@ -369,13 +382,15 @@ impl Workbook {
     /// Returns an error when the source XML has invalid or over-budget DDE
     /// metadata.
     pub fn dde(&self) -> FamilyResult<crate::dde::Snapshot> {
-        Ok(
-            crate::dde::Snapshot::parse(&self.state.source).map_err(|error| {
-                CoreError::InvalidFormat(format!(
-                    "flat ODS DDE metadata inspection failed: {error}"
-                ))
-            })?,
+        Ok(crate::dde::Snapshot::parse_shared_with_context(
+            Arc::clone(&self.state.source),
+            crate::dde::Limits::default(),
+            &crate::dde::default_context(),
+            false,
         )
+        .map_err(|error| {
+            CoreError::InvalidFormat(format!("flat ODS DDE metadata inspection failed: {error}"))
+        })?)
     }
 
     /// Inspects scenario declarations without applying their values.
@@ -386,7 +401,7 @@ impl Workbook {
     /// scenario metadata.
     pub fn scenarios(&self) -> FamilyResult<crate::scenario::Snapshot> {
         Ok(
-            crate::scenario::Snapshot::parse(&self.state.source).map_err(|error| {
+            crate::scenario::Snapshot::parse_shared(&self.state.source).map_err(|error| {
                 CoreError::InvalidFormat(format!(
                     "flat ODS scenario metadata inspection failed: {error}"
                 ))
@@ -684,13 +699,15 @@ enum RootPhase {
     Closed,
 }
 
-fn validate_flat_xml(xml: &str) -> Result<()> {
+fn validate_flat_xml(xml: &str) -> Result<WorksheetHandler> {
     if xml.is_empty() || xml.as_bytes().starts_with(b"PK\x03\x04") {
         return Err(invalid("flat ODS input is not XML"));
     }
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
+    let mut worksheet = WorksheetHandler::new();
+    let mut worksheet_error = crate::worksheet::validation::validate_content_xml_size(xml).err();
     let mut depth = 0usize;
     let mut elements = 0usize;
     let mut phase = RootPhase::Prolog;
@@ -704,8 +721,9 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| invalid(format!("invalid flat ODS XML: {error}")))?;
+        let worksheet_namespace = namespace_kind(&namespace);
         let namespace = flat_namespace(&namespace);
-        match event {
+        match &event {
             Event::Start(element) => {
                 elements = elements
                     .checked_add(1)
@@ -713,24 +731,23 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
                 if elements > MAX_ELEMENTS || depth == MAX_XML_DEPTH {
                     return Err(invalid("flat ODS XML exceeds a structural limit"));
                 }
-                validate_attributes(&reader, &element)?;
+                validate_attributes(&reader, element)?;
                 if depth == 0 {
-                    if phase != RootPhase::Prolog || !office(namespace, &element, b"document") {
+                    if phase != RootPhase::Prolog || !office(namespace, element, b"document") {
                         return Err(invalid("flat ODS root must be one office:document"));
                     }
                     phase = RootPhase::Open;
-                    if office_attribute(&reader, &element, b"mimetype")?.as_deref()
-                        != Some(MIMETYPE)
+                    if office_attribute(&reader, element, b"mimetype")?.as_deref() != Some(MIMETYPE)
                     {
                         return Err(invalid("flat ODS has the wrong document family"));
                     }
-                } else if office(namespace, &element, b"body") {
+                } else if office(namespace, element, b"body") {
                     if depth != 1 || body_seen {
                         return Err(invalid("office:body is misplaced or duplicated"));
                     }
                     body_seen = true;
                     body_depth = Some(depth + 1);
-                } else if office(namespace, &element, b"spreadsheet") {
+                } else if office(namespace, element, b"spreadsheet") {
                     if body_depth != Some(depth) || spreadsheet_seen {
                         return Err(invalid("office:spreadsheet is misplaced or duplicated"));
                     }
@@ -760,9 +777,8 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
                 if elements > MAX_ELEMENTS || depth == 0 {
                     return Err(invalid("flat ODS XML exceeds a structural limit"));
                 }
-                validate_attributes(&reader, &element)?;
-                if office(namespace, &element, b"body")
-                    || office(namespace, &element, b"spreadsheet")
+                validate_attributes(&reader, element)?;
+                if office(namespace, element, b"body") || office(namespace, element, b"spreadsheet")
                 {
                     return Err(invalid("flat ODS body must contain a spreadsheet"));
                 }
@@ -830,6 +846,19 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
                 return Err(invalid("flat ODS XML has markup outside its root"));
             },
         }
+        // Structural validation checks every attribute, including duplicates.
+        // Keep scanning after a worksheet failure so a later structural error
+        // retains precedence over the deferred projection failure.
+        if worksheet_error.is_none() {
+            worksheet_error = worksheet
+                .on_event(
+                    worksheet_namespace,
+                    &event,
+                    reader.resolver(),
+                    reader.decoder(),
+                )
+                .err();
+        }
     }
 
     let root_complete = match phase {
@@ -839,7 +868,10 @@ fn validate_flat_xml(xml: &str) -> Result<()> {
     if depth != 0 || !root_complete || !body_seen || !spreadsheet_seen {
         return Err(invalid("flat ODS XML is structurally incomplete"));
     }
-    Ok(())
+    if let Some(error) = worksheet_error {
+        return Err(error);
+    }
+    Ok(worksheet)
 }
 
 fn validate_attributes(
@@ -1031,7 +1063,7 @@ mod envelope_matrix_tests {
                 "entity reference after root => InvalidFormat(\"flat ODS XML contains an unsupported entity\")",
             ],
             |xml| match validate_flat_xml(xml) {
-                Ok(()) => "Ok".to_owned(),
+                Ok(_) => "Ok".to_owned(),
                 Err(error) => format!("{error:?}"),
             },
         );

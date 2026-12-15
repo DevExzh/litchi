@@ -601,7 +601,7 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Sheet>> {
 /// Parse a worksheet graph under the raw XML policy retained by an opened
 /// package owner.
 pub(crate) fn parse_with_xml_limits(xml: &str, xml_limits: XmlStreamLimits) -> Result<Vec<Sheet>> {
-    parse_impl(xml, true, &mut ToleranceReport::default(), xml_limits)
+    parse_impl(xml, &mut ToleranceReport::default(), xml_limits)
 }
 
 /// Parse a worksheet graph and retain content repairs under the owner's XML
@@ -611,18 +611,7 @@ pub(crate) fn parse_recording_with_xml_limits(
     tolerance: &mut ToleranceReport,
     xml_limits: XmlStreamLimits,
 ) -> Result<Vec<Sheet>> {
-    parse_impl(xml, true, tolerance, xml_limits)
-}
-
-/// Parse flat spreadsheet tables while retaining duplicate names for
-/// selector-time ambiguity reporting.
-pub(crate) fn parse_flat(xml: &str, tolerance: &mut ToleranceReport) -> Result<Vec<Sheet>> {
-    parse_impl(
-        xml,
-        false,
-        tolerance,
-        XmlStreamLimits::owner_default_value(),
-    )
+    parse_impl(xml, tolerance, xml_limits)
 }
 
 /// Shared worksheet parse over one dedicated reader.
@@ -632,7 +621,6 @@ pub(crate) fn parse_flat(xml: &str, tolerance: &mut ToleranceReport) -> Result<V
 /// fused open parse drives the equivalent [`WorksheetHandler`] instead.
 fn parse_impl(
     xml: &str,
-    require_unique_names: bool,
     tolerance: &mut ToleranceReport,
     xml_limits: XmlStreamLimits,
 ) -> Result<Vec<Sheet>> {
@@ -1038,19 +1026,7 @@ fn parse_impl(
         ));
     }
     apply_table_metadata(xml, &mut sheets, xml_limits)?;
-    if require_unique_names {
-        validation::validate_sheets(&sheets)?;
-    } else {
-        if sheets.len() > validation::MAX_PHYSICAL_RUNS {
-            return Err(Error::InvalidFormat(format!(
-                "ODS sheet count exceeds the {} safety limit",
-                validation::MAX_PHYSICAL_RUNS
-            )));
-        }
-        for sheet in &sheets {
-            validation::validate_sheet(sheet)?;
-        }
-    }
+    validation::validate_sheets(&sheets)?;
     Ok(sheets)
 }
 
@@ -1067,7 +1043,8 @@ struct OpenTableMetadata {
     value: String,
 }
 
-/// Read the schema-owned direct `table:title` and `table:desc` children.
+/// Read direct `table:title` and `table:desc` children and report whether
+/// this stream also contains an `office:meta` start tag.
 ///
 /// The worksheet event loop deliberately treats unknown table children as
 /// inert so that the old row model can continue to read producer documents.
@@ -1078,7 +1055,7 @@ pub(crate) fn apply_table_metadata(
     xml: &str,
     sheets: &mut [Sheet],
     xml_limits: XmlStreamLimits,
-) -> Result<()> {
+) -> Result<bool> {
     // Keep metadata admission on the same normalized namespace reader as the
     // fused worksheet pass.  In particular, escaped namespace declaration
     // values must resolve semantically while the original source bytes remain
@@ -1087,6 +1064,7 @@ pub(crate) fn apply_table_metadata(
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
     let mut stack = Vec::<Kind>::new();
+    let mut has_document_metadata = false;
     let mut direct_table_count = 0usize;
     let mut open = None::<OpenTableMetadata>;
 
@@ -1098,6 +1076,8 @@ pub(crate) fn apply_table_metadata(
         match event {
             Event::Start(element) => {
                 let local = element.local_name();
+                has_document_metadata |=
+                    namespace == NamespaceKind::Office && local.as_ref() == b"meta";
                 if open.is_some() {
                     return Err(Error::InvalidFormat(
                         "table:title and table:desc must contain text only".to_string(),
@@ -1327,7 +1307,7 @@ pub(crate) fn apply_table_metadata(
             "ODS table metadata ended with an unfinished XML object".to_string(),
         ));
     }
-    Ok(())
+    Ok(has_document_metadata)
 }
 
 fn append_table_metadata_text(output: &mut String, value: &str) -> Result<()> {
@@ -1360,13 +1340,12 @@ pub(crate) struct WorksheetHandler {
     current_sheet: Option<Sheet>,
     current_row: Option<Row>,
     current_cell: Option<OpenCell>,
-    require_unique_names: bool,
     tolerance: ToleranceReport,
 }
 
 impl WorksheetHandler {
     /// Create a handler with the [`parse_impl`] validation mode.
-    pub(crate) fn new(require_unique_names: bool) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             stack: Vec::new(),
             has_table_metadata: false,
@@ -1375,12 +1354,11 @@ impl WorksheetHandler {
             current_sheet: None,
             current_row: None,
             current_cell: None,
-            require_unique_names,
             tolerance: ToleranceReport::default(),
         }
     }
 
-    /// Process one resolved event at byte positions `pos_before`/`pos_after`.
+    /// Process one resolved event after its attribute list was checked.
     ///
     /// `namespace` is the caller-classified resolution of the event's
     /// namespace; the resolved value borrows the reader mutably, so callers
@@ -1392,10 +1370,7 @@ impl WorksheetHandler {
         event: &Event<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
-        pos_before: u64,
-        pos_after: u64,
     ) -> Result<()> {
-        let _ = (pos_before, pos_after);
         match event {
             Event::Start(element) => {
                 if self.stack.len() >= MAX_XML_DEPTH {
@@ -1787,10 +1762,35 @@ impl WorksheetHandler {
         self.has_table_metadata
     }
 
-    /// Validate the end-of-document state and build the worksheet list.
-    ///
-    /// The second element lists the cell values degraded while parsing.
+    /// Validate the package worksheet graph, including name uniqueness.
     pub(crate) fn finish(self) -> Result<(Vec<Sheet>, ToleranceReport)> {
+        self.check_complete()?;
+        validation::validate_sheets(&self.sheets)?;
+        Ok((self.sheets, self.tolerance))
+    }
+
+    /// Flat worksheets admit duplicate names, and metadata errors precede
+    /// worksheet graph errors. Retain the normalized stream's metadata flag.
+    pub(crate) fn finish_flat(mut self, xml: &str) -> Result<(Vec<Sheet>, ToleranceReport, bool)> {
+        self.check_complete()?;
+        let has_meta = apply_table_metadata(
+            xml,
+            &mut self.sheets,
+            XmlStreamLimits::owner_default_value(),
+        )?;
+        if self.sheets.len() > validation::MAX_PHYSICAL_RUNS {
+            return Err(Error::InvalidFormat(format!(
+                "ODS sheet count exceeds the {} safety limit",
+                validation::MAX_PHYSICAL_RUNS
+            )));
+        }
+        for sheet in &self.sheets {
+            validation::validate_sheet(sheet)?;
+        }
+        Ok((self.sheets, self.tolerance, has_meta))
+    }
+
+    fn check_complete(&self) -> Result<()> {
         if !self.stack.is_empty()
             || self.current_sheet.is_some()
             || self.current_row.is_some()
@@ -1800,21 +1800,7 @@ impl WorksheetHandler {
                 "ODS content ended with an unfinished worksheet object".to_string(),
             ));
         }
-        let sheets = self.sheets;
-        if self.require_unique_names {
-            validation::validate_sheets(&sheets)?;
-        } else {
-            if sheets.len() > validation::MAX_PHYSICAL_RUNS {
-                return Err(Error::InvalidFormat(format!(
-                    "ODS sheet count exceeds the {} safety limit",
-                    validation::MAX_PHYSICAL_RUNS
-                )));
-            }
-            for sheet in &sheets {
-                validation::validate_sheet(sheet)?;
-            }
-        }
-        Ok((sheets, self.tolerance))
+        Ok(())
     }
 }
 
