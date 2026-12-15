@@ -1299,6 +1299,27 @@ fn invalid(message: &'static str) -> Error {
     Error::Invalid(message.into())
 }
 
+/// The qualified name of the element that `xml` starts with, read from its
+/// start tag; `None` when `xml` does not begin with a start tag.
+fn start_name(xml: &[u8]) -> Option<&[u8]> {
+    let name = xml.strip_prefix(b"<")?;
+    let end = name
+        .iter()
+        .position(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>'))?;
+    let name = &name[..end];
+    if name.is_empty() || matches!(name[0], b'?' | b'!') {
+        return None;
+    }
+    Some(name)
+}
+
+/// The prefix of the element that `xml` starts with; see [`start_name`].
+fn start_prefix(xml: &[u8]) -> Option<&[u8]> {
+    let name = start_name(xml)?;
+    let (prefix_len, _) = qname_parts(name);
+    Some(&name[..prefix_len])
+}
+
 fn qname_parts(name: &[u8]) -> (usize, usize) {
     let prefix_len = name.iter().position(|byte| *byte == b':').unwrap_or(0);
     (prefix_len, name.len())
@@ -1318,6 +1339,14 @@ fn element_scope(
     Ok(scope)
 }
 
+/// Whether `xml` holds a namespace declaration. The searcher is built once:
+/// these checks run on every run's short start tags.
+fn declares_namespace(xml: &[u8]) -> bool {
+    static XMLNS: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"xmlns"));
+    XMLNS.find(xml).is_some()
+}
+
 // An inherited scope may be borrowed until an element shadows a binding.
 fn child_scope<'a>(
     xml: &[u8],
@@ -1328,7 +1357,7 @@ fn child_scope<'a>(
     let Some(scope) = scope else {
         return Ok(None);
     };
-    if memchr::memmem::find(&xml[node.span.start..node.open_end], b"xmlns").is_none() {
+    if !declares_namespace(&xml[node.span.start..node.open_end]) {
         return Ok(Some(Cow::Borrowed(scope)));
     }
     Ok(Some(Cow::Owned(element_scope(xml, node, scope)?)))
@@ -1819,9 +1848,8 @@ fn rewrite_scoped_properties(
     } else {
         drawing_children(element, &node, inherited)?
     };
-    let child_scope = inherited
-        .map(|scope| element_scope(element, &node, scope))
-        .transpose()?;
+    let owned_scope = child_scope(element, &node, inherited)?;
+    let scope = owned_scope.as_deref();
     let mut pending = Vec::new();
     for change in child_changes {
         let mut matching = kids
@@ -1835,7 +1863,7 @@ fn rewrite_scoped_properties(
         }
         let same = match (existing, change.bytes.as_deref()) {
             (Some(old), Some(new)) => {
-                same_property_element(&element[old.span.clone()], new, child_scope.as_ref())?
+                same_property_element(&element[old.span.clone()], new, scope)?
             },
             (None, None) => true,
             _ => false,
@@ -1846,7 +1874,7 @@ fn rewrite_scoped_properties(
                 node.local(element),
                 existing,
                 change.bytes.as_deref(),
-                child_scope.as_ref(),
+                scope,
             )?;
             pending.push(change);
         }
@@ -1942,7 +1970,10 @@ fn rewrite_scoped_rpr(
 ) -> Result<Vec<u8>> {
     // A property block can rebind the prefix of its enclosing run.
     let prefix = if scope.is_some() {
-        root(element)?.prefix(element)
+        match start_prefix(element) {
+            Some(prefix) => prefix,
+            None => root(element)?.prefix(element),
+        }
     } else {
         prefix
     };
@@ -2770,14 +2801,21 @@ fn rewrite_body(
     inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(body)?;
-    let mut kids = drawing_children(body, &node, inherited)?;
+    let physical = children(body, &node)?;
+    let mut kids = guard::filter_consumed(
+        body,
+        &node,
+        &physical,
+        inherited,
+        guard::Namespace::Drawing,
+        guard::Consumed::All,
+    )?;
     if paragraph.is_none()
         && properties.text.is_none()
         && (properties.has_run_properties() || properties.has_paragraph_properties())
     {
         // Every paragraph, including one whose binding only decodes to
         // DrawingML, as a reader that decodes it sees the body.
-        let physical = children(body, &node)?;
         kids = guard::with_decoded(
             body,
             &node,

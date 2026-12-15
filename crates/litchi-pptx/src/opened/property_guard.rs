@@ -575,14 +575,37 @@ pub(super) fn change(
         .map(|n| slot(parent, n.local(xml), Drawing).ok_or_else(ambiguous))
         .transpose()?;
     if let Some(new) = new {
-        let value = root(new)?;
-        let next = slot(parent, value.local(new), Drawing).ok_or_else(ambiguous)?;
+        // A generated value without a declaration resolves its name in the
+        // owner's scope alone: its start tag need not be parsed.
+        let lexical = (!super::declares_namespace(new))
+            .then(|| super::start_name(new))
+            .flatten();
+        let (local, visible) = match lexical {
+            Some(qname) => {
+                let local = qname
+                    .iter()
+                    .position(|byte| *byte == b':')
+                    .map_or(qname, |colon| &qname[colon + 1..]);
+                let visible = inherited.is_none_or(|scope| {
+                    let (resolved, _) = scope.resolve_element(QName(qname));
+                    super::super::geometry::is_dml(&resolved)
+                });
+                (local, visible)
+            },
+            None => {
+                let value = root(new)?;
+                let visible = match inherited {
+                    Some(scope) => member(new, &value, scope, Drawing)?,
+                    None => true,
+                };
+                (value.local(new), visible)
+            },
+        };
+        let next = slot(parent, local, Drawing).ok_or_else(ambiguous)?;
         if previous.is_some_and(|p| p != next) {
             return Err(ambiguous());
         }
-        if let Some(scope) = inherited
-            && !member(new, &value, scope, Drawing)?
-        {
+        if !visible {
             return Err(ambiguous());
         }
     }
