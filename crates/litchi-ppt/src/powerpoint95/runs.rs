@@ -7,6 +7,9 @@ use super::{Decoder, Record, Walk, records};
 use crate::package::{Error, Result};
 
 /// Character formatting over a range of a shape's text.
+///
+/// When a multibyte character crosses a formatting boundary, it inherits
+/// the formatting of the run containing its final byte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterRun {
     range: std::ops::Range<usize>,
@@ -240,14 +243,22 @@ impl RichText {
             .and_then(|n| u32::try_from(n).ok());
         let mut native = offset.is_some();
         let compact_start = decoder.compact.len();
+        // Keep the borrowed fast path for single-byte pages and ASCII.
+        // The two readers admit only ANSI or Macintosh Roman for text.
+        let page = decoder.code_page;
+        let join = count > 1 && matches!(page.id(), 932 | 936 | 949 | 950) && !bytes.is_ascii();
+        let mut joined = None;
+        let maps = &decoder.maps;
         let mut remaining = bytes;
         let mut breaks = 0;
         for (index, entry) in table.chunks_exact(width).enumerate() {
             let mut packed = layout.unpack(entry);
+            let source = remaining;
             let (part, rest) = remaining.split_at(packed.length as usize);
             remaining = rest;
             let before = text.len();
             if let Some(map) = decoder.glyphs(packed.font) {
+                joined = None;
                 text.try_reserve(part.len().saturating_mul(4))
                     .map_err(|_| Error::AllocationFailed("symbol text"))?;
                 for byte in part {
@@ -257,7 +268,33 @@ impl RichText {
                     }
                 }
             } else {
-                let decoded = decoder.decode(part);
+                let (decoded, malformed) = if join {
+                    // Stream one contiguous group of ordinary runs. The codec
+                    // buffers incomplete characters, so the output length at
+                    // each step gives a UTF-8 boundary even for split bytes.
+                    let chunks = joined.get_or_insert_with(|| {
+                        let mut source = source;
+                        let entries = table[index * width..].chunks_exact(width);
+                        page.recover_chunks(entries.map_while(move |entry| {
+                            let run = layout.unpack(entry);
+                            if maps.get(usize::from(run.font)).is_some_and(Option::is_some) {
+                                return None;
+                            }
+                            let (bytes, rest) = source.split_at(run.length as usize);
+                            source = rest;
+                            Some(bytes)
+                        }))
+                    });
+                    let (text, malformed) = chunks.next().ok_or_else(|| {
+                        Error::Corrupted("incomplete legacy character run".to_owned())
+                    })?;
+                    (std::borrow::Cow::Owned(text), malformed)
+                } else {
+                    page.recover(part)
+                };
+                if malformed {
+                    decoder.report.record(decoder.malformed, page.id());
+                }
                 if decoded.len() > part.len() {
                     text.try_reserve(decoded.len())
                         .map_err(|_| Error::AllocationFailed("shape text"))?;

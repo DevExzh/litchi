@@ -621,3 +621,39 @@ fn split_headers_run_tables_and_multibyte_text_match_a_contiguous_document() {
         assert_eq!(deck.slides, expected.slides());
     }
 }
+
+#[test]
+fn a_character_split_across_styles_inherits_the_completing_run() {
+    use super::runs::{Layout, RichText};
+
+    for (id, letter) in [(932, "あ"), (936, "册"), (949, "한"), (950, "漢")] {
+        let page = litchi_codepage::Mbcs::new(id).unwrap();
+        let encoded = page.encode(letter).unwrap();
+        for (layout, width, font) in [(Layout::Windows, 16, 4), (Layout::Ppt95, 44, 20)] {
+            let mut decoder = super::Decoder::new(page, crate::PowerPoint95Defect::MalformedText);
+            decoder.font(0, b"Arial");
+            decoder.font(1, b"Times New Roman");
+            decoder.font(2, b"Wingdings");
+            let mut table = Vec::new();
+            for (length, face) in [(2_u32, 0), (2, 1), (1, 2), (1, 1), (2, 0)] {
+                let mut entry = vec![0; width];
+                entry[..4].copy_from_slice(&length.to_le_bytes());
+                entry[font] = face;
+                table.extend(entry);
+            }
+            let bytes = [b"A".as_slice(), &encoded, b"BH", &encoded, b"C"].concat();
+            let rich = RichText::read(&mut decoder, &bytes, &table, layout).unwrap();
+            assert!(decoder.seal(None).is_clean());
+            let text = rich.runs.text(&rich.text);
+            assert_eq!(text, format!("A{letter}B☟{letter}C"));
+            let streamed = rich.runs.iter(text.len()).collect::<Vec<_>>();
+            assert_eq!(rich.runs.get(text.len()), streamed);
+            // The fourth run holds only a lead byte and produces no text.
+            assert_eq!(streamed.len(), 4);
+            assert_eq!(&text[streamed[1].range()], format!("{letter}B"));
+            assert_eq!(streamed[1].font_index(), 1);
+            assert_eq!(&text[streamed[3].range()], format!("{letter}C"));
+            assert_eq!(streamed[3].font_index(), 0);
+        }
+    }
+}
