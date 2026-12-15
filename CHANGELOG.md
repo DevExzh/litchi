@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - RTF edits now support section numbering and direction, column separators, table row layout, cell vertical alignment, inline picture dimensions, hyperlink targets and display options, and field locks.
+  The editor preserves Unicode fallbacks and untouched hyperlink operands, and refuses ambiguous layout changes or edits that could alter a following section.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
