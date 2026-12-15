@@ -507,7 +507,29 @@ impl<P: Clone> Edit<P> {
 
     /// Set direct layout properties on a main-body table or its cell.
     ///
-    /// See [`super::raw::Tree::set_table_layout_at`].
+    /// The path selects a direct table in the main body or a direct
+    /// cell of one of its rows. A table's padding sets defaults for its
+    /// cells. Local cell overrides and all text remain intact.
+    ///
+    /// ```
+    /// use litchi_core::Position;
+    /// use litchi_docx::document::{Edit, ElementPath, ElementStep, Result};
+    /// use litchi_docx::properties::{TableLayoutUpdate, Twips, VerticalJc};
+    ///
+    /// fn align_cell(edit: &mut Edit) -> Result<()> {
+    ///     let first = Position::new(0);
+    ///     let cell = ElementPath::new([
+    ///         ElementStep::Table(first),
+    ///         ElementStep::Row(first),
+    ///         ElementStep::Cell(first),
+    ///     ]);
+    ///     let mut update = TableLayoutUpdate::default();
+    ///     update.top = Some(Twips(120));
+    ///     update.vertical_align = Some(VerticalJc::Center);
+    ///     edit.set_table_layout_at(&cell, &update)?;
+    ///     Ok(())
+    /// }
+    /// ```
     ///
     /// # Errors
     /// Returns a typed selection, property or resource refusal without
