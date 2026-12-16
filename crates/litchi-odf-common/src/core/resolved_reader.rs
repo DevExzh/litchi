@@ -452,6 +452,7 @@ impl<'a> ResolvedReader<'a> {
         Ok(())
     }
 
+    #[inline]
     fn push(&mut self, element: &BytesStart<'_>, empty: bool) -> Result<()> {
         let attempted_depth = self.depth.saturating_add(1);
         if attempted_depth > self.limits.max_depth() {
@@ -491,6 +492,7 @@ impl<'a> ResolvedReader<'a> {
         self.push_attributes(element, empty, attempted_depth)
     }
 
+    #[inline(never)]
     fn push_attributes(
         &mut self,
         element: &BytesStart<'_>,
@@ -500,6 +502,7 @@ impl<'a> ResolvedReader<'a> {
         let before = self.attributes;
         let mut declarations = 0usize;
         let mut declaration_bytes = 0usize;
+        let mut complete = true;
         let mut attributes = element.attributes();
         // With document validation on, its expanded-name check refuses every
         // duplicate attribute (two equal qualified names have one expanded
@@ -508,7 +511,10 @@ impl<'a> ResolvedReader<'a> {
         for attribute in attributes {
             let attribute = match attribute {
                 Ok(attribute) => attribute,
-                Err(_error) if !self.check_attribute_errors => break,
+                Err(_error) if !self.check_attribute_errors => {
+                    complete = false;
+                    break;
+                },
                 Err(error) => {
                     return Err(Error::from(litchi_core::Error::InvalidFormat(format!(
                         "XML attribute parsing error: {error}"
@@ -653,7 +659,13 @@ impl<'a> ResolvedReader<'a> {
                 bindings: declarations,
                 bytes: declaration_bytes,
             });
-        } else if self.check_attribute_errors && !self.document.enabled {
+        } else if !self.document.enabled
+            && complete
+            && (self.check_attribute_errors || self.attributes - before == 1)
+        {
+            // The ODT opening scan defers duplicate-name checks. A complete
+            // single attribute cannot have a duplicate, so its count is safe
+            // to reuse even if the caller later enables strict checks.
             self.ordinary.remember(
                 element.attributes_raw(),
                 self.reader.buffer_position(),
@@ -1226,6 +1238,44 @@ mod cache_tests {
                 })
             ));
             assert_eq!(reader.attribute_count(), 5);
+        }
+    }
+
+    #[test]
+    fn deferred_attribute_checks_reuse_only_complete_single_attributes() {
+        for buffered in [false, true] {
+            let xml = "<r><p x='1'/><p x='1'/><p x='1' broken/><p x='1' x='1'/><p x='1'/></r>";
+            let mut reader =
+                ResolvedReader::from_xml(xml, XmlStreamLimits::new(128, 4, 10, 5, 64).unwrap())
+                    .unwrap();
+            reader.set_attribute_error_checks(false);
+            let mut buf = Vec::new();
+            for count in [0, 1, 2, 3, 5] {
+                if buffered {
+                    buf.clear();
+                    reader.read_resolved_event_into(&mut buf).unwrap();
+                } else {
+                    reader.read_event().unwrap();
+                }
+                assert_eq!(reader.attribute_count(), count);
+            }
+            let cached = reader
+                .ordinary
+                .entries
+                .iter()
+                .filter(|(raw, _)| !raw.is_empty())
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(cached, [(b" x='1'".as_slice(), 1)]);
+            reader.set_attribute_error_checks(true);
+            assert!(matches!(
+                reader.read_event(),
+                Err(Error::Limit {
+                    kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                    observed: 6,
+                    maximum: 5
+                })
+            ));
         }
     }
 
