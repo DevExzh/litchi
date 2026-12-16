@@ -115,7 +115,23 @@ pub(crate) fn selected_slide_table_storage<'source>(
     table: TableSelector,
     budget: &mut core::Budget,
 ) -> core::Result<SelectedSlideTableStorage<'source>> {
-    let target = core::select_table(package, slide, table, budget)?;
+    select_storage(
+        package,
+        slide,
+        table,
+        budget,
+        core::SlideMetadata::EditTarget,
+    )
+}
+
+fn select_storage<'source>(
+    package: &'source Package,
+    slide: SlideSelector<'_>,
+    table: TableSelector,
+    budget: &mut core::Budget,
+    usage: core::SlideMetadata,
+) -> core::Result<SelectedSlideTableStorage<'source>> {
+    let target = core::select_physical_table(package, slide, table, budget, usage)?;
     let payload = core::model_payload(package, &target)?;
     let selected = table_storage(package, payload, budget)?;
     if selected.model().number_of_rows() != target.rows
@@ -1674,9 +1690,14 @@ impl Package {
         table: impl Into<TableSelector>,
     ) -> Result<TableRead, Error> {
         let mut budget = ReadBudget::new(self)?;
-        let selected =
-            selected_slide_table_storage(self, slide.into(), table.into(), &mut budget.budget)
-                .map_err(map_core_error)?;
+        let selected = select_storage(
+            self,
+            slide.into(),
+            table.into(),
+            &mut budget.budget,
+            core::SlideMetadata::Discovery,
+        )
+        .map_err(map_core_error)?;
         self.read_table(&selected, &mut budget, &mut None)
     }
 

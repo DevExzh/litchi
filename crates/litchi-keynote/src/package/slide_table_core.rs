@@ -1400,6 +1400,7 @@ pub(super) fn rooted_tables(
                 model_identifier,
                 model_message_index,
                 model_payload,
+                SlideMetadata::Discovery,
                 budget,
             )?;
         }
@@ -1452,10 +1453,33 @@ pub(crate) fn select_table(
     table_selector: TableSelector,
     budget: &mut Budget,
 ) -> Result<Target> {
+    select_physical_table(
+        package,
+        slide_selector,
+        table_selector,
+        budget,
+        SlideMetadata::EditTarget,
+    )
+}
+
+pub(super) fn select_physical_table(
+    package: &Package,
+    slide_selector: SlideSelector<'_>,
+    table_selector: TableSelector,
+    budget: &mut Budget,
+    usage: SlideMetadata,
+) -> Result<Target> {
     let catalog = physical_catalog(package)?;
     budget.input(package.source_bytes().len())?;
     budget.inventory(package, catalog)?;
-    select_table_after_inventory(package, slide_selector, table_selector, budget, false)
+    select_table_after_inventory(
+        package,
+        slide_selector,
+        table_selector,
+        budget,
+        false,
+        usage,
+    )
 }
 
 /// Resolve one slide of an exact source: its position and its slide
@@ -1493,7 +1517,14 @@ pub(crate) fn select_table_from_components(
         return Err(Error::UnsupportedSource);
     }
     budget.inventory_components(package)?;
-    select_table_after_inventory(package, slide_selector, table_selector, budget, true)
+    select_table_after_inventory(
+        package,
+        slide_selector,
+        table_selector,
+        budget,
+        true,
+        SlideMetadata::Discovery,
+    )
 }
 
 fn select_table_after_inventory(
@@ -1502,6 +1533,7 @@ fn select_table_after_inventory(
     table_selector: TableSelector,
     budget: &mut Budget,
     metadata_slide_names: bool,
+    usage: SlideMetadata,
 ) -> Result<Target> {
     let slide_position = if metadata_slide_names {
         resolve_slide_position_from_components(package, slide_selector, budget)?
@@ -1631,6 +1663,7 @@ fn select_table_after_inventory(
         model.identifier,
         model_message_index,
         model_payload,
+        usage,
         budget,
     )?;
     ensure_unique_table_owner(
@@ -6165,7 +6198,7 @@ fn reject_duplicates(values: &[u64], budget: &mut Budget) -> Result<()> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SlideMetadata {
+pub(super) enum SlideMetadata {
     Discovery,
     EditTarget,
 }
@@ -6450,6 +6483,7 @@ fn validate_model_storage(
     model_identifier: u64,
     model_message_index: usize,
     payload: &[u8],
+    usage: SlideMetadata,
     budget: &mut Budget,
 ) -> Result<Vec<StorageRoute>> {
     let model_options = budget.storage_codec_options(package)?;
@@ -6588,6 +6622,7 @@ fn validate_model_storage(
         model_identifier,
         model_message_index,
         &seen,
+        usage,
         budget,
     )?;
     Ok(routes)
@@ -6598,6 +6633,7 @@ fn validate_model_storage_metadata(
     model_identifier: u64,
     model_message_index: usize,
     routes: &HashMap<u64, StorageRouteKind>,
+    usage: SlideMetadata,
     budget: &mut Budget,
 ) -> Result<()> {
     let model = object_at(package, &locate_object(package, model_identifier)?)?;
@@ -6667,6 +6703,31 @@ fn validate_model_storage_metadata(
         if !field.data_references.is_empty() {
             return Err(Error::UnsupportedDependency);
         }
+        // A declaration for a selected path must agree even if it
+        // names an unrelated object that also occurs in the aggregate.
+        if usage == SlideMetadata::Discovery
+            && matches!(
+                field.path.as_slice(),
+                MODEL_ROW_BUCKET_PATH
+                    | MODEL_COLUMN_BUCKET_PATH
+                    | MODEL_STRING_TABLE_PATH
+                    | MODEL_STYLE_TABLE_PATH
+                    | MODEL_FORMULA_TABLE_PATH
+                    | MODEL_FORMAT_TABLE_PRE_BNC_PATH
+            )
+        {
+            if !is_message_reference_field(field) || field.object_references.is_empty() {
+                return Err(Error::InvalidSource);
+            }
+            for id in &field.object_references {
+                if routes.get(id).map(|kind| kind.path()) != Some(field.path.as_slice())
+                    || !seen_fields.insert(*id)
+                {
+                    return Err(Error::InvalidSource);
+                }
+            }
+            continue;
+        }
         if field.object_references.is_empty() {
             continue;
         }
@@ -6704,7 +6765,12 @@ fn validate_model_storage_metadata(
             return Err(Error::UnsupportedDependency);
         }
     }
-    if !seen_fields.is_empty() && routes.keys().any(|id| !seen_fields.contains(id)) {
+    // Read-only discovery accepts partial field metadata. The payload
+    // and its aggregate references above remain authoritative.
+    if usage == SlideMetadata::EditTarget
+        && !seen_fields.is_empty()
+        && routes.keys().any(|id| !seen_fields.contains(id))
+    {
         return Err(Error::UnsupportedDependency);
     }
     Ok(())
@@ -7391,13 +7457,11 @@ fn validate_global_inbound_references(
     model_targets
         .try_reserve(storage.len())
         .map_err(|_| Error::Allocation(storage.len()))?;
+    // Storage validation has already proved exactly one aggregate
+    // occurrence per route. Count additional field occurrences in one pass.
     for route in storage {
-        let expected = reference_occurrence_count(model_info, route.location.identifier)?;
-        if expected == 0 {
-            return Err(Error::UnsupportedDependency);
-        }
         if model_targets
-            .insert(route.location.identifier, expected)
+            .insert(route.location.identifier, 1usize)
             .is_some()
         {
             return Err(Error::UnsupportedDependency);
@@ -7416,18 +7480,14 @@ fn validate_global_inbound_references(
         .try_reserve(model_info.field_infos.len())
         .map_err(|_| Error::Allocation(model_info.field_infos.len()))?;
     for (field_index, field) in model_info.field_infos.iter().enumerate() {
-        if let [identifier] = field.object_references.as_slice()
-            && let Some(route) = storage
-                .iter()
-                .find(|route| route.location.identifier == *identifier)
-            && field.path.as_slice() == route.kind.path()
-        {
-            model_route_fields.insert(field_index);
+        for id in &field.object_references {
+            if let Some(count) = model_targets.get_mut(id) {
+                *count = count.checked_add(1).ok_or(Error::InvalidSource)?;
+                model_route_fields.insert(field_index);
+            }
         }
     }
-    if model_targets.is_empty()
-        || (!model_route_fields.is_empty() && model_route_fields.len() != storage.len())
-    {
+    if model_targets.is_empty() {
         return Err(Error::UnsupportedDependency);
     }
     let mut model_edges = HashMap::new();

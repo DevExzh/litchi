@@ -1763,6 +1763,39 @@ const NATIVE_CELLS: &[u8] =
     include_bytes!("../../../test-data/iwork/keynote/slide-table-read-native.key");
 
 #[test]
+fn table_reads_validate_partial_storage_declarations_without_allowing_edits() -> TestResult {
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    let with_field = |ids: &[u64]| {
+        replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+            let model = archive.object_mut(2_653_184).unwrap();
+            let info = &mut model.archive_info.message_infos[0];
+            info.field_infos.push(field_reference(vec![4, 4], ids));
+            Ok(())
+        })
+    };
+    let source = with_field(&[2_653_156])?;
+    let package = Package::from_bytes(&source)?;
+    assert_eq!(package.text()?, expected);
+    assert!(package.slide_table_cells(0usize, 0usize)?.cell_count() > 0);
+    assert!(
+        package
+            .edit_slide_table_name(0usize, TableSelector::index(0))
+            .is_err()
+    );
+    assert_eq!(exact_bytes(&package)?, source);
+    // An empty declaration or a different route in the same aggregate
+    // cannot stand in for the string table.
+    for ids in [&[][..], &[2_653_157], &[2_653_156, 2_653_156]] {
+        let package = Package::from_bytes(&with_field(ids)?)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> TestResult {
     let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
     let slide = rewrite_object_message(
