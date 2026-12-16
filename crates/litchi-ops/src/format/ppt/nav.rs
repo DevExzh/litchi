@@ -56,20 +56,56 @@ impl<'f> Nav<'f> {
                 (Item::Slide(slide), Kind::Notes) => {
                     return self.notes(slide.position, step.select);
                 },
-                (Item::Slide(slide), Kind::Shape) => {
-                    let count = legacy
+                (Item::Slide(slide), Kind::Shape | Kind::Placeholder) => {
+                    let shapes = legacy
                         .slides()
                         .get(slide.position)
                         .ok_or_else(|| missing_slide(slide.position))?
-                        .texts()
-                        .len();
-                    match ordinal(step.select, count) {
-                        Some(Some(index)) => {
-                            Lookup::Found(Node::legacy_shape(self.file, slide.position, index))
+                        .texts();
+                    let mut matches = shapes.iter().enumerate().filter(|(_, shape)| {
+                        kind == Kind::Shape || shape.placeholder_name().is_some()
+                    });
+                    let selected = match step.select {
+                        Select::None => matches.next(),
+                        Select::Ordinal(position) => matches.nth(position.get()),
+                        Select::Last => matches.next_back(),
+                        Select::Token(name) => matches.find(|(_, shape)| {
+                            name_matches(shape.placeholder_name(), name, Case::Ascii)
+                        }),
+                        Select::Name { name, case } => matches
+                            .find(|(_, shape)| name_matches(shape.placeholder_name(), name, case)),
+                        Select::Identity(identities) => {
+                            let mut found = matches.filter(|(_, shape)| {
+                                identities.iter().all(|(id, value)| {
+                                    matches!(id.key, "name" | "type")
+                                        && name_matches(shape.placeholder_name(), value, id.case)
+                                })
+                            });
+                            let first = found.next();
+                            let remaining = found.count();
+                            if remaining > 0 {
+                                return Ok(Lookup::Ambiguous(remaining + 1));
+                            }
+                            first
                         },
-                        Some(None) => Lookup::Missing,
-                        None => Lookup::NotApplicable,
+                        _ => return Ok(Lookup::NotApplicable),
+                    };
+                    selected.map_or(Lookup::Missing, |(index, _)| {
+                        Lookup::Found(Node::legacy_shape(self.file, slide.position, index, kind))
+                    })
+                },
+                (Item::Element(element), _)
+                    if let super::elements::Element::Legacy(text) = &**element
+                        && text.child_kind() == Some(kind)
+                        && let Some(mut children) = text.children(parent) =>
+                {
+                    match step.select {
+                        Select::None => children.next(),
+                        Select::Ordinal(position) => children.nth(position.get()),
+                        Select::Last => children.last(),
+                        _ => return Ok(Lookup::NotApplicable),
                     }
+                    .map_or(Lookup::Missing, Lookup::Found)
                 },
                 _ => Lookup::NotApplicable,
             });
@@ -506,7 +542,25 @@ impl<'f> Nav<'f> {
                         .get(slide.position)
                         .ok_or_else(|| missing_slide(slide.position))?;
                     out.kind(Kind::Shape.name(), slide.texts().len());
-                    out.kind(Kind::Notes.name(), usize::from(!slide.notes().is_empty()));
+                    out.kind(
+                        Kind::Placeholder.name(),
+                        slide
+                            .texts()
+                            .iter()
+                            .filter(|s| s.placeholder_name().is_some())
+                            .count(),
+                    );
+                    out.kind(
+                        Kind::Notes.name(),
+                        usize::from(slide.notes_text().is_some()),
+                    );
+                },
+                Item::Element(element)
+                    if let super::elements::Element::Legacy(text) = &**element
+                        && let Some(kind) = text.child_kind()
+                        && let Some(children) = text.children(parent) =>
+                {
+                    out.kind(kind.name(), children.count())
                 },
                 _ => {},
             }

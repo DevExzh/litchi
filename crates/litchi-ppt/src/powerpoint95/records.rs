@@ -12,6 +12,7 @@
 //! `PowerPoint` 97 names where one exists.
 
 use crate::package::{Error, Result, SourceLimitKind, SourceLimits};
+use std::borrow::Cow;
 
 /// Bytes in one record header.
 pub(super) const HEADER_BYTES: usize = 16;
@@ -67,53 +68,62 @@ pub(super) const TEXT_RUNS: u32 = 4064;
 /// [`TEXT_RUNS`]: `\r` ends a paragraph and `\x0b` breaks a line.
 pub(super) const TEXT_CHARS: u32 = 2030;
 
+pub(super) const MASTER_LIST_REFERENCE: u32 = 11;
+pub(super) const MAIN_MASTER: u32 = 1016;
+pub(super) const HANDOUT: u32 = 4041;
+pub(super) const RUN_TABLE: u32 = 2028;
+pub(super) const CHARACTER_FORMAT: u32 = 47;
+pub(super) const PARAGRAPH_FORMAT: u32 = 48;
+pub(super) const FIELD_FORMAT: u32 = 49;
+pub(super) const CHARACTER_ATOM: u32 = 4066;
+pub(super) const PARAGRAPH_ATOM: u32 = 4067;
+pub(super) const FIELD_ATOM: u32 = 4065;
+pub(super) const FONT_COLLECTION: u32 = 2005;
+pub(super) const FONT: u32 = 4022;
+pub(super) const FONT_ATOM: u32 = 4023;
+pub(super) const COLLECTION_INDEX: u32 = 2017;
+
 /// One record of the document stream.
 #[derive(Clone, Copy)]
-pub(super) struct Record<'a> {
+pub(super) struct Record {
     /// The record type.
     pub(super) record_type: u32,
     /// The instance value.
     pub(super) instance: u32,
     /// The reference value.
     pub(super) reference: u32,
-    /// The payload.
-    pub(super) payload: &'a [u8],
+    length: usize,
     /// The stream offset of the header, for error messages.
     pub(super) offset: usize,
 }
 
-impl<'a> Record<'a> {
+impl Record {
     /// Read the header at `offset` of `stream`, whose payload must end by
     /// `end`.
-    fn at(stream: &'a [u8], offset: usize, end: usize) -> Result<Self> {
-        let header = offset
+    #[inline]
+    fn at(stream: &Walk<'_>, offset: usize, end: usize) -> Result<Self> {
+        offset
             .checked_add(HEADER_BYTES)
             .filter(|header_end| *header_end <= end)
-            .and_then(|header_end| stream.get(offset..header_end))
             .ok_or_else(|| corrupt(offset, "record header overruns its container"))?;
-        let field = |index: usize| {
-            let start = index * 4;
-            u32::from_le_bytes([
-                header[start],
-                header[start + 1],
-                header[start + 2],
-                header[start + 3],
-            ])
-        };
+        let header = stream.header(offset)?;
+        let field = |index: usize| u32::from_le_bytes(header.as_chunks::<4>().0[index]);
         let length = usize::try_from(field(2)).unwrap_or(usize::MAX);
         let body = offset + HEADER_BYTES;
-        let payload = body
-            .checked_add(length)
+        body.checked_add(length)
             .filter(|payload_end| *payload_end <= end)
-            .and_then(|payload_end| stream.get(body..payload_end))
             .ok_or_else(|| corrupt(offset, "record payload overruns its container"))?;
         Ok(Self {
             record_type: field(0),
             instance: field(1),
             reference: field(3),
-            payload,
+            length,
             offset,
         })
+    }
+
+    pub(super) fn payload<'a>(&self, walk: &Walk<'a>) -> Result<Cow<'a, [u8]>> {
+        walk.bytes(self.offset + HEADER_BYTES, self.length)
     }
 
     /// Whether the payload is a sequence of records.
@@ -125,31 +135,108 @@ impl<'a> Record<'a> {
 /// The record walk's resource budget: every record read counts against the
 /// event limit and every container entered against the depth limit.
 pub(super) struct Walk<'a> {
-    stream: &'a [u8],
+    fragments: Vec<(usize, &'a [u8])>,
+    current: std::cell::Cell<(usize, &'a [u8])>,
+    length: usize,
     limits: SourceLimits,
     events: usize,
+    payload: usize,
 }
 
 impl<'a> Walk<'a> {
     pub(super) const fn new(stream: &'a [u8], limits: SourceLimits) -> Self {
         Self {
-            stream,
+            fragments: Vec::new(),
+            current: std::cell::Cell::new((0, stream)),
+            length: stream.len(),
             limits,
             events: 0,
+            payload: 0,
         }
     }
 
+    /// On fragmented, sealed input only a header or atom crossing a
+    /// physical boundary needs copying. Containers are ranges throughout.
+    pub(super) fn fragmented(slices: Vec<&'a [u8]>, limits: SourceLimits) -> Self {
+        let mut walk = Self::new(&[], limits);
+        for slice in slices {
+            walk.fragments.push((walk.length, slice));
+            walk.length += slice.len();
+        }
+        walk
+    }
+
+    /// A header usually falls within the current physical run. Copy its
+    /// fixed fields directly, reserving the slow path for a boundary.
+    #[inline]
+    fn header(&self, offset: usize) -> Result<[u8; HEADER_BYTES]> {
+        let (base, slice) = self.current.get();
+        if let Some((header, _)) = slice
+            .get(offset.wrapping_sub(base)..)
+            .and_then(<[u8]>::split_first_chunk::<HEADER_BYTES>)
+        {
+            return Ok(*header);
+        }
+        let bytes = self.fragment_bytes(offset, HEADER_BYTES)?;
+        bytes
+            .as_ref()
+            .try_into()
+            .map_err(|_| corrupt(offset, "incomplete record header"))
+    }
+
+    #[inline]
+    fn bytes(&self, offset: usize, size: usize) -> Result<Cow<'a, [u8]>> {
+        let (base, slice) = self.current.get();
+        if let Some(data) = slice
+            .get(offset.wrapping_sub(base)..)
+            .and_then(|tail| tail.get(..size))
+        {
+            return Ok(Cow::Borrowed(data));
+        }
+        self.fragment_bytes(offset, size)
+    }
+
+    #[cold]
+    fn fragment_bytes(&self, offset: usize, size: usize) -> Result<Cow<'a, [u8]>> {
+        if size == 0 {
+            return Ok(Cow::Borrowed(&[]));
+        }
+        let index = self
+            .fragments
+            .partition_point(|(start, _)| *start <= offset)
+            .checked_sub(1)
+            .ok_or_else(|| corrupt(offset, "missing stream fragment"))?;
+        let (start, part) = self.fragments[index];
+        self.current.set((start, part));
+        let tail = &part[offset - start..];
+        if let Some(bytes) = tail.get(..size) {
+            return Ok(Cow::Borrowed(bytes));
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(size)
+            .map_err(|_| Error::AllocationFailed("split PowerPoint record"))?;
+        bytes.extend_from_slice(tail);
+        for (_, part) in &self.fragments[index + 1..] {
+            bytes.extend_from_slice(&part[..part.len().min(size - bytes.len())]);
+            if bytes.len() == size {
+                return Ok(Cow::Owned(bytes));
+            }
+        }
+        Err(corrupt(offset, "incomplete split record"))
+    }
+
     /// The record that spans the whole stream.
-    pub(super) fn root(&mut self) -> Result<Record<'a>> {
-        let root = Record::at(self.stream, 0, self.stream.len())?;
-        self.count()?;
+    pub(super) fn root(&mut self) -> Result<Record> {
+        let root = Record::at(self, 0, self.length)?;
+        self.admit(&root)?;
         if root.record_type != ROOT || !root.is_container() {
             return Err(corrupt(
                 0,
                 "the document stream does not open with its root record",
             ));
         }
-        if root.payload.len() + HEADER_BYTES != self.stream.len() {
+        if root.length + HEADER_BYTES != self.length {
             return Err(corrupt(
                 0,
                 "the root record does not span the document stream",
@@ -160,13 +247,22 @@ impl<'a> Walk<'a> {
 
     /// The records of `container`'s payload, which must frame exactly.
     /// `depth` is the nesting depth of the children.
-    pub(super) fn children(
-        &mut self,
-        container: &Record<'a>,
-        depth: usize,
-    ) -> Result<Vec<Record<'a>>> {
+    pub(super) fn children(&mut self, container: &Record, depth: usize) -> Result<Vec<Record>> {
+        let mut cursor = self.cursor(container, depth)?;
+        let mut children = Vec::new();
+        while let Some(child) = cursor.next(self)? {
+            children
+                .try_reserve(1)
+                .map_err(|_| Error::AllocationFailed("PowerPoint 95 records"))?;
+            children.push(child);
+        }
+        Ok(children)
+    }
+
+    /// Stream short, single-pass child lists without a temporary allocation.
+    pub(super) fn cursor(&self, container: &Record, depth: usize) -> Result<Cursor> {
         if !container.is_container() {
-            return Ok(Vec::new());
+            return Err(corrupt(container.offset, "expected a container record"));
         }
         if depth > self.limits.max_depth() {
             return Err(Error::Limit {
@@ -176,23 +272,25 @@ impl<'a> Walk<'a> {
             });
         }
         let start = container.offset + HEADER_BYTES;
-        let end = start + container.payload.len();
-        let mut children = Vec::new();
-        let mut offset = start;
-        while offset < end {
-            let child = Record::at(self.stream, offset, end)?;
-            self.count()?;
-            children
-                .try_reserve(1)
-                .map_err(|_| Error::AllocationFailed("PowerPoint 95 records"))?;
-            offset = offset + HEADER_BYTES + child.payload.len();
-            children.push(child);
-        }
-        Ok(children)
+        Ok(Cursor {
+            next: start,
+            end: start + container.length,
+        })
     }
 
-    fn count(&mut self) -> Result<()> {
-        self.events += 1;
+    fn admit(&mut self, record: &Record) -> Result<()> {
+        // The enclosing root is always the largest record, including its
+        // header. Nested records still count against the aggregate budget.
+        if record.offset == 0 {
+            check_size(self.limits, record.length, HEADER_BYTES)?;
+        }
+        self.payload = self.payload.saturating_add(record.length);
+        check_aggregate(self.limits, self.payload)?;
+        self.charge(1)
+    }
+
+    pub(super) fn charge(&mut self, count: usize) -> Result<()> {
+        self.events = self.events.saturating_add(count);
         if self.events > self.limits.max_events() {
             return Err(Error::Limit {
                 kind: SourceLimitKind::Events,
@@ -209,4 +307,58 @@ pub(super) fn corrupt(offset: usize, what: &str) -> Error {
     Error::Corrupted(format!(
         "PowerPoint 95 document stream at offset {offset}: {what}"
     ))
+}
+
+pub(super) struct Cursor {
+    next: usize,
+    end: usize,
+}
+
+impl Cursor {
+    #[inline]
+    pub(super) fn next(&mut self, walk: &mut Walk<'_>) -> Result<Option<Record>> {
+        if self.next == self.end {
+            return Ok(None);
+        }
+        let record = Record::at(walk, self.next, self.end)?;
+        walk.admit(&record)?;
+        self.next += HEADER_BYTES + record.length;
+        Ok(Some(record))
+    }
+}
+
+pub(crate) fn check_size(limits: SourceLimits, payload: usize, header: usize) -> Result<()> {
+    for (kind, observed, maximum) in [
+        (
+            SourceLimitKind::RecordBytes,
+            payload.saturating_add(header),
+            limits.max_record_bytes(),
+        ),
+        (
+            SourceLimitKind::RecordPayloadBytes,
+            payload,
+            limits.max_record_payload_bytes(),
+        ),
+    ] {
+        if observed > maximum {
+            return Err(Error::Limit {
+                kind,
+                observed,
+                maximum,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_aggregate(limits: SourceLimits, observed: usize) -> Result<()> {
+    let maximum = limits.max_aggregate_payload_bytes();
+    if observed > maximum {
+        return Err(Error::Limit {
+            kind: SourceLimitKind::AggregatePayloadBytes,
+            observed,
+            maximum,
+        });
+    }
+    Ok(())
 }

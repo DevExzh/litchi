@@ -2114,3 +2114,26 @@ pub(super) const EQUATION_WRITE_TABLE: crate::registry::Table<
     0,
 > = crate::registry::Table::new(equation_write_entries(), []);
 pub(crate) const EQUATION_CAPABILITY_PROPS: &[PropSpec] = &EQUATION_WRITE_TABLE.readable();
+
+/// Readable subsets for a pre-97 file. These reuse the canonical property
+/// types while leaving the native format's edit tables untouched.
+pub(crate) fn legacy_props(kind: &str) -> Option<&'static [PropSpec]> {
+    Some(match kind {
+        "slide" => const { &[SLIDE_PROPS[0], SLIDE_PROPS[9], SLIDE_PROPS[13]] },
+        "placeholder" => const { &[PLACEHOLDER_PROPS[1], PLACEHOLDER_PROPS[4]] },
+        "run" => {
+            const {
+                &[
+                    RUN_PROPS[0],
+                    RUN_PROPS[1],
+                    RUN_PROPS[2],
+                    RUN_PROPS[3],
+                    RUN_PROPS[4],
+                    RUN_PROPS[6],
+                ]
+            }
+        },
+        "shape" | "paragraph" => &[],
+        _ => return None,
+    })
+}

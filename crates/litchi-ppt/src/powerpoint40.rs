@@ -13,8 +13,9 @@
 //! title and body placeholders and of its other text shapes, the text of
 //! its notes page, and its shape count; the slide size, the number of
 //! pictures and embedded objects, and the OLE document properties are read
-//! too. Formatting, pictures, embedded objects, drawings without text,
-//! masters and slide-show settings are not. Nothing here writes: the exact
+//! too. Character runs include font, size, bold, italics and underline.
+//! Pictures, embedded objects, drawings without text,
+//! and slide-show settings are not. Nothing here writes: the exact
 //! source bytes are the only output ([`Presentation::to_bytes`]).
 //!
 //! ```rust,no_run
@@ -89,9 +90,9 @@
 //! - the 8-bit characters, padded to an even length: a carriage return ends
 //!   a paragraph, a vertical tab (`0x0B`) breaks a line, and a lone `*`
 //!   stands for a field (the slide number or the date) whose value is not
-//!   decoded. Windows text is decoded with the code page of the
-//!   `SummaryInformation` property set (Windows-1252 when it names none),
-//!   Macintosh text as Mac OS Roman;
+//!   decoded. On Windows, ordinary text runs use their font's explicit
+//!   script charset, falling back to the code page in `SummaryInformation`
+//!   or Windows-1252. Macintosh text uses Mac OS Roman.
 //! - four tagged tables, each a 16-bit tag and a 32-bit value: tag `0x0C`
 //!   repeats the text length; tag `0x10` counts the character-format runs,
 //!   16 bytes each, opening with the run's 32-bit length; tag `0x18`
@@ -112,21 +113,20 @@
 //! the list and its holder disagree on, a slide object too short to name
 //! its drawings, or a text object two pages name (`PowerPoint` writes one
 //! per page) is [`Error::Corrupted`]. A
-//! drawing or text object that does not decode as described above is not
-//! guessed at: the page keeps no text, and the read records
-//! [`PowerPoint40Defect::UnreadablePage`] in
-//! [`Presentation::tolerance_report`]. Text its code page cannot decode
-//! reads as U+FFFD and records [`PowerPoint40Defect::MalformedText`]. Every
+//! malformed drawing, text block or run table is also a corruption error.
+//! Text its code page cannot decode
+//! reads as U+FFFD and records [`crate::PowerPoint40Defect::MalformedText`]. Every
 //! object read counts against the event limit of the selected source
 //! limits.
 
+pub(crate) mod symbols;
+
 pub use crate::powerpoint95::{
-    Bounds, Presentation, ShapeText, Slide, SlideSize, TextRole, Version,
+    Bounds, CharacterRun, Master, Presentation, ShapeText, Slide, SlideSize, TextRole, Version,
 };
 
-use crate::leniency::PowerPoint40Defect;
 use crate::package::{Error, Result, SourceLimitKind, SourceLimits};
-use crate::powerpoint95::{Deck, Decoder};
+use crate::powerpoint95::{Deck, Decoder, Layout, RichText};
 
 /// The stream that holds a `PowerPoint` 4.0 presentation.
 pub(crate) const STREAM: &[&str] = &["PP40"];
@@ -285,7 +285,11 @@ impl<'a> Objects<'a> {
     }
 
     fn count(&mut self) -> Result<()> {
-        self.events += 1;
+        self.charge(1)
+    }
+
+    fn charge(&mut self, count: usize) -> Result<()> {
+        self.events = self.events.saturating_add(count);
         if self.events > self.limits.max_events() {
             return Err(Error::Limit {
                 kind: SourceLimitKind::Events,
@@ -325,20 +329,33 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
     entries
         .try_reserve_exact(count)
         .map_err(|_| Error::AllocationFailed("PowerPoint 4.0 object table"))?;
+    let mut aggregate = 0_usize;
+    let mut pictures = 0;
+    let mut last_end = 0;
+    let mut ordered = true;
     for at in (table..table_end).step_by(ENTRY_BYTES) {
         let packed = order.u32(stream, at).unwrap_or(0);
         let offset = usize::try_from(order.u32(stream, at + 4).unwrap_or(0)).unwrap_or(usize::MAX);
         let flags = packed.to_be_bytes()[0];
         let length = usize::try_from(packed & 0x00FF_FFFF).unwrap_or(usize::MAX);
-        if flags != 0
-            && offset
+        if flags != 0 {
+            crate::powerpoint95::check_size(limits, length, ENTRY_BYTES)?;
+            aggregate = aggregate.saturating_add(length);
+            crate::powerpoint95::check_aggregate(limits, aggregate)?;
+            let end = offset
                 .checked_add(length)
-                .is_none_or(|end| end > stream.len())
-        {
-            return Err(corrupt(format!(
-                "object {} does not lie within the stream",
-                entries.len()
-            )));
+                .filter(|end| *end <= stream.len())
+                .ok_or_else(|| {
+                    corrupt(format!(
+                        "object {} does not lie within the stream",
+                        entries.len()
+                    ))
+                })?;
+            if length != 0 {
+                ordered &= offset >= last_end;
+                last_end = end;
+            }
+            pictures += usize::from(flags == FLAG_PICTURE);
         }
         entries.push(Entry {
             flags,
@@ -346,10 +363,19 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
             length,
         });
     }
-    let pictures = entries
-        .iter()
-        .filter(|entry| entry.flags == FLAG_PICTURE)
-        .count();
+    // Files in physical order already passed the overlap check. For other
+    // tables sort only an extent index, preserving the original object IDs.
+    if !ordered {
+        let mut extents: Vec<_> = entries
+            .iter()
+            .filter(|e| e.flags != 0 && e.length != 0)
+            .map(|e| (e.offset, e.offset + e.length))
+            .collect();
+        extents.sort_unstable();
+        if extents.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(corrupt("overlapping objects in the object table"));
+        }
+    }
     let mut texts_read = Vec::new();
     texts_read
         .try_reserve_exact(entries.len())
@@ -372,6 +398,9 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
             height: rectangle.bottom - rectangle.top,
         })
         .ok_or_else(|| corrupt("the document object ends before the slide rectangle"))?;
+    if let Some(fonts) = order.u32(root, 98).filter(|id| *id != 0) {
+        read_fonts(&mut objects, fonts, text)?;
+    }
     let holder_id = order
         .u32(root, 34)
         .ok_or_else(|| corrupt("the document object ends before its slide list"))?;
@@ -387,6 +416,9 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
         return Err(corrupt(format!(
             "the slide list counts {declared_slides} slides but its holder {held}"
         )));
+    }
+    if list.len() < 16 + usize::from(declared_slides) * 16 {
+        return Err(corrupt("the slide list ends before its last slide"));
     }
     let mut slides = Vec::new();
     slides
@@ -415,11 +447,82 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
             shape_count: page.shapes,
         });
     }
+    let masters = read_masters(&mut objects, root, text)?;
     Ok(Deck {
+        masters,
         slide_size,
         slides,
         pictures,
     })
+}
+
+/// The main master owns the slide drawing and its notes drawing.
+/// The handout uses the portrait drawing slot of a separate page.
+fn read_masters(
+    objects: &mut Objects<'_>,
+    root: &[u8],
+    decoder: &mut Decoder,
+) -> Result<Vec<Master>> {
+    use crate::master::Kind;
+    let mut masters = Vec::new();
+    for (at, slot, kind) in [
+        (42, 8, Kind::Main),
+        (42, 12, Kind::Notes),
+        (46, 12, Kind::Handout),
+    ] {
+        let Some(id) = objects.order.u32(root, at).filter(|id| *id != 0) else {
+            continue;
+        };
+        let master = objects.get(id, "document master")?;
+        let drawing = objects
+            .order
+            .u32(master, slot)
+            .ok_or_else(|| corrupt("master ends before its drawing"))?;
+        if drawing != 0 {
+            let page = read_page(objects, drawing, decoder)?;
+            masters.push(Master {
+                kind,
+                texts: page.texts,
+                shape_count: page.shapes,
+            });
+        }
+    }
+    Ok(masters)
+}
+
+/// The font table has a reference count followed by each font's data.
+/// Windows embeds a LOGFONT16. Macintosh entries refer to a font object
+/// whose first field names a Pascal string.
+fn read_fonts(objects: &mut Objects<'_>, id: u32, decoder: &mut Decoder) -> Result<()> {
+    let order = objects.order;
+    let table = objects.get(id, "font collection")?;
+    let invalid = || corrupt("invalid font collection");
+    let count = order.u16(table, 6).ok_or_else(invalid)?;
+    let size = match order {
+        Order::Little => 66,
+        Order::Big => 6,
+    };
+    if table.len() != 18 + usize::from(count) * size {
+        return Err(invalid());
+    }
+    for (index, entry) in (0..count).zip(table[18..].chunks_exact(size)) {
+        objects.count()?;
+        if order.u16(entry, 0) == Some(0) {
+            continue;
+        }
+        let (name, charset) = match order {
+            Order::Little => (&entry[20..52], Some(entry[15])),
+            Order::Big => {
+                let font =
+                    objects.get(order.u32(entry, 2).ok_or_else(invalid)?, "font collection")?;
+                let string = objects.get(order.u32(font, 0).ok_or_else(invalid)?, "font")?;
+                let (&length, rest) = string.split_first().ok_or_else(invalid)?;
+                (rest.get(..usize::from(length)).ok_or_else(invalid)?, None)
+            },
+        };
+        decoder.font(index, name, charset);
+    }
+    Ok(())
 }
 
 /// The texts and shape count of one page.
@@ -429,48 +532,88 @@ struct Page {
     shapes: usize,
 }
 
-/// Read the page whose drawing is object `drawing`; a drawing or text
-/// object that does not decode leaves the page without text, recorded.
+/// Read a slide or notes page from its drawing object.
 fn read_page(objects: &mut Objects<'_>, drawing: u32, text: &mut Decoder) -> Result<Page> {
     let order = objects.order;
     let bytes = objects.get(drawing, "slide")?;
     let (Some(text_id), Some(shapes_id)) = (order.u32(bytes, 0), order.u32(bytes, 4)) else {
-        text.report
-            .record(PowerPoint40Defect::UnreadablePage, drawing);
-        return Ok(Page::default());
+        return Err(corrupt(format!(
+            "drawing {drawing} ends before its object references"
+        )));
     };
-    let shapes = objects.get(shapes_id, "drawing")?.len() / SHAPE_RECORD_BYTES;
+    let shape_bytes = objects.get(shapes_id, "drawing")?;
+    if shape_bytes.len() % SHAPE_RECORD_BYTES != 0 {
+        return Err(corrupt("incomplete shape record"));
+    }
+    let shapes = shape_bytes.len() / SHAPE_RECORD_BYTES;
+    // Converters visit even non-text shapes to account for omissions.
+    // Bound that work when many drawings name the same shape table.
+    objects.charge(shapes)?;
     let text_object = objects.text(text_id)?;
-    let blocks = match read_text_object(order, text_object) {
-        Some(blocks) => blocks,
-        None => {
-            text.report
-                .record(PowerPoint40Defect::UnreadablePage, text_id);
-            return Ok(Page {
-                texts: Vec::new(),
-                shapes,
-            });
-        },
+    let invalid = || corrupt(format!("invalid text object {text_id} or run table"));
+    let offset = |at| {
+        order
+            .u32(text_object, at)
+            .map(|v| v as usize)
+            .ok_or_else(invalid)
     };
+    let title = offset(0)?;
+    let body = offset(4)?;
+    let placeholders = offset(10)?;
+    if !(TEXT_HEADER_BYTES..=text_object.len()).contains(&placeholders) {
+        return Err(invalid());
+    }
+    // The placeholders follow the text boxes on disk. Visit them first to
+    // produce presentation order without staging a second list of blocks.
     let mut texts = Vec::new();
+    let count = usize::from(title != 0) + usize::from(body != 0);
+    let boxes = (placeholders - TEXT_HEADER_BYTES) / BLOCK_HEADER_BYTES;
+    let allocation = || Error::AllocationFailed("PowerPoint 4.0 text");
     texts
-        .try_reserve_exact(blocks.len())
-        .map_err(|_| Error::AllocationFailed("PowerPoint 4.0 text"))?;
-    for block in blocks {
-        objects.count()?;
-        let decoded = text.decode(block.characters);
-        let characters = decoded
-            .trim_end_matches(['\r', '\0'])
-            .chars()
-            .filter(|character| *character != '\0')
-            .map(|character| if character == '\r' { '\n' } else { character })
-            .collect();
+        .try_reserve_exact(count + boxes.min(shapes))
+        .map_err(|_| allocation())?;
+    let layout = match order {
+        Order::Little => Layout::Windows,
+        Order::Big => Layout::Macintosh,
+    };
+    let mut append = |block: Block<'_>| -> Result<()> {
+        objects.charge(1 + block.runs.len() / CHARACTER_RUN_BYTES)?;
+        let rich = RichText::read(text, block.characters, block.runs, layout)?;
+        objects.charge(rich.breaks)?;
+        texts.try_reserve(1).map_err(|_| allocation())?;
         texts.push(ShapeText {
             role: block.role,
             placement: None,
             bounds: block.bounds,
-            text: characters,
+            text: rich.text,
+            runs: rich.runs,
         });
+        Ok(())
+    };
+    let mut title_extent = None;
+    for (start, role) in [(title, TextRole::Title), (body, TextRole::Body)] {
+        if start == 0 {
+            continue;
+        }
+        if start < placeholders {
+            return Err(invalid());
+        }
+        let (end, block) = read_block(order, text_object, start, role).ok_or_else(invalid)?;
+        if let Some((left, right)) = title_extent
+            && start < right
+            && left < end
+        {
+            return Err(invalid());
+        }
+        title_extent = Some((start, end));
+        append(block)?;
+    }
+    let mut at = TEXT_HEADER_BYTES;
+    while at < placeholders {
+        let (end, block) = read_block(order, &text_object[..placeholders], at, TextRole::TextBox)
+            .ok_or_else(invalid)?;
+        append(block)?;
+        at = end;
     }
     Ok(Page { texts, shapes })
 }
@@ -480,45 +623,7 @@ struct Block<'a> {
     role: TextRole,
     bounds: Option<Bounds>,
     characters: &'a [u8],
-}
-
-/// The text blocks of a text object, title first, then body, then the
-/// other shapes in stored order; `None` when the object does not decode.
-fn read_text_object(order: Order, bytes: &[u8]) -> Option<Vec<Block<'_>>> {
-    if bytes.len() < TEXT_HEADER_BYTES {
-        return None;
-    }
-    let offset = |at: usize| usize::try_from(order.u32(bytes, at)?).ok();
-    let title = offset(0)?;
-    let body = offset(4)?;
-    let placeholders = offset(10)?;
-    if !(TEXT_HEADER_BYTES..=bytes.len()).contains(&placeholders) {
-        return None;
-    }
-    let mut others = Vec::new();
-    let mut at = TEXT_HEADER_BYTES;
-    while at < placeholders {
-        let (end, block) = read_block(order, bytes, at, TextRole::TextBox)?;
-        others.try_reserve(1).ok()?;
-        others.push(block);
-        at = end;
-    }
-    if at != placeholders {
-        return None;
-    }
-    let mut blocks = Vec::new();
-    blocks.try_reserve_exact(others.len() + 2).ok()?;
-    for (start, role) in [(title, TextRole::Title), (body, TextRole::Body)] {
-        if start == 0 {
-            continue;
-        }
-        if start < placeholders {
-            return None;
-        }
-        blocks.push(read_block(order, bytes, start, role)?.1);
-    }
-    blocks.extend(others);
-    Some(blocks)
+    runs: &'a [u8],
 }
 
 /// The text block at `start` and the offset after it; `None` when it does
@@ -538,9 +643,12 @@ fn read_block(
         return None;
     }
     let character_runs = tagged(order, bytes, &mut at, 0x10)?;
-    if runs(order, bytes, &mut at, character_runs, CHARACTER_RUN_BYTES)? != length
-        || tagged(order, bytes, &mut at, 0x18)? != length
-    {
+    let run_start = at;
+    if runs(order, bytes, &mut at, character_runs, CHARACTER_RUN_BYTES)? != length {
+        return None;
+    }
+    let character_table = &bytes[run_start..at];
+    if tagged(order, bytes, &mut at, 0x18)? != length {
         return None;
     }
     let paragraph_runs = tagged(order, bytes, &mut at, 0x1C)?;
@@ -556,6 +664,7 @@ fn read_block(
             role,
             bounds,
             characters,
+            runs: character_table,
         },
     ))
 }

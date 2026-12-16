@@ -1033,6 +1033,8 @@ fn powerpoint95_fixture(name: &str) -> Vec<u8> {
 #[test]
 fn powerpoint95_text_reaches_pptx_slide_by_slide() {
     for name in [
+        "405073.ppt",
+        "435894.ppt",
         "312138.ppt",
         "549571.ppt",
         "666436.ppt",
@@ -1042,12 +1044,50 @@ fn powerpoint95_text_reaches_pptx_slide_by_slide() {
         let bytes = powerpoint95_fixture(name);
         let source = litchi_ppt::powerpoint95::Presentation::from_bytes(&bytes).unwrap();
         let converted = convert_ok(&bytes, FileFormat::Pptx, name);
+        let editable =
+            litchi_convert::slide::powerpoint95_to_pptx(&source, &Options::new()).unwrap();
+        // Only the relationship members may use fast Deflate. Check the
+        // size against the ordinary writer on the same formatted content.
+        let ordinary = editable.output.to_bytes().unwrap();
+        assert!(
+            converted.output.len() * 100 <= ordinary.len() * 105,
+            "{name}"
+        );
+        let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+        let authored = editable.output.opc().unwrap();
+        let exported = package.opc().unwrap();
+        assert_eq!(authored.part_count(), exported.part_count());
+        assert_eq!(authored.rels().to_xml(), exported.rels().to_xml());
+        for part in authored.try_iter_parts() {
+            let part = part.unwrap();
+            let other = exported.get_part(part.partname()).unwrap();
+            assert!(part.blob() == other.blob(), "{name} {}", part.partname());
+            assert_eq!(part.rels().to_xml(), other.rels().to_xml());
+            assert_eq!(part.content_type(), other.content_type());
+        }
+        assert_eq!(
+            converted.report.findings(),
+            editable.report.findings(),
+            "{name}"
+        );
         let summary = summarize(&converted.output, FileFormat::Pptx);
         assert_eq!(summary.slides.len(), source.slide_count(), "{name}");
         for (slide, converted_slide) in source.slides().iter().zip(&summary.slides) {
+            // The fast slide projection inserts separators at run boundaries.
+            // Compare the actual text of each frame, including punctuation
+            // adjacent to a style change.
             assert_eq!(
-                common::normalize(&slide.text()),
-                converted_slide.text,
+                slide
+                    .texts()
+                    .iter()
+                    .map(|t| common::normalize(t.text()))
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>(),
+                converted_slide
+                    .text_frames
+                    .iter()
+                    .map(|frame| frame.0.clone())
+                    .collect::<Vec<_>>(),
                 "{name} slide {}",
                 slide.number()
             );
@@ -1216,4 +1256,68 @@ fn modern_and_legacy_comments_convert_in_a_stable_order() {
     for run in 2..=20 {
         assert!(convert_once() == expected, "PPT bytes changed on run {run}");
     }
+}
+
+#[cfg(feature = "odp")]
+#[test]
+fn legacy_text_and_notes_reopen_in_impress() {
+    for name in [
+        "405073.ppt",
+        "435894.ppt",
+        "549571.ppt",
+        "666436.ppt",
+        "922301.ppt",
+    ] {
+        let bytes = powerpoint95_fixture(name);
+        let source = litchi_ppt::powerpoint95::Presentation::from_bytes(&bytes).unwrap();
+        let converted = convert_ok(&bytes, FileFormat::Odp, name);
+        let reopened = litchi_odp::Package::from_bytes(&converted.output).unwrap();
+        let slides = reopened.slides().unwrap();
+        assert_eq!(slides.len(), source.slide_count());
+        for (before, after) in source.slides().iter().zip(slides) {
+            assert_eq!(
+                common::normalize(&before.text()),
+                common::normalize(&after.all_text()),
+                "{name} slide {}",
+                before.number()
+            );
+            assert_eq!(
+                common::normalize(&before.notes_text().unwrap_or_default()),
+                common::normalize(after.notes.as_deref().unwrap_or_default()),
+                "{name} notes {}",
+                before.number()
+            );
+        }
+        assert!(matches!(
+            convert(
+                &bytes,
+                FileFormat::Odp,
+                &Options::new().on_loss(OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}
+
+#[test]
+fn legacy_fonts_and_sizes_survive_pptx_publication() {
+    let converted = convert_ok(
+        &powerpoint95_fixture("435894.ppt"),
+        FileFormat::Pptx,
+        "PowerPoint 4.0",
+    );
+    let pptx = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read_slide_content(&pptx).unwrap();
+    let title = deck.slides[0].shapes[0].text.as_ref().unwrap();
+    let sizes: Vec<_> = title.paragraphs[0]
+        .runs
+        .iter()
+        .filter(|r| !r.line_break)
+        .map(|r| {
+            assert_eq!(r.props.latin.as_deref(), Some("Arial Black"));
+            r.props.size
+        })
+        .collect();
+    assert_eq!(sizes, [Some(4400), Some(3600)]);
+    assert!(converted.report.converted(Category::CharacterFormatting) >= 2);
 }
