@@ -1019,3 +1019,65 @@ fn a_cleared_tip_can_be_set_again_after_retained_skip_controls() {
         check(&open_bytes(bytes).unwrap(), LINK, "tooltip", "Été");
     }
 }
+
+#[test]
+fn visible_unicode_in_a_fallback_propagates_through_fields_and_alternates() {
+    for (inside, blocked) in [
+        (r"{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}", true),
+        (r"{\upr{X}{\*\ud Y\sect Z}}", true),
+        (
+            r"{\*\ud A{\field{\*\fldinst DATE}{\fldrslt B{\b\sect }C}}}",
+            true,
+        ),
+        (
+            r"{\field{\*\fldinst PAGE}{\fldrslt {\upr{X}{\*\ud Y\sect Z}}}}",
+            true,
+        ),
+        (
+            r"{\*\vendor{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}}",
+            false,
+        ),
+        (
+            r"{\field{\*\fldinst PAGE}{\fldrslt {\*\vendor{\*\ud A\sect B}}}}",
+            false,
+        ),
+        (
+            r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt A\sect B}}}",
+            false,
+        ),
+    ] {
+        for outer in [false, true] {
+            let inner = format!(r"{{\upr{{{{\*\ud {{\i {inside}}}}}}}{{\*\ud Safe}}}}");
+            let story = if outer {
+                format!(r"{{\field{{\*\fldinst PAGE}}{{\fldrslt {inner}}}}}")
+            } else {
+                inner
+            };
+            let input = format!(
+                r"{{\rtf1\ansi\sectd\cols2\pard A{story}B\par\sect\sectd\cols4\pard Tail\par}}"
+            );
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            let result = file.set(
+                SECTION,
+                Props::new().with(Key::wire("columns.separator"), true),
+            );
+            if blocked {
+                assert_eq!(
+                    result.unwrap_err().code(),
+                    litchi_ops::Code::UnsupportedCapability
+                );
+                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+            } else {
+                let bytes = result.unwrap().to_bytes().unwrap();
+                assert!(std::str::from_utf8(&bytes).unwrap().contains(&story));
+            }
+            let independent = file
+                .set("/section[2]", Props::new().with(Key::wire("columns"), 5))
+                .unwrap();
+            assert_eq!(
+                independent.to_bytes().unwrap(),
+                input.replace(r"\cols4", r"\cols5").as_bytes()
+            );
+        }
+    }
+}

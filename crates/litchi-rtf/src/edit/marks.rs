@@ -1137,13 +1137,14 @@ struct SectionControl<'s> {
     grouped: bool,
 }
 
-/// Fields have one visible substory. A break in the displayed result
-/// can affect the reader's layout even without a native body break.
+/// Displayed fields and Unicode alternatives can affect layout without
+/// adding a native body section. Track their descendants as displayed
+/// until the group ends or a separate destination takes over.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SectionScope {
     Body,
     Field,
-    Result,
+    Displayed,
     // Not a source of section properties or body ordinals. Writer can
     // nevertheless honor a bare section break in an ANSI fallback.
     Fallback,
@@ -1158,27 +1159,26 @@ impl SectionScope {
             Self::Field => {
                 let word = after.strip_prefix(br"\*").unwrap_or(after);
                 if control_name(word) == b"fldrslt" {
-                    Self::Result
+                    Self::Displayed
                 } else {
                     Self::Separate
                 }
             },
-            // Writer honors a Unicode destination even in a formatting
-            // group inside the ANSI fallback. It remains a layout hazard,
-            // never a source of native section ordinals or properties.
+            // A ud nested in an ANSI fallback resumes displayed content,
+            // including fields and alternates below it.
             Self::Fallback
                 if after
                     .strip_prefix(br"\*")
                     .is_some_and(|word| control_name(word.trim_ascii_start()) == b"ud") =>
             {
-                Self::Fallback
+                Self::Displayed
             },
             Self::Fallback => match control_name(after) {
                 b"upr" | b"shprslt" | b"dptxbxtext" => Self::Separate,
                 _ if super::producer_paragraphs::opens_destination(after) => Self::Separate,
                 _ => Self::Fallback,
             },
-            Self::Body | Self::Result => match control_name(after) {
+            Self::Body | Self::Displayed => match control_name(after) {
                 b"field" => Self::Field,
                 b"shprslt" | b"dptxbxtext" => Self::Separate,
                 _ if super::producer_paragraphs::opens_destination(after) => Self::Separate,
@@ -1220,12 +1220,12 @@ impl<'s> SectionSource<'s> {
                     );
                     let scope = if alternate
                         && fallback
-                        && matches!(parent, SectionScope::Body | SectionScope::Result)
+                        && matches!(parent, SectionScope::Body | SectionScope::Displayed)
                     {
                         SectionScope::Fallback.child(after)
                     } else if alternate && (fallback || !unicode) {
                         SectionScope::Separate
-                    } else if unicode && (alternate || parent == SectionScope::Result) {
+                    } else if unicode && (alternate || parent == SectionScope::Displayed) {
                         // Writer also displays a standalone ud group inside
                         // a result even if the producer omitted its upr.
                         parent
@@ -1238,7 +1238,7 @@ impl<'s> SectionSource<'s> {
                     destinations.pop();
                 },
                 Token::Control(ControlWord::Section)
-                    if matches!(parent, SectionScope::Result | SectionScope::Fallback) =>
+                    if matches!(parent, SectionScope::Displayed | SectionScope::Fallback) =>
                 {
                     out.unprojected_breaks.push(span.start);
                 },
