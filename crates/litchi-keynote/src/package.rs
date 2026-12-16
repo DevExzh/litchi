@@ -7,6 +7,7 @@
 mod blank_layout;
 pub(crate) use blank_layout::{FreshError, FreshSettings};
 mod chart_axis_support;
+mod drawable_projection;
 pub(crate) mod edit;
 mod identity;
 pub(crate) mod image_adjustments;

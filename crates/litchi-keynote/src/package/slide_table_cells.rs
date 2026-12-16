@@ -13,14 +13,14 @@ use std::fmt;
 use std::fmt::Write as _;
 
 use litchi_core::Position;
+use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
 use litchi_iwa_common::table::model::{Cell, Dimensions};
 use litchi_iwa_common::table::read::{
     CellComment, Comment, CommentAuthor, CommentReply, TableRead,
 };
-use litchi_iwa_common::wire::{WireDescent, WireView, preflight_wire_tree};
-use litchi_iwa_common::{WireLimits, decode_varint_from_bytes};
+use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_core::RawMessage;
 use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 use litchi_iwa_protos::{annotation_author_codec, comment_storage_codec, numbers_formula_codec};
@@ -1636,7 +1636,10 @@ fn preflight_rich_text_payload(
                     ));
                 }
                 field.validate_canonical_framing()?;
-                storage_identifier = Some(parse_local_reference(field.payload(), limits)?);
+                storage_identifier = Some(super::drawable_projection::local_reference(
+                    field.payload(),
+                    limits,
+                )?);
             },
             3 => {
                 if has_cell_owner || field.wire_type() != 2 {
@@ -1656,36 +1659,6 @@ fn preflight_rich_text_payload(
         return Err(Error::InvalidSource);
     }
     Ok((storage_identifier.ok_or(Error::InvalidSource)?, report))
-}
-
-fn parse_local_reference(
-    source: &[u8],
-    limits: WireLimits,
-) -> Result<u64, litchi_iwa_common::Error> {
-    let view = WireView::parse(source, limits)
-        .map_err(|_| litchi_iwa_common::Error::InvalidFormat("invalid local reference".into()))?;
-    let mut identifier = None;
-    for field in view.fields() {
-        if field.number() != 1 || field.wire_type() != 0 || identifier.is_some() {
-            return Err(litchi_iwa_common::Error::InvalidFormat(
-                "invalid local reference".into(),
-            ));
-        }
-        field.validate_canonical_framing().map_err(|_| {
-            litchi_iwa_common::Error::InvalidFormat("invalid local reference".into())
-        })?;
-        let (value, length) = decode_varint_from_bytes(field.payload()).map_err(|_| {
-            litchi_iwa_common::Error::InvalidFormat("invalid local reference".into())
-        })?;
-        if length != field.payload().len() || value == 0 {
-            return Err(litchi_iwa_common::Error::InvalidFormat(
-                "invalid local reference".into(),
-            ));
-        }
-        identifier = Some(value);
-    }
-    identifier
-        .ok_or_else(|| litchi_iwa_common::Error::InvalidFormat("invalid local reference".into()))
 }
 
 impl Package {
@@ -2165,6 +2138,13 @@ mod tests {
         assert_eq!(names.len(), 1);
         assert_eq!(names[0].name.as_ref(), "Table 1");
         assert_ne!(names[0].table_info_identifier, 0);
+    }
+
+    #[test]
+    fn rich_text_accepts_local_storage_with_optional_fields() {
+        let source = [10, 6, 8, 7, 24, 0, 32, 1, 26, 1, 0];
+        let (id, _) = preflight_rich_text_payload(&source, WireLimits::default()).unwrap();
+        assert_eq!(id, 7);
     }
 
     #[test]

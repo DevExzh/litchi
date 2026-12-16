@@ -1303,8 +1303,8 @@ pub(super) fn rooted_tables(
             unique_message(slide_object, SLIDE_MESSAGE_TYPE, budget)?;
         let limits = budget.residual(package)?;
         let owned =
-            repeated_references(slide_payload, SLIDE_OWNED_DRAWABLES_FIELD, limits, budget)?;
-        let z_order = repeated_references(slide_payload, SLIDE_Z_ORDER_FIELD, limits, budget)?;
+            discovery_references(slide_payload, SLIDE_OWNED_DRAWABLES_FIELD, limits, budget)?;
+        let z_order = discovery_references(slide_payload, SLIDE_Z_ORDER_FIELD, limits, budget)?;
         budget.references(
             owned
                 .len()
@@ -1411,8 +1411,8 @@ pub(super) fn rooted_tables(
             }
             let (info_message_index, info_payload) =
                 unique_message(info_object, TABLE_INFO_MESSAGE_TYPE, budget)?;
-            let info = decode_table_info(info_payload, package, budget)?;
-            if table_parent(info_payload, limits, budget)? != parent {
+            let info = decode_table_info_for_read(info_payload, package, budget)?;
+            if info.parent().map(|id| id.get()) != Some(parent) {
                 return Err(Error::InvalidSource);
             }
             let model_identifier = info.table_model().identifier().get();
@@ -6086,6 +6086,25 @@ fn repeated_references(
     limits: WireLimits,
     budget: &mut Budget,
 ) -> Result<Vec<u64>> {
+    decode_references(payload, number, limits, budget, SlideMetadata::EditTarget)
+}
+
+fn discovery_references(
+    payload: &[u8],
+    number: u32,
+    limits: WireLimits,
+    budget: &mut Budget,
+) -> Result<Vec<u64>> {
+    decode_references(payload, number, limits, budget, SlideMetadata::Discovery)
+}
+
+fn decode_references(
+    payload: &[u8],
+    number: u32,
+    limits: WireLimits,
+    budget: &mut Budget,
+    usage: SlideMetadata,
+) -> Result<Vec<u64>> {
     budget.input(payload.len())?;
     let fields = WireView::parse(payload, limits).map_err(|_| Error::Wire)?;
     let all_fields = fields.fields().count();
@@ -6108,7 +6127,15 @@ fn repeated_references(
         if field.wire_type() != 2 {
             return Err(Error::InvalidSource);
         }
-        values.push(strict_reference(field.payload(), limits, budget)?);
+        let id = match usage {
+            SlideMetadata::Discovery => {
+                budget.work(field.payload().len())?;
+                super::drawable_projection::local_reference(field.payload(), limits)
+                    .map_err(|_| Error::InvalidSource)?
+            },
+            SlideMetadata::EditTarget => strict_reference(field.payload(), limits, budget)?,
+        };
+        values.push(id);
     }
     Ok(values)
 }
@@ -6383,6 +6410,23 @@ fn decode_table_info(
     package: &Package,
     budget: &mut Budget,
 ) -> Result<table_info_codec::TableInfoSnapshot> {
+    decode_info(payload, package, budget, SlideMetadata::EditTarget)
+}
+
+fn decode_table_info_for_read(
+    payload: &[u8],
+    package: &Package,
+    budget: &mut Budget,
+) -> Result<table_info_codec::TableInfoSnapshot> {
+    decode_info(payload, package, budget, SlideMetadata::Discovery)
+}
+
+fn decode_info(
+    payload: &[u8],
+    package: &Package,
+    budget: &mut Budget,
+    usage: SlideMetadata,
+) -> Result<table_info_codec::TableInfoSnapshot> {
     let limits = budget.residual(package)?;
     budget.input(payload.len())?;
     let options = table_info_codec::DecodeOptions::new(
@@ -6395,8 +6439,13 @@ fn decode_table_info(
     .with_max_allocations(budget.remaining_allocations()?)
     .with_max_retained_bytes(budget.remaining_retained()?)
     .with_max_scratch_bytes(budget.remaining_scratch()?);
-    let snapshot =
-        table_info_codec::decode_table_info(payload, options).map_err(|_| Error::Codec)?;
+    let snapshot = match usage {
+        SlideMetadata::Discovery => {
+            table_info_codec::decode_table_info_with_parent(payload, options)
+        },
+        SlideMetadata::EditTarget => table_info_codec::decode_table_info(payload, options),
+    }
+    .map_err(|_| Error::Codec)?;
     let view = WireView::parse(payload, limits).map_err(|_| Error::Wire)?;
     budget.fields(view.fields().count())?;
     budget.work(payload.len())?;

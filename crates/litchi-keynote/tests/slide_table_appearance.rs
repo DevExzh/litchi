@@ -1763,6 +1763,43 @@ const NATIVE_CELLS: &[u8] =
     include_bytes!("../../../test-data/iwork/keynote/slide-table-read-native.key");
 
 #[test]
+fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> TestResult {
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    let slide = rewrite_object_message(
+        NATIVE_CELLS,
+        "Index/Slide-2652150.iwa",
+        2_652_150,
+        |message| {
+            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            payload.owned_drawables.last_mut().unwrap().deprecated_type = Some(6000);
+            payload
+                .drawables_z_order
+                .last_mut()
+                .unwrap()
+                .deprecated_is_external = Some(false);
+            message.data = payload.encode_to_vec();
+            Ok(())
+        },
+    )?;
+    let bytes = rewrite_object_message(&slide, MODEL_MEMBER, 2_653_181, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.super_.parent.as_mut().unwrap().deprecated_is_external = Some(false);
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&bytes)?;
+    assert_eq!(package.text()?, expected);
+    assert_eq!(exact_bytes(&package)?, bytes);
+    // Editing still requires the canonical one-field reference.
+    assert!(
+        package
+            .edit_slide_table_name(0usize, TableSelector::index(0))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn slide_text_accepts_independent_reference_declarations_but_checks_ownership() -> TestResult {
     let member = "Index/Slide-2652150.iwa";
     let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
