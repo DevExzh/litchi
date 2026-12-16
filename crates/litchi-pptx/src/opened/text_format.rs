@@ -24,6 +24,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use quick_xml::name::NamespaceResolver;
 
+use super::expanded;
 use crate::table::{CellBorder, CellEdge};
 use crate::{Error, Result};
 
@@ -2832,21 +2833,27 @@ fn rewrite_scoped_paragraph(
         } else {
             template
         };
-        let lines = text.split('\n').count();
-        let copies = lines - 1
-            + text
-                .split('\n')
-                .filter(|line| !line.trim_end_matches('\r').is_empty())
-                .count();
-        repeatable_template(&template, scope, &prefix, copies)?;
+        let lines: Vec<&str> = text_lines(text).collect();
+        let copies = lines.len() - 1 + lines.iter().filter(|line| !line.is_empty()).count();
+        // The first copy keeps the template's comments and processing
+        // instructions; the others leave them out.
+        let notes = repeatable_template(&template, scope, &prefix, copies)?;
+        let later = expanded::without(&template, &notes);
         let mut runs = Vec::new();
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                runs.extend_from_slice(&new_break(&prefix, &template));
+        let mut first = true;
+        let copy = |first: &mut bool| -> &[u8] {
+            if std::mem::take(first) {
+                &template
+            } else {
+                &later
             }
-            let line = line.strip_suffix('\r').unwrap_or(line);
+        };
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 {
+                runs.extend_from_slice(&new_break(&prefix, copy(&mut first)));
+            }
             if !line.is_empty() {
-                runs.extend_from_slice(&new_run(&prefix, &template, line)?);
+                runs.extend_from_slice(&new_run(&prefix, copy(&mut first), line)?);
             }
         }
         let run_nodes: Vec<&Node> = kids
@@ -2918,27 +2925,61 @@ fn rewrite_scoped_paragraph(
 
 /// Refuse to write the run template `template` `copies` times when its
 /// markup holds an extension, an identity or other content that may occur
-/// only once, as a split refuses to repeat it.
+/// only once, as a split refuses to repeat it. Returns the ranges of the
+/// comments and processing instructions only the first copy keeps.
 fn repeatable_template(
     template: &[u8],
     scope: Option<&NamespaceResolver>,
     prefix: &[u8],
     copies: usize,
-) -> Result<()> {
+) -> Result<Vec<Range<usize>>> {
     if copies < 2 || template.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let node = root(template)?;
-    guard::repeatable(template, &node, scope, prefix, true)
-        .map(drop)
-        .map_err(|_| {
-            Error::refused(
+    guard::repeatable(template, &node, scope, prefix, true).map_err(|_| {
+        Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "set_text_properties",
+            "text with several lines repeats the formatting of the replaced run, which \
+                 holds an extension, an identity or other content that may occur only once",
+        )
+    })
+}
+
+const DML_NAMESPACE: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const STRICT_DML_NAMESPACE: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+
+/// The lines of replacement text, each without the one carriage return
+/// that may end it. Counting copies and writing runs read the same lines.
+fn text_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+}
+
+/// The paragraph properties and end-of-paragraph mark for every new
+/// paragraph after the first: refused when they hold an identity, which
+/// may occur once, and without the comments and processing instructions
+/// the first copy keeps.
+fn repeated_paragraph_template(ppr: &[u8], end: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut out = Vec::with_capacity(2);
+    for template in [ppr, end] {
+        if expanded::holds_identity(template)? {
+            return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "set_text_properties",
-                "text with several lines repeats the formatting of the replaced run, which \
-                 holds an extension, an identity or other content that may occur only once",
-            )
-        })
+                "text with several lines repeats paragraph properties that hold an identity, \
+                 which may occur only once",
+            ));
+        }
+        out.push(expanded::without(
+            template,
+            &expanded::markup_notes(template)?,
+        ));
+    }
+    let end = out.pop().unwrap_or_default();
+    let ppr = out.pop().unwrap_or_default();
+    Ok((ppr, end))
 }
 
 /// Expand a self-closing parent before inserting new children.
@@ -3805,7 +3846,22 @@ fn rewrite_body_text(
         .iter()
         .find(|kid| kid.local(body) == b"p")
         .or_else(|| child(body, &kids, b"bodyPr"));
-    let (ppr, rpr, end) = match paragraphs.first() {
+    let sibling = DrawingSibling::new(body, template, properties.strict);
+    let prefix = sibling.prefix;
+    let p = qualified(prefix, "p");
+    // The scope of the body's content, and of a new paragraph's: the
+    // templates move into that paragraph and keep their expanded names.
+    let body_scope = match scope.as_deref() {
+        Some(scope) => scope.clone(),
+        None => expanded::inside(
+            &body[node.span.start..node.open_end],
+            &NamespaceResolver::default(),
+        )?,
+    };
+    let shell = sibling.bind([b"<", p.as_slice(), b"></", p.as_slice(), b">"].concat())?;
+    let open_end = expanded::start_tag_end(&shell)?;
+    let new_scope = expanded::inside(&shell[..open_end], &body_scope)?;
+    let (ppr, rpr, end, source) = match paragraphs.first() {
         Some(first) => {
             let paragraph = &body[first.span.clone()];
             let local = root(paragraph)?;
@@ -3818,60 +3874,58 @@ fn rewrite_body_text(
             } else {
                 paragraph_children(paragraph, &local)?
             };
-            // The templates move out of their paragraph, which may declare
-            // the namespace they are bound through. New paragraphs repeat
-            // the declarations of the sibling template, so templates taken
-            // from that paragraph need none of their own.
-            let tag = &paragraph[local.span.start..local.open_end];
-            let moved = template.is_none_or(|template| template.span != first.span);
-            let inherit = |fragment: Vec<u8>| -> Result<Vec<u8>> {
-                if moved && !fragment.is_empty() {
-                    inherit_declarations(tag, fragment)
-                } else {
-                    Ok(fragment)
-                }
-            };
             let ppr = match child(paragraph, &first_kids, b"pPr") {
-                Some(ppr) => inherit(paragraph[ppr.span.clone()].to_vec())?,
+                Some(ppr) => paragraph[ppr.span.clone()].to_vec(),
                 None => Vec::new(),
             };
-            let rpr = inherit(first_run_properties(
-                paragraph,
-                &first_kids,
-                inner_scope.as_deref(),
-                plain,
-            )?)?;
+            let rpr = first_run_properties(paragraph, &first_kids, inner_scope.as_deref(), plain)?;
             let end = match child(paragraph, &first_kids, b"endParaRPr") {
-                Some(end) => inherit(paragraph[end.span.clone()].to_vec())?,
+                Some(end) => paragraph[end.span.clone()].to_vec(),
                 None => Vec::new(),
             };
-            (ppr, rpr, end)
+            let source =
+                expanded::inside(&paragraph[local.span.start..local.open_end], &body_scope)?;
+            (ppr, rpr, end, source)
         },
-        None => (Vec::new(), Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), Vec::new(), body_scope.clone()),
     };
-    let sibling = DrawingSibling::new(body, template, properties.strict);
-    let prefix = sibling.prefix;
-    let p = qualified(prefix, "p");
-    let copies = text
-        .split('\n')
-        .filter(|line| !line.trim_end_matches('\r').is_empty())
-        .count();
-    repeatable_template(&rpr, scope.as_deref(), prefix, copies)?;
+    // The templates move out of their paragraph into a new one, which may
+    // bind their prefixes differently: each declares what it needs.
+    const OPERATION: &str = "set_text_properties";
+    let moved_ppr = expanded::relocate(&ppr, &source, &new_scope, OPERATION)?;
+    let moved_rpr = expanded::relocate(&rpr, &source, &new_scope, OPERATION)?;
+    let moved_end = expanded::relocate(&end, &source, &new_scope, OPERATION)?;
+    let lines: Vec<&str> = text_lines(text).collect();
+    let copies = lines.iter().filter(|line| !line.is_empty()).count();
+    let run_notes = repeatable_template(&moved_rpr, scope.as_deref(), prefix, copies)?;
+    let later_rpr = expanded::without(&moved_rpr, &run_notes);
+    let (later_ppr, later_end) = if lines.len() > 1 {
+        repeated_paragraph_template(&moved_ppr, &moved_end)?
+    } else {
+        (moved_ppr.clone(), moved_end.clone())
+    };
+    let drawing = |name: &expanded::Name| {
+        name.in_space(DML_NAMESPACE.as_bytes()) || name.in_space(STRICT_DML_NAMESPACE.as_bytes())
+    };
+    let sources: [(&[u8], &NamespaceResolver); 3] =
+        [(&ppr, &source), (&rpr, &source), (&end, &source)];
     let mut generated = Vec::new();
-    for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        let mut paragraph = b"<".to_vec();
-        paragraph.extend_from_slice(&p);
-        paragraph.push(b'>');
-        paragraph.extend_from_slice(&ppr);
+    let mut first_run = true;
+    for (index, line) in lines.iter().enumerate() {
+        let (ppr, end) = if index == 0 {
+            (&moved_ppr, &moved_end)
+        } else {
+            (&later_ppr, &later_end)
+        };
+        let mut paragraph = shell[..open_end].to_vec();
+        paragraph.extend_from_slice(ppr);
         if !line.is_empty() {
-            paragraph.extend_from_slice(&new_run(prefix, &rpr, line)?);
+            let rpr = if first_run { &moved_rpr } else { &later_rpr };
+            first_run = false;
+            paragraph.extend_from_slice(&new_run(prefix, rpr, line)?);
         }
-        paragraph.extend_from_slice(&end);
-        paragraph.extend_from_slice(b"</");
-        paragraph.extend_from_slice(&p);
-        paragraph.push(b'>');
-        let paragraph = sibling.bind(paragraph)?;
+        paragraph.extend_from_slice(end);
+        paragraph.extend_from_slice(&shell[open_end..]);
         let paragraph = if properties.has_run_properties() || properties.has_paragraph_properties()
         {
             let formatting = TextProperties {
@@ -3887,6 +3941,17 @@ fn rewrite_body_text(
         };
         generated.extend_from_slice(&paragraph);
     }
+    // The written paragraphs are read again: their names other than
+    // DrawingML's are those of the templates they hold, in the same
+    // namespaces.
+    let written = if first_run {
+        &sources[..1]
+    } else {
+        &sources[..2]
+    };
+    let mut kept: Vec<(&[u8], &NamespaceResolver)> = written.to_vec();
+    kept.push(sources[2]);
+    expanded::keeps_sources(&generated, &body_scope, &kept, &drawing, OPERATION)?;
     let mut splices = Splices::new();
     match (paragraphs.first(), paragraphs.last()) {
         (Some(first), Some(last)) => splices.replace(first.span.start..last.span.end, generated),

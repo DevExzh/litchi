@@ -12,6 +12,7 @@ mod chunks;
 pub(crate) mod copy_plan;
 pub(crate) mod cross_copy_plan;
 mod enclosed_removal;
+pub(crate) mod expanded;
 mod geometry;
 mod group_bounds;
 mod insert;

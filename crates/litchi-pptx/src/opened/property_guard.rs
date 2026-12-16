@@ -487,6 +487,12 @@ fn markup_gap(xml: &[u8], gap: Range<usize>, once: &mut Vec<Range<usize>>) -> Re
             at += 1;
             continue;
         }
+        // Whitespace spelled as a character reference or in a character
+        // data section is still whitespace.
+        if let Some(length) = whitespace_reference(rest).or_else(|| whitespace_section(rest)) {
+            at += length;
+            continue;
+        }
         let (open, close): (&[u8], &[u8]) = if rest.starts_with(b"<!--") {
             (b"<!--", b"-->")
         } else if rest.starts_with(b"<?") {
@@ -501,6 +507,34 @@ fn markup_gap(xml: &[u8], gap: Range<usize>, once: &mut Vec<Range<usize>>) -> Re
         at += end;
     }
     Ok(())
+}
+
+/// The length of the character reference `xml` starts with, when it
+/// names XML whitespace (a space, tab, line feed or carriage return).
+fn whitespace_reference(xml: &[u8]) -> Option<usize> {
+    let rest = xml.strip_prefix(b"&#")?;
+    let (digits, radix, skip) = match rest.strip_prefix(b"x") {
+        Some(hex) => (hex, 16, 3),
+        None => (rest, 10, 2),
+    };
+    let end = memchr::memchr(b';', digits)?;
+    let text = std::str::from_utf8(&digits[..end]).ok()?;
+    if text.is_empty() || text.len() > 8 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(text, radix).ok()?;
+    matches!(value, 0x9 | 0xA | 0xD | 0x20).then_some(skip + end + 1)
+}
+
+/// The length of the character data section `xml` starts with, when it
+/// holds only XML whitespace.
+fn whitespace_section(xml: &[u8]) -> Option<usize> {
+    let rest = xml.strip_prefix(b"<![CDATA[")?;
+    let end = memchr::memmem::find(rest, b"]]>")?;
+    rest[..end]
+        .iter()
+        .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+        .then_some(b"<![CDATA[".len() + end + 3)
 }
 
 /// Whether `node`'s start tag holds only namespace declarations.

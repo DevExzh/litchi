@@ -1,0 +1,591 @@
+//! Expanded names of markup an edit moves, copies or writes again.
+//!
+//! A fragment taken from one place in a part and written at another keeps
+//! the meaning of its element and attribute names only when every prefix
+//! it uses names the same namespace at both places. [`relocate`] declares
+//! on the fragment's root exactly the prefixes whose binding differs, and
+//! [`same_names`] re-reads written markup and compares its expanded names
+//! with the source's. Any difference is a refusal, never a success.
+
+use std::collections::BTreeSet;
+
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
+
+use crate::{Error, Result};
+
+const XML_NAMESPACE: &[u8] = b"http://www.w3.org/XML/1998/namespace";
+
+/// The namespace of a name: none for an unprefixed attribute or an
+/// unbound default namespace, a decoded URI, or a prefix no declaration
+/// binds, which compares by its spelling.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Space {
+    None,
+    Uri(Vec<u8>),
+    Unknown(Vec<u8>),
+}
+
+/// The expanded name of an element or attribute.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Name {
+    pub(crate) attribute: bool,
+    pub(crate) space: Space,
+    pub(crate) local: Vec<u8>,
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let marker = if self.attribute { "@" } else { "" };
+        let local = String::from_utf8_lossy(&self.local);
+        match &self.space {
+            Space::None => write!(formatter, "{marker}{local}"),
+            Space::Uri(uri) => write!(
+                formatter,
+                "{marker}{{{}}}{local}",
+                String::from_utf8_lossy(uri)
+            ),
+            Space::Unknown(prefix) => {
+                write!(
+                    formatter,
+                    "{marker}{}?:{local}",
+                    String::from_utf8_lossy(prefix)
+                )
+            },
+        }
+    }
+}
+
+impl Name {
+    /// Whether the name is in `namespace` (a decoded URI).
+    pub(crate) fn in_space(&self, namespace: &[u8]) -> bool {
+        matches!(&self.space, Space::Uri(uri) if uri == namespace)
+    }
+}
+
+/// A refusal for an edit whose written markup would change the namespace
+/// of an element or attribute it keeps.
+pub(crate) fn changed(operation: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        operation,
+        "the edit would change the namespace of an element or attribute it keeps",
+    )
+}
+
+fn malformed() -> Error {
+    Error::Invalid("markup moved by an edit is malformed".into())
+}
+
+fn is_declaration(key: &[u8]) -> bool {
+    key == b"xmlns" || key.starts_with(b"xmlns:")
+}
+
+fn space(resolved: ResolveResult<'_>, decoder: quick_xml::encoding::Decoder) -> Result<Space> {
+    Ok(match resolved {
+        ResolveResult::Bound(Namespace(uri)) => {
+            if uri.contains(&b'&') {
+                let decoded = litchi_opc::xml_namespace::decoded_uri(uri, decoder)
+                    .map_err(|error| Error::Xml(error.to_string()))?;
+                Space::Uri(decoded.as_bytes().to_vec())
+            } else {
+                Space::Uri(uri.to_vec())
+            }
+        },
+        ResolveResult::Unbound => Space::None,
+        ResolveResult::Unknown(prefix) => {
+            if prefix == b"xml" {
+                Space::Uri(XML_NAMESPACE.to_vec())
+            } else {
+                Space::Unknown(prefix)
+            }
+        },
+    })
+}
+
+fn push_names(
+    tag: &BytesStart<'_>,
+    scope: &NamespaceResolver,
+    decoder: quick_xml::encoding::Decoder,
+    out: &mut Vec<Name>,
+) -> Result<()> {
+    let (resolved, local) = scope.resolve_element(tag.name());
+    out.push(Name {
+        attribute: false,
+        space: space(resolved, decoder)?,
+        local: local.as_ref().to_vec(),
+    });
+    for attribute in tag.checked_attributes() {
+        let attribute = attribute.map_err(|_| malformed())?;
+        if is_declaration(attribute.key.as_ref()) {
+            continue;
+        }
+        let (resolved, local) = scope.resolve_attribute(attribute.key);
+        out.push(Name {
+            attribute: true,
+            space: space(resolved, decoder)?,
+            local: local.as_ref().to_vec(),
+        });
+    }
+    Ok(())
+}
+
+/// The expanded names of every element and attribute of `fragment`, in
+/// document order, with `scope` in effect at its start. Namespace
+/// declarations are not names.
+pub(crate) fn names(fragment: &[u8], scope: &NamespaceResolver) -> Result<Vec<Name>> {
+    let mut reader = Reader::from_reader(fragment);
+    reader.config_mut().check_end_names = true;
+    let decoder = reader.decoder();
+    let mut scope = scope.clone();
+    let mut out = Vec::new();
+    loop {
+        match reader.read_event().map_err(|_| malformed())? {
+            Event::Start(tag) => {
+                scope.push(&tag).map_err(|_| malformed())?;
+                push_names(&tag, &scope, decoder, &mut out)?;
+            },
+            Event::Empty(tag) => {
+                scope.push(&tag).map_err(|_| malformed())?;
+                push_names(&tag, &scope, decoder, &mut out)?;
+                scope.pop();
+            },
+            Event::End(_) => scope.pop(),
+            Event::Eof => return Ok(out),
+            _ => {},
+        }
+    }
+}
+
+/// The prefixes `fragment` uses where no declaration inside it binds them:
+/// `None` stands for the default namespace of an unprefixed element.
+fn outer_prefixes(fragment: &[u8]) -> Result<BTreeSet<Option<Vec<u8>>>> {
+    fn prefix(name: &[u8]) -> Option<&[u8]> {
+        name.iter()
+            .position(|&byte| byte == b':')
+            .map(|colon| &name[..colon])
+    }
+    fn declared(levels: &[Vec<Option<Vec<u8>>>], wanted: Option<&[u8]>) -> bool {
+        levels
+            .iter()
+            .flatten()
+            .any(|prefix| prefix.as_deref() == wanted)
+    }
+    fn visit(
+        tag: &BytesStart<'_>,
+        levels: &mut Vec<Vec<Option<Vec<u8>>>>,
+        used: &mut BTreeSet<Option<Vec<u8>>>,
+    ) -> Result<()> {
+        let mut level = Vec::new();
+        let mut keys = Vec::new();
+        for attribute in tag.checked_attributes() {
+            let attribute = attribute.map_err(|_| malformed())?;
+            let key = attribute.key.as_ref();
+            if key == b"xmlns" {
+                level.push(None);
+            } else if let Some(name) = key.strip_prefix(b"xmlns:") {
+                level.push(Some(name.to_vec()));
+            } else if let Some(prefix) = prefix(key) {
+                keys.push(prefix.to_vec());
+            }
+        }
+        levels.push(level);
+        let element = prefix(tag.name().as_ref()).map(<[u8]>::to_vec);
+        if !declared(levels, element.as_deref()) {
+            used.insert(element);
+        }
+        for key in keys {
+            if key != b"xml" && !declared(levels, Some(&key)) {
+                used.insert(Some(key));
+            }
+        }
+        Ok(())
+    }
+    let mut reader = Reader::from_reader(fragment);
+    reader.config_mut().check_end_names = true;
+    let mut levels: Vec<Vec<Option<Vec<u8>>>> = Vec::new();
+    let mut used = BTreeSet::new();
+    loop {
+        match reader.read_event().map_err(|_| malformed())? {
+            Event::Start(tag) => visit(&tag, &mut levels, &mut used)?,
+            Event::Empty(tag) => {
+                visit(&tag, &mut levels, &mut used)?;
+                levels.pop();
+            },
+            Event::End(_) => {
+                levels.pop();
+            },
+            Event::Eof => return Ok(used),
+            _ => {},
+        }
+    }
+}
+
+/// `fragment`, taken where `from` is in scope, for writing where `to` is:
+/// its root declares, as spelled in the source, every prefix it uses whose
+/// binding differs at the new place. The result is checked with
+/// [`same_names`]; a prefix the source leaves unbound but the new place
+/// binds cannot be undeclared, and refuses the edit.
+pub(crate) fn relocate(
+    fragment: &[u8],
+    from: &NamespaceResolver,
+    to: &NamespaceResolver,
+    operation: &'static str,
+) -> Result<Vec<u8>> {
+    if fragment.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut additions = Vec::new();
+    for prefix in outer_prefixes(fragment)? {
+        // A prefix is resolved through a name that carries it.
+        let qualified = prefix
+            .as_deref()
+            .map(|prefix| [prefix, b":x".as_slice()].concat());
+        let wanted = qualified
+            .as_deref()
+            .and_then(|name| quick_xml::name::QName(name).prefix());
+        let source = from.resolve_prefix(wanted, true);
+        let target = to.resolve_prefix(wanted, true);
+        if source == target {
+            continue;
+        }
+        let key: Vec<u8> = match &prefix {
+            Some(prefix) => [b"xmlns:".as_slice(), prefix].concat(),
+            None => b"xmlns".to_vec(),
+        };
+        let raw: &[u8] = match &source {
+            ResolveResult::Bound(Namespace(raw)) => raw,
+            // An unbound default namespace is declared empty.
+            ResolveResult::Unbound if prefix.is_none() => b"",
+            _ => return Err(changed(operation)),
+        };
+        let quote = if raw.contains(&b'"') { b'\'' } else { b'"' };
+        additions.push(b' ');
+        additions.extend_from_slice(&key);
+        additions.push(b'=');
+        additions.push(quote);
+        additions.extend_from_slice(raw);
+        additions.push(quote);
+    }
+    let mut out = fragment.to_vec();
+    if !additions.is_empty() {
+        let mut reader = Reader::from_reader(fragment);
+        let (Event::Start(tag) | Event::Empty(tag)) =
+            reader.read_event().map_err(|_| malformed())?
+        else {
+            return Err(malformed());
+        };
+        let at = fragment
+            .iter()
+            .position(|&byte| byte == b'<')
+            .ok_or_else(malformed)?
+            + 1
+            + tag.name().as_ref().len();
+        out.splice(at..at, additions);
+    }
+    same_names(fragment, from, &out, to, operation)?;
+    Ok(out)
+}
+
+/// Check that `written`, read where `to` is in scope, has the expanded
+/// names `source` has where `from` is.
+pub(crate) fn same_names(
+    source: &[u8],
+    from: &NamespaceResolver,
+    written: &[u8],
+    to: &NamespaceResolver,
+    operation: &'static str,
+) -> Result<()> {
+    if names(source, from)? == names(written, to)? {
+        Ok(())
+    } else {
+        Err(changed(operation))
+    }
+}
+
+/// Check that markup generated around moved templates keeps their names:
+/// every name of `written` (read where `to` is in scope) is in a namespace
+/// `generated` admits or is a name of one of `sources`, and every name of
+/// the sources that `generated` does not admit is still written.
+pub(crate) fn keeps_sources(
+    written: &[u8],
+    to: &NamespaceResolver,
+    sources: &[(&[u8], &NamespaceResolver)],
+    generated: &dyn Fn(&Name) -> bool,
+    operation: &'static str,
+) -> Result<()> {
+    let mut kept = BTreeSet::new();
+    for (source, from) in sources {
+        if !source.is_empty() {
+            kept.extend(names(source, from)?);
+        }
+    }
+    let written: BTreeSet<Name> = names(written, to)?.into_iter().collect();
+    let free = |name: &Name| generated(name) || (name.attribute && name.space == Space::None);
+    let stray = written
+        .iter()
+        .any(|name| !free(name) && !kept.contains(name));
+    let lost = kept
+        .iter()
+        .any(|name| !free(name) && !written.contains(name));
+    if stray || lost {
+        return Err(changed(operation));
+    }
+    Ok(())
+}
+
+/// The scopes in effect at each of `positions` in `xml`, in their order:
+/// each position is the start of a node or the start of an end tag. One
+/// pass serves every position.
+pub(crate) fn scopes_at(xml: &[u8], positions: &[usize]) -> Result<Vec<NamespaceResolver>> {
+    let mut order: Vec<usize> = (0..positions.len()).collect();
+    order.sort_by_key(|&index| positions[index]);
+    let mut out = vec![NamespaceResolver::default(); positions.len()];
+    let mut next = order.into_iter().peekable();
+    let mut reader = Reader::from_reader(xml);
+    let mut scope = NamespaceResolver::default();
+    loop {
+        let at = usize::try_from(reader.buffer_position()).map_err(|_| malformed())?;
+        while let Some(&index) = next.peek() {
+            if positions[index] > at {
+                break;
+            }
+            out[index] = scope.clone();
+            next.next();
+        }
+        if next.peek().is_none() {
+            return Ok(out);
+        }
+        match reader.read_event().map_err(|_| malformed())? {
+            Event::Start(tag) => scope.push(&tag).map_err(|_| malformed())?,
+            Event::End(_) => scope.pop(),
+            Event::Eof => {
+                for index in next {
+                    out[index] = scope.clone();
+                }
+                return Ok(out);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Whether `scope` binds `prefix` (`None` for the default namespace) to
+/// `namespace`, read with its character references decoded.
+pub(crate) fn binds(
+    scope: &NamespaceResolver,
+    prefix: Option<&[u8]>,
+    namespace: &[u8],
+) -> Result<bool> {
+    let qualified = prefix.map(|prefix| [prefix, b":x".as_slice()].concat());
+    let wanted = qualified
+        .as_deref()
+        .and_then(|name| quick_xml::name::QName(name).prefix());
+    let decoder = Reader::from_reader(b"".as_slice()).decoder();
+    Ok(
+        matches!(space(scope.resolve_prefix(wanted, true), decoder)?, Space::Uri(uri) if uri == namespace),
+    )
+}
+
+/// Whether `scope` binds `prefix` to `namespace` exactly as spelled.
+pub(crate) fn binds_as_spelled(scope: &NamespaceResolver, prefix: &[u8], namespace: &[u8]) -> bool {
+    let qualified = [prefix, b":x".as_slice()].concat();
+    let wanted = quick_xml::name::QName(&qualified).prefix();
+    matches!(scope.resolve_prefix(wanted, true), ResolveResult::Bound(Namespace(raw)) if raw == namespace)
+}
+
+/// Every prefix `fragment` uses or declares, in element names, attribute
+/// names and namespace declarations.
+pub(crate) fn prefixes(fragment: &[u8]) -> Result<BTreeSet<Vec<u8>>> {
+    fn prefix(name: &[u8]) -> Option<&[u8]> {
+        name.iter()
+            .position(|&byte| byte == b':')
+            .map(|colon| &name[..colon])
+    }
+    let mut reader = Reader::from_reader(fragment);
+    let mut out = BTreeSet::new();
+    loop {
+        match reader.read_event().map_err(|_| malformed())? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if let Some(prefix) = prefix(tag.name().as_ref()) {
+                    out.insert(prefix.to_vec());
+                }
+                for attribute in tag.checked_attributes() {
+                    let attribute = attribute.map_err(|_| malformed())?;
+                    let key = attribute.key.as_ref();
+                    if let Some(name) = key.strip_prefix(b"xmlns:") {
+                        out.insert(name.to_vec());
+                    } else if let Some(prefix) = prefix(key) {
+                        out.insert(prefix.to_vec());
+                    }
+                }
+            },
+            Event::Eof => return Ok(out),
+            _ => {},
+        }
+    }
+}
+
+/// The end of the start tag of the element `xml` starts with.
+pub(crate) fn start_tag_end(xml: &[u8]) -> Result<usize> {
+    let mut reader = Reader::from_reader(xml);
+    match reader.read_event().map_err(|_| malformed())? {
+        Event::Start(_) | Event::Empty(_) => {
+            usize::try_from(reader.buffer_position()).map_err(|_| malformed())
+        },
+        _ => Err(malformed()),
+    }
+}
+
+/// The scope inside the element whose start tag is `tag`, given `outer`.
+pub(crate) fn inside(tag: &[u8], outer: &NamespaceResolver) -> Result<NamespaceResolver> {
+    let mut scope = outer.clone();
+    let mut reader = Reader::from_reader(tag);
+    if let Event::Start(start) | Event::Empty(start) =
+        reader.read_event().map_err(|_| malformed())?
+    {
+        scope.push(&start).map_err(|_| malformed())?;
+    }
+    Ok(scope)
+}
+
+/// The byte ranges of every comment and processing instruction in
+/// `fragment`, for a copy to leave out.
+pub(crate) fn markup_notes(fragment: &[u8]) -> Result<Vec<std::ops::Range<usize>>> {
+    let mut reader = Reader::from_reader(fragment);
+    let mut out = Vec::new();
+    loop {
+        let start = usize::try_from(reader.buffer_position()).map_err(|_| malformed())?;
+        let event = reader.read_event().map_err(|_| malformed())?;
+        let end = usize::try_from(reader.buffer_position()).map_err(|_| malformed())?;
+        match event {
+            Event::Comment(_) | Event::PI(_) => out.push(start..end),
+            Event::Eof => return Ok(out),
+            _ => {},
+        }
+    }
+}
+
+/// `fragment` without the bytes in `ranges` (increasing and disjoint).
+pub(crate) fn without(fragment: &[u8], ranges: &[std::ops::Range<usize>]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(fragment.len());
+    let mut cursor = 0;
+    for range in ranges {
+        out.extend_from_slice(&fragment[cursor..range.start]);
+        cursor = range.end;
+    }
+    out.extend_from_slice(&fragment[cursor..]);
+    out
+}
+
+/// Whether `fragment` holds an `xml:id` identity, which may occur once.
+pub(crate) fn holds_identity(fragment: &[u8]) -> Result<bool> {
+    let mut reader = Reader::from_reader(fragment);
+    loop {
+        match reader.read_event().map_err(|_| malformed())? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attribute in tag.checked_attributes() {
+                    let attribute = attribute.map_err(|_| malformed())?;
+                    if attribute.key.as_ref() == b"xml:id" {
+                        return Ok(true);
+                    }
+                }
+            },
+            Event::Eof => return Ok(false),
+            _ => {},
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DML: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
+
+    fn scope(tags: &[&str]) -> NamespaceResolver {
+        let mut scope = NamespaceResolver::default();
+        for tag in tags {
+            scope = inside(tag.as_bytes(), &scope).unwrap();
+        }
+        scope
+    }
+
+    #[test]
+    fn an_inherited_binding_is_declared_where_the_new_place_rebinds_it() {
+        let from =
+            scope(&[r#"<b xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main">"#]);
+        let to = scope(&[
+            r#"<b xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<p xmlns:q="urn:unrelated">"#,
+        ]);
+        let moved = relocate(br#"<q:rPr lang="en-US"/>"#, &from, &to, "test").unwrap();
+        assert_eq!(
+            moved,
+            br#"<q:rPr xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" lang="en-US"/>"#
+        );
+        assert!(names(&moved, &to).unwrap()[0].in_space(DML));
+    }
+
+    #[test]
+    fn equal_bindings_add_nothing_and_inner_declarations_are_kept() {
+        let from =
+            scope(&[r#"<p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#]);
+        let fragment = br#"<a:rPr><a:extLst><a:ext uri="u"><v:t xmlns:v="urn:v" v:k="1"/></a:ext></a:extLst></a:rPr>"#;
+        assert_eq!(relocate(fragment, &from, &from, "test").unwrap(), fragment);
+    }
+
+    #[test]
+    fn a_prefix_the_source_leaves_unbound_cannot_be_moved_under_a_binding() {
+        let from = NamespaceResolver::default();
+        let to = scope(&[r#"<p xmlns:v="urn:v">"#]);
+        assert!(relocate(br#"<v:t/>"#, &from, &to, "test").is_err());
+    }
+
+    #[test]
+    fn the_spelling_of_a_binding_is_kept() {
+        let from =
+            scope(&[r#"<p xmlns:g="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n">"#]);
+        let to = scope(&[r#"<p xmlns:g="http://schemas.openxmlformats.org/drawingml/2006/main">"#]);
+        let moved = relocate(br#"<g:r/>"#, &from, &to, "test").unwrap();
+        assert_eq!(
+            moved,
+            br#"<g:r xmlns:g="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n"/>"#
+        );
+    }
+
+    #[test]
+    fn generated_markup_may_not_rebind_or_drop_a_source_name() {
+        let from = scope(&[
+            r#"<p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:vendor">"#,
+        ]);
+        let source = br#"<a:rPr><v:tag/></a:rPr>"#;
+        let drawing = |name: &Name| name.in_space(DML);
+        let kept = scope(&[
+            r#"<p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:vendor">"#,
+        ]);
+        keeps_sources(
+            b"<a:r><a:rPr b=\"1\"><v:tag/></a:rPr></a:r>",
+            &kept,
+            &[(source, &from)],
+            &drawing,
+            "test",
+        )
+        .unwrap();
+        let rebound = scope(&[
+            r#"<p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:other">"#,
+        ]);
+        assert!(
+            keeps_sources(
+                b"<a:r><a:rPr><v:tag/></a:rPr></a:r>",
+                &rebound,
+                &[(source, &from)],
+                &drawing,
+                "test"
+            )
+            .is_err()
+        );
+    }
+}

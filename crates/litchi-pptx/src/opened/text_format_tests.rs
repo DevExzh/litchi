@@ -2821,3 +2821,195 @@ fn paragraph_text_and_formatting_read_their_slots_through_a_reference() -> Resul
     }
     Ok(())
 }
+
+/// `with_paragraphs` with `declarations` on the first text body.
+fn with_body_paragraphs(declarations: &str, paragraphs: &str) -> Result<String> {
+    let xml = with_paragraphs(paragraphs)?;
+    let at = xml.find("<p:txBody").unwrap() + "<p:txBody".len();
+    Ok(format!("{}{declarations}{}", &xml[..at], &xml[at..]))
+}
+
+/// The expanded names in the first shape's text body of `xml`.
+fn body_names(xml: &str) -> Vec<String> {
+    let start = xml.find("<p:txBody").unwrap();
+    let end = xml[start..].find("</p:txBody>").unwrap() + start + "</p:txBody>".len();
+    let scope = super::expanded::scopes_at(xml.as_bytes(), &[start]).unwrap();
+    super::expanded::names(&xml.as_bytes()[start..end], &scope[0])
+        .unwrap()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn whole_shape_replacement_keeps_the_inherited_namespaces_of_its_templates() -> Result<()> {
+    const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    for (declarations, first, second, kept) in [
+        // The template's prefix is bound on the body; the paragraph new
+        // paragraphs copy binds it to another namespace.
+        (
+            format!(r#" xmlns:q="{DML}""#),
+            r#"<a:r><q:rPr lang="en-US"></q:rPr><a:t>One</a:t></a:r>"#,
+            r#"<a:p xmlns:q="urn:unrelated">"#,
+            "drawingml/2006/main}rPr",
+        ),
+        // A vendor extension's prefix is rebound the same way.
+        (
+            r#" xmlns:v="urn:vendor""#.to_owned(),
+            r#"<a:r><a:rPr lang="en-US"><a:extLst><a:ext uri="urn:ext"><v:tag/></a:ext></a:extLst></a:rPr><a:t>One</a:t></a:r>"#,
+            r#"<a:p xmlns:v="urn:other">"#,
+            "urn:vendor}tag",
+        ),
+    ] {
+        let xml = with_body_paragraphs(
+            &declarations,
+            &format!(
+                r#"<g:p xmlns:g="{ENCODED_DML}">{first}</g:p>{second}<a:r><a:rPr lang="en-US"/><a:t>Two</a:t></a:r></a:p>"#
+            ),
+        )?;
+        for properties in [
+            TextProperties::default().with_text("Replaced"),
+            TextProperties::default()
+                .with_text("Replaced")
+                .with_bold(Some(true)),
+        ] {
+            let after = stage(
+                &xml,
+                &[TextAssignment::new(
+                    TextTarget::Shape { shape: at(0) },
+                    properties,
+                )],
+            )?;
+            let names = body_names(&after);
+            assert!(names.iter().any(|name| name.ends_with(kept)), "{after}");
+            assert!(
+                !names
+                    .iter()
+                    .any(|name| name.contains("unrelated") || name.contains("other")),
+                "{after}"
+            );
+        }
+    }
+    Ok(())
+}
+
+const ENCODED_DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+
+#[test]
+fn carriage_returns_before_a_line_break_count_the_lines_they_write() -> Result<()> {
+    let xml = with_paragraphs(
+        r#"<a:p><a:r><a:rPr lang="de-DE"><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></a:ext></a:extLst></a:rPr><a:t>First</a:t></a:r></a:p>"#,
+    )?;
+    for target in [
+        TextTarget::Paragraph {
+            shape: at(0),
+            paragraph: at(0),
+        },
+        TextTarget::Shape { shape: at(0) },
+    ] {
+        for text in ["\r\r\n\r\r", "A\n\r\r\n"] {
+            let lines = TextProperties::default()
+                .with_text(text)
+                .with_bold(Some(true));
+            let result = stage(&xml, &[TextAssignment::new(target, lines)]);
+            assert_eq!(
+                refusal(result),
+                litchi_core::edit::RefusalKind::UnsupportedContent
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn replacement_lines_keep_the_template_comments_once() -> Result<()> {
+    for run in [
+        r#"<a:r><a:rPr lang="de-DE"><!--Marker--><a:latin typeface="Keep"/></a:rPr><a:t>First</a:t></a:r>"#.to_owned(),
+        format!(
+            r#"<g:r xmlns:g="{ENCODED_DML}"><g:rPr lang="de-DE"><!--Marker--><g:latin typeface="Keep"/></g:rPr><g:t>First</g:t></g:r>"#
+        ),
+    ] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p><a:pPr algn="ctr"><!--Para--></a:pPr>{run}<a:endParaRPr lang="de-DE"><!--End--></a:endParaRPr></a:p>"#
+        ))?;
+        for target in [
+            TextTarget::Paragraph {
+                shape: at(0),
+                paragraph: at(0),
+            },
+            TextTarget::Shape { shape: at(0) },
+        ] {
+            let lines = TextProperties::default()
+                .with_text("Alpha\nOmega")
+                .with_bold(Some(true));
+            let after = stage(&xml, &[TextAssignment::new(target, lines)])?;
+            for note in ["<!--Marker-->", "<!--Para-->", "<!--End-->"] {
+                assert_eq!(after.matches(note).count(), 1, "{note} {after}");
+            }
+            assert!(after.matches(r#"typeface="Keep""#).count() >= 2, "{after}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn replacement_lines_repeat_formatting_spaced_with_encoded_whitespace() -> Result<()> {
+    for gap in ["&#x20;", "&#32;", "&#xA;", "<![CDATA[ ]]>"] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p><a:r><a:rPr lang="en-US">{gap}<a:latin typeface="Cascadia"/></a:rPr><a:t>Original</a:t></a:r></a:p>"#
+        ))?;
+        let target = TextTarget::Paragraph {
+            shape: at(0),
+            paragraph: at(0),
+        };
+        let lines = TextProperties::default().with_text("Alpha\nOmega");
+        let after = stage(&xml, &[TextAssignment::new(target, lines)])?;
+        // Both runs and the break between them.
+        assert_eq!(
+            after.matches(r#"typeface="Cascadia""#).count(),
+            3,
+            "{after}"
+        );
+    }
+    // Text spelled with a reference is still refused.
+    let xml = with_paragraphs(
+        r#"<a:p><a:r><a:rPr lang="en-US">&#x41;<a:latin typeface="Cascadia"/></a:rPr><a:t>Original</a:t></a:r></a:p>"#,
+    )?;
+    let lines = TextProperties::default().with_text("Alpha\nOmega");
+    let target = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    assert_eq!(
+        refusal(stage(&xml, &[TextAssignment::new(target, lines)])),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+    Ok(())
+}
+
+#[test]
+fn new_paragraphs_refuse_to_repeat_an_identity_of_the_paragraph_properties() -> Result<()> {
+    let xml = with_paragraphs(
+        r#"<a:p><a:pPr><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Para9"/></a:ext></a:extLst></a:pPr><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#,
+    )?;
+    let target = TextTarget::Shape { shape: at(0) };
+    let after = stage(
+        &xml,
+        &[TextAssignment::new(
+            target,
+            TextProperties::default().with_text("Single"),
+        )],
+    )?;
+    assert_eq!(after.matches("Para9").count(), 1, "{after}");
+    assert_eq!(
+        refusal(stage(
+            &xml,
+            &[TextAssignment::new(
+                target,
+                TextProperties::default().with_text("A\nB")
+            )],
+        )),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+    Ok(())
+}
