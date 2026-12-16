@@ -218,9 +218,9 @@ pub enum OptionalPageSetupDefect {
     FirstPageNumberZero,
 }
 
-/// Parse a worksheet page setup while dropping producer-invalid optional
-/// values. Strict parsing and authored setters continue to reject these
-/// values. The returned defects let a caller record the precise loss.
+/// Parse a worksheet page setup, accepting signed first-page numbers from
+/// LibreOffice and reporting omitted optional zero values. The strict parser
+/// still requires the unsigned wire representation.
 pub fn parse_worksheet_page_setup_tolerant(
     xml: &[u8],
 ) -> Result<(Option<Setup>, Vec<OptionalPageSetupDefect>)> {
@@ -517,7 +517,19 @@ fn parse_setup(
                 3
             },
             b"firstPageNumber" => {
-                let raw = parse_u32(&value, "firstPageNumber")?;
+                // LibreOffice can emit the signed number directly, even
+                // when the page override is disabled. Keep the same range
+                // checks as for its unsigned two's-complement spelling.
+                let raw = if mode == ParseMode::Tolerant && value.starts_with('-') {
+                    value
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|&number| number < 0)
+                        .ok_or_else(|| invalid("invalid pageSetup firstPageNumber"))?
+                        .cast_unsigned()
+                } else {
+                    parse_u32(&value, "firstPageNumber")?
+                };
                 match FirstPage::from_wire(raw) {
                     Ok(first_page) => setup.first_page = Some(first_page),
                     Err(_error) if mode == ParseMode::Tolerant && raw == 0 => {

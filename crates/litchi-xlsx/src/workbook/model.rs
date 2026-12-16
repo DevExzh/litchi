@@ -1598,9 +1598,8 @@ impl Worksheet {
         worksheet::page_setup(self)
     }
 
-    /// Read optional page settings while dropping the three producer values
-    /// that Excel and LibreOffice treat as absent. Strict [`Self::page_setup`]
-    /// and authored setters continue to reject those values.
+    /// Read optional page settings, accepting signed first-page numbers
+    /// and reporting ignored zero values. [`Self::page_setup`] remains strict.
     pub fn page_setup_tolerant(
         &self,
     ) -> Result<(

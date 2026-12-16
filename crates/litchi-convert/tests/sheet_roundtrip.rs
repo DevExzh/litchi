@@ -26,6 +26,29 @@ fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 #[test]
+fn xlsx_to_xls_and_xlsb_read_libreoffice_signed_first_pages() {
+    let original = include_bytes!(
+        "../../../test-data/poi/test-data/spreadsheet/LIBRE_OFFICE-128382-0-small-media.xlsx"
+    );
+    let mut canonical = original.to_vec();
+    for path in ["/xl/worksheets/sheet1.xml", "/xl/worksheets/sheet2.xml"] {
+        canonical = replace_xlsx_xml(
+            &canonical,
+            path,
+            r#"firstPageNumber="-1""#,
+            r#"firstPageNumber="4294967295""#,
+        );
+    }
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let converted = convert(original, target, &Options::new()).unwrap();
+        let expected = convert(&canonical, target, &Options::new()).unwrap();
+        assert_eq!(converted.report.findings(), expected.report.findings());
+        assert!(converted.output == expected.output);
+        assert_eq!(book(&converted.output, target).sheets.len(), 2);
+    }
+}
+
+#[test]
 fn xlsx_to_xls_preserves_array_results_and_expressions() {
     // Numbers exports even a scalar IF as a one-cell array.
     let original = include_bytes!(
