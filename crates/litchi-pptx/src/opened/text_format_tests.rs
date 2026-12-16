@@ -1561,7 +1561,8 @@ fn text_with_formatting_resolves_every_reused_template() -> Result<()> {
             }
         }
     }
-    // An invisible paragraph cannot take the place of the addressed one.
+    // A paragraph bound through a reference is the first paragraph for a
+    // reader that decodes it, so it is the one addressed.
     let xml = source.replacen(
         "<a:p>",
         &format!(r#"<f:p xmlns:f="{encoded}"><a:r><a:t>KEEP</a:t></a:r></f:p><a:p>"#),
@@ -1579,8 +1580,14 @@ fn text_with_formatting_resolves_every_reused_template() -> Result<()> {
         1 << 20,
         1 << 20,
         crate::shape::Limits::DEFAULT,
+    )?;
+    let after = String::from_utf8(result.0.unwrap()).unwrap();
+    assert!(
+        after.contains(&format!(
+            r#"<f:p xmlns:f="{encoded}"><f:r><f:t>CHANGE</f:t></f:r></f:p><a:p>"#
+        )),
+        "{after}"
     );
-    assert!(matches!(result, Err(Error::Refused(_))));
     Ok(())
 }
 
@@ -3011,5 +3018,155 @@ fn new_paragraphs_refuse_to_repeat_an_identity_of_the_paragraph_properties() -> 
         )),
         litchi_core::edit::RefusalKind::UnsupportedContent
     );
+    Ok(())
+}
+
+#[test]
+fn paragraph_and_run_edits_reach_markup_bound_through_a_reference() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let paragraph = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    let second = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(1),
+    };
+    // A paragraph bound through the text body's declaration is the first
+    // paragraph, as a decoding reader counts it.
+    let declared = with_paragraphs(
+        r#"<q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>One</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t></a:r></a:p>"#,
+    )?;
+    assert!(declared.contains("<p:txBody>"), "{declared}");
+    let declared = declared.replacen(
+        "<p:txBody>",
+        &format!(r#"<p:txBody xmlns:q="{ENCODED}">"#),
+        1,
+    );
+    let after = stage(
+        &declared,
+        &[TextAssignment::new(
+            paragraph,
+            TextProperties::default().with_text("A"),
+        )],
+    )?;
+    assert!(
+        after.contains(r#"<q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>A</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t></a:r></a:p>"#),
+        "{after}"
+    );
+    let after = stage(
+        &declared,
+        &[TextAssignment::new(
+            paragraph,
+            TextProperties::default().with_text("A\nB"),
+        )],
+    )?;
+    assert!(
+        after.contains(r#"<q:t>A</q:t></q:r><q:br><q:rPr lang="fr-FR" b="1"/></q:br><q:r><q:rPr lang="fr-FR" b="1"/><q:t>B</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t>"#),
+        "{after}"
+    );
+    let after = stage(
+        &declared,
+        &[TextAssignment::new(
+            second,
+            TextProperties::default().with_text("Changed"),
+        )],
+    )?;
+    assert!(
+        after.contains(r#"<q:t>One</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Changed</a:t>"#),
+        "{after}"
+    );
+    for (target, properties, expected) in [
+        (
+            run(0, 0),
+            TextProperties::default()
+                .with_kind_position()
+                .with_text("Run"),
+            r#"<q:r><q:rPr lang="fr-FR" b="1"/><q:t>Run</q:t></q:r>"#,
+        ),
+        (
+            run(0, 0),
+            TextProperties::default()
+                .with_kind_position()
+                .with_italic(Some(true)),
+            r#"<q:r><q:rPr lang="fr-FR" b="1" i="1"/><q:t>One</q:t></q:r>"#,
+        ),
+        (
+            paragraph,
+            TextProperties::default().with_italic(Some(true)),
+            r#"<q:r><q:rPr lang="fr-FR" b="1" i="1"/><q:t>One</q:t></q:r>"#,
+        ),
+    ] {
+        let after = stage(&declared, &[TextAssignment::new(target, properties)])?;
+        assert!(after.contains(expected), "{after}");
+        assert!(
+            after.contains(r#"<a:rPr lang="de-DE"/><a:t>Two</a:t>"#),
+            "{after}"
+        );
+    }
+    // A run bound through its own declaration is the paragraph's first text
+    // run; a field or line break bound that way shifts no text run.
+    let own = with_paragraphs(&format!(
+        r#"<a:p><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
+    ))?;
+    for (target, properties, expected) in [
+        (
+            run(0, 0),
+            TextProperties::default()
+                .with_kind_position()
+                .with_text("Changed"),
+            format!(
+                r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Changed</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r>"#
+            ),
+        ),
+        (
+            run(0, 0),
+            TextProperties::default()
+                .with_kind_position()
+                .with_bold(Some(true)),
+            format!(
+                r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200" b="1"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r>"#
+            ),
+        ),
+        (
+            run(0, 1),
+            TextProperties::default()
+                .with_kind_position()
+                .with_text("Changed"),
+            format!(
+                r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>Changed</a:t></a:r>"#
+            ),
+        ),
+    ] {
+        let after = stage(&own, &[TextAssignment::new(target, properties)])?;
+        assert!(after.contains(&expected), "{after}");
+    }
+    for other in [
+        format!(
+            r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><g:t>F</g:t></g:fld>"#
+        ),
+        format!(r#"<g:br xmlns:g="{ENCODED}"/>"#),
+    ] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p>{other}<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t></a:r></a:p>"#
+        ))?;
+        for (position, expected) in [
+            (
+                0,
+                r#"<a:t>Changed</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t>"#,
+            ),
+            (
+                1,
+                r#"<a:t>One</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Changed</a:t>"#,
+            ),
+        ] {
+            let text = TextProperties::default()
+                .with_kind_position()
+                .with_text("Changed");
+            let after = stage(&xml, &[TextAssignment::new(run(0, position), text)])?;
+            assert!(after.contains(&other), "{after}");
+            assert!(after.contains(expected), "{after}");
+        }
+    }
     Ok(())
 }

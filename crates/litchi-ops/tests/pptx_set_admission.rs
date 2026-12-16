@@ -880,7 +880,8 @@ fn table_positions_require_the_entire_physical_list_to_agree() {
 }
 
 #[test]
-fn text_edits_reject_ambiguous_paragraphs_and_runs() {
+fn text_edits_count_siblings_bound_through_a_reference() {
+    const KEPT: &str = r#"rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
     let paragraph = "/slide[1]/shape[1]/paragraph[1]";
     for tag in ["p", "r"] {
         for uri in ["ma&#x69;n", "ma&#105;n"] {
@@ -889,18 +890,25 @@ fn text_edits_reject_ambiguous_paragraphs_and_runs() {
                 for file in owners(&bytes) {
                     assert_eq!(reported(&file, RUN, "lang"), "en-US");
                     if !last {
-                        assert_eq!(
-                            file.set(RUN, props! {Key::wire("lang")=>"fr-CA"})
-                                .err()
-                                .map(|e| e.code()),
-                            Some(Code::UnsupportedProperty)
-                        );
-                        for (key, value) in [("text", "Updated"), ("bold", "true")] {
-                            refuses_position(
-                                &file,
-                                RUN,
-                                Some(Props::new().with(Key::wire(key), value)),
-                            );
+                        // A paragraph or run bound through the reference
+                        // comes first for a reader that decodes it, as
+                        // main's writer counts it: the edit reaches it.
+                        for (key, value, written) in [
+                            ("text", "Updated", r#"rPr lang="de-DE"/><a:t>Updated</a:t>"#),
+                            (
+                                "bold",
+                                "true",
+                                r#"rPr lang="de-DE" b="1"/><a:t>First</a:t>"#,
+                            ),
+                            ("lang", "fr-CA", r#"rPr lang="fr-CA"/><a:t>First</a:t>"#),
+                        ] {
+                            let edited = file
+                                .set(RUN, Props::new().with(Key::wire(key), value))
+                                .unwrap();
+                            let xml = property_guards::slide_xml(&edited.to_bytes().unwrap());
+                            assert!(xml.contains(written), "{key} {xml}");
+                            assert!(xml.contains(KEPT), "{key} {xml}");
+                            assert!(xml.contains(uri), "{key} {xml}");
                         }
                     }
                     let linked = [("text", "Updated"), ("link", "https://example.org/r")];
@@ -931,10 +939,13 @@ fn text_edits_reject_ambiguous_paragraphs_and_runs() {
                     refuses_position(&file, RUN, None);
                     if tag == "p" {
                         if !last {
-                            refuses_position(
-                                &file,
-                                paragraph,
-                                Some(Props::new().with(Key::wire("align"), "center")),
+                            let edited = file
+                                .set(paragraph, Props::new().with(Key::wire("align"), "center"))
+                                .unwrap();
+                            let xml = property_guards::slide_xml(&edited.to_bytes().unwrap());
+                            assert!(
+                                xml.contains(r#"pPr algn="ctr"/><a:r><a:rPr lang="de-DE"/>"#),
+                                "{xml}"
                             );
                         }
                         refuses_position(&file, paragraph, None);

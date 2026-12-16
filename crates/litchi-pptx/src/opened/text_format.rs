@@ -2271,6 +2271,39 @@ fn is_run(local: &[u8]) -> bool {
     matches!(local, b"r" | b"br" | b"fld")
 }
 
+/// The run a path position selects once runs bound through a character
+/// reference are counted. `run` is the position among the navigated
+/// run-like children; the selected run is the one with the same ordinal
+/// among every child of its kind, so such a field or line break before it
+/// never shifts a text run, while such a text run does. Without a navigated
+/// run there, the position counts every run-like child.
+fn same_kind_run<'a>(
+    paragraph: &[u8],
+    navigated: &[Node],
+    kids: &'a [Node],
+    run: usize,
+) -> Option<&'a Node> {
+    let Some(seen) = navigated
+        .iter()
+        .filter(|kid| is_run(kid.local(paragraph)))
+        .nth(run)
+    else {
+        return kids
+            .iter()
+            .filter(|kid| is_run(kid.local(paragraph)))
+            .nth(run);
+    };
+    let kind = seen.local(paragraph);
+    let ordinal = navigated
+        .iter()
+        .take_while(|kid| kid.span.start < seen.span.start)
+        .filter(|kid| kid.local(paragraph) == kind)
+        .count();
+    kids.iter()
+        .filter(|kid| kid.local(paragraph) == kind)
+        .nth(ordinal)
+}
+
 /// Rewrite one run element (`a:r`, `a:br`, `a:fld`) for run properties and
 /// optional replacement text.
 pub(super) fn rewrite_run(
@@ -2740,9 +2773,14 @@ fn rewrite_scoped_paragraph(
     // only decodes to DrawingML: a reader that decodes it formats them too.
     // Replacement text removes them with the other runs, as such a reader
     // would otherwise still show their text.
-    let kids = if run.is_none()
-        && !plain
-        && (properties.text.is_some() || properties.has_run_properties())
+    // A path position counts the runs of its own kind whose binding only
+    // decodes to DrawingML as well, as such a reader numbers them: the
+    // navigated position is mapped onto them below.
+    let navigated = (run.is_some() && properties.kind_position).then(|| kids.clone());
+    let kids = if navigated.is_some()
+        || (run.is_none()
+            && !plain
+            && (properties.text.is_some() || properties.has_run_properties()))
     {
         guard::with_decoded_scoped(
             paragraph,
@@ -2758,7 +2796,11 @@ fn rewrite_scoped_paragraph(
     let mut splices = Splices::new();
     if let Some(run) = run {
         let mut runs = kids.iter().filter(|kid| is_run(kid.local(paragraph)));
-        let target = runs.nth(run).ok_or_else(|| Error::IndexOutOfBounds {
+        let selected = match &navigated {
+            Some(navigated) => same_kind_run(paragraph, navigated, &kids, run),
+            None => runs.nth(run),
+        };
+        let target = selected.ok_or_else(|| Error::IndexOutOfBounds {
             index: run,
             len: kids
                 .iter()
@@ -3366,15 +3408,26 @@ impl ShapeParagraphs {
         ))?;
         let shape_scope = element_scope(shape, &node, inherited)?;
         let scope = element_scope(shape, body, &shape_scope)?;
-        let mut agrees = guard::member(shape, body, &shape_scope, guard::Namespace::Presentation)?
-            && kids.iter().filter(|n| n.local(shape) == b"txBody").count() == 1;
+        // A binding that only decodes to the expected namespace still names
+        // it: a decoding reader counts those paragraphs in the same order.
+        let mut agrees =
+            (guard::member(shape, body, &shape_scope, guard::Namespace::Presentation)?
+                || guard::decoded_member(
+                    shape,
+                    body,
+                    &shape_scope,
+                    guard::Namespace::Presentation,
+                )?)
+                && kids.iter().filter(|n| n.local(shape) == b"txBody").count() == 1;
         let mut spans = Vec::new();
         let mut shared_prefix = 0;
         for kid in children(shape, body)?
             .into_iter()
             .filter(|kid| kid.local(shape) == b"p")
         {
-            agrees = agrees && guard::member(shape, &kid, &scope, guard::Namespace::Drawing)?;
+            agrees = agrees
+                && (guard::member(shape, &kid, &scope, guard::Namespace::Drawing)?
+                    || guard::decoded_member(shape, &kid, &scope, guard::Namespace::Drawing)?);
             if agrees {
                 shared_prefix += 1;
             }

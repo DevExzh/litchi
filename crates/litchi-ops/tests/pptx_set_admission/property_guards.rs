@@ -294,7 +294,7 @@ fn a_second_nonvisual_record_cannot_redirect_a_frame_assignment() {
     }
 }
 
-fn slide_xml(bytes: &[u8]) -> String {
+pub(super) fn slide_xml(bytes: &[u8]) -> String {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut xml = String::new();
     zip.by_name("ppt/slides/slide1.xml")
@@ -787,6 +787,71 @@ fn attribute_formatting_and_text_write_a_unique_encoded_owner() {
         Props::from_wire([("text", "Review")]),
         Code::UnsupportedProperty,
     );
+}
+
+#[test]
+fn paragraph_and_run_edits_reach_markup_bound_through_a_reference() {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    const PARAGRAPH: &str = "/slide[1]/shape[1]/paragraph[1]";
+    // The first paragraph is bound through the text body's declaration.
+    let declared = variant(
+        r#"<p:txBody><a:bodyPr wrap="square" rtlCol="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r><a:endParaRPr lang="en-US" dirty="0"/></a:p>"#,
+        &format!(
+            r#"<p:txBody xmlns:q="{ENCODED}"><a:bodyPr wrap="square" rtlCol="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/><q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>One</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t></a:r></a:p>"#
+        ),
+    );
+    for (path, fields, expected) in [
+        (
+            PARAGRAPH,
+            [("text", "A\nB")],
+            r#"<q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>A</q:t></q:r><q:br><q:rPr lang="fr-FR" b="1"/></q:br><q:r><q:rPr lang="fr-FR" b="1"/><q:t>B</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p>"#,
+        ),
+        (
+            RUN,
+            [("italic", "true")],
+            r#"<q:r><q:rPr lang="fr-FR" b="1" i="1"/><q:t>One</q:t></q:r>"#,
+        ),
+    ] {
+        for file in owners(&declared) {
+            let edited = file.set(path, Props::from_wire(fields)).unwrap();
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            assert!(xml.contains(expected), "{path} {xml}");
+            assert!(
+                xml.contains(&format!(r#"<p:txBody xmlns:q="{ENCODED}">"#)),
+                "{xml}"
+            );
+        }
+    }
+    // A run bound through its own declaration is the paragraph's first run.
+    let own = variant(
+        r#"<a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#,
+        &format!(
+            r#"<a:p><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#
+        ),
+    );
+    for (path, fields, expected) in [
+        (
+            RUN,
+            [("text", "Changed")],
+            r#"<g:rPr lang="fr-FR" sz="2200"/><g:t>Changed</g:t></g:r><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#,
+        ),
+        (
+            RUN,
+            [("bold", "true")],
+            r#"<g:rPr lang="fr-FR" sz="2200" b="1"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#,
+        ),
+        (
+            PARAGRAPH,
+            [("text", "Replaced")],
+            r#"<a:p><a:r><g:rPr xmlns:g="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n" lang="fr-FR" sz="2200"/><a:t>Replaced</a:t></a:r><a:endParaRPr"#,
+        ),
+    ] {
+        for file in owners(&own) {
+            let edited = file.set(path, Props::from_wire(fields)).unwrap();
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            assert!(xml.contains(expected), "{path} {xml}");
+        }
+    }
 }
 
 #[test]
