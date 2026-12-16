@@ -756,7 +756,7 @@ fn numbers_scalar_functions_in_arrays_can_refresh_individually() {
         ("PPMT(1.1,2,2,4)", -2.70967741935484),
         (r#"PMT("0.01","12","200","-300",TRUE)"#, 5.82661274042987),
         (r#"NPER("0.01",TRUE,"10",-20)"#, 8.74457123824441),
-        ("MIRR(B2:B5,0.1,0.12)", 0.08739326032124239),
+        ("MIRR(B2:B5,0.1,0.12)", 0.087_393_260_321_242_4),
     ] {
         let bytes = xml_derivative(&source, name, |xml| {
             let mut sheet = xml.replace(

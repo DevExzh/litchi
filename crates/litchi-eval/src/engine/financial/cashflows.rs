@@ -1861,8 +1861,8 @@ mod tests {
         );
         engine.set_cell("Sheet1", 5, 1, CellValue::Error("#N/A".into()));
         for (formula, expected) in [
-            ("MIRR(A1:A4,0.1,0.12)", 0.08739326032124239),
-            ("MIRR(A1:A4,0.5,0.12)", 0.08739326032124239),
+            ("MIRR(A1:A4,0.1,0.12)", 0.087_393_260_321_242_4),
+            ("MIRR(A1:A4,0.5,0.12)", 0.087_393_260_321_242_4),
             ("MIRR(A1:A3,0.1,0.12)", (114.8_f64 / 100.0).sqrt() - 1.0),
         ] {
             let expr = parse_expression("Sheet1", formula).unwrap();
