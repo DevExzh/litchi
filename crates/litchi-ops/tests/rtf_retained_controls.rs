@@ -329,7 +329,7 @@ fn editing_one_hyperlink_operand_leaves_empty_operands_and_spelling_intact() {
         ("anchor", "There", r#""Here""#, r#""There""#),
         ("tgtFrame", "", r#"\\t """#, ""),
         ("tooltip", "", r#"\\o """#, ""),
-        ("tooltip", "Tip", r#"\\o """#, r#"\\o "Tip""#),
+        ("tooltip", "Tip", r#"\\o "" "#, r#" \\o "Tip""#),
     ] {
         let edited = file
             .set(LINK, Props::new().with(Key::wire(key), value))

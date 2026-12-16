@@ -109,9 +109,9 @@ pub(super) fn splices(
     };
     let (keyword, head) = loop {
         let (word, span) = words.next()?.ok_or_else(unsupported)?;
-        if !word
+        if word
             .strip_prefix(r"\uc")
-            .is_some_and(|n| n.parse::<u32>().is_ok())
+            .is_none_or(|n| n.parse::<u32>().is_err())
         {
             break (word, span);
         }
