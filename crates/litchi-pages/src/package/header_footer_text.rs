@@ -827,12 +827,13 @@ struct MetadataMatch<'a> {
 struct MetadataOwnership<'a> {
     source: &'a Package,
     records: HashMap<u64, &'a SlotRecord>,
+    range: std::ops::RangeInclusive<u64>,
     unsupported: bool,
 }
 
 impl MetadataOwnership<'_> {
     fn contains(&self, identifier: u64) -> bool {
-        self.records.contains_key(&identifier)
+        self.range.contains(&identifier) && self.records.contains_key(&identifier)
     }
 }
 
@@ -841,6 +842,9 @@ impl package_metadata_codec::PackageMetadataVisitor for MetadataOwnership<'_> {
         &mut self,
         binding: package_metadata_codec::ObjectUuidDescriptor<'_>,
     ) -> Result<(), package_metadata_codec::RewriteError> {
+        if !self.range.contains(&binding.object_identifier()) {
+            return Ok(());
+        }
         let Some(record) = self.records.get(&binding.object_identifier()) else {
             return Ok(());
         };
@@ -1831,11 +1835,23 @@ impl Declarations {
     }
 }
 
+// Native region storage usually occupies a small interval of the package
+// identity space. Exclude unrelated owners cheaply before probing either
+// index. Sparse identifiers still require an exact membership check.
+fn storage_range(records: &[SlotRecord]) -> std::ops::RangeInclusive<u64> {
+    let (lo, hi) = records
+        .iter()
+        .map(|record| record.resolved.storage_id)
+        .fold((u64::MAX, 0), |(lo, hi), id| (lo.min(id), hi.max(id)));
+    lo..=hi
+}
+
 fn reject_unattributed_storage_owners(
     source: &Package,
     records: &[SlotRecord],
     budget: &mut TransactionBudget,
 ) -> Result<(), Error> {
+    let range = storage_range(records);
     let storages: HashSet<_> = records.iter().map(|r| r.resolved.storage_id).collect();
     let edges: HashSet<_> = records
         .iter()
@@ -1855,13 +1871,16 @@ fn reject_unattributed_storage_owners(
                 for (objects, data) in references {
                     for target in objects {
                         budget.charge(LimitKind::WireWork, 1)?;
-                        if storages.contains(target) && !edges.contains(&(owner, *target)) {
+                        if range.contains(target)
+                            && storages.contains(target)
+                            && !edges.contains(&(owner, *target))
+                        {
                             return Err(Error::Refused(Refusal::UnsupportedDependency));
                         }
                     }
                     for target in data {
                         budget.charge(LimitKind::WireWork, 1)?;
-                        if storages.contains(target) {
+                        if range.contains(target) && storages.contains(target) {
                             return Err(Error::Refused(Refusal::UnsupportedDependency));
                         }
                     }
@@ -1897,6 +1916,7 @@ fn reject_metadata_storage_owners(
     )?;
     let mut visitor = MetadataOwnership {
         source,
+        range: storage_range(records),
         records: records
             .iter()
             .map(|record| (record.resolved.storage_id, record))

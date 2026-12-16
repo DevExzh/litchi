@@ -1210,7 +1210,7 @@ fn flat_header(source: &[u8], count: usize, limits: Limits) -> Option<ArchiveInf
         // A versioned primary message can precede a long flat tail. Let
         // the full codec prove this bounded prefix, including all metadata.
         // The fast path still requires byte-for-byte canonical framing.
-        if index == 0 && count > 1 && body.first() == Some(&0x12) {
+        if index == 0 && count >= 32 && body.first() == Some(&0x12) {
             let prefix = &source[..source.len() - remaining.len()];
             let mut primary = ArchiveInfo::decode(prefix, limits).ok()?;
             if primary.message_infos.len() != 1
@@ -1222,6 +1222,14 @@ fn flat_header(source: &[u8], count: usize, limits: Limits) -> Option<ArchiveInf
             messages.push(primary.message_infos.pop()?);
             continue;
         }
+        // Also accept the exact packed version tuple emitted by the
+        // conventional encoder. Other versions still use the full codec.
+        let versions = if let Some(rest) = body.strip_prefix(&[0x12, 3, 1, 0, 5]) {
+            body = rest;
+            SmallVec::from_buf([1, 0, 5])
+        } else {
+            SmallVec::new()
+        };
         body = body.strip_prefix(&[0x18])?;
         let length = u32::try_from(varint(&mut body)?).ok()?;
         let mut references = Vec::new();
@@ -1243,7 +1251,7 @@ fn flat_header(source: &[u8], count: usize, limits: Limits) -> Option<ArchiveInf
         messages.push(MessageInfo {
             type_,
             length,
-            versions: SmallVec::new(),
+            versions,
             object_references: references,
             ..MessageInfo::conventional(type_, length)
         });
@@ -11326,6 +11334,38 @@ mod tests {
                 super::flat_header(&header, count, limits),
                 Some(ArchiveInfo::decode(&header, limits)?)
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn packed_version_headers_must_match_the_canonical_codec() -> Result<()> {
+        let limits = Limits::default();
+        for count in [1, 3, 32] {
+            let mut object = ArchiveObject::new(
+                17,
+                vec![
+                    RawMessage {
+                        type_: 2001,
+                        data: vec![7]
+                    };
+                    count
+                ],
+                limits,
+            )?;
+            let canonical = encode_archive_info(&object.archive_info, limits)?;
+            assert_eq!(
+                super::flat_header(&canonical, count, limits),
+                Some(object.archive_info.clone())
+            );
+            object
+                .archive_info
+                .message_infos
+                .last_mut()
+                .unwrap()
+                .versions[2] = 6;
+            let extended = encode_archive_info(&object.archive_info, limits)?;
+            assert!(super::flat_header(&extended, count, limits).is_none());
         }
         Ok(())
     }
