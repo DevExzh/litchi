@@ -178,10 +178,6 @@ impl std::fmt::Debug for PartsView<'_> {
     }
 }
 
-fn offset(value: u64) -> Result<u32> {
-    u32::try_from(value).map_err(|_error| Error::InvalidFormat("ODT XML offset overflow".into()))
-}
-
 fn bounded<T>(list: &[T], what: &str) -> Result<()> {
     if list.len() >= MAX_ENTRIES {
         return Err(Error::InvalidFormat(format!(
@@ -221,7 +217,7 @@ impl Parts {
 
 /// Where a list style is declared, by scan.
 fn scan_styles(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> {
-    let mut reader = Reader::from_str(xml);
+    let mut reader = Reader::from_str(crate::elements::xml::parsing_view(xml));
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
     // Open elements: (namespace, local name) of every open element.
@@ -231,11 +227,11 @@ fn scan_styles(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> 
     let mut master: Option<u32> = None;
     let mut region: Option<RegionData> = None;
     loop {
-        let start = offset(reader.buffer_position())?;
+        let start = xml::position(xml, &reader)?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT styles.xml: {error}")))?;
-        let end = offset(reader.buffer_position())?;
+        let end = xml::position(xml, &reader)?;
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let empty = matches!(xml.as_bytes().get(end as usize - 2), Some(b'/'));
@@ -479,7 +475,7 @@ enum Open {
 }
 
 fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> {
-    let mut reader = Reader::from_str(xml);
+    let mut reader = Reader::from_str(crate::elements::xml::parsing_view(xml));
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
     let mut stack: Vec<Open> = Vec::new();
@@ -487,11 +483,11 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
     let mut level: Option<LevelData> = None;
     let mut in_body = false;
     loop {
-        let start = offset(reader.buffer_position())?;
+        let start = xml::position(xml, &reader)?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT content.xml: {error}")))?;
-        let end = offset(reader.buffer_position())?;
+        let end = xml::position(xml, &reader)?;
         let (tag, empty) = match event {
             Event::Start(tag) => (tag, false),
             Event::Empty(tag) => (tag, true),

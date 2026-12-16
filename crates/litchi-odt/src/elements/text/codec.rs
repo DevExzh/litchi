@@ -29,6 +29,7 @@ const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1
 /// and callers that provide an `office:text` fragment keep their existing
 /// source unchanged.
 fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
+    let xml = crate::elements::xml::parsing_view(xml);
     let mut reader = NsReader::from_str(xml);
     let mut depth = 0usize;
     let mut body_depth = None;

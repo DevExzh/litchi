@@ -498,6 +498,7 @@ fn empty_cell(reader: &NsReader<&[u8]>, rest: &str) -> Option<usize> {
 /// Supply only missing displays. A nonempty field or cell can contain an
 /// intentional cached result or rich content, which always wins.
 pub(crate) fn display_source<'a>(xml: &'a str, styles: Option<&str>) -> Cow<'a, str> {
+    let xml = crate::elements::xml::parsing_view(xml);
     let catalog = ValueStyles::for_display(xml, styles);
     if catalog.formats.is_empty() {
         return Cow::Borrowed(xml);

@@ -524,6 +524,44 @@ mod tests {
         assert_ne!(content.as_ref(), doc.transaction_content_xml().as_bytes());
     }
 
+    #[test]
+    fn body_and_display_offsets_keep_the_original_bom_bytes() {
+        let paragraph = "<text:p>Été 一</text:p>";
+        for decl in ["", r#"<?xml version="1.0" encoding="UTF-8"?>"#] {
+            for padding in ["", " ", "  ", "   "] {
+                for closing in ["", "\n  "] {
+                    let bom = '\u{feff}';
+                    let xml = format!(
+                        r#"{bom}{decl}<office:document-content xmlns:office="{OFFICE}" xmlns:text="{TEXT}"><office:body>{padding}<office:text>{paragraph}</office:text>{closing}</office:body></office:document-content>"#
+                    );
+                    let bytes = odt_package(&xml, None, None);
+                    let package = crate::Package::from_bytes(&bytes).unwrap();
+                    let doc = package.document().unwrap();
+                    let mut output = Vec::new();
+                    doc.write_text_to(&mut output, Default::default()).unwrap();
+                    assert_eq!(output, "Été 一".as_bytes());
+                    assert_eq!(doc.text().unwrap(), "Été 一");
+                    assert_eq!(
+                        doc.body()
+                            .unwrap()
+                            .root()
+                            .children()
+                            .next()
+                            .unwrap()
+                            .text()
+                            .unwrap(),
+                        "Été 一"
+                    );
+                    assert_eq!(
+                        doc.member_bytes("content.xml").unwrap().unwrap().as_ref(),
+                        xml.as_bytes()
+                    );
+                    assert_eq!(package.to_bytes().unwrap(), bytes);
+                }
+            }
+        }
+    }
+
     const STYLE_A: &str = r#"<style:style style:name="A" style:family="paragraph"></style:style>"#;
     // A duplicate style attribute: the styles parse fails with
     // "invalid ODT style attribute: …".

@@ -665,6 +665,7 @@ impl<'a> ListStyles<'a> {
     // that can quote a start tag, index the lists by name and decode only
     // the levels visited by the body. Otherwise use the scoped XML reader.
     fn index_definitions(&mut self, xml: &'a str) -> bool {
+        let xml = crate::elements::xml::parsing_view(xml);
         use memchr::memmem::{find, find_iter};
         use quick_xml::name::QName;
         let mut root = NsReader::from_str(xml);

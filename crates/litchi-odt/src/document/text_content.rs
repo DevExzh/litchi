@@ -249,6 +249,7 @@ fn has_unambiguous_link(xml: &str) -> bool {
 }
 
 fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
+    let content = crate::elements::xml::parsing_view(content);
     if find(content.as_bytes(), b"annotation").is_none() {
         return Ok(Cow::Borrowed(content));
     }

@@ -19,6 +19,12 @@ pub(crate) const META_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns
 const MAX_INLINE_TEXT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SPACE_COUNT: usize = 1_000_000;
 
+/// quick-xml reports byte offsets after consuming an initial UTF-8 BOM.
+/// Slice the same borrowed view, without modifying the stored XML part.
+pub(crate) fn parsing_view(xml: &str) -> &str {
+    xml.strip_prefix('\u{feff}').unwrap_or(xml)
+}
+
 pub(crate) fn is_bound(namespace: &ResolveResult<'_>, expected: &[u8]) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(uri)) if *uri == expected)
 }

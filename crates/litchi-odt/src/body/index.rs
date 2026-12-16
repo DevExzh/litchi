@@ -120,24 +120,19 @@ fn attribute<'t>(
     })
 }
 
-fn position<R>(reader: &Reader<R>) -> Result<u32> {
-    u32::try_from(reader.buffer_position())
-        .map_err(|_error| Error::InvalidFormat("ODT XML offset overflow".to_string()))
-}
-
 fn xml_error(error: impl std::fmt::Display) -> Error {
     Error::InvalidFormat(format!("ODT content.xml is not well-formed: {error}"))
 }
 
 impl Builder<'_> {
     fn run(&mut self) -> Result<()> {
-        let mut reader = Reader::from_str(self.xml);
+        let mut reader = Reader::from_str(crate::elements::xml::parsing_view(self.xml));
         reader.config_mut().trim_text(false);
         reader.config_mut().expand_empty_elements = false;
         loop {
-            let start = position(&reader)?;
+            let start = super::xml::position(self.xml, &reader)?;
             let event = reader.read_event().map_err(xml_error)?;
-            let end = position(&reader)?;
+            let end = super::xml::position(self.xml, &reader)?;
             match event {
                 Event::Start(tag) => {
                     if self.stack.len() >= MAX_DEPTH {
@@ -461,17 +456,17 @@ fn excluded(ns: Ns, local: &[u8]) -> bool {
 
 /// Index the `style:style` declarations of `office:styles` in `styles.xml`.
 fn common_styles(xml: &str, prefixes: &Prefixes, out: &mut Vec<StyleData>) -> Result<()> {
-    let mut reader = Reader::from_str(xml);
+    let mut reader = Reader::from_str(crate::elements::xml::parsing_view(xml));
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
     let mut in_styles = false;
     let mut current: Option<usize> = None;
     loop {
-        let start = position(&reader)?;
+        let start = super::xml::position(xml, &reader)?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT styles.xml: {error}")))?;
-        let end = position(&reader)?;
+        let end = super::xml::position(xml, &reader)?;
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let empty = matches!(xml.as_bytes().get(end as usize - 2), Some(b'/'));
