@@ -953,6 +953,31 @@ pub(super) fn measure(value: &str, unit: Unit, sign: Sign) -> Option<i64> {
     Some(result)
 }
 
+/// A table width can read as the requested integer after rounding. The
+/// writer may keep its spelling only when the fraction is already integral
+/// in twips (`dxa`) or fiftieths of a percent (`pct`).
+pub(super) fn exact_table_measure(raw: &str) -> bool {
+    let raw = collapse(raw);
+    let (digits, multiplier, divisor) = if let Some(n) = raw.strip_suffix('%') {
+        (n, 50, 1)
+    } else if let Some(n) = raw.strip_suffix("mm") {
+        (n, 7200, 127)
+    } else if let Some(n) = raw.strip_suffix("cm") {
+        (n, 72000, 127)
+    } else if let Some(n) = raw.strip_suffix("in") {
+        (n, 1440, 1)
+    } else if let Some(n) = raw.strip_suffix("pt") {
+        (n, 20, 1)
+    } else if let Some(n) = raw.strip_suffix("pc").or_else(|| raw.strip_suffix("pi")) {
+        (n, 240, 1)
+    } else {
+        (raw, 1, 1)
+    };
+    // The sign does not affect divisibility. The decimal digit limit keeps
+    // both products within i128 even for the largest unit conversion.
+    decimal(digits, false).is_some_and(|n| n.mantissa * multiplier % (n.scale * divisor) == 0)
+}
+
 /// An `ST_Percentage` (`"50%"`), in fiftieths of a percent: `"50%"` is 2500.
 pub(super) fn percent_fiftieths(value: &str) -> Option<i64> {
     let number = decimal(collapse(value).strip_suffix('%')?, true)?;

@@ -97,22 +97,25 @@ impl std::fmt::Debug for TablePropertyUpdate {
     }
 }
 
-fn assign<T: Copy + Eq>(
-    changes: &mut Vec<Change>,
-    name: &'static str,
-    slot: &mut Option<T>,
-    requested: Option<T>,
-    plan: impl FnOnce(T) -> Plan,
-) {
-    if let Some(new) = requested
-        && *slot != requested
-    {
-        changes.push(Change {
-            local: name,
-            plan: Some(plan(new)),
-            holds: None,
-        });
-        *slot = requested;
+impl guard::Target {
+    fn assign<T: Copy + Eq>(
+        &self,
+        changes: &mut Vec<Change>,
+        name: &'static str,
+        slot: &mut Option<T>,
+        requested: Option<T>,
+        plan: impl FnOnce(T) -> Plan,
+    ) {
+        if let Some(new) = requested
+            && (*slot != requested || self.rounded.contains(&name))
+        {
+            changes.push(Change {
+                local: name,
+                plan: Some(plan(new)),
+                holds: None,
+            });
+            *slot = requested;
+        }
     }
 }
 
@@ -136,6 +139,7 @@ impl TableLayoutUpdate {
 
     fn padding(
         &self,
+        target: &guard::Target,
         changes: &mut Vec<Change>,
         name: &'static str,
         margins: &mut Option<Margins>,
@@ -151,12 +155,13 @@ impl TableLayoutUpdate {
         let mut sides = Vec::new();
         let mut side = |local, slot: &mut Option<Width>, requested: Option<Twips>| {
             if let Some(twips) = requested {
-                assign(&mut sides, local, slot, Some(Width::Twips(twips)), |_| {
-                    leaf([
-                        value("w", Kind::Exact, twips.table_width_value(strict)),
-                        value("type", Kind::Exact, "dxa".into()),
-                    ])
-                });
+                target.assign(
+                    &mut sides,
+                    local,
+                    slot,
+                    Some(Width::Twips(twips)),
+                    |width| width_plan(width, strict),
+                );
             }
         };
         side("top", &mut m.top, self.top);
@@ -237,7 +242,7 @@ impl TablePropertyUpdate {
         };
         let target = guard::resolve(document, path, self)
             .map_err(|guard::Unsupported(message)| unsupported(message))?;
-        let xml = &document.xml_bytes()[target.range];
+        let xml = &document.xml_bytes()[target.range.clone()];
         let scope = &target.scope;
         let strict = document.word_namespace().as_bytes() == STRICT_WORDPROCESSINGML_NAMESPACE;
         let invalid_margins = |reason| {
@@ -270,13 +275,19 @@ impl TablePropertyUpdate {
                 ));
             }
             layout
-                .padding(&mut changes, "tcMar", &mut expected.margins, strict)
+                .padding(
+                    &target,
+                    &mut changes,
+                    "tcMar",
+                    &mut expected.margins,
+                    strict,
+                )
                 .map_err(invalid_margins)?;
             if let Some(direction) = self.text_direction {
                 let plan = super::direction_plan(direction, strict).map_err(|reason| {
                     refused(reason, "Strict cell text direction requires a Strict token")
                 })?;
-                assign(
+                target.assign(
                     &mut changes,
                     "textDirection",
                     &mut expected.text_direction,
@@ -284,7 +295,7 @@ impl TablePropertyUpdate {
                     |_| plan,
                 );
             }
-            assign(
+            target.assign(
                 &mut changes,
                 "vAlign",
                 &mut expected.vertical_align,
@@ -355,14 +366,14 @@ impl TablePropertyUpdate {
                     self.column_band_size,
                 ),
             ] {
-                assign(&mut changes, local, slot, requested, |n| {
+                target.assign(&mut changes, local, slot, requested, |n| {
                     single_value(Kind::Integer, n.to_string())
                 });
             }
-            assign(&mut changes, "tblW", &mut expected.width, self.width, |v| {
+            target.assign(&mut changes, "tblW", &mut expected.width, self.width, |v| {
                 width_plan(v, strict)
             });
-            assign(
+            target.assign(
                 &mut changes,
                 "jc",
                 &mut expected.justification,
@@ -377,7 +388,7 @@ impl TablePropertyUpdate {
                 ),
                 ("tblInd", &mut expected.indent, self.indent),
             ] {
-                assign(
+                target.assign(
                     &mut changes,
                     local,
                     slot,
@@ -385,7 +396,7 @@ impl TablePropertyUpdate {
                     |v| width_plan(v, strict),
                 );
             }
-            assign(
+            target.assign(
                 &mut changes,
                 "tblLayout",
                 &mut expected.layout,
@@ -394,6 +405,7 @@ impl TablePropertyUpdate {
             );
             layout
                 .padding(
+                    &target,
                     &mut changes,
                     "tblCellMar",
                     &mut expected.cell_margins,

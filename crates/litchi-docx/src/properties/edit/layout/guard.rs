@@ -29,6 +29,8 @@ pub(super) struct Target {
     pub(super) range: std::ops::Range<usize>,
     pub(super) scope: NamespaceBindings,
     pub(super) cell: bool,
+    /// Requested widths whose typed values lost a fractional unit.
+    pub(super) rounded: Vec<&'static str>,
 }
 
 // The transaction addresses direct children. Navigation counts the outermost
@@ -80,12 +82,13 @@ fn scalar(
     resolver: &NamespaceResolver,
     namespace: &[u8],
     allowed: &[&[u8]],
+    local: &'static str,
+    rounded: &mut Vec<&'static str>,
 ) -> Result<()> {
     let mut seen = 0_u8;
     for attribute in tag.checked_attributes() {
-        let key = attribute
-            .map_err(|_| Unsupported("a layout attribute is malformed"))?
-            .key;
+        let attribute = attribute.map_err(|_| Unsupported("a layout attribute is malformed"))?;
+        let key = attribute.key;
         if key.as_ref() == b"xmlns" || key.as_ref().starts_with(b"xmlns:") {
             continue;
         }
@@ -108,6 +111,14 @@ fn scalar(
             return Err(Unsupported("a layout attribute is duplicated"));
         }
         seen |= bit;
+        if name.as_ref() == b"w" {
+            let raw = attribute
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
+                .map_err(|_| MARKUP)?;
+            if !crate::properties::value::exact_table_measure(&raw) {
+                rounded.push(local);
+            }
+        }
     }
     Ok(())
 }
@@ -132,7 +143,7 @@ struct Order {
 }
 
 impl Order {
-    fn admit(&mut self, order: &[&str], local: &[u8]) -> Result<()> {
+    fn admit(&mut self, order: &[&'static str], local: &[u8]) -> Result<&'static str> {
         let index = super::super::rank(order, local).ok_or(Unsupported(
             "a layout property container has an unrecognized child",
         ))?;
@@ -142,7 +153,7 @@ impl Order {
             ));
         }
         self.next = index + 1;
-        Ok(())
+        Ok(order[index])
     }
 }
 
@@ -180,6 +191,7 @@ pub(super) fn resolve(
     let mut scope = None;
     let mut owner_name = None;
     let mut owner_children = 0;
+    let mut rounded = Vec::new();
     let mut properties = Order::default();
     let mut margins = Order::default();
     let mut leading = false;
@@ -301,7 +313,7 @@ pub(super) fn resolve(
                 }
             },
             Site::Properties => {
-                properties.admit(
+                let local = properties.admit(
                     if cell.is_some() {
                         CELL_ORDER
                     } else {
@@ -336,14 +348,14 @@ pub(super) fn resolve(
                         if attrs.is_empty() {
                             Site::Skip
                         } else {
-                            scalar(&tag, resolver, namespace, attrs)?;
+                            scalar(&tag, resolver, namespace, attrs, local, &mut rounded)?;
                             Site::Scalar
                         }
                     },
                 }
             },
             Site::Margins => {
-                margins.admit(MARGIN_ORDER, name)?;
+                let local = margins.admit(MARGIN_ORDER, name)?;
                 let requested = match name {
                     b"top" => layout.top,
                     b"bottom" => layout.bottom,
@@ -364,7 +376,14 @@ pub(super) fn resolve(
                     _ => return Err(Unsupported("the cell margins have an unrecognized side")),
                 };
                 if requested.is_some() {
-                    scalar(&tag, resolver, namespace, &[b"w", b"type"])?;
+                    scalar(
+                        &tag,
+                        resolver,
+                        namespace,
+                        &[b"w", b"type"],
+                        local,
+                        &mut rounded,
+                    )?;
                     Site::Scalar
                 } else {
                     Site::Skip
@@ -402,5 +421,6 @@ pub(super) fn resolve(
         range,
         scope: scope.ok_or(ADDRESS)?,
         cell: cell.is_some(),
+        rounded,
     })
 }
