@@ -351,6 +351,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOCX and XLSX reuse unchanged content across repeated edits. Atomic batches can now fit more paragraph, table cell, font and document property changes within the same snapshot limit.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
   ODT and FODT filters and format iterators reuse each node's style and decode formatting groups only as needed. Reading the style name skips both groups. JSON serialization reuses preview text. Conversion borrows the original bytes of in-memory OpenDocument text, spreadsheet and presentation snapshots.
 - DOCX Markdown export reuses namespace bindings for hyperlinks and releases images as it writes. Word conversion uses a compact XML index for DOCX input and output verification.
