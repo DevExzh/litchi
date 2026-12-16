@@ -1972,14 +1972,16 @@ fn attribute_and_text_edits_accept_a_unique_encoded_owner() -> Result<()> {
         east_asian: Some(Some("NewFace")),
         ..Default::default()
     };
-    let result = stage(
+    // The typeface slot holds the decoded typeface: it is replaced in place.
+    let after = stage(
         &typeface,
         &[TextAssignment::new(
             run(0, 0),
             TextProperties::default().with_character_format(font),
         )],
-    );
-    assert!(matches!(result, Err(Error::Refused(_))));
+    )?;
+    assert!(after.contains(r#"<f:ea typeface="NewFace"/>"#), "{after}");
+    assert!(!after.contains("KEEP"), "{after}");
     let text = replace(&format!(
         r#"<a:r><a:rPr lang="en-US"/><f:t xmlns:f="{ENCODED}">alpha</f:t>"#
     ));
