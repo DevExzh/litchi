@@ -1246,3 +1246,30 @@ fn displayed_object_and_metadata_breaks_require_isolation() {
         );
     }
 }
+
+#[test]
+fn ambiguous_story_ownership_prevents_targeting_later_body_content() {
+    for nested in [
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt {\footnote A{\i\sect }B}}}}",
+        r"{\*\objdata X\sect Y}",
+        r"{\field{\*\fldinst DATE}{\fldrslt {\objdata X\sect Y}}}",
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\sectd\cols2\pard X{nested}Y\par\sect\sectd\cols4\pard Tail{{\*\bkmkstart One}}Text{{\*\bkmkend One}}\par}}"
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for (path, key, value) in [
+            ("/section[2]", "columns", "3"),
+            ("/bookmark[1]", "name", "Next"),
+        ] {
+            assert_eq!(
+                file.set(path, Props::new().with(Key::wire(key), value))
+                    .unwrap_err()
+                    .code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{path} {nested}"
+            );
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        }
+    }
+}

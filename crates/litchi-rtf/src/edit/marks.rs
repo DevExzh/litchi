@@ -740,6 +740,39 @@ impl<'s> Source<'s> {
         })
     }
 
+    /// Writer cannot recover the following body reliably from an object
+    /// payload outside its object or a footnote embedded in shape text.
+    /// Do not infer bookmark or section ordinals across such a boundary.
+    fn check_story_ownership(&self) -> Result<(), Error> {
+        #[derive(Clone, Copy, Default)]
+        struct Story {
+            opaque: bool,
+            object: bool,
+            shape_text: bool,
+        }
+        let mut ancestors: Vec<Story> = Vec::new();
+        for group in &self.groups {
+            ancestors.truncate(group.depth);
+            let mut story = ancestors.last().copied().unwrap_or_default();
+            if !story.opaque {
+                match group.word.as_slice() {
+                    b"object" => story.object = true,
+                    b"shptxt" | b"dptxbxtext" => story.shape_text = true,
+                    b"objdata" if !story.object => {
+                        return Err(Error::unsupported_source("RTF object data has no object"));
+                    },
+                    b"footnote" if story.shape_text => {
+                        return Err(Error::unsupported_source("RTF footnote inside shape text"));
+                    },
+                    _ => {},
+                }
+                story.opaque = group.skipped_on_import();
+            }
+            ancestors.push(story);
+        }
+        Ok(())
+    }
+
     fn bytes(&self) -> &'s [u8] {
         self.input.as_bytes()
     }
@@ -1657,6 +1690,12 @@ fn assemble(input: &str, mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
 fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Error> {
     let arena = Bump::new();
     let source = Source::new(package, input, &arena)?;
+    if marks
+        .iter()
+        .any(|mark| matches!(mark, Mark::BookmarkName { .. } | Mark::SectionValues { .. }))
+    {
+        source.check_story_ownership()?;
+    }
     let mut splices = Vec::new();
     let mut markers = marks
         .iter()
