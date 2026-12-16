@@ -3,6 +3,7 @@ use super::{
     ParsedBodyStoryEvent, Parser, Token, control_symbol_text,
 };
 
+const HEX_SPACE: u8 = 16;
 const HEX_VALUES: [u8; 256] = {
     let mut values = [u8::MAX; 256];
     let mut slots = values.as_mut_slice();
@@ -12,6 +13,7 @@ const HEX_VALUES: [u8; 256] = {
             b'0'..=b'9' => byte - b'0',
             b'A'..=b'F' => byte - b'A' + 10,
             b'a'..=b'f' => byte - b'a' + 10,
+            b if b.is_ascii_whitespace() => HEX_SPACE,
             _ => u8::MAX,
         };
         slots = rest;
@@ -444,8 +446,27 @@ impl<'a> Parser<'a> {
         if digits == trimmed.len() {
             Self::decode_picture_run(trimmed.as_bytes(), data, high_nibble)?;
         } else {
-            for run in trimmed.split_ascii_whitespace() {
-                Self::decode_picture_run(run.as_bytes(), data, high_nibble)?;
+            // A producer can separate every byte or even every nibble.
+            // Pair the digits directly instead of invoking the contiguous
+            // decoder for each run. Invalid bytes still reach validation.
+            let mut values = trimmed
+                .bytes()
+                .map(hex_value)
+                .filter(|&value| value != HEX_SPACE);
+            let mut high = high_nibble.take().or_else(|| values.next());
+            while let Some(hi) = high {
+                if hi > 15 {
+                    return Err(invalid_picture_hex());
+                }
+                let Some(lo) = values.next() else {
+                    *high_nibble = Some(hi);
+                    break;
+                };
+                if lo > 15 {
+                    return Err(invalid_picture_hex());
+                }
+                data.push((hi << 4) | lo);
+                high = values.next();
             }
         }
         Ok(digits != 0)
@@ -1079,6 +1100,38 @@ mod tests {
         for token in [" 00xz ", "00 xz", "\r\n00x\n"] {
             assert!(matches!(
                 Parser::decode_picture_hex(token, &mut Vec::new(), &mut None),
+                Err(crate::Error::MalformedDocument(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn short_hex_runs_preserve_bytes_carries_and_invalid_digits() {
+        let expected: Vec<_> = (0..=255_u8).cycle().take(4096).collect();
+        let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
+        for width in [1, 2, 3, 8, 31, 64, 127] {
+            let spaced = hex
+                .as_bytes()
+                .chunks(width)
+                .map(|part| std::str::from_utf8(part).unwrap())
+                .collect::<Vec<_>>()
+                .join(" \t\r\n");
+            let mut data = Vec::new();
+            let mut high = None;
+            for token in spaced.as_bytes().chunks(257) {
+                Parser::decode_picture_hex(
+                    std::str::from_utf8(token).unwrap(),
+                    &mut data,
+                    &mut high,
+                )
+                .unwrap();
+            }
+            assert_eq!(data, expected);
+            assert_eq!(high, None);
+        }
+        for bad in ["0q 01", "00 q1", "00 0q", "00 q", "0\u{b} 00"] {
+            assert!(matches!(
+                Parser::decode_picture_hex(bad, &mut Vec::new(), &mut None),
                 Err(crate::Error::MalformedDocument(_))
             ));
         }
