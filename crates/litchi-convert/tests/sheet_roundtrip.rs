@@ -279,10 +279,18 @@ fn excel_print_page_numbers_and_fields_survive_every_native_conversion() {
 }
 
 fn print_fields(input: &[u8], format: FileFormat) -> (Option<i32>, String, String) {
+    sheet_print_fields(input, format, 0)
+}
+
+fn sheet_print_fields(
+    input: &[u8],
+    format: FileFormat,
+    index: usize,
+) -> (Option<i32>, String, String) {
     match format {
         FileFormat::Xls => {
             let package = litchi_xls::Package::from_bytes(input).unwrap();
-            let sheet = package.reader_ref().unwrap().xls_worksheet(0).unwrap();
+            let sheet = package.reader_ref().unwrap().xls_worksheet(index).unwrap();
             let setup = sheet.page_setup().unwrap();
             (
                 setup.print_setup().starting_page_number().map(i32::from),
@@ -294,9 +302,9 @@ fn print_fields(input: &[u8], format: FileFormat) -> (Option<i32>, String, Strin
             let package = litchi_xlsb::Package::from_bytes(input).unwrap();
             let workbook = package.workbook().unwrap();
             let features = workbook
-                .sheet_features(0, litchi_xlsb::sheet::FeatureSet::PAGE_SETUP)
+                .sheet_features(index, litchi_xlsb::sheet::FeatureSet::PAGE_SETUP)
                 .unwrap();
-            let text = workbook.sheet_print_settings(0).unwrap();
+            let text = workbook.sheet_print_settings(index).unwrap();
             (
                 features.starting_page_number,
                 text.header.unwrap_or_default(),
@@ -305,7 +313,7 @@ fn print_fields(input: &[u8], format: FileFormat) -> (Option<i32>, String, Strin
         },
         FileFormat::Xlsx => {
             let package = litchi_xlsx::Package::from_bytes(input).unwrap();
-            let sheet = package.workbook_ref().sheet(0usize).unwrap().unwrap();
+            let sheet = package.workbook_ref().sheet(index).unwrap().unwrap();
             let setup = sheet.page_setup().unwrap().unwrap_or_default();
             let text = sheet.print_settings().unwrap();
             let number = (setup.use_first_page == Some(true))
@@ -321,9 +329,60 @@ fn print_fields(input: &[u8], format: FileFormat) -> (Option<i32>, String, Strin
 }
 
 #[test]
+fn excel_print_picture_loss_keeps_the_other_fields_on_the_same_sheet() {
+    for (source, input) in [
+        (
+            FileFormat::Xls,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xls")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsb,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsx")
+                .as_slice(),
+        ),
+    ] {
+        let (number, header, footer) = sheet_print_fields(input, source, 4);
+        assert!(header.contains("&G") && footer.contains("&G"));
+        assert!(header.contains("Page &P of &N"));
+        let text_only = (number, header.replace("&G", ""), footer.replace("&G", ""));
+        let raw = (number, header, footer);
+        for target in FORMATS {
+            if source == target {
+                continue;
+            }
+            let expected = if target == FileFormat::Xlsb {
+                &text_only
+            } else {
+                &raw
+            };
+            let result = convert(input, target, &Options::new()).unwrap();
+            assert_eq!(
+                &sheet_print_fields(&result.output, target, 4),
+                expected,
+                "{source:?} to {target:?}"
+            );
+            assert!(result.report.findings().iter().any(|f| {
+                f.category == Category::HeadersFooters
+                    && f.location == litchi_convert::Location::Sheet { sheet: 4 }
+            }));
+            assert!(matches!(
+                convert(input, target, &Options::new().on_loss(OnLoss::Fail)),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+}
+
+#[test]
 fn repeating_headers_and_footers_survive_both_excel_packages() {
     let mut text = litchi_sheet::print::Settings::default();
-    text.header = Some("&LQuarterly && yearly&R&D".into());
+    text.header = Some("&LQuarterly &&Growth\nYearly&R&D".into());
     text.footer = Some("&CPage &P / &N".into());
     text.landscape = Some(false);
     let source = litchi_xlsx::Package::new().unwrap();

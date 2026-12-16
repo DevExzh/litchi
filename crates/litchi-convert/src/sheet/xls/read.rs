@@ -1362,10 +1362,18 @@ fn read_sheet(
         ]);
         model.center_horizontally = setup.is_horizontally_centered();
         model.center_vertically = setup.is_vertically_centered();
-        model.header = Some(setup.header().to_owned()).filter(|text| !text.is_empty());
-        model.footer = Some(setup.footer().to_owned()).filter(|text| !text.is_empty());
+        (model.header, model.footer) = crate::sheet::model::repeating_sections(
+            Some(setup.header()),
+            Some(setup.footer()),
+            target == FileFormat::Xlsb,
+            location,
+            recorder,
+        )?;
         if setup.header_footer().is_some_and(|extra| {
-            !extra.even_header().is_empty() || !extra.first_header().is_empty()
+            !extra.even_header().is_empty()
+                || !extra.first_header().is_empty()
+                || !extra.even_footer().is_empty()
+                || !extra.first_footer().is_empty()
         }) {
             recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
         }

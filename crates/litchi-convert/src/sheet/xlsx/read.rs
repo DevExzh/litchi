@@ -1504,8 +1504,13 @@ fn read_features(
         };
     }
     if let Some(header_footer) = worksheet.header_footer()? {
-        setup.header = header_footer.odd_header().map(|text| text.raw().to_owned());
-        setup.footer = header_footer.odd_footer().map(|text| text.raw().to_owned());
+        (setup.header, setup.footer) = crate::sheet::model::repeating_sections(
+            header_footer.odd_header().map(|text| text.raw()),
+            header_footer.odd_footer().map(|text| text.raw()),
+            rules.to_xlsb,
+            location,
+            recorder,
+        )?;
         if header_footer.different_first()
             || header_footer.different_odd_even()
             || (rules.to_xlsb

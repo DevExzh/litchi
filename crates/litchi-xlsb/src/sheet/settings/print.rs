@@ -236,7 +236,10 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
             if !Settings::valid_text(text) {
                 return Err(Error::InvalidFormat("invalid Excel header or footer"));
             }
-            if slot.as_ref().is_some_and(|s| s.contains("&G")) {
+            if slot
+                .as_ref()
+                .is_some_and(|s| Settings::picture_fields(s).next().is_some())
+            {
                 return Err(Error::UnsupportedFeature(
                     "replacing a header or footer picture",
                 ));

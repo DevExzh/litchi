@@ -288,13 +288,19 @@ pub(crate) fn read(
                         )?;
                     }
                     if let Some(sections) = content.sections {
-                        let header = sections.odd_header();
-                        let footer = sections.odd_footer();
+                        let (header, footer) = crate::sheet::model::repeating_sections(
+                            sections.odd_header(),
+                            sections.odd_footer(),
+                            false,
+                            location,
+                            recorder,
+                        )?;
                         if sections.has_custom_layout()
                             || !header
+                                .as_deref()
                                 .into_iter()
-                                .chain(footer)
-                                .all(litchi_sheet::print::Settings::valid_text)
+                                .chain(footer.as_deref())
+                                .all(litchi_sheet::print::Settings::valid_raw_text)
                         {
                             recorder.dropped(
                                 Category::HeadersFooters,
@@ -302,8 +308,8 @@ pub(crate) fn read(
                                 Reason::NotYetSupported,
                             )?;
                         } else if header.is_some() || footer.is_some() {
-                            sheet.page_setup.header = header.map(str::to_owned);
-                            sheet.page_setup.footer = footer.map(str::to_owned);
+                            sheet.page_setup.header = header;
+                            sheet.page_setup.footer = footer;
                             recorder.converted(Category::HeadersFooters, 1);
                         }
                     }

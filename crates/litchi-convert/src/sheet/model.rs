@@ -24,6 +24,44 @@ pub(super) fn project_first_page(
     }
 }
 
+/// Picture fields need a print drawing that the writers cannot copy. Keep
+/// the raw codes where possible. The XLSB writer rejects unlinked pictures,
+/// so remove just those fields when writing an XLSB package.
+pub(super) fn repeating_sections(
+    header: Option<&str>,
+    footer: Option<&str>,
+    to_xlsb: bool,
+    location: crate::report::Location,
+    recorder: &mut crate::report::Recorder<'_>,
+) -> crate::error::Result<(Option<String>, Option<String>)> {
+    use crate::report::{Category, Reason};
+    let mut pictures = false;
+    let mut copy = |source: &str| {
+        let mut text = String::with_capacity(source.len());
+        let mut start = 0;
+        for range in litchi_sheet::print::Settings::picture_fields(source) {
+            pictures = true;
+            if !to_xlsb {
+                break;
+            }
+            text.push_str(&source[start..range.start]);
+            start = range.end;
+        }
+        text.push_str(&source[start..]);
+        (!text.is_empty()).then_some(text)
+    };
+    let header = header.and_then(&mut copy);
+    let footer = footer.and_then(copy);
+    if pictures {
+        if header.is_some() || footer.is_some() {
+            recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        } else {
+            recorder.dropped(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        }
+    }
+    Ok((header, footer))
+}
+
 /// Supplemental storage indexed by position in the row-major cell list.
 #[derive(Default)]
 pub(crate) struct SheetStorage {

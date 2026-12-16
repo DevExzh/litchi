@@ -137,6 +137,40 @@ fn print_changes_are_atomic_and_bounded() {
 }
 
 #[test]
+fn multiline_headers_allow_literal_ampersands_but_never_replace_pictures() {
+    for (format, bytes) in [
+        (
+            FileFormat::Xlsb,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsx")
+                .as_slice(),
+        ),
+    ] {
+        let source = litchi_ops::create(format).unwrap();
+        let literal = "&LResearch &&Growth\nSecond line&CPage &P";
+        let edited = source
+            .set(SHEET, props! { Key::wire("header") => literal })
+            .unwrap();
+        let saved = reopen(&edited, SourceMode::Eager);
+        assert_eq!(property(&saved, "header").as_deref(), Some(literal));
+        let replaced = saved
+            .set(SHEET, props! { Key::wire("header") => "Revised" })
+            .unwrap();
+        assert_eq!(property(&replaced, "header").as_deref(), Some("Revised"));
+        let pictures = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        for field in ["header", "footer"] {
+            let result = pictures.set("/sheet[5]", props! { Key::wire(field) => literal });
+            assert!(result.is_err(), "{format:?} {field}");
+        }
+        assert_eq!(pictures.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
 fn changing_the_orientation_keeps_the_starting_page_of_an_excel_footer() {
     for (format, input) in [
         (
