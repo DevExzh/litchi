@@ -1016,7 +1016,13 @@ where
                 position: (sheet_name.to_owned(), row, col),
                 require_scalar: is_array || self.require_scalar,
             };
-            return engine::evaluate_expression(&at, sheet_name, &expr);
+            // A formula that points to an empty cell yields numeric zero.
+            // Convert the result before memoizing it, so a dependent formula
+            // sees the same value as a direct read of this cell.
+            return engine::evaluate_expression(&at, sheet_name, &expr).map(|value| match value {
+                CellValue::Empty => CellValue::Int(0),
+                other => other,
+            });
         }
 
         if is_array || self.require_scalar {
@@ -1172,6 +1178,43 @@ mod evaluator_tests {
             assert_eq!(
                 evaluator.evaluate_cell("Sheet1", 1, 4).await,
                 Ok(CellValue::String(format!("={expression}")))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn referenced_blanks_are_zero_only_when_returned_by_a_formula() {
+        let formula = |text: &str| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array: false,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 2), formula("A1")),
+                ((1, 3), formula("COUNT(A1:B1)")),
+                ((1, 4), formula("ISBLANK(A1)")),
+                ((1, 5), formula("ISBLANK(B1)")),
+                ((1, 6), formula("\"\"")),
+                ((1, 7), formula("ISBLANK(F1)")),
+                ((1, 8), formula("COUNTBLANK(F1)")),
+            ]),
+        };
+        let evaluator = FormulaEvaluator::new(&book);
+        for (column, expected) in [
+            (3, CellValue::Int(1)),
+            (2, CellValue::Int(0)),
+            (4, CellValue::Bool(true)),
+            (5, CellValue::Bool(false)),
+            (7, CellValue::Bool(false)),
+            (8, CellValue::Int(1)),
+        ] {
+            assert_eq!(
+                evaluator.evaluate_cell("Sheet1", 1, column).await,
+                Ok(expected),
+                "column {column}"
             );
         }
     }

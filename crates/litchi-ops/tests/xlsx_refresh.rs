@@ -238,26 +238,14 @@ fn unresolved_names_and_unavailable_functions_cannot_supply_cache_values() {
     }
 }
 
-#[test]
 #[cfg(feature = "xls")]
-fn legacy_logical_and_text_functions_preserve_excel_errors() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test-data/ole/xls/FormulaEvalTestData.xls");
-    let file = litchi_ops::open(path).unwrap();
+fn assert_legacy_cache_values(fixture: &str, sheet: &str, cells: &[(&str, &str)]) {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    let file = litchi_ops::open(data.join(fixture)).unwrap();
     let written = file.refresh(&Options::new().write_cache(true)).unwrap();
     let reopened = litchi_ops::open_bytes(written.file().to_bytes().unwrap()).unwrap();
-    for (address, expected) in [
-        ("L756", "#NAME?"),
-        ("F136", "#VALUE!"),
-        ("I136", "#VALUE!"),
-        ("J136", "TRUE"),
-        ("P136", "#VALUE!"),
-        ("H1012", "#VALUE!"),
-        ("F1056", "#VALUE!"),
-        ("I1056", "#VALUE!"),
-        ("P908", "#DIV/0!"),
-    ] {
-        let location = format!("EverythingTests!{address}");
+    for &(address, expected) in cells {
+        let location = format!("{sheet}!{address}");
         let field = written
             .value()
             .fields()
@@ -276,47 +264,59 @@ fn legacy_logical_and_text_functions_preserve_excel_errors() {
 
 #[test]
 #[cfg(feature = "xls")]
+fn legacy_logical_and_text_functions_preserve_excel_errors() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("L756", "#NAME?"),
+            ("F136", "#VALUE!"),
+            ("I136", "#VALUE!"),
+            ("J136", "TRUE"),
+            ("P136", "#VALUE!"),
+            ("H1012", "#VALUE!"),
+            ("F1056", "#VALUE!"),
+            ("I1056", "#VALUE!"),
+            ("P908", "#DIV/0!"),
+            ("L864", "#NUM!"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
+fn referenced_blanks_and_empty_strings_are_distinct_in_dependent_formulas() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("E292", "2"),
+            ("E296", "8"),
+            ("H804", "FALSE"),
+            ("E864", "1"),
+            ("J1312", "0"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
 fn calendar_refresh_respects_early_excel_serial_dates() {
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
-    for (fixture, cells) in [
-        (
-            "poi/test-data/spreadsheet/48968.xls",
-            &[
-                ("Sheet1!A16", "2"),
-                ("Sheet1!A24", "1900"),
-                ("Sheet1!A25", "1"),
-                ("Sheet1!A26", "0"),
-            ][..],
-        ),
-        (
-            "ole/xls/FormulaEvalTestData.xls",
-            &[
-                ("EverythingTests!D328", "1"),
-                ("EverythingTests!H328", "60"),
-                ("EverythingTests!J328", "398"),
-                ("EverythingTests!G348", "#NUM!"),
-            ][..],
-        ),
-    ] {
-        let file = litchi_ops::open(data.join(fixture)).unwrap();
-        let written = file.refresh(&Options::new().write_cache(true)).unwrap();
-        let reopened = litchi_ops::open_bytes(written.file().to_bytes().unwrap()).unwrap();
-        for &(location, expected) in cells {
-            let field = written
-                .value()
-                .fields()
-                .iter()
-                .find(|field| field.location() == Some(location))
-                .unwrap();
-            assert_eq!(field.status(), Status::Unchanged, "{location}");
-            let node = reopened.get(location).unwrap();
-            assert_eq!(
-                node.view().text().unwrap().as_deref(),
-                Some(expected),
-                "{location}"
-            );
-        }
-    }
+    assert_legacy_cache_values(
+        "poi/test-data/spreadsheet/48968.xls",
+        "Sheet1",
+        &[("A16", "2"), ("A24", "1900"), ("A25", "1"), ("A26", "0")],
+    );
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("D328", "1"),
+            ("H328", "60"),
+            ("J328", "398"),
+            ("G348", "#NUM!"),
+        ],
+    );
 }
 
 #[test]

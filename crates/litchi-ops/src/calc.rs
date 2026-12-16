@@ -919,11 +919,7 @@ impl<'f> Grid<'f> {
             return Err(error.clone());
         }
         match result {
-            Ok(value) => Ok(convert(&value).map(|value| match value {
-                // A formula never yields a blank: a blank reference reads 0.
-                Value::Empty => Value::Number(0.0),
-                other => other,
-            })),
+            Ok(value) => Ok(convert(&value)),
             Err(SheetError::Limit {
                 kind: SheetLimitKind::Depth,
                 observed,

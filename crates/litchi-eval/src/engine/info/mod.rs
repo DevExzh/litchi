@@ -1,7 +1,7 @@
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::Expr;
-use super::{EvalCtx, ResolvedName, evaluate_expression, is_blank, to_number};
+use super::{EvalCtx, ResolvedName, evaluate_expression, to_number};
 
 mod formula_text;
 
@@ -157,7 +157,9 @@ pub(crate) fn eval_isblank(
         return Ok(CellValue::Error("ISBLANK expects 1 argument".to_string()));
     }
     let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    Ok(CellValue::Bool(is_blank(&v)))
+    // COUNTBLANK also counts an empty string, but ISBLANK distinguishes
+    // it from a cell that contains no value.
+    Ok(CellValue::Bool(matches!(v, CellValue::Empty)))
 }
 
 pub(crate) fn eval_iserror(
