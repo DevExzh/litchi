@@ -348,7 +348,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
-  ODT and FODT queries reuse formatting and text during JSON serialization. Conversion borrows the original bytes of in-memory OpenDocument text, spreadsheet and presentation snapshots.
+  ODT and FODT filters read only the formatting groups they need. JSON serialization reuses each node's formatting and preview text. Conversion borrows the original bytes of in-memory OpenDocument text, spreadsheet and presentation snapshots.
 - Binary Word shares repeated formatting groups and scans text for native breaks in blocks. DOCX conversion reserves space for common XML attributes during verification.
 - PowerPoint shape queries reuse click actions and master records, caching styles for up to 256 shape IDs at a time.
 - RTF document views build paragraph runs on demand. XLS and XLSB Markdown export reuses formatted numbers and stores compact offsets into the worksheet text.
