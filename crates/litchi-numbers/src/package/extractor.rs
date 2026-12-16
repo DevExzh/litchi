@@ -70,7 +70,10 @@ type StringTable = CompactTable<String>;
 type DecimalFormats = CompactTable<Option<crate::table::DecimalStyle>>;
 type FormulaTable = CompactTable<FormulaArchiveBytes>;
 type FormulaErrorTable = CompactTable<String>;
-type CommentTable = CompactTable<Comment>;
+// Multiple list entries can name the same physical storage. Only the cell
+// owns a materialized copy; list entries borrow the validated value by Arc.
+type CommentTable = CompactTable<Arc<Comment>>;
+type RichTextTable = CompactTable<Arc<String>>;
 type FormulaOwnerKey = [u32; 4];
 type FormulaCategoryKey = [u64; 2];
 const RICH_TEXT_PAYLOAD_MESSAGE_TYPE: u32 = 6_218;
@@ -430,7 +433,7 @@ struct CellTables<'a> {
     strings: &'a StringTable,
     formulas: &'a FormulaTable,
     formula_errors: &'a FormulaErrorTable,
-    rich_text: &'a StringTable,
+    rich_text: &'a RichTextTable,
     comments: Option<&'a CommentTable>,
     formula_references: &'a FormulaReferenceMaps,
 }
@@ -2101,7 +2104,7 @@ pub(super) struct TableDataExtractor<'a> {
     strings: ReadCache<StringTable>,
     formulas: ReadCache<FormulaTable>,
     errors: ReadCache<FormulaErrorTable>,
-    rich_text: ReadCache<StringTable>,
+    rich_text: ReadCache<RichTextTable>,
     comments: ReadCache<CommentTable>,
     rich_payloads: ReadCache<u64>,
     storage: ReadCache<String>,
@@ -3011,7 +3014,7 @@ impl<'a> TableDataExtractor<'a> {
         &self,
         object_id: u64,
         budget: &mut ProjectionBudget,
-    ) -> Result<StringTable> {
+    ) -> Result<RichTextTable> {
         let mut converter =
             |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<'_>,
              budget: &mut ProjectionBudget| {
@@ -3063,13 +3066,10 @@ impl<'a> TableDataExtractor<'a> {
                 // it is a tiny envelope whose only parse-relevant value is the local
                 // storage reference, and a generated decode would allocate an entire
                 // archive before the text-wire budgets have been applied.
-                let value =
-                    self.storage
-                        .get(self.document_projection, *projected_storage, || {
-                            self.extract_rich_text(*projected_storage, budget)
-                        })?;
-                budget.charge_staging_text(value.len())?;
-                Ok(value.as_ref().clone())
+                self.storage
+                    .get(self.document_projection, *projected_storage, || {
+                        self.extract_rich_text(*projected_storage, budget)
+                    })
             };
         self.load_table_data_list_entries(
             object_id,
@@ -3102,47 +3102,46 @@ impl<'a> TableDataExtractor<'a> {
                             entry.key()
                         ))
                     })?;
-                let comment =
-                    self.comment_storage
-                        .get(self.document_projection, storage_id, || {
-                            let storage_object = self
-                                .object_index
-                                .resolve_ref_id(self.bundle, storage_id)?
-                                .ok_or_else(|| {
-                                    Error::InvalidFormat(format!(
-                                        "Numbers comment storage object {storage_id} is missing"
-                                    ))
-                                })?;
-                            let mut payload_count = 0usize;
-                            // Decode the first candidate into the borrowed semantic
-                            // snapshot and staged replies. Later candidates still take
-                            // the exact strict decode path, but use the no-op visitor so
-                            // duplicate payloads do not allocate a generated reply
-                            // collection merely to be discarded.
-                            let mut first_candidate = None;
-                            for message in self
-                                .candidates(storage_id, storage_object.messages, &[3056])?
-                                .iter()
-                                .filter(|message| message.type_ == 3056)
-                            {
-                                payload_count += 1;
-                                let source = message.data.as_slice();
-                                let options = comment_storage_codec::DecodeOptions::new(
-                                    source.len().max(1),
-                                    budget.remaining_payload_fields(),
-                                    budget.remaining_payload_work(),
-                                    64,
-                                    budget.remaining_references(),
-                                    budget.remaining_output_text_bytes(),
-                                );
-                                let reference_offset = budget.references;
-                                let field_offset = budget.payload_fields;
-                                let work_offset = budget.payload_work;
-                                let output_text_offset = budget.output_text_bytes;
+                self.comment_storage
+                    .get(self.document_projection, storage_id, || {
+                        let storage_object = self
+                            .object_index
+                            .resolve_ref_id(self.bundle, storage_id)?
+                            .ok_or_else(|| {
+                                Error::InvalidFormat(format!(
+                                    "Numbers comment storage object {storage_id} is missing"
+                                ))
+                            })?;
+                        let mut payload_count = 0usize;
+                        // Decode the first candidate into the borrowed semantic
+                        // snapshot and staged replies. Later candidates still take
+                        // the exact strict decode path, but use the no-op visitor so
+                        // duplicate payloads do not allocate a generated reply
+                        // collection merely to be discarded.
+                        let mut first_candidate = None;
+                        for message in self
+                            .candidates(storage_id, storage_object.messages, &[3056])?
+                            .iter()
+                            .filter(|message| message.type_ == 3056)
+                        {
+                            payload_count += 1;
+                            let source = message.data.as_slice();
+                            let options = comment_storage_codec::DecodeOptions::new(
+                                source.len().max(1),
+                                budget.remaining_payload_fields(),
+                                budget.remaining_payload_work(),
+                                64,
+                                budget.remaining_references(),
+                                budget.remaining_output_text_bytes(),
+                            );
+                            let reference_offset = budget.references;
+                            let field_offset = budget.payload_fields;
+                            let work_offset = budget.payload_work;
+                            let output_text_offset = budget.output_text_bytes;
 
-                                if first_candidate.is_none() {
-                                    let mut visitor = CommentReplyVisitor::new(storage_id);
-                                    let (comment, report) =
+                            if first_candidate.is_none() {
+                                let mut visitor = CommentReplyVisitor::new(storage_id);
+                                let (comment, report) =
                                 comment_storage_codec::decode_comment_storage_archive_with_visitor(
                                     source,
                                     options,
@@ -3157,28 +3156,27 @@ impl<'a> TableDataExtractor<'a> {
                                         output_text_offset,
                                     )
                                 })?;
-                                    budget.charge_comment_decode_report(report)?;
-                                    budget.charge_output_text(report.text_bytes())?;
-                                    let (raw_reply_ids, semantic_error) = visitor.take_parts();
-                                    // The codec streams every validated `replies` field,
-                                    // and its report is the authoritative cardinality.
-                                    // Keep this check at the publication boundary so a
-                                    // future visitor change cannot silently publish a
-                                    // truncated reply collection after a successful
-                                    // decode.  An allocation failure remains the
-                                    // visitor's typed semantic error and is handled
-                                    // below, preserving its precedence.
-                                    if semantic_error.is_none()
-                                        && raw_reply_ids.len() != report.reply_references()
-                                    {
-                                        return Err(Error::MalformedPayload {
-                                            path: SemanticPath::StructuredTables,
-                                        });
-                                    }
-                                    first_candidate =
-                                        Some((comment, raw_reply_ids, semantic_error));
-                                } else {
-                                    let (_comment, report) =
+                                budget.charge_comment_decode_report(report)?;
+                                budget.charge_output_text(report.text_bytes())?;
+                                let (raw_reply_ids, semantic_error) = visitor.take_parts();
+                                // The codec streams every validated `replies` field,
+                                // and its report is the authoritative cardinality.
+                                // Keep this check at the publication boundary so a
+                                // future visitor change cannot silently publish a
+                                // truncated reply collection after a successful
+                                // decode.  An allocation failure remains the
+                                // visitor's typed semantic error and is handled
+                                // below, preserving its precedence.
+                                if semantic_error.is_none()
+                                    && raw_reply_ids.len() != report.reply_references()
+                                {
+                                    return Err(Error::MalformedPayload {
+                                        path: SemanticPath::StructuredTables,
+                                    });
+                                }
+                                first_candidate = Some((comment, raw_reply_ids, semantic_error));
+                            } else {
+                                let (_comment, report) =
                                 comment_storage_codec::decode_comment_storage_archive_with_visitor(
                                     source,
                                     options,
@@ -3193,69 +3191,65 @@ impl<'a> TableDataExtractor<'a> {
                                         output_text_offset,
                                     )
                                 })?;
-                                    budget.charge_comment_decode_report(report)?;
-                                    budget.charge_output_text(report.text_bytes())?;
-                                }
+                                budget.charge_comment_decode_report(report)?;
+                                budget.charge_output_text(report.text_bytes())?;
                             }
-                            if payload_count == 0 {
-                                return Err(Error::InvalidFormat(format!(
-                                    "Object {storage_id} has no TSD comment-storage payload"
-                                )));
-                            }
-                            if payload_count != 1 {
-                                return Err(Error::InvalidFormat(format!(
-                                    "Object {storage_id} has multiple TSD comment-storage payloads"
-                                )));
-                            }
-                            let Some((comment, raw_reply_ids, semantic_error)) = first_candidate
-                            else {
-                                return Err(Error::MalformedPayload {
-                                    path: SemanticPath::StructuredTables,
-                                });
-                            };
-                            if let Some(error) = semantic_error {
-                                return Err(error);
-                            }
-                            let source_text = comment.text().unwrap_or_default();
-                            let mut text = String::new();
-                            text.try_reserve_exact(source_text.len()).map_err(|_| {
-                                allocation_error("Numbers comment text", source_text.len())
-                            })?;
-                            text.push_str(source_text);
-                            let mut reply_ids = Vec::new();
-                            reply_ids
-                                .try_reserve_exact(raw_reply_ids.len())
-                                .map_err(|_| {
-                                    allocation_error("Numbers comment replies", raw_reply_ids.len())
-                                })?;
-                            for reply in raw_reply_ids {
-                                reply_ids
-                                    .push(StorageId::from_raw(reply).map_err(map_comment_error)?);
-                            }
-                            Ok(Comment {
-                                text,
-                                creation_date_seconds: comment
-                                    .creation_date()
-                                    .map(|date| date.seconds()),
-                                author_id: comment
-                                    .author()
-                                    .map(|author| {
-                                        AuthorId::from_raw(author.identifier())
-                                            .map_err(map_comment_error)
-                                    })
-                                    .transpose()?,
-                                reply_ids: reply_ids.into_boxed_slice(),
-                                storage_uuid: comment
-                                    .storage_uuid()
-                                    .map(|uuid| {
-                                        Uuid::from_parts(uuid.lower(), uuid.upper())
-                                            .map_err(map_comment_error)
-                                    })
-                                    .transpose()?,
-                            })
+                        }
+                        if payload_count == 0 {
+                            return Err(Error::InvalidFormat(format!(
+                                "Object {storage_id} has no TSD comment-storage payload"
+                            )));
+                        }
+                        if payload_count != 1 {
+                            return Err(Error::InvalidFormat(format!(
+                                "Object {storage_id} has multiple TSD comment-storage payloads"
+                            )));
+                        }
+                        let Some((comment, raw_reply_ids, semantic_error)) = first_candidate else {
+                            return Err(Error::MalformedPayload {
+                                path: SemanticPath::StructuredTables,
+                            });
+                        };
+                        if let Some(error) = semantic_error {
+                            return Err(error);
+                        }
+                        let source_text = comment.text().unwrap_or_default();
+                        let mut text = String::new();
+                        text.try_reserve_exact(source_text.len()).map_err(|_| {
+                            allocation_error("Numbers comment text", source_text.len())
                         })?;
-                budget.charge_comment_materialization(&comment)?;
-                try_clone_comment(&comment)
+                        text.push_str(source_text);
+                        let mut reply_ids = Vec::new();
+                        reply_ids
+                            .try_reserve_exact(raw_reply_ids.len())
+                            .map_err(|_| {
+                                allocation_error("Numbers comment replies", raw_reply_ids.len())
+                            })?;
+                        for reply in raw_reply_ids {
+                            reply_ids.push(StorageId::from_raw(reply).map_err(map_comment_error)?);
+                        }
+                        Ok(Comment {
+                            text,
+                            creation_date_seconds: comment
+                                .creation_date()
+                                .map(|date| date.seconds()),
+                            author_id: comment
+                                .author()
+                                .map(|author| {
+                                    AuthorId::from_raw(author.identifier())
+                                        .map_err(map_comment_error)
+                                })
+                                .transpose()?,
+                            reply_ids: reply_ids.into_boxed_slice(),
+                            storage_uuid: comment
+                                .storage_uuid()
+                                .map(|uuid| {
+                                    Uuid::from_parts(uuid.lower(), uuid.upper())
+                                        .map_err(map_comment_error)
+                                })
+                                .transpose()?,
+                        })
+                    })
             };
         self.load_table_data_list_entries(
             object_id,
@@ -3737,7 +3731,9 @@ impl<'a> TableDataExtractor<'a> {
                     .map_or(CellValue::Empty, CellValue::Text)
             },
             ValueSource::RichText(identifier) => {
-                retained_table_text(cell_tables.rich_text, identifier, projection_budget)?
+                compact_table_get(cell_tables.rich_text, identifier)
+                    .map(|value| retain_text(value, projection_budget))
+                    .transpose()?
                     .map_or(CellValue::Empty, CellValue::Text)
             },
             ValueSource::Formula(identifier) => {
@@ -3813,7 +3809,9 @@ impl<'a> TableDataExtractor<'a> {
                     .map(FormulaCachedValue::Text)
             },
             CachedValueSource::RichText(identifier) => {
-                retained_table_text(cell_tables.rich_text, identifier, projection_budget)?
+                compact_table_get(cell_tables.rich_text, identifier)
+                    .map(|value| retain_text(value, projection_budget))
+                    .transpose()?
                     .map(FormulaCachedValue::Text)
             },
             CachedValueSource::Error(identifier) => match identifier {
@@ -7520,6 +7518,72 @@ mod tests {
     }
 
     #[test]
+    fn shared_comment_entries_charge_storage_once_and_each_cell_copy_once() -> super::Result<()> {
+        for n in [128, 512, 1024] {
+            let entries = (1..=n)
+                .map(|key| tst::table_data_list::ListEntry {
+                    key,
+                    refcount: 1,
+                    comment_storage: Some(reference(9)),
+                    ..Default::default()
+                })
+                .collect();
+            let mut messages = vec![
+                RawMessage {
+                    type_: 8888,
+                    data: Vec::new()
+                };
+                n as usize
+            ];
+            messages.push(RawMessage {
+                type_: 3056,
+                data: tsd::CommentStorageArchive {
+                    text: Some("Note".into()),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            });
+            with_list_extractor(
+                vec![
+                    archive_object(
+                        8,
+                        vec![list_message(
+                            tst::table_data_list::ListType::CommentStorage,
+                            entries,
+                            vec![],
+                        )],
+                    )?,
+                    archive_object(9, messages)?,
+                ],
+                true,
+                |reader| {
+                    let mut budget = ProjectionBudget::new(SemanticLimits::default());
+                    budget.max_output_text_bytes = 12;
+                    let list = reader.load_comment_table(8, &mut budget)?;
+                    assert_eq!(list.len(), n as usize);
+                    assert!(
+                        list.iter()
+                            .all(|(_, value)| std::sync::Arc::ptr_eq(value, &list[0].1))
+                    );
+                    assert_eq!(budget.output_text_bytes, 4);
+                    budget.charge_comment_materialization(&list[0].1)?;
+                    budget.charge_comment_materialization(&list[1].1)?;
+                    assert_eq!(budget.output_text_bytes, 12);
+                    assert!(matches!(
+                        budget.charge_comment_materialization(&list[2].1),
+                        Err(Error::SemanticLimit {
+                            kind: SemanticLimitKind::OutputTextBytes,
+                            ..
+                        })
+                    ));
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn shared_percentage_lists_decode_once_and_keep_every_cell() -> super::Result<()> {
         use litchi_numbers_wire::cell_value::FormattedDecimal;
         for n in [128, 512, 1024] {
@@ -7691,8 +7755,8 @@ mod tests {
         let strings: Box<[(u32, String)]> = Box::default();
         let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
         let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: Box<[(u32, String)]> = Box::default();
-        let comments: Box<[(u32, Comment)]> = Box::default();
+        let rich_text: super::RichTextTable = Box::default();
+        let comments: super::CommentTable = Box::default();
         let formula_references = FormulaReferenceMaps::default();
         let cell_tables = CellTables {
             strings: &strings,
@@ -8368,8 +8432,8 @@ mod tests {
         let strings: Box<[(u32, String)]> = Box::default();
         let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
         let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: Box<[(u32, String)]> = Box::default();
-        let comments: Box<[(u32, Comment)]> = vec![(
+        let rich_text: super::RichTextTable = Box::default();
+        let comments: super::CommentTable = vec![(
             7,
             Comment {
                 text: "copy".to_owned(),
@@ -8377,7 +8441,8 @@ mod tests {
                 author_id: None,
                 reply_ids: vec![StorageId::new(9).unwrap()].into_boxed_slice(),
                 storage_uuid: None,
-            },
+            }
+            .into(),
         )]
         .into_boxed_slice();
         let formula_references = FormulaReferenceMaps::default();
@@ -8477,8 +8542,8 @@ mod tests {
         let strings: Box<[(u32, String)]> = Box::default();
         let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
         let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: Box<[(u32, String)]> = Box::default();
-        let comments: Box<[(u32, Comment)]> = vec![(
+        let rich_text: super::RichTextTable = Box::default();
+        let comments: super::CommentTable = vec![(
             7,
             Comment {
                 text: "copy".to_owned(),
@@ -8486,7 +8551,8 @@ mod tests {
                 author_id: None,
                 reply_ids: vec![StorageId::new(9).unwrap()].into_boxed_slice(),
                 storage_uuid: None,
-            },
+            }
+            .into(),
         )]
         .into_boxed_slice();
         let formula_references = FormulaReferenceMaps::default();
@@ -8738,8 +8804,8 @@ mod tests {
         let strings: Box<[(u32, String)]> = Box::default();
         let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
         let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: Box<[(u32, String)]> = Box::default();
-        let comments: Box<[(u32, Comment)]> = Box::default();
+        let rich_text: super::RichTextTable = Box::default();
+        let comments: super::CommentTable = Box::default();
         let formula_references = FormulaReferenceMaps::default();
         let tables = CellTables {
             strings: &strings,
