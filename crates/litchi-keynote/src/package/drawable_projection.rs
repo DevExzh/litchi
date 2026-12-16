@@ -90,7 +90,8 @@ impl<'a> Drawables<'a> {
             let owned = references(&view, 7, limits, budget, path)?;
             let order = references(&view, 42, limits, budget, path)?;
             let info = metadata(slide, SLIDE_MESSAGE_TYPE)?;
-            let declared = validate_declarations(info, &[(7, &owned), (42, &order)], budget, path)?;
+            let declared =
+                validate_declarations(info, &[(&[7], &owned), (&[42], &order)], budget, path)?;
             // An older slide can omit some or all of the z-order for
             // ordinary media or placeholders. Every listed target must be
             // owned. Tables and groups also need a route back to the slide.
@@ -299,15 +300,15 @@ fn references(
 
 fn validate_declarations(
     info: &MessageInfo,
-    lists: &[(u32, &[u64])],
+    lists: &[(&[u32], &[u64])],
     budget: &mut SemanticBudget,
     path: SemanticPath,
 ) -> ReadResult<bool> {
     let mut any = false;
-    for &(number, actual) in lists {
+    for &(route, actual) in lists {
         let mut declared = false;
         for field in &info.field_infos {
-            if field.path.as_slice() != [number] {
+            if field.path.as_slice() != route {
                 continue;
             }
             budget.charge_references(
@@ -412,7 +413,8 @@ fn classify<'a>(
                 }
                 let children = references(&view, 2, limits, budget, path)?;
                 let info = metadata(object, GROUP_MESSAGE_TYPE)?;
-                let declared = validate_declarations(info, &[(2, &children)], budget, path)?;
+                validate_declarations(info, &[(&[1, 2], &parents)], budget, path)?;
+                let declared = validate_declarations(info, &[(&[2], &children)], budget, path)?;
                 if declared || !info.object_references.is_empty() {
                     validate_aggregate(info, &children, budget, path)?;
                 }

@@ -2486,3 +2486,117 @@ fn reading_opaque_storage_extensions_does_not_widen_table_edits() -> TestResult 
     assert_eq!(exact_bytes(&package)?, source);
     Ok(())
 }
+
+#[test]
+fn declared_tile_and_optional_storage_edges_must_match_even_without_cells() -> TestResult {
+    for (empty, route) in [
+        (false, vec![4, 3, 1, 2]),
+        (false, vec![4, 17]),
+        (true, vec![4, 4]),
+        (true, vec![4, 17]),
+    ] {
+        let source = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+            let model = archive.object_mut(2_653_184).unwrap();
+            if empty {
+                let mut payload =
+                    tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+                payload.base_data_store.tiles.tiles.clear();
+                payload.base_data_store.tiles.tile_size = None;
+                payload.base_data_store.row_tile_tree = Default::default();
+                model.replace_message_preserving_header(
+                    0,
+                    RawMessage {
+                        type_: TABLE_MODEL_MESSAGE_TYPE,
+                        data: payload.encode_to_vec(),
+                    },
+                    Default::default(),
+                )?;
+            }
+            let info = &mut model.archive_info.message_infos[0];
+            info.field_infos.push(field_reference(route, &[2_653_162]));
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&source)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+        assert!(package.slide_table_cells(0usize, 0usize).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_group_and_table_declarations_must_match_the_single_local_parent() -> TestResult {
+    let source = nested_table_fixture()?;
+    let expected = Package::from_bytes(&source)?.text()?;
+    for (member, id, parent) in [
+        ("Index/Slide-2652150.iwa", 5_000_002, 5_000_001),
+        (MODEL_MEMBER, 2_653_181, 5_000_002),
+    ] {
+        for mode in ["correct", "wrong", "duplicate", "wrong type", "empty"] {
+            let bytes = replace_member_archive(&source, member, |archive| {
+                let info = &mut archive.object_mut(id).unwrap().archive_info.message_infos[0];
+                let mut field = field_reference(vec![1, 2], &[parent]);
+                match mode {
+                    "wrong" => field.object_references[0] = 5_100_000,
+                    "duplicate" => info.field_infos.push(field.clone()),
+                    "wrong type" => field.r#type = Some(FieldType::Message),
+                    "empty" => field.object_references.clear(),
+                    _ => {},
+                }
+                info.field_infos.push(field);
+                Ok(())
+            })?;
+            let package = Package::from_bytes(&bytes)?;
+            if mode == "correct" {
+                assert_eq!(package.text()?, expected);
+            } else {
+                assert!(
+                    matches!(
+                        package.text(),
+                        Err(litchi_keynote::ReadError::InvalidFormat(_))
+                    ),
+                    "{id} {mode}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_navigator_entries_share_slide_decoding_and_charge_every_copy() -> TestResult {
+    let source = nested_table_fixture()?;
+    let expected = Package::from_bytes(&source)?.slides()?[0].plain_text();
+    for n in [128, 512, 2048] {
+        let repeated = rewrite_object_message(&source, DOCUMENT_MEMBER, 2_652_385, |message| {
+            let mut show = kn::ShowArchive::decode(message.data.as_slice())?;
+            show.slide_tree.slides = vec![reference(2_652_149); n];
+            message.data = show.encode_to_vec();
+            Ok(())
+        })?;
+        let repeated =
+            rewrite_object_message(&repeated, "Index/Slide-2652150.iwa", 2_652_150, |message| {
+                for _ in 0..n {
+                    append_varint_field(&mut message.data, 999, 1)?;
+                }
+                Ok(())
+            })?;
+        let package = Package::from_bytes(&repeated)?;
+        assert_eq!(package.slides()?.len(), n);
+        for (index, slide) in package.slides()?.iter().enumerate() {
+            assert_eq!(slide.index(), index);
+            assert_eq!(slide.plain_text(), expected);
+        }
+        let limits = SemanticLimits::builder()
+            .max_text_storages(n - 1)?
+            .build()?;
+        let limited = Package::from_bytes_with_options(
+            &repeated,
+            OpenOptions::new().semantic_limits(limits),
+        )?;
+        assert!(limited.text().is_err());
+    }
+    Ok(())
+}

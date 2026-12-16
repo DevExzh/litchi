@@ -1373,6 +1373,7 @@ pub(super) fn rooted_tables(
             info_object,
             info_message_index,
             model_identifier,
+            parent,
             budget,
         )?;
         let model_location = locate_object(package, model_identifier)?;
@@ -1394,7 +1395,15 @@ pub(super) fn rooted_tables(
         if read_cells && !seen_models.insert(model_identifier) {
             return Err(Error::InvalidSource);
         }
-        if read_cells && !empty {
+        if empty {
+            validate_storage_declarations(
+                package,
+                model_object,
+                model_message_index,
+                model_payload,
+                budget,
+            )?;
+        } else if read_cells {
             validate_model_storage(
                 package,
                 model_identifier,
@@ -1631,6 +1640,7 @@ fn select_table_after_inventory(
             info_object,
             info_message_index,
             model_identifier,
+            parent,
             budget,
         )?;
         let model_location = locate_object(package, model_identifier)?;
@@ -6318,6 +6328,7 @@ fn validate_table_info_metadata(
     object: &ArchiveObject,
     message_index: usize,
     model: u64,
+    parent: u64,
     budget: &mut Budget,
 ) -> Result<()> {
     validate_message_header(object, message_index)?;
@@ -6358,6 +6369,7 @@ fn validate_table_info_metadata(
         locate_object(package, *identifier)?;
     }
     let mut saw_model = false;
+    let mut saw_parent = false;
     for field in &info.field_infos {
         budget.references(
             field
@@ -6366,6 +6378,17 @@ fn validate_table_info_metadata(
                 .checked_add(field.data_references.len())
                 .ok_or(Error::InvalidSource)?,
         )?;
+        if field.path.as_slice() == [1, 2] {
+            if saw_parent
+                || !is_message_reference_field(field)
+                || !field.data_references.is_empty()
+                || field.object_references != [parent]
+            {
+                return Err(Error::InvalidSource);
+            }
+            saw_parent = true;
+            continue;
+        }
         if !field.data_references.is_empty() {
             return Err(Error::UnsupportedDependency);
         }
@@ -6495,6 +6518,123 @@ impl table_dimension_codec::StorageVisitor for RowStorageCollector {
     }
 }
 
+// The metadata is optional on reads, including on an empty table. A
+// present route must describe exactly the local payload edge(s) in order.
+// Only the bounded set of schema paths below can trigger a wire walk.
+fn validate_storage_declarations(
+    package: &Package,
+    object: &ArchiveObject,
+    index: usize,
+    payload: &[u8],
+    budget: &mut Budget,
+) -> Result<()> {
+    let info = object
+        .archive_info
+        .message_infos
+        .get(index)
+        .ok_or(Error::InvalidSource)?;
+    budget.fields(info.field_infos.len())?;
+    let mut seen = 0u32;
+    let mut declared = HashSet::new();
+    for field in &info.field_infos {
+        let number = match field.path.as_slice() {
+            [MODEL_STORAGE_FIELD, 1, 2] => 1,
+            [MODEL_STORAGE_FIELD, 3, 1, 2] => 3,
+            [MODEL_STORAGE_FIELD, n @ (2 | 4..=6 | 11..=13 | 15..=22)] => *n,
+            _ => continue,
+        };
+        // Native archives also describe how to handle an unknown field
+        // without declaring an edge, including absent optional sidecars.
+        if field.unknown_field_rule.is_some() && field.object_references.is_empty() && field.data_references.is_empty() {
+            continue;
+        }
+        if seen & (1 << number) != 0
+            || !is_message_reference_field(field)
+            || !field.data_references.is_empty()
+            || field.object_references.is_empty()
+        {
+            return Err(Error::InvalidSource);
+        }
+        seen |= 1 << number;
+        let ids = &field.object_references;
+        budget.references(ids.len())?;
+        budget.retained(ids.len().saturating_mul(size_of::<u64>()))?;
+        declared
+            .try_reserve(ids.len())
+            .map_err(|_| Error::Allocation(ids.len()))?;
+        let mut expected = ids.iter().copied();
+        check_storage_edge(
+            package,
+            payload,
+            field.path.as_slice(),
+            &mut expected,
+            budget,
+        )?;
+        if expected.next().is_some() {
+            return Err(Error::InvalidSource);
+        }
+        declared.extend(ids.iter().copied());
+    }
+    if !declared.is_empty() {
+        budget.work(info.object_references.len())?;
+        for id in &info.object_references {
+            declared.remove(id);
+        }
+        if !declared.is_empty() {
+            return Err(Error::InvalidSource);
+        }
+    }
+    Ok(())
+}
+
+fn check_storage_edge(
+    package: &Package,
+    payload: &[u8],
+    path: &[u32],
+    expected: &mut impl Iterator<Item = u64>,
+    budget: &mut Budget,
+) -> Result<()> {
+    use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
+    let limits = budget.residual(package)?;
+    let Some((&number, rest)) = path.split_first() else {
+        let id = super::drawable_projection::local_reference(payload, limits)
+            .map_err(|_| Error::InvalidSource)?;
+        if expected.next() != Some(id) {
+            return Err(Error::InvalidSource);
+        }
+        return Ok(());
+    };
+    let raw = RawWireLimits::new(
+        limits.max_input_bytes(),
+        limits.max_fields(),
+        limits.max_nesting(),
+        limits.max_rewrite_work().min(RawWireLimits::MAX_WORK),
+    )
+    .map_err(|_| Error::Wire)?;
+    let mut fields = RawWireFields::new(payload, raw);
+    let mut found = false;
+    while let Some(field) = fields.next().map_err(|_| Error::Wire)? {
+        if field.number() != number {
+            continue;
+        }
+        if field.wire_type() != 2
+            || !field.key_is_canonical()
+            || !field.length_is_canonical()
+            || (found && !matches!(path, [2] | [1, 2]))
+        {
+            return Err(Error::InvalidSource);
+        }
+        found = true;
+        check_storage_edge(package, field.payload(), rest, expected, budget)?;
+    }
+    budget.fields(fields.fields())?;
+    budget.work(fields.work())?;
+    if !found {
+        return Err(Error::InvalidSource);
+    }
+    Ok(())
+}
+
 fn validate_model_storage(
     package: &Package,
     model_identifier: u64,
@@ -6503,6 +6643,10 @@ fn validate_model_storage(
     usage: SlideMetadata,
     budget: &mut Budget,
 ) -> Result<Vec<StorageRoute>> {
+    if usage == SlideMetadata::Discovery {
+        let object = object_at(package, &locate_object(package, model_identifier)?)?;
+        validate_storage_declarations(package, object, model_message_index, payload, budget)?;
+    }
     let model_options = budget.storage_codec_options(package)?;
     let (model, model_report) =
         table_dimension_codec::decode_table_model_with_report(payload, model_options)

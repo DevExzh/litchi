@@ -499,6 +499,11 @@ impl Builder {
         self.slides.try_reserve_exact(additional)
     }
 
+    pub(crate) fn repeat_slide(&mut self, source: usize, skipped: bool) {
+        self.slides
+            .push(self.slides[source].at_position(self.slides.len(), skipped));
+    }
+
     /// Append one slide in source order.
     pub fn push_slide(&mut self, slide: Slide) {
         self.slides.push(slide);

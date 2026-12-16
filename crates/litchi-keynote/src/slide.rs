@@ -69,6 +69,14 @@ impl Slide {
         Builder::new(index)
     }
 
+    pub(crate) fn at_position(&self, index: usize, is_skipped: bool) -> Self {
+        Self {
+            index,
+            is_skipped,
+            ..self.clone()
+        }
+    }
+
     /// Return the zero-based position in the semantic show snapshot.
     #[must_use]
     pub const fn index(&self) -> usize {

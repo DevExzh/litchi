@@ -1273,7 +1273,14 @@ impl Package {
             tables,
             ..SlideText::default()
         };
+        let mut rendered = std::collections::HashMap::new();
         for (index, slide) in records.iter().enumerate() {
+            if let Some(&(source, cost)) = rendered.get(&slide.slide_identifier) {
+                budget.repeat(cost, SemanticPath::Slide { index })?;
+                builder.repeat_slide(source, slide.is_skipped);
+                continue;
+            }
+            let before = budget;
             let object = self.required_object(slide.slide_identifier, "Keynote slide")?;
             builder.push_slide(self.parse_slide(
                 index,
@@ -1283,6 +1290,11 @@ impl Package {
                 &mut budget,
                 &mut text,
             )?);
+            rendered.try_reserve(1).map_err(|_| ReadError::Allocation {
+                resource: "Keynote rendered slides",
+                amount: 1,
+            })?;
+            rendered.insert(slide.slide_identifier, (index, budget.cost_since(before)));
         }
         Ok(builder.build())
     }
@@ -1310,7 +1322,13 @@ impl Package {
                 amount: slide_count,
             })?;
         let wire_limits = self.semantic_wire_limits()?;
+        let mut nodes = std::collections::HashMap::new();
         for (index, &node_identifier) in node_identifiers.iter().enumerate() {
+            budget.charge_references(1, SemanticPath::Slide { index })?;
+            if let Some(&record) = nodes.get(&node_identifier) {
+                records.push(record);
+                continue;
+            }
             let node_object = self.required_object(node_identifier, "Keynote slide node")?;
             let node_payload = unique_payload(
                 &node_object.messages,
@@ -1322,12 +1340,17 @@ impl Package {
                 wire_limits,
                 SemanticPath::Slide { index },
             )?;
-            budget.charge_references(1, SemanticPath::Slide { index })?;
-            records.push(SlideRecord {
+            let record = SlideRecord {
                 node_identifier,
                 slide_identifier,
                 is_skipped,
-            });
+            };
+            nodes.try_reserve(1).map_err(|_| ReadError::Allocation {
+                resource: "Keynote navigator",
+                amount: 1,
+            })?;
+            nodes.insert(node_identifier, record);
+            records.push(record);
         }
         Ok(records)
     }
@@ -1439,14 +1462,14 @@ impl Package {
         Ok((name, payload.len()))
     }
 
-    fn parse_slide(
-        &self,
+    fn parse_slide<'a>(
+        &'a self,
         index: usize,
         object: &ArchiveObject,
         is_skipped: bool,
         drawables: &Drawables<'_>,
         budget: &mut SemanticBudget,
-        text: &mut SlideText,
+        text: &mut SlideText<'a>,
     ) -> ReadResult<Slide> {
         let payload = unique_payload(&object.messages, &[SLIDE_MESSAGE_TYPE], "Keynote slide")?;
         let preflight = preflight_slide(payload, self.semantic_wire_limits()?, budget, index)?;
@@ -1517,6 +1540,7 @@ impl Package {
         for (build_index, &build_identifier) in builds.iter().enumerate() {
             builder.push_build(self.extract_build(
                 build_identifier,
+                text,
                 budget,
                 SemanticPath::SlideBuild {
                     slide: index,
@@ -1647,14 +1671,24 @@ impl Package {
         Ok(builder.build())
     }
 
-    fn extract_build(
-        &self,
+    fn extract_build<'a>(
+        &'a self,
         identifier: u64,
+        text: &mut SlideText<'a>,
         budget: &mut SemanticBudget,
         path: SemanticPath,
     ) -> ReadResult<Build> {
+        if let Some((value, cost)) = text.builds.get(&identifier) {
+            budget.repeat(*cost, path)?;
+            return Ok(value.clone());
+        }
+        let before = *budget;
         let object = self.required_object(identifier, "Keynote build")?;
-        let payload = unique_payload(&object.messages, &[BUILD_MESSAGE_TYPE], "Keynote build")?;
+        let payload = unique_payload(
+            text.selected(identifier, object, &[BUILD_MESSAGE_TYPE])?,
+            &[BUILD_MESSAGE_TYPE],
+            "Keynote build",
+        )?;
         let build = preflight_build(payload, self.semantic_wire_limits()?, budget, path)?;
         let animation = AnimationType::from_identifier(build.effect).map_err(|error| {
             ReadError::Decode(format!("invalid Keynote build identifier: {error}"))
@@ -1662,14 +1696,23 @@ impl Package {
         let duration = Seconds::new(build.duration).map_err(|error| {
             ReadError::Decode(format!("invalid Keynote build duration: {error}"))
         })?;
-        Ok(Build::new(animation, duration))
+        let build = Build::new(animation, duration);
+        text.builds
+            .try_reserve(1)
+            .map_err(|_| ReadError::Allocation {
+                resource: "Keynote builds",
+                amount: 1,
+            })?;
+        text.builds
+            .insert(identifier, (build.clone(), budget.cost_since(before)));
+        Ok(build)
     }
 
-    fn placeholder_storage(
-        &self,
+    fn placeholder_storage<'a>(
+        &'a self,
         identifier: u64,
         drawables: &Drawables<'_>,
-        text: &mut SlideText,
+        text: &mut SlideText<'a>,
         budget: &mut SemanticBudget,
         path: SemanticPath,
     ) -> ReadResult<Option<Storage>> {
@@ -1682,13 +1725,18 @@ impl Package {
             return text.storage(self, id, budget, path).map(Some);
         }
         let drawable = self.required_object(identifier, "Keynote drawable")?;
+        let messages = text.selected(
+            identifier,
+            drawable,
+            &[PLACEHOLDER_MESSAGE_TYPE, SHAPE_INFO_MESSAGE_TYPE],
+        )?;
         let placeholder = optional_unique_payload(
-            &drawable.messages,
+            messages,
             &[PLACEHOLDER_MESSAGE_TYPE],
             "Keynote drawable placeholder",
         )?;
         let shape = optional_unique_payload(
-            &drawable.messages,
+            messages,
             &[SHAPE_INFO_MESSAGE_TYPE],
             "Keynote drawable shape",
         )?;
@@ -1731,11 +1779,11 @@ impl Package {
         }
     }
 
-    fn drawable_storage(
-        &self,
+    fn drawable_storage<'a>(
+        &'a self,
         drawable: &Drawable<'_>,
         required: bool,
-        text: &mut SlideText,
+        text: &mut SlideText<'a>,
         budget: &mut SemanticBudget,
         path: SemanticPath,
     ) -> ReadResult<Option<Storage>> {
@@ -1752,10 +1800,10 @@ impl Package {
         text.storage(self, reference, budget, path).map(Some)
     }
 
-    fn notes_text(
-        &self,
+    fn notes_text<'a>(
+        &'a self,
         identifier: u64,
-        text: &mut SlideText,
+        text: &mut SlideText<'a>,
         budget: &mut SemanticBudget,
         path: SemanticPath,
     ) -> ReadResult<String> {
@@ -1765,7 +1813,7 @@ impl Package {
         } else {
             let note_object = self.required_object(identifier, "Keynote speaker note")?;
             let payload = unique_payload(
-                &note_object.messages,
+                text.selected(identifier, note_object, &[NOTE_MESSAGE_TYPE])?,
                 &[NOTE_MESSAGE_TYPE],
                 "Keynote speaker note",
             )?;
@@ -1967,14 +2015,32 @@ struct MoviePreflight {
 // exactly one storage payload and that its text and runs were validated.
 // Cache hits still spend the full semantic cost of each occurrence.
 #[derive(Default)]
-struct SlideText {
+struct SlideText<'a> {
+    messages: litchi_iwa_core::archive::MessageIndex<'a>,
+    builds: std::collections::HashMap<u64, (Build, ProjectionCost)>,
     tables: std::collections::HashMap<u64, String>,
     placeholders: std::collections::HashMap<u64, u64>,
     notes: std::collections::HashMap<u64, u64>,
     storages: std::collections::HashMap<u64, Storage>,
 }
 
-impl SlideText {
+impl<'a> SlideText<'a> {
+    fn selected(
+        &self,
+        id: u64,
+        object: &'a ArchiveObject,
+        kinds: &[u32],
+    ) -> ReadResult<&'a [RawMessage]> {
+        Ok(self
+            .messages
+            .select(id, &object.messages, kinds)
+            .map_err(|_| ReadError::Allocation {
+                resource: "Keynote object messages",
+                amount: object.messages.len(),
+            })?
+            .candidates())
+    }
+
     fn table(&self, id: u64) -> Option<&str> {
         self.tables
             .get(&id)
@@ -1984,7 +2050,7 @@ impl SlideText {
 
     fn storage(
         &mut self,
-        package: &Package,
+        package: &'a Package,
         id: u64,
         budget: &mut SemanticBudget,
         path: SemanticPath,
@@ -1994,7 +2060,9 @@ impl SlideText {
             return Ok(value.clone());
         }
         let object = package.required_object(id, "Keynote text storage")?;
-        let value = package.required_text_storage(object, budget, path)?;
+        let messages = self.selected(id, object, &[STORAGE_MESSAGE_TYPE])?;
+        let payload = unique_payload(messages, &[STORAGE_MESSAGE_TYPE], "Keynote text storage")?;
+        let value = budget.decode_storage(payload, package.limits(), path)?;
         self.storages
             .try_reserve(1)
             .map_err(|_| ReadError::Allocation {
@@ -2015,7 +2083,38 @@ struct SemanticBudget {
     text_bytes: usize,
 }
 
+/// Costs of copying a previously validated slide or build into another
+/// navigator position. Native wire work belongs only to its first decode.
+#[derive(Clone, Copy)]
+struct ProjectionCost {
+    references: usize,
+    storages: usize,
+    fragments: usize,
+    bytes: usize,
+}
+
 impl SemanticBudget {
+    fn cost_since(self, before: Self) -> ProjectionCost {
+        ProjectionCost {
+            references: self.references - before.references,
+            storages: self.text_storages - before.text_storages,
+            fragments: self.text_fragments - before.text_fragments,
+            bytes: self.text_bytes - before.text_bytes,
+        }
+    }
+
+    fn repeat(&mut self, cost: ProjectionCost, path: SemanticPath) -> ReadResult<()> {
+        self.charge_references(cost.references, path)?;
+        self.text_storages = checked_semantic_charge(
+            self.text_storages,
+            cost.storages,
+            SemanticLimitKind::TextStorages,
+            self.limits.max_text_storages(),
+            path,
+        )?;
+        self.charge_fragments(cost.fragments, path)?;
+        self.charge_text(cost.bytes, path)
+    }
     const fn new(limits: SemanticLimits) -> Self {
         Self {
             limits,
