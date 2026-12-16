@@ -1948,7 +1948,85 @@ fn missing_tile_is_a_corrupt_table_not_an_empty_slide() -> TestResult {
 }
 
 #[test]
-fn nested_group_keeps_table_between_text_children() -> TestResult {
+fn repeated_non_table_references_spend_the_budget_before_target_lookup() -> TestResult {
+    use litchi_keynote::{ReadError, SemanticLimitKind};
+    let basic = include_bytes!("../../../test-data/iwork/keynote/basic.key");
+    let limits = SemanticLimits::builder().max_references(16)?.build()?;
+    for count in [4_096, 8_192, 16_384] {
+        for metadata in [false, true] {
+            let bytes = replace_member_archive(basic, "Index/Slide-2652150.iwa", |archive| {
+                let target = 9_999_901;
+                let slide = archive.object_mut(2_652_150).unwrap();
+                if metadata {
+                    slide.archive_info.message_infos[0]
+                        .field_infos
+                        .push(field_reference(vec![42], &vec![target; count]));
+                } else {
+                    let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+                    payload
+                        .drawables_z_order
+                        .extend(std::iter::repeat_n(reference(target), count));
+                    slide.replace_message_preserving_header(
+                        0,
+                        RawMessage {
+                            type_: SLIDE_MESSAGE_TYPE,
+                            data: payload.encode_to_vec(),
+                        },
+                        Default::default(),
+                    )?;
+                }
+                let messages = (0..count)
+                    .map(|_| RawMessage {
+                        type_: 8888,
+                        data: Vec::new(),
+                    })
+                    .collect();
+                archive
+                    .objects
+                    .push(ArchiveObject::new(target, messages, Default::default())?);
+                Ok(())
+            })?;
+            let limited = Package::from_bytes_with_options(
+                &bytes,
+                OpenOptions::new().semantic_limits(limits),
+            )?;
+            assert!(matches!(
+                limited.text(),
+                Err(ReadError::SemanticLimit { kind: SemanticLimitKind::References, observed, .. }) if observed >= count
+            ));
+            let package = Package::from_bytes(&bytes)?;
+            assert!(matches!(package.text(), Err(ReadError::InvalidFormat(_))));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_drawable_fails_even_if_no_table_info_survives() -> TestResult {
+    let missing = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+        archive
+            .objects
+            .retain(|o| o.archive_info.identifier != Some(2_653_181));
+        Ok(())
+    })?;
+    let bytes =
+        rewrite_object_message(&missing, "Index/Slide-2652150.iwa", 2_652_150, |message| {
+            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            payload.owned_drawables.pop();
+            message.data = payload.encode_to_vec();
+            Ok(())
+        })?;
+    for data in [missing, bytes] {
+        let package = Package::from_bytes(&data)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+    }
+    Ok(())
+}
+
+fn nested_table_fixture() -> TestResult<Vec<u8>> {
     let slide_member = "Index/Slide-2652150.iwa";
     let slide = 2_652_150;
     let table = 2_653_181;
@@ -2031,6 +2109,12 @@ fn nested_group_keeps_table_between_text_children() -> TestResult {
         message.data = info.encode_to_vec();
         Ok(())
     })?;
+    Ok(data)
+}
+
+#[test]
+fn nested_group_keeps_table_between_text_children() -> TestResult {
+    let data = nested_table_fixture()?;
     let package = Package::from_bytes(&data)?;
     let text = package.text()?;
     assert!(text.contains("Before\nInside\nBuffa discovery"), "{text}");
@@ -2039,5 +2123,63 @@ fn nested_group_keeps_table_between_text_children() -> TestResult {
         "{text}"
     );
     assert_eq!(text.matches("Café 北京").count(), 1);
+    Ok(())
+}
+
+#[test]
+fn slide_and_group_declarations_must_agree_before_rendering_children() -> TestResult {
+    let source = nested_table_fixture()?;
+    let member = "Index/Slide-2652150.iwa";
+    let orphan = replace_member_archive(&source, member, |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+        let ids: Vec<_> = payload
+            .owned_drawables
+            .iter()
+            .map(|r| r.identifier)
+            .collect();
+        for field in [7, 42] {
+            slide.archive_info.message_infos[0]
+                .field_infos
+                .push(field_reference(vec![field], &ids));
+        }
+        assert_eq!(payload.owned_drawables.pop().unwrap().identifier, 5_000_001);
+        slide.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: SLIDE_MESSAGE_TYPE,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&orphan)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    for group in [5_000_001, 5_000_002] {
+        for aggregate in [true, false] {
+            let bytes = replace_member_archive(&source, member, |archive| {
+                let info = &mut archive
+                    .object_mut(group)
+                    .unwrap()
+                    .archive_info
+                    .message_infos[0];
+                if aggregate {
+                    info.object_references.pop();
+                } else {
+                    let mut ids = info.object_references.clone();
+                    ids.pop();
+                    info.field_infos.push(field_reference(vec![2], &ids));
+                }
+                Ok(())
+            })?;
+            assert!(matches!(
+                Package::from_bytes(&bytes)?.text(),
+                Err(litchi_keynote::ReadError::InvalidFormat(_))
+            ));
+        }
+    }
     Ok(())
 }

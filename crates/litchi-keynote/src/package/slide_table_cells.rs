@@ -1717,20 +1717,35 @@ impl Package {
 /// budget. Retain only the rendered text, never a dense cell rectangle.
 pub(super) fn presentation_tables(
     package: &Package,
-    records: &[super::SlideRecord],
+    routes: &[(u64, u64)],
+    semantic: &mut super::SemanticBudget,
+) -> super::ReadResult<HashMap<u64, String>> {
+    if routes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut budget = ReadBudget::new(package).map_err(projection_error)?;
+    budget
+        .budget
+        .references(semantic.references)
+        .map_err(map_core_error)
+        .map_err(projection_error)?;
+    let tables = render_tables(package, routes, &mut budget).map_err(projection_error)?;
+    semantic.references = budget.budget.reference_count();
+    Ok(tables)
+}
+
+fn render_tables(
+    package: &Package,
+    routes: &[(u64, u64)],
+    budget: &mut ReadBudget<'_>,
 ) -> Result<HashMap<u64, String>, Error> {
-    let mut budget = ReadBudget::new(package)?;
     let rooted =
-        core::rooted_tables(package, &mut budget.budget, Some(records)).map_err(map_core_error)?;
+        core::rooted_tables(package, &mut budget.budget, routes, true).map_err(map_core_error)?;
     let routes: Vec<_> = rooted
         .iter()
         .map(|t| (t.table_info_identifier, t.model_identifier))
         .collect();
-    let mut names = Some(FormulaNameResolver::from_catalog(
-        package,
-        &mut budget,
-        rooted,
-    )?);
+    let mut names = Some(FormulaNameResolver::from_catalog(package, budget, rooted)?);
     let mut tables = HashMap::new();
     let mut remaining = package.semantic_limits().max_text_bytes();
     let mut cells = 0usize;
@@ -1745,7 +1760,7 @@ pub(super) fn presentation_tables(
         let selected =
             table_storage(package, payload, &mut budget.budget).map_err(map_core_error)?;
         budget.materialized_cells = 0;
-        let read = package.read_table(&selected, &mut budget, &mut names)?;
+        let read = package.read_table(&selected, budget, &mut names)?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
         let text = read.table().display_text(remaining).ok_or_else(|| {

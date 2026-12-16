@@ -299,6 +299,10 @@ impl Budget {
         Self::add(&mut self.work, amount, self.max_work, LimitKind::WireWork)
     }
 
+    pub(super) fn reference_count(&self) -> usize {
+        self.references
+    }
+
     pub(crate) fn references(&mut self, amount: usize) -> Result<()> {
         Self::add(
             &mut self.references,
@@ -1231,7 +1235,70 @@ pub(crate) fn rooted_table_name_catalog(
     package: &Package,
     budget: &mut Budget,
 ) -> Result<Vec<RootedTableName>> {
-    rooted_tables(package, budget, None)
+    let mut routes = Vec::new();
+    for slide_position in 0..package.semantic_limits().max_slides() {
+        let Some(record) = package
+            .slide_record_at(slide_position)
+            .map_err(read_error)?
+        else {
+            break;
+        };
+        budget.work(1)?;
+        let slide = locate_object(package, record.slide_identifier)?;
+        let slide_object = object_at(package, &slide)?;
+        let (slide_message_index, slide_payload) =
+            unique_message(slide_object, SLIDE_MESSAGE_TYPE, budget)?;
+        let limits = budget.residual(package)?;
+        let owned =
+            discovery_references(slide_payload, SLIDE_OWNED_DRAWABLES_FIELD, limits, budget)?;
+        let z_order = discovery_references(slide_payload, SLIDE_Z_ORDER_FIELD, limits, budget)?;
+        budget.references(
+            owned
+                .len()
+                .checked_add(z_order.len())
+                .ok_or(Error::InvalidSource)?,
+        )?;
+        reject_duplicates(&owned, budget)?;
+        reject_duplicates(&z_order, budget)?;
+        validate_slide_metadata(
+            slide_object,
+            slide_message_index,
+            &owned,
+            &z_order,
+            SlideMetadata::Discovery,
+            budget,
+        )?;
+
+        let owned: HashSet<_> = owned.into_iter().collect();
+        for table_info_identifier in z_order {
+            let info_location = locate_object(package, table_info_identifier)?;
+            let info_object = object_at(package, &info_location)?;
+            let info_count = info_object
+                .messages
+                .iter()
+                .filter(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
+                .count();
+            let has_role_alias = info_object.messages.iter().any(|message| {
+                ROLE_MESSAGE_TYPES.contains(&message.type_)
+                    && message.type_ != TABLE_INFO_MESSAGE_TYPE
+            });
+            if info_count == 0 {
+                if has_role_alias {
+                    return Err(Error::UnsupportedDependency);
+                }
+                continue;
+            }
+            if info_count != 1 || has_role_alias {
+                return Err(Error::UnsupportedDependency);
+            }
+            if !owned.contains(&table_info_identifier) {
+                return Err(Error::InvalidSource);
+            }
+            routes.try_reserve(1).map_err(|_| Error::Allocation(1))?;
+            routes.push((record.slide_identifier, table_info_identifier));
+        }
+    }
+    rooted_tables(package, budget, &routes, false)
 }
 
 // A TileStorage envelope may carry optional settings without any tiles.
@@ -1274,215 +1341,98 @@ fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<b
     Ok(report.references() == 0)
 }
 
+// Full-show reads already resolved both slide lists and every group in
+// the semantic walk. Reuse those routes instead of walking the graph again.
 pub(super) fn rooted_tables(
     package: &Package,
     budget: &mut Budget,
-    records: Option<&[super::SlideRecord]>,
+    routes: &[(u64, u64)],
+    read_cells: bool,
 ) -> Result<Vec<RootedTableName>> {
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
-    let mut seen_slides = HashSet::new();
     let mut seen_models = HashSet::new();
-    for slide_position in 0..package.semantic_limits().max_slides() {
-        let record = match records {
-            Some(records) => records.get(slide_position).copied(),
-            None => package
-                .slide_record_at(slide_position)
-                .map_err(read_error)?,
-        };
-        let Some(record) = record else { break };
-        budget.work(1)?;
-        // A repeated navigator entry shares the original slide's graph.
-        // Keep both slide positions for selection and render its tables once.
-        if records.is_some() && !seen_slides.insert(record.slide_identifier) {
-            continue;
+    for &(parent, table_info_identifier) in routes {
+        let info_location = locate_object(package, table_info_identifier)?;
+        let info_object = object_at(package, &info_location)?;
+        if info_object.messages.iter().any(|message| {
+            ROLE_MESSAGE_TYPES.contains(&message.type_) && message.type_ != TABLE_INFO_MESSAGE_TYPE
+        }) {
+            return Err(Error::UnsupportedDependency);
         }
-        let slide = locate_object(package, record.slide_identifier)?;
-        let slide_object = object_at(package, &slide)?;
-        let (slide_message_index, slide_payload) =
-            unique_message(slide_object, SLIDE_MESSAGE_TYPE, budget)?;
-        let limits = budget.residual(package)?;
-        let owned =
-            discovery_references(slide_payload, SLIDE_OWNED_DRAWABLES_FIELD, limits, budget)?;
-        let z_order = discovery_references(slide_payload, SLIDE_Z_ORDER_FIELD, limits, budget)?;
-        budget.references(
-            owned
-                .len()
-                .checked_add(z_order.len())
-                .ok_or(Error::InvalidSource)?,
-        )?;
-        reject_duplicates(&owned, budget)?;
-        reject_duplicates(&z_order, budget)?;
-        validate_slide_metadata(
-            slide_object,
-            slide_message_index,
-            &owned,
-            &z_order,
-            SlideMetadata::Discovery,
+        budget.references(2)?; // Parent and table model.
+        let (info_message_index, info_payload) =
+            unique_message(info_object, TABLE_INFO_MESSAGE_TYPE, budget)?;
+        let info = decode_table_info_for_read(info_payload, package, budget)?;
+        if info.parent().map(|id| id.get()) != Some(parent) {
+            return Err(Error::InvalidSource);
+        }
+        let model_identifier = info.table_model().identifier().get();
+        validate_table_info_metadata(
+            package,
+            info_object,
+            info_message_index,
+            model_identifier,
             budget,
         )?;
-
-        let owned: HashSet<_> = owned.into_iter().collect();
-        let mut pending: Vec<_> = z_order
-            .into_iter()
-            .rev()
-            .map(|id| (record.slide_identifier, id))
-            .collect();
-        let mut visited = HashSet::new();
-        while let Some((parent, table_info_identifier)) = pending.pop() {
-            if !visited.insert(table_info_identifier) {
-                return Err(Error::InvalidSource);
-            }
-            let info_location = locate_object(package, table_info_identifier)?;
-            let info_object = object_at(package, &info_location)?;
-            // Full-show reads also follow the children of each owned group.
-            // Parent checks prevent crossing into another slide's table graph.
-            let top_level = parent == record.slide_identifier;
-            if records.is_some()
-                && info_object
-                    .messages
-                    .iter()
-                    .any(|m| m.type_ == super::GROUP_MESSAGE_TYPE)
-            {
-                use litchi_iwa_protos::drawable_container_codec as groups;
-                if (top_level && !owned.contains(&table_info_identifier))
-                    || info_object
-                        .messages
-                        .iter()
-                        .any(|m| m.type_ == TABLE_INFO_MESSAGE_TYPE)
-                {
-                    return Err(Error::InvalidSource);
-                }
-                let (_, payload) = unique_message(info_object, super::GROUP_MESSAGE_TYPE, budget)?;
-                budget.work(payload.len())?;
-                let options = groups::DecodeOptions::for_source(payload)
-                    .with_max_references(budget.remaining_references()?);
-                let group =
-                    groups::decode_group_references(payload, options).map_err(
-                        |error| match error.resource_limit() {
-                            Some(groups::DecodeLimit::References { observed, maximum }) => {
-                                Error::Limit {
-                                    kind: LimitKind::References,
-                                    observed: observed as u64,
-                                    maximum: maximum as u64,
-                                }
-                            },
-                            _ => Error::InvalidSource,
-                        },
-                    )?;
-                if group.parent().is_some_and(|id| id.get() != parent) {
-                    return Err(Error::InvalidSource);
-                }
-                budget.references(group.references().count())?;
-                let children = group.into_parts().1;
-                budget.allocations(children.len())?;
-                budget.scratch(children.len().saturating_mul(size_of::<(u64, u64)>()))?;
-                pending
-                    .try_reserve(children.len())
-                    .map_err(|_| Error::Allocation(children.len()))?;
-                pending.extend(
-                    children
-                        .into_iter()
-                        .rev()
-                        .map(|id| (table_info_identifier, id.get())),
-                );
-                continue;
-            }
-            let info_count = info_object
-                .messages
-                .iter()
-                .filter(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
-                .count();
-            let has_role_alias = info_object.messages.iter().any(|message| {
-                ROLE_MESSAGE_TYPES.contains(&message.type_)
-                    && message.type_ != TABLE_INFO_MESSAGE_TYPE
-            });
-            if info_count == 0 {
-                if has_role_alias {
-                    return Err(Error::UnsupportedDependency);
-                }
-                continue;
-            }
-            if info_count != 1 || has_role_alias {
-                return Err(Error::UnsupportedDependency);
-            }
-            if top_level != owned.contains(&table_info_identifier) {
-                return Err(Error::InvalidSource);
-            }
-            let (info_message_index, info_payload) =
-                unique_message(info_object, TABLE_INFO_MESSAGE_TYPE, budget)?;
-            let info = decode_table_info_for_read(info_payload, package, budget)?;
-            if info.parent().map(|id| id.get()) != Some(parent) {
-                return Err(Error::InvalidSource);
-            }
-            let model_identifier = info.table_model().identifier().get();
-            validate_table_info_metadata(
+        let model_location = locate_object(package, model_identifier)?;
+        let model_object = object_at(package, &model_location)?;
+        let model_count = model_object
+            .messages
+            .iter()
+            .filter(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
+            .count();
+        let has_model_role_alias = model_object.messages.iter().any(|message| {
+            ROLE_MESSAGE_TYPES.contains(&message.type_) && message.type_ != TABLE_MODEL_MESSAGE_TYPE
+        });
+        if model_count != 1 || has_model_role_alias {
+            return Err(Error::UnsupportedDependency);
+        }
+        let (model_message_index, model_payload) =
+            unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
+        let empty = read_cells && empty_tiles(model_payload, package, budget)?;
+        if read_cells && !seen_models.insert(model_identifier) {
+            return Err(Error::InvalidSource);
+        }
+        if read_cells && !empty {
+            validate_model_storage(
                 package,
-                info_object,
-                info_message_index,
                 model_identifier,
+                model_message_index,
+                model_payload,
                 budget,
             )?;
-            let model_location = locate_object(package, model_identifier)?;
-            let model_object = object_at(package, &model_location)?;
-            let model_count = model_object
-                .messages
-                .iter()
-                .filter(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
-                .count();
-            let has_model_role_alias = model_object.messages.iter().any(|message| {
-                ROLE_MESSAGE_TYPES.contains(&message.type_)
-                    && message.type_ != TABLE_MODEL_MESSAGE_TYPE
-            });
-            if model_count != 1 || has_model_role_alias {
-                return Err(Error::UnsupportedDependency);
-            }
-            let (model_message_index, model_payload) =
-                unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
-            let empty = records.is_some() && empty_tiles(model_payload, package, budget)?;
-            if records.is_some() && !seen_models.insert(model_identifier) {
-                return Err(Error::InvalidSource);
-            }
-            if records.is_some() && !empty {
-                validate_model_storage(
-                    package,
-                    model_identifier,
-                    model_message_index,
-                    model_payload,
-                    budget,
-                )?;
-            }
-            let options = budget.model_codec_options(package, model_payload)?;
-            let (model, report) =
-                table_model_discovery_codec::decode_table_model_with_report(model_payload, options)
-                    .map_err(|_| Error::Codec)?;
-            budget.codec_report(report)?;
-            budget.allocations(1)?;
-            budget.retained(size_of::<u64>())?;
-            seen_table_info
-                .try_reserve(1)
-                .map_err(|_| Error::Allocation(1))?;
-            if !seen_table_info.insert(table_info_identifier) {
-                return Err(Error::UnsupportedDependency);
-            }
-            budget.allocations(1)?;
-            budget.retained(size_of::<RootedTableName>())?;
-            let name = model.table_name();
-            budget.allocations(1)?;
-            budget.retained(name.len())?;
-            budget.work(name.len())?;
-            let mut owned_name = String::new();
-            owned_name
-                .try_reserve_exact(name.len())
-                .map_err(|_| Error::Allocation(name.len()))?;
-            owned_name.push_str(name);
-            names.try_reserve(1).map_err(|_| Error::Allocation(1))?;
-            names.push(RootedTableName {
-                table_info_identifier,
-                model_identifier: (!empty).then_some(model_identifier),
-                name: owned_name.into_boxed_str(),
-            });
         }
+        let options = budget.model_codec_options(package, model_payload)?;
+        let (model, report) =
+            table_model_discovery_codec::decode_table_model_with_report(model_payload, options)
+                .map_err(|_| Error::Codec)?;
+        budget.codec_report(report)?;
+        budget.allocations(1)?;
+        budget.retained(size_of::<u64>())?;
+        seen_table_info
+            .try_reserve(1)
+            .map_err(|_| Error::Allocation(1))?;
+        if !seen_table_info.insert(table_info_identifier) {
+            return Err(Error::UnsupportedDependency);
+        }
+        budget.allocations(1)?;
+        budget.retained(size_of::<RootedTableName>())?;
+        let name = model.table_name();
+        budget.allocations(1)?;
+        budget.retained(name.len())?;
+        budget.work(name.len())?;
+        let mut owned_name = String::new();
+        owned_name
+            .try_reserve_exact(name.len())
+            .map_err(|_| Error::Allocation(name.len()))?;
+        owned_name.push_str(name);
+        names.try_reserve(1).map_err(|_| Error::Allocation(1))?;
+        names.push(RootedTableName {
+            table_info_identifier,
+            model_identifier: (!empty).then_some(model_identifier),
+            name: owned_name.into_boxed_str(),
+        });
     }
 
     Ok(names)

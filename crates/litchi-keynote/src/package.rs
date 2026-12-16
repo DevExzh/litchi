@@ -85,6 +85,7 @@ pub(crate) mod soundtrack_physical;
 pub(crate) mod soundtrack_settings;
 mod structure;
 
+use self::drawable_projection::{Drawable, Drawables};
 use std::fmt;
 use std::fs::{Metadata, OpenOptions as FsOpenOptions};
 use std::io::{Read, Write};
@@ -1266,36 +1267,13 @@ impl Package {
         {
             builder.set_title(Some(storage.into_text()));
         }
-        // Only a table needs the model catalog. Repeated slide positions
-        // borrow the same validated displays until the show is complete.
-        let tables = OnceCell::new();
+        let drawables = Drawables::read(self, &records, &mut budget)?;
+        let tables = slide_table_cells::presentation_tables(self, &drawables.tables, &mut budget)?;
         let table_text = |id| {
-            // A drawable-only wrapper has no TableInfo model edge. It can
-            // still own comments, but has no table storage to traverse.
-            let object = self.required_object(id, "Keynote table")?;
-            let payload = unique_payload(&object.messages, &[6_000], "Keynote table")?;
-            let view = WireView::parse(payload, self.semantic_wire_limits()?).map_err(|error| {
-                map_wire_preflight_error(error, "Keynote table", SemanticPath::Show)
-            })?;
-            if view.len() == 1
-                && view.fields().any(|f| f.number() == 1 && f.wire_type() == 2)
-                && !object
-                    .archive_info
-                    .message_infos
-                    .iter()
-                    .flat_map(|info| &info.field_infos)
-                    .any(|field| field.path.as_slice() == [2])
-            {
-                return Ok(None);
-            }
-            let tables = tables.get_or_try_init(|| {
-                slide_table_cells::presentation_tables(self, &records)
-                    .map_err(slide_table_cells::projection_error)
-            })?;
-            let text = tables.get(&id).ok_or_else(|| {
-                ReadError::InvalidFormat("Keynote table has no unique owner".into())
-            })?;
-            Ok((!text.is_empty()).then_some(text.as_str()))
+            tables
+                .get(&id)
+                .filter(|s| !s.is_empty())
+                .map(String::as_str)
         };
         for (index, slide) in records.iter().enumerate() {
             let object = self.required_object(slide.slide_identifier, "Keynote slide")?;
@@ -1303,6 +1281,7 @@ impl Package {
                 index,
                 object,
                 slide.is_skipped,
+                &drawables,
                 &mut budget,
                 &table_text,
             )?);
@@ -1467,8 +1446,9 @@ impl Package {
         index: usize,
         object: &ArchiveObject,
         is_skipped: bool,
+        drawables: &Drawables<'_>,
         budget: &mut SemanticBudget,
-        table_text: &impl Fn(u64) -> ReadResult<Option<&'text str>>,
+        table_text: &impl Fn(u64) -> Option<&'text str>,
     ) -> ReadResult<Slide> {
         let payload = unique_payload(&object.messages, &[SLIDE_MESSAGE_TYPE], "Keynote slide")?;
         let preflight = preflight_slide(payload, self.semantic_wire_limits()?, budget, index)?;
@@ -1490,56 +1470,10 @@ impl Package {
             "Keynote slide build reference",
             SemanticPath::Slide { index },
         )?;
-        let owned_drawables = decode_slide_repeated_references(
-            &view,
-            wire_limits,
-            7,
-            preflight.owned_drawables,
-            "Keynote slide drawable reference",
-            SemanticPath::Slide { index },
-        )?;
-        // The text walk follows ownership order. A table present only in
-        // z-order would never reach it. Check both routes before rendering,
-        // including explicit declarations left behind by a missing edge.
-        let mut slide_tables = std::collections::HashMap::new();
-        let mut check_table = |id| -> ReadResult<()> {
-            if !slide_tables.contains_key(&id)
-                && self
-                    .object(id)
-                    .is_some_and(|object| object.messages.iter().any(|m| m.type_ == 6_000))
-            {
-                slide_tables
-                    .try_reserve(1)
-                    .map_err(|_| ReadError::Allocation {
-                        resource: "Keynote slide table references",
-                        amount: slide_tables.len().saturating_add(1),
-                    })?;
-                slide_tables.insert(id, table_text(id)?);
-            }
-            Ok(())
-        };
-        for &id in &owned_drawables {
-            check_table(id)?;
-        }
-        for field in view.fields().filter(|field| field.number() == 42) {
-            let context = "Keynote slide z-order reference";
-            let id = require_length_delimited(field, context)
-                .and_then(|_| validate_reference_payload(field.payload(), wire_limits, context))
-                .map_err(|error| map_wire_preflight_error(error, "Keynote slide", path))?;
-            check_table(id)?;
-        }
-        for info in &object.archive_info.message_infos {
-            if info.type_ != SLIDE_MESSAGE_TYPE {
-                continue;
-            }
-            for field in &info.field_infos {
-                if matches!(field.path.as_slice(), [7] | [42]) {
-                    for &id in &field.object_references {
-                        check_table(id)?;
-                    }
-                }
-            }
-        }
+        let owned_drawables =
+            drawables.owned(object.archive_info.identifier.ok_or_else(|| {
+                ReadError::InvalidFormat("Keynote slide has no identifier".into())
+            })?)?;
         let mut builder = Slide::builder(index);
         builder.set_skipped(is_skipped);
         builder
@@ -1595,86 +1529,88 @@ impl Package {
             .map(|reference| reference.identifier().get());
         if let Some(identifier) = title
             && let Some(storage) =
-                self.drawable_storage(identifier, true, budget, SemanticPath::SlideTitle { index })?
+                self.placeholder_storage(identifier, budget, SemanticPath::SlideTitle { index })?
             && !storage.is_empty()
         {
             builder.set_title(Some(storage.into_text()));
         }
         if let Some(identifier) = body
             && let Some(storage) =
-                self.drawable_storage(identifier, true, budget, SemanticPath::SlideBody { index })?
+                self.placeholder_storage(identifier, budget, SemanticPath::SlideBody { index })?
             && !storage.is_empty()
         {
             builder.push_text_storage(storage);
         }
-        let mut grouped = std::collections::HashSet::new();
         for (drawable_index, &drawable_identifier) in owned_drawables.iter().enumerate() {
+            let drawable = drawables.get(drawable_identifier)?;
             if let Some(role) =
                 slide_placeholder_role(drawable_identifier, title, body, slide_number)
             {
-                // Role references normally resolve to PlaceholderArchive objects. A movie
-                // payload at the same identifier is a malformed alias; reject it instead of
-                // silently dropping a source-order media entry.
-                let has_movie = self.object(drawable_identifier).is_some_and(|drawable| {
-                    drawable
-                        .messages
-                        .iter()
-                        .any(|message| message.type_ == MOVIE_MESSAGE_TYPE)
-                });
-                if has_movie {
+                if matches!(drawable, Drawable::Movie(_)) {
                     return Err(ReadError::InvalidFormat(format!(
                         "Keynote movie drawable {drawable_identifier} aliases the slide {role} placeholder"
                     )));
                 }
                 continue;
             }
-            if let Some(movie_payload) = self.movie_payload(drawable_identifier)? {
-                let path = SemanticPath::SlideDrawable {
-                    slide: index,
-                    index: drawable_index,
-                };
-                let (movie, references) =
-                    decode_movie_info(movie_payload, self.semantic_wire_limits()?, path)?;
-                budget.charge_references(references, path)?;
-                builder.push_movie(movie);
-                continue;
-            }
             let path = SemanticPath::SlideDrawable {
                 slide: index,
                 index: drawable_index,
             };
-            if let Some(&Some(text)) = slide_tables.get(&drawable_identifier) {
-                budget.charge_text(text.len(), path)?;
-                builder.push_text(text.to_owned());
-                continue;
-            }
-            if let Some(payload) = self.group_payload(drawable_identifier)? {
-                if grouped.is_empty() {
-                    grouped.extend(owned_drawables.iter().copied());
-                }
-                builder.start_group(drawable_index);
-                self.group_text(
-                    payload,
-                    path,
-                    &mut grouped,
-                    budget,
-                    &mut builder,
-                    table_text,
-                )?;
-                builder.finish_group();
-                continue;
-            }
-            if let Some(storage) = self.drawable_storage(
-                drawable_identifier,
-                false,
-                budget,
-                SemanticPath::SlideDrawable {
-                    slide: index,
-                    index: drawable_index,
+            match drawable {
+                Drawable::Movie(payload) => {
+                    let (movie, references) = decode_movie_info(payload, wire_limits, path)?;
+                    budget.charge_references(references, path)?;
+                    builder.push_movie(movie);
                 },
-            )? && !storage.is_empty()
-            {
-                builder.push_text_storage(storage);
+                Drawable::Table => {
+                    if let Some(text) = table_text(drawable_identifier) {
+                        budget.charge_text(text.len(), path)?;
+                        builder.push_text(text.to_owned());
+                    }
+                },
+                Drawable::Group(children) => {
+                    builder.start_group(drawable_index);
+                    let mut pending: Vec<_> = children.iter().rev().copied().collect();
+                    while let Some(id) = pending.pop() {
+                        let child = drawables.get(id)?;
+                        match child {
+                            Drawable::Group(children) => {
+                                pending.extend(children.iter().rev().copied())
+                            },
+                            Drawable::Table => {
+                                if let Some(text) = table_text(id) {
+                                    budget.charge_text(text.len(), path)?;
+                                    budget.charge_fragments(1, path)?;
+                                    budget.text_storages = checked_semantic_charge(
+                                        budget.text_storages,
+                                        1,
+                                        SemanticLimitKind::TextStorages,
+                                        budget.limits.max_text_storages(),
+                                        path,
+                                    )?;
+                                    builder.push_text_storage(Storage::from_text(text.to_owned()));
+                                }
+                            },
+                            _ => {
+                                if let Some(storage) =
+                                    self.drawable_storage(child, false, budget, path)?
+                                    && !storage.is_empty()
+                                {
+                                    builder.push_text_storage(storage);
+                                }
+                            },
+                        }
+                    }
+                    builder.finish_group();
+                },
+                _ => {
+                    if let Some(storage) = self.drawable_storage(drawable, false, budget, path)?
+                        && !storage.is_empty()
+                    {
+                        builder.push_text_storage(storage);
+                    }
+                },
             }
         }
         if let Some(note) = owner.note() {
@@ -1688,80 +1624,6 @@ impl Package {
             }
         }
         Ok(builder.build())
-    }
-
-    fn group_payload(&self, id: u64) -> ReadResult<Option<&[u8]>> {
-        let object = self.required_object(id, "Keynote drawable")?;
-        optional_unique_payload(&object.messages, &[GROUP_MESSAGE_TYPE], "Keynote group")
-    }
-
-    // Walk groups iteratively in child order. Every edge spends the same
-    // reference budget as a slide edge, and no child can own itself or
-    // appear under more than one parent.
-    fn group_text<'text>(
-        &self,
-        payload: &[u8],
-        path: SemanticPath,
-        seen: &mut std::collections::HashSet<u64>,
-        budget: &mut SemanticBudget,
-        builder: &mut crate::slide::Builder,
-        table_text: &impl Fn(u64) -> ReadResult<Option<&'text str>>,
-    ) -> ReadResult<()> {
-        use litchi_iwa_protos::drawable_container_codec as groups;
-        let mut pending = Vec::new();
-        let children = |source: &[u8], budget: &mut SemanticBudget| {
-            let remaining = budget
-                .limits
-                .max_references()
-                .saturating_sub(budget.references);
-            let options = groups::DecodeOptions::for_source(source).with_max_references(remaining);
-            let refs = groups::decode_group_references(source, options)
-                .map_err(|_| ReadError::InvalidFormat("invalid Keynote group references".into()))?;
-            budget.charge_references(refs.references().count(), path)?;
-            Ok::<_, ReadError>(refs.into_parts().1)
-        };
-        pending.extend(children(payload, budget)?.into_iter().rev());
-        while let Some(child) = pending.pop() {
-            let id = child.get();
-            if !seen.insert(id) {
-                return Err(ReadError::InvalidFormat(
-                    "repeated or cyclic Keynote group child".into(),
-                ));
-            }
-            if let Some(group) = self.group_payload(id)? {
-                pending.extend(children(group, budget)?.into_iter().rev());
-            } else if self
-                .object(id)
-                .is_some_and(|object| object.messages.iter().any(|m| m.type_ == 6_000))
-            {
-                if let Some(text) = table_text(id)? {
-                    budget.charge_text(text.len(), path)?;
-                    budget.charge_fragments(1, path)?;
-                    budget.text_storages = checked_semantic_charge(
-                        budget.text_storages,
-                        1,
-                        SemanticLimitKind::TextStorages,
-                        budget.limits.max_text_storages(),
-                        path,
-                    )?;
-                    builder.push_text_storage(Storage::from_text(text.to_owned()));
-                }
-            } else if let Some(storage) = self.drawable_storage(id, false, budget, path)?
-                && !storage.is_empty()
-            {
-                builder.push_text_storage(storage);
-            }
-        }
-        Ok(())
-    }
-
-    fn movie_payload(&self, identifier: u64) -> ReadResult<Option<&[u8]>> {
-        let drawable = self.required_object(identifier, "Keynote drawable")?;
-        optional_unique_payload(
-            &drawable.messages,
-            &[MOVIE_MESSAGE_TYPE],
-            "Keynote movie drawable",
-        )
     }
 
     fn extract_build(
@@ -1782,10 +1644,9 @@ impl Package {
         Ok(Build::new(animation, duration))
     }
 
-    fn drawable_storage(
+    fn placeholder_storage(
         &self,
         identifier: u64,
-        required: bool,
         budget: &mut SemanticBudget,
         path: SemanticPath,
     ) -> ReadResult<Option<Storage>> {
@@ -1800,20 +1661,34 @@ impl Package {
             &[SHAPE_INFO_MESSAGE_TYPE],
             "Keynote drawable shape",
         )?;
-        if placeholder.is_some() && shape.is_some() {
-            return Err(ReadError::InvalidFormat(
-                "Keynote drawable contains ambiguous text owners".to_owned(),
-            ));
-        }
-
-        let storage_reference = if let Some(payload) = placeholder {
-            decode_placeholder_storage_reference(payload, self.semantic_wire_limits()?, path)?
-        } else if let Some(payload) = shape {
-            decode_shape_storage_reference(payload, self.semantic_wire_limits()?, path)?
-        } else {
-            None
+        let kind = match (placeholder, shape) {
+            (Some(payload), None) => Drawable::Placeholder(payload),
+            (None, Some(payload)) => Drawable::Shape(payload),
+            _ => {
+                return Err(ReadError::InvalidFormat(
+                    "Keynote drawable has no unique text owner".into(),
+                ));
+            },
         };
+        self.drawable_storage(&kind, true, budget, path)
+    }
 
+    fn drawable_storage(
+        &self,
+        drawable: &Drawable<'_>,
+        required: bool,
+        budget: &mut SemanticBudget,
+        path: SemanticPath,
+    ) -> ReadResult<Option<Storage>> {
+        let storage_reference = match drawable {
+            Drawable::Placeholder(payload) => {
+                decode_placeholder_storage_reference(payload, self.semantic_wire_limits()?, path)?
+            },
+            Drawable::Shape(payload) => {
+                decode_shape_storage_reference(payload, self.semantic_wire_limits()?, path)?
+            },
+            _ => None,
+        };
         let Some(reference) = storage_reference else {
             if required {
                 return Err(ReadError::InvalidFormat(
@@ -1980,7 +1855,6 @@ pub(crate) fn presentation_from_prepared_source(
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SlidePreflight<'source> {
     builds: usize,
-    owned_drawables: usize,
     database_effect: Option<&'source str>,
     database_duration: Option<f64>,
 }
@@ -2753,7 +2627,6 @@ fn preflight_slide<'source>(
 ) -> ReadResult<SlidePreflight<'source>> {
     let mut style_fields = 0usize;
     let mut builds = 0usize;
-    let mut owned_drawables = 0usize;
     let mut title_fields = 0usize;
     let mut body_fields = 0usize;
     let mut note_fields = 0usize;
@@ -2777,11 +2650,6 @@ fn preflight_slide<'source>(
             ([], 2) => {
                 require_length_delimited(field, "Keynote slide build reference")?;
                 increment_wire_count(&mut builds, "Keynote slide build references")?;
-                Ok(WireDescent::Skip)
-            },
-            ([], 7) => {
-                require_length_delimited(field, "Keynote slide drawable reference")?;
-                increment_wire_count(&mut owned_drawables, "Keynote slide drawable references")?;
                 Ok(WireDescent::Skip)
             },
             ([], 5) => {
@@ -2889,8 +2757,7 @@ fn preflight_slide<'source>(
         ));
     }
     let references = builds
-        .checked_add(owned_drawables)
-        .and_then(|value| value.checked_add(title_fields))
+        .checked_add(title_fields)
         .and_then(|value| value.checked_add(body_fields))
         .and_then(|value| value.checked_add(note_fields))
         .ok_or_else(|| {
@@ -2904,7 +2771,6 @@ fn preflight_slide<'source>(
     )?;
     Ok(SlidePreflight {
         builds,
-        owned_drawables,
         database_effect,
         database_duration,
     })

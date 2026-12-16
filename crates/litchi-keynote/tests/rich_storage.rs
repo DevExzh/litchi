@@ -429,7 +429,8 @@ fn semantic_text_bytes() -> usize {
 }
 
 fn semantic_reference_count() -> usize {
-    13
+    // The three z-order edges are checked independently of the owned list.
+    13 + 3
 }
 
 fn semantic_fragment_count() -> usize {

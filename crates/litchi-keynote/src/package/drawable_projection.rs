@@ -2,8 +2,322 @@
 
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
-    wire::{RawWireFields, RawWireLimits},
+    wire::{RawWireFields, RawWireLimits, WireView},
 };
+
+use std::collections::{HashMap, HashSet};
+
+use litchi_iwa_core::{ArchiveObject, FieldType, MessageInfo};
+
+use super::{
+    GROUP_MESSAGE_TYPE, MOVIE_MESSAGE_TYPE, PLACEHOLDER_MESSAGE_TYPE, Package, ReadError,
+    ReadResult, SHAPE_INFO_MESSAGE_TYPE, SLIDE_MESSAGE_TYPE, SemanticBudget, SemanticPath,
+    SlideRecord, map_wire_preflight_error, unique_payload,
+};
+
+const TABLE: u32 = 6_000;
+
+pub(super) enum Drawable<'a> {
+    Table,
+    Group(Vec<u64>),
+    Movie(&'a [u8]),
+    Placeholder(&'a [u8]),
+    Shape(&'a [u8]),
+    Other,
+}
+
+struct Slide {
+    owned: Vec<u64>,
+    references: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Drawables<'a> {
+    slides: HashMap<u64, Slide>,
+    objects: HashMap<u64, Drawable<'a>>,
+    pub(super) tables: Vec<(u64, u64)>,
+}
+
+fn invalid() -> ReadError {
+    ReadError::InvalidFormat("inconsistent Keynote drawable ownership".into())
+}
+
+fn allocation(amount: usize) -> ReadError {
+    ReadError::Allocation {
+        resource: "Keynote drawable references",
+        amount,
+    }
+}
+
+impl<'a> Drawables<'a> {
+    pub(super) fn read(
+        package: &'a Package,
+        records: &[SlideRecord],
+        budget: &mut SemanticBudget,
+    ) -> ReadResult<Self> {
+        let mut graph = Self::default();
+        let limits = package.semantic_wire_limits()?;
+        for (index, record) in records.iter().enumerate() {
+            let id = record.slide_identifier;
+            let path = SemanticPath::Slide { index };
+            if let Some(slide) = graph.slides.get(&id) {
+                // Repeated navigator positions reuse the proof but each
+                // rendered occurrence still spends the traversal budget.
+                budget.charge_references(slide.references, path)?;
+                continue;
+            }
+            let before = budget.references;
+            let slide = package.required_object(id, "Keynote slide")?;
+            let payload = unique_payload(&slide.messages, &[SLIDE_MESSAGE_TYPE], "Keynote slide")?;
+            let view = WireView::parse(payload, limits)
+                .map_err(|e| map_wire_preflight_error(e, "Keynote slide", path))?;
+            let owned = references(&view, 7, limits, budget, path)?;
+            let order = references(&view, 42, limits, budget, path)?;
+            let info = metadata(slide, SLIDE_MESSAGE_TYPE)?;
+            let declared = validate_declarations(info, &[(7, &owned), (42, &order)], budget, path)?;
+            // An older slide can omit some or all of the z-order for
+            // ordinary media or placeholders. Every listed target must be
+            // owned. Tables and groups also need a route back to the slide.
+            let mut ordered = HashSet::new();
+            ordered
+                .try_reserve(order.len())
+                .map_err(|_| allocation(order.len()))?;
+            ordered.extend(order);
+            let mut require_aggregate = declared;
+            let mut pending = Vec::new();
+            pending
+                .try_reserve(owned.len())
+                .map_err(|_| allocation(owned.len()))?;
+            pending.extend(owned.iter().rev().map(|&child| (id, child)));
+            while let Some((parent, child)) = pending.pop() {
+                // An identity has only one owner. This also stops cycles and
+                // cross-group duplicates before re-inspecting any payload.
+                if graph.objects.contains_key(&child) {
+                    return Err(invalid());
+                }
+                let object = package.required_object(child, "Keynote drawable")?;
+                let kind = classify(object, parent, limits, budget, path)?;
+                if parent == id {
+                    let in_order = ordered.remove(&child);
+                    if matches!(kind, Drawable::Table | Drawable::Group(_)) {
+                        if !in_order {
+                            return Err(invalid());
+                        }
+                        require_aggregate = true;
+                    }
+                }
+                match &kind {
+                    Drawable::Table => {
+                        graph.tables.try_reserve(1).map_err(|_| allocation(1))?;
+                        graph.tables.push((parent, child));
+                    },
+                    Drawable::Group(children) => {
+                        pending
+                            .try_reserve(children.len())
+                            .map_err(|_| allocation(children.len()))?;
+                        pending.extend(children.iter().rev().map(|&id| (child, id)));
+                    },
+                    _ => {},
+                }
+                graph.objects.try_reserve(1).map_err(|_| allocation(1))?;
+                graph.objects.insert(child, kind);
+            }
+            if !ordered.is_empty() {
+                return Err(invalid());
+            }
+            // A slide's aggregate can also record other uses of the same
+            // media (for example shared posters). Prove exact aggregate
+            // ownership for the declared lists and the table/group graph.
+            if require_aggregate {
+                validate_aggregate(info, &owned, budget, path)?;
+            }
+            graph.slides.try_reserve(1).map_err(|_| allocation(1))?;
+            graph.slides.insert(
+                id,
+                Slide {
+                    owned,
+                    references: budget.references - before,
+                },
+            );
+        }
+        Ok(graph)
+    }
+
+    pub(super) fn owned(&self, id: u64) -> ReadResult<&[u64]> {
+        self.slides
+            .get(&id)
+            .map(|slide| slide.owned.as_slice())
+            .ok_or_else(invalid)
+    }
+
+    pub(super) fn get(&self, id: u64) -> ReadResult<&Drawable<'a>> {
+        self.objects.get(&id).ok_or_else(invalid)
+    }
+}
+
+fn metadata(object: &ArchiveObject, kind: u32) -> ReadResult<&MessageInfo> {
+    let mut infos = object
+        .archive_info
+        .message_infos
+        .iter()
+        .filter(|info| info.type_ == kind);
+    let info = infos.next().ok_or_else(invalid)?;
+    if infos.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(info)
+}
+
+fn references(
+    view: &WireView<'_>,
+    number: u32,
+    limits: WireLimits,
+    budget: &mut SemanticBudget,
+    path: SemanticPath,
+) -> ReadResult<Vec<u64>> {
+    let count = view
+        .fields()
+        .filter(|field| field.number() == number)
+        .count();
+    budget.charge_references(count, path)?;
+    let mut ids = Vec::new();
+    ids.try_reserve_exact(count)
+        .map_err(|_| allocation(count))?;
+    let mut unique = HashSet::new();
+    unique.try_reserve(count).map_err(|_| allocation(count))?;
+    for field in view.fields().filter(|field| field.number() == number) {
+        if field.wire_type() != 2 {
+            return Err(invalid());
+        }
+        let id = local_reference(field.payload(), limits)
+            .map_err(|e| map_wire_preflight_error(e, "Keynote drawable reference", path))?;
+        if !unique.insert(id) {
+            return Err(invalid());
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+fn validate_declarations(
+    info: &MessageInfo,
+    lists: &[(u32, &[u64])],
+    budget: &mut SemanticBudget,
+    path: SemanticPath,
+) -> ReadResult<bool> {
+    let mut any = false;
+    for &(number, actual) in lists {
+        let mut declared = false;
+        for field in &info.field_infos {
+            if field.path.as_slice() != [number] {
+                continue;
+            }
+            budget.charge_references(
+                field
+                    .object_references
+                    .len()
+                    .saturating_add(field.data_references.len()),
+                path,
+            )?;
+            if declared
+                || field
+                    .r#type
+                    .is_some_and(|kind| kind != FieldType::ObjectReference)
+                || !field.data_references.is_empty()
+                || field.object_references != actual
+            {
+                return Err(invalid());
+            }
+            declared = true;
+            any = true;
+        }
+    }
+
+    Ok(any)
+}
+
+fn validate_aggregate(
+    info: &MessageInfo,
+    owned: &[u64],
+    budget: &mut SemanticBudget,
+    path: SemanticPath,
+) -> ReadResult<()> {
+    // Some producers omit the aggregate entirely. Where present it may
+    // include unrelated roles, but each declared child must occur once.
+    if !info.object_references.is_empty() {
+        budget.charge_references(info.object_references.len(), path)?;
+        let mut counts = HashMap::new();
+        counts
+            .try_reserve(info.object_references.len())
+            .map_err(|_| allocation(info.object_references.len()))?;
+        for &id in &info.object_references {
+            *counts.entry(id).or_insert(0usize) += 1;
+        }
+        if owned.iter().any(|id| counts.get(id) != Some(&1)) {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn classify<'a>(
+    object: &'a ArchiveObject,
+    parent: u64,
+    limits: WireLimits,
+    budget: &mut SemanticBudget,
+    path: SemanticPath,
+) -> ReadResult<Drawable<'a>> {
+    let mut kind = Drawable::Other;
+    for message in &object.messages {
+        let data = message.data.as_slice();
+        let next = match message.type_ {
+            PLACEHOLDER_MESSAGE_TYPE => Drawable::Placeholder(data),
+            SHAPE_INFO_MESSAGE_TYPE => Drawable::Shape(data),
+            MOVIE_MESSAGE_TYPE => Drawable::Movie(data),
+            TABLE => {
+                // A drawable-only comment host has no TableInfo model edge.
+                let view = WireView::parse(data, limits)
+                    .map_err(|e| map_wire_preflight_error(e, "Keynote table", path))?;
+                if view.len() == 1
+                    && view.fields().any(|f| f.number() == 1 && f.wire_type() == 2)
+                    && !metadata(object, TABLE)?
+                        .field_infos
+                        .iter()
+                        .any(|field| field.path.as_slice() == [2])
+                {
+                    continue;
+                }
+                Drawable::Table
+            },
+            GROUP_MESSAGE_TYPE => {
+                let view = WireView::parse(data, limits)
+                    .map_err(|e| map_wire_preflight_error(e, "Keynote group", path))?;
+                let mut supers = view.fields().filter(|f| f.number() == 1);
+                let drawable = supers.next().ok_or_else(invalid)?;
+                if drawable.wire_type() != 2 || supers.next().is_some() {
+                    return Err(invalid());
+                }
+                let owner = WireView::parse(drawable.payload(), limits)
+                    .map_err(|e| map_wire_preflight_error(e, "Keynote group parent", path))?;
+                let parents = references(&owner, 2, limits, budget, path)?;
+                if !parents.is_empty() && parents != [parent] {
+                    return Err(invalid());
+                }
+                let children = references(&view, 2, limits, budget, path)?;
+                let info = metadata(object, GROUP_MESSAGE_TYPE)?;
+                validate_declarations(info, &[(2, &children)], budget, path)?;
+                validate_aggregate(info, &children, budget, path)?;
+                Drawable::Group(children)
+            },
+            _ => continue,
+        };
+        if !matches!(kind, Drawable::Other) {
+            return Err(invalid());
+        }
+        kind = next;
+    }
+    Ok(kind)
+}
 
 // A local TSP.Reference may retain an old type tag, an explicit false
 // external flag and opaque extensions. Editors have a narrower wire profile.
