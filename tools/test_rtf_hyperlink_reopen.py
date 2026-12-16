@@ -51,8 +51,8 @@ def cases():
         for controls in (r"\uc2", r"\uc0\uc3", r"\uc2 \uc1"):
             yield address + controls, "tooltip", "Café", True
     for tail in (r"\uc2", r"\uc2 ", r"\uc0\uc3", r" \uc2", r" \uc2\uc1  "):
-        for operand in ('"Old"', "Old"):
-            yield f'"{URL}"' + r' \\o ' + operand + tail, "tooltip", "Café", True
+        for old_tip in ('"Old"', "Old"):
+            yield f'"{URL}"' + r' \\o ' + old_tip + tail, "tooltip", "Café", True
     for control in (r"\uc0 ", r"\uc2 ", r"\uc1\uc3 "):
         for position in range(3):
             words = [f'"{URL}"', r"\\o", '"Old"']
@@ -88,6 +88,9 @@ def cases():
 @unittest.skipUnless(CLI and OFFICE, "requires the Litchi CLI and LibreOffice")
 class HyperlinkReopen(unittest.TestCase):
     def test_operands_and_effective_destination(self):
+        cli, office = CLI, OFFICE
+        if cli is None or office is None:
+            self.skipTest("requires the Litchi CLI and LibreOffice")
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
             pairs = []
@@ -98,7 +101,7 @@ class HyperlinkReopen(unittest.TestCase):
                                   + code + r"}{\fldrslt Label}}Y\par}", encoding="ascii")
                 shutil.copyfile(before, after)
                 result = subprocess.run(
-                    [CLI, "--json", "set", after, LINK, "--prop", f"{key}={value}"],
+                    [cli, "--json", "set", after, LINK, "--prop", f"{key}={value}"],
                     capture_output=True, timeout=120,
                 )
                 with self.subTest(instruction=code):
@@ -111,7 +114,7 @@ class HyperlinkReopen(unittest.TestCase):
                     # Also check operands which Writer can omit on export.
                     def native(path):
                         return json.loads(subprocess.check_output(
-                            [CLI, "--json", "get", path, LINK], timeout=120
+                            [cli, "--json", "get", path, LINK], timeout=120
                         ))["format"]
 
                     expected = native(before)
@@ -133,13 +136,13 @@ class HyperlinkReopen(unittest.TestCase):
                 before.write_text(r'{\rtf1\ansi\pard X{\field{\*\fldinst ' + prefix
                                   + 'HYPERLINK "' + URL + suffix + r'" \\o "Old"}{\fldrslt Label}}Y\par}', encoding="ascii")
                 shutil.copyfile(before, after)
-                subprocess.run([CLI, "set", after, LINK, "--prop", "tooltip=New tip"],
+                subprocess.run([cli, "set", after, LINK, "--prop", "tooltip=New tip"],
                                capture_output=True, check=True, timeout=120)
                 self.assertEqual(after.read_bytes(), before.read_bytes().replace(b'"Old"', b'"New tip"'))
                 pairs.append((before, after, "tooltip", "New tip", True, URL + decoded))
 
             subprocess.run(
-                [OFFICE, "--headless", "-env:UserInstallation=" + (folder / "profile").as_uri(),
+                [office, "--headless", "-env:UserInstallation=" + (folder / "profile").as_uri(),
                  "--convert-to", "docx", "--outdir", folder, *folder.glob("*.rtf")],
                 check=True, capture_output=True, timeout=120,
             )
