@@ -106,6 +106,7 @@ struct SourceInner {
     external_link_parts: Vec<ExternalLinkPartMetadata>,
     active_catalog_position: Option<usize>,
     first_catalog_position: Option<usize>,
+    calculation_mode: crate::calc::Mode,
     formula_context: Context,
     external_link_limits: ExternalLinkLimits,
     raw_limits: crate::raw::Limits,
@@ -765,6 +766,11 @@ impl SourceBackedWorkbook {
                 external_link_parts,
                 active_catalog_position,
                 first_catalog_position: info.first_catalog_position,
+                calculation_mode: info
+                    .calc
+                    .as_ref()
+                    .map(crate::calc::Props::mode)
+                    .unwrap_or_default(),
                 formula_context,
                 external_link_limits,
                 raw_limits,
@@ -1157,6 +1163,15 @@ impl SourceBackedWorkbook {
         let position = self.inner.first_catalog_position;
         postflight_package(&self.inner.package)?;
         Ok(position)
+    }
+
+    /// The workbook's effective formula calculation mode. Without a
+    /// calculation record Excel uses automatic calculation.
+    pub fn calculation_mode(&self) -> Result<crate::calc::Mode> {
+        let _ = preflight_package(&self.inner.package)?;
+        let mode = self.inner.calculation_mode;
+        postflight_package(&self.inner.package)?;
+        Ok(mode)
     }
 
     /// Return the primary workbook view's public worksheet ordinal, when it

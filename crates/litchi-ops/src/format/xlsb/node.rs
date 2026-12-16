@@ -755,14 +755,7 @@ impl<'f> Node<'f> {
 
     fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
-            Item::Workbook => (
-                WORKBOOK_PROPS,
-                Props::Workbook {
-                    file: self.file,
-                    date_1904: date_1904(self.file),
-                    active_tab: active_tab(self.file)?,
-                },
-            ),
+            Item::Workbook => (WORKBOOK_PROPS, workbook_props(self.file, requested)?),
             Item::Sheet(sheet) => (
                 SHEET_PROPS,
                 Props::Sheet {
@@ -1133,6 +1126,8 @@ pub(crate) enum Props<'a> {
         file: &'a Xlsb,
         date_1904: bool,
         active_tab: Option<usize>,
+        first_sheet: Option<usize>,
+        calculation_mode: Option<xlsb::calc::Mode>,
     },
     Sheet {
         settings: Box<super::spec::print::Settings>,
@@ -1190,7 +1185,21 @@ impl<'a> Props<'a> {
                 file,
                 date_1904,
                 active_tab,
-            } => workbook_value(file, *date_1904, *active_tab, WorkbookKey::at(index)?),
+                first_sheet,
+                calculation_mode,
+            } => match WORKBOOK_PROPS.get(index)?.name {
+                "firstSheet" => first_sheet
+                    .and_then(|index| i64::try_from(index).ok())
+                    .map(Value::Int),
+                "calc.mode" => calculation_mode.map(|mode| {
+                    Value::Token(match mode {
+                        xlsb::calc::Mode::Auto => "auto",
+                        xlsb::calc::Mode::Manual => "manual",
+                        xlsb::calc::Mode::AutoNoTables => "autoExceptTables",
+                    })
+                }),
+                _ => workbook_value(file, *date_1904, *active_tab, WorkbookKey::at(index)?),
+            },
             Self::Sheet { settings, .. } if index >= 3 => settings.value(index),
             Self::Sheet { name, state, .. } => match SheetKey::at(index)? {
                 SheetKey::Name => Some(Value::Text(Cow::Owned(name.clone()))),
@@ -1324,9 +1333,49 @@ fn date_1904(file: &Xlsb) -> bool {
     }
 }
 
-fn active_tab(file: &Xlsb) -> Result<Option<usize>> {
-    file.active_catalog_position()
-        .map(|position| position.map(Position::get))
+fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'a>> {
+    use crate::format::workbook::settings::wants;
+    // The enclosing property read fences this snapshot. A request for one
+    // setting need not observe the source for unrelated settings.
+    let (date_1904, active_tab, first_sheet, calculation_mode) = match &file.0.owner {
+        XlsbOwner::Source(source) => {
+            let book = source.workbook();
+            (
+                source.date1904(),
+                if wants(requested, "activeTab") {
+                    book.active_catalog_position()?
+                } else {
+                    None
+                },
+                if wants(requested, "firstSheet") {
+                    book.first_catalog_position()?
+                } else {
+                    None
+                },
+                if wants(requested, "calc.mode") {
+                    Some(book.calculation_mode()?)
+                } else {
+                    None
+                },
+            )
+        },
+        XlsbOwner::Eager(package) => {
+            let book = super::projection(package)?;
+            (
+                book.is_1904_date_system(),
+                book.active_catalog_position(),
+                book.first_catalog_position(),
+                Some(book.calc().mode()),
+            )
+        },
+    };
+    Ok(Props::Workbook {
+        file,
+        date_1904,
+        active_tab,
+        first_sheet,
+        calculation_mode,
+    })
 }
 
 fn text(value: &str) -> Value<'_> {

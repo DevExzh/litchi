@@ -146,18 +146,23 @@
           "add": false,
           "set": false,
           "get": true
-        }
-      },
-      "propertyGaps": {
-        "calc.mode": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB calculation properties are retained by the leaf but not projected into the workbook node"
         },
         "firstSheet": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB workbook node does not expose the authored first-sheet setting yet"
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "calc.mode": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "manual",
+            "autoExceptTables"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },

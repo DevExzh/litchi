@@ -1,10 +1,26 @@
-//! Sheet properties shared by Excel XML and binary workbooks.
+//! Workbook and sheet properties shared by Excel XML and binary workbooks.
 
 use super::spec;
 use crate::node::{Value, spec::PropSpec};
-use crate::value::{Color, ColorContext, ValueType};
+use crate::value::{Color, ColorContext, Tokens, ValueType};
 use std::borrow::Cow;
 
+static CALC_MODE: Tokens = Tokens::new(
+    "calculation mode",
+    &["auto", "manual", "autoExceptTables"],
+    &[],
+);
+pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
+    let mut props = [PropSpec::new("", ValueType::Text); spec::WORKBOOK_PROPS.len() + 2];
+    let mut i = 0;
+    while i < spec::WORKBOOK_PROPS.len() {
+        props[i] = spec::WORKBOOK_PROPS[i];
+        i += 1;
+    }
+    props[i] = PropSpec::new("firstSheet", ValueType::Int);
+    props[i + 1] = PropSpec::new("calc.mode", ValueType::Token(&CALC_MODE));
+    props
+};
 pub(crate) const SHEET: &[PropSpec] = &[
     spec::SHEET_PROPS[0],
     spec::SHEET_PROPS[1],

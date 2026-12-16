@@ -507,7 +507,7 @@ pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
 /// `firstRow` (bool): table in docx, pptx.
 pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
 
-/// `firstSheet` (int): workbook in xlsx.
+/// `firstSheet` (int): workbook in xlsb, xlsx.
 pub const FIRST_SHEET: PropKey<i64> = PropKey::new("firstSheet");
 
 /// `firstSliceAngle` (int): chart in docx, pptx, xlsx.
@@ -9119,7 +9119,7 @@ pub mod workbook {
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
     /// `firstSheet` (int), scoped to the `workbook` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const FIRST_SHEET: PropKey<i64> = PropKey::new("firstSheet");
 
     /// `keywords` (list), scoped to the `workbook` element.
@@ -9167,7 +9167,7 @@ pub mod workbook {
     pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
 
     /// `calc.mode` (enum), scoped to the `workbook` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const MODE: PropKey<tokens::workbook::CalcMode> = PropKey::new("calc.mode");
 
     /// `extended.application` (string), scoped to the `workbook` element.
