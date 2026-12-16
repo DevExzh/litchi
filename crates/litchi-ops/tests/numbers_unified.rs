@@ -338,6 +338,37 @@ fn typed_dates_and_durations_show_calendar_values_and_keep_stored_seconds() {
 }
 
 #[test]
+fn failed_formula_is_an_error_in_both_worksheet_reads() {
+    use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait, Worksheet as _};
+
+    let file = read("cell-value-native.numbers");
+    let workbook = file.workbook().unwrap();
+    let sheet = WorkbookTrait::worksheet_by_index(&workbook, 0).unwrap();
+    let b7 = sheet.cell(7, 2).unwrap();
+    assert!(matches!(
+        b7.value(),
+        CellValue::Formula {formula, cached_value: Some(error), ..}
+            if formula == "(1/0)" && error.as_ref() == &CellValue::Error("=(1/0)".into())
+    ));
+    let iterated = sheet
+        .cells()
+        .map(Result::unwrap)
+        .find(|cell| cell.coordinate() == "B7")
+        .unwrap();
+    assert_eq!(iterated.value(), b7.value());
+    assert_eq!(
+        prop(&file, "/sheet[1]/table[1]/B7", "formula").as_deref(),
+        Some("=(1/0)")
+    );
+    assert!(
+        file.view(Mode::Text)
+            .unwrap()
+            .lines()
+            .any(|line| line == "ERROR: =(1/0)")
+    );
+}
+
+#[test]
 fn formula_selectors_keep_the_expression_and_can_match_the_saved_result() {
     let file = read("formula-events-native.numbers");
     for (address, shown) in [

@@ -321,7 +321,7 @@ impl Cell {
             #[cfg(feature = "odt")]
             Self::Odt(cell) => cell.text().map_err(super::odt_error),
             #[cfg(feature = "pages")]
-            Self::Pages(value) => Ok(value.as_text()),
+            Self::Pages(value) => Ok(value.display_text().to_string()),
         }
     }
 
@@ -473,6 +473,9 @@ fn pages_row(
             table
                 .stored_cell(litchi_pages::table::format::At::new(row, column))
                 .map(|cell| {
+                    if let Some(error) = cell.formula_error() {
+                        return litchi_pages::table::read::Value::Error(error.to_owned());
+                    }
                     cell.formula_cache()
                         .cloned()
                         .map_or_else(|| cell.value().clone(), Into::into)

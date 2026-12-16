@@ -15,7 +15,7 @@ use std::num::NonZeroU64;
 
 use litchi_iwa_common::table::cell::value::{FiniteF64, FormulaCachedValue, Value};
 use litchi_iwa_common::table::coordinate::At;
-use litchi_iwa_common::table::model::Cell;
+use litchi_iwa_common::table::model::{Cell, FormulaResult};
 use litchi_iwa_common::table::read::{CellComment, Comment, CommentTimestamp};
 use litchi_iwa_protos::comment_storage_codec;
 use litchi_iwa_protos::numbers_formula_codec;
@@ -1431,11 +1431,20 @@ impl SidecarTables {
                 .map(|reference| resolver.rich_text(reference))
                 .transpose()?
                 .map(FormulaCachedValue::Text),
-            Some(CachedValueSource::Error(key)) => key
-                .and_then(|id| self.formula_error(id).map(|text| (id, text)))
-                .map(|(id, text)| resolver.retain_text(SidecarKind::FormulaErrors, id, text))
-                .transpose()?
-                .map(FormulaCachedValue::Text),
+            Some(CachedValueSource::Error(key)) => {
+                let message = key
+                    .and_then(|id| self.formula_error(id).map(|text| (id, text)))
+                    .map(|(id, text)| resolver.retain_text(SidecarKind::FormulaErrors, id, text))
+                    .transpose()?;
+                return Ok((
+                    Cell::with_formula_result(
+                        position,
+                        value,
+                        FormulaResult::Error(message.map(String::into_boxed_str)),
+                    ),
+                    comment,
+                ));
+            },
         };
         let cell = match cache {
             Some(cache) => Cell::with_formula_cache(position, value, cache),

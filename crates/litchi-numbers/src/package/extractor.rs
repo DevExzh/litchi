@@ -35,6 +35,7 @@ use litchi_iwa_common::formula::FormulaCachedValue;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 #[cfg(test)]
 use litchi_iwa_common::formula::render::{FormulaExpr, FormulaRenderer};
+use litchi_iwa_common::table::model::FormulaResult;
 use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_common::{LimitKind, WireLimits};
 use litchi_iwa_protos::comment_storage_codec;
@@ -437,7 +438,7 @@ struct CellTables<'a> {
 struct ParsedCell {
     value: CellValue,
     comment_identifier: Option<u32>,
-    cached: Option<FormulaCachedValue>,
+    cached: Option<FormulaResult>,
 }
 
 #[derive(Debug)]
@@ -3330,7 +3331,7 @@ impl<'a> TableDataExtractor<'a> {
             )?;
             table.try_set_cell(row_index, column_index, parsed.value)?;
             if let Some(cache) = parsed.cached {
-                table.set_formula_cache(row_index, column_index, cache)?;
+                table.set_formula_result(row_index, column_index, cache)?;
             }
             if let Some(identifier) = parsed.comment_identifier
                 && let Some(comments) = cell_tables.comments
@@ -3426,7 +3427,7 @@ impl<'a> TableDataExtractor<'a> {
         source: Option<CachedValueSource>,
         cell_tables: &CellTables<'_>,
         projection_budget: &mut ProjectionBudget,
-    ) -> Result<Option<FormulaCachedValue>> {
+    ) -> Result<Option<FormulaResult>> {
         let Some(source) = source else {
             return Ok(None);
         };
@@ -3455,13 +3456,17 @@ impl<'a> TableDataExtractor<'a> {
                 retained_table_text(cell_tables.rich_text, identifier, projection_budget)?
                     .map(FormulaCachedValue::Text)
             },
-            CachedValueSource::Error(identifier) => identifier
-                .and_then(|id| compact_table_get(cell_tables.formula_errors, id))
-                .map(|text| retain_text(text, projection_budget))
-                .transpose()?
-                .map(FormulaCachedValue::Text),
+            CachedValueSource::Error(identifier) => {
+                let message = identifier
+                    .and_then(|id| compact_table_get(cell_tables.formula_errors, id))
+                    .map(|text| retain_text(text, projection_budget))
+                    .transpose()?;
+                return Ok(Some(FormulaResult::Error(
+                    message.map(String::into_boxed_str),
+                )));
+            },
         };
-        Ok(cached)
+        Ok(cached.map(FormulaResult::Value))
     }
 
     /// Render a formula through the bounded, non-copying expression arena.

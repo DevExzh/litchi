@@ -51,7 +51,8 @@ use crate::selector::TableSelector;
 pub use litchi_iwa_common::formula::FormulaCachedValue;
 pub use litchi_iwa_common::table::coordinate::{AddressError, Area, At, Error as CoordinateError};
 pub use litchi_iwa_common::table::model::{
-    Cell, Dimensions, Error, Grid, GridBudget, GridIter, InsertError, InsertResult, Result, View,
+    Cell, CellText, Dimensions, Error, FormulaResult, Grid, GridBudget, GridIter, InsertError,
+    InsertResult, Result, View,
 };
 
 /// The format-independent table representation used by Numbers.
@@ -136,7 +137,13 @@ impl Table {
         self.0.get(position)
     }
 
-    /// Borrows the typed display cache stored beside a formula, when present.
+    /// Borrows the stored cell, including a formula's result or error.
+    #[must_use]
+    pub fn stored_cell(&self, position: At) -> Option<&Cell> {
+        self.0.stored_cell(position)
+    }
+
+    /// Borrows the typed scalar stored beside a formula, when present.
     #[must_use]
     pub fn formula_cache(&self, position: At) -> Option<&FormulaCachedValue> {
         self.0.formula_cache(position)
@@ -313,6 +320,15 @@ impl Builder {
     /// Sets a typed display cache on an existing formula cell.
     pub fn set_formula_cache(&mut self, position: At, cache: FormulaCachedValue) -> Result<()> {
         self.0.set_formula_cache(position, cache)
+    }
+
+    /// Attach a saved scalar or error to an existing formula.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the cell is outside the table or missing.
+    pub fn set_formula_result(&mut self, position: At, result: FormulaResult) -> Result<()> {
+        self.0.set_formula_result(position, result)
     }
 
     /// Appends a cell for high-throughput archive ingestion.

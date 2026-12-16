@@ -108,6 +108,9 @@ fn native_formula_result_is_read_alongside_the_expression() -> TestResult {
         Some(&Read::Formula("=(1/0)".into()))
     );
     assert_eq!(errors.table().formula_cache(position), None);
+    let failed = errors.table().stored_cell(position).unwrap();
+    assert_eq!(failed.formula_error(), Some("=(1/0)"));
+    assert_eq!(failed.display_text().to_string(), "ERROR: =(1/0)");
     Ok(())
 }
 

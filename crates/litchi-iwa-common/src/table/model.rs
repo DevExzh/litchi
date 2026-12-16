@@ -145,12 +145,23 @@ impl Dimensions {
     }
 }
 
+/// A saved formula result. A failed calculation can have an error marker
+/// without a message. Absence of this enum means no result was stored.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FormulaResult {
+    /// A stored scalar, including an empty string.
+    Value(FormulaCachedValue),
+    /// An error with an optional message from the formula-error table.
+    // A boxed slice leaves room for the tag without enlarging each cell.
+    Error(Option<Box<str>>),
+}
+
 /// One materialized sparse cell.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
     position: At,
     value: Value,
-    formula_cache: Option<FormulaCachedValue>,
+    formula_result: Option<FormulaResult>,
 }
 
 /// An unquoted cell display, borrowing any stored text.
@@ -222,6 +233,23 @@ fn write_duration(out: &mut fmt::Formatter<'_>, seconds: f64) -> fmt::Result {
     write!(out, "{}s", nanos as f64 / 1e9)
 }
 
+impl Value {
+    /// Unquoted display of a standalone value. A formula value contains
+    /// just the expression. Use [`Cell::display_text`] for a stored result.
+    #[must_use]
+    pub fn display_text(&self) -> CellText<'_> {
+        match self {
+            Self::Empty => CellText::Text(""),
+            Self::Text(text) | Self::Formula(text) => CellText::Text(text),
+            Self::Number(value) => CellText::Number(*value),
+            Self::Date(value) => CellText::Date(*value),
+            Self::Duration(value) => CellText::Duration(*value),
+            Self::Boolean(value) => CellText::Text(if *value { "true" } else { "false" }),
+            Self::Error(message) => CellText::Error(message),
+        }
+    }
+}
+
 impl Cell {
     /// Creates a cell record.
     #[must_use]
@@ -229,17 +257,23 @@ impl Cell {
         Self {
             position,
             value,
-            formula_cache: None,
+            formula_result: None,
         }
     }
 
     /// Creates a formula cell with its typed display cache.
     #[must_use]
     pub const fn with_formula_cache(position: At, value: Value, cache: FormulaCachedValue) -> Self {
+        Self::with_formula_result(position, value, FormulaResult::Value(cache))
+    }
+
+    /// Creates a formula cell with its saved scalar or calculation error.
+    #[must_use]
+    pub const fn with_formula_result(position: At, value: Value, result: FormulaResult) -> Self {
         Self {
             position,
             value,
-            formula_cache: Some(cache),
+            formula_result: Some(result),
         }
     }
 
@@ -255,10 +289,36 @@ impl Cell {
         &self.value
     }
 
-    /// Borrows the typed display cache stored beside a formula, when present.
+    /// Borrow the saved scalar or error marker, including the distinction
+    /// between a missing message and an empty message.
+    #[must_use]
+    pub const fn formula_result(&self) -> Option<&FormulaResult> {
+        self.formula_result.as_ref()
+    }
+
+    /// Borrows the scalar stored beside a formula. For a saved calculation
+    /// error use [`Self::formula_error`].
     #[must_use]
     pub const fn formula_cache(&self) -> Option<&FormulaCachedValue> {
-        self.formula_cache.as_ref()
+        match &self.formula_result {
+            Some(FormulaResult::Value(value)) => Some(value),
+            Some(FormulaResult::Error(_)) | None => None,
+        }
+    }
+
+    /// Describes a failed calculation. When the file stores just the error
+    /// marker, identify the failing expression without guessing an error code.
+    #[must_use]
+    pub fn formula_error(&self) -> Option<&str> {
+        match (&self.formula_result, &self.value) {
+            (Some(FormulaResult::Error(message)), Value::Formula(expression)) => Some(
+                message
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(expression),
+            ),
+            _ => None,
+        }
     }
 
     /// Readable text for export. Uses a stored result when available, otherwise
@@ -266,6 +326,9 @@ impl Cell {
     /// use elapsed hours, minutes and seconds. No formula is evaluated.
     #[must_use]
     pub fn display_text(&self) -> Cow<'_, str> {
+        if let Some(error) = self.formula_error() {
+            return Cow::Owned(CellText::Error(error).to_string());
+        }
         if let Value::Formula(_) = self.value
             && let Some(cache) = self.formula_cache()
         {
@@ -293,24 +356,18 @@ impl Cell {
     pub fn display_value(&self) -> CellText<'_> {
         use FormulaCachedValue as Cache;
 
-        match &self.value {
-            Value::Empty => CellText::Text(""),
-            Value::Text(text) => CellText::Text(text),
-            Value::Number(value) => CellText::Number(*value),
-            Value::Date(value) => CellText::Date(*value),
-            Value::Duration(value) => CellText::Duration(*value),
-            Value::Boolean(value) => CellText::Text(if *value { "true" } else { "false" }),
-            Value::Error(message) => CellText::Error(message),
-            Value::Formula(expression) => match &self.formula_cache {
-                None => CellText::Text(expression),
-                Some(Cache::Text(text)) => CellText::Text(text),
-                Some(Cache::Number(value)) => CellText::Number(*value),
-                Some(Cache::Date(value)) => CellText::Date(*value),
-                Some(Cache::Duration(value)) => CellText::Duration(*value),
-                Some(Cache::Boolean(value)) => {
-                    CellText::Text(if *value { "true" } else { "false" })
-                },
-            },
+        if !matches!(self.value, Value::Formula(_)) {
+            return self.value.display_text();
+        }
+        match self.formula_cache() {
+            None => self
+                .formula_error()
+                .map_or_else(|| self.value.display_text(), CellText::Error),
+            Some(Cache::Text(text)) => CellText::Text(text),
+            Some(Cache::Number(value)) => CellText::Number(*value),
+            Some(Cache::Date(value)) => CellText::Date(*value),
+            Some(Cache::Duration(value)) => CellText::Duration(*value),
+            Some(Cache::Boolean(value)) => CellText::Text(if *value { "true" } else { "false" }),
         }
     }
 
@@ -1037,13 +1094,13 @@ impl Builder {
             Some(last) if position == last => {
                 if let Some(cell) = self.cells.last_mut() {
                     cell.value = value;
-                    cell.formula_cache = None;
+                    cell.formula_result = None;
                 }
             },
             _ => match self.cells.binary_search_by_key(&position, Cell::position) {
                 Ok(index) => {
                     self.cells[index].value = value;
-                    self.cells[index].formula_cache = None;
+                    self.cells[index].formula_result = None;
                 },
                 Err(index) => {
                     if let Err(_allocation) = self.cells.try_reserve(1) {
@@ -1069,6 +1126,16 @@ impl Builder {
     /// Returns [`Error::OutOfBounds`] when the coordinate is outside the
     /// table or [`Error::InvalidRange`] when no materialized cell exists.
     pub fn set_formula_cache(&mut self, position: At, cache: FormulaCachedValue) -> Result<()> {
+        self.set_formula_result(position, FormulaResult::Value(cache))
+    }
+
+    /// Sets a scalar or error result on an existing formula cell.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::OutOfBounds`] outside the table or [`Error::InvalidRange`]
+    /// when no materialized cell exists at the position.
+    pub fn set_formula_result(&mut self, position: At, result: FormulaResult) -> Result<()> {
         if !self.dimensions.contains(position) {
             return Err(Error::OutOfBounds {
                 position,
@@ -1086,7 +1153,7 @@ impl Builder {
                 start: position,
                 end: position,
             })?;
-        self.cells[index].formula_cache = Some(cache);
+        self.cells[index].formula_result = Some(result);
         Ok(())
     }
 
@@ -1315,6 +1382,38 @@ mod tests {
             "=A2"
         );
         assert_eq!(date_text(f64::MAX), f64::MAX.to_string());
+    }
+
+    #[test]
+    fn a_saved_error_is_distinct_from_an_absent_or_empty_result() {
+        let at = At::new(0, 0);
+        let formula = || Value::Formula("=A2".into());
+        let mut table = Table::builder("Data", Dimensions::new(2, 1));
+        table.set(at, formula()).unwrap();
+        table
+            .set_formula_result(at, FormulaResult::Error(Some("Invalid reference".into())))
+            .unwrap();
+        let cell = table.finish().unwrap();
+        let cell = cell.stored_cell(at).unwrap();
+        assert_eq!(cell.formula_error(), Some("Invalid reference"));
+        assert_eq!(cell.display_text().to_string(), "ERROR: Invalid reference");
+        assert_eq!(cell.formula_cache(), None);
+
+        let mut table = Table::builder("Data", Dimensions::new(2, 1));
+        table.set(at, formula()).unwrap();
+        table
+            .set_formula_result(at, FormulaResult::Error(None))
+            .unwrap();
+        table.set(at, formula()).unwrap();
+        let cleared = table.finish().unwrap();
+        let cell = cleared.stored_cell(at).unwrap();
+        assert_eq!(cell.formula_error(), None);
+        assert_eq!(cell.display_text().to_string(), "=A2");
+
+        let empty =
+            Cell::with_formula_cache(at, formula(), FormulaCachedValue::Text(String::new()));
+        assert_eq!(empty.formula_error(), None);
+        assert_eq!(empty.display_text().to_string(), "");
     }
 
     #[test]

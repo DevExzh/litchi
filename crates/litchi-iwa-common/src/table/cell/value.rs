@@ -217,7 +217,8 @@ impl Value {
         }
     }
 
-    /// Returns the display text used by CSV and text projections.
+    /// Returns the stored text used by CSV, including raw seconds and
+    /// formula expressions. For calendar dates use [`Self::display_text`].
     #[must_use]
     pub fn as_text(&self) -> String {
         match self {

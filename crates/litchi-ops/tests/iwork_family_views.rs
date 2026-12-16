@@ -134,6 +134,15 @@ mod pages {
                 .unwrap(),
             "5.5"
         );
+        let failed = "/body/tbl[2]/tr[2]/tc[1]";
+        assert_eq!(prop(&file, failed, "formula").as_deref(), Some("=(1/0)"));
+        assert_eq!(text(&file, failed).as_deref(), Some("ERROR: =(1/0)"));
+        assert_eq!(
+            tables[1].rows().unwrap()[1].cells().unwrap()[0]
+                .text()
+                .unwrap(),
+            "ERROR: =(1/0)"
+        );
     }
 
     #[test]

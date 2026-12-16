@@ -95,6 +95,30 @@ fn empty_cached_text_suppresses_the_expression_but_a_missing_cache_keeps_it() ->
 }
 
 #[test]
+fn native_error_marker_without_a_message_identifies_the_failing_formula() -> TestResult {
+    let book = Workbook::open(fixture("numbers/cell-value-native.numbers"))?;
+    let table = book.table(0, 0)?.unwrap();
+    let cell = table.stored_cell(At::from_a1("B7")?).unwrap();
+    assert_eq!(cell.value(), &Value::Formula("=(1/0)".into()));
+    assert_eq!(
+        cell.formula_result(),
+        Some(&litchi_numbers::table::FormulaResult::Error(None))
+    );
+    assert_eq!(cell.formula_error(), Some("=(1/0)"));
+    assert_eq!(cell.formula_cache(), None);
+    let text = book.plain_text()?;
+    assert!(text.lines().any(|line| line == "ERROR: =(1/0)"));
+    assert_eq!(book.text_len(), text.len());
+    let mut lines = Vec::new();
+    book.for_each_plain_text_line(|line| {
+        lines.push(line.to_owned());
+        true
+    });
+    assert_eq!(lines.join("\n"), text);
+    Ok(())
+}
+
+#[test]
 fn native_formulas_retain_numeric_and_text_results() -> TestResult {
     use litchi_numbers::table::FormulaCachedValue;
 

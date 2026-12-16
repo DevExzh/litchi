@@ -296,9 +296,11 @@ fn formula_cache_from_bnc(cell: &BncCellView<'_>) -> Option<CachedValueSource> {
             .rich_text_identifier()
             .map(CachedValueSource::RichText)
             .or_else(|| cell.formula_text_key().map(CachedValueSource::Text)),
-        Some(CachedScalar::Unsupported(crate::CELL_TYPE_ERROR)) => cell
-            .formula_error_identifier()
-            .map(|id| CachedValueSource::Error(Some(id))),
+        // Type 8 itself marks a failed calculation. Native files can omit
+        // the optional key that describes the failure.
+        Some(CachedScalar::Unsupported(crate::CELL_TYPE_ERROR)) => {
+            Some(CachedValueSource::Error(cell.formula_error_identifier()))
+        },
         Some(CachedScalar::Unsupported(_)) => None,
         None => cell
             .formula_text_key()

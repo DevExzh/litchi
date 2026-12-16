@@ -46,7 +46,7 @@ mod numbers {
         assert!(markdown.contains("Text line one<br>line two"));
         assert!(markdown.contains("| Formula | 43.5 | Cached number |"));
         assert!(
-            markdown.contains("| Error | \\=(1/0) | Cached error |"),
+            markdown.contains("| Error | ERROR: \\=(1/0) | Cached error |"),
             "{markdown}"
         );
     }
@@ -128,7 +128,7 @@ mod pages {
         assert!(first.contains("| Alpha | 12.5 | true | 北京 |"));
         assert!(first.contains("| Total | 5.5 |"));
         assert!(second.contains("1h 30m"));
-        assert!(second.contains("\\=(1/0)"));
+        assert!(second.contains("ERROR: \\=(1/0)"));
         assert!(!markdown.contains('\u{fffc}'));
     }
 
