@@ -224,10 +224,15 @@ A formula the engine cannot evaluate, or a volatile formula (`NOW`, `RAND`,
 ...) without a cached value, fails with `unsupported_capability`.
 `File::refresh` with `write_cache(true)` writes recalculated results back as
 cached values (see [Editing](editing.md#refreshing-derived-content)).
-In XLSX this includes an array formula whose range is exactly its own
-cell, as in a Numbers export. A refresh leaves multi-cell array formulas
-untouched. To include a newly calculated value in Markdown, export the
-file returned by the refresh.
+Numbers can export simple arithmetic such as `B2*C2` as an XLSX array
+formula. Refresh can update it when its range is exactly its own cell.
+For array formulas, cache updates support literals, single-cell references,
+arithmetic, comparisons, `IF` and `SUM` over cell references or ranges.
+Arrays covering multiple cells keep their saved results. When a formula
+needs an unsupported array operation, such as adding two ranges element
+by element, refresh preserves its cache and those of dependent formulas.
+To include a newly calculated value in Markdown, export the file returned
+by the refresh.
 
 The `litchi::sheet::FormulaEvaluator` evaluates over any `WorkbookTrait`
 implementation:

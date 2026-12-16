@@ -578,8 +578,19 @@ impl File {
     /// [`Code::UnsupportedCapability`] for a non-workbook format,
     /// [`Code::LimitExceeded`] past the [`Options`] bounds, and read errors.
     pub fn recalculate(&self, options: &Options) -> Result<Report> {
+        self.recalculate_with_array_filter(options, None)
+    }
+
+    pub(crate) fn recalculate_with_array_filter(
+        &self,
+        options: &Options,
+        filter: Option<fn(&litchi_eval::parser::Expr) -> bool>,
+    ) -> Result<Report> {
         let grid = Grid::new(self, options, true)?;
-        let evaluator = grid.evaluator();
+        let mut evaluator = grid.evaluator();
+        if let Some(accept) = filter {
+            evaluator = evaluator.with_array_formula_filter(accept);
+        }
         let mut report = Report::default();
         for sheet in 0..grid.names.len() {
             let formulas = grid.sheet(sheet)?.formulas.clone();

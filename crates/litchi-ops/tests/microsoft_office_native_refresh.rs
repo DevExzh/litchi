@@ -443,6 +443,99 @@ fn xlsx_refresh_only_writes_array_results_owned_by_one_cell() {
 }
 
 #[test]
+fn xlsx_refresh_preserves_array_inputs_and_their_dependents() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    let bytes = xml_derivative(&source, name, |xml| {
+        xml.replace(
+            "<f>B2*C2</f><v>3.75</v>",
+            r#"<f t="array" ref="D2">SUM(B2:B3+C2:C3)</f><v>11.75</v>"#,
+        )
+        .replace(
+            "<f>B3*C3</f><v>12.5</v>",
+            r#"<f t="array" ref="D3">D2*2</f><v>23.5</v>"#,
+        )
+        .replace("<f>B4*C4</f><v>9.5</v>", "<f>D2*4</f><v>47</v>")
+        .replace("<f>B5*C5</f><v>24</v>", "<f>B5*C5</f><v>0</v>")
+        .replace(
+            "<f>SUM(D2:D5)</f><v>49.75</v>",
+            "<f>SUM(D2:D5)</f><v>106.25</v>",
+        )
+    });
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let (_dir, file) = open_derivative(&bytes, "xlsx", mode);
+        let options = Options::new().write_cache(true);
+        let commit = file.refresh(&options).unwrap();
+        for path in [
+            "Sheet1!D2",
+            "Sheet1!D3",
+            "Sheet1!D4",
+            "Sheet1!D6",
+            "Sheet2!B3",
+        ] {
+            let field = commit
+                .value()
+                .fields()
+                .iter()
+                .find(|field| field.location() == Some(path))
+                .unwrap();
+            assert_eq!(field.status(), Status::Unsupported, "{path}");
+        }
+        let parts = members(&commit.file().to_bytes().unwrap());
+        let sheet = std::str::from_utf8(&parts[name]).unwrap();
+        assert!(sheet.contains("<v>11.75</v>"));
+        assert!(sheet.contains("<f t=\"array\" ref=\"D3\">D2*2</f><v>23.5</v>"));
+        assert!(sheet.contains("<f>D2*4</f><v>47</v>"));
+        assert!(sheet.contains("<f>SUM(D2:D5)</f><v>106.25</v>"));
+        assert!(sheet.contains("<f>B5*C5</f><v>24</v>"));
+        check_commit(&file, &commit, mode, "xlsx", |reopened| {
+            assert!(reopened.refresh(&options).unwrap().patch().is_noop());
+        });
+    }
+}
+
+#[test]
+fn xlsx_array_refresh_checks_operands_before_writing_dependent_results() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    let bytes = xml_derivative(&source, name, |xml| {
+        xml.replace(
+            "<f>B2*C2</f><v>3.75</v>",
+            r#"<f t="array" ref="D2">SUM(B2:B3)</f><v>1</v>"#,
+        )
+        .replace(
+            "<f>B3*C3</f><v>12.5</v>",
+            r#"<f t="array" ref="D3">IF(B2&gt;0,D2*2,0)</f><v>2</v>"#,
+        )
+        .replace(
+            "<f>B4*C4</f><v>9.5</v>",
+            r#"<f t="array" ref="D4">PRODUCT("5",2)</f><v>10</v>"#,
+        )
+        .replace("<f>B5*C5</f><v>24</v>", "<f>D4*2</f><v>20</v>")
+    });
+    let (_dir, file) = open_derivative(&bytes, "xlsx", SourceMode::Auto);
+    let commit = file.refresh(&Options::new().write_cache(true)).unwrap();
+    assert_eq!(
+        commit.value().fields()[..4]
+            .iter()
+            .map(|field| field.status())
+            .collect::<Vec<_>>(),
+        [
+            Status::Refreshed,
+            Status::Refreshed,
+            Status::Unsupported,
+            Status::Unsupported
+        ]
+    );
+    let parts = members(&commit.file().to_bytes().unwrap());
+    let sheet = std::str::from_utf8(&parts[name]).unwrap();
+    assert!(sheet.contains("SUM(B2:B3)</f><v>8</v>"));
+    assert!(sheet.contains("IF(B2&gt;0,D2*2,0)</f><v>16</v>"));
+    assert!(sheet.contains(r#"PRODUCT("5",2)</f><v>10</v>"#));
+    assert!(sheet.contains("<f>D4*2</f><v>20</v>"));
+}
+
+#[test]
 fn xlsx_text_formula_caches_protect_literal_escapes_and_carriage_returns() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");

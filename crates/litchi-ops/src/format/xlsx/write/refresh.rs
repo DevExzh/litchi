@@ -23,10 +23,11 @@ pub(crate) fn refresh(
     options: &Options,
     limits: &SemanticLimits,
 ) -> Result<(Option<Commit>, Summary)> {
-    let report = file.recalculate(options.calc_options())?;
     if !options.writes_cache() {
+        let report = file.recalculate(options.calc_options())?;
         return Ok((None, workbook_summary(file, &report, false)?));
     }
+    let report = file.recalculate_with_array_filter(options.calc_options(), Some(scalar_inputs))?;
     let names = crate::calc::sheet_names(file)?;
     handle.check_source()?;
     let result = (|| {
@@ -116,6 +117,36 @@ pub(crate) fn refresh(
     })();
     let freshness = handle.check_source();
     freshness.and(result)
+}
+
+// Numbers exports ordinary arithmetic, totals and conditions as arrays.
+// An output range of one cell does not imply scalar inputs. Check before
+// evaluation so dependent formulas cannot persist a partial result either.
+fn scalar_inputs(expression: &litchi_eval::parser::Expr) -> bool {
+    use litchi_eval::parser::Expr;
+
+    let mut pending = vec![expression];
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Literal(_) | Expr::Reference { .. } => {},
+            Expr::UnaryMinus(inner) => pending.push(inner),
+            Expr::Binary { left, right, .. } => {
+                pending.push(left);
+                pending.push(right);
+            },
+            Expr::FunctionCall { name, args } if name == "IF" => pending.extend(args),
+            Expr::FunctionCall { name, args } if name == "SUM" => {
+                if !args
+                    .iter()
+                    .all(|arg| matches!(arg, Expr::Reference { .. } | Expr::Range(_)))
+                {
+                    return false;
+                }
+            },
+            Expr::Range(_) | Expr::Name(_) | Expr::FunctionCall { .. } => return false,
+        }
+    }
+    true
 }
 
 fn cache_target_is_unsupported(error: &xlsx::Error) -> bool {
