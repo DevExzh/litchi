@@ -423,3 +423,79 @@ fn ordered_font_and_metadata_batches_preserve_item_changes_and_inverse() {
         }
     }
 }
+
+fn font_batch(addresses: &[&str]) -> Vec<crate::BatchItem<'static>> {
+    addresses
+        .iter()
+        .map(|address| {
+            let mut item = crate::BatchItem::new("set");
+            item.path = Some(format!("/Sheet1/{address}").into());
+            item.props = Some(crate::Props::from_wire([("bold", true)]));
+            item
+        })
+        .collect()
+}
+
+fn font_owners(styles: &str) -> [crate::File; 2] {
+    let sheet = small_sheet(
+        "Sheet1",
+        r#"<row r="1"><c r="A1" s="0"><v>1</v></c><c r="B1" s="2"><v>2</v></c></row>"#,
+    );
+    both(&workbook(&[sheet], "", STRINGS, styles)).map(crate::File::Xlsx)
+}
+
+#[test]
+fn absent_cell_matching_default_font_is_an_item_noop() {
+    let styles = styles().replacen("<font>", "<font><b/>", 1);
+    for file in font_owners(&styles) {
+        let commit = file
+            .batch(font_batch(&["F1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert!(matches!(&commit.value()[0], crate::ItemResult::Applied(a) if !a.changed));
+        assert!(!commit.diagnostics().changed());
+        assert!(commit.patch().is_noop());
+        assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+        let mixed = file
+            .batch(font_batch(&["B1", "F1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert!(matches!(&mixed.value()[0], crate::ItemResult::Applied(a) if a.changed));
+        assert!(matches!(&mixed.value()[1], crate::ItemResult::Applied(a) if !a.changed));
+    }
+}
+
+#[test]
+fn font_changes_charge_only_native_operations() {
+    for file in font_owners(&styles()) {
+        let commit = file
+            .batch(font_batch(&["B1", "B1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(commit.diagnostics().operations(), 2);
+        assert_eq!(commit.diagnostics().leaf_operations(), 1);
+        assert!(matches!(&commit.value()[0], crate::ItemResult::Applied(a) if a.changed));
+        assert!(matches!(&commit.value()[1], crate::ItemResult::Applied(a) if !a.changed));
+    }
+}
+
+#[test]
+fn generated_cell_format_limit_reports_the_first_failing_item() {
+    // Keep one allocation free. The two source styles use different
+    // fonts, so each change requires its own new cell format.
+    let styles = styles()
+        .replace(r#"<cellXfs count="5">"#, r#"<cellXfs count="65429">"#)
+        .replace(
+            "</cellXfs>",
+            &format!("{}</cellXfs>", r#"<xf fontId="0"/>"#.repeat(65429 - 5)),
+        )
+        .replace("<b/>", "<strike/>");
+    for file in font_owners(&styles) {
+        let first = file
+            .batch(font_batch(&["A1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert!(first.diagnostics().changed());
+        let error = file
+            .batch(font_batch(&["A1", "B1"]), crate::BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(error.code(), crate::Code::LimitExceeded);
+        assert_eq!(error.item(), Some(1));
+    }
+}
