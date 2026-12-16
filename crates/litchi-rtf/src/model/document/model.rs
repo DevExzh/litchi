@@ -564,7 +564,18 @@ impl<'a> Tree<'a> {
                 resource: "RTF transport text",
                 requested,
             })?;
-        text.extend(bytes.iter().copied().map(char::from));
+        // One high byte selects this path for the entire document. Copy
+        // ASCII blocks in bulk, including long runs of hex picture data.
+        // Even valid UTF-8 in a mixed block must map one scalar per byte.
+        for block in bytes.chunks(128) {
+            if block.is_ascii()
+                && let Ok(ascii) = std::str::from_utf8(block)
+            {
+                text.push_str(ascii);
+            } else {
+                text.extend(block.iter().copied().map(char::from));
+            }
+        }
         Ok(text)
     }
 
@@ -6429,6 +6440,21 @@ mod source_tests {
     impl Drop for TempRtf {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    #[test]
+    fn latin1_transport_keeps_every_byte_across_ascii_block_edges() {
+        for offset in [0, 1, 126, 127, 128, 129, 255, 256, 257] {
+            let mut input = vec![b'a'; offset];
+            input.extend_from_slice("éあ".as_bytes());
+            input.extend(0..=255);
+            input.extend([b'0'; 1025]);
+            let expected: String = input.iter().copied().map(char::from).collect();
+            assert_eq!(
+                Tree::decode_latin1_transport(&input).expect("Latin-1"),
+                expected
+            );
         }
     }
 
