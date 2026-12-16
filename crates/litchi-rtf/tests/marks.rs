@@ -1196,3 +1196,15 @@ fn a_known_bookmark_suffix_distinguishes_names_after_a_split_character() {
         }
     }
 }
+
+#[test]
+fn distinct_interleaved_ranges_keep_their_original_name_and_endpoint_order() {
+    let input = r"{\rtf1\ansi\pard Start {\*\bkmkstart One}a{\*\bkmkstart Two}b{\*\bkmkend One}c{\*\bkmkend Two} End\par}";
+    for (i, old) in [(0, "One"), (1, "Two")] {
+        let package = Package::parse(input).unwrap();
+        let mut edit = package.edit();
+        edit.rename_bookmark(i, "Next").unwrap();
+        let result = edit.commit().unwrap();
+        assert_eq!(bytes(result.package()), input.replace(old, "Next"));
+    }
+}

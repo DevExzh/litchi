@@ -381,6 +381,7 @@ struct Marker<'a> {
     group: &'a Group,
     name: Name,
     projected: bool,
+    in_table: bool,
     undecoded: Option<&'a str>,
     replacement: Replacement<'a>,
 }
@@ -452,6 +453,7 @@ impl<'a> Markers<'a> {
                         group,
                         name,
                         projected: group.visible() && !in_cell,
+                        in_table: state.in_table,
                         replacement: Replacement::Original,
                     });
                 }
@@ -503,10 +505,12 @@ impl<'a> Markers<'a> {
         let mut open = None;
         let mut end = None;
         let mut unmatched = false;
+        let mut overlap = false;
         let mut other = std::collections::BTreeMap::<&str, Vec<usize>>::new();
         for (i, marker) in self.0.iter().enumerate() {
             if marker.name.partial() {
-                if marker.name.matches(&target.name.document)
+                if (i > at && end.is_none())
+                    || marker.name.matches(&target.name.document)
                     || marker.name.matches(&target.name.formatted)
                     || replacement.is_some_and(|name| marker.name.matches(name))
                 {
@@ -526,7 +530,7 @@ impl<'a> Markers<'a> {
                 // Never edit these groups. An intervening marker in a
                 // displayed result or a known destination can close the
                 // range in another reader before the native endpoint.
-                if i > at && end.is_none() && (matches || renamed) {
+                if i > at && end.is_none() && (marker.start() || matches || renamed) {
                     return Err(uncertain());
                 }
                 continue;
@@ -553,8 +557,17 @@ impl<'a> Markers<'a> {
                 .get_mut(marker.name.document.as_str())
                 .and_then(Vec::pop)
             {
-                if first < at && i > at && replacement.is_some() {
-                    return Err(uncertain());
+                if replacement.is_some() && i > at && first < end.unwrap_or(usize::MAX) {
+                    // Interleaved, distinct names can be independent when
+                    // the ends occur in start order. Containment can make
+                    // Writer reuse an inner name for the enclosing range.
+                    if (first < at) == end.is_some() {
+                        return Err(uncertain());
+                    }
+                    overlap = true;
+                    if marker.in_table {
+                        return Err(uncertain());
+                    }
                 }
             } else if i > at {
                 unmatched = true;
@@ -563,12 +576,16 @@ impl<'a> Markers<'a> {
                 }
             }
         }
-        // Writer drops a synthesized EOF range. When starts and ends
-        // interleave, it can also attach a distinct name to the wrong
-        // range. Require the selected name to have its own explicit pair.
+        // Writer drops synthetic EOF ranges and can discard overlapping
+        // markers at a cell boundary. A rename needs a unique physical pair.
         if replacement.is_some() {
             let close = end.ok_or_else(uncertain)?;
-            if self.0.iter().take(close).skip(at + 1).any(|m| m.projected) {
+            if overlap && (target.in_table || self.0.get(close).is_some_and(|m| m.in_table))
+                || other
+                    .values()
+                    .flatten()
+                    .any(|&start| start > at && start < close)
+            {
                 return Err(uncertain());
             }
         }
