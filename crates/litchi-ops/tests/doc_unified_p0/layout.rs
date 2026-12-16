@@ -957,3 +957,35 @@ fn unused_font_records_with_the_same_primary_name_do_not_block_replay() {
         Some("Times New Roman")
     );
 }
+
+#[test]
+fn invalid_font_attributes_are_refused_at_the_declaration_without_publication() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use litchi_doc::{parts::fonts::FontTable, writer::font_table::generate_minimal_font_table};
+    use litchi_ops::BatchItem;
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let before = blank.to_bytes().unwrap();
+    for (ffid, weight, charset) in [
+        (0x16, -1_i16, 0),
+        (0x16, 1001, 0),
+        (0x16, 400, 3),
+        (0x17, 400, 0),
+        (0x66, 400, 0),
+        (0x76, 400, 0),
+        (0x96, 400, 0),
+    ] {
+        let mut bytes = generate_minimal_font_table();
+        bytes[5] = ffid;
+        bytes[6..8].copy_from_slice(&weight.to_le_bytes());
+        bytes[8] = charset;
+        // The reader deliberately retains these records for inspection.
+        assert!(FontTable::parse(&bytes).is_ok());
+        let mut meta = BatchItem::new("meta");
+        meta.dump_version = Some(2);
+        meta.doc_fonts = Some(STANDARD.encode(&bytes).into());
+        let err = blank.batch(&[meta], BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.item(), Some(0));
+        assert_eq!(blank.to_bytes().unwrap(), before);
+    }
+}

@@ -158,6 +158,19 @@ fn build_ffn(name: &str) -> Vec<u8> {
     ffn
 }
 
+// [MS-DOC] 2.9.80 and 2.9.82 constrain FFID and FFN on output.
+// The unused bit at 0x08 is ignored, whereas 0x80 must be clear.
+fn valid_replay_font(font: &crate::parts::fonts::Font) -> bool {
+    let ffid = font.ffid();
+    ffid & 0x03 != 3
+        && (ffid >> 4) <= 5
+        && (0..=1000).contains(&font.weight())
+        && matches!(
+            font.charset(),
+            0..=2 | 77 | 128..=130 | 134 | 136 | 161..=163 | 177 | 178 | 186 | 204 | 222 | 238 | 255
+        )
+}
+
 /// Encode the font table needed when replaying named fonts on a blank DOC.
 ///
 /// The standard entry stays at index zero. Records that ordinary name
@@ -171,6 +184,9 @@ pub fn replay_font_table<'a>(
     use crate::parts::fonts::MAX_FONTS;
     let mut selected = std::collections::BTreeMap::new();
     for font in fonts {
+        if !valid_replay_font(font) {
+            return None;
+        }
         if let Some(other) = selected.insert(font.name(), font)
             && other != font
         {
@@ -222,6 +238,25 @@ pub fn replay_font_table<'a>(
 mod tests {
     use super::*;
     use crate::parts::fonts::FontTable;
+
+    #[test]
+    fn replay_accepts_word_font_attributes_at_their_boundaries() {
+        for ffid in [0, 0x08, 0x51, 0x56, 0x5e] {
+            for weight in [0_i16, 1000] {
+                for charset in [
+                    0, 1, 2, 77, 128, 129, 130, 134, 136, 161, 162, 163, 177, 178, 186, 204, 222,
+                    238, 255,
+                ] {
+                    let mut data = generate_minimal_font_table();
+                    data[5] = ffid;
+                    data[6..8].copy_from_slice(&weight.to_le_bytes());
+                    data[8] = charset;
+                    let parsed = FontTable::parse(&data).unwrap();
+                    assert_eq!(replay_font_table(parsed.iter()), Some(data));
+                }
+            }
+        }
+    }
 
     #[test]
     fn replay_keeps_record_flags_weight_and_signature_and_rejects_ambiguity() {
