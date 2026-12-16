@@ -702,6 +702,65 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Initialize a newly created blank DOC with the font records from
+    /// [`crate::writer::font_table::replay_font_table`]. This must precede
+    /// text or formatting changes since it can change the default font.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a nonblank source, a noncanonical table or an edit limit.
+    pub fn initialize_font_table(&mut self, bytes: &[u8]) -> Result<()> {
+        let invalid = || {
+            Error::Body(body_text::Error::Refused(
+                body_text::Refusal::InvalidProperty,
+            ))
+        };
+        let mut builder = crate::Builder::new();
+        builder.add_paragraph("").map_err(|_error| invalid())?;
+        let blank = builder.build().map_err(|_error| invalid())?;
+        if self.package.source_len() != blank.source_len()
+            || self.source_bytes()? != blank.to_bytes()?
+        {
+            return Err(invalid());
+        }
+        self.inner_mut()?
+            .initialize_font_table(bytes)
+            .map_err(Error::from)
+    }
+
+    /// Append missing font names to the document's font table for later
+    /// [`body_text::CharacterValue::Font`] assignments. Keeps existing font
+    /// indexes and records intact. Returns whether the table grew.
+    ///
+    /// This registers names only. It does not embed font files. The edit
+    /// has a reversible in-memory patch and no durable auxiliary-table encoding.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an absent or malformed table, a name that cannot fit a Word
+    /// font record, or an edit exceeding the font count or transaction limit.
+    pub fn register_fonts(&mut self, names: &[&str]) -> Result<bool> {
+        self.register_fonts_indexed(names)
+            .map_err(|(_index, error)| error)
+    }
+
+    /// Like [`Self::register_fonts`], reporting the zero-based position of
+    /// the failing name so a batch can identify the original assignment.
+    ///
+    /// # Errors
+    ///
+    /// Returns the registration error and the current index. Errors before
+    /// the first name is inspected use index zero.
+    pub fn register_fonts_indexed(
+        &mut self,
+        names: &[&str],
+    ) -> std::result::Result<bool, (usize, Error)> {
+        let mut index = 0;
+        self.inner_mut()
+            .and_then(|edit| edit.register_fonts(names, &mut index).map_err(Error::from))
+            .map_err(|error| (index, error))
+    }
+
     /// Set one valued direct character property (size, color or font).
     pub fn set_character_value(
         &mut self,
@@ -709,7 +768,25 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         value: body_text::CharacterValue<'_>,
     ) -> Result<()> {
         self.inner_mut()?
-            .set_character_value(target, value)
+            .set_character_value(target, value, false)
+            .map_err(Error::from)
+    }
+
+    /// Stage a character value for a group of edits. The next operation
+    /// that publishes formatting pages, or [`Self::commit`], writes the
+    /// accumulated changes together.
+    ///
+    /// # Errors
+    ///
+    /// Returns the target and value errors of [`Self::set_character_value`].
+    /// Serialization errors are reported when the pages are written.
+    pub fn stage_character_value(
+        &mut self,
+        target: body_text::TextTarget,
+        value: body_text::CharacterValue<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_character_value(target, value, true)
             .map_err(Error::from)
     }
 
@@ -717,6 +794,41 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     pub fn set_paragraph_style(&mut self, position: Position, istd: u16) -> Result<()> {
         self.inner_mut()?
             .set_paragraph_style(position, istd)
+            .map_err(Error::from)
+    }
+
+    /// Set direct layout on one ordinary main-story paragraph, addressed
+    /// by its zero-based edit position. All settings are applied together.
+    ///
+    /// # Errors
+    ///
+    /// Refuses duplicate or out-of-range settings, tracked text, competing
+    /// layout controls and ambiguous or shared physical text ranges.
+    pub fn set_paragraph_values(
+        &mut self,
+        position: Position,
+        values: &[body_text::ParagraphValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_paragraph_values(position, values)
+            .map_err(Error::from)
+    }
+
+    /// Set a paragraph style and direct layout in one PAPX update.
+    /// Layout is resolved against the proposed style.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusals of [`Self::set_paragraph_values`] and rejects
+    /// missing paragraph styles or direct modifiers that override `istd`.
+    pub fn set_paragraph_values_with_style(
+        &mut self,
+        position: Position,
+        istd: u16,
+        values: &[body_text::ParagraphValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_paragraph_layout(position, Some(istd), values)
             .map_err(Error::from)
     }
 
@@ -868,6 +980,29 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .insert_indexed_paragraph(&mut index, position, text);
         self.paragraph_positions = index;
         result.map_err(Error::from)
+    }
+
+    /// Insert consecutive ordinary paragraphs in order before `position`.
+    /// Each paragraph inherits formatting as in [`Self::insert_paragraph`].
+    /// The edit retains all insertions or none of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same refusals as [`Self::insert_paragraph`], including
+    /// an invalid position, structural text or exceeding an edit limit.
+    pub fn insert_paragraphs(
+        &mut self,
+        position: Position,
+        paragraphs: &[impl AsRef<str>],
+    ) -> Result<()> {
+        match paragraphs {
+            [] => Ok(()),
+            [text] => self.insert_paragraph(position, text.as_ref()),
+            _ => self
+                .inner_mut()?
+                .insert_paragraphs(position, paragraphs)
+                .map_err(Error::from),
+        }
     }
 
     /// Remove one ordinary main-story paragraph.
@@ -1220,6 +1355,64 @@ mod tests {
             builder.add_paragraph("before").expect("fixture paragraph");
         }
         builder.build().expect("fixture package")
+    }
+
+    #[test]
+    fn font_registration_preserves_indexes_and_rejects_partial_or_truncated_records() {
+        let source = package();
+        let original = source.to_bytes().unwrap();
+        let mut edit = source.edit().unwrap();
+        assert!(!edit.register_fonts(&["Times New Roman"]).unwrap());
+        for bad in ["", "bad\0font", &"a".repeat(108)] {
+            assert!(matches!(
+                edit.register_fonts(&["Discard", bad]),
+                Err(Error::Body(body_text::Error::Refused(
+                    body_text::Refusal::InvalidProperty
+                )))
+            ));
+        }
+        assert!(
+            edit.register_fonts(&["Arial", "Arial", "新細明體"])
+                .unwrap()
+        );
+        assert!(!edit.register_fonts(&["Arial"]).unwrap());
+        let commit = edit.commit().unwrap();
+        let doc = commit.package().document();
+        let fonts = doc.font_table().unwrap().unwrap();
+        assert_eq!(fonts.len(), 3);
+        assert_eq!(fonts.name(0), Some("Times New Roman"));
+        assert_eq!(fonts.name(1), Some("Arial"));
+        assert_eq!(fonts.name(2), Some("新細明體"));
+        let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(restored.package().to_bytes().unwrap(), original);
+    }
+
+    #[test]
+    fn inserting_several_paragraphs_is_ordered_atomic_and_reversible() {
+        let source = package_with_paragraphs(2);
+        let mut edit = source.edit().unwrap();
+        let at = Position::new(1);
+        assert!(
+            edit.insert_paragraphs(at, &["discard", "bad\rmark"])
+                .is_err()
+        );
+        assert_eq!(edit.changes().unwrap().len(), 0);
+        edit.insert_paragraphs(at, &["one", "", "組"]).unwrap();
+        edit.insert_paragraphs(Position::new(5), &["last", "end"])
+            .unwrap();
+        assert_eq!(edit.changes().unwrap().len(), 5);
+        let commit = edit.commit().unwrap();
+        let doc = commit.package().document();
+        assert_eq!(
+            doc.text().unwrap().split_whitespace().collect::<Vec<_>>(),
+            ["before", "one", "組", "before", "last", "end"]
+        );
+        assert_eq!(doc.paragraphs().unwrap().len(), 7);
+        let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            restored.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
     }
 
     #[test]

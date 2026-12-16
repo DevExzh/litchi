@@ -1809,9 +1809,10 @@ class File:
         ...
     def dump(self, *, strict: bool = False) -> List[BatchItem]:
         """The document as an OfficeCLI v2 batch that ``batch`` replays onto
-        ``create(format)`` to rebuild it. The first item is
-        ``{"command": "meta", "dumpVersion": 2}``. Content the write verbs
-        cannot rebuild is skipped, or with ``strict`` raises UnsupportedError
+        ``create(format)`` to rebuild it. The leading ``meta`` item declares
+        ``dumpVersion`` 2 and can include ``docFonts`` for binary Word fonts.
+        Content the write verbs cannot rebuild is skipped, or with
+        ``strict`` raises UnsupportedError
         ("unsupported_element")."""
         ...
     def parts(self) -> List[PartInfo]:

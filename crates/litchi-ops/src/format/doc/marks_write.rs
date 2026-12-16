@@ -65,7 +65,7 @@ fn boolean(value: &PropValue<'_>, key: &str) -> Result<bool> {
         })
 }
 
-fn token(value: &PropValue<'_>, ty: ValueType, key: &str) -> Result<&'static str> {
+pub(super) fn token(value: &PropValue<'_>, ty: ValueType, key: &str) -> Result<&'static str> {
     value
         .with_coerced(ty, |value| match value {
             Some(Scalar::Token(value)) => Ok(value),
