@@ -358,7 +358,7 @@ impl ShapeLinks {
         removal: bool,
     ) -> Result<Self> {
         let links = Self::scan_with(fragment, true)?;
-        if !(removal && !mentions_click(fragment)) {
+        if !removal || mentions_click(fragment) {
             links.refuse_shadowed(target, false)?;
         }
         Ok(links)
@@ -387,7 +387,7 @@ impl ShapeLinks {
             })
             .map(|(index, _)| index)
             .ok_or_else(|| invalid("the run position is past the last text run"))?;
-        if !(removal && !mentions_click(fragment)) {
+        if !removal || mentions_click(fragment) {
             links.refuse_shadowed(Some((paragraph, run)), true)?;
         }
         Ok((links, run))
