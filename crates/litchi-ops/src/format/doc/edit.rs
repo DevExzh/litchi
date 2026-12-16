@@ -71,7 +71,12 @@ impl Format {
         }
     }
 
-    fn stage(&self, edit: &mut litchi_doc::Edit<'static>, target: TextTarget) -> Result<()> {
+    fn stage(
+        &self,
+        edit: &mut litchi_doc::Edit<'static>,
+        target: TextTarget,
+        replay: bool,
+    ) -> Result<()> {
         match self {
             Self::Bold(value) => {
                 edit.set_character_property(target, CharacterProperty::Bold, *value)
@@ -86,6 +91,11 @@ impl Format {
             ),
             Self::Size(value) => edit.set_character_value(target, CharacterValue::Size(*value)),
             Self::Color(value) => edit.set_character_value(target, CharacterValue::Color(*value)),
+            // A replay builds a new paragraph using the native writer's
+            // default font slots. Existing text edits own only the ASCII slot.
+            Self::Font(value) if replay => {
+                edit.set_character_value(target, CharacterValue::DefaultFont(value))
+            },
             Self::Font(value) => edit.set_character_value(target, CharacterValue::Font(value)),
             Self::Style(istd) => edit.set_character_value(target, CharacterValue::Style(*istd)),
         }
@@ -443,7 +453,12 @@ impl AppendedRun {
         self.formats.iter().filter_map(Format::font_name)
     }
 
-    pub(super) fn stage(&self, doc: &Doc, edit: &mut litchi_doc::Edit<'static>) -> Result<usize> {
+    pub(super) fn stage(
+        &self,
+        doc: &Doc,
+        edit: &mut litchi_doc::Edit<'static>,
+        replay: bool,
+    ) -> Result<usize> {
         use crate::IntoTarget;
         let path = format!("/body/p[{}]/r[1]", self.position + 1);
         let targets = resolve_targets(doc, &path.as_str().into_target()?, 1, true)?;
@@ -451,7 +466,7 @@ impl AppendedRun {
         let mut count = 0;
         for format in &self.formats {
             if !target.holds(format) {
-                format.stage(edit, target.leaf())?;
+                format.stage(edit, target.leaf(), replay)?;
                 count += 1;
             }
         }
@@ -916,7 +931,7 @@ impl Doc {
                         assignment.stage_paragraph(&mut preview, *position, Some(style))?;
                         for format in &assignment.formats {
                             if matches!(format, Format::Style(_)) {
-                                format.stage(&mut preview, target.leaf())?;
+                                format.stage(&mut preview, target.leaf(), register_fonts)?;
                             }
                         }
                     }
@@ -949,7 +964,7 @@ impl Doc {
                     {
                         continue;
                     }
-                    format.stage(&mut edit, target.leaf())?;
+                    format.stage(&mut edit, target.leaf(), register_fonts)?;
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {

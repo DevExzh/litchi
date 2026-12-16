@@ -687,7 +687,7 @@ impl Appends {
             }
             for run in self.runs {
                 let changed = run
-                    .stage(&preview.after, &mut self.edit)
+                    .stage(&preview.after, &mut self.edit, self.register_fonts)
                     .map_err(|error| error.with_item(run.item))?;
                 reported.push((run.item, changed != 0));
                 operations += changed;

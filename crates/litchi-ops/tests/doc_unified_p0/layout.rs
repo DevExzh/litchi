@@ -713,6 +713,14 @@ fn blank_doc_replay_registers_missing_fonts_for_grouped_and_appended_runs() {
         let back = reopen(commit.file());
         assert_eq!(dump.items(), back.dump().unwrap().items());
         assert_eq!(body_texts(&source), body_texts(&back));
+        let package = litchi_doc::Package::from_bytes(&back.to_bytes().unwrap()).unwrap();
+        let native = package.document();
+        for paragraph in native.paragraphs().unwrap() {
+            for run in paragraph.runs().unwrap() {
+                let index = run.font_index().unwrap();
+                assert_eq!(run.properties().font_index_other, Some(index));
+            }
+        }
         for (i, name) in names.iter().enumerate() {
             let path = format!("/body/p[{}]/r[1]", i + 1);
             assert_eq!(prop(&back, &path, "font").as_deref(), Some(*name));

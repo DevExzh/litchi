@@ -360,6 +360,9 @@ pub enum CharacterValue<'a> {
     /// table (`SttbfFfn`) names it. An absent name is refused, since adding a
     /// font-table entry is a resource change.
     Font(&'a str),
+    /// The builder's default text font, including the ASCII and other
+    /// non-East Asian font slots. Requires a registered font name.
+    DefaultFont(&'a str),
     /// The character style (`sprmCIstd`), by stylesheet index. The default
     /// character style (index 10) clears the direct style.
     Style(u16),
@@ -373,6 +376,7 @@ impl CharacterValue<'_> {
             Self::Size(_) => CharacterValueProperty::Size,
             Self::Color(_) => CharacterValueProperty::Color,
             Self::Font(_) => CharacterValueProperty::Font,
+            Self::DefaultFont(_) => CharacterValueProperty::DefaultFont,
             Self::Style(_) => CharacterValueProperty::Style,
         }
     }
@@ -388,6 +392,8 @@ pub enum CharacterValueProperty {
     Color,
     /// ASCII font.
     Font,
+    /// Default text font, including the ASCII and other font slots.
+    DefaultFont,
     /// Character style.
     Style,
 }
@@ -398,6 +404,7 @@ impl CharacterValueProperty {
             Self::Size => "size",
             Self::Color => "color",
             Self::Font => "font",
+            Self::DefaultFont => "defaultFont",
             Self::Style => "style",
         }
     }
@@ -408,6 +415,11 @@ impl CharacterValueProperty {
             Self::Size => &[SPRM_C_HPS],
             Self::Color => &[SPRM_C_ICO, SPRM_C_CV],
             Self::Font => &[SPRM_C_RG_FTC0],
+            Self::DefaultFont => &[
+                crate::sprm_operations::SPRM_C_FTC_DEFAULT,
+                SPRM_C_RG_FTC0,
+                crate::sprm_operations::SPRM_C_RG_FTC2,
+            ],
             Self::Style => &[SPRM_C_ISTD_VALUE],
         }
     }
@@ -2644,10 +2656,12 @@ impl Edit {
                 fragment.extend_from_slice(&SPRM_C_CV.to_le_bytes());
                 fragment.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0]);
             },
-            CharacterValue::Font(name) => {
+            CharacterValue::Font(name) | CharacterValue::DefaultFont(name) => {
                 let ftc = self.font_index(name)?;
-                fragment.extend_from_slice(&SPRM_C_RG_FTC0.to_le_bytes());
-                fragment.extend_from_slice(&ftc.to_le_bytes());
+                for opcode in value.property().opcodes() {
+                    fragment.extend_from_slice(&opcode.to_le_bytes());
+                    fragment.extend_from_slice(&ftc.to_le_bytes());
+                }
             },
             CharacterValue::Style(istd) => {
                 let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
