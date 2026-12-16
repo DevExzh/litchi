@@ -1861,13 +1861,19 @@ pub(super) fn presentation_tables(
     Ok(tables)
 }
 
-fn render_tables(
-    package: &Package,
+fn render_tables<'a>(
+    package: &'a Package,
     routes: &[(u64, u64)],
-    budget: &mut ReadBudget<'_>,
+    budget: &mut ReadBudget<'a>,
 ) -> Result<HashMap<u64, String>, Error> {
-    let rooted =
-        core::rooted_tables(package, &mut budget.budget, routes, true).map_err(map_core_error)?;
+    let rooted = core::rooted_tables(
+        package,
+        &budget.selected_messages,
+        &mut budget.budget,
+        routes,
+        true,
+    )
+    .map_err(map_core_error)?;
     let routes: Vec<_> = rooted
         .iter()
         .map(|t| (t.table_info_identifier, t.model_identifier))

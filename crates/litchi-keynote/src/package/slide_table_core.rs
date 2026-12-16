@@ -1298,7 +1298,7 @@ pub(crate) fn rooted_table_name_catalog(
             routes.push((record.slide_identifier, table_info_identifier));
         }
     }
-    rooted_tables(package, budget, &routes, false)
+    rooted_tables(package, &Default::default(), budget, &routes, false)
 }
 
 // A TileStorage envelope may carry optional settings without any tiles.
@@ -1343,12 +1343,17 @@ fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<b
 
 // Full-show reads already resolved both slide lists and every group in
 // the semantic walk. Reuse those routes instead of walking the graph again.
-pub(super) fn rooted_tables(
-    package: &Package,
+pub(super) fn rooted_tables<'a>(
+    package: &'a Package,
+    messages: &litchi_iwa_core::archive::MessageIndex<'a>,
     budget: &mut Budget,
     routes: &[(u64, u64)],
     read_cells: bool,
 ) -> Result<Vec<RootedTableName>> {
+    let mut checked = StorageChecks {
+        messages,
+        roles: HashMap::new(),
+    };
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
     let mut seen_models = HashSet::new();
@@ -1373,7 +1378,7 @@ pub(super) fn rooted_tables(
             info_object,
             info_message_index,
             model_identifier,
-            parent,
+            (parent, SlideMetadata::Discovery),
             budget,
         )?;
         let model_location = locate_object(package, model_identifier)?;
@@ -1406,6 +1411,7 @@ pub(super) fn rooted_tables(
         } else if read_cells {
             validate_model_storage(
                 package,
+                &mut checked,
                 model_identifier,
                 model_message_index,
                 model_payload,
@@ -1640,7 +1646,7 @@ fn select_table_after_inventory(
             info_object,
             info_message_index,
             model_identifier,
-            parent,
+            (parent, usage),
             budget,
         )?;
         let model_location = locate_object(package, model_identifier)?;
@@ -1687,6 +1693,10 @@ fn select_table_after_inventory(
         .ok_or(Error::InvalidSource)?;
     let storage = validate_model_storage(
         package,
+        &mut StorageChecks {
+            messages: &Default::default(),
+            roles: HashMap::new(),
+        },
         model.identifier,
         model_message_index,
         model_payload,
@@ -6328,7 +6338,7 @@ fn validate_table_info_metadata(
     object: &ArchiveObject,
     message_index: usize,
     model: u64,
-    parent: u64,
+    (parent, usage): (u64, SlideMetadata),
     budget: &mut Budget,
 ) -> Result<()> {
     validate_message_header(object, message_index)?;
@@ -6379,7 +6389,8 @@ fn validate_table_info_metadata(
                 .ok_or(Error::InvalidSource)?,
         )?;
         if field.path.as_slice() == [1, 2] {
-            if saw_parent
+            if (usage == SlideMetadata::EditTarget && !aggregate_references.contains(&parent))
+                || saw_parent
                 || !is_message_reference_field(field)
                 || !field.data_references.is_empty()
                 || field.object_references != [parent]
@@ -6545,7 +6556,10 @@ fn validate_storage_declarations(
         };
         // Native archives also describe how to handle an unknown field
         // without declaring an edge, including absent optional sidecars.
-        if field.unknown_field_rule.is_some() && field.object_references.is_empty() && field.data_references.is_empty() {
+        if field.unknown_field_rule.is_some()
+            && field.object_references.is_empty()
+            && field.data_references.is_empty()
+        {
             continue;
         }
         if seen & (1 << number) != 0
@@ -6567,6 +6581,7 @@ fn validate_storage_declarations(
             package,
             payload,
             field.path.as_slice(),
+            number,
             &mut expected,
             budget,
         )?;
@@ -6591,6 +6606,7 @@ fn check_storage_edge(
     package: &Package,
     payload: &[u8],
     path: &[u32],
+    role: u32,
     expected: &mut impl Iterator<Item = u64>,
     budget: &mut Budget,
 ) -> Result<()> {
@@ -6620,12 +6636,12 @@ fn check_storage_edge(
         if field.wire_type() != 2
             || !field.key_is_canonical()
             || !field.length_is_canonical()
-            || (found && !matches!(path, [2] | [1, 2]))
+            || (found && !matches!((role, path), (1, [2]) | (3, [1, 2])))
         {
             return Err(Error::InvalidSource);
         }
         found = true;
-        check_storage_edge(package, field.payload(), rest, expected, budget)?;
+        check_storage_edge(package, field.payload(), rest, role, expected, budget)?;
     }
     budget.fields(fields.fields())?;
     budget.work(fields.work())?;
@@ -6635,8 +6651,16 @@ fn check_storage_edge(
     Ok(())
 }
 
-fn validate_model_storage(
-    package: &Package,
+// A native sidecar may be shared by many models. Validate every physical
+// message header once, but check the requested role on every edge.
+struct StorageChecks<'index, 'source> {
+    messages: &'index litchi_iwa_core::archive::MessageIndex<'source>,
+    roles: HashMap<u64, bool>,
+}
+
+fn validate_model_storage<'a>(
+    package: &'a Package,
+    checked: &mut StorageChecks<'_, 'a>,
     model_identifier: u64,
     model_message_index: usize,
     payload: &[u8],
@@ -6716,40 +6740,54 @@ fn validate_model_storage(
             return Err(Error::UnsupportedDependency);
         }
         let location = locate_object(package, identifier)?;
-        ensure_unique_identity(package, identifier, budget)?;
-        if kind.is_bucket() {
-            let object = object_at(package, &location)?;
-            let (message_index, _) = unique_message(object, HEADER_BUCKET_MESSAGE_TYPE, budget)?;
-            let info = object
-                .archive_info
-                .message_infos
-                .get(message_index)
-                .ok_or(Error::InvalidSource)?;
-            if !info.object_references.is_empty()
-                || !info.data_references.is_empty()
-                || !info.field_infos.is_empty()
-            {
+        if let Some(&bucket) = checked.roles.get(&identifier) {
+            if bucket != kind.is_bucket() {
                 return Err(Error::UnsupportedDependency);
             }
         } else {
+            ensure_unique_identity(package, identifier, budget)?;
             let object = object_at(package, &location)?;
             if object.messages.len() != object.archive_info.message_infos.len() {
                 return Err(Error::InvalidSource);
             }
             budget.payload_messages(object.messages.len())?;
-            for index in 0..object.messages.len() {
+            for (index, message) in object.messages.iter().enumerate() {
                 budget.work(
-                    object.messages[index]
+                    message
                         .data
                         .len()
                         .checked_add(1)
                         .ok_or(Error::InvalidSource)?,
                 )?;
                 validate_message_header(object, index)?;
-                if ROLE_MESSAGE_TYPES.contains(&object.messages[index].type_) {
+                if ROLE_MESSAGE_TYPES.contains(&message.type_)
+                    && !(kind.is_bucket() && message.type_ == HEADER_BUCKET_MESSAGE_TYPE)
+                {
                     return Err(Error::UnsupportedDependency);
                 }
             }
+            let selection = checked
+                .messages
+                .select(identifier, &object.messages, &[HEADER_BUCKET_MESSAGE_TYPE])
+                .map_err(|_| Error::Allocation(1))?;
+            if kind.is_bucket() {
+                let (index, _) = selection
+                    .unique()
+                    .map_err(|_| Error::UnsupportedDependency)?
+                    .ok_or(Error::InvalidSource)?;
+                let info = &object.archive_info.message_infos[index];
+                if !info.object_references.is_empty()
+                    || !info.data_references.is_empty()
+                    || !info.field_infos.is_empty()
+                {
+                    return Err(Error::UnsupportedDependency);
+                }
+            }
+            checked
+                .roles
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation(1))?;
+            checked.roles.insert(identifier, kind.is_bucket());
         }
         routes.push(StorageRoute { location, kind });
         Ok(())

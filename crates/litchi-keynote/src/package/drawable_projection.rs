@@ -319,6 +319,7 @@ fn validate_declarations(
                 path,
             )?;
             if declared
+                || (route == [1, 2] && actual.len() != 1)
                 || field
                     .r#type
                     .is_some_and(|kind| kind != FieldType::ObjectReference)
