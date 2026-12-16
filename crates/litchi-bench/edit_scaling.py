@@ -3,7 +3,9 @@
 Build litchi-cli (--bin litchi) and litchi-bench (--example edit_scaling)
 together in release mode. Pass their paths via --cli and --ops. With neither,
 just generate inputs. Use an empty scratch directory outside the checkout.
-Linux perf stat measures instructions and task clock. RssAnon is sampled.
+Linux perf stat measures user instructions, task clock and elapsed time.
+RssAnon is sampled every millisecond. Each CSV row describes one process.
+An unsuccessful edit has a nonzero rc and no saved digest.
 """
 import argparse
 import csv
@@ -13,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
 import zipfile
 
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -170,9 +173,10 @@ def rows(scratch):
 
 def measure(command, scratch):
     log = scratch / "perf.txt"
+    errors = tempfile.TemporaryFile(mode="w+", dir=scratch)
     proc = subprocess.Popen(
-        ["perf", "stat", "-x,", "-o", log, "-e", "instructions:u,task-clock", "--", *command],
-        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+        ["perf", "stat", "-x,", "-o", log, "-e", "instructions:u,task-clock,duration_time", "--", *command],
+        stdout=subprocess.DEVNULL, stderr=errors, text=True,
     )
     children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children")
     peak = 0
@@ -192,9 +196,15 @@ def measure(command, scratch):
         except (FileNotFoundError, ProcessLookupError):
             pass
         time.sleep(0.001)
-    error = proc.communicate()[1]
-    metrics = {r[2]: r[0] for r in csv.reader(log.open()) if len(r) > 2}
-    return (proc.returncode, metrics["task-clock"], metrics["instructions:u"], peak, error)
+    with errors:
+        errors.seek(0)
+        error = errors.read()
+    with log.open() as f:
+        metrics = {r[2]: r[0] for r in csv.reader(f) if len(r) > 2}
+    if not all(k in metrics for k in ("task-clock", "instructions:u", "duration_time")):
+        raise RuntimeError(f"perf stat failed: {error}")
+    wall = float(metrics["duration_time"]) / 1e6
+    return proc.returncode, metrics["task-clock"], metrics["instructions:u"], peak, error, wall
 
 
 def main():
@@ -204,10 +214,12 @@ def main():
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--reps", type=int, default=1)
     args = parser.parse_args()
+    if args.reps < 1:
+        parser.error("--reps must be positive")
     args.scratch.mkdir(parents=True, exist_ok=True)
     writer = csv.writer(sys.stdout)
     writer.writerow(("route", "fmt", "op", "mb", "edits", "rc", "cpu_ms",
-                     "instructions", "anon_kib", "sha256"))
+                     "instructions", "anon_kib", "wall_ms", "sha256"))
     for ext, op, mb, n, path, spec in rows(args.scratch):
         out = args.scratch / f"edited.{ext}"
         for route, binary in (("ops", args.ops), ("cli", args.cli)):
@@ -216,7 +228,7 @@ def main():
             cmd = ([binary, path, spec, out] if route == "ops" else
                    [binary, "batch", path, "--input", spec, "--out", out])
             for _ in range(args.reps):
-                rc, cpu, ins, peak, error = measure(cmd, args.scratch)
+                rc, cpu, ins, peak, error, wall = measure(cmd, args.scratch)
                 digest = ""
                 if rc:
                     print(path, route, spec, error, file=sys.stderr)
@@ -224,7 +236,7 @@ def main():
                     with out.open("rb") as f:
                         digest = hashlib.file_digest(f, "sha256").hexdigest()
                 out.unlink(missing_ok=True)
-                writer.writerow((route, ext, op, mb, n, rc, cpu, ins, peak, digest))
+                writer.writerow((route, ext, op, mb, n, rc, cpu, ins, peak, wall, digest))
                 sys.stdout.flush()
 
 
