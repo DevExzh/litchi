@@ -6,12 +6,36 @@ use super::super::{EvalCtx, flatten_range_expr, for_each_value_in_expr, to_numbe
 pub(crate) fn eval_sum(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     let mut total = 0.0f64;
     for arg in args {
+        // SUM ignores text and booleans in referenced cells. Direct arguments
+        // are coerced to numbers. An error must reach the enclosing formula.
+        let direct = !matches!(arg, Expr::Reference { .. } | Expr::Range(_) | Expr::Name(_));
+        let mut error = None;
         for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if let Some(n) = to_number(v) {
-                total += n;
+            if error.is_none() {
+                match v {
+                    CellValue::Error(_) => error = Some(v.clone()),
+                    CellValue::Bool(value) if direct => total += f64::from(*value),
+                    CellValue::String(value) if direct => {
+                        let text = value.trim();
+                        let (value, divisor) = text
+                            .strip_suffix('%')
+                            .map_or((text, 1.0), |digits| (digits.trim_end(), 100.0));
+                        if let Ok(n) = value.parse::<f64>()
+                            && n.is_finite()
+                        {
+                            total += n / divisor;
+                        } else {
+                            error = Some(CellValue::Error("#VALUE!".to_owned()));
+                        }
+                    },
+                    _ => total += to_number(v).unwrap_or(0.0),
+                }
             }
             Ok(())
         })?;
+        if let Some(error) = error {
+            return Ok(error);
+        }
     }
     Ok(CellValue::Float(total))
 }
@@ -83,6 +107,30 @@ mod tests {
     use super::*;
     use crate::engine::test_helpers::TestEngine;
     use crate::parser::Expr;
+
+    #[test]
+    fn sum_coerces_direct_values_and_propagates_errors_in_references() {
+        use crate::{engine::evaluate_expression, parser::parse_expression};
+
+        let engine = TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::Bool(true));
+        engine.set_cell("Sheet1", 2, 1, CellValue::String("7".to_owned()));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Error("#N/A".to_owned()));
+        for (text, expected) in [
+            (r#"SUM(TRUE,"7",A1:A2,A1)"#, CellValue::Float(8.0)),
+            (r#"SUM("12.5%",1)"#, CellValue::Float(1.125)),
+            ("SUM(A1:A3)", CellValue::Error("#N/A".to_owned())),
+            ("SUM(1/0)", CellValue::Error("#DIV/0!".to_owned())),
+            (r#"SUM("none")"#, CellValue::Error("#VALUE!".to_owned())),
+        ] {
+            let expr = parse_expression("Sheet1", text).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn test_eval_sum_basic() {

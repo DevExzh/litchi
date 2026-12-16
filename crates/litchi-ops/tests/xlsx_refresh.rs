@@ -69,6 +69,41 @@ fn stale_caches_are_reported_then_written_once() {
 }
 
 #[test]
+fn unresolved_sum_inputs_keep_their_caches() {
+    use litchi_ops::calc::{Options as CalcOptions, Origin, Value};
+
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    for (fixture, location, expected) in [
+        ("ooxml/xlsx/StructuredReferences.xlsx", "Formulas!A1", 209.0),
+        #[cfg(feature = "xls")]
+        (
+            "poi/test-data/spreadsheet/named-cell-in-formula-test.xls",
+            "Sheet1!C1",
+            30.0,
+        ),
+        (
+            "poi/test-data/spreadsheet/link-external-workbook-b.xlsx",
+            "Sheet0!A1",
+            30.0,
+        ),
+    ] {
+        let file = litchi_ops::open(data.join(fixture)).unwrap();
+        let written = file.refresh(&Options::new().write_cache(true)).unwrap();
+        let field = written
+            .value()
+            .fields()
+            .iter()
+            .find(|field| field.location() == Some(location))
+            .unwrap();
+        assert_eq!(field.status(), Status::Unsupported, "{location}");
+        let reopened = litchi_ops::open_bytes(written.file().to_bytes().unwrap()).unwrap();
+        let cached = reopened.evaluate(location, &CalcOptions::new()).unwrap();
+        assert_eq!(cached.origin(), Origin::Cached);
+        assert_eq!(cached.value(), &Value::Number(expected), "{location}");
+    }
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {
