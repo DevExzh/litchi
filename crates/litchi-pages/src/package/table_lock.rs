@@ -2503,6 +2503,7 @@ pub(crate) struct WireBudget {
     physical_limits: Limits,
     total_bytes: usize,
     total_fields: usize,
+    table_count: usize,
     total_work: usize,
     payload_work: usize,
     payload_references: usize,
@@ -2565,6 +2566,7 @@ impl WireBudget {
             physical_limits,
             total_bytes: 0,
             total_fields: 0,
+            table_count: 1,
             total_work: 0,
             payload_work: 0,
             payload_references: 0,
@@ -2591,14 +2593,37 @@ impl WireBudget {
         self.limits
     }
 
+    /// Full document projection shares a ledger across tables. Each
+    /// message still uses the original field ceiling, even in a large batch.
+    pub(super) fn for_tables(&mut self, count: usize) {
+        self.table_count = count.max(1);
+    }
+
+    fn field_allowance(&self) -> usize {
+        self.limits
+            .max_fields()
+            .saturating_mul(self.table_count)
+            .min(WireLimits::MAX_FIELDS)
+    }
+
+    fn work_allowance(&self) -> usize {
+        self.limits
+            .max_rewrite_work()
+            .saturating_mul(self.field_allowance() / self.limits.max_fields())
+            .min(self.maximum_payload_work)
+            .max(self.limits.max_rewrite_work())
+    }
+
     pub(crate) fn remaining_wire_fields(&self) -> usize {
-        self.limits.max_fields().saturating_sub(self.total_fields)
+        self.field_allowance()
+            .saturating_sub(self.total_fields)
+            .min(self.limits.max_fields())
     }
 
     pub(crate) fn remaining_wire_work(&self) -> usize {
-        self.limits
-            .max_rewrite_work()
+        self.work_allowance()
             .saturating_sub(self.total_work)
+            .min(self.limits.max_rewrite_work())
     }
 
     pub(crate) fn precharge_candidate_reopen(
@@ -2707,10 +2732,11 @@ impl WireBudget {
         max_depth: u32,
         references: usize,
     ) -> Result<(), Error> {
+        let maximum = self.field_allowance();
         Self::charge_counter(
             &mut self.total_fields,
             fields,
-            usize_as_u64(self.limits.max_fields()),
+            usize_as_u64(maximum),
             LimitKind::WireFields,
         )?;
         self.charge_wire_work(work_bytes)?;
@@ -2751,13 +2777,13 @@ impl WireBudget {
         let work = self.total_work.checked_add(amount).ok_or(Error::Limit {
             kind: LimitKind::WireWork,
             observed: u64::MAX,
-            maximum: usize_as_u64(self.limits.max_rewrite_work()),
+            maximum: usize_as_u64(self.work_allowance()),
         })?;
-        if work > self.limits.max_rewrite_work() {
+        if work > self.work_allowance() {
             return Err(Error::Limit {
                 kind: LimitKind::WireWork,
                 observed: usize_as_u64(work),
-                maximum: usize_as_u64(self.limits.max_rewrite_work()),
+                maximum: usize_as_u64(self.work_allowance()),
             });
         }
         self.total_work = work;
@@ -3117,19 +3143,19 @@ impl WireBudget {
             .ok_or(Error::Limit {
                 kind: LimitKind::WireFields,
                 observed: u64::MAX,
-                maximum: usize_as_u64(self.limits.max_fields()),
+                maximum: usize_as_u64(self.field_allowance()),
             })?;
-        if fields > self.limits.max_fields() {
+        if fields > self.field_allowance() {
             return Err(Error::Limit {
                 kind: LimitKind::WireFields,
                 observed: usize_as_u64(fields),
-                maximum: usize_as_u64(self.limits.max_fields()),
+                maximum: usize_as_u64(self.field_allowance()),
             });
         }
         let work = source.len().checked_add(view.len()).ok_or(Error::Limit {
             kind: LimitKind::WireWork,
             observed: u64::MAX,
-            maximum: usize_as_u64(self.limits.max_rewrite_work()),
+            maximum: usize_as_u64(self.work_allowance()),
         })?;
         self.charge_wire_work(work)?;
         self.total_bytes = bytes;

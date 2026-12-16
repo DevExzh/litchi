@@ -388,6 +388,14 @@ fn check_materialized_cell_limit(observed: usize) -> Result<(), Error> {
 impl SidecarReadBudget for PagesCellReadBudget {
     type Error = Error;
 
+    fn segments(
+        &mut self,
+    ) -> Option<
+        &mut litchi_numbers_wire::table_data_list::shared::SegmentCache<sidecars::SidecarValue>,
+    > {
+        Some(&mut self.decoded.segments)
+    }
+
     fn list_options(
         &mut self,
         _kind: SidecarKind,
@@ -2017,6 +2025,7 @@ pub(super) fn inline_tables(
 ) -> Result<Vec<(usize, TableRead)>, Error> {
     let mut wire =
         table_lock::WireBudget::new(package.state.source.limits()).map_err(map_lock_error)?;
+    wire.for_tables(positions.len());
     let targets =
         table_lock::inline_tables(package, &mut wire, positions).map_err(map_lock_error)?;
     let index = ObjectIndex::new(package, &mut wire)?;
