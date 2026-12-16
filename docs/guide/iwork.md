@@ -33,9 +33,9 @@ A Pages document reads through `document()`, a Keynote presentation through
 `presentation()` and a Numbers workbook through `workbook()`.
 
 - A Pages document's paragraphs are the lines of its sections' body text,
-  the same paragraphs `/body/p[N]` addresses; each is one unstyled run. Its
-  tables are the body tables. `elements()` lists the paragraphs, then the
-  tables, since the text does not place the tables.
+  the same paragraphs `/body/p[N]` addresses. Each is one unstyled run.
+  `elements()` lists the paragraphs, then the body tables. Use `File::text()`
+  or Markdown to read the tables in place.
 - A Keynote slide reports its title, name, text, speaker notes
   (`Slide::notes`) and whether it is skipped (`Slide::hidden`).
 - A Numbers sheet can hold several tables, and a worksheet is one table's
@@ -74,3 +74,57 @@ pass each format's source and semantic limits.
 
 The `litchi::pages`, `litchi::keynote` and `litchi::numbers` modules are the
 format crates, for format-specific reading and writing.
+
+## Table text and formulas
+
+`File::text()` and `File::text_to()` include populated cells from Pages body
+tables and Keynote slide tables. Plain text separates values with tabs and
+rows with line feeds. Use the table or worksheet view when the positions of
+empty cells matter. In Pages, text boxes and shapes with their own text
+appear at their body anchors. For edits, the native section text still
+contains the original object markers.
+
+Whole-file text and Markdown show a formula's saved result when available,
+including a saved empty string. Otherwise they show the expression. You can
+read a Pages or Keynote cell's expression separately with the read-only
+`formula` property.
+
+An error marker can have no accompanying message. In that case, the text
+identifies the failing expression, for example `ERROR: =(1/0)`. In a
+Numbers worksheet the formula has a cached `CellValue::Error`. A formula
+with no saved result has no cached value.
+
+Dates use `YYYY-MM-DD` with the time if the cell stores a nonzero time of
+day. Durations use hours, minutes and seconds. These projections preserve
+the time even when a custom date format hides it. The Numbers cell's
+`value` property still gives seconds since 2001-01-01 for a date and elapsed
+seconds for a duration.
+
+Numbers cell selectors use the stored text. For a formula, `text` and
+`formula` give the expression. For a date or duration, `text` gives the
+seconds. This keeps edits targeted at the same cells when the display
+changes. Use `cell[cachedValue=6]` to find formulas with a saved numeric
+result of 6.
+
+```rust
+use litchi::markdown::ToMarkdown;
+
+fn main() -> litchi::Result<()> {
+    let pages = litchi::open("../../test-data/iwork/pages/body-table-cells-native.pages")?;
+    let total = pages.get("/body/tbl[1]/tr[4]/tc[2]")?;
+    assert_eq!(total.view().text()?.as_deref(), Some("5.5"));
+    assert_eq!(total.get(litchi::keys::FORMULA)?.as_deref(), Some("=SUM(B2:B3)"));
+    assert!(pages.to_markdown()?.contains("| Total | 5.5 |"));
+
+    let workbook = litchi::open("../../test-data/iwork/numbers/formula-events-native.numbers")?;
+    let mut matches = workbook.query("cell[cachedValue=6]")?;
+    assert_eq!(matches.next().unwrap()?.path().to_string(), "/sheet[1]/table[1]/C2");
+    Ok(())
+}
+```
+
+With the `markdown` feature, Pages tables appear between the surrounding
+text and Numbers uses one section per worksheet. Keynote includes on-slide
+text boxes and tables in source order. Speaker notes remain available
+through `Slide::notes` and in whole-file plain text. Merged cells use HTML
+row and column spans.

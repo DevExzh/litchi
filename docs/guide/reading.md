@@ -300,7 +300,8 @@ They report their own error types.
 
 ## Markdown
 
-With the `markdown` feature, Excel and ODS workbooks, documents and presentations convert to Markdown.
+With the `markdown` feature, documents, presentations and Excel, ODS and
+Numbers workbooks convert to Markdown.
 
 ```rust
 use litchi::markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
@@ -323,7 +324,8 @@ line break in a word-processing paragraph. A Markdown reader may display it
 as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by
 a line feed. Both styles separate paragraphs with a blank line and use
 `<br>` for line breaks inside table cells, including multiline spreadsheet
-values. Separate DOC and RTF cell paragraphs use a space in a pipe table
+values. DOCX cell paragraphs are separated by `<br>` in both table styles.
+Separate DOC and RTF cell paragraphs use a space in a pipe table
 and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX
 headings keep one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
 Only breaks between a block’s contents produce line-break markup.
@@ -336,12 +338,22 @@ a table cell all three break characters start a new line.
 
 In an RTF hyperlink label, `\line` follows the selected style. Other cached
 field results retain their paragraph separation in Soft. Hard distinguishes
-`\line` from `\par`. In PowerPoint XML slide bodies, Soft places a line feed
-between text runs and emits no extra characters for `a:br`. In slide headings,
-the same break becomes a space. Hard marks explicit DrawingML breaks,
-including repeated breaks between the same two runs. Binary PowerPoint manual
-breaks become LF in body text and a space in slide headings. Hard writes a
-backslash followed by LF in the body and `<br>` in headings. A binary PowerPoint
+`\line` from `\par`.
+
+In PowerPoint XML slides, runs in the same paragraph
+stay together across changes in font, language and style. Soft uses a line
+feed between paragraphs and at an explicit `a:br` within a paragraph. Hard
+marks explicit DrawingML breaks, including repeated breaks between the same
+two runs.
+
+Whole-file and presentation Markdown place PPTX tables between the surrounding
+text blocks. The first row supplies the column headings. Merged cells use HTML
+and line breaks within cells use `<br>`. If a table comes first, the slide
+heading is just `# Slide N`. Detached slides retain the flattened text.
+
+Binary PowerPoint manual breaks become LF in body text and a space in slide
+headings. Hard writes a backslash followed by LF in the body and `<br>`
+in headings. A binary PowerPoint
 paragraph mark (CR) becomes a blank line in the body and a space in the title
 in either style. For ODP, a whole-file
 export reads each stored paragraph. A detached ODP slide supplies flattened
@@ -388,7 +400,10 @@ and columns are trimmed. Empty cells inside the table retain their positions.
 Merged cells use HTML with row and column spans. When merged ranges overlap,
 the first in row and column order is kept and the cells of a later
 overlapping range appear unmerged. Chart sheets, embedded charts and images
-appear as placeholders.
+appear as placeholders. [Numbers](iwork.md) uses the worksheet name for
+each table heading. Pages places tables and text boxes at their body
+anchors. Keynote includes slide tables and text boxes. All three use saved
+formula results when available and otherwise show the expression.
 
 Excel displays numeric cells in en-US using their number formats and the
 workbook’s date system. Formula cells show their stored result, an absent

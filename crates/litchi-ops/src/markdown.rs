@@ -49,9 +49,9 @@ use crate::{Code, Error, File, Result};
 impl ToMarkdown for File {
     type Error = Error;
 
-    /// Convert a workbook, document or presentation to Markdown (a Pages document or a
-    /// Keynote presentation included); a [`File::Signed`] converts the file
-    /// it wraps.
+    /// Convert a workbook, document or presentation to Markdown, including
+    /// Numbers, Pages and Keynote files. A [`File::Signed`] converts the
+    /// file it wraps.
     ///
     /// # Errors
     ///
@@ -156,8 +156,8 @@ impl ToMarkdown for PresentationView<'_> {
     type Error = Error;
 
     /// Convert the presentation: optional YAML front matter, then one
-    /// `# Slide N` section per slide. A Keynote presentation converts as
-    /// [`File`] converts it.
+    /// `# Slide N` section per slide. PPTX and Keynote retain slide
+    /// tables in source order. Merged cells use HTML spans.
     ///
     /// # Errors
     ///
