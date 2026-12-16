@@ -143,7 +143,7 @@ impl SidecarValue {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SidecarList {
     kind: SidecarKind,
-    entries: Box<[(u32, SidecarValue)]>,
+    entries: std::sync::Arc<[(u32, SidecarValue)]>,
 }
 
 impl SidecarList {
@@ -168,7 +168,7 @@ impl SidecarList {
         }
         Ok(Self {
             kind,
-            entries: entries.into_boxed_slice(),
+            entries: entries.into(),
         })
     }
 
@@ -218,6 +218,25 @@ fn value_matches_kind(value: &SidecarValue, kind: SidecarKind) -> bool {
                 SidecarValue::Reference(_)
             )
     )
+}
+
+/// Package-scoped, validated native values. The list role is part of its
+/// key because one native object may carry several distinct list types.
+#[derive(Default)]
+pub struct DecodedSidecars {
+    /// Lists shared by different models.
+    pub lists: std::collections::HashMap<(u64, SidecarKind), SidecarList>,
+    /// Payload identities mapped to validated text storage identities.
+    pub payloads: std::collections::HashMap<u64, u64>,
+    /// Decoded storage shared by rich text cells.
+    pub text: std::collections::HashMap<u64, std::sync::Arc<str>>,
+    /// Direct comments and replies share a storage namespace.
+    pub comments: std::collections::HashMap<u64, std::sync::Arc<CommentStorage>>,
+    /// Authors referenced by either messages or replies.
+    pub authors: std::collections::HashMap<
+        u64,
+        std::sync::Arc<litchi_iwa_common::table::read::CommentAuthor>,
+    >,
 }
 
 /// The five selected sidecar maps needed by a semantic table projection.

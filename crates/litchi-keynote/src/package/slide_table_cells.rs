@@ -424,7 +424,8 @@ const ANNOTATION_AUTHOR_MESSAGE_KIND: u32 = 212;
 struct ReadBudget<'package> {
     package: &'package Package,
     budget: core::Budget,
-    selected_messages: HashMap<(u64, u32), &'package [RawMessage]>,
+    selected_messages: litchi_iwa_core::archive::MessageIndex<'package>,
+    decoded: sidecars::DecodedSidecars,
     materialized_cells: usize,
     output_bytes: usize,
 }
@@ -434,7 +435,8 @@ impl<'package> ReadBudget<'package> {
         Ok(Self {
             package,
             budget: core::Budget::new(package).map_err(map_core_error)?,
-            selected_messages: HashMap::new(),
+            selected_messages: Default::default(),
+            decoded: Default::default(),
             materialized_cells: 0,
             output_bytes: 0,
         })
@@ -449,40 +451,34 @@ impl<'package> ReadBudget<'package> {
             .object(id)
             .filter(|_| id != 0)
             .ok_or(Error::InvalidSource)?;
-        let all = object.messages.as_slice();
-        self.budget
-            .payload_messages(all.len())
-            .map_err(map_core_error)?;
-        if all.len() <= 1 {
-            return Ok(NativeMessages { messages: all });
-        }
-        if let Some(&messages) = self.selected_messages.get(&(id, kind)) {
-            return Ok(NativeMessages { messages });
-        }
-        let mut matching = all.iter().filter(|m| {
-            m.type_ == kind
-                || match kind {
-                    table_data_list::TABLE_DATA_LIST_MESSAGE_KIND => {
-                        m.type_ == table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND
-                    },
-                    STORAGE_MESSAGE_TYPE => m.type_ == RICH_TEXT_STORAGE_MESSAGE_KINDS[1],
-                    _ => false,
-                }
-        });
-        let messages = match matching.next() {
-            None => &[][..],
-            Some(message) if matching.next().is_none() => std::slice::from_ref(message),
-            // Preserve the specific duplicate error from the shared reader.
-            Some(_) => return Ok(NativeMessages { messages: all }),
+        let kinds: &[u32] = match kind {
+            table_data_list::TABLE_DATA_LIST_MESSAGE_KIND => &[
+                table_data_list::TABLE_DATA_LIST_MESSAGE_KIND,
+                table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND,
+            ],
+            STORAGE_MESSAGE_TYPE => &RICH_TEXT_STORAGE_MESSAGE_KINDS,
+            _ => std::slice::from_ref(&kind),
         };
-        self.budget.allocations(1).map_err(map_core_error)?;
+        let selection = self
+            .selected_messages
+            .select(id, &object.messages, kinds)
+            .map_err(|_| Error::Allocation {
+                amount: object.messages.len(),
+            })?;
         self.budget
-            .retained(size_of::<((u64, u32), &[RawMessage])>())
+            .payload_messages(selection.scanned())
             .map_err(map_core_error)?;
-        self.selected_messages
-            .try_reserve(1)
-            .map_err(|_| Error::Allocation { amount: 1 })?;
-        self.selected_messages.insert((id, kind), messages);
+        if selection.scanned() > 1 {
+            self.budget.allocations(1).map_err(map_core_error)?;
+            self.budget
+                .retained(
+                    selection
+                        .scanned()
+                        .saturating_mul(size_of::<(u32, usize, usize)>()),
+                )
+                .map_err(map_core_error)?;
+        }
+        let messages = selection.candidates();
         Ok(NativeMessages { messages })
     }
 
@@ -1292,8 +1288,11 @@ fn read_one_sidecar(
     identifier: u64,
     budget: &mut ReadBudget<'_>,
 ) -> Result<sidecars::SidecarList, Error> {
+    if let Some(list) = budget.decoded.lists.get(&(identifier, kind)) {
+        return Ok(list.clone());
+    }
     let root = budget.messages(identifier, table_data_list::TABLE_DATA_LIST_MESSAGE_KIND)?;
-    sidecars::read_sidecar_list(
+    let list = sidecars::read_sidecar_list(
         kind,
         identifier,
         root,
@@ -1306,7 +1305,17 @@ fn read_one_sidecar(
                 .map(Some)
         },
         budget,
-    )
+    )?;
+    budget
+        .decoded
+        .lists
+        .try_reserve(1)
+        .map_err(|_| Error::Allocation { amount: 1 })?;
+    budget
+        .decoded
+        .lists
+        .insert((identifier, kind), list.clone());
+    Ok(list)
 }
 
 struct KeynoteCellSink<'sidecars, 'names> {
@@ -1432,6 +1441,32 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
     }
 
     fn read_author(&mut self, reference: SidecarReference) -> Result<CommentAuthor, Error> {
+        let id = reference.identifier();
+        let author = if let Some(value) = self.budget.decoded.authors.get(&id) {
+            std::sync::Arc::clone(value)
+        } else {
+            let value = std::sync::Arc::new(self.decode_author(reference)?);
+            self.budget
+                .decoded
+                .authors
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .authors
+                .insert(id, std::sync::Arc::clone(&value));
+            value
+        };
+        let bytes = author
+            .display_name()
+            .map_or(0, str::len)
+            .saturating_add(author.public_id().map_or(0, str::len));
+        self.budget.charge_text(bytes)?;
+        CommentAuthor::try_new(author.display_name(), author.public_id())
+            .map_err(map_common_table_error)
+    }
+
+    fn decode_author(&mut self, reference: SidecarReference) -> Result<CommentAuthor, Error> {
         let payload = self.resolve_object_payload(reference, ANNOTATION_AUTHOR_MESSAGE_KIND)?;
         let limits = self.budget.limits()?;
         let bytes = payload.len().max(1);
@@ -1489,13 +1524,46 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
             .map_err(map_common_table_error)
     }
 
+    fn comment_storage(
+        &mut self,
+        reference: SidecarReference,
+    ) -> Result<std::sync::Arc<sidecars::CommentStorage>, Error> {
+        let id = reference.identifier();
+        let value = if let Some(value) = self.budget.decoded.comments.get(&id) {
+            std::sync::Arc::clone(value)
+        } else {
+            let messages = self.budget.messages(
+                reference.identifier(),
+                sidecars::COMMENT_STORAGE_MESSAGE_KIND,
+            )?;
+            let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
+            let value = std::sync::Arc::new(storage);
+            self.budget
+                .decoded
+                .comments
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .comments
+                .insert(id, std::sync::Arc::clone(&value));
+            value
+        };
+        let references = value.replies().len() + usize::from(value.author_reference().is_some());
+        self.budget
+            .budget
+            .references(references)
+            .map_err(map_core_error)?;
+        self.budget.charge_text(value.text().len())?;
+        Ok(value)
+    }
+
     fn read_reply(&mut self, reference: SidecarReference) -> Result<CommentReply, Error> {
-        let messages = self.budget.messages(
-            reference.identifier(),
-            sidecars::COMMENT_STORAGE_MESSAGE_KIND,
-        )?;
-        let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
-        let (text, timestamp, author_reference, replies, _storage_uuid) = storage.into_parts();
+        let storage = self.comment_storage(reference)?;
+        let text = Box::<str>::from(storage.text());
+        let timestamp = storage.creation_timestamp();
+        let author_reference = storage.author_reference();
+        let replies = storage.replies();
         if !replies.is_empty() {
             return Err(Error::UnsupportedDependency);
         }
@@ -1510,37 +1578,69 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
     type Error = Error;
 
     fn rich_text(&mut self, reference: SidecarReference) -> Result<String, Self::Error> {
-        let payload = self.resolve_object_payload(reference, RICH_TEXT_PAYLOAD_MESSAGE_KIND)?;
-        let limits = self.budget.limits()?;
-        let (storage_identifier, report) = preflight_rich_text_payload(payload, limits)?;
-        self.budget.charge_budget_report(
-            report.fields(),
-            report.scanned_bytes(),
-            0,
-            report.max_depth(),
-        )?;
-        let storage_reference =
-            SidecarReference::new(storage_identifier).ok_or(Error::InvalidSource)?;
-        let messages = self
-            .budget
-            .messages(storage_reference.identifier(), STORAGE_MESSAGE_TYPE)?;
-        let storage_payload =
-            Self::canonical_message_kinds(messages, &RICH_TEXT_STORAGE_MESSAGE_KINDS)?;
-        self.budget
-            .budget
-            .work(storage_payload.len())
-            .map_err(map_core_error)?;
-        let text_limits = litchi_iwa_text_wire::Limits::new(
-            storage_payload.len().max(1),
-            limits.max_fields().max(1),
-            limits.max_fields().max(1),
-            limits.max_rewrite_work().max(1),
-        )
-        .map_err(|_| Error::InvalidSource)?;
-        let storage = litchi_iwa_text_wire::from_bytes(storage_payload, text_limits)
+        let id = reference.identifier();
+        let storage_identifier = if let Some(&storage) = self.budget.decoded.payloads.get(&id) {
+            storage
+        } else {
+            let payload = self.resolve_object_payload(reference, RICH_TEXT_PAYLOAD_MESSAGE_KIND)?;
+            let limits = self.budget.limits()?;
+            let (storage_identifier, report) = preflight_rich_text_payload(payload, limits)?;
+            self.budget.charge_budget_report(
+                report.fields(),
+                report.scanned_bytes(),
+                0,
+                report.max_depth(),
+            )?;
+            self.budget
+                .decoded
+                .payloads
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget.decoded.payloads.insert(id, storage_identifier);
+            storage_identifier
+        };
+        let value = if let Some(value) = self.budget.decoded.text.get(&storage_identifier) {
+            std::sync::Arc::clone(value)
+        } else {
+            let limits = self.budget.limits()?;
+            let storage_reference =
+                SidecarReference::new(storage_identifier).ok_or(Error::InvalidSource)?;
+            let messages = self
+                .budget
+                .messages(storage_reference.identifier(), STORAGE_MESSAGE_TYPE)?;
+            let storage_payload =
+                Self::canonical_message_kinds(messages, &RICH_TEXT_STORAGE_MESSAGE_KINDS)?;
+            self.budget
+                .budget
+                .work(storage_payload.len())
+                .map_err(map_core_error)?;
+            let text_limits = litchi_iwa_text_wire::Limits::new(
+                storage_payload.len().max(1),
+                limits.max_fields().max(1),
+                limits.max_fields().max(1),
+                limits.max_rewrite_work().max(1),
+            )
             .map_err(|_| Error::InvalidSource)?;
-        self.budget.charge_text(storage.len())?;
-        Ok(storage.into_text())
+            let storage = litchi_iwa_text_wire::from_bytes(storage_payload, text_limits)
+                .map_err(|_| Error::InvalidSource)?;
+            self.budget.charge_retained(
+                SidecarKind::RichTextPayloads,
+                SidecarAllocation::Text,
+                storage.len(),
+            )?;
+            let value = std::sync::Arc::<str>::from(storage.into_text());
+            self.budget
+                .decoded
+                .text
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .text
+                .insert(storage_identifier, std::sync::Arc::clone(&value));
+            value
+        };
+        self.retain_text(SidecarKind::RichTextPayloads, 0, &value)
     }
 
     fn formula(
@@ -1570,13 +1670,11 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
     }
 
     fn comment(&mut self, reference: SidecarReference) -> Result<Comment, Self::Error> {
-        let messages = self.budget.messages(
-            reference.identifier(),
-            sidecars::COMMENT_STORAGE_MESSAGE_KIND,
-        )?;
-        let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
-        let (text, timestamp, author_reference, reply_references, _storage_uuid) =
-            storage.into_parts();
+        let storage = self.comment_storage(reference)?;
+        let text = Box::<str>::from(storage.text());
+        let timestamp = storage.creation_timestamp();
+        let author_reference = storage.author_reference();
+        let reply_references = storage.replies();
         let author = author_reference
             .map(|reference| self.read_author(reference))
             .transpose()?;
@@ -1598,7 +1696,7 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
             .map_err(|_| Error::Allocation {
                 amount: reply_references.len(),
             })?;
-        for reply in reply_references {
+        for &reply in reply_references {
             replies.push(self.read_reply(reply)?);
         }
         Ok(Comment::from_owned_parts(
