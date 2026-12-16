@@ -462,6 +462,28 @@ fn invalid(message: &'static str, key: &'static str) -> Error {
         .with_format(FileFormat::Doc)
 }
 
+/// Resolve every stored index before deciding how to represent a font.
+/// Only an absent modifier can be represented by an empty slot.
+fn font_slot_names(doc: &litchi_doc::Document, slots: [Option<u16>; 5]) -> Result<[&str; 5]> {
+    let mut names = [""; 5];
+    for (name, slot) in names.iter_mut().zip(slots) {
+        if let Some(index) = slot {
+            *name = doc
+                .font_name(index)?
+                .filter(|face| !face.is_empty())
+                .ok_or_else(|| {
+                    Error::new(
+                        Code::UnsupportedCapability,
+                        "DOC run font slot has no corresponding font record",
+                    )
+                    .with_format(FileFormat::Doc)
+                    .with_property_wire("font")
+                })?;
+        }
+    }
+    Ok(names)
+}
+
 impl Node<'_> {
     /// Replace the single display name by the actual font assignments if
     /// they differ from the three modifiers implied by a legacy v2 name.
@@ -473,49 +495,39 @@ impl Node<'_> {
             return Ok(([None; 5], true));
         };
         let doc = self.doc.reader()?;
-        let direct = litchi_doc::writer::font_table::direct_font_slots(doc, run);
         let chp = run.properties();
-        let slots = direct.unwrap_or([
-            None,
-            chp.font_index,
-            chp.font_index_fe,
-            chp.font_index_other,
-            chp.font_index_bidi,
-        ]);
-        let loss = direct.is_none() || chp.symbol.is_some();
-        let [legacy, ascii, east, other, complex] = slots;
         // A style can supply indexes for scripts whose direct records
         // are absent. Keep the ordinary best-effort name and report loss
         // instead of inventing direct assignments for those scripts.
+        let Some(slots) = litchi_doc::writer::font_table::direct_font_slots(doc, run) else {
+            return Ok((
+                [
+                    None,
+                    chp.font_index,
+                    chp.font_index_fe,
+                    chp.font_index_other,
+                    chp.font_index_bidi,
+                ],
+                true,
+            ));
+        };
+        let names = font_slot_names(doc, slots)?;
+        let loss = chp.symbol.is_some();
+        let [legacy, ascii, east, other, complex] = slots;
         if loss
             || slots == [None; 5]
             || (legacy == ascii && ascii == other && east.is_none() && complex.is_none())
         {
             return Ok((slots, loss));
         }
-        let mut names = Vec::with_capacity(slots.len());
-        for slot in slots {
-            let name = match slot {
-                Some(index) => doc
-                    .font_name(index)?
-                    .filter(|name| !name.is_empty())
-                    .ok_or_else(|| {
-                        Error::new(
-                            Code::UnsupportedCapability,
-                            "DOC run font slot has no corresponding font record",
-                        )
-                        .with_format(FileFormat::Doc)
-                        .with_property_wire("font")
-                    })?,
-                None => "",
-            };
-            names.push(name.to_owned());
-        }
         *props = std::mem::take(props)
             .into_iter()
             .filter(|(key, _)| key != "font")
             .collect();
-        props.push(crate::Key::wire("font"), names);
+        props.push(
+            crate::Key::wire("font"),
+            names.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+        );
         Ok((slots, loss))
     }
 }

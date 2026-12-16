@@ -1340,6 +1340,35 @@ fn sparse_doc_fonts_preserve_the_direct_modifier_set_through_two_replays() {
 }
 
 #[test]
+fn doc_font_replay_rejects_a_missing_record_even_for_a_scalar_assignment() {
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_with_format(
+            "first",
+            CharacterFormatting {
+                font_name: Some("Arial".into()),
+                ..Default::default()
+            },
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    let mut bytes = built(writer).to_bytes().unwrap();
+    // A single font name stands for the legacy, ASCII and other modifiers.
+    // Keep all three equal so this still qualifies for the scalar shortcut.
+    let modifiers = [0x3d, 0x4a, 1, 0, 0x4f, 0x4a, 1, 0, 0x51, 0x4a, 1, 0];
+    let start = bytes
+        .windows(modifiers.len())
+        .position(|window| window == modifiers)
+        .unwrap();
+    for offset in [2, 6, 10] {
+        bytes[start + offset] = 91;
+    }
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(body_texts(&file)[0], "first");
+    assert_eq!(file.dump().unwrap_err().code(), Code::UnsupportedCapability);
+}
+
+#[test]
 fn malformed_doc_font_lists_are_atomic_and_confined_to_blank_replay() {
     use litchi_ops::BatchItem;
     let blank = create(litchi_core::FileFormat::Doc).unwrap();
