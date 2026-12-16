@@ -63,9 +63,13 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
         &[]
     };
     if !owners.is_empty()
-        && handle.is_some_and(|handle| handle.binds_text_through_references(owners))
+        && let Some(handle) = handle
+        && handle.binds_text_through_references(owners)
     {
-        return false;
+        // A paragraph value every paragraph a decoding reader sees already
+        // reports is satisfied; anything else is left to the native writer.
+        return matches!(node.item(), Item::Tree(_))
+            && decoded_paragraphs_report(handle, spec.name, wanted);
     }
     // A chart and other extended projections can report properties
     // outside the base navigation table. Use the public format iterator
@@ -152,4 +156,35 @@ impl Pptx {
         }
         self.set_admitted(target, remaining, limits, request)
     }
+}
+
+/// Whether every paragraph of the shape `handle`, as a reader that decodes
+/// character references in namespace declarations sees its text body,
+/// reports `wanted` for the paragraph property `name`.
+fn decoded_paragraphs_report(
+    handle: &litchi_pptx::shape::owned::Handle,
+    name: &str,
+    wanted: &crate::PropValue<'_>,
+) -> bool {
+    use crate::format::pptx::spec::{PARAGRAPH_WRITE_TABLE, ParagraphKey};
+    let Some(key) = PARAGRAPH_WRITE_TABLE
+        .resolve(name)
+        .ok()
+        .and_then(|(index, _)| ParagraphKey::at(index))
+    else {
+        return false;
+    };
+    let Ok(Some(body)) = handle.decoded_text_body() else {
+        return false;
+    };
+    let requested = wanted.to_string();
+    !body.paragraphs.is_empty()
+        && body.paragraphs.iter().all(|paragraph| {
+            super::super::text::paragraph_properties_value(&paragraph.properties, key).is_some_and(
+                |value| {
+                    value.as_scalar().display(None).to_string() == requested
+                        || value.to_string() == requested
+                },
+            )
+        })
 }

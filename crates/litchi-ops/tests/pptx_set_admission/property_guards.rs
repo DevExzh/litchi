@@ -841,7 +841,7 @@ fn declarations_outside_the_text_keep_a_reported_list_unchanged() {
     const RUN: &str =
         r#"<a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
     let numbered = r#"<a:p><a:pPr><a:buAutoNum type="arabicParenR" startAt="8"/></a:pPr><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
-    let edits: [(&str, Box<dyn Fn(String) -> String>); 7] = [
+    let edits: [(&str, Box<dyn Fn(String) -> String>); 9] = [
         (
             "an unused root declaration",
             Box::new(|xml: String| {
@@ -899,6 +899,30 @@ fn declarations_outside_the_text_keep_a_reported_list_unchanged() {
                     "</a:p></p:txBody>",
                     &format!(
                         r#"</a:p><a:p><g:r xmlns:g="{ENCODED}"><g:t>Two</g:t></g:r></a:p></p:txBody>"#
+                    ),
+                    1,
+                )
+            }),
+        ),
+        (
+            "a paragraph bound through a reference that already has the list",
+            Box::new(|xml: String| {
+                xml.replacen(
+                    "</a:p></p:txBody>",
+                    &format!(
+                        r#"</a:p><g:p xmlns:g="{ENCODED}"><g:pPr><g:buAutoNum type="arabicParenR" startAt="8"/></g:pPr><g:r><g:t>Two</g:t></g:r></g:p></p:txBody>"#
+                    ),
+                    1,
+                )
+            }),
+        ),
+        (
+            "a paragraph bound through a reference inside an extension",
+            Box::new(|xml: String| {
+                xml.replacen(
+                    r#"startAt="8"/></a:pPr>"#,
+                    &format!(
+                        r#"startAt="8"/><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor"><g:p xmlns:g="{ENCODED}"><g:r><g:t>Two</g:t></g:r></g:p></v:tag></a:ext></a:extLst></a:pPr>"#
                     ),
                     1,
                 )
