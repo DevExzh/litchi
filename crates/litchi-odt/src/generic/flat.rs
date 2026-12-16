@@ -377,7 +377,7 @@ impl FlatDocument {
         Self::from_bytes_with_execution_context_and_memory(
             bytes,
             maximum,
-            context,
+            Some(context),
             Some(memory),
             true,
             xml_limits,
@@ -397,7 +397,7 @@ impl FlatDocument {
         Ok(Self::from_bytes_with_limit_and_context_and_xml_limits(
             bytes,
             options_maximum(options),
-            default_flat_execution_context()?,
+            None,
             options.xml_limits_value(),
         )?)
     }
@@ -416,7 +416,7 @@ impl FlatDocument {
         Ok(Self::from_bytes_with_limit_and_context_and_xml_limits(
             bytes,
             options_maximum(options),
-            context,
+            Some(context),
             options.xml_limits_value(),
         )?)
     }
@@ -424,18 +424,18 @@ impl FlatDocument {
     /// Validate flat `OpenDocument` XML from owned bytes under an explicit
     /// finite encoded-byte limit.
     pub(crate) fn from_bytes_with_limit(bytes: Vec<u8>, maximum: u64) -> Result<Self> {
-        Self::from_bytes_with_limit_and_context(bytes, maximum, default_flat_execution_context()?)
+        Self::from_bytes_with_limit_and_context(bytes, maximum, None)
     }
 
     pub(crate) fn from_bytes_with_limit_and_context(
         bytes: Vec<u8>,
         maximum: u64,
-        context: ExecutionContext,
+        context: impl Into<Option<ExecutionContext>>,
     ) -> Result<Self> {
         Self::from_bytes_with_limit_and_context_and_xml_limits(
             bytes,
             maximum,
-            context,
+            context.into(),
             XmlStreamLimits::owner_default_value(),
         )
     }
@@ -445,18 +445,13 @@ impl FlatDocument {
         maximum: u64,
         xml_limits: XmlStreamLimits,
     ) -> Result<Self> {
-        Self::from_bytes_with_limit_and_context_and_xml_limits(
-            bytes,
-            maximum,
-            default_flat_execution_context()?,
-            xml_limits,
-        )
+        Self::from_bytes_with_limit_and_context_and_xml_limits(bytes, maximum, None, xml_limits)
     }
 
     fn from_bytes_with_limit_and_context_and_xml_limits(
         bytes: Vec<u8>,
         maximum: u64,
-        context: ExecutionContext,
+        context: Option<ExecutionContext>,
         xml_limits: XmlStreamLimits,
     ) -> Result<Self> {
         Self::from_bytes_with_execution_context_and_memory(
@@ -467,11 +462,16 @@ impl FlatDocument {
     fn from_bytes_with_execution_context_and_memory(
         bytes: Vec<u8>,
         maximum: u64,
-        context: ExecutionContext,
+        context: Option<ExecutionContext>,
         retained_memory: Option<MemoryLease>,
         input_already_admitted: bool,
         xml_limits: XmlStreamLimits,
     ) -> Result<Self> {
+        let private = context.is_none();
+        let context = match context {
+            Some(context) => context,
+            None => default_flat_execution_context()?,
+        };
         validate_flat_limit(maximum)?;
         context.check().map_err(map_execution_error)?;
         let maximum_usize = usize::try_from(maximum).map_err(|_| {
@@ -564,7 +564,13 @@ impl FlatDocument {
                 })?;
         }
         context.check().map_err(map_execution_error)?;
-        validate_flat_document_with_context(&xml, family, &context, xml_limits)?;
+        if private {
+            super::codec::validate_flat_document_with_private_context(
+                &xml, family, &context, xml_limits,
+            )?;
+        } else {
+            validate_flat_document_with_context(&xml, family, &context, xml_limits)?;
+        }
         drop(input_memory);
         Ok(Self {
             xml,
@@ -1224,7 +1230,7 @@ impl super::staged::Staged for Document {
         Self::from_bytes_with_limit_and_context_and_xml_limits(
             bytes.to_vec(),
             maximum,
-            self.execution_context.clone(),
+            Some(self.execution_context.clone()),
             self.xml_limits,
         )
     }

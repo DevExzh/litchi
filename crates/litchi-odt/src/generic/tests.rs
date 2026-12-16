@@ -234,6 +234,31 @@ fn flat_test_context(memory: u64) -> (Budget, ExecutionContext) {
     (budget, context)
 }
 
+#[test]
+fn flat_validation_releases_unused_event_charges_on_success_and_failure() {
+    use super::codec::{
+        validate_flat_document_with_context, validate_flat_document_with_private_context,
+    };
+    let root = r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><o:body><o:text>"#;
+    for ending in ["</o:text></o:body></o:document>", "<unbound:element/>"] {
+        let xml = format!("{root}{}{ending}", "<p>Text</p>".repeat(300));
+        let limits = crate::core::XmlStreamLimits::owner_default_value();
+        let (a, shared) = flat_test_context(1 << 20);
+        let (b, private) = flat_test_context(1 << 20);
+        let exact = validate_flat_document_with_context(&xml, Family::Text, &shared, limits);
+        let leased =
+            validate_flat_document_with_private_context(&xml, Family::Text, &private, limits);
+        assert_eq!(exact.is_ok(), ending.starts_with("</"));
+        assert_eq!(
+            exact.map_err(|e| e.to_string()),
+            leased.map_err(|e| e.to_string())
+        );
+        for resource in [Resource::Work, Resource::Objects, Resource::Depth] {
+            assert_eq!(a.used(resource), b.used(resource));
+        }
+    }
+}
+
 struct CountingReader {
     bytes: Vec<u8>,
     reads: usize,

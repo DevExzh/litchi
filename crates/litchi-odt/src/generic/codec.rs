@@ -4,7 +4,7 @@ use super::Family;
 use super::flat::FlatMutationBudget;
 use crate::constants;
 use crate::core::{ResolvedReader, XmlStreamLimits};
-use litchi_core::{Error, ExecutionContext, ExecutionError, Resource, Result};
+use litchi_core::{Error, ExecutionContext, ExecutionError, ExecutionLease, Resource, Result};
 use quick_xml::events::Event;
 
 pub(super) fn validate_flat_document_with_context(
@@ -14,6 +14,23 @@ pub(super) fn validate_flat_document_with_context(
     xml_limits: XmlStreamLimits,
 ) -> Result<()> {
     validate_flat_document_inner(xml, family, EventBudget::Context(context), xml_limits)
+}
+
+// A new, private context has no competing users. Amortize its atomic
+// charges over a block of events and return unused capacity on every exit.
+// Caller-supplied contexts continue to charge exactly one event at a time.
+pub(super) fn validate_flat_document_with_private_context(
+    xml: &str,
+    family: Family,
+    context: &ExecutionContext,
+    xml_limits: XmlStreamLimits,
+) -> Result<()> {
+    let budget = EventBudget::Private {
+        context,
+        work: context.lease(Resource::Work, 256),
+        objects: context.lease(Resource::Objects, 256),
+    };
+    validate_flat_document_inner(xml, family, budget, xml_limits)
 }
 
 pub(super) fn validate_flat_document_with_budget(
@@ -27,11 +44,16 @@ pub(super) fn validate_flat_document_with_budget(
 
 enum EventBudget<'a> {
     Context(&'a ExecutionContext),
+    Private {
+        context: &'a ExecutionContext,
+        work: ExecutionLease,
+        objects: ExecutionLease,
+    },
     Mutation(&'a FlatMutationBudget),
 }
 
 impl EventBudget<'_> {
-    fn event(&self, depth: usize, maximum_depth: &mut usize) -> Result<()> {
+    fn event(&mut self, depth: usize, maximum_depth: &mut usize) -> Result<()> {
         match self {
             Self::Context(context) => {
                 context.check().map_err(map_execution_error)?;
@@ -43,13 +65,24 @@ impl EventBudget<'_> {
                     .map_err(map_execution_error)?;
                 Self::observe_context_depth(context, depth, maximum_depth)
             },
+            Self::Private {
+                context,
+                work,
+                objects,
+            } => {
+                work.consume(1).map_err(map_execution_error)?;
+                objects.consume(1).map_err(map_execution_error)?;
+                Self::observe_context_depth(context, depth, maximum_depth)
+            },
             Self::Mutation(budget) => budget.event(depth),
         }
     }
 
     fn observe(&self, depth: usize, maximum_depth: &mut usize) -> Result<()> {
         match self {
-            Self::Context(context) => Self::observe_context_depth(context, depth, maximum_depth),
+            Self::Context(context) | Self::Private { context, .. } => {
+                Self::observe_context_depth(context, depth, maximum_depth)
+            },
             Self::Mutation(budget) => budget.observe_depth(depth),
         }
     }
@@ -100,7 +133,7 @@ enum RootPhase {
 fn validate_flat_document_inner(
     xml: &str,
     family: Family,
-    event_budget: EventBudget<'_>,
+    mut event_budget: EventBudget<'_>,
     mut xml_limits: XmlStreamLimits,
 ) -> Result<()> {
     const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
