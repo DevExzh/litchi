@@ -568,7 +568,9 @@ impl Appends {
             && node.props().iter().all(|(key, value)| {
                 key.eq_ignore_ascii_case("text")
                     && value.as_text().is_some_and(|text| {
-                        !text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
+                        !text
+                            .chars()
+                            .any(|ch| (ch.is_control() && ch != '\t') || ch == '\u{fffc}')
                     })
             })
     }

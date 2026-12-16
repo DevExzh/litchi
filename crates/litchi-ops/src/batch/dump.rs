@@ -765,7 +765,7 @@ fn group_doc_settings(
         }
     }
     // Repeated overrides on a single run can address the whole paragraph.
-    // Leave mixed and partial-run assignments on their original paths.
+    // Leave assignments that require a run path in their original form.
     characters.retain(|_, (_, targets)| targets.len() > 1);
     for (_, targets) in characters.values() {
         for (index, _) in targets {
@@ -942,10 +942,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
 /// run takes the run formatting; a paragraph whose runs differ loses the
 /// formatting of the others, reported.
 fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
-    let mut children_seen = 0;
     let mut first: Option<Props<'static>> = None;
     for child in children(paragraph) {
-        children_seen += 1;
         let child = child?;
         if child.kind() != ElementKind::Run {
             out.skip(&child);
@@ -973,8 +971,10 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
     if content.is_empty() {
         return Ok(false);
     }
-    let groupable = children_seen == 1
-        && !content.chars().any(char::is_control)
+    // DOC replay inserts the whole text as one run, including ordinary
+    // tabs. Group the override on that reconstructed run even if the source
+    // split it across several runs. Preserve the loss warning above.
+    let groupable = !content.chars().any(|ch| ch.is_control() && ch != '\t')
         && props.iter().all(|(key, _)| {
             matches!(
                 key.as_str(),

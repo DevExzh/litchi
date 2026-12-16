@@ -503,13 +503,13 @@ fn grouped_appends_and_layout_keep_atomic_limits_paths_and_inverse() {
 }
 
 #[test]
-fn large_alternating_layout_uses_one_set_of_insertion_tables() {
+fn tabbed_paragraphs_with_alternating_format_replay_within_the_default_budget() {
     for layout in [true, false] {
         let mut builder = Builder::new();
         for i in 0..if layout { 600 } else { 200 } {
             builder
                 .add_paragraph_with_format(
-                    &format!("P{i}"),
+                    &format!("P{i}\tcol2\tvalue"),
                     CharacterFormatting {
                         bold: (i % 2 == 0).then_some(true),
                         italic: (i % 2 == 1).then_some(true),
@@ -574,4 +574,43 @@ fn appended_run_changes_are_reported_individually_and_never_reach_the_next_mark(
     let err = base.batch(&commands, BatchMode::Atomic).unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedCapability);
     assert_eq!(err.item(), Some(5));
+}
+
+#[test]
+fn dump_groups_the_run_created_by_replay_and_reports_mixed_source_formatting() {
+    let mut builder = Builder::new();
+    let bold = CharacterFormatting {
+        bold: Some(true),
+        ..Default::default()
+    };
+    let layout = ParagraphFormatting {
+        alignment: Some(1),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(
+            vec![
+                ("first".to_owned(), bold.clone()),
+                (" second".to_owned(), CharacterFormatting::default()),
+            ],
+            layout.clone(),
+        )
+        .unwrap();
+    builder
+        .add_paragraph_with_format("third", bold, layout)
+        .unwrap();
+    let source = built(builder);
+    let dump = source.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.code() == Code::UnsupportedProperty)
+    );
+    let back = replay(&source);
+    for i in [1, 2] {
+        assert_eq!(
+            prop(&back, &format!("/body/p[{i}]/r[1]"), "bold").as_deref(),
+            Some("true")
+        );
+    }
 }
