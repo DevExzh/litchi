@@ -126,10 +126,6 @@
 //!   code page cannot decode reads as U+FFFD.
 //! - [`PowerPoint40Defect::MalformedText`] — `PowerPoint` 4.0 text its
 //!   code page cannot decode reads as U+FFFD.
-//! - [`PowerPoint40Defect::UnreadablePage`] — a `PowerPoint` 4.0 slide or
-//!   notes page whose drawing or text object does not decode as the
-//!   [`crate::powerpoint40`] layout describes it keeps no text; the
-//!   presentation and its other pages are still read.
 //! - Opt-in: [`UserEditChainDefect::Cycle`] — under
 //!   [`Leniency::TolerateUserEditChainDefects`] a `UserEdit` chain that
 //!   revisits an edit offset is cut at the repeat, keeping the newer
@@ -871,6 +867,8 @@ pub enum PowerPoint40Defect {
     /// the sequence reads as U+FFFD (REPLACEMENT CHARACTER), as Windows
     /// decodes it. The context is the code page.
     MalformedText,
+    /// Historical repair retained for reports from older readers. The reader
+    /// now rejects malformed page data as a corruption error.
     /// A slide's or notes page's drawing or text object did not decode as
     /// the documented layout: the drawing object was too short, or a text
     /// block, its run tables or its placeholder offsets did not frame inside
@@ -1202,6 +1200,16 @@ impl ToleranceReport {
         self.unrecorded = self.unrecorded.saturating_add(container.unrecorded());
     }
 
+    pub(crate) fn append_properties(
+        &mut self,
+        parsed: &litchi_ole_common::leniency::ToleranceReport,
+    ) {
+        for tolerated in parsed.defects() {
+            self.record(Defect::PropertySet(tolerated.defect), tolerated.context);
+        }
+        self.unrecorded = self.unrecorded.saturating_add(parsed.unrecorded());
+    }
+
     /// Merge the repairs the property-set reader applies to the
     /// presentation's metadata streams, as [`Defect::PropertySet`] entries
     /// in discovery order, each stream's overflow count joining this
@@ -1244,11 +1252,7 @@ impl ToleranceReport {
                 },
                 Err(_) => continue,
             };
-            let parsed = stream.tolerance_report();
-            for tolerated in parsed.defects() {
-                self.record(Defect::PropertySet(tolerated.defect), tolerated.context);
-            }
-            self.unrecorded = self.unrecorded.saturating_add(parsed.unrecorded());
+            self.append_properties(stream.tolerance_report());
         }
     }
 

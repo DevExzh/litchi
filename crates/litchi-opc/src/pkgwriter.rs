@@ -443,7 +443,32 @@ impl<'package> PublicationPlan<'package> {
         Ok(())
     }
 
-    fn write<W: Write>(&self, physical: &mut PhysPkgWriter<W>) -> Result<()> {
+    /// Once materialized, both XML metadata and payloads have exact sizes.
+    /// Pass the largest one to the ZIP writer so a small package can use a
+    /// smaller Deflate history without changing its compression levels.
+    fn largest_member(&self) -> u64 {
+        let mut largest = self
+            .content_types_xml
+            .iter()
+            .chain(&self.package_rels_xml)
+            .map(|xml| xml.bytes().len())
+            .max()
+            .unwrap_or(0);
+        for part in &self.parts {
+            if let Some(blob) = &part.blob {
+                largest = largest.max(blob.len());
+            }
+            if let Some(rels) = part.relationships.planned() {
+                largest = largest.max(rels.bytes().len());
+            }
+        }
+        largest as u64
+    }
+
+    fn write<W: Write, const FAST_RELS: bool>(
+        &self,
+        physical: &mut PhysPkgWriter<W>,
+    ) -> Result<()> {
         let (Some(content_types_xml), Some(package_rels_xml)) = (
             self.content_types_xml.as_ref(),
             self.package_rels_xml.as_ref(),
@@ -451,7 +476,7 @@ impl<'package> PublicationPlan<'package> {
             return Err(unmaterialized_publication_error());
         };
         physical.write(&self.content_types_uri, content_types_xml.bytes())?;
-        physical.write(&self.package_rels_uri, package_rels_xml.bytes())?;
+        physical.write_deflated::<FAST_RELS>(&self.package_rels_uri, package_rels_xml.bytes())?;
         for part in &self.parts {
             if matches!(part.relationships, RelationshipsPlanState::Pristine) {
                 return Err(unmaterialized_publication_error());
@@ -461,7 +486,7 @@ impl<'package> PublicationPlan<'package> {
             };
             physical.write(part.partname, blob)?;
             if let Some(relationships) = part.relationships.planned() {
-                physical.write(&relationships.uri, relationships.bytes())?;
+                physical.write_deflated::<FAST_RELS>(&relationships.uri, relationships.bytes())?;
             }
         }
         Ok(())
@@ -1292,8 +1317,30 @@ impl PackageWriter {
         package: &OpcPackage,
         audit_limits: xml_minifier::audit::Limits,
     ) -> Result<()> {
+        Self::write_with_compression::<_, false>(writer, package, audit_limits)
+    }
+
+    /// Write an authored package using fast Deflate for relationships.
+    /// Content types and part payloads keep ordinary compression. Only
+    /// generated relationships in a full rewrite use the faster matcher.
+    /// Source preservation and XML audits are identical to [`Self::write_to`].
+    ///
+    /// # Errors
+    /// As for [`Self::write_to`].
+    pub fn write_to_with_fast_relationships<W: Write>(
+        writer: W,
+        package: &OpcPackage,
+    ) -> Result<()> {
+        Self::write_with_compression::<_, true>(writer, package, package.xml_audit_limits())
+    }
+
+    fn write_with_compression<W: Write, const FAST_RELS: bool>(
+        writer: W,
+        package: &OpcPackage,
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<()> {
         let mut written = 0_u64;
-        let result = Self::write_counted(
+        let result = Self::write_counted::<_, FAST_RELS>(
             Counted {
                 inner: writer,
                 written: &mut written,
@@ -1310,7 +1357,7 @@ impl PackageWriter {
         }
     }
 
-    fn write_counted<W: Write>(
+    fn write_counted<W: Write, const FAST_RELS: bool>(
         writer: W,
         package: &OpcPackage,
         audit_limits: xml_minifier::audit::Limits,
@@ -1335,8 +1382,12 @@ impl PackageWriter {
                 writer
             },
         };
-        let mut physical = PhysPkgWriter::with_writer(writer);
-        plan.write(&mut physical)?;
+        let mut physical = if FAST_RELS {
+            PhysPkgWriter::with_entry_bound(writer, plan.largest_member())
+        } else {
+            PhysPkgWriter::with_writer(writer)
+        };
+        plan.write::<_, FAST_RELS>(&mut physical)?;
         let mut finished = physical.finish_into_inner()?;
         finished.flush()?;
         Ok(())
@@ -1387,7 +1438,7 @@ impl PackageWriter {
             },
         }
         let mut physical = PhysPkgWriter::new();
-        plan.write(&mut physical)?;
+        plan.write::<_, false>(&mut physical)?;
         physical.finish()
     }
 
@@ -4357,6 +4408,59 @@ mod tests {
                 reopened.get_part(&uri).expect("part survives").blob(),
                 payload,
                 "the published member must carry the payload byte for byte",
+            );
+        }
+    }
+
+    #[test]
+    fn the_archive_entry_bound_includes_relationships_larger_than_their_owner() {
+        let mut package = OpcPackage::new();
+        let uri = PackURI::new("/slide.xml").unwrap();
+        let mut part = crate::BlobPart::new(uri.clone(), ct::XML.to_owned(), b"<slide/>".to_vec());
+        let target = format!("https://example.org/{}", "path".repeat(1024));
+        Part::relate_to_ext(&mut part, &target, "urn:test:link");
+        package.add_part(Box::new(part));
+        let plan = PublicationPlan::from_package(&package, package.xml_audit_limits()).unwrap();
+        let rels = plan.parts[0].relationships.planned().unwrap().bytes();
+        assert_eq!(plan.largest_member(), rels.len() as u64);
+        let mut output = Vec::new();
+        PackageWriter::write_to_with_fast_relationships(&mut output, &package).unwrap();
+        assert!(
+            raw_archive(&output)
+                .local_members
+                .contains_key("_rels/slide.xml.rels")
+        );
+    }
+
+    #[test]
+    fn fast_relationships_leave_manifest_and_part_compression_unchanged() {
+        let mut package = OpcPackage::new();
+        for name in ["/ppt/slides/slide1.xml", "/ppt/slides/slide2.xml"] {
+            let uri = PackURI::new(name).unwrap();
+            package.add_part(Box::new(crate::BlobPart::new(
+                uri.clone(),
+                ct::XML.to_owned(),
+                format!("<slide>{}</slide>", "<text>example</text>".repeat(256)).into_bytes(),
+            )));
+            package.rels_mut().get_or_add("urn:test:slide", name);
+            package
+                .get_part_mut(&uri)
+                .unwrap()
+                .relate_to(name, "urn:test:reference");
+        }
+        let ordinary = raw_archive(&PackageWriter::to_bytes(&package).unwrap());
+        let mut output = Vec::new();
+        PackageWriter::write_to_with_fast_relationships(&mut output, &package).unwrap();
+        let generated = raw_archive(&output);
+        assert_eq!(ordinary.local_order, generated.local_order);
+        for name in [
+            "[Content_Types].xml",
+            "ppt/slides/slide1.xml",
+            "ppt/slides/slide2.xml",
+        ] {
+            assert_eq!(
+                ordinary.local_members[name], generated.local_members[name],
+                "{name}"
             );
         }
     }

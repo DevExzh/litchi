@@ -3069,7 +3069,13 @@ impl Iterator for Elements {
             while usize::from(self.next) < element_count(adapter)
                 && !matches!(
                     element_data(adapter, self.next).canonical,
-                    "presentation" | "slide" | "shape" | "notes"
+                    "presentation"
+                        | "slide"
+                        | "shape"
+                        | "notes"
+                        | "placeholder"
+                        | "paragraph"
+                        | "run"
                 )
             {
                 self.next += 1;
@@ -3116,15 +3122,7 @@ impl Element {
         let data = element_data(self.adapter, self.index);
         #[cfg(feature = "ppt")]
         if self.legacy {
-            let props = match data.canonical {
-                "slide" => data
-                    .props
-                    .iter()
-                    .position(|p| p.name == "slideNumber")
-                    .map_or(&[][..], |i| &data.props[i..=i]),
-                "shape" => &[],
-                _ => data.props,
-            };
+            let props = crate::format::ppt::legacy_props(data.canonical).unwrap_or(data.props);
             return Data { props, ..data };
         }
         data
@@ -4132,7 +4130,10 @@ impl Iterator for Related {
                 };
                 if !matches!(
                     pair,
-                    ("presentation", "slide") | ("slide", "shape" | "notes")
+                    ("presentation", "slide")
+                        | ("slide", "shape" | "placeholder" | "notes")
+                        | ("shape" | "placeholder", "paragraph")
+                        | ("paragraph", "run")
                 ) {
                     continue;
                 }

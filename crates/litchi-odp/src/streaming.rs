@@ -19,8 +19,7 @@
 //! already admitted bounded text span may finish before cancellation is seen.
 //!
 //! Raw text limits and report counts differ from escaped lexical XML counts.
-//! The shared authored-XML audit can reject ambiguous spacing between adjacent
-//! text controls, as it does for the Builder's identical text grammar.
+//! Spaces between adjacent text controls use explicit ODF space elements.
 //! The source may be polled once beyond `max_slides` to distinguish exact
 //! exhaustion from excess input; no further items are requested after refusal.
 
@@ -1225,27 +1224,21 @@ fn emit_text_paragraphs(
     Ok(())
 }
 
-// This deliberately follows authoring/builder/xml.rs rather than the more
-// permissive reader text projection. In particular, one interior space remains
-// literal only after prior output exists and when another scalar follows;
-// leading/trailing spaces and runs use text:s.
+// Match the builder's whitespace encoding while writing bounded spans.
 fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::Result<()> {
     let mut chars = value.char_indices().peekable();
-    let mut emitted = false;
     while let Some((start, character)) = chars.next() {
         match character {
             ' ' => {
                 let mut count = 1usize;
-                let mut end = start + 1;
-                while let Some(&(next, ' ')) = chars.peek() {
+                while let Some(&(_, ' ')) = chars.peek() {
                     chars.next();
                     count = count.checked_add(1).ok_or_else(|| {
                         Error::InvalidFormat("space-run counter overflow".to_string())
                     })?;
-                    end = next + 1;
                     output.check()?;
                 }
-                if count == 1 && emitted && chars.peek().is_some() {
+                if count == 1 && crate::authoring::builder::literal_space(value, start) {
                     output.write_bytes(b" ")?;
                 } else if count == 1 {
                     output.write_bytes(b"<text:s/>")?;
@@ -1255,42 +1248,32 @@ fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::
                     output.write_bytes(write_usize(&mut lexical, count))?;
                     output.write_bytes(b"\"/>")?;
                 }
-                emitted = true;
-                let _ = end;
             },
             '\t' => {
                 output.write_bytes(b"<text:tab/>")?;
-                emitted = true;
             },
             '\r' => {
                 output.write_bytes(b"<text:line-break/>")?;
-                emitted = true;
             },
             '&' => {
                 output.write_bytes(b"&amp;")?;
-                emitted = true;
             },
             '<' => {
                 output.write_bytes(b"&lt;")?;
-                emitted = true;
             },
             '>' => {
                 output.write_bytes(b"&gt;")?;
-                emitted = true;
             },
             '"' => {
                 output.write_bytes(b"&quot;")?;
-                emitted = true;
             },
             '\'' => {
                 output.write_bytes(b"&apos;")?;
-                emitted = true;
             },
             character => {
                 if !is_plain_text_character(character) {
                     let mut encoded = [0_u8; 4];
                     output.write_bytes(character.encode_utf8(&mut encoded).as_bytes())?;
-                    emitted = true;
                     continue;
                 }
                 let mut end = start + character.len_utf8();
@@ -1311,7 +1294,6 @@ fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::
                     }
                 }
                 write_plain_span_or_scalars(output, &value[start..end])?;
-                emitted = true;
             },
         }
     }

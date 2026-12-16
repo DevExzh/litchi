@@ -930,6 +930,24 @@ impl<W> ZipArchiveWriter<W> {
         state
     }
 
+    /// Select a window only on the first member. The limit applies to
+    /// the entire archive, so a later member can reuse the same state.
+    pub(crate) fn take_bounded_deflate(
+        &mut self,
+        max_entry_size: u64,
+        fast: bool,
+    ) -> Box<ReusableDeflateState> {
+        let level = if fast { 1 } else { DEFAULT_DEFLATE_LEVEL };
+        let mut state = self.reusable_deflate.take().unwrap_or_else(|| {
+            // A 16 KiB history covers every possible match for members
+            // up to 15 KiB, including room for the codec's lookahead.
+            let bits = if max_entry_size <= 15 * 1024 { 14 } else { 15 };
+            Box::new(ReusableDeflateState::with_window(level, bits))
+        });
+        state.begin_member_at(level);
+        state
+    }
+
     /// [`Self::take_reusable_deflate`] for an owned (authored) entry, which
     /// compresses at the owned level through the staged protocol.
     fn take_owned_deflate(&mut self) -> Box<ReusableDeflateState> {
@@ -2558,8 +2576,12 @@ impl ReusableDeflateState {
     }
 
     fn with_level(level: u32) -> Self {
+        Self::with_window(level, 15)
+    }
+
+    fn with_window(level: u32, bits: u8) -> Self {
         Self {
-            compressor: Compress::new(Compression::new(level), false),
+            compressor: Compress::new_with_window_bits(Compression::new(level), false, bits),
             output: vec![0; REUSABLE_DEFLATE_OUTPUT_BUFFER_SIZE].into_boxed_slice(),
             pending_start: 0,
             pending_end: 0,

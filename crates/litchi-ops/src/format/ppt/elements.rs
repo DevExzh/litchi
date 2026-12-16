@@ -22,10 +22,7 @@ use crate::node::{Preview, Value};
 #[derive(Clone)]
 pub(crate) enum Element {
     /// A text-bearing object in a PowerPoint 95 or 4.0 slide.
-    LegacyShape {
-        slide: usize,
-        index: usize,
-    },
+    Legacy(super::legacy::Text),
     /// A slide comment: its slide, its zero-based position among the slide's
     /// comments, and the parsed comment.
     Comment {
@@ -400,7 +397,7 @@ impl<'a> Values<'a> {
 impl Element {
     pub(crate) const fn kind(&self) -> Kind {
         match self {
-            Self::LegacyShape { .. } => Kind::Shape,
+            Self::Legacy(text) => text.kind,
             Self::Comment { .. } => Kind::Comment,
             Self::Row { .. } => Kind::Row,
             Self::Cell { .. } => Kind::Cell,
@@ -420,7 +417,8 @@ impl Element {
 
     pub(crate) const fn slide(&self) -> Option<usize> {
         match self {
-            Self::LegacyShape { slide, .. } | Self::Comment { slide, .. } => Some(*slide),
+            Self::Legacy(text) => Some(text.slide),
+            Self::Comment { slide, .. } => Some(*slide),
             Self::Row { shape, .. }
             | Self::Cell { shape, .. }
             | Self::Column { shape, .. }
@@ -438,7 +436,7 @@ impl Element {
 
     pub(crate) const fn shape_item(&self) -> Option<&ShapeItem> {
         match self {
-            Self::LegacyShape { .. } | Self::Comment { .. } => None,
+            Self::Legacy(_) | Self::Comment { .. } => None,
             Self::Row { shape, .. }
             | Self::Cell { shape, .. }
             | Self::Column { shape, .. }
@@ -457,12 +455,7 @@ impl Element {
 
     pub(crate) fn text<'n>(&'n self, node: &'n Node<'_>) -> Result<Option<Cow<'n, str>>> {
         Ok(match self {
-            Self::LegacyShape { slide, index } => node
-                .file()
-                .powerpoint95()
-                .and_then(|p| p.slides().get(*slide))
-                .and_then(|s| s.texts().get(*index))
-                .map(|shape| Cow::Borrowed(shape.text())),
+            Self::Legacy(text) => text.text(node.file()).map(Cow::Borrowed),
             Self::Comment { comment, .. } => Some(Cow::Borrowed(comment.text.as_str())),
             Self::Cell { row, column, .. } => table(node)?
                 .cell(*row, *column)
@@ -496,8 +489,8 @@ impl Element {
     pub(crate) fn child_count(&self, node: &Node<'_>) -> Result<usize> {
         Ok(match self {
             Self::Row { .. } => table(node)?.columns(),
-            Self::LegacyShape { .. }
-            | Self::Comment { .. }
+            Self::Legacy(text) => text.children(node).map_or(0, Iterator::count),
+            Self::Comment { .. }
             | Self::Cell { .. }
             | Self::Column { .. }
             | Self::Hyperlink { .. }
@@ -520,7 +513,10 @@ impl Element {
     ) -> Result<Values<'n>> {
         let props = self.kind().spec().props;
         let values = match self {
-            Self::LegacyShape { .. } => Vec::new(),
+            Self::Legacy(text) => props
+                .iter()
+                .map(|p| text.value(node.file(), p.name))
+                .collect(),
             Self::Comment { comment, .. } => props
                 .iter()
                 .map(|prop| comment_value(comment, prop.name))

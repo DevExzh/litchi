@@ -310,6 +310,36 @@ impl Mbcs {
         self.0.recover(bytes)
     }
 
+    /// Decode consecutive chunks as one byte stream, without BOM handling.
+    ///
+    /// Each item contains the UTF-8 text completed by that chunk and a flag
+    /// indicating whether the decoder replaced malformed input. A character
+    /// split between chunks belongs to the chunk containing its final byte.
+    /// Only the final chunk flushes an incomplete trailing sequence.
+    pub fn recover_chunks<'a>(
+        self,
+        chunks: impl IntoIterator<Item = &'a [u8]>,
+    ) -> impl Iterator<Item = (String, bool)> {
+        let mut chunks = chunks.into_iter().fuse().peekable();
+        let mut decoder = self.0.codec().new_decoder_without_bom_handling();
+        std::iter::from_fn(move || {
+            let mut bytes = chunks.next()?;
+            let last = chunks.peek().is_none();
+            let mut text = String::with_capacity(bytes.len().max(16));
+            let mut malformed = false;
+            loop {
+                let (result, read, errors) = decoder.decode_to_string(bytes, &mut text, last);
+                malformed |= errors;
+                if result == encoding_rs::CoderResult::InputEmpty {
+                    break;
+                }
+                bytes = &bytes[read..];
+                text.reserve(bytes.len().max(16));
+            }
+            Some((text, malformed))
+        })
+    }
+
     /// Strictly encodes text, rejecting unrepresentable characters.
     ///
     /// # Errors
@@ -672,6 +702,33 @@ fn encode_utf16(text: &str, order: Utf16Order) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunked_recovery_defers_incomplete_sequences_until_the_last_chunk() {
+        let chunks: &[&[u8]] = &[b"A\x82", b"", b"\xa0B\x82", b""];
+        let parts = Mbcs::SHIFT_JIS
+            .recover_chunks(chunks.iter().copied())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            parts,
+            [
+                ("A".into(), false),
+                ("".into(), false),
+                ("あB".into(), false),
+                ("�".into(), true)
+            ]
+        );
+    }
+
+    #[test]
+    fn chunk_recovery_ends_at_the_first_stream_boundary() {
+        let mut chunks = [Some(&b"abc"[..]), None, Some(&b"def"[..])].into_iter();
+        let input = std::iter::from_fn(move || chunks.next().flatten());
+        let mut decoded = Mbcs::SHIFT_JIS.recover_chunks(input);
+        assert_eq!(decoded.next(), Some(("abc".to_owned(), false)));
+        assert_eq!(decoded.next(), None);
+        assert_eq!(decoded.next(), None);
+    }
 
     #[test]
     fn page_is_compact_and_checked() {
