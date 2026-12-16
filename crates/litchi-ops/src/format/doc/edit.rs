@@ -18,6 +18,7 @@
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CharacterProperty, CharacterValue, ParagraphValue, TextTarget};
+use litchi_doc::parts::chp::UnderlineStyle;
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -34,7 +35,7 @@ use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
 enum Format {
     Bold(bool),
     Italic(bool),
-    Underline(bool),
+    Underline(UnderlineStyle),
     Size(u16),
     Color(Option<[u8; 3]>),
     Font(String),
@@ -48,7 +49,7 @@ impl Format {
         match self {
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
-            Self::Underline(value) => run.underline().is_some() == *value,
+            Self::Underline(value) => run.underline_style() == *value,
             Self::Size(value) => run.font_size() == Some(*value),
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
@@ -71,9 +72,11 @@ impl Format {
             Self::Italic(value) => {
                 edit.set_character_property(target, CharacterProperty::Italic, *value)
             },
-            Self::Underline(value) => {
-                edit.set_character_property(target, CharacterProperty::Underline, *value)
-            },
+            Self::Underline(value) => edit.set_character_property(
+                target,
+                CharacterProperty::Underline,
+                *value == UnderlineStyle::Single,
+            ),
             Self::Size(value) => edit.set_character_value(target, CharacterValue::Size(*value)),
             Self::Color(value) => edit.set_character_value(target, CharacterValue::Color(*value)),
             Self::Font(value) => edit.set_character_value(target, CharacterValue::Font(value)),
@@ -436,13 +439,13 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
-fn underline(value: &PropValue<'_>) -> Result<bool> {
+fn underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
     value
         .with_coerced(
             ValueType::Token(&super::spec::UNDERLINE),
             |value| match value {
-                Some(Scalar::Token("none")) => Ok(false),
-                Some(Scalar::Token("single")) => Ok(true),
+                Some(Scalar::Token("none")) => Ok(UnderlineStyle::None),
+                Some(Scalar::Token("single")) => Ok(UnderlineStyle::Single),
                 Some(Scalar::Token(_)) => Err(Error::new(
                     Code::UnsupportedCapability,
                     "DOC run writes accept the `none` and `single` underline styles",

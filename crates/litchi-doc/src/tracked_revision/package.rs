@@ -3870,11 +3870,16 @@ impl RevisionEditor {
         for pn in pns {
             plc.extend_from_slice(&pn.to_le_bytes());
         }
-        append_table_block(&mut self.word, &mut self.table, PLCFBTE_CHPX, &plc)?;
+        self.append_formatting_table(PLCFBTE_CHPX, &plc)?;
         self.chpx_dirty = false;
-        // Character-only edits grow WordDocument too. Publish the final
-        // cbMac and validate the new pages using the original admission
-        // decision, even if a simultaneous layout assignment was a no-op.
+        Ok(())
+    }
+
+    // Either kind of FKP can grow WordDocument independently. Update cbMac
+    // after all pending pages have been flushed, retaining the admission
+    // decision made before any edits changed the original stream bounds.
+    fn append_formatting_table(&mut self, index: usize, plc: &[u8]) -> Result<()> {
+        append_table_block(&mut self.word, &mut self.table, index, plc)?;
         if self.section_bounds == SectionBounds::ValidSource {
             self.section_bounds = SectionBounds::Rewritten;
         }
@@ -3910,7 +3915,7 @@ impl RevisionEditor {
             plc.extend_from_slice(&pn.to_le_bytes());
             self.word.extend_from_slice(&page.bytes);
         }
-        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &plc)
+        self.append_formatting_table(PLCFBTE_PAPX, &plc)
     }
 
     fn shift_cp_tables(&mut self, start: u32, removed: u32, added: u32) -> Result<()> {

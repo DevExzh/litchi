@@ -284,3 +284,98 @@ fn distance_input_supports_lending_owned_and_typed_transports() {
         Code::InvalidValue
     );
 }
+
+#[test]
+fn single_underline_replaces_every_inherited_non_single_pattern() {
+    let mut patterns = std::collections::BTreeSet::new();
+    for code in 2..=11 {
+        let mut builder = Builder::new();
+        let index = builder
+            .add_style(
+                StyleDefinition::new(StyleKind::Paragraph, "Alternate")
+                    .with_base_style(0)
+                    .with_property_sets(vec![vec![15, 0], vec![0x3e, 0x2a, code]]),
+            )
+            .unwrap();
+        builder.add_paragraph("Plain").unwrap();
+        builder
+            .add_paragraph_with_format(
+                "Inherited",
+                CharacterFormatting::default(),
+                ParagraphFormatting {
+                    style_index: Some(index),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let file = built(builder);
+        let inherited = "/body/p[2]/r[1]";
+        let token = prop(&file, inherited, "underline").unwrap();
+        assert_ne!(token, "single");
+        patterns.insert(token.clone());
+        for layout in [false, true] {
+            let mut request = Props::new()
+                .with(Key::wire("style"), "Alternate")
+                .with(Key::wire("underline"), "single");
+            if layout {
+                request.push(Key::wire("align"), "center");
+            }
+            let edited = reopen(&file.set("/body/p[1]", request.clone()).unwrap());
+            assert_eq!(
+                prop(&edited, "/body/p[1]/r[1]", "underline").as_deref(),
+                Some("single"),
+                "{token}"
+            );
+            assert_eq!(
+                prop(&edited, inherited, "underline").as_deref(),
+                Some(token.as_str())
+            );
+            assert!(
+                edited
+                    .set("/body/p[1]", request)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == edited.to_bytes().unwrap()
+            );
+        }
+        let changed = reopen(
+            &file
+                .set(inherited, props! { Key::wire("underline")=>"single" })
+                .unwrap(),
+        );
+        assert_eq!(
+            prop(&changed, inherited, "underline").as_deref(),
+            Some("single")
+        );
+    }
+    assert_eq!(patterns.len(), 8);
+}
+
+#[test]
+fn paragraph_only_growth_keeps_the_next_reopened_edit_valid() {
+    let bytes = include_bytes!("../../../../test-data/ole/doc/FloatingPictures.doc");
+    let source = open_bytes(bytes.to_vec()).unwrap();
+    for also_bold in [false, true] {
+        let mut props = Props::new().with(Key::wire("style"), "Normal");
+        if also_bold {
+            props.push(Key::wire("bold"), false);
+        }
+        let edited = source.set("/body/p[2]", props).unwrap();
+        let output = edited.to_bytes().unwrap();
+        let doc = litchi_doc::Package::from_bytes(&output).unwrap().document();
+        assert_eq!(
+            doc.fib().word_document_size().unwrap() as usize,
+            doc.word_document().len()
+        );
+        let again = open_bytes(output)
+            .unwrap()
+            .set("/body/p[1]", props! {Key::wire("keepNext")=>true})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&again), "/body/p[1]", "keepNext").as_deref(),
+            Some("true")
+        );
+        assert_eq!(body_texts(&again), body_texts(&source));
+    }
+}
