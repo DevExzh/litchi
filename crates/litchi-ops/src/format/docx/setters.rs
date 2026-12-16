@@ -130,9 +130,12 @@ fn table_width(text: &str) -> Option<direct::Width> {
     (n >= 0).then_some(direct::Width::Twips(direct::Twips(n)))
 }
 
-/// Some authored dimensions have a read form outside our write domain.
-pub(crate) fn replayable_table_dimension(key: &str, value: &crate::PropValue<'_>) -> bool {
+/// Authored dimensions and alternative text can exceed the write domain.
+pub(crate) fn replayable_table_property(key: &str, value: &crate::PropValue<'_>) -> bool {
     match key {
+        "caption" | "description" => value
+            .as_text()
+            .is_some_and(|s| direct::validate_attribute_size(s).is_ok()),
         "width" => value.as_text().and_then(table_width).is_some(),
         "indent" => matches!(value, crate::PropValue::Int(_)),
         "cellSpacing" => matches!(value, crate::PropValue::Int(0..)),

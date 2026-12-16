@@ -10,9 +10,11 @@ have their declared types.
 from __future__ import annotations
 
 import base64
+import io
 import struct
 import typing
 import unittest
+import zipfile
 
 from _support import L, fixture
 from _typecheck import violations
@@ -66,6 +68,30 @@ class DumpTests(unittest.TestCase):
                 items = L.create(kind).dump()
                 self.assertEqual(items[0]["command"], "meta")
                 self.assertEqual(L.create(kind).batch(items).file.dump(), items)
+
+    def test_strict_dump_refuses_table_text_that_would_expand_past_the_attribute_limit(self) -> None:
+        blank = L.create(FileFormat.Docx)
+        # The source can use literal double quotes inside a single-quoted
+        # attribute. Replay must escape each quote to six bytes.
+        quotes = '"' * 174_763
+        for tag in ("tblCaption", "tblDescription"):
+            table = (
+                f"<w:tbl><w:tblPr><w:{tag} w:val='{quotes}'/></w:tblPr><w:tblGrid/>"
+                "<w:tr><w:tc><w:p><w:r><w:t>Retained</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+            )
+            data = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(blank.to_bytes())) as src, zipfile.ZipFile(data, "w") as dst:
+                for name in src.namelist():
+                    part = src.read(name)
+                    if name == "word/document.xml":
+                        part = part.replace(b"<w:body>", b"<w:body>" + table.encode())
+                    dst.writestr(name, part)
+            source = L.open_bytes(data.getvalue())
+            with self.assertRaises(L.LitchiError) as raised:
+                source.dump(strict=True)
+            self.assertEqual(raised.exception.code, ErrorCode.UnsupportedProperty)
+            replay = blank.batch(source.dump()).file
+            self.assertIn("Retained", L.open_bytes(replay.to_bytes()).text())
 
     def test_strict_and_refused(self) -> None:
         with self.assertRaises(L.UnsupportedError) as raised:

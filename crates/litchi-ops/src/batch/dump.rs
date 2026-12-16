@@ -446,7 +446,7 @@ impl Out {
                 if key == "width" && value.as_text() == Some("auto") {
                     continue;
                 }
-                if !crate::format::docx::setters::replayable_table_dimension(key, &value) {
+                if !crate::format::docx::setters::replayable_table_property(key, &value) {
                     dropped.push(key);
                     continue;
                 }

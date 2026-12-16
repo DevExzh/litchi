@@ -2773,3 +2773,29 @@ fn table_layout_bounds_serialized_alternative_text_and_preserves_the_source() {
         }
     }
 }
+
+#[test]
+fn table_layout_dump_warns_only_for_the_unwritable_alternative_text() {
+    let quotes = "\"".repeat(174_763);
+    let table = format!(
+        r#"<w:tbl><w:tblPr><w:tblCaption w:val='{quotes}'/><w:tblDescription w:val="keep"/></w:tblPr><w:tblGrid/><w:tr><w:tc><w:p><w:r><w:t>Retained</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+    );
+    let source =
+        litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert_eq!(dump.warnings()[0].code(), Code::UnsupportedProperty);
+    assert_eq!(dump.warnings()[0].property_wire(), Some("caption"));
+    let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let saved = litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap();
+    assert_eq!(layout_value(&saved, TABLE_PATH, "caption"), None);
+    assert_eq!(
+        layout_value(&saved, TABLE_PATH, "description").as_deref(),
+        Some("keep")
+    );
+    assert_eq!(source.text().unwrap(), saved.text().unwrap());
+}
