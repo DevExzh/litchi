@@ -841,7 +841,7 @@ fn declarations_outside_the_text_keep_a_reported_list_unchanged() {
     const RUN: &str =
         r#"<a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
     let numbered = r#"<a:p><a:pPr><a:buAutoNum type="arabicParenR" startAt="8"/></a:pPr><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
-    let edits: [(&str, Box<dyn Fn(String) -> String>); 4] = [
+    let edits: [(&str, Box<dyn Fn(String) -> String>); 7] = [
         (
             "an unused root declaration",
             Box::new(|xml: String| {
@@ -868,6 +868,40 @@ fn declarations_outside_the_text_keep_a_reported_list_unchanged() {
             "an unused declaration on the shape",
             Box::new(|xml: String| {
                 xml.replacen("<p:sp>", &format!(r#"<p:sp xmlns:g="{ENCODED}">"#), 1)
+            }),
+        ),
+        (
+            "an extension of the body properties",
+            Box::new(|xml: String| {
+                xml.replacen(
+                    "<a:spAutoFit/>",
+                    &format!(r#"<a:spAutoFit/><g:extLst xmlns:g="{ENCODED}"/>"#),
+                    1,
+                )
+            }),
+        ),
+        (
+            "a list style",
+            Box::new(|xml: String| {
+                xml.replacen(
+                    "<a:lstStyle/>",
+                    &format!(
+                        r#"<a:lstStyle><g:lvl1pPr xmlns:g="{ENCODED}" algn="l"/></a:lstStyle>"#
+                    ),
+                    1,
+                )
+            }),
+        ),
+        (
+            "a run in another paragraph, which owns no list",
+            Box::new(|xml: String| {
+                xml.replacen(
+                    "</a:p></p:txBody>",
+                    &format!(
+                        r#"</a:p><a:p><g:r xmlns:g="{ENCODED}"><g:t>Two</g:t></g:r></a:p></p:txBody>"#
+                    ),
+                    1,
+                )
             }),
         ),
     ];

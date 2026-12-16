@@ -47,13 +47,23 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
         Item::Paragraph(text) | Item::Run(text) => Some(&text.shape.handle),
         _ => None,
     };
-    if (crate::format::pptx::spec::RUN_WRITE_TABLE
+    // Paragraph properties are owned by paragraphs and their property
+    // blocks; run properties also by runs and their property blocks.
+    let owners: &[&[u8]] = if crate::format::pptx::spec::RUN_WRITE_TABLE
         .resolve(spec.name)
         .is_ok()
-        || crate::format::pptx::spec::PARAGRAPH_WRITE_TABLE
-            .resolve(spec.name)
-            .is_ok())
-        && handle.is_some_and(|handle| handle.binds_text_through_references())
+    {
+        &[b"p", b"r", b"br", b"fld", b"rPr", b"endParaRPr"]
+    } else if crate::format::pptx::spec::PARAGRAPH_WRITE_TABLE
+        .resolve(spec.name)
+        .is_ok()
+    {
+        &[b"p", b"pPr"]
+    } else {
+        &[]
+    };
+    if !owners.is_empty()
+        && handle.is_some_and(|handle| handle.binds_text_through_references(owners))
     {
         return false;
     }

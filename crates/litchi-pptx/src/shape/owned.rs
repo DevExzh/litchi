@@ -79,10 +79,11 @@ fn decodes_to_drawing(value: &[u8]) -> bool {
         || decoded == b"http://purl.oclc.org/ooxml/drawingml/main"
 }
 
-/// Whether an element inside a text body of the self-contained shape
-/// `xml` is bound to DrawingML only through a binding spelled with a
-/// character reference. Markup that does not parse answers `true`.
-fn decoded_text_elements(xml: &[u8]) -> bool {
+/// Whether an element named one of `names` inside a text body of the
+/// self-contained shape `xml` is bound to DrawingML only through a binding
+/// spelled with a character reference. Markup that does not parse answers
+/// `true`.
+fn decoded_text_elements(xml: &[u8], names: &[&[u8]]) -> bool {
     use quick_xml::events::Event;
     use quick_xml::name::{Namespace, ResolveResult};
     if memchr::memchr(b'&', xml).is_none() {
@@ -107,6 +108,7 @@ fn decoded_text_elements(xml: &[u8]) -> bool {
         };
         let inside = body > 0;
         if inside
+            && names.contains(&element.local_name().as_ref())
             && let ResolveResult::Bound(Namespace(value)) = namespace
             && decodes_to_drawing(value)
         {
@@ -397,17 +399,17 @@ impl Handle {
         })
     }
 
-    /// Whether an element inside a text body of this shape, such as a
-    /// paragraph, a run or a property block, is bound to DrawingML only
-    /// through a namespace declaration spelled with a character reference,
-    /// such as `&#x69;`. A reader that decodes the reference sees those
-    /// elements and lexical navigation does not, so a text value read
-    /// through navigation does not cover them. Markup that cannot be read
-    /// answers `true`.
+    /// Whether an element inside a text body of this shape whose local name
+    /// is one of `names`, such as `p`, `r` or `pPr`, is bound to DrawingML
+    /// only through a namespace declaration spelled with a character
+    /// reference, such as `&#x69;`. A reader that decodes the reference
+    /// sees those elements and lexical navigation does not, so a text value
+    /// read through navigation does not cover them. Markup that cannot be
+    /// read answers `true`.
     #[must_use]
-    pub fn binds_text_through_references(&self) -> bool {
+    pub fn binds_text_through_references(&self, names: &[&[u8]]) -> bool {
         match self.view().common().self_contained_xml() {
-            Ok(xml) => decoded_text_elements(&xml),
+            Ok(xml) => decoded_text_elements(&xml, names),
             Err(_) => true,
         }
     }
