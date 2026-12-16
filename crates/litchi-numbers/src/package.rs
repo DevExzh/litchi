@@ -617,6 +617,12 @@ impl fmt::Debug for Package {
     }
 }
 
+#[derive(Debug, Default)]
+struct RootedTables {
+    models: Vec<u64>,
+    comments: std::collections::HashMap<(usize, usize, crate::At), String>,
+}
+
 #[derive(Debug)]
 struct State {
     source: SharedBytes,
@@ -624,7 +630,7 @@ struct State {
     index: Index,
     document: Workbook,
     // The already validated rooted models, in sheet and table order.
-    model_ids: Box<[u64]>,
+    tables: RootedTables,
     options: Profile,
     /// The cell-format engines' package-level proofs.
     proofs: PackageProofs,
@@ -851,7 +857,7 @@ impl Package {
         let semantic = options.semantic();
         let index = Index::from_components(&components, semantic.max_objects())?;
         let root = Self::root_sheet_order(&components, semantic)?;
-        let (sheets, model_ids) = Self::decode_sheets(&components, &index, &root, semantic, true)?;
+        let (sheets, tables) = Self::decode_sheets(&components, &index, &root, semantic, true)?;
         let document =
             Workbook::from_sheets_with_limits(sheets, semantic).map_err(Error::Semantic)?;
         Ok(Self {
@@ -860,7 +866,7 @@ impl Package {
                 components,
                 index,
                 document,
-                model_ids: model_ids.into_boxed_slice(),
+                tables,
                 options,
                 proofs,
             }),
@@ -1017,6 +1023,22 @@ impl Package {
     #[must_use]
     pub fn sheets(&self) -> &[Sheet] {
         self.state.document.sheets()
+    }
+
+    /// Borrow the decoded comment text at a zero-based sheet, table and cell
+    /// position. This lookup uses the same snapshot as [`Self::sheets`].
+    #[must_use]
+    pub fn projected_comment_text(
+        &self,
+        sheet: usize,
+        table: usize,
+        position: crate::At,
+    ) -> Option<&str> {
+        self.state
+            .tables
+            .comments
+            .get(&(sheet, table, position))
+            .map(String::as_str)
     }
 
     /// Select a rooted semantic sheet by exact visible name or checked
@@ -1177,8 +1199,8 @@ impl Package {
         document: &numbers_sheet_order_codec::DocumentSheetOrderSnapshot,
         limits: SemanticLimits,
         retain_comments: bool,
-    ) -> Result<(Vec<Sheet>, Vec<u64>)> {
-        let mut model_ids = Vec::new();
+    ) -> Result<(Vec<Sheet>, RootedTables)> {
+        let mut tables = RootedTables::default();
         if document.sheet_references().len() > limits.max_sheets() {
             return Err(Error::SemanticLimit {
                 kind: SemanticLimitKind::Sheets,
@@ -1266,7 +1288,7 @@ impl Package {
                         "Numbers {drawable_path} repeats an earlier rooted drawable"
                     )));
                 }
-                let Some((model_id, table)) = Self::extract_table(
+                let Some((model_id, mut table)) = Self::extract_table(
                     components,
                     index,
                     drawable_identifier,
@@ -1279,16 +1301,34 @@ impl Package {
                     continue;
                 };
                 if retain_comments {
-                    model_ids.try_reserve(1).map_err(|_| {
-                        allocation_error("Numbers rooted models", model_ids.len().saturating_add(1))
+                    tables.models.try_reserve(1).map_err(|_| {
+                        allocation_error(
+                            "Numbers rooted models",
+                            tables.models.len().saturating_add(1),
+                        )
                     })?;
-                    model_ids.push(model_id);
+                    tables.models.push(model_id);
+                    let count = table.comment_count();
+                    tables
+                        .comments
+                        .try_reserve(count)
+                        .map_err(|_| allocation_error("Numbers cell comments", count))?;
+                    for ((row, column), comment) in table.drain_comments() {
+                        tables.comments.insert(
+                            (
+                                position,
+                                sheet.table_count(),
+                                crate::At::new(row as u32, column as u32),
+                            ),
+                            comment.text,
+                        );
+                    }
                 }
                 sheet.try_add_table(table)?;
             }
             sheets.push(sheet.into_semantic()?);
         }
-        Ok((sheets, model_ids))
+        Ok((sheets, tables))
     }
 
     fn extract_table(
@@ -2728,6 +2768,99 @@ mod tests {
             objects.push(object(tile_id, 6_002, tile.encode_to_vec())?);
         }
         package_bytes_from_archive(Archive { objects })
+    }
+
+    #[test]
+    fn workbook_owner_checks_scale_with_shared_list_tables() -> Result<()> {
+        for n in [64, 256, 1024] {
+            let lists = ArchiveObject::new(
+                7,
+                [
+                    tst::table_data_list::ListType::String,
+                    tst::table_data_list::ListType::Formula,
+                ]
+                .into_iter()
+                .map(|kind| RawMessage {
+                    type_: 6005,
+                    data: tst::TableDataList {
+                        list_type: kind as i32,
+                        next_list_id: 1,
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                })
+                .collect(),
+                Default::default(),
+            )
+            .unwrap();
+            let mut document = object(
+                1,
+                DOCUMENT_MESSAGE_TYPE,
+                tn::DocumentArchive {
+                    sheets: vec![reference(2)],
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            )?;
+            document.archive_info.message_infos[0]
+                .object_references
+                .push(2);
+            let ids = (0..n).map(|i| 100 + i as u64 * 2).collect::<Vec<_>>();
+            let mut sheet = object(
+                2,
+                SHEET_MESSAGE_TYPE,
+                tn::SheetArchive {
+                    name: "Sheet".into(),
+                    drawable_infos: ids.iter().copied().map(reference).collect(),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            )?;
+            sheet.archive_info.message_infos[0].object_references = ids.clone();
+            let mut objects = vec![document, sheet, lists];
+            for id in ids {
+                let mut info = object(
+                    id,
+                    TABLE_INFO_MESSAGE_TYPE,
+                    tst::TableInfoArchive {
+                        table_model: reference(id + 1),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                )?;
+                info.archive_info.message_infos[0]
+                    .object_references
+                    .push(id + 1);
+                objects.push(info);
+                objects.push(object(
+                    id + 1,
+                    TABLE_MODEL_MESSAGE_TYPE,
+                    tst::TableModelArchive {
+                        table_name: format!("Table {id}"),
+                        number_of_rows: 1,
+                        number_of_columns: 1,
+                        base_data_store: tst::DataStore {
+                            string_table: reference(7),
+                            formula_table: reference(7),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                )?);
+            }
+            let mut archive = Archive { objects };
+            let package = Package::from_bytes(&package_bytes_from_archive(archive.clone())?)?;
+            let regions = package.declared_table_merges().unwrap();
+            assert_eq!(regions.len(), n);
+            assert!(regions.iter().all(Vec::is_empty));
+            archive.objects[1].archive_info.message_infos[0]
+                .object_references
+                .remove(n / 2);
+            let package = Package::from_bytes(&package_bytes_from_archive(archive)?)?;
+            assert!(package.declared_table_merges().is_err());
+        }
+        Ok(())
     }
 
     fn rooted_two_table_package(

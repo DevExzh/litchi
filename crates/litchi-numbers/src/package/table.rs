@@ -207,6 +207,13 @@ impl Table {
             .map(|(position, comment)| (*position, comment))
     }
 
+    /// Transfer already charged materializations into the package read index.
+    pub(super) fn drain_comments(
+        &mut self,
+    ) -> impl Iterator<Item = ((usize, usize), Comment)> + '_ {
+        self.comments.drain()
+    }
+
     /// Return the number of materialized cell comments.
     pub(super) fn comment_count(&self) -> usize {
         self.comments.len()

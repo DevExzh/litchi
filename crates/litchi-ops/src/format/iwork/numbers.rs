@@ -585,6 +585,10 @@ fn region_ref(region: Region) -> String {
 /// be read.
 pub(crate) fn build(package: &Package) -> Result<(super::Tree, Box<[super::Part]>)> {
     let merges_error = |error| edit_error(EditError::Merges(error));
+    let mut regions_by_table = package
+        .declared_table_merges()
+        .map_err(merges_error)?
+        .into_iter();
     let mut tree = TreeBuilder::new(SPEC.elements, Numbers::SINGLETONS);
     let sheets = package.sheets();
     tree.root().prop("sheetCount", count(sheets.len())).done();
@@ -609,12 +613,9 @@ pub(crate) fn build(package: &Package) -> Result<(super::Tree, Box<[super::Part]
             }
         }
         for (table_index, table) in sheet.tables().enumerate() {
-            let regions = package
-                .table_merges(
-                    SheetSelector::index(sheet_index),
-                    TableSelector::index(table_index),
-                )
-                .map_err(merges_error)?;
+            let regions = regions_by_table.next().ok_or_else(|| {
+                merges_error(litchi_numbers::table::merge::transaction::Error::InvalidSource)
+            })?;
             let table_item = tree
                 .push(sheet_item, Kind::Table)
                 .prop("name", text(Some(table.name())))
@@ -692,9 +693,6 @@ pub(crate) struct Cells {
     axes: [u32; 2],
     /// The row items, then the column items.
     axis_items: std::sync::OnceLock<Box<[super::tree::Item]>>,
-    /// The table's cell comments, read on the first cell item:
-    /// `(position, text)` in row-major order.
-    comments: std::sync::OnceLock<Box<[(At, String)]>>,
 }
 
 impl Cells {
@@ -714,32 +712,7 @@ impl Cells {
             regions: regions.into_boxed_slice(),
             axes,
             axis_items: std::sync::OnceLock::new(),
-            comments: std::sync::OnceLock::new(),
         }
-    }
-
-    /// The comment text of the cell at `position`, if any. A table whose
-    /// comment list is empty costs one model and list decode; a comment
-    /// graph the leaf cannot read lists no comment.
-    fn comment(&self, package: &Package, position: At) -> Option<&str> {
-        let comments = self.comments.get_or_init(|| {
-            package
-                .table_cell_comments(
-                    SheetSelector::index(self.sheet),
-                    TableSelector::index(self.table),
-                )
-                .map(|comments| {
-                    comments
-                        .into_iter()
-                        .map(|(at, comment)| (at, comment.text().to_owned()))
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
-        comments
-            .binary_search_by(|(at, _)| at.cmp(&position))
-            .ok()
-            .map(|index| comments[index].1.as_str())
     }
 
     /// The first row slot.
@@ -869,7 +842,8 @@ impl Cells {
             return super::tree::Item::detached(spec, self.path.clone(), slot);
         };
         let position = cell.position();
-        let comment = Self::package(file).and_then(|package| self.comment(package, position));
+        let comment = Self::package(file)
+            .and_then(|package| package.projected_comment_text(self.sheet, self.table, position));
         let mut path = Vec::with_capacity(self.path.len() + 1);
         path.extend_from_slice(&self.path);
         path.push(PathStep::cell(position.column(), position.row()));
