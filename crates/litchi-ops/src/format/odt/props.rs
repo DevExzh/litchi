@@ -157,6 +157,18 @@ impl<'a> Props<'a> {
         })
     }
 
+    /// Styled leaves start with the hidden text and the common style.
+    /// The outer option identifies those tables. The inner option gives
+    /// the style value, which can be absent even on a styled leaf.
+    pub(crate) fn leading_style(&mut self) -> Option<Option<Value<'a>>> {
+        match self {
+            Self::Body(Kind::Paragraph | Kind::Heading | Kind::Run, leaf) => {
+                Some(text(leaf.common_name()))
+            },
+            _ => None,
+        }
+    }
+
     /// The value at `index` of the kind's property table.
     pub(crate) fn get(&mut self, index: usize, groups: &mut Groups<'a>) -> Option<Value<'a>> {
         match self {

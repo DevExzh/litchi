@@ -68,6 +68,7 @@ impl Address {
         }
     }
 
+    #[inline]
     pub(crate) fn with(&self, step: Step) -> Self {
         match self {
             Self::Inline { len, steps } if usize::from(*len) < INLINE_STEPS => {
@@ -78,13 +79,17 @@ impl Address {
                     steps,
                 }
             },
-            _ => {
-                let mut all = Vec::with_capacity(self.steps().len() + 1);
-                all.extend_from_slice(self.steps());
-                all.push(step);
-                Self::Heap(all.into())
-            },
+            _ => self.extended(step),
         }
+    }
+
+    // Keep the allocation path out of the per-child inline address copy.
+    #[cold]
+    fn extended(&self, step: Step) -> Self {
+        let mut all = Vec::with_capacity(self.steps().len() + 1);
+        all.extend_from_slice(self.steps());
+        all.push(step);
+        Self::Heap(all.into())
     }
 }
 

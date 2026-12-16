@@ -533,6 +533,24 @@ impl<'a> Iterator for Format<'a> {
     type Item = Prop<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        // ODT exposes the common style before either formatting group.
+        // A caller that stops here needs no group cache or property scan.
+        #[cfg(feature = "odt")]
+        if self.next == 0
+            && let Source::Odt(props) = &mut self.source
+            && let Some(style) = props.leading_style()
+        {
+            debug_assert_eq!(self.props[0].name, "text");
+            debug_assert!(self.hidden.contains(&"text"));
+            debug_assert_eq!(self.props[1].name, "style");
+            self.next = 2;
+            if let Some(value) = style {
+                return Some(Prop {
+                    spec: &self.props[1],
+                    value,
+                });
+            }
+        }
         self.next_visible(&mut PropertyCache::default())
     }
 
