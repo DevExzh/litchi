@@ -690,3 +690,16 @@ fn empty_chart_label_keeps_the_placeholder_font_reserved() {
     ]);
     refused_unchanged(&mut edit);
 }
+
+#[test]
+fn large_cached_chart_series_still_protect_late_font_references() {
+    let cache = stream::record(0x0203, &[0; 14]).unwrap().repeat(9000);
+    for font in [1, 5] {
+        let mut edit = chart_with(&[cache.clone(), stream::record(0x1026, &[font, 0]).unwrap()]);
+        if font == 5 {
+            refused_unchanged(&mut edit);
+        } else {
+            edit.set_cell_appearance(&[target()], &change()).unwrap();
+        }
+    }
+}

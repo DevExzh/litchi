@@ -1,11 +1,12 @@
 //! Font references in chart sheets and embedded charts. Worksheet editing keeps the chart
 //! bytes intact, but adding a global font can change what those bytes mean.
 
-use super::Limits;
 use super::frt::wrapper::{FRT_WRAPPER_RECORD_TYPE, Wrapper};
-use super::package::{Range, is_chart_bof, ranges_with};
+use super::package::is_chart_bof;
 use super::wire::*;
 use crate::Result;
+use litchi_biff::{Limits, RecordRef, Records};
+use std::iter::Peekable;
 
 const POS: u16 = 0x104f;
 const LEGEND_EXCEPTION: u16 = 0x1043;
@@ -16,28 +17,40 @@ const FRT_FONT_LIST: u16 = 0x085a;
 /// A failed scan makes *allocation* unsafe. The caller may still reuse an
 /// existing font, which leaves every chart index unchanged.
 pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()> {
-    let records = ranges_with(input, Limits::default().max_records_per_chart)?;
-    let [first, body @ .., last] = records.as_slice() else {
+    // Cached series can contain hundreds of thousands of frames. Borrow
+    // them as we go; every frame consumes at least its four-byte header.
+    let limits = Limits {
+        max_records: input.len() / 4,
+        max_input_bytes: input.len(),
+        ..Limits::default()
+    };
+    let mut iter = Records::new(input, limits)?.peekable();
+    let Some(first) = iter.next().transpose()? else {
         return invalid(BOF, "incomplete chart substream");
     };
-    let header = &input[first.body_start..first.body_end];
-    if first.kind != BOF
-        || header.len() != 16
-        || !is_chart_bof(header)
-        || last.kind != EOF
-        || last.body_start != last.body_end
-    {
-        return invalid(BOF, "expected a complete BIFF8 chart substream");
+    if first.kind().get() != BOF || first.payload().len() != 16 || !is_chart_bof(first.payload()) {
+        return invalid(BOF, "expected a BIFF8 chart substream");
     }
 
     let mut depth = 0usize;
     let mut chart = false;
-    let mut iter = body.iter().enumerate().peekable();
-    while let Some((i, record)) = iter.next() {
-        let payload = &input[record.body_start..record.body_end];
-        match record.kind {
+    // Only the four records immediately before AlRuns can identify its label.
+    let mut before = [first; 4];
+    while let Some(record) = iter.next().transpose()? {
+        let payload = record.payload();
+        match record.kind().get() {
+            EOF => {
+                exact(payload, 0, EOF)?;
+                if !chart || depth != 0 || iter.peek().is_some() {
+                    return invalid(CHART, "invalid chart boundary");
+                }
+                return Ok(());
+            },
             CHART => {
-                if chart || depth != 0 || iter.peek().is_none_or(|(_, r)| r.kind != BEGIN) {
+                if chart
+                    || depth != 0
+                    || !matches!(iter.peek(), Some(Ok(r)) if r.kind().get() == BEGIN)
+                {
                     return invalid(CHART, "ambiguous chart group");
                 }
                 exact(payload, 16, CHART)?;
@@ -55,15 +68,18 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
             },
             // Only the selection flag is used in a chart's short Window2.
             crate::view::WINDOW2_RECORD_TYPE if depth == 0 => {
-                exact(payload, 10, record.kind)?;
+                exact(payload, 10, record.kind().get())?;
             },
             crate::comments::TXO_TYPE => {
-                let parts = std::iter::from_fn(|| iter.next_if(|(_, r)| r.kind == CONTINUE))
-                    .map(|(_, r)| &input[r.body_start..r.body_end]);
+                let parts = std::iter::from_fn(|| {
+                    iter.next_if(|r| matches!(r, Ok(r) if r.kind().get() == CONTINUE))
+                        .and_then(|r| r.ok())
+                        .map(RecordRef::payload)
+                });
                 crate::comments::visit_txo_fonts(payload, parts, &mut visit)?;
             },
             AL_RUNS => {
-                let length = literal_label_length(input, &body[..i], &body[i + 1..]);
+                let length = literal_label_length(&before, iter.clone());
                 visit_runs(payload, length, &mut visit)?;
             },
             FRT_WRAPPER_RECORD_TYPE => {
@@ -76,46 +92,46 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
             },
             kind => visit_record(kind, payload, &mut visit)?,
         }
+        before.rotate_left(1);
+        before[3] = record;
     }
-    if !chart || depth != 0 {
-        return invalid(CHART, "incomplete chart group");
-    }
-    Ok(())
+    invalid(EOF, "missing chart EOF")
 }
 
 /// Only a literal ATTACHEDLABEL supplies an authoritative length. A
 /// SeriesText cache beside a linked or automatic label can be stale.
-fn literal_label_length(input: &[u8], before: &[Range], after: &[Range]) -> Option<u16> {
-    let payload = |r: &Range| &input[r.body_start..r.body_end];
-    let prefix = match before {
-        [rest @ .., font] if font.kind == FONT_X => rest,
-        _ => before,
+fn literal_label_length(
+    before: &[RecordRef<'_>; 4],
+    mut after: Peekable<Records<'_>>,
+) -> Option<u16> {
+    let [a, b, c, d] = *before;
+    let (label, begin, pos) = if d.kind().get() == FONT_X {
+        (a, b, c)
+    } else {
+        (b, c, d)
     };
-    let [.., label, begin, pos] = prefix else {
-        return None;
-    };
-    let [source, text, tail @ ..] = after else {
-        return None;
-    };
+    let source = after.next()?.ok()?;
+    let text = after.next()?.ok()?;
     // Exclude fAutoText and fDeleted, and require a direct text source
     // with no tokens or number format override.
-    if label.kind != TEXT
-        || payload(label).len() != 32
-        || payload(label)[24] & 0x50 != 0
-        || begin.kind != BEGIN
-        || pos.kind != POS
-        || payload(pos).len() != 20
-        || source.kind != BRAI
-        || payload(source) != [0, 1, 0, 0, 0, 0, 0, 0]
-        || text.kind != SERIES_TEXT
+    if label.kind().get() != TEXT
+        || label.payload().len() != 32
+        || label.payload()[24] & 0x50 != 0
+        || begin.kind().get() != BEGIN
+        || pos.kind().get() != POS
+        || pos.payload().len() != 20
+        || source.kind().get() != BRAI
+        || source.payload() != [0, 1, 0, 0, 0, 0, 0, 0]
+        || text.kind().get() != SERIES_TEXT
     {
         return None;
     }
     // Stop at this label's End, allowing a nested Frame but no competing
     // source, label, rich text override or wrapped text.
     let mut depth = 0usize;
-    for r in tail {
-        match r.kind {
+    for r in after {
+        match r.ok()?.kind().get() {
+            BOF | EOF => return None,
             TEXT
             | AL_RUNS
             | BRAI
@@ -126,7 +142,7 @@ fn literal_label_length(input: &[u8], before: &[Range], after: &[Range]) -> Opti
             END if depth == 0 => {
                 // The SeriesText parser validates the string on the main
                 // walk. Its cch counts UTF-16 units, just like FormatRun.ich.
-                return payload(text).get(2).copied().map(u16::from);
+                return text.payload().get(2).copied().map(u16::from);
             },
             END => depth -= 1,
             _ => {},
