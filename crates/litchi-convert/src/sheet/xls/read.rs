@@ -1337,6 +1337,12 @@ fn read_sheet(
     if let Some(setup) = worksheet.page_setup() {
         let model = &mut sheet.page_setup;
         let print = setup.print_setup();
+        crate::sheet::model::project_first_page(
+            parts,
+            sheet_index,
+            print.starting_page_number().map(i32::from),
+            recorder,
+        )?;
         model.paper_size = print.paper_size();
         model.scale = print.scale_percent();
         if model.fit_to_page {

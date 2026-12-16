@@ -158,6 +158,7 @@ fn read_workbook(
     // Both binary formats share plain strings.
     let mut plain_indices = matches!(target, FileFormat::Xls | FileFormat::Xlsb).then(HashMap::new);
     let mut storage = Vec::new();
+    let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
     };
@@ -237,6 +238,7 @@ fn read_workbook(
                 index,
                 &mut sheet,
                 &mut data,
+                &mut objects,
                 &mut workbook.strings,
                 plain_indices.as_mut(),
                 &mut record_date,
@@ -370,6 +372,7 @@ fn read_workbook(
     };
     check_consumers(&mut workbook, &bindings, destination, recorder)?;
     let mut model = crate::sheet::ir::Model::from(workbook);
+    model.objects = objects;
     model.external_links = external_links;
     model.storage = storage;
     Ok(model)
@@ -843,6 +846,7 @@ fn read_sheet(
     index: usize,
     sheet: &mut Sheet,
     data: &mut crate::sheet::model::SheetStorage,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
     strings: &mut Vec<RichText>,
     mut plain_indices: Option<&mut HashMap<litchi_xlsx::cell::Text, u32>>,
     record_date: &mut impl FnMut(u32),
@@ -992,7 +996,7 @@ fn read_sheet(
     if !worksheet.tables().unwrap_or_default().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
-    read_features(worksheet, index, sheet, rules, recorder)?;
+    read_features(worksheet, index, sheet, objects, rules, recorder)?;
     let protection = worksheet.protection()?;
     if let Some(protection) = protection.sheet_protection() {
         sheet.protection.protected = protection.sheet_locked();
@@ -1213,6 +1217,7 @@ fn read_features(
     worksheet: &litchi_xlsx::Worksheet,
     index: usize,
     sheet: &mut Sheet,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
     rules: &RuleSources,
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
@@ -1480,15 +1485,8 @@ fn read_features(
         )?;
     }
     if let Some(page) = page {
-        // The binary writer does not emit the first-page override. Keeping
-        // the literal &P field alone would change the printed page number.
-        if rules.to_xlsb
-            && (page.use_first_page == Some(true)
-                || page
-                    .first_page
-                    .is_some_and(|n| n != litchi_xlsx::page_setup::FirstPage::DEFAULT))
-        {
-            recorder.dropped(Category::PrintSettings, location, Reason::NotYetSupported)?;
+        if page.use_first_page == Some(true) {
+            objects.set_first_page_number(index, page.first_page.unwrap_or_default().into());
         }
         setup.paper_size = page.paper.and_then(|paper| u16::try_from(paper.get()).ok());
         setup.scale = page

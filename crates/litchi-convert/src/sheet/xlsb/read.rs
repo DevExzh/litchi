@@ -255,14 +255,20 @@ pub(crate) fn read(
         let page_features = source
             .sheet_features(index, FeatureSet::PAGE_SETUP)
             .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+        crate::sheet::model::project_first_page(
+            &mut objects,
+            index,
+            page_features.starting_page_number,
+            recorder,
+        )?;
         if let Some(setup) = page_features.page_setup {
             sheet.page_setup = page_setup(setup);
         }
-        if target == FileFormat::Xlsx {
+        if matches!(target, FileFormat::Xlsx | FileFormat::Xls) {
             let location = Location::Sheet { sheet: index };
             // Calc can retain portrait paper dimensions on a landscape
             // binary sheet, then swap them when opening the XML counterpart.
-            if sheet.page_setup.landscape == Some(true) {
+            if target == FileFormat::Xlsx && sheet.page_setup.landscape == Some(true) {
                 recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
             }
             match source.sheet_print_content(index) {

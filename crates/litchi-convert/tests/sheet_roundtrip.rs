@@ -182,6 +182,145 @@ fn xlsx_to_xlsb_keeps_frozen_pane_axes() {
 }
 
 #[test]
+fn excel_print_start_keeps_automatic_reset_and_signed_values_without_margins() {
+    let source = litchi_xlsx::Package::new().unwrap().to_bytes().unwrap();
+    for (attrs, expected) in [
+        (r#"firstPageNumber="-1" useFirstPageNumber="0""#, None),
+        (r#"firstPageNumber="8""#, None),
+        (r#"useFirstPageNumber="1""#, Some(1)),
+        (
+            r#"firstPageNumber="-1" useFirstPageNumber="true""#,
+            Some(-1),
+        ),
+        (
+            r#"firstPageNumber="4294934529" useFirstPageNumber="1""#,
+            Some(-32_767),
+        ),
+        (
+            r#"firstPageNumber="32767" useFirstPageNumber="1""#,
+            Some(32_767),
+        ),
+    ] {
+        let input = replace_xlsx_xml(
+            &source,
+            "/xl/worksheets/sheet1.xml",
+            "</worksheet>",
+            &format!("<pageSetup {attrs}/></worksheet>"),
+        );
+        for target in [FileFormat::Xls, FileFormat::Xlsb] {
+            let out = convert(&input, target, &Options::new()).unwrap();
+            assert_eq!(
+                print_fields(&out.output, target).0,
+                expected,
+                "{attrs}, {target:?}"
+            );
+            let back = convert(&out.output, FileFormat::Xlsx, &Options::new()).unwrap();
+            assert_eq!(
+                print_fields(&back.output, FileFormat::Xlsx).0,
+                expected,
+                "{attrs}, {target:?}"
+            );
+        }
+        #[cfg(feature = "ods")]
+        if expected.is_some() {
+            let out = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+            assert_eq!(
+                out.report
+                    .findings()
+                    .iter()
+                    .filter(|f| f.category == Category::PrintSettings)
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn excel_print_page_numbers_and_fields_survive_every_native_conversion() {
+    let inputs = [
+        (
+            FileFormat::Xls,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xls")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsb,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb"
+            )
+            .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsx"
+            )
+            .as_slice(),
+        ),
+    ];
+    for (source, input) in inputs {
+        let original = print_fields(input, source);
+        assert_eq!(original.0, Some(3), "{source:?}");
+        assert!(original.1.contains("Native Excel print fixture"));
+        assert!(original.2.contains("Page &P of &N"));
+        for target in FORMATS {
+            if target == source {
+                continue;
+            }
+            let converted = convert(input, target, &Options::new()).unwrap();
+            assert_eq!(
+                print_fields(&converted.output, target),
+                original,
+                "{source:?} to {target:?}"
+            );
+        }
+    }
+}
+
+fn print_fields(input: &[u8], format: FileFormat) -> (Option<i32>, String, String) {
+    match format {
+        FileFormat::Xls => {
+            let package = litchi_xls::Package::from_bytes(input).unwrap();
+            let sheet = package.reader_ref().unwrap().xls_worksheet(0).unwrap();
+            let setup = sheet.page_setup().unwrap();
+            (
+                setup.print_setup().starting_page_number().map(i32::from),
+                setup.header().to_owned(),
+                setup.footer().to_owned(),
+            )
+        },
+        FileFormat::Xlsb => {
+            let package = litchi_xlsb::Package::from_bytes(input).unwrap();
+            let workbook = package.workbook().unwrap();
+            let features = workbook
+                .sheet_features(0, litchi_xlsb::sheet::FeatureSet::PAGE_SETUP)
+                .unwrap();
+            let text = workbook.sheet_print_settings(0).unwrap();
+            (
+                features.starting_page_number,
+                text.header.unwrap_or_default(),
+                text.footer.unwrap_or_default(),
+            )
+        },
+        FileFormat::Xlsx => {
+            let package = litchi_xlsx::Package::from_bytes(input).unwrap();
+            let sheet = package.workbook_ref().sheet(0usize).unwrap().unwrap();
+            let setup = sheet.page_setup().unwrap().unwrap_or_default();
+            let text = sheet.print_settings().unwrap();
+            let number = (setup.use_first_page == Some(true))
+                .then(|| i32::from(setup.first_page.unwrap_or_default().get()));
+            (
+                number,
+                text.header.unwrap_or_default(),
+                text.footer.unwrap_or_default(),
+            )
+        },
+        _ => unreachable!(),
+    }
+}
+
+#[test]
 fn repeating_headers_and_footers_survive_both_excel_packages() {
     let mut text = litchi_sheet::print::Settings::default();
     text.header = Some("&LQuarterly && yearly&R&D".into());

@@ -15,12 +15,17 @@ pub(crate) fn write(
     workbook: model::Workbook,
     indexed_operands: &[(usize, String)],
     external_links: &[Option<leaf::ExternalLink>],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     let book = translate_book(workbook, recorder)?;
-    let (written, indices) =
-        leaf::write_projected_with_rule_indices(&book, indexed_operands, external_links)
-            .map_err(map_write_error)?;
+    let (written, indices) = leaf::write_projected_with_page_numbers(
+        &book,
+        indexed_operands,
+        external_links,
+        &|sheet| objects.first_page_number(sheet),
+    )
+    .map_err(map_write_error)?;
     let mut indices = indices.into_iter();
     for finding in written.findings {
         if let leaf::Finding::FeatureFormulaNotEncoded { sheet, item } = finding

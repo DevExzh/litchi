@@ -2,6 +2,28 @@
 
 pub(crate) use litchi_xlsx::authoring::model::*;
 
+/// Carry only enabled overrides. An automatic page number has no literal
+/// starting value, even if the producer stored one in the setup record.
+pub(super) fn project_first_page(
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+    sheet: usize,
+    number: Option<i32>,
+    recorder: &mut crate::report::Recorder<'_>,
+) -> crate::error::Result<()> {
+    use crate::report::{Category, Location, Reason};
+    let Some(value) = number else { return Ok(()) };
+    if let Some(first) = litchi_sheet::print::PageNumber::new(value) {
+        objects.set_first_page_number(sheet, first);
+        Ok(())
+    } else {
+        recorder.dropped(
+            Category::PrintSettings,
+            Location::Sheet { sheet },
+            Reason::UnreadableSource,
+        )
+    }
+}
+
 /// Supplemental storage indexed by position in the row-major cell list.
 #[derive(Default)]
 pub(crate) struct SheetStorage {

@@ -27,20 +27,28 @@ fn write(
     iso_dates: &std::collections::HashSet<u32>,
     rec: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
-    write_with_page(book, iso_dates, &[], rec, StylesXml::default())
+    write_with_page(
+        book,
+        iso_dates,
+        &[],
+        &Default::default(),
+        rec,
+        StylesXml::default(),
+    )
 }
 
 pub(in crate::sheet) fn write_with_page(
     book: &Workbook,
     iso_dates: &std::collections::HashSet<u32>,
     storage: &[SheetStorage],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     rec: &mut Recorder<'_>,
     page: StylesXml,
 ) -> Result<Vec<u8>> {
     let options = rec.options();
     let err = |e| Error::write(FileFormat::Ods, e);
     let styles = styles::Styles::new(book, rec)?;
-    losses(book, rec)?;
+    losses(book, objects, rec)?;
     let bytes = usize::try_from(options.reopen_limits.max_entry_bytes)
         .unwrap_or(usize::MAX)
         .min(GeneratedXmlLimits::BYTE_CEILING);
@@ -211,7 +219,11 @@ fn content_sink(
     }
 }
 
-fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
+fn losses(
+    book: &Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
     if !book.external_books.is_empty() {
         rec.dropped_fallback(Category::ExternalLinks)?;
     }
@@ -263,7 +275,7 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
             ),
             (s.autofilter.is_some(), Category::AutoFilters),
             (
-                s.page_setup != PageSetup::default(),
+                s.page_setup != PageSetup::default() || objects.first_page_number(sheet).is_some(),
                 Category::PrintSettings,
             ),
             (

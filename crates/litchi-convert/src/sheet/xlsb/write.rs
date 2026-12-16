@@ -323,23 +323,33 @@ pub(crate) fn write(
     workbook: &Workbook,
     storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
-    write_workbook(workbook, storage, indexed_operands, false, recorder)
+    write_workbook(
+        workbook,
+        storage,
+        indexed_operands,
+        objects,
+        false,
+        recorder,
+    )
 }
 
 pub(crate) fn write_xlsx(
     workbook: &Workbook,
     storage: &[SheetStorage],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
-    write_workbook(workbook, storage, &[], true, recorder)
+    write_workbook(workbook, storage, &[], objects, true, recorder)
 }
 
 fn write_workbook(
     workbook: &Workbook,
     storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     from_xlsx: bool,
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
@@ -712,8 +722,10 @@ fn write_workbook(
             );
             recorder.converted(Category::AutoFilters, 1);
         }
-        if sheet.page_setup != crate::sheet::model::PageSetup::default() {
+        let first_page = objects.first_page_number(sheet_index);
+        if sheet.page_setup != crate::sheet::model::PageSetup::default() || first_page.is_some() {
             let setup = &sheet.page_setup;
+            target.set_first_page_number(first_page);
             target.set_page_setup(litchi_xlsb::PageSetup {
                 paper_size: setup.paper_size.map(u32::from),
                 scale: setup.scale.map(u32::from),
@@ -742,8 +754,7 @@ fn write_workbook(
                 recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
             }
             let mut missing_text = setup.header.is_some() || setup.footer.is_some();
-            if from_xlsx
-                && missing_text
+            if missing_text
                 && target
                     .set_header_footer(setup.header.as_deref(), setup.footer.as_deref())
                     .is_ok()

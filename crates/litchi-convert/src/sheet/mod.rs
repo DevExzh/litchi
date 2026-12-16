@@ -124,6 +124,7 @@ pub fn xls_to_xlsb(
         &input.workbook,
         &input.storage,
         &input.indexed_operands,
+        &input.objects,
         &mut recorder,
     )?;
     let hosts = xls::binary::hosts(input.drawing_hosts, input.workbook);
@@ -140,6 +141,7 @@ pub fn xls_to_xlsb(
         &input.workbook,
         &input.storage,
         &input.indexed_operands,
+        &input.objects,
         &mut recorder,
     )?;
     Ok(recorder.finish(package))
@@ -161,6 +163,7 @@ pub fn xlsx_to_xls(
         model.workbook,
         &model.indexed_operands,
         &model.external_links,
+        &model.objects,
         recorder,
     )
 }
@@ -181,6 +184,7 @@ pub fn xlsb_to_xls(
         model.workbook,
         &model.indexed_operands,
         &model.external_links,
+        &model.objects,
         recorder,
     )
 }
@@ -197,7 +201,12 @@ pub fn xlsx_to_xlsb(
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
     let model = xlsx::read::read(source, FileFormat::Xlsb, &mut recorder)?;
-    let package = xlsb::write::write_xlsx(&model.workbook, &model.storage, &mut recorder)?;
+    let package = xlsb::write::write_xlsx(
+        &model.workbook,
+        &model.storage,
+        &model.objects,
+        &mut recorder,
+    )?;
     Ok(recorder.finish(package))
 }
 
@@ -251,9 +260,16 @@ fn finish_xls(
     workbook: model::Workbook,
     indexed_operands: &[(usize, String)],
     external_links: &[Option<litchi_xls::writer::book::ExternalLink>],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xls::Package>> {
-    let bytes = xls::write::write(workbook, indexed_operands, external_links, &mut recorder)?;
+    let bytes = xls::write::write(
+        workbook,
+        indexed_operands,
+        external_links,
+        objects,
+        &mut recorder,
+    )?;
     let package = reopen_xls(&bytes, recorder.options())?;
     Ok(recorder.finish(package))
 }
@@ -268,6 +284,7 @@ fn finish_xls_bytes(model: ir::Model, mut recorder: Recorder<'_>) -> Result<Conv
         model.workbook,
         &model.indexed_operands,
         &model.external_links,
+        &model.objects,
         &mut recorder,
     )?;
     // Apply the caller's target reopen limits to the actual bounded output.
