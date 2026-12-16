@@ -863,3 +863,49 @@ fn clearing_padded_screen_tips_does_not_move_a_tab_next_to_the_address() {
         check(&open_bytes(bytes).unwrap(), LINK, "url", "old");
     }
 }
+
+#[test]
+fn nested_unicode_breaks_in_fallbacks_cannot_leak_to_another_section() {
+    for (fallback, blocked) in [
+        (r"{\*\ud X\sect Y}", true),
+        (r"X{\b{\*\ud Z{\i \sect }W}}Y", true),
+        (r"{\*\ud X{\*\ud A\sect B}Y}", true),
+        (r"{\*\vendor{\*\ud X\sect Y}}", false),
+        (r"{\*\ud X{\*\vendor\sect}Y}", false),
+        (r"{\*\ud X\cols8 Y}", false),
+    ] {
+        for field in [false, true] {
+            let alternate = format!(r"{{\upr{{{fallback}}}{{\*\ud safe}}}}");
+            let content = if field {
+                format!(r"{{\field{{\*\fldinst PAGE}}{{\fldrslt {alternate}}}}}")
+            } else {
+                alternate
+            };
+            let input = format!(
+                r"{{\rtf1\ansi\sectd\cols2\pard A{content}B\par\sect\sectd\cols4\pard C\par}}"
+            );
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            let result = file.set(
+                SECTION,
+                Props::new().with(Key::wire("columns.separator"), true),
+            );
+            if blocked {
+                assert_eq!(
+                    result.unwrap_err().code(),
+                    litchi_ops::Code::UnsupportedCapability
+                );
+                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+            } else {
+                let bytes = result.unwrap().to_bytes().unwrap();
+                assert!(std::str::from_utf8(&bytes).unwrap().contains(fallback));
+            }
+            let independent = file
+                .set("/section[2]", Props::new().with(Key::wire("columns"), 3))
+                .unwrap();
+            assert_eq!(
+                independent.to_bytes().unwrap(),
+                input.replace(r"\cols4", r"\cols3").as_bytes()
+            );
+        }
+    }
+}

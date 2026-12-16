@@ -1163,6 +1163,16 @@ impl SectionScope {
                     Self::Separate
                 }
             },
+            // Writer honors a Unicode destination even in a formatting
+            // group inside the ANSI fallback. It remains a layout hazard,
+            // never a source of native section ordinals or properties.
+            Self::Fallback
+                if after
+                    .strip_prefix(br"\*")
+                    .is_some_and(|word| control_name(word.trim_ascii_start()) == b"ud") =>
+            {
+                Self::Fallback
+            },
             Self::Fallback => match control_name(after) {
                 b"upr" | b"shprslt" | b"dptxbxtext" => Self::Separate,
                 _ if super::producer_paragraphs::opens_destination(after) => Self::Separate,
