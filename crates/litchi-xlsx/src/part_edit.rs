@@ -875,6 +875,25 @@ impl PartPatch {
                     .set_blob_shared(Arc::clone(&after.blob));
                 continue;
             }
+            // A relationship-only edit can produce canonical XML with
+            // retained provenance. Install it against the original edges,
+            // before rebuilding them could turn the byte swap into a no-op.
+            if let (Some(before), Some(after)) = (&delta.before, &delta.after)
+                && after.relationship_xml.source
+                && before.content_type == after.content_type
+                && before.blob == after.blob
+                && before.relationships != after.relationships
+            {
+                let limits = target.read_limits();
+                let current = target.source_relationships(&delta.name, limits)?;
+                target.try_replace_relationships_bytes(
+                    &current,
+                    Arc::clone(&after.relationship_xml.bytes),
+                    after.relationship_xml.member_present,
+                    limits,
+                )?;
+                continue;
+            }
             target.remove_part(&delta.name);
             if let Some(after) = &delta.after {
                 target.add_part(Box::new(after.to_part(delta.name.clone())?));
