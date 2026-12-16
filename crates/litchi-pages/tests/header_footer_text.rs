@@ -1494,3 +1494,75 @@ fn equal_header_strings_from_distinct_storages_stay_distinct() -> TestResult {
     assert!(std::ptr::eq(slots[0].text(), slots[3].text()));
     Ok(())
 }
+
+#[test]
+fn many_sections_reuse_one_template_with_unrelated_messages() -> TestResult {
+    for n in [256, 1024, 4096] {
+        let source = rewrite_member(&build_fixture()?, DOCUMENT_MEMBER, |archive| {
+            let mut entries = Vec::new();
+            let mut ids = Vec::new();
+            for i in 0..n {
+                let id = 2000 + i as u64;
+                let mut section = object(
+                    id,
+                    SECTION_MESSAGE_TYPE,
+                    tp::SectionArchive {
+                        first_section_template_page: Some(reference(60)),
+                        section_template_first_page_different: Some(true),
+                        inherit_previous_header_footer: Some(false),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                )?;
+                add_graph_metadata(&mut section, &[60], &[(&[23], &[60])]);
+                archive.objects.push(section);
+                entries.push(tswp::object_attribute_table::ObjectAttribute {
+                    character_index: 2 * i as u32,
+                    object: Some(reference(id)),
+                });
+                ids.push(id);
+            }
+            let mut body = object(
+                BODY_IDENTIFIER,
+                STORAGE_MESSAGE_TYPE,
+                tswp::StorageArchive {
+                    kind: Some(tswp::storage_archive::KindType::Body as i32),
+                    text: vec!["a\u{0004}".repeat(n)],
+                    table_section: Some(tswp::ObjectAttributeTable { entries }),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            )?;
+            add_graph_metadata(&mut body, &ids, &[(&[17, 1, 2], &ids)]);
+            *archive.object_mut(BODY_IDENTIFIER).unwrap() = body;
+            let mut messages = vec![RawMessage {
+                type_: TEMPLATE_MESSAGE_TYPE,
+                data: template_payload(&[100], &[101]),
+            }];
+            messages.extend(std::iter::repeat_n(
+                RawMessage {
+                    type_: 8888,
+                    data: Vec::new(),
+                },
+                4 * n,
+            ));
+            let mut template = ArchiveObject::new(60, messages, Default::default())?;
+            add_graph_metadata(
+                &mut template,
+                &[100, 101],
+                &[(&[1], &[100]), (&[2], &[101])],
+            );
+            *archive.object_mut(60).unwrap() = template;
+            archive.objects.retain(|o| !matches!(o.archive_info.identifier,Some(61..=65)));
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&source)?;
+        let regions = package.header_footer_regions()?;
+        assert_eq!(regions.len(), n * 2);
+        for pair in regions.chunks_exact(2) {
+            assert!(std::ptr::eq(pair[0].text(), regions[0].text()));
+            assert!(std::ptr::eq(pair[1].text(), regions[1].text()));
+        }
+    }
+    Ok(())
+}

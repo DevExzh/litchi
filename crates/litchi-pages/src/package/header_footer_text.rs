@@ -1385,9 +1385,11 @@ fn discover_slots(
     };
     let mut records = Vec::new();
     let mut decoded = HashMap::<u64, Arc<str>>::new();
+    let messages = litchi_iwa_core::archive::MessageIndex::default();
+    let mut templates = HashMap::<u64, Vec<(Kind, usize, u64)>>::new();
     for (section_index, section_id) in section_ids.into_iter().enumerate() {
         let (_, section_object) = lookup(section_id, budget)?;
-        let section_payload = unique_message(section_object, SECTION_MESSAGE_TYPE)?;
+        let section_payload = unique_message(&messages, section_object, SECTION_MESSAGE_TYPE)?;
         let archive_limits = source
             .state
             .source
@@ -1431,73 +1433,93 @@ fn discover_slots(
             };
             let template_id = template_ref.identifier().get();
             section_refs.require(template_id, section_field)?;
-            let (_, template_object) = lookup(template_id, budget)?;
-            let template_payload = unique_message(template_object, SECTION_TEMPLATE_MESSAGE_TYPE)?;
-            let template_options = template_decode_options(source, template_payload, budget)?;
-            budget.observe(
-                LimitKind::ScratchBytes,
-                template_payload.len().saturating_mul(2),
-            )?;
-            budget.charge(LimitKind::Allocations, 1)?;
-            let (template_snapshot, template_report) =
-                pages_header_footer_codec::decode_section_template_with_report(
-                    template_payload,
-                    template_options,
-                )
-                .map_err(map_template_error)?;
-            budget.charge_template_report(template_report)?;
-            let declared = Declarations::index(template_object, budget)?;
-            for (kind, references) in [
-                (Kind::Header, template_snapshot.header_identifiers()),
-                (Kind::Footer, template_snapshot.footer_identifiers()),
-            ] {
-                let template_field = match kind {
-                    Kind::Header => 1,
-                    Kind::Footer => 2,
-                };
-                for (slot, storage_id) in references.enumerate() {
-                    declared.require(storage_id, template_field)?;
-                    let (component_index, storage_object) = lookup(storage_id, budget)?;
-                    // Each template must declare its own edge. The object
-                    // index above proves that the target has one physical owner.
-                    let text = if let Some(text) = decoded.get(&storage_id) {
-                        Arc::clone(text)
-                    } else {
-                        budget.charge(LimitKind::ScratchBytes, size_of::<(u64, Arc<str>)>())?;
-                        decoded.try_reserve(1).map_err(|_| Error::Allocation {
-                            amount: decoded.len().saturating_add(1),
-                        })?;
-                        let text = decode_slot_text(
-                            source,
-                            storage_id,
-                            storage_object,
-                            budget,
-                            &mut usage,
-                        )?;
-                        decoded.insert(storage_id, Arc::clone(&text));
-                        text
+            let slots = if let Some(slots) = templates.get(&template_id) {
+                slots
+            } else {
+                let mut slots = Vec::new();
+                let (_, template_object) = lookup(template_id, budget)?;
+                let template_payload =
+                    unique_message(&messages, template_object, SECTION_TEMPLATE_MESSAGE_TYPE)?;
+                let template_options = template_decode_options(source, template_payload, budget)?;
+                budget.observe(
+                    LimitKind::ScratchBytes,
+                    template_payload.len().saturating_mul(2),
+                )?;
+                budget.charge(LimitKind::Allocations, 1)?;
+                let (template_snapshot, template_report) =
+                    pages_header_footer_codec::decode_section_template_with_report(
+                        template_payload,
+                        template_options,
+                    )
+                    .map_err(map_template_error)?;
+                budget.charge_template_report(template_report)?;
+                let declared = Declarations::index(template_object, budget)?;
+                for (kind, references) in [
+                    (Kind::Header, template_snapshot.header_identifiers()),
+                    (Kind::Footer, template_snapshot.footer_identifiers()),
+                ] {
+                    let template_field = match kind {
+                        Kind::Header => 1,
+                        Kind::Footer => 2,
                     };
-                    let public = HeaderFooterSelector::new(
-                        SectionSelector::index(section_index),
-                        template,
-                        kind,
-                        Position::new(slot),
-                    );
-                    budget.charge_discovery_allocation(1)?;
-                    records.try_reserve(1).map_err(|_| Error::Allocation {
-                        amount: records.len().saturating_add(1),
-                    })?;
-                    records.push(SlotRecord {
-                        resolved: ResolvedSelector {
-                            public,
-                            section_id,
-                            template_id,
-                            storage_id,
-                            component_index,
-                        },
-                        text,
-                    });
+                    for (slot, storage_id) in references.enumerate() {
+                        declared.require(storage_id, template_field)?;
+                        budget.charge(LimitKind::ScratchBytes, size_of::<(Kind, usize, u64)>())?;
+                        slots
+                            .try_reserve(1)
+                            .map_err(|_| Error::Allocation { amount: 1 })?;
+                        slots.push((kind, slot, storage_id));
+                    }
                 }
+                templates
+                    .try_reserve(1)
+                    .map_err(|_| Error::Allocation { amount: 1 })?;
+                templates.entry(template_id).or_insert(slots)
+            };
+            for &(kind, slot, storage_id) in slots {
+                let (component_index, storage_object) = lookup(storage_id, budget)?;
+                // Each template must declare its own edge. The object
+                // index above proves that the target has one physical owner.
+                let text = if let Some(text) = decoded.get(&storage_id) {
+                    Arc::clone(text)
+                } else {
+                    budget.charge(LimitKind::ScratchBytes, size_of::<(u64, Arc<str>)>())?;
+                    decoded.try_reserve(1).map_err(|_| Error::Allocation {
+                        amount: decoded.len().saturating_add(1),
+                    })?;
+                    let text = decode_slot_text(
+                        source,
+                        storage_id,
+                        messages
+                            .select(storage_id, &storage_object.messages, &[2001, 2022])
+                            .map_err(|_| Error::Allocation { amount: 1 })?
+                            .candidates(),
+                        budget,
+                        &mut usage,
+                    )?;
+                    decoded.insert(storage_id, Arc::clone(&text));
+                    text
+                };
+                let public = HeaderFooterSelector::new(
+                    SectionSelector::index(section_index),
+                    template,
+                    kind,
+                    Position::new(slot),
+                );
+                budget.charge_discovery_allocation(1)?;
+                records.try_reserve(1).map_err(|_| Error::Allocation {
+                    amount: records.len().saturating_add(1),
+                })?;
+                records.push(SlotRecord {
+                    resolved: ResolvedSelector {
+                        public,
+                        section_id,
+                        template_id,
+                        storage_id,
+                        component_index,
+                    },
+                    text,
+                });
             }
         }
         // A storage used by a header/footer must not simultaneously be owned
@@ -1512,12 +1534,12 @@ fn discover_slots(
 fn decode_slot_text(
     source: &Package,
     storage_id: u64,
-    storage_object: &litchi_iwa_core::ArchiveObject,
+    messages: &[RawMessage],
     budget: &mut TransactionBudget,
     usage: &mut SlotUse<'_>,
 ) -> Result<Arc<str>, Error> {
-    let payload = super::unique_text_payload(&storage_object.messages, nonzero(storage_id)?)
-        .map_err(map_package_error)?;
+    let payload =
+        super::unique_text_payload(messages, nonzero(storage_id)?).map_err(map_package_error)?;
     let limits =
         storage_rewrite_limits(source.state.source.limits()).map_err(|_| Error::InvalidSource)?;
     let residual = residual_storage_limits(limits, budget)?;
@@ -1720,19 +1742,19 @@ fn component_name_for_object(
     found.map(str::to_owned).ok_or(Error::InvalidSource)
 }
 
-fn unique_message(
-    object: &litchi_iwa_core::ArchiveObject,
+fn unique_message<'a>(
+    messages: &litchi_iwa_core::archive::MessageIndex<'a>,
+    object: &'a litchi_iwa_core::ArchiveObject,
     message_type: u32,
-) -> Result<&[u8], Error> {
-    let mut found = None;
-    for message in &object.messages {
-        if message.type_ == message_type {
-            if found.replace(message.data.as_slice()).is_some() {
-                return Err(Error::InvalidSource);
-            }
-        }
-    }
-    found.ok_or(Error::InvalidSource)
+) -> Result<&'a [u8], Error> {
+    let id = object.archive_info.identifier.ok_or(Error::InvalidSource)?;
+    let (_, message) = messages
+        .select(id, &object.messages, &[message_type])
+        .map_err(|_| Error::Allocation { amount: 1 })?
+        .unique()
+        .map_err(|_| Error::InvalidSource)?
+        .ok_or(Error::InvalidSource)?;
+    Ok(&message.data)
 }
 
 // A schema edge requires exactly one aggregate declaration. Field metadata

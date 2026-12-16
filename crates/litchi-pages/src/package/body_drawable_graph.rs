@@ -334,19 +334,23 @@ pub(crate) fn resolve_body(index: &ObjectIndex<'_>, budget: &mut Budget) -> Grap
             amount: entries.len(),
         })?;
     let mut drawables = std::collections::HashSet::new();
+    let mut classifications = HashMap::new();
+    let messages = litchi_iwa_core::archive::MessageIndex::default();
     for (character_index, attachment) in entries {
-        let located = index.get(attachment)?;
-        let Some((attachment_message, message)) =
-            unique_optional_message(located.object, DRAWABLE_ATTACHMENT_MESSAGE_TYPE)?
-        else {
+        budget.work(1)?;
+        let classified = if let Some(&cached) = classifications.get(&attachment) {
+            cached
+        } else {
+            let classified = classify_attachment(index, attachment, &messages, budget)?;
+            classifications
+                .try_reserve(1)
+                .map_err(|_| GraphError::Allocation { amount: 1 })?;
+            classifications.insert(attachment, classified);
+            classified
+        };
+        let Some((attachment_message, drawable)) = classified else {
             continue;
         };
-        validate_message_metadata(located.object, attachment_message)?;
-        let attachment_view = budget.parse(message.data.as_slice(), 2)?;
-        let Some(field) = unique_field(&attachment_view, ATTACHMENT_DRAWABLE_FIELD, 2)? else {
-            continue;
-        };
-        let drawable = parse_reference(field.payload(), budget)?;
         if drawable.get() == ROOT_OBJECT_IDENTIFIER
             || drawable == body
             || drawable == attachment
@@ -362,6 +366,34 @@ pub(crate) fn resolve_body(index: &ObjectIndex<'_>, budget: &mut Budget) -> Grap
         });
     }
     Ok(Body { root, anchors })
+}
+
+fn classify_attachment<'a>(
+    index: &ObjectIndex<'a>,
+    attachment: NonZeroU64,
+    messages: &litchi_iwa_core::archive::MessageIndex<'a>,
+    budget: &mut Budget,
+) -> GraphResult<Option<(usize, NonZeroU64)>> {
+    let object = index.get(attachment)?.object;
+    budget.work(object.messages.len())?;
+    validate_message_table(object)?;
+    let selected = messages
+        .select(
+            attachment.get(),
+            &object.messages,
+            &[DRAWABLE_ATTACHMENT_MESSAGE_TYPE],
+        )
+        .map_err(|_| GraphError::Allocation { amount: 1 })?;
+    let Some((position, message)) = selected.unique().map_err(|_| GraphError::InvalidSource)?
+    else {
+        return Ok(None);
+    };
+    validate_message_metadata(object, position)?;
+    let view = budget.parse(&message.data, 2)?;
+    let Some(field) = unique_field(&view, ATTACHMENT_DRAWABLE_FIELD, 2)? else {
+        return Ok(None);
+    };
+    Ok(Some((position, parse_reference(field.payload(), budget)?)))
 }
 
 /// The document root's drawable z-order object.
@@ -509,16 +541,10 @@ pub(crate) fn unique_field<'a>(
     Ok(found)
 }
 
-/// The single message of `message_type` in `object`, if any, after checking
-/// the object's message table.
-pub(crate) fn unique_optional_message(
-    object: &ArchiveObject,
-    message_type: u32,
-) -> GraphResult<Option<(usize, &RawMessage)>> {
+fn validate_message_table(object: &ArchiveObject) -> GraphResult<()> {
     if object.messages.len() != object.archive_info.message_infos.len() {
         return Err(GraphError::InvalidSource);
     }
-    let mut selected = None;
     for (index, message) in object.messages.iter().enumerate() {
         let info = &object.archive_info.message_infos[index];
         if info.type_ != message.type_
@@ -526,6 +552,19 @@ pub(crate) fn unique_optional_message(
         {
             return Err(GraphError::InvalidSource);
         }
+    }
+    Ok(())
+}
+
+/// The single message of `message_type` in `object`, if any, after checking
+/// the object's message table.
+pub(crate) fn unique_optional_message(
+    object: &ArchiveObject,
+    message_type: u32,
+) -> GraphResult<Option<(usize, &RawMessage)>> {
+    validate_message_table(object)?;
+    let mut selected = None;
+    for (index, message) in object.messages.iter().enumerate() {
         if message.type_ == message_type && selected.replace((index, message)).is_some() {
             return Err(GraphError::InvalidSource);
         }

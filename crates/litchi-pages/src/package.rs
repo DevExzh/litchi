@@ -4412,6 +4412,67 @@ mod tests {
     }
 
     #[test]
+    fn repeated_textual_attachments_share_the_negative_drawable_lookup()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for n in [2048, 4096, 8192] {
+            let reference = |identifier| Reference {
+                identifier,
+                ..Default::default()
+            };
+            let root = tp::DocumentArchive {
+                body_storage: Some(reference(42)),
+                ..Default::default()
+            };
+            let body = tswp::StorageArchive {
+                kind: Some(tswp::storage_archive::KindType::Body as i32),
+                text: vec!["\u{fffc}".repeat(n)],
+                table_attachment: Some(ObjectAttributeTable {
+                    entries: (0..n as u32)
+                        .map(|character_index| ObjectAttribute {
+                            character_index,
+                            object: Some(reference(76)),
+                        })
+                        .collect(),
+                }),
+                ..Default::default()
+            };
+            let mut messages = vec![
+                RawMessage {
+                    type_: 8888,
+                    data: Vec::new()
+                };
+                n
+            ];
+            messages.push(RawMessage {
+                type_: 2004,
+                data: Vec::new(),
+            });
+            let objects = vec![
+                ArchiveObject::new(
+                    1,
+                    vec![RawMessage {
+                        type_: 10000,
+                        data: root.encode_to_vec(),
+                    }],
+                    Default::default(),
+                )?,
+                ArchiveObject::new(
+                    42,
+                    vec![RawMessage {
+                        type_: 2001,
+                        data: body.encode_to_vec(),
+                    }],
+                    Default::default(),
+                )?,
+                ArchiveObject::new(76, messages, Default::default())?,
+            ];
+            let package = Package::from_bytes(&archive_package_bytes(objects, false)?)?;
+            assert!(package.body_attachments()?.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn text_rejects_attachment_entries_without_matching_utf16_markers() -> PackageResult<()> {
         // The attachment points at code unit 10, even if no marker remains.
         for story in ["Story textx", "Story tex😀\u{fffc}"] {
