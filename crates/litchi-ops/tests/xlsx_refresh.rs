@@ -541,6 +541,25 @@ fn scalar_type_tests_intersect_ranges_before_checking_the_value() {
 
 #[test]
 #[cfg(feature = "xls")]
+fn invalid_logarithms_roots_and_inverse_functions_have_excel_error_values() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("E104", "#NUM!"),
+            ("E108", "#NUM!"),
+            ("F156", "#NUM!"),
+            ("E172", "#NUM!"),
+            ("D880", "#NUM!"),
+            ("D888", "#NUM!"),
+            ("H1320", "#NUM!"),
+            ("I1320", "#NUM!"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
 fn dollar_uses_the_current_region_of_an_excel_binary_workbook() {
     use litchi_core::sheet::WorkbookTrait;
 

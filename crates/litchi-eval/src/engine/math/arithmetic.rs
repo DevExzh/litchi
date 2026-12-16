@@ -186,35 +186,59 @@ pub(crate) fn eval_gestep(
     Ok(CellValue::Int(if number >= step { 1 } else { 0 }))
 }
 
-fn eval_unary_math<F>(
+/// Trigonometric and other unary math functions share Excel's handling
+/// of invalid domains and overflow. Convert to an error at the function
+/// boundary so IFERROR and dependent formulas see the same value.
+pub(super) fn eval_unary_math(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
     args: &[Expr],
     name: &str,
-    f: F,
-) -> Result<CellValue>
-where
-    F: Fn(f64) -> f64,
-{
-    if args.len() != 1 {
-        return Ok(CellValue::Error(format!("{} expects 1 argument", name)));
-    }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let n = match to_number(&v) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(format!(
-                "{} on non-numeric value: {:?}",
-                name, v
-            )));
-        },
+    f: impl FnOnce(f64) -> f64,
+) -> Result<CellValue> {
+    let [arg] = args else {
+        return Ok(CellValue::Error(format!("{name} expects 1 argument")));
     };
-    Ok(CellValue::Float(f(n)))
+    let value = evaluate_expression(ctx, current_sheet, arg)?;
+    if matches!(value, CellValue::Error(_)) {
+        return Ok(value);
+    }
+    let Some(number) = to_number(&value) else {
+        return Ok(CellValue::Error(format!(
+            "{name} on non-numeric value: {value:?}"
+        )));
+    };
+    let result = f(number);
+    Ok(if result.is_finite() {
+        CellValue::Float(result)
+    } else {
+        CellValue::Error("#NUM!".into())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spreadsheet_errors_reach_the_calling_expression() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        for (formula, expected) in [
+            ("IFERROR(SQRT(-4),42)", CellValue::Int(42)),
+            ("ISERROR(ACOS(2))", CellValue::Bool(true)),
+            ("LN(0)+2", CellValue::Error("#NUM!".into())),
+            ("EXP(999)", CellValue::Error("#NUM!".into())),
+            ("ATANH(1)", CellValue::Error("#NUM!".into())),
+            ("SQRT(1/0)", CellValue::Error("#DIV/0!".into())),
+        ] {
+            let expr = crate::parser::parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
+        }
+    }
 
     // Helper function to create a simple numeric expression
     fn num_expr(n: f64) -> Expr {
