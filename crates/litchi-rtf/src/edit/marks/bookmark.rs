@@ -104,11 +104,22 @@ struct Name {
     // A consumer using the selected font can see a different spelling.
     document: String,
     formatted: String,
+    // If a token ends inside a multibyte sequence, both strings are
+    // reliable only up to the first high byte of that token.
+    partial: bool,
 }
 
 impl Name {
     fn matches(&self, name: &str) -> bool {
-        self.document == name || self.formatted == name
+        if !self.partial {
+            return self.document == name || self.formatted == name;
+        }
+        // Every supported byte-stream code page is ASCII compatible.
+        // The unresolved high byte cannot complete an ASCII-only suffix.
+        [&self.document, &self.formatted].iter().any(|prefix| {
+            name.strip_prefix(prefix.as_str())
+                .is_some_and(|tail| !tail.is_ascii())
+        })
     }
 
     fn append(&mut self, text: &str) {
@@ -153,14 +164,23 @@ impl Name {
             } else {
                 // The lexer coalesces adjacent hex escapes. Decode the whole
                 // token so a double-byte character is never split into bytes.
-                let decode = |font| {
-                    encoding
-                        .page
-                        .decode_source_run(text, font)
-                        .map_err(|_| uncertain())
-                };
-                name.document.push_str(&decode(None)?);
-                name.formatted.push_str(&decode(font)?);
+                let decode = |font| encoding.page.decode_source_run(text, font);
+                match (decode(None), decode(font)) {
+                    (Ok(document), Ok(formatted)) => {
+                        name.document.push_str(&document);
+                        name.formatted.push_str(&formatted);
+                    },
+                    (Err(crate::Error::MalformedDocument(_)), _)
+                    | (_, Err(crate::Error::MalformedDocument(_))) => {
+                        // Formatting or an empty group can separate DBCS
+                        // bytes. Do not join through unexamined destinations.
+                        let ascii = text.bytes().take_while(u8::is_ascii).count();
+                        name.append(text.split_at(ascii).0);
+                        name.partial = true;
+                        break;
+                    },
+                    (Err(error), _) | (_, Err(error)) => return Err(error.into()),
+                }
             }
         }
         if !units.is_empty() {
@@ -181,6 +201,7 @@ struct Marker<'a> {
     group: &'a Group,
     name: Name,
     projected: bool,
+    undecoded: Option<&'a str>,
     replacement: Replacement<'a>,
 }
 
@@ -221,8 +242,19 @@ impl<'a> Markers<'a> {
                 let name = Name::decode(source, package, group, state)?;
                 // Empty destinations have no event. A table field's marker
                 // can be visible to another reader without a body ordinal.
-                if !name.document.is_empty() {
+                if name.partial || !name.document.is_empty() {
+                    let undecoded = if name.partial {
+                        Some(
+                            source
+                                .input
+                                .get(group.range.clone())
+                                .ok_or_else(uncertain)?,
+                        )
+                    } else {
+                        None
+                    };
                     markers.push(Marker {
+                        undecoded,
                         group,
                         name,
                         projected: group.visible() && !in_cell,
@@ -258,7 +290,11 @@ impl<'a> Markers<'a> {
         let mut selected = None;
         for (i, entry) in package.model().bookmarks().bookmarks().iter().enumerate() {
             let (index, marker) = starts.next().ok_or_else(uncertain)?;
-            if marker.name.document != entry.name {
+            if marker.name.partial {
+                if i == bookmark || !entry.name.starts_with(&marker.name.document) {
+                    return Err(uncertain());
+                }
+            } else if marker.name.document != entry.name {
                 return Err(uncertain());
             }
             if i == bookmark {
@@ -275,6 +311,15 @@ impl<'a> Markers<'a> {
         let mut unmatched = false;
         let mut other = std::collections::BTreeMap::<&str, usize>::new();
         for (i, marker) in self.0.iter().enumerate() {
+            if marker.name.partial {
+                if marker.name.matches(&target.name.document)
+                    || marker.name.matches(&target.name.formatted)
+                    || replacement.is_some_and(|name| marker.name.matches(name))
+                {
+                    return Err(uncertain());
+                }
+                continue;
+            }
             let matches = marker.name.document == target.name.document
                 || marker.name.formatted == target.name.formatted;
             let renamed = replacement.is_some_and(|name| marker.name.matches(name));
@@ -373,13 +418,20 @@ impl<'a> Markers<'a> {
                 Replacement::Rename(name) => (name, name),
                 Replacement::Remove => return None,
             };
-            Some((marker.start(), document, formatted))
+            Some((marker.start(), document, formatted, marker.undecoded))
         });
         let observed = actual.0.iter().filter(|marker| {
             !marks.iter().any(|mark| {
-                matches!(mark, super::Mark::InsertBookmark { name, .. } if name == &marker.name.document)
+                matches!(mark, super::Mark::InsertBookmark { name, .. } if !marker.name.partial && name == &marker.name.document)
             })
-        }).map(|marker| (marker.start(), marker.name.document.as_str(), marker.name.formatted.as_str()));
+        }).map(|marker| {
+            (
+                marker.start(),
+                marker.name.document.as_str(),
+                marker.name.formatted.as_str(),
+                marker.undecoded,
+            )
+        });
         if !expected.eq(observed) {
             return Err(uncertain());
         }

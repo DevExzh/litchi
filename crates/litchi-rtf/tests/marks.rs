@@ -930,3 +930,54 @@ fn simultaneous_bookmark_renames_cannot_introduce_a_duplicate() {
     assert!(matches!(edit.commit(), Err(Error::Refused(_))));
     assert_eq!(bytes(&package), input);
 }
+
+#[test]
+fn an_unrelated_split_dbcs_name_is_preserved_in_either_order() {
+    for (page, split) in [
+        (932, r"N\'82{}\'a0"),
+        (932, r"N\'82{\b \'a0}"),
+        (936, r"N\'b9\b0 \'fa"),
+        (950, r"N{\'a8}{\'d3}"),
+        (949, r"N\'b0{\*\vendor keep}\'a1"),
+    ] {
+        let neighbor = format!(r"{{\*\bkmkstart {split}}}CD{{\*\bkmkend {split}}}");
+        let target = r"{\*\bkmkstart A}AB{\*\bkmkend A}";
+        for (left, right, index) in [
+            (target, neighbor.as_str(), 0),
+            (neighbor.as_str(), target, 1),
+        ] {
+            let input =
+                format!(r"{{\rtf1\ansi\ansicpg{page}\pard Start {left} Tail {right} End\par}}");
+            let source = Package::parse(&input).unwrap();
+            let mut edit = source.edit();
+            edit.rename_bookmark(index, "Next").unwrap();
+            let result = edit.commit().unwrap();
+            assert_eq!(
+                bytes(result.package()),
+                input.replace(target, r"{\*\bkmkstart Next}AB{\*\bkmkend Next}")
+            );
+            assert_eq!(
+                bytes(
+                    &result
+                        .package()
+                        .apply(&result.patch().inverse())
+                        .unwrap()
+                        .into_package()
+                ),
+                input
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unresolved_dbcs_name_must_not_alias_an_edited_endpoint() {
+    let input = r"{\rtf1\ansi\ansicpg932\pard {\*\bkmkstart A}AB{\*\bkmkend A} Tail {\*\bkmkstart N\'82{}\'a0}CD{\*\bkmkend N\'82{}\'a0} End\par}";
+    let package = Package::parse(input).unwrap();
+    for (index, name) in [(0, "Nあ"), (1, "Other")] {
+        let mut edit = package.edit();
+        edit.rename_bookmark(index, name).unwrap();
+        assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+        assert_eq!(bytes(&package), input);
+    }
+}
