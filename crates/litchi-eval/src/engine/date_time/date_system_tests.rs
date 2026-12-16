@@ -129,3 +129,27 @@ fn invalid_calendar_arguments_do_not_overflow_date_arithmetic() {
         assert_eq!(value(&engine, formula), 0.0, "{formula}");
     }
 }
+
+#[test]
+fn formatted_clock_and_date_text_can_feed_other_formulas() {
+    for system in [false, true] {
+        let engine = TestEngine::new().with_date_system(system);
+        let date = if system { 42021.0 } else { 43483.0 };
+        for (formula, expected) in [
+            (r#""15:43:09"+0"#, 56589.0 / 86400.0),
+            (r#""3:43 PM"+0"#, 56580.0 / 86400.0),
+            (r#"TEXT("15:43:09","H:MM:ss AM/PM")+0"#, 56589.0 / 86400.0),
+            (r#""01/18/2019"+0"#, date),
+            (r#""18-Jan-2019"+0"#, date),
+            (r#""18 Jan 2019"+0"#, date),
+            (r#"IFERROR("15.43.09"+0, -1)"#, -1.0),
+            (r#"IFERROR("18/01/2019"+0, -1)"#, -1.0),
+        ] {
+            assert_eq!(
+                value(&engine, formula),
+                expected,
+                "{formula} date1904={system}"
+            );
+        }
+    }
+}

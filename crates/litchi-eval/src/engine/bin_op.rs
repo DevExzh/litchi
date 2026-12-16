@@ -3,7 +3,12 @@ use litchi_core::sheet::CellValue;
 use super::super::parser::BinaryOp;
 use super::{to_number, to_text};
 
-pub(crate) fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue {
+pub(crate) fn eval_binary_op(
+    op: BinaryOp,
+    left: CellValue,
+    right: CellValue,
+    date1904: bool,
+) -> CellValue {
     // A spreadsheet error operand propagates, the left one first.
     if let CellValue::Error(error) = &left {
         return CellValue::Error(error.clone());
@@ -13,7 +18,8 @@ pub(crate) fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) ->
     }
     match op {
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
-            let (Some(ln), Some(rn)) = (arithmetic(&left), arithmetic(&right)) else {
+            let (Some(ln), Some(rn)) = (arithmetic(&left, date1904), arithmetic(&right, date1904))
+            else {
                 return CellValue::Error("#VALUE!".to_string());
             };
 
@@ -44,12 +50,17 @@ pub(crate) fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) ->
 }
 
 /// An arithmetic operand as Excel coerces it: a blank is 0, a boolean 1 or
-/// 0, and text only when it spells a number.
-fn arithmetic(value: &CellValue) -> Option<f64> {
+/// 0, and recognized numeric, time and date text become numbers.
+fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
     match value {
         CellValue::Empty => Some(0.0),
         CellValue::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-        CellValue::String(text) => text.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+        CellValue::String(text) => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .or_else(|| super::date_time::serial_from_text(text, date1904)),
         other => to_number(other),
     }
 }
@@ -124,9 +135,12 @@ fn eval_comparison(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::parser::BinaryOp;
     use litchi_core::sheet::CellValue;
+
+    fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue {
+        super::eval_binary_op(op, left, right, false)
+    }
 
     #[test]
     fn excel_coercion_and_ordering() {

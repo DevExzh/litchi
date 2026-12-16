@@ -13,6 +13,7 @@ pub(crate) use components::{
 pub(crate) use constructors::{eval_date, eval_datevalue, eval_time, eval_timevalue};
 pub(crate) use current::{eval_now, eval_today};
 pub(crate) use differences::{eval_datedif, eval_days, eval_days360, eval_yearfrac};
+pub(super) use helpers::serial_from_text;
 pub(crate) use offsets::{eval_edate, eval_eomonth};
 pub(crate) use week::{eval_isoweeknum, eval_weekday, eval_weeknum};
 pub(crate) use workdays::{

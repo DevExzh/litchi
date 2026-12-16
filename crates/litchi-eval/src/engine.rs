@@ -225,7 +225,10 @@ pub(crate) fn evaluate_expression(
         Expr::Binary { op, left, right } => {
             let left_val = evaluate_expression(ctx, current_sheet, left)?;
             let right_val = evaluate_expression(ctx, current_sheet, right)?;
-            bin_op::eval_binary_op(*op, left_val, right_val)
+            let date1904 = (matches!(left_val, CellValue::String(_))
+                || matches!(right_val, CellValue::String(_)))
+                && ctx.is_1904_date_system();
+            bin_op::eval_binary_op(*op, left_val, right_val, date1904)
         },
         Expr::FunctionCall { name, args } => {
             dispatch::eval_function(ctx, current_sheet, name, args)?

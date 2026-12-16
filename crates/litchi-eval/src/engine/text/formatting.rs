@@ -172,6 +172,11 @@ pub(crate) fn eval_text(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     let value = match value {
         CellValue::Empty => CellValue::Int(0),
         CellValue::Error(_) => return Ok(value),
+        CellValue::String(ref text) if !format_text.contains('@') => {
+            crate::engine::date_time::serial_from_text(text, ctx.is_1904_date_system())
+                .map(CellValue::DateTime)
+                .unwrap_or(value)
+        },
         CellValue::Bool(_) | CellValue::Formula { .. } => {
             return Ok(CellValue::Error("#VALUE!".into()));
         },

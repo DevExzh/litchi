@@ -99,23 +99,31 @@ pub(super) fn make_date_serial(year: f64, month: f64, day: f64, date1904: bool) 
 }
 
 pub(super) fn parse_date_string(s: &str) -> Option<NaiveDate> {
-    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        return Some(d);
-    }
-    if let Ok(d) = NaiveDate::parse_from_str(s, "%m/%d/%Y") {
-        return Some(d);
-    }
-    None
+    ["%Y-%m-%d", "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y"]
+        .iter()
+        .find_map(|fmt| NaiveDate::parse_from_str(s, fmt).ok())
 }
 
 pub(super) fn parse_time_string(s: &str) -> Option<NaiveTime> {
-    if let Ok(t) = NaiveTime::parse_from_str(s, "%H:%M:%S") {
-        return Some(t);
+    ["%H:%M:%S", "%H:%M", "%I:%M:%S %p", "%I:%M %p"]
+        .iter()
+        .find_map(|fmt| NaiveTime::parse_from_str(s, fmt).ok())
+}
+
+/// A time or a date produced by TEXT can feed another calculation.
+/// Keep time values fractional and respect the workbook epoch for dates.
+pub(crate) fn serial_from_text(text: &str, date1904: bool) -> Option<f64> {
+    let text = text.trim();
+    if text.contains(':') {
+        let time = parse_time_string(text)?;
+        return Some(f64::from(time.num_seconds_from_midnight()) / SECONDS_PER_DAY);
     }
-    if let Ok(t) = NaiveTime::parse_from_str(s, "%H:%M") {
-        return Some(t);
+    if !text.contains(['-', '/', ' ']) {
+        return None;
     }
-    None
+    let date = parse_date_string(text)?;
+    let serial = calendar_serial(date, date1904);
+    valid_serial(serial, date1904).then_some(serial)
 }
 
 pub(super) fn parse_datetime_string(s: &str) -> Option<NaiveDateTime> {

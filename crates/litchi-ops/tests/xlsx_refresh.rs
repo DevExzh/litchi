@@ -376,6 +376,27 @@ fn near_boundary_totals_choose_the_correct_conditional_result() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn date_and_time_text_coercion_matches_saved_excel_results() {
+    assert_legacy_cache_values(
+        "ole/xls/DateTimeToNumberTestCases.xls",
+        "DateTime",
+        &[
+            ("B5", "0.6549652777777778"),
+            ("B6", "0.6548611111111111"),
+            ("B9", "#VALUE!"),
+            ("B11", "0.6548611111111111"),
+            ("B12", "0.6549652777777778"),
+            ("F12", "3:43:09 PM"),
+            ("B18", "#VALUE!"),
+            ("B19", "43483"),
+            ("B20", "43483"),
+            ("B21", "43483"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {
