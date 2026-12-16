@@ -1956,6 +1956,24 @@ fn unsupported_warn_failures_name_the_skipped_properties() {
     );
 }
 
+#[test]
+fn recalculate_uses_the_full_tab_catalog_when_a_chart_precedes_the_worksheets() {
+    for extension in ["xls", "xlsb", "xlsx"] {
+        let file = fixture(&format!(
+            "microsoft-office/excel/excel-values-formulas-chart.{extension}"
+        ));
+        let report = expect(0, ["recalculate", arg(&file), "--all", "--json"]).json();
+        let cells = report["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 16);
+        assert_eq!(cells[0]["path"], "/Sheet1/D2", "{extension}");
+        assert_eq!(cells[14]["path"], "/Sheet2/B3", "{extension}");
+        assert_eq!(cells[15]["path"], "/Sheet2/B4", "{extension}");
+        let text = expect(0, ["recalculate", arg(&file), "--all"]).stdout;
+        assert!(text.contains(" /Sheet1/D2 ="), "{extension}");
+        assert!(text.contains(" /Sheet2/B4 ="), "{extension}");
+    }
+}
+
 /// `import`, `evaluate` and `recalculate`.
 #[test]
 fn import_evaluate_and_recalculate() {

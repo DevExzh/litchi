@@ -395,9 +395,17 @@ impl fmt::Debug for Formula {
 #[derive(Clone, Default)]
 pub struct Report {
     formulas: Vec<Formula>,
+    sheet_names: Vec<String>,
 }
 
 impl Report {
+    /// Tab names in the order used by [`Formula::sheet`]. This includes
+    /// chart sheets and other tabs without worksheet cells.
+    #[must_use]
+    pub fn sheet_names(&self) -> &[String] {
+        &self.sheet_names
+    }
+
     /// Every formula cell.
     #[must_use]
     pub fn formulas(&self) -> &[Formula] {
@@ -627,6 +635,7 @@ impl File {
                 });
             }
         }
+        report.sheet_names = grid.names;
         Ok(report)
     }
 }
@@ -642,16 +651,6 @@ fn sheet_catalog(file: &File) -> Result<Vec<(String, bool)>> {
         File::Signed(signed) => sheet_catalog(signed.file()),
         _ => Err(not_a_workbook(file)),
     }
-}
-
-/// Physical tab names for reports and native cache writes. The public family
-/// worksheet view filters non-worksheets in XLS/XLSB and cannot index these
-/// operations' physical tab selectors.
-pub(crate) fn sheet_names(file: &File) -> Result<Vec<String>> {
-    Ok(sheet_catalog(file)?
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect())
 }
 
 fn is_depth(error: &crate::Error) -> bool {

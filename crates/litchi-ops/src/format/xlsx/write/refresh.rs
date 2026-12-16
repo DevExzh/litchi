@@ -25,10 +25,10 @@ pub(crate) fn refresh(
 ) -> Result<(Option<Commit>, Summary)> {
     if !options.writes_cache() {
         let report = file.recalculate(options.calc_options())?;
-        return Ok((None, workbook_summary(file, &report, false)?));
+        return Ok((None, workbook_summary(&report)));
     }
     let report = file.recalculate_with_array_filter(options.calc_options(), Some(scalar_inputs))?;
-    let names = crate::calc::sheet_names(file)?;
+    let names = report.sheet_names();
     handle.check_source()?;
     let result = (|| {
         let source = handle.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
@@ -51,12 +51,12 @@ pub(crate) fn refresh(
                 let (Some(worksheet), true, Some(computed)) =
                     (worksheet.as_mut(), stale, formula.computed())
                 else {
-                    fields.push(formula_report(&names, formula, false));
+                    fields.push(formula_report(names, formula, false));
                     continue;
                 };
                 let Some(value) = cache_value(computed) else {
                     fields.push(
-                        formula_report(&names, formula, false)
+                        formula_report(names, formula, false)
                             .with_status(Status::Unsupported, "the result cannot be stored"),
                     );
                     continue;
@@ -83,7 +83,7 @@ pub(crate) fn refresh(
                 match worksheet.set_cached(address.as_str(), value) {
                     Ok(_) => {},
                     Err(error) if cache_target_is_unsupported(&error) => {
-                        fields.push(formula_report(&names, formula, false).with_status(
+                        fields.push(formula_report(names, formula, false).with_status(
                             Status::Unsupported,
                             "the formula has no independently writable cell result",
                         ));
@@ -93,7 +93,7 @@ pub(crate) fn refresh(
                 }
                 writes = next_writes;
                 staged = next_staged;
-                fields.push(formula_report(&names, formula, true));
+                fields.push(formula_report(names, formula, true));
             }
         }
         let summary = Summary {
