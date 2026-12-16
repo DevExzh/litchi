@@ -85,7 +85,7 @@ pub(crate) mod soundtrack_physical;
 pub(crate) mod soundtrack_settings;
 mod structure;
 
-use self::drawable_projection::{Drawable, Drawables};
+use self::drawable_projection::{Drawable, Drawables, GroupText};
 use std::fmt;
 use std::fs::{Metadata, OpenOptions as FsOpenOptions};
 use std::io::{Read, Write};
@@ -1577,35 +1577,32 @@ impl Package {
                         builder.push_text(text.to_owned());
                     }
                 },
-                Drawable::Group(children) => {
+                Drawable::Group(_) => {
                     builder.start_group(drawable_index);
-                    let mut pending: Vec<_> = children.iter().rev().copied().collect();
-                    while let Some(id) = pending.pop() {
-                        let child = drawables.get(id)?;
-                        match child {
-                            Drawable::Group(children) => {
-                                pending.extend(children.iter().rev().copied())
-                            },
-                            Drawable::Table => {
-                                if let Some(text) = text.table(id) {
-                                    budget.charge_text(text.len(), path)?;
-                                    budget.charge_fragments(1, path)?;
-                                    budget.text_storages = checked_semantic_charge(
-                                        budget.text_storages,
-                                        1,
-                                        SemanticLimitKind::TextStorages,
-                                        budget.limits.max_text_storages(),
-                                        path,
-                                    )?;
-                                    builder.push_text_storage(Storage::from_text(text.to_owned()));
+                    for item in drawables.group(drawable_identifier)? {
+                        match *item {
+                            GroupText::Table(id) => {
+                                if let Some(value) = text.table(id) {
+                                    budget.charge_storage(value.len(), 1, path)?;
+                                    builder.push_text_storage(Storage::from_text(value.to_owned()));
                                 }
                             },
-                            _ => {
-                                if let Some(storage) =
-                                    self.drawable_storage(child, false, text, budget, path)?
-                                    && !storage.is_empty()
-                                {
-                                    builder.push_text_storage(storage);
+                            GroupText::Storage { id, occurrences } => {
+                                let storage = text.storage(self, id, budget, path)?;
+                                for _ in 1..occurrences {
+                                    budget.charge_storage(
+                                        storage.len(),
+                                        storage.runs().len(),
+                                        path,
+                                    )?;
+                                }
+                                if !storage.is_empty() {
+                                    builder
+                                        .try_repeat_text_storage(storage, occurrences)
+                                        .map_err(|_| ReadError::Allocation {
+                                            resource: "Keynote group text",
+                                            amount: occurrences,
+                                        })?;
                                 }
                             },
                         }
@@ -1703,7 +1700,6 @@ impl Package {
             Drawable::Shape(payload) => {
                 decode_shape_storage_reference(payload, self.semantic_wire_limits()?, path)?
             },
-            Drawable::GroupedShape(storage) => *storage,
             _ => None,
         };
         let Some(reference) = storage_reference else {
@@ -1714,9 +1710,7 @@ impl Package {
             }
             return Ok(None);
         };
-        if !matches!(drawable, Drawable::GroupedShape(_)) {
-            budget.charge_references(1, path)?;
-        }
+        budget.charge_references(1, path)?;
         text.storage(self, reference, budget, path).map(Some)
     }
 
@@ -1951,7 +1945,7 @@ impl SlideText {
         path: SemanticPath,
     ) -> ReadResult<Storage> {
         if let Some(value) = self.storages.get(&id) {
-            budget.charge_storage(value, path)?;
+            budget.charge_storage(value.len(), value.runs().len(), path)?;
             return Ok(value.clone());
         }
         let object = package.required_object(id, "Keynote text storage")?;
@@ -2036,7 +2030,12 @@ impl SemanticBudget {
             .saturating_sub(self.text_storages)
     }
 
-    fn charge_storage(&mut self, storage: &Storage, path: SemanticPath) -> ReadResult<()> {
+    fn charge_storage(
+        &mut self,
+        bytes: usize,
+        fragments: usize,
+        path: SemanticPath,
+    ) -> ReadResult<()> {
         self.text_storages = checked_semantic_charge(
             self.text_storages,
             1,
@@ -2044,8 +2043,8 @@ impl SemanticBudget {
             self.limits.max_text_storages(),
             path,
         )?;
-        self.charge_fragments(storage.runs().len(), path)?;
-        self.charge_text(storage.len(), path)
+        self.charge_fragments(fragments, path)?;
+        self.charge_text(bytes, path)
     }
 
     fn decode_storage(

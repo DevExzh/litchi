@@ -26,6 +26,14 @@ pub(super) enum Drawable<'a> {
     Other,
 }
 
+// In a group the slide model exposes the ordered text, not child IDs.
+// Keep adjacent uses of one storage compact until rendering, after checking
+// the owner and declarations of every individual shape.
+pub(super) enum GroupText {
+    Storage { id: u64, occurrences: usize },
+    Table(u64),
+}
+
 struct Slide {
     owned: Vec<u64>,
     references: usize,
@@ -35,6 +43,7 @@ struct Slide {
 pub(super) struct Drawables<'a> {
     slides: HashMap<u64, Slide>,
     objects: HashMap<u64, Drawable<'a>>,
+    groups: HashMap<u64, Vec<GroupText>>,
     pub(super) tables: Vec<(u64, u64)>,
 }
 
@@ -56,6 +65,7 @@ impl<'a> Drawables<'a> {
         budget: &mut SemanticBudget,
     ) -> ReadResult<Self> {
         let mut graph = Self::default();
+        let mut seen = HashSet::new();
         let limits = package.semantic_wire_limits()?;
         for (index, record) in records.iter().enumerate() {
             let id = record.slide_identifier;
@@ -88,36 +98,28 @@ impl<'a> Drawables<'a> {
             }
             let mut has_group = false;
             let previous_table_count = graph.tables.len();
-            let mut pending = Vec::new();
-            pending
-                .try_reserve(owned.len())
-                .map_err(|_| allocation(owned.len()))?;
-            pending.extend(owned.iter().rev().map(|&child| (id, child)));
-            while let Some((parent, child)) = pending.pop() {
-                // An identity has only one owner. This also stops cycles and
-                // cross-group duplicates before re-inspecting any payload.
-                if child == id || graph.objects.contains_key(&child) {
+            for &child in &owned {
+                let object = claim(package, &mut seen, id, child)?;
+                let mut kind = classify(object, id, false, limits, budget, path)?;
+                let in_order = ordered.remove(&child);
+                if !in_order && matches!(kind, Drawable::Table | Drawable::Group(_)) {
                     return Err(invalid());
                 }
-                let object = package.required_object(child, "Keynote drawable")?;
-                let kind = classify(object, parent, parent != id, limits, budget, path)?;
-                if parent == id {
-                    let in_order = ordered.remove(&child);
-                    if !in_order && matches!(kind, Drawable::Table | Drawable::Group(_)) {
-                        return Err(invalid());
-                    }
-                }
-                match &kind {
+                match &mut kind {
                     Drawable::Table => {
                         graph.tables.try_reserve(1).map_err(|_| allocation(1))?;
-                        graph.tables.push((parent, child));
+                        graph.tables.push((id, child));
                     },
                     Drawable::Group(children) => {
                         has_group = true;
-                        pending
-                            .try_reserve(children.len())
-                            .map_err(|_| allocation(children.len()))?;
-                        pending.extend(children.iter().rev().map(|&id| (child, id)));
+                        graph.read_group(
+                            package,
+                            &mut seen,
+                            child,
+                            std::mem::take(children),
+                            budget,
+                            path,
+                        )?;
                     },
                     _ => {},
                 }
@@ -146,6 +148,68 @@ impl<'a> Drawables<'a> {
         Ok(graph)
     }
 
+    fn read_group(
+        &mut self,
+        package: &'a Package,
+        seen: &mut HashSet<u64>,
+        root: u64,
+        children: Vec<u64>,
+        budget: &mut SemanticBudget,
+        path: SemanticPath,
+    ) -> ReadResult<()> {
+        let limits = package.semantic_wire_limits()?;
+        let mut stack = vec![(root, children.into_iter())];
+        let mut items = Vec::new();
+        while let Some((parent, children)) = stack.last_mut() {
+            let Some(child) = children.next() else {
+                stack.pop();
+                continue;
+            };
+            let object = claim(package, seen, *parent, child)?;
+            let storage = match classify(object, *parent, true, limits, budget, path)? {
+                Drawable::Group(children) => {
+                    stack.try_reserve(1).map_err(|_| allocation(1))?;
+                    stack.push((child, children.into_iter()));
+                    continue;
+                },
+                Drawable::Table => {
+                    self.tables.try_reserve(1).map_err(|_| allocation(1))?;
+                    self.tables.push((*parent, child));
+                    items.try_reserve(1).map_err(|_| allocation(1))?;
+                    items.push(GroupText::Table(child));
+                    continue;
+                },
+                Drawable::GroupedShape(id) => id,
+                Drawable::Placeholder(payload) => {
+                    let id = super::decode_placeholder_storage_reference(payload, limits, path)?;
+                    budget.charge_references(usize::from(id.is_some()), path)?;
+                    id
+                },
+                _ => None,
+            };
+            if let Some(id) = storage {
+                if let Some(GroupText::Storage {
+                    id: previous,
+                    occurrences,
+                }) = items.last_mut()
+                    && *previous == id
+                {
+                    *occurrences += 1;
+                } else {
+                    items.try_reserve(1).map_err(|_| allocation(1))?;
+                    items.push(GroupText::Storage { id, occurrences: 1 });
+                }
+            }
+        }
+        self.groups.try_reserve(1).map_err(|_| allocation(1))?;
+        self.groups.insert(root, items);
+        Ok(())
+    }
+
+    pub(super) fn group(&self, id: u64) -> ReadResult<&[GroupText]> {
+        self.groups.get(&id).map(Vec::as_slice).ok_or_else(invalid)
+    }
+
     pub(super) fn owned(&self, id: u64) -> ReadResult<&[u64]> {
         self.slides
             .get(&id)
@@ -162,6 +226,21 @@ impl<'a> Drawables<'a> {
     pub(super) fn placeholder(&self, id: u64) -> Option<&Drawable<'a>> {
         self.objects.get(&id)
     }
+}
+
+// The visited set includes non-text objects. Repeated or cyclic edges
+// fail before a second message scan, even across different groups.
+fn claim<'a>(
+    package: &'a Package,
+    seen: &mut HashSet<u64>,
+    parent: u64,
+    id: u64,
+) -> ReadResult<&'a ArchiveObject> {
+    seen.try_reserve(1).map_err(|_| allocation(1))?;
+    if parent == id || !seen.insert(id) {
+        return Err(invalid());
+    }
+    package.required_object(id, "Keynote drawable")
 }
 
 fn metadata(object: &ArchiveObject, kind: u32) -> ReadResult<&MessageInfo> {
@@ -254,6 +333,9 @@ fn validate_aggregate(
     // The aggregate may include unrelated roles, but each declared
     // child must occur exactly once.
     budget.charge_references(info.object_references.len(), path)?;
+    if info.object_references == owned {
+        return Ok(());
+    }
     let mut counts = HashMap::new();
     counts
         .try_reserve(owned.len())
@@ -440,6 +522,17 @@ fn grouped_shape(
 pub(super) fn local_reference(source: &[u8], limits: WireLimits) -> litchi_iwa_common::Result<u64> {
     let invalid =
         || litchi_iwa_common::Error::InvalidFormat("invalid Keynote local reference".into());
+    // A canonical one-field reference has no optional or unknown fields.
+    if let Some(payload) = source.strip_prefix(&[8])
+        && let Ok((id, width)) = decode_varint_from_bytes(payload)
+        && width == payload.len()
+        && width == litchi_iwa_common::varint::encoded_len(id)
+        && id != 0
+        && source.len() <= limits.max_input_bytes()
+        && source.len() <= limits.max_rewrite_work()
+    {
+        return Ok(id);
+    }
     let raw = RawWireLimits::new(
         limits.max_input_bytes(),
         limits.max_fields(),

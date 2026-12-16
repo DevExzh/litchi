@@ -375,6 +375,17 @@ impl Builder {
         }
     }
 
+    pub(crate) fn try_repeat_text_storage(
+        &mut self,
+        storage: Storage,
+        count: usize,
+    ) -> Result<(), TryReserveError> {
+        self.text_storages.try_reserve(count)?;
+        self.text_storages
+            .extend(std::iter::repeat_n(storage, count));
+        Ok(())
+    }
+
     /// Append one rich-text storage.
     pub fn push_text_storage(&mut self, storage: Storage) {
         self.text_storages.push(storage);
