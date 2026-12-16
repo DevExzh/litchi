@@ -10,17 +10,14 @@ pub(crate) fn eval_average(
 ) -> Result<CellValue> {
     let mut total = 0.0f64;
     let mut count = 0u64;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if let Some(n) = to_number(v) {
-                total += n;
-                count += 1;
-            }
-            Ok(())
-        })?;
+    if let Some(error) = super::sum::for_each_number(ctx, current_sheet, args, |n| {
+        total += n;
+        count += 1;
+    })? {
+        return Ok(error);
     }
     if count == 0 {
-        return Ok(CellValue::Error("AVERAGE of empty set".to_string()));
+        return Ok(CellValue::Error("#DIV/0!".to_string()));
     }
     Ok(CellValue::Float(total / count as f64))
 }

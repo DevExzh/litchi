@@ -320,6 +320,32 @@ fn calendar_refresh_respects_early_excel_serial_dates() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn aggregate_cache_refresh_distinguishes_direct_inputs_and_paired_ranges() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("D1120", "2136"),
+            ("E1120", "0"),
+            ("G1120", "#DIV/0!"),
+            ("J940", "-100"),
+            ("E180", "#DIV/0!"),
+            ("G180", "1.3333333333333333"),
+            ("K1368", "#REF!"),
+            ("M1372", "2"),
+            ("N1372", "29"),
+            ("E1376", "#DIV/0!"),
+            ("J1376", "#N/A"),
+            ("M1376", "#REF!"),
+            ("H1380", "2.21"),
+            ("H1384", "#N/A"),
+            ("J1384", "#DIV/0!"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

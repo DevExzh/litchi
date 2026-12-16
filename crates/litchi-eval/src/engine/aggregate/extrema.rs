@@ -3,38 +3,22 @@ use std::result::Result as StdResult;
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, for_each_value_in_expr, to_number};
+use super::super::{EvalCtx, for_each_value_in_expr};
 
 pub(crate) fn eval_min(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     let mut min_val: Option<f64> = None;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if let Some(n) = to_number(v) {
-                min_val = Some(match min_val {
-                    Some(cur) => cur.min(n),
-                    None => n,
-                });
-            }
-            Ok(())
-        })?;
-    }
-    Ok(CellValue::Float(min_val.unwrap_or(0.0)))
+    let error = super::sum::for_each_number(ctx, current_sheet, args, |n| {
+        min_val = Some(min_val.map_or(n, |current| current.min(n)));
+    })?;
+    Ok(error.unwrap_or(CellValue::Float(min_val.unwrap_or(0.0))))
 }
 
 pub(crate) fn eval_max(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     let mut max_val: Option<f64> = None;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if let Some(n) = to_number(v) {
-                max_val = Some(match max_val {
-                    Some(cur) => cur.max(n),
-                    None => n,
-                });
-            }
-            Ok(())
-        })?;
-    }
-    Ok(CellValue::Float(max_val.unwrap_or(0.0)))
+    let error = super::sum::for_each_number(ctx, current_sheet, args, |n| {
+        max_val = Some(max_val.map_or(n, |current| current.max(n)));
+    })?;
+    Ok(error.unwrap_or(CellValue::Float(max_val.unwrap_or(0.0))))
 }
 
 pub(crate) fn eval_mina(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {

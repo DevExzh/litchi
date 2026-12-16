@@ -3,18 +3,23 @@ use litchi_core::sheet::{CellValue, Result};
 
 use super::super::{EvalCtx, flatten_range_expr, for_each_value_in_expr, to_number};
 
-pub(crate) fn eval_sum(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    let mut total = 0.0f64;
+/// Aggregates coerce numeric text and booleans supplied directly. Text,
+/// booleans and blanks in cell references are skipped. Return the first
+/// spreadsheet error separately from an evaluation failure.
+pub(crate) fn for_each_number(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    mut visit: impl FnMut(f64),
+) -> Result<Option<CellValue>> {
     for arg in args {
-        // SUM ignores text and booleans in referenced cells. Direct arguments
-        // are coerced to numbers. An error must reach the enclosing formula.
         let direct = !matches!(arg, Expr::Reference { .. } | Expr::Range(_) | Expr::Name(_));
         let mut error = None;
         for_each_value_in_expr(ctx, current_sheet, arg, |v| {
             if error.is_none() {
                 match v {
                     CellValue::Error(_) => error = Some(v.clone()),
-                    CellValue::Bool(value) if direct => total += f64::from(*value),
+                    CellValue::Bool(value) if direct => visit(f64::from(*value)),
                     CellValue::String(value) if direct => {
                         let text = value.trim();
                         let (value, divisor) = text
@@ -23,21 +28,31 @@ pub(crate) fn eval_sum(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
                         if let Ok(n) = value.parse::<f64>()
                             && n.is_finite()
                         {
-                            total += n / divisor;
+                            visit(n / divisor);
                         } else {
                             error = Some(CellValue::Error("#VALUE!".to_owned()));
                         }
                     },
-                    _ => total += to_number(v).unwrap_or(0.0),
+                    _ => {
+                        if let Some(value) = to_number(v) {
+                            visit(value);
+                        }
+                    },
                 }
             }
             Ok(())
         })?;
         if let Some(error) = error {
-            return Ok(error);
+            return Ok(Some(error));
         }
     }
-    Ok(CellValue::Float(total))
+    Ok(None)
+}
+
+pub(crate) fn eval_sum(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    let mut total = 0.0;
+    let error = for_each_number(ctx, current_sheet, args, |n| total += n)?;
+    Ok(error.unwrap_or(CellValue::Float(total)))
 }
 
 pub(crate) fn eval_product(
@@ -45,22 +60,11 @@ pub(crate) fn eval_product(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    let mut product = 1.0f64;
-    let mut found_numeric = false;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if let Some(n) = to_number(v) {
-                product *= n;
-                found_numeric = true;
-            }
-            Ok(())
-        })?;
-    }
-    if !found_numeric {
-        Ok(CellValue::Float(0.0))
-    } else {
-        Ok(CellValue::Float(product))
-    }
+    let mut product = None;
+    let error = for_each_number(ctx, current_sheet, args, |n| {
+        product = Some(product.unwrap_or(1.0) * n);
+    })?;
+    Ok(error.unwrap_or(CellValue::Float(product.unwrap_or(0.0))))
 }
 
 pub(crate) fn eval_sumproduct(
@@ -93,6 +97,9 @@ pub(crate) fn eval_sumproduct(
         let mut product = 1.0;
         for arg in &flattened_args {
             let val = &arg.values[i];
+            if matches!(val, CellValue::Error(_)) {
+                return Ok(val.clone());
+            }
             let n = to_number(val).unwrap_or(0.0);
             product *= n;
         }
@@ -109,7 +116,7 @@ mod tests {
     use crate::parser::Expr;
 
     #[test]
-    fn sum_coerces_direct_values_and_propagates_errors_in_references() {
+    fn aggregates_coerce_direct_values_and_propagate_errors_in_references() {
         use crate::{engine::evaluate_expression, parser::parse_expression};
 
         let engine = TestEngine::new();
@@ -121,6 +128,20 @@ mod tests {
             (r#"SUM("12.5%",1)"#, CellValue::Float(1.125)),
             ("SUM(A1:A3)", CellValue::Error("#N/A".to_owned())),
             ("SUM(1/0)", CellValue::Error("#DIV/0!".to_owned())),
+            (r#"PRODUCT("2",3,A1:A2)"#, CellValue::Float(6.0)),
+            (r#"AVERAGE("2",TRUE,A1:A2)"#, CellValue::Float(1.5)),
+            (r#"MAX("-1",-2,A1:A2)"#, CellValue::Float(-1.0)),
+            (r#"MIN("9",10,A1:A2)"#, CellValue::Float(9.0)),
+            (r#"SUMSQ("3",TRUE,A1:A2)"#, CellValue::Float(10.0)),
+            ("PRODUCT(0,A3)", CellValue::Error("#N/A".to_owned())),
+            (
+                "SUMPRODUCT(A1:A3,A1:A3)",
+                CellValue::Error("#N/A".to_owned()),
+            ),
+            ("AVERAGE(A1:A3)", CellValue::Error("#N/A".to_owned())),
+            ("MIN(A3,0)", CellValue::Error("#N/A".to_owned())),
+            ("MAX(0,A3)", CellValue::Error("#N/A".to_owned())),
+            ("SUMSQ(A1:A3)", CellValue::Error("#N/A".to_owned())),
             (r#"SUM("none")"#, CellValue::Error("#VALUE!".to_owned())),
         ] {
             let expr = parse_expression("Sheet1", text).unwrap();

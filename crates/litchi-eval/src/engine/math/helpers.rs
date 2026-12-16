@@ -1,8 +1,7 @@
 use std::result::Result as StdResult;
 
-use crate::engine::{EvalCtx, flatten_range_expr, to_number};
-use crate::parser::Expr;
-use litchi_core::sheet::{CellValue, Result};
+use crate::engine::to_number;
+use litchi_core::sheet::CellValue;
 
 pub(super) const EPS: f64 = 1e-12;
 pub(super) const MAX_BITWISE_VALUE: u64 = (1u64 << 48) - 1;
@@ -50,20 +49,6 @@ pub(super) fn to_int_if_whole(value: f64) -> Option<i64> {
         return None;
     }
     Some(truncated as i64)
-}
-
-pub(super) fn flatten_numeric_values(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    expr: &Expr,
-) -> Result<Vec<f64>> {
-    let flat = flatten_range_expr(ctx, current_sheet, expr)?;
-    let values = flat
-        .values
-        .into_iter()
-        .map(|v| to_number(&v).unwrap_or(0.0))
-        .collect();
-    Ok(values)
 }
 
 pub(super) fn to_u48(value: f64) -> Option<u64> {
