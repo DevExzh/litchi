@@ -664,3 +664,75 @@ fn distinct_run_overrides_share_the_append_edit_even_when_each_pair_repeats() {
         );
     }
 }
+
+#[test]
+fn blank_doc_replay_registers_missing_fonts_for_grouped_and_appended_runs() {
+    for (n, layout) in [(4, true), (5, false), (75, true)] {
+        let mut builder = Builder::new();
+        let mut names = Vec::new();
+        for i in 0..n {
+            let name = if n == 4 || i % 2 == 0 {
+                "Arial"
+            } else {
+                "Courier New"
+            };
+            names.push(name);
+            builder
+                .add_paragraph_with_format(
+                    &format!("row {i}"),
+                    CharacterFormatting {
+                        font_name: Some(name.to_owned()),
+                        bold: (i % 2 == 0).then_some(true),
+                        italic: (i % 2 == 1).then_some(true),
+                        color: (n > 5).then_some((i as u8, 0x45, 0x56)),
+                        ..Default::default()
+                    },
+                    ParagraphFormatting {
+                        alignment: layout.then_some(1),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let source = built(builder);
+        let dump = source.dump().unwrap();
+        let blank = reopen(&create(litchi_core::FileFormat::Doc).unwrap());
+        let bytes = blank.to_bytes().unwrap();
+        let mut existing = Builder::new();
+        existing.add_paragraph("existing").unwrap();
+        let used = built(existing);
+        let previous = used.to_bytes().unwrap();
+        assert_eq!(
+            used.batch(dump.items(), BatchMode::Atomic)
+                .unwrap_err()
+                .code(),
+            Code::NotFound
+        );
+        assert_eq!(used.to_bytes().unwrap(), previous);
+        let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let back = reopen(commit.file());
+        assert_eq!(dump.items(), back.dump().unwrap().items());
+        assert_eq!(body_texts(&source), body_texts(&back));
+        for (i, name) in names.iter().enumerate() {
+            let path = format!("/body/p[{}]/r[1]", i + 1);
+            assert_eq!(prop(&back, &path, "font").as_deref(), Some(*name));
+            assert_eq!(
+                prop(&back, &path, "bold").as_deref() == Some("true"),
+                i % 2 == 0
+            );
+        }
+        let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), bytes);
+        assert_eq!(
+            commit.patch().apply(&restored).unwrap().to_bytes().unwrap(),
+            back.to_bytes().unwrap()
+        );
+        assert_eq!(
+            blank
+                .batch(&dump.items()[1..], BatchMode::Atomic)
+                .unwrap_err()
+                .code(),
+            Code::NotFound
+        );
+    }
+}

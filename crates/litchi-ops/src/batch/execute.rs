@@ -486,7 +486,16 @@ impl File {
                 match apply_item(edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))
                 {
-                    Ok(applied) => results.push(ItemResult::Applied(applied)),
+                    Ok(applied) => {
+                        #[cfg(feature = "doc")]
+                        if index == 0
+                            && verb == Verb::Meta
+                            && let File::Doc(doc) = self
+                        {
+                            edit.doc_replay = doc.is_replay_template()?;
+                        }
+                        results.push(ItemResult::Applied(applied));
+                    },
                     // Metadata changes interpretation of the whole payload. It
                     // is never safe to skip a bad declaration and continue
                     // replay.

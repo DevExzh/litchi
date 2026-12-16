@@ -600,6 +600,9 @@ struct Savepoint {
 /// Reads observe successful changes staged so far.
 pub struct Edit {
     identity: Arc<()>,
+    /// A v2 batch starting from the canonical blank DOC can register fonts.
+    #[cfg(feature = "doc")]
+    pub(crate) doc_replay: bool,
     current: File,
     steps: Vec<Step>,
     limits: SemanticLimits,
@@ -712,6 +715,8 @@ impl File {
                 // keeps the same signed disposition on that leaf, while the
                 // outer wrapper remains the immutable transaction endpoint.
                 current: transaction_owner(self),
+                #[cfg(feature = "doc")]
+                doc_replay: false,
                 steps: Vec::new(),
                 limits,
                 failure: None,
@@ -891,11 +896,13 @@ impl Edit {
                     .max_snapshot_bytes()
                     .saturating_sub(self.snapshot_bytes),
             );
+            #[cfg(feature = "doc")]
+            let register_fonts = self.doc_replay;
             self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_with_limits(target, props, &operation_limits, register_fonts)?,
                     (),
                 ),
                 #[cfg(feature = "odp")]
@@ -1375,7 +1382,12 @@ impl Edit {
                 .limits
                 .max_snapshot_bytes()
                 .saturating_sub(self.snapshot_bytes);
-            let mut run = Appends::new(handle, self.limits.with_snapshot_budget(budget), _item)?;
+            let mut run = Appends::new(
+                handle,
+                self.limits.with_snapshot_budget(budget),
+                _item,
+                self.doc_replay,
+            )?;
             let path = run.push(&node)?;
             self.begin(RunState::DocAppends(run));
             self.operations += 1;

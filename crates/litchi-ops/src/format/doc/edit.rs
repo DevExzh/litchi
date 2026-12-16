@@ -44,6 +44,13 @@ enum Format {
 }
 
 impl Format {
+    fn font_name(&self) -> Option<&str> {
+        match self {
+            Self::Font(name) => Some(name),
+            _ => None,
+        }
+    }
+
     /// Whether `run` already reads as this value.
     fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
         match self {
@@ -430,6 +437,10 @@ impl AppendedRun {
             item,
             formats,
         })
+    }
+
+    pub(super) fn font_names(&self) -> impl Iterator<Item = &str> {
+        self.formats.iter().filter_map(Format::font_name)
     }
 
     pub(super) fn stage(&self, doc: &Doc, edit: &mut litchi_doc::Edit<'static>) -> Result<usize> {
@@ -821,6 +832,7 @@ impl Doc {
         target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
+        register_fonts: bool,
     ) -> Result<WriteCommit> {
         self.check_source_for_write()?;
         let result = (|| -> Result<WriteCommit> {
@@ -922,6 +934,14 @@ impl Doc {
             }
             let mut edit = self.native_edit(limits)?;
             let mut operations = 0usize;
+            if register_fonts {
+                let names = assignment
+                    .formats
+                    .iter()
+                    .filter_map(Format::font_name)
+                    .collect::<Vec<_>>();
+                operations += usize::from(edit.register_fonts(&names)?);
+            }
             for target in &targets {
                 for format in &assignment.formats {
                     if target.holds(format)
