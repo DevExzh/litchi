@@ -215,6 +215,18 @@ pub(super) fn resolve(
             ));
         }
         if parent == Site::Skip {
+            // The visible row and cell scans descend into wrappers. A
+            // namespace character reference can make a skipped descendant
+            // count there but not in the raw ordinal scan. Check even when
+            // the namespace was declared on a distant ancestor.
+            if extended
+                && at < range.start
+                && table_range.contains(&at)
+                && matches!(tag.local_name().as_ref(), b"tr" | b"tc")
+                && !word(reader.resolver().resolve_element(tag.name()).0, namespace)
+            {
+                return Err(ADDRESS);
+            }
             if !empty {
                 sites.push(Site::Skip);
             }

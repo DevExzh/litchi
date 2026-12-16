@@ -2656,7 +2656,7 @@ fn table_layout_rejects_inexact_values_and_conflicting_edits_atomically() {
         let err = file
             .set(
                 TABLE_PATH,
-                props! {Key::wire("caption")=>"partial", Key::wire(key)=>value},
+                props! {Key::wire("padding.top")=>15, Key::wire(key)=>value},
             )
             .unwrap_err();
         assert_eq!(err.code(), Code::InvalidValue, "{key} {value}");
@@ -2708,5 +2708,41 @@ fn table_layout_ignores_neither_compatibility_branches_nor_fields() {
             "{wrapped}"
         );
         assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn table_layout_refuses_escaped_ordinals_inside_skipped_wrappers() {
+    use litchi_ops::Key;
+    let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/ma&#105;n";
+    let cell = "<x:tc><x:p><x:r><x:t>First</x:t></x:r></x:p></x:tc>";
+    let row = format!("<x:tr>{cell}</x:tr>");
+    for (before_row, before_cell) in [(row.as_str(), ""), ("", cell)] {
+        let wrap = |inner: &str| {
+            if inner.is_empty() {
+                String::new()
+            } else {
+                format!(r#"<w:fldSimple xmlns:x="{ns}" w:instr="TEST">{inner}</w:fldSimple>"#)
+            }
+        };
+        let table = format!(
+            "<w:tbl><w:tblPr/><w:tblGrid/>{}<w:tr>{}<w:tc><w:p/></w:tc></w:tr></w:tbl>",
+            wrap(before_row),
+            wrap(before_cell)
+        );
+        let bytes = bytes_with_xml(&XML.replace("<w:sectPr/>", &table));
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file =
+                litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            let err = file
+                .set(
+                    "/body/tbl[1]/tr[1]/tc[1]",
+                    props! {Key::wire("textDirection")=>"tbRl"},
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
     }
 }
