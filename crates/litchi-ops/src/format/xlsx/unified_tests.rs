@@ -372,3 +372,133 @@ fn view_options_reach_the_view() {
         "=== Sheet: Data ===\n[/sheet[1]/row[1]] A1=Region\tB1=Sales\n[/sheet[1]/row[2]] A2=West\tB2=1200"
     );
 }
+
+#[test]
+fn ordered_font_and_metadata_batches_preserve_item_changes_and_inverse() {
+    use crate::{BatchMode, File, ItemResult, batch};
+    let bytes = kitchen();
+    let items = batch::from_bytes(
+        br#"[
+        {"command":"set","path":"/Data/A1","props":{"bold":true}},
+        {"command":"set","path":"/Data/A2","props":{"bold":true}},
+        {"command":"set","path":"/Data/A3","props":{"bold":true}},
+        {"command":"set","path":"/metadata","props":{"title":"new title"}},
+        {"command":"set","path":"/metadata","props":{"title":"new title"}},
+        {"command":"set","path":"/metadata","props":{"subject":"second"}},
+        {"command":"set","path":"/Data/A2","props":{"value":"new value"}}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for owner in both(&bytes) {
+        let source = File::Xlsx(owner);
+        let commit = source.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(commit.diagnostics().commits(), items.len());
+        let mut individual = source.clone();
+        let mut native = 0;
+        for (item, result) in items.iter().zip(commit.value()) {
+            let single = individual.batch([item], BatchMode::Atomic).unwrap();
+            assert!(
+                matches!(result, ItemResult::Applied(result) if result.changed == single.diagnostics().changed())
+            );
+            native += single.diagnostics().leaf_operations();
+            individual = single.into_file();
+        }
+        assert_eq!(commit.diagnostics().leaf_operations(), native);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let expected = crate::open_bytes(individual.to_bytes().unwrap()).unwrap();
+        let actual = crate::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(actual.metadata().unwrap(), expected.metadata().unwrap());
+        for path in ["/Data/A1", "/Data/A2", "/Data/A3"] {
+            assert_eq!(
+                json(&actual.get(path).unwrap(), ViewOptions::default()),
+                json(&expected.get(path).unwrap(), ViewOptions::default())
+            );
+        }
+    }
+}
+
+fn font_batch(addresses: &[&str]) -> Vec<crate::BatchItem<'static>> {
+    addresses
+        .iter()
+        .map(|address| {
+            let mut item = crate::BatchItem::new("set");
+            item.path = Some(format!("/Sheet1/{address}").into());
+            item.props = Some(crate::Props::from_wire([("bold", true)]));
+            item
+        })
+        .collect()
+}
+
+fn font_owners(styles: &str) -> [crate::File; 2] {
+    let sheet = small_sheet(
+        "Sheet1",
+        r#"<row r="1"><c r="A1" s="0"><v>1</v></c><c r="B1" s="2"><v>2</v></c></row>"#,
+    );
+    both(&workbook(&[sheet], "", STRINGS, styles)).map(crate::File::Xlsx)
+}
+
+#[test]
+fn absent_cell_matching_default_font_is_an_item_noop() {
+    let styles = styles().replacen("<font>", "<font><b/>", 1);
+    for file in font_owners(&styles) {
+        let commit = file
+            .batch(font_batch(&["F1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert!(matches!(&commit.value()[0], crate::ItemResult::Applied(a) if !a.changed));
+        assert!(!commit.diagnostics().changed());
+        assert!(commit.patch().is_noop());
+        assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+        let mixed = file
+            .batch(font_batch(&["B1", "F1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert!(matches!(&mixed.value()[0], crate::ItemResult::Applied(a) if a.changed));
+        assert!(matches!(&mixed.value()[1], crate::ItemResult::Applied(a) if !a.changed));
+    }
+}
+
+#[test]
+fn font_changes_charge_only_native_operations() {
+    for file in font_owners(&styles()) {
+        let commit = file
+            .batch(font_batch(&["B1", "B1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(commit.diagnostics().operations(), 2);
+        assert_eq!(commit.diagnostics().leaf_operations(), 1);
+        assert!(matches!(&commit.value()[0], crate::ItemResult::Applied(a) if a.changed));
+        assert!(matches!(&commit.value()[1], crate::ItemResult::Applied(a) if !a.changed));
+    }
+}
+
+#[test]
+fn generated_cell_format_limit_reports_the_first_failing_item() {
+    // Keep one allocation free. The two source styles use different
+    // fonts, so each change requires its own new cell format.
+    let styles = styles()
+        .replace(r#"<cellXfs count="5">"#, r#"<cellXfs count="65429">"#)
+        .replace(
+            "</cellXfs>",
+            &format!("{}</cellXfs>", r#"<xf fontId="0"/>"#.repeat(65429 - 5)),
+        )
+        .replace("<b/>", "<strike/>");
+    for file in font_owners(&styles) {
+        let first = file
+            .batch(font_batch(&["A1"]), crate::BatchMode::Atomic)
+            .unwrap();
+        assert!(first.diagnostics().changed());
+        let error = file
+            .batch(font_batch(&["A1", "B1"]), crate::BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(error.code(), crate::Code::LimitExceeded);
+        assert_eq!(error.item(), Some(1));
+    }
+}

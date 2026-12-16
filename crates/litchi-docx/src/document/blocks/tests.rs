@@ -831,3 +831,61 @@ fn block_views_retain_thread_and_unwind_safety() {
     shared::<litchi_opc::PreparedTopology>();
     shared::<litchi_opc::SourceBackedPackage>();
 }
+
+#[test]
+fn interleaved_tables_keep_their_positions_through_paragraph_changes() {
+    use crate::document::{BodyAnchor, NewParagraph, NewRun};
+    let mut source = Snapshot::from_xml(document(concat!(
+        "<w:tbl/><w:p><w:r><w:t>A</w:t></w:r></w:p>",
+        "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>",
+        "<w:p/><w:sectPr/>"
+    )))
+    .unwrap();
+    let mut blocks = body(source.xml_bytes());
+    for step in 0..3 {
+        assert!(!blocks.has_direct_paragraph_layout(&source));
+        assert!(blocks.has_direct_paragraph_axis(&source));
+        let mut edit = source.edit();
+        match step {
+            0 => {
+                edit.replace_paragraph_text(Position::new(0), "longer")
+                    .unwrap();
+            },
+            1 => {
+                edit.insert_formatted_paragraph(
+                    BodyAnchor::End,
+                    &NewParagraph::new().with_run(NewRun::new("added")),
+                )
+                .unwrap();
+            },
+            _ => {
+                edit.remove_paragraph(Position::new(0)).unwrap();
+            },
+        }
+        let commit = edit.commit().unwrap();
+        blocks = blocks.after_paragraph_edit(commit.patch()).unwrap();
+        source = commit.patch().target().clone();
+        let fresh = body(source.xml_bytes());
+        assert_eq!(kinds(&blocks), kinds(&fresh));
+        for (a, b) in blocks.iter().zip(fresh.iter()) {
+            assert_eq!(
+                a.self_contained_xml().unwrap(),
+                b.self_contained_xml().unwrap()
+            );
+            assert_eq!(a.direct_position(), b.direct_position());
+            assert_eq!(a.ordinal(), b.ordinal());
+            assert_eq!(
+                blocks.nth(a.kind(), a.ordinal()).unwrap().position(),
+                b.position()
+            );
+        }
+    }
+    for content in [
+        "<w:tbl/><w:p><m:oMathPara/></w:p>",
+        "<w:tbl/><w:customXml><w:p/></w:customXml>",
+        "<w:p/><w:tbl xmlns:q=\"urn:local\"/>",
+    ] {
+        let source = Snapshot::from_xml(document(content)).unwrap();
+        assert!(!body(source.xml_bytes()).has_direct_paragraph_axis(&source));
+    }
+}

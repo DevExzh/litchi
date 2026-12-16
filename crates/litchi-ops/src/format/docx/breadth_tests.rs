@@ -890,3 +890,60 @@ fn an_unsupported_move_in_a_table_names_the_revision_and_fails_atomically() {
         );
     }
 }
+
+#[test]
+fn protected_cell_reports_the_first_change_before_any_later_error() {
+    let mut builder = litchi_docx::Package::new().unwrap().edit_opc();
+    let main = builder
+        .package()
+        .main_document_part()
+        .unwrap()
+        .partname()
+        .clone();
+    let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    builder.package_mut().get_part_mut(&main).unwrap().set_blob(
+        format!(
+            r#"<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:t>p1</w:t></w:r></w:p>{table}{table}<w:sectPr/></w:body></w:document>"#
+        )
+        .into_bytes(),
+    );
+    let settings = litchi_opc::PackURI::new("/word/settings.xml").unwrap();
+    builder.package_mut().get_part_mut(&settings).unwrap().set_blob(
+        format!(r#"<w:settings xmlns:w="{W}"><w:documentProtection w:edit="readOnly" w:enforcement="1"/></w:settings>"#).into_bytes(),
+    );
+    let bytes = builder.commit().unwrap().into_package().to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            crate::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode)).unwrap();
+        // An unchanged cell must not split a subsequent paragraph run.
+        // The two text changes cancel before publication.
+        let items = crate::batch::from_bytes(
+            br#"[
+                {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"cell"}},
+                {"command":"set","path":"/body/p[1]","props":{"text":"temporary"}},
+                {"command":"set","path":"/body/p[1]","props":{"text":"p1"}}
+            ]"#,
+            &crate::batch::SourceLimits::default(),
+        )
+        .unwrap();
+        let cancelled = file.batch(items, crate::BatchMode::Atomic).unwrap();
+        assert!(cancelled.patch().is_noop());
+        assert_eq!(cancelled.file().to_bytes().unwrap(), bytes);
+        for (first, second, index) in [
+            ("cell", "new", 1),
+            ("new", "x\ty", 0),
+            ("new", "x\u{1}y", 0),
+        ] {
+            let items = [first, second].into_iter().enumerate().map(|(i, text)| {
+                let mut item = crate::BatchItem::new("set");
+                item.path = Some(format!("/body/tbl[{}]/tr[1]/tc[1]", i + 1).into());
+                item.props = Some(crate::Props::from_wire([("text", text)]));
+                item
+            });
+            let error = file.batch(items, crate::BatchMode::Atomic).unwrap_err();
+            assert_eq!(error.code(), crate::Code::DocumentProtected);
+            assert_eq!(error.item(), Some(index));
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
