@@ -21,7 +21,10 @@ use super::model::{CellData, Worksheet};
 impl Worksheet {
     pub(super) fn write_page_setup<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         if let Some(setup) = &self.page_setup {
-            setup.write(writer)?;
+            setup.write_with_first_page(writer, self.first_page)?;
+        } else if self.first_page.is_some() {
+            crate::page_setup::PageSetup::default()
+                .write_with_first_page(writer, self.first_page)?;
         }
         if let Some(sections) = &self.header_footer {
             writer.write_encoded_records(&sections.encode(writer.limits())?)?;

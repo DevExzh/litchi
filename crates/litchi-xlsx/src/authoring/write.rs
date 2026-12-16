@@ -1081,7 +1081,7 @@ fn sheet_xml<'a>(
         }
         xml.push_str("</hyperlinks>");
     }
-    page_setup_xml(&mut xml, sheet);
+    page_setup_xml(&mut xml, sheet, extra.first_page);
     if !extra.drawings.is_empty() {
         super::drawing::reference(&mut xml, index + 1, rels);
     }
@@ -1356,7 +1356,11 @@ fn cell_xml<'a>(
     xml.push_str("</c>");
 }
 
-fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
+fn page_setup_xml(
+    xml: &mut String,
+    sheet: &Sheet,
+    first_page: Option<litchi_sheet::print::PageNumber>,
+) {
     let setup = &sheet.page_setup;
     if setup.print_gridlines
         || setup.print_headings
@@ -1385,6 +1389,7 @@ fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
         "<pageMargins left=\"{left}\" right=\"{right}\" top=\"{top}\" bottom=\"{bottom}\" header=\"{header}\" footer=\"{footer}\"/>"
     );
     let has_setup = setup.paper_size.is_some()
+        || first_page.is_some()
         || setup.scale.is_some()
         || setup.fit_width.is_some()
         || setup.fit_height.is_some()
@@ -1396,6 +1401,13 @@ fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
         }
         if let Some(scale) = setup.scale {
             let _ = write!(xml, " scale=\"{scale}\"");
+        }
+        if let Some(first_page) = first_page {
+            let number = crate::page_setup::FirstPage::from(first_page).wire();
+            let _ = write!(
+                xml,
+                " firstPageNumber=\"{number}\" useFirstPageNumber=\"1\""
+            );
         }
         if let Some(width) = setup.fit_width {
             let _ = write!(xml, " fitToWidth=\"{width}\"");

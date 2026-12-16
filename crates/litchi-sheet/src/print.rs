@@ -1,5 +1,33 @@
 //! Worksheet print settings shared by the Excel formats.
 
+/// An explicit starting page number in the range shared by Excel formats.
+/// Absence of a number leaves pagination automatic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct PageNumber(i16);
+
+impl PageNumber {
+    pub const MIN: i16 = -32_767;
+    pub const MAX: i16 = 32_767;
+    pub const ONE: Self = Self(1);
+
+    /// Accept either sign, excluding zero and values outside the common range.
+    #[must_use]
+    pub const fn new(value: i32) -> Option<Self> {
+        if value < Self::MIN as i32 || value == 0 || value > Self::MAX as i32 {
+            return None;
+        }
+        let bytes = value.to_le_bytes();
+        Some(Self(i16::from_le_bytes([bytes[0], bytes[1]])))
+    }
+
+    /// The page number used by a printed page field.
+    #[must_use]
+    pub const fn get(self) -> i16 {
+        self.0
+    }
+}
+
 /// Printed page orientation and raw odd-page text, including Excel field codes.
 ///
 /// For partial updates, leave a field absent to preserve its stored value.

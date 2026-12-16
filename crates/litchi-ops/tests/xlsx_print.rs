@@ -137,6 +137,55 @@ fn print_changes_are_atomic_and_bounded() {
 }
 
 #[test]
+fn changing_the_orientation_keeps_the_starting_page_of_an_excel_footer() {
+    for (format, input) in [
+        (
+            FileFormat::Xlsb,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb"
+            )
+            .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsx"
+            )
+            .as_slice(),
+        ),
+    ] {
+        let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+        let edited = file
+            .set(
+                SHEET,
+                Props::new().with(Key::wire("orientation"), "portrait"),
+            )
+            .unwrap();
+        assert_eq!(
+            property(&edited, "orientation").as_deref(),
+            Some("portrait")
+        );
+        assert_eq!(property(&edited, "footer"), property(&file, "footer"));
+        let bytes = edited.to_bytes().unwrap();
+        if format == FileFormat::Xlsb {
+            let package = litchi_xlsb::Package::from_bytes(&bytes).unwrap();
+            let fields = package
+                .workbook()
+                .unwrap()
+                .sheet_features(0, litchi_xlsb::sheet::FeatureSet::PAGE_SETUP)
+                .unwrap();
+            assert_eq!(fields.starting_page_number, Some(3));
+        } else {
+            let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+            let sheet = package.workbook_ref().sheet(0usize).unwrap().unwrap();
+            let setup = sheet.page_setup().unwrap().unwrap();
+            assert_eq!(setup.use_first_page, Some(true));
+            assert_eq!(setup.first_page.unwrap().get(), 3);
+        }
+    }
+}
+
+#[test]
 fn excel_print_records_survive_unrelated_alternate_content_and_custom_views() {
     for input in [
         include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb")

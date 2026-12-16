@@ -163,7 +163,9 @@ pub(crate) fn read(bytes: &[u8], limits: Limits) -> Result<Settings> {
     let mut settings = Settings::default();
     if let Some(unit) = one(&layout, kind::PAGE_SETUP)? {
         let payload = page_payload(&bytes[unit.span.clone()], limits)?;
-        settings.landscape = crate::page_setup::parse_page_setup(payload)?.landscape;
+        settings.landscape = crate::page_setup::parse_page_setup(payload)?
+            .settings
+            .landscape;
     }
     if let Some(sections) = sections(bytes, &layout, limits)? {
         let [header, footer, ..] = sections.values;

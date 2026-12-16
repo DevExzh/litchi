@@ -28,6 +28,7 @@ pub(super) struct VisualFormat {
 
 #[derive(Default)]
 pub(super) struct SheetObjects {
+    pub(super) first_page: Option<litchi_sheet::print::PageNumber>,
     pub(super) blank_runs: Vec<(usize, u32)>,
     pub(super) formulas: Vec<(usize, super::model::FormulaKind, String)>,
     pub(super) drawings: Vec<Drawing>,
@@ -92,6 +93,17 @@ pub struct ObjectParts {
 }
 
 impl ObjectParts {
+    /// Override automatic page numbering on the zero-based worksheet.
+    pub fn set_first_page_number(&mut self, sheet: usize, number: litchi_sheet::print::PageNumber) {
+        self.sheets.entry(sheet).or_default().first_page = Some(number);
+    }
+
+    /// Explicit starting page number, if any, on the zero-based worksheet.
+    #[must_use]
+    pub fn first_page_number(&self, sheet: usize) -> Option<litchi_sheet::print::PageNumber> {
+        self.sheets.get(&sheet)?.first_page
+    }
+
     /// Render a cell formula now so its expression tree can be dropped.
     /// `index` is the zero-based position of the cached value in [`Sheet::cells`].
     /// Supply formulas in increasing cell order and leave the corresponding

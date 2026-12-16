@@ -69,6 +69,8 @@ pub struct Features {
     pub page_breaks: PageBreaks,
     /// Typed page and print settings.
     pub page_setup: Option<PageSetup>,
+    /// Signed starting page number when the worksheet overrides automatic numbering.
+    pub starting_page_number: Option<i32>,
 }
 
 /// Read the `select`ed features of a worksheet stream at complete-catalog
@@ -160,6 +162,11 @@ pub(crate) fn read(
             }
         }
     }
+    let page = if select.contains(FeatureSet::PAGE_SETUP) {
+        crate::page_setup::read_layout(bytes, layout()?, raw_limits, true)?
+    } else {
+        None
+    };
     Ok(Features {
         tolerance,
         view,
@@ -183,10 +190,7 @@ pub(crate) fn read(
         } else {
             PageBreaks::default()
         },
-        page_setup: if select.contains(FeatureSet::PAGE_SETUP) {
-            crate::page_setup::read_layout(bytes, layout()?, raw_limits, true)?
-        } else {
-            None
-        },
+        starting_page_number: page.as_ref().and_then(|setup| setup.starting_page_number),
+        page_setup: page.map(|setup| setup.settings),
     })
 }

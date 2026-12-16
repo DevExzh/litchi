@@ -28,6 +28,7 @@ use std::collections::HashMap;
 
 use litchi_core::RGBColor;
 use litchi_sheet::formula::{ErrorValue, Expr, Function, NameRef, SheetScope, functions};
+use litchi_sheet::print::PageNumber;
 
 use crate::Package;
 use crate::formula_expr::{self, EncodeContext, EncodeError, Encoded, NameToken, Root};
@@ -307,13 +308,22 @@ pub fn write_projected_with_rule_indices(
     indexed_operands: &[(usize, String)],
     links: &[Option<ExternalLink>],
 ) -> Result<(Written, Vec<usize>), WriteError> {
+    write_projected_with_page_numbers(book, indexed_operands, links, &|_| None)
+}
+
+/// Like [`write_projected_with_rule_indices`], with an optional explicit
+/// starting page number per zero-based sheet. An absent number leaves page
+/// numbering automatic.
+pub fn write_projected_with_page_numbers(
+    book: &Book,
+    indexed_operands: &[(usize, String)],
+    links: &[Option<ExternalLink>],
+    first_page: &dyn Fn(usize) -> Option<PageNumber>,
+) -> Result<(Written, Vec<usize>), WriteError> {
     let mut indices = Vec::new();
-    let written = publish(
-        Writer::new(book, Some(indexed_operands), links),
-        crate::OpenOptions::default(),
-        None,
-        &mut indices,
-    )?;
+    let mut writer = Writer::new(book, Some(indexed_operands), links);
+    writer.first_page = first_page;
+    let written = publish(writer, crate::OpenOptions::default(), None, &mut indices)?;
     Ok((written, indices))
 }
 
@@ -891,6 +901,7 @@ impl ArrayIndex {
 
 struct Writer<'a> {
     book: &'a Book,
+    first_page: &'a dyn Fn(usize) -> Option<PageNumber>,
     findings: Vec<Finding>,
     summary: Summary,
     links: Links<'a>,
@@ -922,6 +933,7 @@ impl<'a> Writer<'a> {
                 .collect(),
         };
         let mut writer = Self {
+            first_page: &|_| None,
             book,
             findings: Vec::new(),
             summary: Summary::default(),
@@ -1986,7 +1998,7 @@ impl Writer<'_> {
         records.push(0x002B, &u16::from(setup.print_gridlines).to_le_bytes());
         records.push(0x0082, &1_u16.to_le_bytes());
         Self::outline_records(&mut records, sheet);
-        Self::page_records(&mut records, sheet);
+        Self::page_records(&mut records, sheet, (self.first_page)(index));
         let protection = &sheet.protection;
         if protection.protected {
             records.push(0x0012, &1_u16.to_le_bytes());
@@ -2186,7 +2198,7 @@ impl Writer<'_> {
         }
     }
 
-    fn page_records(records: &mut Records, sheet: &Sheet) {
+    fn page_records(records: &mut Records, sheet: &Sheet, first_page: Option<PageNumber>) {
         let setup = &sheet.page_setup;
         let breaks = |positions: &[u32], maximum: u16| {
             let mut payload = Vec::new();
@@ -2230,10 +2242,12 @@ impl Writer<'_> {
             records.push(0x0027, &margins.right.to_le_bytes());
             records.push(0x0028, &margins.top.to_le_bytes());
             records.push(0x0029, &margins.bottom.to_le_bytes());
+        }
+        if setup.margins.is_some() || first_page.is_some() {
             let mut payload = Vec::new();
             payload.extend_from_slice(&setup.paper_size.unwrap_or(0).to_le_bytes());
             payload.extend_from_slice(&setup.scale.unwrap_or(100).to_le_bytes());
-            payload.extend_from_slice(&1_u16.to_le_bytes());
+            payload.extend_from_slice(&first_page.unwrap_or(PageNumber::ONE).get().to_le_bytes());
             payload.extend_from_slice(&setup.fit_width.unwrap_or(1).to_le_bytes());
             payload.extend_from_slice(&setup.fit_height.unwrap_or(1).to_le_bytes());
             let mut flags = match setup.orientation {
@@ -2244,11 +2258,14 @@ impl Writer<'_> {
             if setup.paper_size.is_none() && setup.scale.is_none() && setup.orientation.is_none() {
                 flags |= 0x0004;
             }
+            if first_page.is_some() {
+                flags |= 0x0080;
+            }
             payload.extend_from_slice(&flags.to_le_bytes());
             payload.extend_from_slice(&600_u16.to_le_bytes());
             payload.extend_from_slice(&600_u16.to_le_bytes());
-            payload.extend_from_slice(&margins.header.to_le_bytes());
-            payload.extend_from_slice(&margins.footer.to_le_bytes());
+            payload.extend_from_slice(&setup.margins.map_or(0.3, |m| m.header).to_le_bytes());
+            payload.extend_from_slice(&setup.margins.map_or(0.3, |m| m.footer).to_le_bytes());
             payload.extend_from_slice(&1_u16.to_le_bytes());
             records.push(0x00A1, &payload);
         }
