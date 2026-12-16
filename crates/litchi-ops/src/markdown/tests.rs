@@ -1577,6 +1577,7 @@ fn nested_cell_markdown(
     };
     let xml = format!(
         r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
         <office:body><office:text>{body}</office:text></office:body></office:document>"#
     );
     let flat = litchi_odt::flat::Document::from_bytes(xml.as_bytes()).unwrap();
@@ -1631,4 +1632,57 @@ fn nested_odt_cell_separates_explicit_breaks_from_paragraph_boundaries() {
             }
         }
     }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cells_show_frame_paragraphs_without_drawing_metadata() {
+    let caption = r#"<d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+        <svg:title>Title</svg:title><d:text-box><text:p>Caption</text:p></d:text-box>
+        <svg:desc>Metadata</svg:desc></d:frame>"#;
+    for depth in [2, 3] {
+        let bare = format!("<text:p>\n  {caption}\n</text:p>");
+        let md = nested_cell_markdown(&bare, "", "", depth, false);
+        assert!(md.contains("| Caption |"), "{md}");
+        let inner = format!("<text:p>Figure{caption}Tail</text:p>");
+        let nested = caption.replace("<text:p>Caption</text:p>", &inner);
+        let host = format!("<text:p>West{nested}East</text:p>");
+        let md = nested_cell_markdown(&host, "", "", depth, false);
+        assert!(md.contains("| WestEast<br>FigureTail<br>Caption |"), "{md}");
+        assert!(!md.contains("Metadata") && !md.contains("Title"));
+        let list = caption.replace("<text:p>Caption</text:p>",r#"<text:list text:style-name="L"><text:list-item><text:p>First</text:p></text:list-item><text:list-item><text:p>Second</text:p></text:list-item></text:list>"#);
+        let p = format!("<text:p>{list}</text:p>");
+        let md = nested_cell_markdown(&p, &p, &p, depth, false);
+        let pair = r#"1\. First<br>2\. Second"#;
+        assert!(
+            md.contains(&format!("| {pair}<br>{pair}<br>{pair} |")),
+            "{md}"
+        );
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cells_resume_endnote_hosts_before_the_note_body() {
+    let note = r#"<text:note text:id="one" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:p>Lead</text:p><text:list text:style-name="L"><text:list-item><text:p>Alpha</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list></text:note-body></text:note>"#;
+    let p = format!("<text:p>Left<text:span>In{note}side</text:span>Right</text:p>");
+    let projected = r#"LeftInsideRight<br>Lead<br>1\. Alpha<br>2\. Beta"#;
+    let center = "<text:p>Center</text:p>";
+    for depth in [2, 3] {
+        for (inner, before, after, expected) in [
+            (p.as_str(), "", "", projected.to_owned()),
+            (center, p.as_str(), "", format!("{projected}<br>Center")),
+            (center, "", p.as_str(), format!("Center<br>{projected}")),
+        ] {
+            let md = nested_cell_markdown(inner, before, after, depth, false);
+            assert!(md.contains(&format!("| {expected} |")), "{md}");
+        }
+    }
+    let other = note.replace("one", "two").replace("Alpha", "Gamma");
+    let host = format!("<text:p>A{note}B{other}C</text:p>");
+    let md = nested_cell_markdown(&host, "", "", 2, false);
+    assert!(
+        md.contains(r#"| ABC<br>Lead<br>1\. Alpha<br>2\. Beta<br>Lead<br>1\. Gamma<br>2\. Beta |"#),
+        "{md}"
+    );
 }

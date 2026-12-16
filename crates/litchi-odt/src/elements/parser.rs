@@ -183,7 +183,7 @@ impl Parser {
                         try_push(&mut foreign, false, "ODT ordered-element shape stack")?;
                         continue;
                     }
-                    if display.is_some()
+                    if (display.is_some() || cell.depth != 0)
                         && matches!(e.local_name().as_ref(), b"frame" | b"text-box")
                         && super::xml::is_bound(&namespace, super::xml::DRAW_NAMESPACE)
                     {
@@ -192,7 +192,11 @@ impl Parser {
                         {
                             numbering.enter_story(document_depth);
                         }
-                        frames.enter(e, document_depth, element_stack.len());
+                        if cell.depth != 0 {
+                            cell.suspend(document_depth, true)?;
+                        } else {
+                            frames.enter(e, document_depth, element_stack.len());
+                        }
                     }
                     let name = e.name();
                     let tag = canonical_element_name(&namespace, name.as_ref())?;
@@ -223,7 +227,13 @@ impl Parser {
                         if table_depth == 1 && tag_name == "table:table-cell" {
                             cell.begin(document_depth);
                         } else if cell.depth != 0 {
-                            cell.start(&reader, e, tag_name, cell_label.as_deref())?;
+                            cell.start(
+                                &reader,
+                                e,
+                                tag_name,
+                                cell_label.as_deref(),
+                                document_depth,
+                            )?;
                         }
                     }
                     let stack_len = element_stack.len();
@@ -352,7 +362,7 @@ impl Parser {
                     )?;
                 },
                 Event::Text(_) | Event::GeneralRef(_) | Event::CData(_)
-                    if frames.hidden(element_stack.len()) => {},
+                    if cell.depth == 0 && frames.hidden(element_stack.len()) => {},
                 Event::Text(ref t) if citation_depth == 0 => {
                     // Add text content to the current element
                     if let Some(element) = element_stack.last_mut() {
@@ -362,8 +372,8 @@ impl Parser {
                         let layout = foreign.last() == Some(&true)
                             && text.bytes().all(|byte| byte.is_ascii_whitespace());
                         if !layout {
-                            if cell.paragraph_depth != 0 {
-                                cell.append(&text)?;
+                            if let Some(paragraph) = cell.current() {
+                                paragraph.append(&text)?;
                             }
                             if table_depth <= 1 || !flatten_nested_tables {
                                 element.try_append_text(&text, "ODT ordered-element text")?;
@@ -378,8 +388,8 @@ impl Parser {
                             .map_err(|error| {
                                 Error::InvalidFormat(format!("invalid ODF element CDATA: {error}"))
                             })?;
-                        if cell.paragraph_depth != 0 {
-                            cell.append(&text)?;
+                        if let Some(paragraph) = cell.current() {
+                            paragraph.append(&text)?;
                         }
                         if table_depth <= 1 || !flatten_nested_tables {
                             element.try_append_text(&text, "ODT ordered-element CDATA")?;
@@ -389,8 +399,8 @@ impl Parser {
                 Event::GeneralRef(ref reference) if citation_depth == 0 => {
                     if let Some(element) = element_stack.last_mut() {
                         let text = decode_reference(reference)?;
-                        if cell.paragraph_depth != 0 {
-                            cell.append(&text)?;
+                        if let Some(paragraph) = cell.current() {
+                            paragraph.append(&text)?;
                         }
                         if table_depth <= 1 || !flatten_nested_tables {
                             element.try_append_text(&text, "ODT ordered-element reference")?;
@@ -399,6 +409,9 @@ impl Parser {
                 },
                 Event::End(ref e) => {
                     frames.end(document_depth);
+                    if cell.depth != 0 {
+                        cell.end(document_depth);
+                    }
                     if let Some((numbering, _)) = &mut display {
                         numbering.end(document_depth);
                     }
@@ -414,10 +427,6 @@ impl Parser {
                     let name = e.name();
                     let tag = canonical_element_name(&namespace, name.as_ref())?;
                     let tag_name = tag.as_ref();
-
-                    if cell.paragraph_depth != 0 && matches!(tag_name, "text:p" | "text:h") {
-                        cell.paragraph_depth -= 1;
-                    }
 
                     match tag_name {
                         "text:list" | "text:numbered-paragraph" if display.is_some() => {
@@ -608,32 +617,31 @@ impl Parser {
     }
 }
 
-// An outer paragraph can precede the first nested table. Keep its inline
-// events in order from the start of the cell, then use this projection only
-// if the cell actually contains a table. Ordinary cells keep their tree.
+// Reserve paragraphs in source order, including those in anchored stories.
+// A note or frame suspends the host until its closing tag, so the host suffix
+// stays in its original paragraph even when inner markup builds no elements.
 #[derive(Default)]
 struct CellProjection {
     depth: usize,
-    paragraph_depth: usize,
-    seen_paragraph: bool,
-    nested: bool,
-    text: String,
-    // Defer expansion until the cell needs flattening. Offsets are taken
-    // between UTF-8 runs and the expansion limit spans the whole document.
-    spaces: Vec<(usize, usize)>,
+    flatten: bool,
+    paragraphs: Vec<CellParagraph>,
+    // A logical scope has a paragraph index or hides non-paragraph content
+    // such as a citation, a drawing description or indentation.
+    scopes: Vec<(usize, Option<usize>)>,
     expanded: usize,
 }
 
-impl CellProjection {
-    fn begin(&mut self, depth: usize) {
-        self.depth = depth;
-        self.nested = false;
-        self.seen_paragraph = false;
-        self.paragraph_depth = 0;
-        self.text.clear();
-        self.spaces.clear();
-    }
+#[derive(Default)]
+struct CellParagraph {
+    text: String,
+    // Defer spaces until a cell needs flattening. Offsets fall between UTF-8
+    // runs and the expansion limit spans all cells in the document.
+    spaces: Vec<(usize, usize)>,
+    frame_anchor: bool,
+    explicit_break: bool,
+}
 
+impl CellParagraph {
     fn append(&mut self, value: &str) -> Result<()> {
         self.text
             .try_reserve(value.len())
@@ -645,66 +653,123 @@ impl CellProjection {
         Ok(())
     }
 
+    fn write(&self, cell: &mut super::element::Element, expanded: &mut usize) -> Result<()> {
+        let mut start = 0;
+        for &(at, count) in &self.spaces {
+            cell.try_append_text(&self.text[start..at], "ODT nested cell text")?;
+            if count <= super::text::MAX_TEXT_BYTES - *expanded {
+                *expanded += count;
+                cell.try_append_spaces(count, "ODT nested cell spaces")?;
+            }
+            start = at;
+        }
+        cell.try_append_text(&self.text[start..], "ODT nested cell text")
+    }
+}
+
+impl CellProjection {
+    fn begin(&mut self, depth: usize) {
+        self.depth = depth;
+        self.flatten = false;
+        self.paragraphs.clear();
+        self.scopes.clear();
+    }
+
+    fn current(&mut self) -> Option<&mut CellParagraph> {
+        let i = self.scopes.last()?.1?;
+        self.paragraphs.get_mut(i)
+    }
+
+    fn suspend(&mut self, depth: usize, frame: bool) -> Result<()> {
+        self.flatten = true;
+        if frame && let Some(host) = self.current() {
+            host.frame_anchor = true;
+        }
+        try_push(&mut self.scopes, (depth, None), "ODT embedded cell story")
+    }
+
     fn start(
         &mut self,
         reader: &NsReader<&[u8]>,
         e: &BytesStart<'_>,
         tag: &str,
         label: Option<&str>,
+        depth: usize,
     ) -> Result<()> {
         match tag {
-            "table:table" => self.nested = true,
+            "table:table" | "text:note" => self.suspend(depth, false)?,
             "text:p" | "text:h" => {
-                if self.seen_paragraph {
-                    self.append("\n")?;
-                }
-                self.seen_paragraph = true;
-                self.paragraph_depth += 1;
+                let mut paragraph = CellParagraph::default();
                 if let Some(prefix) = label {
-                    self.append(prefix)?;
+                    paragraph.append(prefix)?;
+                }
+                let index = self.paragraphs.len();
+                try_push(&mut self.paragraphs, paragraph, "ODT cell paragraphs")?;
+                try_push(
+                    &mut self.scopes,
+                    (depth, Some(index)),
+                    "ODT cell paragraph scope",
+                )?;
+            },
+            _ => {
+                let Some(paragraph) = self.current() else {
+                    return Ok(());
+                };
+                match tag {
+                    "text:line-break" => {
+                        paragraph.explicit_break = true;
+                        paragraph.append("\n")?;
+                    },
+                    "text:tab" => paragraph.append("\t")?,
+                    "text:s" => {
+                        if let Ok(count) = super::text::text_space_count(reader, e)
+                            && let count @ 1..=1_000_000 = count.unwrap_or(1)
+                        {
+                            try_push(
+                                &mut paragraph.spaces,
+                                (paragraph.text.len(), count),
+                                "ODT nested cell spaces",
+                            )?;
+                        }
+                    },
+                    _ => {},
                 }
             },
-            _ if self.paragraph_depth == 0 => {},
-            "text:line-break" => self.append("\n")?,
-            "text:tab" => self.append("\t")?,
-            "text:s" => {
-                if let Ok(count) = super::text::text_space_count(reader, e)
-                    && let count @ 1..=1_000_000 = count.unwrap_or(1)
-                {
-                    try_push(
-                        &mut self.spaces,
-                        (self.text.len(), count),
-                        "ODT nested cell spaces",
-                    )?;
-                }
-            },
-            _ => {},
         }
         Ok(())
     }
 
+    fn end(&mut self, depth: usize) {
+        if self.scopes.last().is_some_and(|&(d, _)| d == depth) {
+            self.scopes.pop();
+        }
+    }
+
     fn finish(&mut self, element: &mut super::element::Element) -> Result<()> {
         self.depth = 0;
-        if !self.nested {
+        if !self.flatten {
             return Ok(());
         }
         element.get_children_mut().clear();
         element.flattened_cell = true;
-        if self.spaces.is_empty() {
-            element.set_text_owned(std::mem::take(&mut self.text));
-            return Ok(());
-        }
         element.set_text_owned(String::new());
-        let mut start = 0;
-        for &(at, count) in &self.spaces {
-            element.try_append_text(&self.text[start..at], "ODT nested cell text")?;
-            if count <= super::text::MAX_TEXT_BYTES - self.expanded {
-                self.expanded += count;
-                element.try_append_spaces(count, "ODT nested cell spaces")?;
+        let mut first = true;
+        for paragraph in &self.paragraphs {
+            // A paragraph used only to anchor a frame has no visible line.
+            // Preserve ordinary empty paragraphs and explicit line breaks.
+            if paragraph.frame_anchor
+                && !paragraph.explicit_break
+                && paragraph.text.trim().is_empty()
+            {
+                continue;
             }
-            start = at;
+            if !first {
+                element.try_append_text("\n", "ODT cell paragraph break")?;
+            }
+            first = false;
+            paragraph.write(element, &mut self.expanded)?;
         }
-        element.try_append_text(&self.text[start..], "ODT nested cell text")
+        Ok(())
     }
 }
 
