@@ -163,7 +163,7 @@ fn condition(mut section: &str) -> Option<(&'static str, f64)> {
         let (directive, after) = rest.split_once(']')?;
         for op in ["<=", ">=", "<>", "<", ">", "="] {
             if let Some(limit) = directive.strip_prefix(op) {
-                return Some((op, limit.parse().ok()?));
+                return Some((op, limit.trim_matches(' ').parse().ok()?));
             }
         }
         section = after;
@@ -264,6 +264,10 @@ fn tokenize(mut rest: &str) -> Vec<Token<'_>> {
         }) {
             tokens.push(if word.len() == 7 {
                 Token::General
+            } else if word.eq_ignore_ascii_case("AM/PM") {
+                // The full day period is uppercase even for "am/pm".
+                // Short "a/p" keeps the case of the format code.
+                Token::Period("AM/PM")
             } else {
                 Token::Period(word)
             });
@@ -352,6 +356,9 @@ mod tests {
             (12345678.0, "#,##0,,", "12"),
             (19.0, "[Red][>=10]\"high;\"0;0", "high;19"),
             (5.0, "[>=10]0;[<=2]0;\"middle\"", "middle"),
+            (1.0, "[< 10]#\" Wow\"", "1 Wow"),
+            (10.0, "[<      10]#\" Wow\"", "10"),
+            (-10.0, "[< -10]#\" Wow\"", "-10"),
             (0.0, ";;;", ""),
             (1.5, "[$€-407]0.00", "€1.50"),
             (3.0, "00000", "00003"),
@@ -367,6 +374,9 @@ mod tests {
                 "Fri, December 31, 2021 12:00 PM",
             ),
             (1.5, "[h]:mm:ss", "36:00:00"),
+            (1.25, "h:mm am/pm", "6:00 AM"),
+            (1.75, "h:mm am/pm", "6:00 PM"),
+            (1.75, "h:mm a/p", "6:00 p"),
             (1.000011574, "mm:ss.000", "00:01.000"),
             (5.0, "0.##", "5."),
             (5.0, "#.##", "5."),

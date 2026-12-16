@@ -114,6 +114,29 @@ fn unsupported_array_calculations_and_unresolved_sum_inputs_keep_their_caches() 
 }
 
 #[test]
+fn text_refresh_matches_excel_day_periods_and_spaced_conditions() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/ooxml/xlsx");
+    for (name, location, expected) in [
+        ("DateFormatTests.xlsx", "Tests!A13", "02:35:27.000 PM"),
+        ("FormatChoiceTests.xlsx", "Tests!A24", "10"),
+        ("FormatConditionTests.xlsx", "Tests!A44", "10"),
+    ] {
+        let file = litchi_ops::open(data.join(name)).unwrap();
+        let commit = file.refresh(&Options::new().write_cache(true)).unwrap();
+        let field = commit
+            .value()
+            .fields()
+            .iter()
+            .find(|field| field.location() == Some(location))
+            .unwrap();
+        assert_eq!(field.status(), Status::Unchanged, "{name}");
+        let node = commit.file().get(location).unwrap();
+        assert_eq!(node.view().text().unwrap().as_deref(), Some(expected));
+        assert!(commit.patch().is_noop(), "{name}");
+    }
+}
+
+#[test]
 fn formula_text_keeps_spill_operators_and_lambda_parameters() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/libreoffice-core/sc/qa/unit/data");
