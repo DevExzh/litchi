@@ -248,6 +248,10 @@ mod keynote {
     fn saved_result_and_expression_are_both_available() {
         let file = read("keynote/slide-table-read-native.key");
         assert_single_object_text(&file, "Buffa discovery\nCafé 北京\t12.5\ttrue\t13.5");
+        assert_eq!(
+            file.presentation().unwrap().slide_texts().unwrap(),
+            [file.text().unwrap()]
+        );
         let path = "/slide[1]/table[1]/tr[2]/tc[4]";
         assert_eq!(text(&file, path).as_deref(), Some("13.5"));
         assert_eq!(prop(&file, path, "text").as_deref(), Some("13.5"));
@@ -273,6 +277,9 @@ mod keynote {
         assert_eq!(report.objects_written(), 5);
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("Welcome everyone. | Agenda\nFirst topic"));
+        let slides = file.presentation().unwrap().slide_texts().unwrap();
+        assert_eq!(slides.len(), 5);
+        assert_eq!(slides.join(" | "), text);
         assert_eq!(
             text.matches("Buffa lazy-view migration verification")
                 .count(),
@@ -645,6 +652,16 @@ fn every_keynote_fixture_has_a_presentation_view() {
             .slides()
             .unwrap_or_else(|error| panic!("{name}: slides: {error:?}"));
         assert_eq!(slides.len(), file.query("slide").unwrap().count(), "{name}");
+        let texts = presentation
+            .slide_texts()
+            .unwrap_or_else(|error| panic!("{name}: slide texts: {error:?}"));
+        assert_eq!(texts.len(), slides.len(), "{name}");
+        let mut streamed = Vec::new();
+        let options = litchi_core::TextOutputOptions::default()
+            .with_empty_objects(true)
+            .with_slide_separator("\x0c");
+        presentation.write_text_to(&mut streamed, options).unwrap();
+        assert_eq!(texts.join("\x0c").as_bytes(), streamed, "{name}");
         for slide in &slides {
             slide.text().unwrap();
         }

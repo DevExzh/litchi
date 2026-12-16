@@ -408,7 +408,7 @@ with open("presentation.pptx", "rb") as f:
 - **`Document.open(path)`**: Open a Word document
 - **`Document.text()`**: Extract all text
 - **`Document.paragraphs()`**: Get all paragraphs
-- **`Document.tables()`**: Get all tables
+- **`Document.tables()`** includes Pages body tables with their saved formula results.
 - **`Paragraph.text()`**: Get paragraph text
 - **`Paragraph.runs()`**: Get text runs
 - **`Run.text()`**: Get run text
@@ -426,7 +426,7 @@ with open("presentation.pptx", "rb") as f:
 - **`Presentation.text()`**: Extract all text
 - **`Presentation.slide_count()`**: Get number of slides
 - **`Presentation.slides()`**: Get all slides
-- **`Slide.text()`**: Get slide text
+- **`Slide.text()`** includes Keynote table cells in body order and speaker notes at the end.
 
 ### Workbook API
 

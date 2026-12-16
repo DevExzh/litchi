@@ -38,6 +38,8 @@ A Pages document reads through `document()`, a Keynote presentation through
   or Markdown to read the tables in place.
 - A Keynote slide reports its title, name, text, speaker notes
   (`Slide::notes`) and whether it is skipped (`Slide::hidden`).
+  Use `PresentationView::slide_texts()` for one string per slide, including
+  tables in body order and speaker notes at the end of the slide.
 - A Numbers sheet can hold several tables, and a worksheet is one table's
   grid. A sheet with one table is one worksheet named after the sheet; a
   sheet with several tables is one worksheet per table, named
@@ -54,6 +56,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("{} paragraphs, {} tables", document.paragraph_count()?, document.tables()?.len());
 
     let keynote = litchi::open("../../test-data/iwork/keynote/slide-table-read-native.key")?;
+    let texts = keynote.presentation()?.slide_texts()?;
+    assert!(texts[0].contains("Café 北京\t12.5\ttrue\t13.5"));
     for slide in keynote.presentation()?.slides()? {
         println!("{:?}: notes {:?}", slide.title()?, slide.notes());
     }

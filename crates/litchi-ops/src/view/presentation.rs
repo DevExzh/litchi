@@ -114,6 +114,15 @@ fn pptx_slide(slide: crate::format::pptx::Slide) -> Slide {
     })
 }
 
+#[cfg(feature = "keynote")]
+fn keynote_slide_text(
+    package: &litchi_keynote::Package,
+    slide: &litchi_keynote::Slide,
+) -> Result<String> {
+    crate::format::iwork::plain::slide_text(package, slide)
+        .map_err(|error| error.with_format(FileFormat::Keynote))
+}
+
 #[cfg(feature = "ppt")]
 fn ppt_slide(slide: &litchi_ppt::Slide<'_>) -> Result<Slide> {
     Ok(Slide::Ppt(PptSlide {
@@ -254,6 +263,29 @@ impl<'a> PresentationView<'a> {
         }
     }
 
+    /// Plain text for each slide in presentation order, including empty slides.
+    /// Keynote text includes body tables at their positions and speaker notes
+    /// after the body. Resolving table cells requires the open presentation.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::slides`], and the format's typed error when the contents
+    /// of a Keynote table cannot be read.
+    pub fn slide_texts(&self) -> Result<Vec<String>> {
+        #[cfg(feature = "keynote")]
+        #[allow(
+            irrefutable_let_patterns,
+            reason = "the Keynote-only feature set has one presentation variant"
+        )]
+        if let Inner::Keynote { package, .. } = self.0 {
+            return keynote_slides(package)?
+                .iter()
+                .map(|slide| keynote_slide_text(package, slide))
+                .collect();
+        }
+        Ok(self.slides()?.into_iter().map(Slide::into_text).collect())
+    }
+
     /// The slide at zero-based `position`, or `None` past the last slide.
     /// A source-backed PPTX reads only the selected slide.
     ///
@@ -320,10 +352,8 @@ impl<'a> PresentationView<'a> {
         if let Inner::Keynote { package, .. } = self.0 {
             let mut writer = SequentialTextWriter::new(output, options);
             for slide in keynote_slides(package).map_err(|error| writer.document_error(error))? {
-                let text =
-                    crate::format::iwork::plain::slide_text(package, slide).map_err(|error| {
-                        writer.document_error(error.with_format(FileFormat::Keynote))
-                    })?;
+                let text = keynote_slide_text(package, slide)
+                    .map_err(|error| writer.document_error(error))?;
                 writer.write_object(TextObjectKind::Slide, &text)?;
             }
             return Ok(writer.finish());
