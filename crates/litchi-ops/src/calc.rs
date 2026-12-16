@@ -39,6 +39,8 @@
 //! constants, external references, structured references without a table
 //! definition, or spilled results. Defined names are not resolved yet. A
 //! formula outside that scope is reported as unsupported, never guessed.
+//! Recalculation also declines references to the non-formula cells of
+//! multi-cell XLSX arrays and what-if tables.
 //!
 //! The `_xlfn.` and `_xlws.` prefixes of newer functions are removed before
 //! evaluation. A formula whose result is a blank reference evaluates to 0,
@@ -724,9 +726,31 @@ struct Lookup {
 struct Sheet {
     name: String,
     cells: HashMap<(u32, u32), CellValue>,
+    #[cfg(feature = "xlsx")]
+    result_ranges: Option<Box<litchi_xlsx::formula::ResultRanges>>,
     /// Formula cells in row-major order, zero-based.
     formulas: Vec<(u32, u32, Stored)>,
     dimensions: Option<(u32, u32, u32, u32)>,
+}
+
+#[cfg(feature = "xlsx")]
+impl Sheet {
+    /// The engine uses one-based rows and columns.
+    fn is_result_follower(&self, row: u32, column: u32) -> bool {
+        let Some(ranges) = &self.result_ranges else {
+            return false;
+        };
+        let (Some(r), Some(c)) = (row.checked_sub(1), column.checked_sub(1)) else {
+            return false;
+        };
+        let Ok(at) = litchi_xlsx::Address::at(r, c) else {
+            return false;
+        };
+        // The anchor itself has an expression the engine can check.
+        ranges
+            .containing(at)
+            .is_some_and(|range| range.start() != at)
+    }
 }
 
 /// The evaluation snapshot: worksheets loaded on first use, with formula
@@ -886,9 +910,13 @@ impl<'f> Grid<'f> {
             cells.insert((row, column), value);
             Ok(())
         };
+        #[cfg(feature = "xlsx")]
+        let mut result_ranges = None;
         match self.file {
             #[cfg(feature = "xlsx")]
-            File::Xlsx(handle) => crate::format::xlsx::calc::cells(handle, index, &mut visit)?,
+            File::Xlsx(handle) => {
+                result_ranges = crate::format::xlsx::calc::cells(handle, index, &mut visit)?;
+            },
             #[cfg(feature = "xlsb")]
             File::Xlsb(handle) => crate::format::xlsb::calc::cells(handle, index, &mut visit)?,
             #[cfg(feature = "xls")]
@@ -899,6 +927,8 @@ impl<'f> Grid<'f> {
         Ok(Sheet {
             name: self.names[index].clone(),
             cells,
+            #[cfg(feature = "xlsx")]
+            result_ranges,
             formulas,
             dimensions,
         })
@@ -917,6 +947,10 @@ impl<'f> Grid<'f> {
             .binary_search_by_key(&(row, column), |(row, column, _)| (*row, *column))
             .ok()
             .map(|index| loaded.formulas[index].2.clone());
+        #[cfg(feature = "xlsx")]
+        if self.recalculate && loaded.is_result_follower(row + 1, column + 1) {
+            return Err(Error::Unsupported.into());
+        }
         Ok(Lookup { value, formula })
     }
 
@@ -1309,7 +1343,18 @@ impl CoreWorksheet for SheetRef<'_, '_> {
     }
 
     fn cell_value(&self, row: u32, column: u32) -> SheetResult<Cow<'_, CellValue>> {
-        self.read(row, column)
+        let value = self.read(row, column)?;
+        // The scalar evaluator cannot refresh the array or table that
+        // produced these values. Keep raw formula inspection available.
+        #[cfg(feature = "xlsx")]
+        if self.grid.recalculate && self.sheet.is_result_follower(row, column) {
+            return Err(SheetError::refused(
+                RefusalKind::UnsupportedContent,
+                "evaluate",
+                "the value belongs to a multi-cell formula result",
+            ));
+        }
+        Ok(value)
     }
 
     fn cells(&self) -> GridCells<'_> {

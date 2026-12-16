@@ -14,7 +14,7 @@ use self::engine::{ReferenceResolver, ResolvedName};
 use self::parser::{RangeRef, parse_range_reference, parse_single_cell_reference};
 use litchi_core::edit::RefusalKind;
 use litchi_core::sheet::{
-    CellValue, Error as SheetError, LimitKind, Result, WorkbookTrait, Worksheet as _,
+    Cell as _, CellValue, Error as SheetError, LimitKind, Result, WorkbookTrait, Worksheet as _,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -414,7 +414,10 @@ where
     }
 
     fn raw_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
-        self.evaluator.stored(sheet_name, row, col)
+        // Inspect the record even if its result belongs to an array that
+        // cannot be interpreted as a scalar during recalculation.
+        let sheet = self.evaluator.workbook.worksheet_by_name(sheet_name)?;
+        Ok(sheet.cell(row, col)?.value().clone())
     }
 
     fn current_country_code(&self) -> Option<u16> {

@@ -261,9 +261,11 @@ exactly its own cell and the inputs can be evaluated as follows.
   followed by two rates.
 
 Arrays covering multiple output cells and expressions that combine two
-ranges element by element keep their saved results. Refresh also preserves
-the date attached to a `TIME` result exported as a single-cell array by
-Numbers.
+ranges element by element keep their saved results. In XLSX, recalculation
+also skips formulas that read a secondary result of an array or what-if
+table. For example, if an array in `A4` fills `A4:B6`, refresh preserves the
+cached result of `SUM(B4:B6)`. Refresh also preserves the date attached to
+a `TIME` result exported as a single-cell array by Numbers.
 
 For XLS workbooks, `WorkbookTrait::current_country_code` reports the
 regional setting. `DOLLAR` uses the pound sign for UK workbooks and the

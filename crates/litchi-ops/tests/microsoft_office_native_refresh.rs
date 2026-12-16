@@ -443,6 +443,104 @@ fn xlsx_refresh_only_writes_array_results_owned_by_one_cell() {
 }
 
 #[test]
+fn xlsx_refresh_preserves_dependents_of_spill_and_data_table_followers() {
+    use litchi_ops::calc::{Options as CalcOptions, Value};
+
+    let source = source_bytes("excel/excel-formula-owners.xlsx");
+    let name = "xl/worksheets/sheet2.xml";
+    let bytes = xml_derivative(&source, name, |xml| {
+        // Change the sequence without updating its individual stored results.
+        xml.replace("_xlfn.SEQUENCE(3,2,10,2)", "_xlfn.SEQUENCE(3,2,20,2)")
+            .replace(
+                r#"<c r="B4"><v>12</v></c>"#,
+                r#"<c r="B4"><v>12</v></c><c r="C4"><f>IFERROR(B6,0)</f><v>30</v></c>"#,
+            )
+            .replace(
+                r#"<c r="B5"><v>16</v></c>"#,
+                r#"<c r="B5"><v>16</v></c><c r="C5"><f>SUM(B4:B6)</f><v>78</v></c>"#,
+            )
+            .replace(
+                r#"<c r="B6"><v>20</v></c>"#,
+                concat!(
+                    r#"<c r="B6"><v>20</v></c>"#,
+                    r#"<c r="C6"><f t="array" ref="C6">B6</f><v>30</v></c>"#,
+                    r#"<c r="D6"><f>Sheet1!J5</f><v>99</v></c>"#,
+                    r#"<c r="E6" t="b"><f>ISFORMULA(A4)</f><v>1</v></c>"#,
+                    r#"<c r="F6"><f>IF(FALSE,B6,4)</f><v>0</v></c>"#,
+                ),
+            )
+    });
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let (_dir, file) = open_derivative(&bytes, "xlsx", mode);
+        let options = Options::new().write_cache(true);
+        let commit = file.refresh(&options).unwrap();
+        let fields = commit.value().fields();
+        for cell in ["C4", "C5", "C6", "D6"] {
+            let path = format!("Sheet2!{cell}");
+            let field = fields.iter().find(|f| f.location() == Some(&path)).unwrap();
+            assert_eq!(field.status(), Status::Unsupported, "{path}");
+        }
+        let saved = members(&commit.file().to_bytes().unwrap());
+        let expected = std::str::from_utf8(&members(&bytes)[name])
+            .unwrap()
+            .replace("IF(FALSE,B6,4)</f><v>0", "IF(FALSE,B6,4)</f><v>4");
+        let actual = std::str::from_utf8(&saved[name]).unwrap();
+        // The package writer can omit whitespace after the XML declaration.
+        assert_eq!(
+            actual.split_once("<worksheet ").unwrap().1,
+            expected.split_once("<worksheet ").unwrap().1
+        );
+        let calc = CalcOptions::new();
+        assert_eq!(
+            file.evaluate("Sheet2!B6", &calc).unwrap().value(),
+            &Value::Number(20.0)
+        );
+        let recalc = calc.recalculate(true);
+        for cell in ["Sheet2!B6", "Sheet2!C5", "Sheet2!C6", "Sheet2!D6"] {
+            let error = file.evaluate(cell, &recalc).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{cell}");
+        }
+        assert_eq!(
+            file.evaluate("Sheet2!E6", &recalc).unwrap().value(),
+            &Value::Bool(true)
+        );
+        assert!(commit.file().refresh(&options).unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn xlsx_array_anchors_allow_scalar_results_without_assuming_implicit_cells_are_blank() {
+    use litchi_ops::calc::{Options as CalcOptions, Value};
+
+    let source = source_bytes("excel/excel-formula-owners.xlsx");
+    let bytes = xml_derivative(&source, "xl/worksheets/sheet2.xml", |xml| {
+        xml.replace(
+            r#"ref="A4:B6">_xlfn.SEQUENCE(3,2,10,2)"#,
+            r#"ref="A4:B1048576">8+2"#,
+        )
+        .replace(
+            r#"<c r="B6"><v>20</v></c>"#,
+            r#"<c r="C6"><f>IFERROR(B1048576,0)</f><v>10</v></c>"#,
+        )
+    });
+    let calc = CalcOptions::new().recalculate(true).max_cells(512);
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let (_dir, file) = open_derivative(&bytes, "xlsx", mode);
+        assert_eq!(
+            file.evaluate("Sheet2!A4", &calc).unwrap().value(),
+            &Value::Number(10.0)
+        );
+        for cell in ["Sheet2!B6", "Sheet2!B1048576", "Sheet2!C6"] {
+            let error = file.evaluate(cell, &calc).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{cell}");
+        }
+        let commit = file.refresh(&Options::new().write_cache(true)).unwrap();
+        assert!(commit.patch().is_noop());
+        assert!(commit.file().to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
 fn xlsx_refresh_handles_unicode_and_preserves_formula_text() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
