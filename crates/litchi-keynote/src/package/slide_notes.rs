@@ -1030,7 +1030,7 @@ fn selected_slide_snapshot(package: &Package, position: Position) -> Result<crat
             record.is_skipped,
             &drawables,
             &mut budget,
-            &|_| None,
+            &mut super::SlideText::default(),
         )
         .map_err(map_read_error)
 }

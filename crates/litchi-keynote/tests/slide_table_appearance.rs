@@ -2317,3 +2317,116 @@ fn grouped_text_requires_consistent_local_storage_and_parent_edges() -> TestResu
     }
     Ok(())
 }
+
+fn shared_group_storage(count: usize, noise: usize) -> TestResult<Vec<u8>> {
+    let source = nested_table_fixture()?;
+    replace_member_archive(&source, "Index/Slide-2652150.iwa", |archive| {
+        let parent = 5_000_002;
+        let storage = 8_000_001;
+        let ids: Vec<_> = (9_000_000..).take(count).collect();
+        let group = archive.object_mut(parent).unwrap();
+        let mut payload = tsd::GroupArchive::decode(group.messages[0].data.as_slice())?;
+        payload.children.extend(ids.iter().copied().map(reference));
+        group.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: 3_008,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        group.archive_info.message_infos[0]
+            .object_references
+            .extend_from_slice(&ids);
+        let mut shape = tswp::ShapeInfoArchive {
+            owned_storage: Some(reference(storage)),
+            ..Default::default()
+        };
+        shape.super_.super_.parent = Some(reference(parent));
+        for id in ids {
+            archive.objects.push(object(
+                id,
+                SHAPE_INFO_MESSAGE_TYPE,
+                shape.encode_to_vec(),
+                &[storage],
+            )?);
+        }
+        let mut messages: Vec<_> = (0..noise)
+            .map(|_| RawMessage {
+                type_: 8888,
+                data: vec![],
+            })
+            .collect();
+        messages.push(RawMessage {
+            type_: 2001,
+            data: tswp::StorageArchive {
+                text: vec!["Z".into()],
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        });
+        archive
+            .objects
+            .push(ArchiveObject::new(storage, messages, Default::default())?);
+        Ok(())
+    })
+}
+
+#[test]
+fn thousands_of_grouped_shapes_reuse_one_validated_storage() -> TestResult {
+    for count in [4096, 8192, 16384] {
+        let bytes = shared_group_storage(count, count)?;
+        let package = Package::from_bytes(&bytes)?;
+        assert_eq!(
+            package.text()?.lines().filter(|line| *line == "Z").count(),
+            count
+        );
+        let mut values = package.slides()?[0]
+            .text_storages()
+            .iter()
+            .filter(|v| v.text() == "Z");
+        let first = values.next().unwrap();
+        assert!(
+            values
+                .all(|v| std::ptr::eq(first.text(), v.text())
+                    && std::ptr::eq(first.runs(), v.runs()))
+        );
+        assert_eq!(exact_bytes(&package)?, bytes);
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_group_storage_charges_every_text_occurrence() -> TestResult {
+    use litchi_keynote::{ReadError, SemanticLimitKind};
+    let bytes = shared_group_storage(512, 1)?;
+    for (kind, limits) in [
+        (
+            SemanticLimitKind::TextStorages,
+            SemanticLimits::builder().max_text_storages(511)?,
+        ),
+        (
+            SemanticLimitKind::TextFragments,
+            SemanticLimits::builder().max_text_fragments(511)?,
+        ),
+        (
+            SemanticLimitKind::TextBytes,
+            SemanticLimits::builder().max_text_bytes(511)?,
+        ),
+    ] {
+        let package = Package::from_bytes_with_options(
+            &bytes,
+            OpenOptions::new().semantic_limits(limits.build()?),
+        )?;
+        for _ in 0..2 {
+            assert!(
+                matches!(
+                    package.text(),
+                    Err(ReadError::SemanticLimit { kind: observed, maximum: 511, .. }) if observed == kind
+                ),
+                "{kind:?}"
+            );
+        }
+    }
+    Ok(())
+}
