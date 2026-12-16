@@ -622,19 +622,6 @@ impl<'a> Scanner<'a> {
     }
 
     fn scan(mut self, text_usage: &mut usize) -> Result<(Vec<Record>, String, ToleranceReport)> {
-        // A shape takes well over this many bytes of markup, so the part's
-        // length bounds its records without a pass over the bytes. Reserving
-        // them at once spares a dense tree the copies of a doubling record
-        // array, which leave the allocator holding every smaller array; the
-        // unused tail of the reservation is never touched.
-        const MIN_SHAPE_BYTES: usize = 128;
-        let estimate = (self.xml.len() / MIN_SHAPE_BYTES).min(self.limits.shapes);
-        self.records
-            .try_reserve_exact(estimate)
-            .map_err(|source| Error::Allocation {
-                resource: "shape records",
-                source,
-            })?;
         let mut reader = NsReader::from_reader(self.xml);
         // Spans are byte offsets into the owner XML, whose leading
         // byte-order mark precedes reader position zero.
@@ -1488,12 +1475,25 @@ impl<'a> Scanner<'a> {
                 maximum: self.limits.shapes,
             });
         }
-        self.records
-            .try_reserve(1)
-            .map_err(|source| Error::Allocation {
-                resource: "shape records",
-                source,
-            })?;
+        // A tree that has reached this many shapes is dense: the rest of the
+        // part bounds its remaining records, as a shape takes well over
+        // `MIN_SHAPE_BYTES` of markup. Reserving them at once spares the
+        // copies of a doubling record array, which leave the allocator
+        // holding every smaller array, while a sparse tree reserves nothing.
+        const DENSE_SHAPES: usize = 64;
+        const MIN_SHAPE_BYTES: usize = 128;
+        let reserved = if self.records.len() == DENSE_SHAPES {
+            let rest = (self.xml.len().saturating_sub(start) / MIN_SHAPE_BYTES)
+                .min(self.limits.shapes - self.records.len())
+                .max(1);
+            self.records.try_reserve_exact(rest)
+        } else {
+            self.records.try_reserve(1)
+        };
+        reserved.map_err(|source| Error::Allocation {
+            resource: "shape records",
+            source,
+        })?;
         self.active
             .try_reserve(1)
             .map_err(|source| Error::Allocation {
@@ -1952,7 +1952,7 @@ impl<'a> Scanner<'a> {
 
     fn retain(&mut self, value: &str) -> Result<TextSpan> {
         let start = self.strings.len();
-        let end = start.checked_add(value.len()).ok_or(Error::Limit {
+        let end = start.checked_add(value.len()).ok_or_else(|| Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
             observed: usize::MAX,
             maximum: self.limits.retained_text_bytes,
@@ -1983,7 +1983,7 @@ impl<'a> Scanner<'a> {
         let next = self
             .retained_text
             .checked_add(value.len())
-            .ok_or(Error::Limit {
+            .ok_or_else(|| Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextBytes),
                 observed: usize::MAX,
                 maximum: self.limits.retained_text_bytes,
@@ -2011,7 +2011,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn count_node(&mut self) -> Result<()> {
-        self.nodes = self.nodes.checked_add(1).ok_or(Error::Limit {
+        self.nodes = self.nodes.checked_add(1).ok_or_else(|| Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
             observed: usize::MAX,
             maximum: self.limits.nodes,
@@ -2028,7 +2028,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn enter_depth(&self) -> Result<usize> {
-        let depth = self.depth.checked_add(1).ok_or(Error::Limit {
+        let depth = self.depth.checked_add(1).ok_or_else(|| Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),
             observed: usize::MAX,
             maximum: self.limits.depth,

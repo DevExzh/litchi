@@ -369,11 +369,14 @@ impl Draft {
     }
 
     fn finish_raw(&mut self, role: Role, bytes: &[u8], limit: usize) -> Result<()> {
-        let retained = self.retained.checked_add(bytes.len()).ok_or(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
-            observed: usize::MAX,
-            maximum: limit,
-        })?;
+        let retained = self
+            .retained
+            .checked_add(bytes.len())
+            .ok_or_else(|| Error::Limit {
+                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
+                observed: usize::MAX,
+                maximum: limit,
+            })?;
         if retained > limit {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
@@ -1048,7 +1051,7 @@ fn reject_duplicate(seen: &mut bool, attribute: &str) -> Result<()> {
 }
 
 fn count_node(nodes: usize, limit: usize) -> Result<usize> {
-    let nodes = nodes.checked_add(1).ok_or(Error::Limit {
+    let nodes = nodes.checked_add(1).ok_or_else(|| Error::Limit {
         kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
         observed: usize::MAX,
         maximum: limit,
@@ -1065,7 +1068,7 @@ fn count_node(nodes: usize, limit: usize) -> Result<usize> {
 }
 
 fn enter_depth(depth: usize, limit: usize) -> Result<usize> {
-    let depth = depth.checked_add(1).ok_or(Error::Limit {
+    let depth = depth.checked_add(1).ok_or_else(|| Error::Limit {
         kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),
         observed: usize::MAX,
         maximum: limit,

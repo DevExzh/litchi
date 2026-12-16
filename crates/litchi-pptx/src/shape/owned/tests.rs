@@ -167,3 +167,29 @@ fn retained_types_are_small_send_and_sync() {
     assert_eq!(size_of::<Scene>(), size_of::<usize>());
     assert_eq!(size_of::<Handle>(), 2 * size_of::<usize>());
 }
+#[test]
+fn a_sparse_tree_reserves_no_records_for_its_markup_and_a_dense_one_reserves_once() {
+    // One shape with a long text body keeps a record array for one shape.
+    let text = "x".repeat(256 * 1024);
+    let sparse = Scene::read(
+        tree(&format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="7" name="long"/></p:nvSpPr><p:txBody><a:p xmlns:a="urn:x"><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"#
+        )),
+        Limits::DEFAULT,
+    )
+    .unwrap();
+    assert_eq!(sparse.len(), 1);
+    assert!(
+        sparse.data.records.capacity() < 16,
+        "{}",
+        sparse.data.records.capacity()
+    );
+    // A dense tree reserves the rest of its records by its remaining markup
+    // once it is known to be dense; shapes smaller than the estimate allows
+    // still grow the array as before.
+    let body: String = (0..500).map(|i| shape(&format!("s{i}"))).collect();
+    let dense = Scene::read(tree(&body), Limits::DEFAULT).unwrap();
+    assert_eq!(dense.len(), 500);
+    let capacity = dense.data.records.capacity();
+    assert!((500..=1000).contains(&capacity), "{capacity}");
+}
