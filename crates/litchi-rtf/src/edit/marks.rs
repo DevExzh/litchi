@@ -552,8 +552,57 @@ struct Group {
     word_span: Range<usize>,
     depth: usize,
     starred: bool,
-    /// The group's parent or an earlier ancestor is an ignored destination.
-    hidden: bool,
+    scope: MarkScope,
+}
+
+/// The reader indexes fields in several stories, but bookmarks have
+/// body offsets. Word form fields can place a bookmark inside fldinst.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkScope {
+    Body,
+    Story,
+    Instruction,
+    Hidden,
+}
+
+impl Group {
+    fn child_scope(&self, owner: Option<&Group>, previous: Option<&Token<'_>>) -> MarkScope {
+        use MarkScope::{Body, Hidden, Instruction, Story};
+        if self.scope == Hidden {
+            return Hidden;
+        }
+        let in_field = owner.is_some_and(|group| !group.starred && group.word == b"field");
+        match self.word.as_slice() {
+            b"fldinst" if in_field && self.scope == Body => Instruction,
+            b"fldrslt" if in_field => Story,
+            b"ud" if owner.is_some_and(|group| group.word == b"upr") => self.scope,
+            _ if self.starred => Hidden,
+            // The first group of upr is only the ANSI fallback.
+            b"upr"
+                if matches!(
+                    previous,
+                    Some(Token::Control(ControlWord::UnicodeAlternate))
+                ) =>
+            {
+                Hidden
+            },
+            b"info" | b"fonttbl" | b"colortbl" | b"stylesheet" | b"pict" | b"listtable"
+            | b"listoverridetable" | b"revtbl" => Hidden,
+            b"header" | b"headerl" | b"headerr" | b"headerf" | b"footer" | b"footerl"
+            | b"footerr" | b"footerf" | b"footnote" | b"annotation" | b"shptxt" => Story,
+            _ => self.scope,
+        }
+    }
+
+    fn visible(&self) -> bool {
+        match self.word.as_slice() {
+            b"bkmkstart" | b"bkmkend" => {
+                self.starred && matches!(self.scope, MarkScope::Body | MarkScope::Instruction)
+            },
+            b"field" => !self.starred && matches!(self.scope, MarkScope::Body | MarkScope::Story),
+            _ => self.scope != MarkScope::Hidden,
+        }
+    }
 }
 
 /// The tokenized source.
@@ -580,25 +629,23 @@ impl<'s> Source<'s> {
         for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
             match token {
                 Token::OpenBrace => {
-                    let hidden = stack
-                        .last()
-                        .and_then(|&i| groups.get(i))
-                        .is_some_and(|parent| {
-                            // The instruction can itself contain a Word form
-                            // bookmark. Its star is not an opaque ancestor.
-                            parent.hidden
-                                || (parent.starred
-                                    && !matches!(
-                                        parent.word.as_slice(),
-                                        b"fldinst" | b"fldrslt" | b"ud"
-                                    ))
-                        });
+                    let scope = match stack.split_last() {
+                        Some((&parent, ancestors)) => {
+                            groups.get(parent).map_or(MarkScope::Hidden, |group| {
+                                group.child_scope(
+                                    ancestors.last().and_then(|&i| groups.get(i)),
+                                    tokens.get(index.wrapping_sub(1)),
+                                )
+                            })
+                        },
+                        None => MarkScope::Body,
+                    };
                     let starred = bytes
                         .get(span.end..)
                         .is_some_and(|rest| rest.trim_ascii_start().starts_with(br"\*"));
                     groups.push(Group {
                         starred,
-                        hidden,
+                        scope,
                         range: span.start..span.end,
                         open: index,
                         close: index,
@@ -614,7 +661,7 @@ impl<'s> Source<'s> {
                     {
                         group.range.end = span.end;
                         group.close = index;
-                        if !group.hidden && !group.starred && group.word == b"field" {
+                        if group.word == b"field" && group.visible() {
                             fields.push(open);
                         }
                     }
@@ -730,7 +777,7 @@ impl<'s> Source<'s> {
     fn groups_named<'a>(&'a self, word: &'a [u8]) -> impl Iterator<Item = &'a Group> + 'a {
         self.groups
             .iter()
-            .filter(move |group| !group.hidden && group.word == word)
+            .filter(move |group| group.word == word && group.visible())
     }
 
     /// Match instructions and bookmark names by their Unicode characters,
@@ -802,7 +849,7 @@ impl<'s> Source<'s> {
             .iter()
             .take_while(|child| child.open < group.close)
             .find(|child| {
-                !child.hidden
+                child.visible()
                     && child.depth == group.depth + 1
                     && child.range.start > group.range.start
                     && child.range.end < group.range.end
@@ -992,7 +1039,7 @@ fn bookmark_groups<'a>(
     // opaque destination do not participate, even for a zero-length span.
     let mut nested = 0usize;
     let end = source.groups.iter().find(|group| {
-        if group.hidden
+        if !group.visible()
             || group.open <= start.open
             || !matches!(group.word.as_slice(), b"bkmkstart" | b"bkmkend")
             || source.group_text(group).trim() != name

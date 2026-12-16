@@ -602,3 +602,58 @@ fn significant_instruction_spaces_survive_an_opaque_lookalike() {
         Some("a  b")
     );
 }
+
+#[test]
+fn field_destinations_are_only_visible_under_their_owner() {
+    let field = r"{\field{\*\fldinst PAGE}{\fldrslt Label}}";
+    let fake = r"{\field{\*\fldinst \u80?AGE}{\fldrslt Hidden}}";
+    for destination in [r"\*\fldinst", r"\*\fldrslt", r"\info", r"\pict"] {
+        let ignored = format!(r"{{{destination}{fake}{{\*\bkmkend \u80?AGE}}}}");
+        let input = format!(
+            r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{ignored}B{{\*\bkmkend PAGE}}Y{field}\par}}"
+        );
+        let package = Package::parse(&input).unwrap();
+        let mut edit = package.edit();
+        edit.rename_bookmark(0, "NewName").unwrap();
+        edit.set_field_instruction(0, "DATE").unwrap();
+        let after = edit.commit().unwrap().into_package();
+        let expected = format!(
+            r"{{\rtf1\ansi\pard X{{\*\bkmkstart NewName}}A{ignored}B{{\*\bkmkend NewName}}Y{{\field{{\*\fldinst {{ DATE }}}}{{\fldrslt Label}}}}\par}}"
+        );
+        assert_eq!(bytes(&after), expected);
+    }
+}
+
+#[test]
+fn only_body_bookmarks_have_body_offsets_but_header_fields_remain_editable() {
+    let header = r"{\header{\*\bkmkend \u80?AGE}{\field{\*\fldinst PAGE}{\fldrslt Head}}}";
+    let input =
+        format!(r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{header}B{{\*\bkmkend PAGE}}Y\par}}");
+    let package = Package::parse(&input).unwrap();
+    let mut edit = package.edit();
+    edit.set_field_instruction(0, "DATE").unwrap();
+    edit.rename_bookmark(0, "NewName").unwrap();
+    let result = edit.commit().unwrap();
+    let expected = input
+        .replace(r"\bkmkstart PAGE", r"\bkmkstart NewName")
+        .replace(r"\bkmkend PAGE", r"\bkmkend NewName")
+        .replace(r"\fldinst PAGE", r"\fldinst { DATE }");
+    assert_eq!(bytes(result.package()), expected);
+}
+
+#[test]
+fn unicode_alternate_ignores_fields_and_bookmarks_in_the_ansi_branch() {
+    let fallback = r"{\field{\*\fldinst \u80?AGE}{\fldrslt Hidden}}{\*\bkmkend \u80?AGE}";
+    let input = format!(
+        r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{{\upr{{{fallback}}}{{\*\ud Z}}}}B{{\*\bkmkend PAGE}}Y{{\field{{\*\fldinst PAGE}}{{\fldrslt Label}}}}\par}}"
+    );
+    let package = Package::parse(&input).unwrap();
+    let mut edit = package.edit();
+    edit.set_field_instruction(0, "DATE").unwrap();
+    edit.rename_bookmark(0, "NewName").unwrap();
+    let expected = input
+        .replace(r"\bkmkstart PAGE", r"\bkmkstart NewName")
+        .replace(r"\bkmkend PAGE", r"\bkmkend NewName")
+        .replace(r"\fldinst PAGE", r"\fldinst { DATE }");
+    assert_eq!(bytes(edit.commit().unwrap().package()), expected);
+}
