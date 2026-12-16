@@ -372,3 +372,54 @@ fn view_options_reach_the_view() {
         "=== Sheet: Data ===\n[/sheet[1]/row[1]] A1=Region\tB1=Sales\n[/sheet[1]/row[2]] A2=West\tB2=1200"
     );
 }
+
+#[test]
+fn ordered_font_and_metadata_batches_preserve_item_changes_and_inverse() {
+    use crate::{BatchMode, File, ItemResult, batch};
+    let bytes = kitchen();
+    let items = batch::from_bytes(
+        br#"[
+        {"command":"set","path":"/Data/A1","props":{"bold":true}},
+        {"command":"set","path":"/Data/A2","props":{"bold":true}},
+        {"command":"set","path":"/Data/A3","props":{"bold":true}},
+        {"command":"set","path":"/metadata","props":{"title":"new title"}},
+        {"command":"set","path":"/metadata","props":{"title":"new title"}},
+        {"command":"set","path":"/metadata","props":{"subject":"second"}},
+        {"command":"set","path":"/Data/A2","props":{"value":"new value"}}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for owner in both(&bytes) {
+        let source = File::Xlsx(owner);
+        let commit = source.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(commit.diagnostics().commits(), 3);
+        let mut individual = source.clone();
+        for (item, result) in items.iter().zip(commit.value()) {
+            let single = individual.apply(item).unwrap();
+            assert!(
+                matches!(result, ItemResult::Applied(result) if result.changed == single.diagnostics().changed())
+            );
+            individual = single.into_file();
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let expected = crate::open_bytes(individual.to_bytes().unwrap()).unwrap();
+        let actual = crate::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(actual.metadata().unwrap(), expected.metadata().unwrap());
+        for path in ["/Data/A1", "/Data/A2", "/Data/A3"] {
+            assert_eq!(
+                json(&actual.get(path).unwrap(), ViewOptions::default()),
+                json(&expected.get(path).unwrap(), ViewOptions::default())
+            );
+        }
+    }
+}

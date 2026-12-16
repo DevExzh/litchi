@@ -16,6 +16,8 @@ use crate::{Code, File, IntoNode, IntoPlacement, IntoProps, IntoTarget, Result};
 mod import;
 mod limits;
 mod merge;
+#[cfg(any(feature = "docx", feature = "xlsx"))]
+mod ooxml_metadata;
 mod options;
 mod refresh;
 pub use limits::{Error, LimitKind, SemanticLimits, SemanticLimitsBuilder};
@@ -337,6 +339,8 @@ enum RunState {
     /// No staged work.
     #[default]
     Idle,
+    #[cfg(any(feature = "docx", feature = "xlsx"))]
+    OoxmlMetadata(usize, Box<Step>),
     #[cfg(feature = "doc")]
     Doc(crate::format::doc::write::Run),
     #[cfg(feature = "doc")]
@@ -405,6 +409,8 @@ impl RunState {
     ) -> std::result::Result<Option<Published>, PublishError> {
         match self {
             Self::Idle => Ok(None),
+            #[cfg(any(feature = "docx", feature = "xlsx"))]
+            Self::OoxmlMetadata(first, step) => published(Some(first), Ok((*step, ()))),
             #[cfg(feature = "doc")]
             Self::Doc(run) => published(
                 run.first_index(),
@@ -2166,6 +2172,13 @@ impl Edit {
         _index: usize,
         _spelling: Option<&str>,
     ) -> Result<Option<bool>> {
+        #[cfg(any(feature = "docx", feature = "xlsx"))]
+        if _spelling.is_some()
+            && !crate::find::requested(_props)
+            && let Some(changed) = self.metadata_run(_target, _props, _index)?
+        {
+            return Ok(Some(changed));
+        }
         if crate::find::requested(_props) {
             // A find resolves its whole scope: it never joins a native run.
             self.flush_pending()?;
