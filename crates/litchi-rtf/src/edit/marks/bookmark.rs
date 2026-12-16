@@ -107,6 +107,10 @@ struct Name {
 }
 
 impl Name {
+    fn matches(&self, name: &str) -> bool {
+        self.document == name || self.formatted == name
+    }
+
     fn append(&mut self, text: &str) {
         self.document.push_str(text);
         self.formatted.push_str(text);
@@ -176,6 +180,7 @@ enum Replacement<'a> {
 struct Marker<'a> {
     group: &'a Group,
     name: Name,
+    projected: bool,
     replacement: Replacement<'a>,
 }
 
@@ -213,16 +218,16 @@ impl<'a> Markers<'a> {
                 let state = encoding.ok_or_else(uncertain)?;
                 let in_cell =
                     group.scope == MarkScope::Instruction && state.field_in_table == Some(true);
-                if !in_cell {
-                    let name = Name::decode(source, package, group, state)?;
-                    // Empty bookmark destinations have no event or ordinal.
-                    if !name.document.is_empty() {
-                        markers.push(Marker {
-                            group,
-                            name,
-                            replacement: Replacement::Original,
-                        });
-                    }
+                let name = Name::decode(source, package, group, state)?;
+                // Empty destinations have no event. A table field's marker
+                // can be visible to another reader without a body ordinal.
+                if !name.document.is_empty() {
+                    markers.push(Marker {
+                        group,
+                        name,
+                        projected: group.visible() && !in_cell,
+                        replacement: Replacement::Original,
+                    });
                 }
                 groups.next();
             }
@@ -249,7 +254,7 @@ impl<'a> Markers<'a> {
             .0
             .iter()
             .enumerate()
-            .filter(|(_, m)| m.start() && m.group.visible());
+            .filter(|(_, m)| m.start() && m.projected);
         let mut selected = None;
         for (i, entry) in package.model().bookmarks().bookmarks().iter().enumerate() {
             let (index, marker) = starts.next().ok_or_else(uncertain)?;
@@ -272,9 +277,13 @@ impl<'a> Markers<'a> {
         for (i, marker) in self.0.iter().enumerate() {
             let matches = marker.name.document == target.name.document
                 || marker.name.formatted == target.name.formatted;
-            let renamed = replacement
-                .is_some_and(|name| name == marker.name.document || name == marker.name.formatted);
-            if !marker.group.visible() {
+            let renamed = replacement.is_some_and(|name| marker.name.matches(name));
+            if i != at && marker.start() && marker.group.visible() && renamed {
+                return Err(Error::unsupported_source(
+                    "another RTF bookmark has this name under the document or font encoding",
+                ));
+            }
+            if !marker.projected {
                 // Never edit these groups. An intervening marker in a
                 // displayed result or a known destination can close the
                 // range in another reader before the native endpoint.
@@ -337,6 +346,24 @@ impl<'a> Markers<'a> {
         marks: &[super::Mark],
     ) -> Result<(), Error> {
         let actual = Markers::collect(source, package)?;
+        // Check the assembled source independently of the reader's native
+        // names. Two edits in a batch can introduce the same new spelling.
+        for mark in marks {
+            if let super::Mark::BookmarkName { name, .. }
+            | super::Mark::InsertBookmark { name, .. } = mark
+            {
+                let mut hits = actual
+                    .0
+                    .iter()
+                    .filter(|m| m.start() && m.group.visible() && m.name.matches(name));
+                if !hits.next().is_some_and(|m| {
+                    m.projected && m.name.document == *name && m.name.formatted == *name
+                }) || hits.next().is_some()
+                {
+                    return Err(uncertain());
+                }
+            }
+        }
         let expected = self.0.iter().filter_map(|marker| {
             let (document, formatted) = match marker.replacement {
                 Replacement::Original => (

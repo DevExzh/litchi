@@ -1618,7 +1618,14 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let mut splices = Vec::new();
     let mut markers = marks
         .iter()
-        .any(|m| matches!(m, Mark::BookmarkName { .. } | Mark::RemoveBookmark { .. }))
+        .any(|m| {
+            matches!(
+                m,
+                Mark::BookmarkName { .. }
+                    | Mark::RemoveBookmark { .. }
+                    | Mark::InsertBookmark { .. }
+            )
+        })
         .then(|| bookmark::Markers::collect(&source, package))
         .transpose()?;
     let mut paragraphs: Option<Vec<Range<usize>>> = None;

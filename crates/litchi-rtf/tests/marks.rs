@@ -887,3 +887,46 @@ fn table_field_instruction_and_empty_markers_do_not_shift_body_bookmarks() {
         }
     }
 }
+
+#[test]
+fn a_bookmark_cannot_shadow_another_fonts_spelling() {
+    for (font, raw, decoded) in [
+        (r"\fcharset204", r"X\'c0", "XА"),
+        (r"\cpg1251", r"X\'c0", "XА"),
+        (r"\fcharset128", r"X\'82\'a0", "Xあ"),
+        (r"\cpg932", r"X\'82\'a0", "Xあ"),
+    ] {
+        let neighbor = format!(r"{{\f1{{\*\bkmkstart {raw}}}Other{{\*\bkmkend {raw}}}}}");
+        let target = r"{\*\bkmkstart T\u97?rget}Label{\*\bkmkend T\u97?rget}";
+        for (left, right, index) in [
+            (target, neighbor.as_str(), 0),
+            (neighbor.as_str(), target, 1),
+        ] {
+            let input = format!(
+                r"{{\rtf1\ansi\ansicpg1252{{\fonttbl{{\f0\fnil\fcharset0 Arial;}}{{\f1\fnil{font} Other;}}}}\pard A{left} B{right} End\par}}"
+            );
+            let source = Package::parse(&input).unwrap();
+            let mut edit = source.edit();
+            edit.rename_bookmark(index, decoded).unwrap();
+            assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+            assert_eq!(bytes(&source), input);
+            let mut edit = source.edit();
+            edit.rename_bookmark(index, "Allowed").unwrap();
+            assert_eq!(
+                bytes(edit.commit().unwrap().package()),
+                input.replace(r"T\u97?rget", "Allowed")
+            );
+        }
+    }
+}
+
+#[test]
+fn simultaneous_bookmark_renames_cannot_introduce_a_duplicate() {
+    let input = r"{\rtf1\ansi\pard {\*\bkmkstart A}One{\*\bkmkend A} {\*\bkmkstart B}Two{\*\bkmkend B}\par}";
+    let package = Package::parse(input).unwrap();
+    let mut edit = package.edit();
+    edit.rename_bookmark(0, "Combined").unwrap();
+    edit.rename_bookmark(1, "Combined").unwrap();
+    assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+    assert_eq!(bytes(&package), input);
+}
