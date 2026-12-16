@@ -136,6 +136,54 @@ mod bench {
         group.finish();
     }
 
+    /// Use identical image bytes for the continuous and space-separated
+    /// forms. Report throughput in decoded bytes for every run length.
+    #[cfg(feature = "rtf")]
+    fn rtf_picture_hex(c: &mut Criterion) {
+        use std::fmt::Write as _;
+        let png = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data/images/png/lena.png"),
+        )
+        .unwrap();
+        let mut group = c.benchmark_group("cold/rtf/picture_hex");
+        group.throughput(Throughput::Bytes(png.len() as u64));
+        for (label, run) in [("continuous", png.len()), ("2", 1), ("8", 4), ("64", 32)] {
+            let mut source =
+                String::from(r"{\rtf1\ansi\sectd\cols2\pard Image {\pict\pngblip\picw512\pich512 ");
+            for (i, chunk) in png.chunks(run).enumerate() {
+                if i != 0 {
+                    source.push(' ');
+                }
+                for byte in chunk {
+                    write!(source, "{byte:02x}").unwrap();
+                }
+            }
+            source.push_str(r"} End\par}");
+            let bytes = source.into_bytes();
+            group.bench_function(BenchmarkId::new("open", label), |b| {
+                b.iter_batched(
+                    || bytes.clone(),
+                    |input| black_box(litchi::open_bytes(input).unwrap()),
+                    BatchSize::PerIteration,
+                );
+            });
+            let props = Props::from_wire([("columns", "3")]);
+            group.bench_function(BenchmarkId::new("section_edit", label), |b| {
+                b.iter_batched(
+                    || bytes.clone(),
+                    |input| {
+                        let file = litchi::open_bytes(input).unwrap();
+                        let edited = file.set("/section[1]", props.clone()).unwrap();
+                        black_box(edited.to_bytes().unwrap())
+                    },
+                    BatchSize::PerIteration,
+                );
+            });
+        }
+        group.finish();
+    }
+
     pub(crate) fn run(c: &mut Criterion) {
         let sizes = numbers("LITCHI_BENCH_SIZES", "100,1000,10000");
         let ops = numbers("LITCHI_BENCH_OPS", "1000,10000");
@@ -144,6 +192,7 @@ mod bench {
             #[cfg(feature = "rtf")]
             if name == "rtf" {
                 cold_rtf(c);
+                rtf_picture_hex(c);
             }
             let mut group = c.benchmark_group(format!("open/{name}"));
             group.warm_up_time(Duration::from_millis(500));
