@@ -8,8 +8,9 @@ use super::{
 use crate::WorksheetKind;
 use crate::cell::{Text, Value};
 use crate::raw::strings::edit::References;
-use crate::workbook::model::StringCensus;
+use crate::workbook::model::{PlainIndex, StringCensus};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 mod guard;
 pub(super) use guard::Guard;
@@ -19,6 +20,32 @@ fn has_grid(kind: WorksheetKind) -> bool {
         kind,
         WorksheetKind::Worksheet | WorksheetKind::Macro | WorksheetKind::Dialog
     )
+}
+
+/// Validation of the actual appended bytes, scoped to a single candidate.
+/// A later composition that replaces this part invalidates the proof.
+pub(super) struct Appended {
+    bytes: Arc<Vec<u8>>,
+    values: Vec<Text>,
+    index: Option<PlainIndex>,
+}
+
+impl Appended {
+    pub(super) fn adopt(self, target: &Workbook) {
+        let owner = &target.inner;
+        if let Some(uri) = owner.shared_strings_uri.as_ref()
+            && let Ok(part) = owner.package.get_part(uri)
+            && Arc::ptr_eq(&part.blob_arc(), &self.bytes)
+        {
+            let _ = owner
+                .shared_strings_tolerance
+                .set(crate::leniency::ToleranceReport::default());
+            let _ = owner.shared_strings.set(Arc::new(self.values));
+            if let Some(index) = self.index {
+                let _ = owner.plain_shared_strings.set(index);
+            }
+        }
+    }
 }
 
 pub(super) struct SharedStrings<'a> {
@@ -57,6 +84,7 @@ impl<'a> SharedStrings<'a> {
                     .ok_or_else(|| invalid("missing shared-string table"))?;
                 let plain = owner.plain_shared_strings.get_or_try_init(|| {
                     raw::strings::edit::plain_index(owner.package.get_part(uri)?.blob(), source)
+                        .map(PlainIndex::new)
                 })?;
                 let index = if let Some(index) = plain.get(text).or_else(|| self.added.get(text)) {
                     *index
@@ -227,7 +255,7 @@ impl<'a> SharedStrings<'a> {
         mut self,
         parts: &mut Vec<PartChange>,
         changes: &[Change],
-    ) -> Result<(Option<StringCensus>, Option<Guard>)> {
+    ) -> Result<(Option<StringCensus>, Option<Guard>, Option<Appended>)> {
         fn shared_key(state: &super::State) -> Option<&crate::cell::SharedStringKey> {
             match state {
                 super::State::Cell { shared_string, .. } => shared_string.as_ref(),
@@ -255,7 +283,11 @@ impl<'a> SharedStrings<'a> {
         );
         let same_counts = self.reference_delta == 0 && self.added.is_empty();
         if same_counts && !changed_key {
-            return Ok((self.base.inner.string_references.get().copied(), guard));
+            return Ok((
+                self.base.inner.string_references.get().copied(),
+                guard,
+                None,
+            ));
         }
         let owner = &self.base.inner;
         let uri = owner
@@ -276,9 +308,10 @@ impl<'a> SharedStrings<'a> {
             .ok_or_else(|| invalid("missing shared-string dependency"))?
             .counts = Some((census.references.count, references.count));
         if same_counts && census.hints_match {
-            return Ok((Some(census), guard));
+            return Ok((Some(census), guard, None));
         }
         let values = self.values.as_deref().unwrap_or(original);
+        let mut plain = false;
         codec::compose_part_optional(parts, self.base, uri, |source| {
             let original_bytes = owner.package.get_part(uri)?.blob();
             let validated = std::ptr::eq(source, original_bytes)
@@ -286,7 +319,7 @@ impl<'a> SharedStrings<'a> {
                     .shared_strings_tolerance
                     .get()
                     .is_some_and(crate::leniency::ToleranceReport::is_clean);
-            let result = raw::strings::edit::publish(
+            let (result, clean_plain) = raw::strings::edit::publish(
                 source,
                 references.count,
                 values,
@@ -294,14 +327,31 @@ impl<'a> SharedStrings<'a> {
                 &owner.package.read_limits(),
                 validated,
             )?;
+            plain = clean_plain;
             Ok(Some(result))
         })?;
+        let appended = if plain
+            && let Some(values) = self.values
+            && let Some(part) = parts.iter().find(|part| &part.uri == uri)
+        {
+            Some(Appended {
+                bytes: part.after.clone(),
+                values,
+                index: owner
+                    .plain_shared_strings
+                    .get()
+                    .and_then(|index| index.extended(self.added)),
+            })
+        } else {
+            None
+        };
         Ok((
             Some(StringCensus {
                 references,
                 hints_match: true,
             }),
             guard,
+            appended,
         ))
     }
 }

@@ -160,7 +160,8 @@ impl Guard {
             let limits = actual.package.read_limits();
             codec::compose_part_optional(&mut rebased, recipient, uri, |xml| {
                 let publish = |bytes: &[u8], values: &[Text], original: usize| {
-                    edit::publish(bytes, next, values, original, &limits, false).map(Some)
+                    edit::publish(bytes, next, values, original, &limits, false)
+                        .map(|(xml, _)| Some(xml))
                 };
                 if !self.appended {
                     return publish(xml, current, current.len());
@@ -277,9 +278,10 @@ impl Guard {
         }
         let owner = &expected.inner;
         let uri = owner.shared_strings_uri.as_ref().ok_or_else(invalid)?;
-        let plain = owner
-            .plain_shared_strings
-            .get_or_try_init(|| edit::plain_index(owner.package.get_part(uri)?.blob(), before))?;
+        let plain = owner.plain_shared_strings.get_or_try_init(|| {
+            edit::plain_index(owner.package.get_part(uri)?.blob(), before)
+                .map(super::PlainIndex::new)
+        })?;
         if written.contains(&false) || missing.iter().any(|&i| plain.get(&before[i]) != Some(&i)) {
             return Err(invalid());
         }

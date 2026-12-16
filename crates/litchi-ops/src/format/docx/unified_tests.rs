@@ -1285,3 +1285,107 @@ fn capabilities_match_live_paths_queries_and_views() {
 
 #[path = "breadth_tests.rs"]
 mod breadth;
+
+#[test]
+fn mixed_body_batches_match_individual_edits_and_restore_source() {
+    use crate::{BatchMode, ItemResult, batch};
+    let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>first</w:t></w:r></w:p>{table}<w:p><w:r><w:t>second</w:t></w:r></w:p>{table}<w:p/><w:sectPr/></w:body></w:document>"#
+    );
+    let bytes = package(&xml, None);
+    let items = batch::from_bytes(
+        br#"[
+        {"command":"set","path":"/body/p[1]","props":{"text":"a & b"}},
+        {"command":"set","path":"/body/p[2]","props":{"text":"new"}},
+        {"command":"set","path":"/body/p[2]","props":{"text":"new"}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"first cell"}},
+        {"command":"set","path":"/body/tbl[2]/tr[1]/tc[1]","props":{"text":"second cell"}},
+        {"command":"set","path":"/body/tbl[2]/tr[1]/tc[1]/p[1]","props":{"text":"nested"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"end"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"last"}},
+        {"command":"remove","path":"/body/p[1]"},
+        {"command":"remove","path":"/body/p[2]"},
+        {"command":"move","path":"/body/p[1]","index":0},
+        {"command":"set","path":"/metadata","props":{"title":"one"}},
+        {"command":"set","path":"/metadata","props":{"title":"two"}}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let original =
+            crate::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode)).unwrap();
+        let mut individual = original.clone();
+        for item in &items {
+            individual = individual.apply(item).unwrap().into_file();
+        }
+        let commit = original.batch(&items, BatchMode::Atomic).unwrap();
+        assert!(matches!(&commit.value()[2], ItemResult::Applied(result) if !result.changed));
+        assert_eq!(
+            commit.file().to_bytes().unwrap(),
+            individual.to_bytes().unwrap()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        assert_eq!(
+            commit.patch().apply(&original).unwrap().text().unwrap(),
+            individual.text().unwrap()
+        );
+        let reopened = crate::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(commit.file().text().unwrap(), reopened.text().unwrap());
+    }
+}
+
+#[test]
+fn mixed_body_batches_keep_the_native_snapshot_charge_at_each_boundary() {
+    use crate::{BatchMode, EditOptions, batch, transaction::SemanticLimits};
+    let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p/>{table}<w:p/>{table}<w:sectPr/></w:body></w:document>"#
+    );
+    for commands in [
+        r#"[{"command":"remove","path":"/body/p[1]"},{"command":"remove","path":"/body/p[1]"}]"#,
+        r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"a"}},{"command":"add","parent":"/body","type":"p","props":{"text":"b"}}]"#,
+        r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"x"}},{"command":"set","path":"/body/tbl[2]/tr[1]/tc[1]","props":{"text":"y"}}]"#,
+        r#"[{"command":"set","path":"/metadata","props":{"title":"one"}},{"command":"set","path":"/metadata","props":{"title":"two"}}]"#,
+    ] {
+        let items =
+            batch::from_bytes(commands.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file =
+                crate::open_bytes_with(package(&xml, None), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            let first = file.apply(&items[0]).unwrap();
+            let second = first.file().apply(&items[1]).unwrap();
+            let charge =
+                first.diagnostics().snapshot_bytes() + second.diagnostics().snapshot_bytes();
+            let run = |budget| {
+                let limits = SemanticLimits::builder()
+                    .max_snapshot_bytes(budget)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                file.batch_with_options(
+                    &items,
+                    BatchMode::Atomic,
+                    EditOptions::new().semantic_limits(limits),
+                )
+            };
+            let commit = run(charge).unwrap();
+            assert_eq!(commit.diagnostics().commits(), 2);
+            assert_eq!(commit.diagnostics().snapshot_bytes(), charge);
+            let error = run(charge - 1).unwrap_err();
+            assert_eq!(error.code(), Code::LimitExceeded);
+            assert_eq!(error.item(), Some(1));
+        }
+    }
+}
