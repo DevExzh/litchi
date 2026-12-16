@@ -549,7 +549,7 @@ pub const FOOTER: PropKey<Text> = PropKey::new("footer");
 /// `format` (string): abstractNum, axis, field, level, num, picture in doc, docx, odm, odt, oth, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
-/// `formula` (string): cell, conditionalFormatting, range in numbers, ods, xls, xlsb, xlsx.
+/// `formula` (string): cell, conditionalFormatting, range, tc in keynote, numbers, ods, pages, xls, xlsb, xlsx.
 pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
 /// `formula1` (string): dataValidation in ods, xls, xlsb, xlsx.
@@ -2059,7 +2059,7 @@ pub mod cell {
     pub const FILL_PATTERN: PropKey<tokens::cell::FillPattern> = PropKey::new("fillPattern");
 
     /// `formula` (string), scoped to the `cell` element.
-    /// Declared by numbers, ods, xls, xlsb, xlsx.
+    /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
     pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
     /// `hideMark` (bool, read only), scoped to the `cell` element.
@@ -8559,6 +8559,10 @@ pub mod tc {
     /// `font` (string), scoped to the `tc` element.
     /// Declared by odp, ppt, pptx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `formula` (string, read only), scoped to the `tc` element.
+    /// Declared by keynote.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
     /// `hmerge` (bool, read only), scoped to the `tc` element.
     /// Declared by pptx.
