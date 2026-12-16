@@ -739,6 +739,7 @@ fn authored_tips_terminate_the_instruction_even_with_producer_padding() {
 fn only_the_unicode_alternate_can_split_a_visible_field_result() {
     for (alternate, blocked) in [
         (r"{\upr{A}{\*\ud B\sect C}}", true),
+        (r"{\*\ud B\sect C}", true),
         (r"{\upr{A}{\*\ud B{\b\sect }C}}", true),
         (r"{\upr{A}{\*\ud {\upr{B}{\*\ud C\sect D}}}}", true),
         (r"{\upr{A\sect C}{\*\ud B}}", false),

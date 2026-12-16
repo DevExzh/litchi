@@ -1167,20 +1167,19 @@ impl<'s> SectionSource<'s> {
                     // In an upr representation the first group is the ANSI
                     // fallback. The starred ud group resumes the enclosing
                     // story, even when that story is a nested field result.
-                    let scope = if alternate {
-                        let fallback = matches!(
-                            source.tokens.get(index.wrapping_sub(1)),
-                            Some(Token::Control(ControlWord::UnicodeAlternate))
-                        );
-                        if !fallback
-                            && after
-                                .strip_prefix(br"\*")
-                                .is_some_and(|word| control_name(word.trim_ascii_start()) == b"ud")
-                        {
-                            parent
-                        } else {
-                            SectionScope::Separate
-                        }
+                    let unicode = after
+                        .strip_prefix(br"\*")
+                        .is_some_and(|word| control_name(word.trim_ascii_start()) == b"ud");
+                    let fallback = matches!(
+                        source.tokens.get(index.wrapping_sub(1)),
+                        Some(Token::Control(ControlWord::UnicodeAlternate))
+                    );
+                    let scope = if alternate && (fallback || !unicode) {
+                        SectionScope::Separate
+                    } else if unicode && (alternate || parent == SectionScope::Result) {
+                        // Writer also displays a standalone ud group inside
+                        // a result even if the producer omitted its upr.
+                        parent
                     } else {
                         parent.child(after)
                     };
