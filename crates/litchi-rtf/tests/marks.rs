@@ -790,3 +790,22 @@ fn ambiguous_or_unmatched_explicit_bookmark_ends_refuse_the_edit() {
         assert_eq!(bytes(&package), input);
     }
 }
+
+#[test]
+fn encoding_selectors_in_an_opaque_sibling_do_not_change_bookmark_matching() {
+    for control in [r"\ansicpg99999", r"\f-1", r"\deff-2", r"\ansicpg1251"] {
+        let vendor = format!(r"{{\*\vendor{control}{{\*\bkmkend X\u8364?}}}}");
+        let input = format!(
+            r"{{\rtf1\ansi\ansicpg1252\pard A{{\*\bkmkstart X\u8364?}}B{vendor}C{{\*\bkmkend X\'80}}}}"
+        );
+        let source = Package::parse(&input).unwrap();
+        let mut edit = source.edit();
+        edit.rename_bookmark(0, "Next").unwrap();
+        assert_eq!(
+            bytes(edit.commit().unwrap().package()),
+            format!(
+                r"{{\rtf1\ansi\ansicpg1252\pard A{{\*\bkmkstart Next}}B{vendor}C{{\*\bkmkend Next}}}}"
+            )
+        );
+    }
+}

@@ -76,6 +76,21 @@ struct Encoding {
     default_font: u16,
 }
 
+impl Encoding {
+    fn apply(mut self, word: &ControlWord<'_>) -> Option<Self> {
+        match word {
+            ControlWord::FontNumber(n) => self.font = u16::try_from(*n).ok()?,
+            ControlWord::DefaultFont(Some(n)) => {
+                self.default_font = u16::try_from(*n).ok()?;
+                self.font = self.default_font;
+            },
+            ControlWord::Plain => self.font = self.default_font,
+            _ => self.page = self.page.with_control(word).ok()?,
+        }
+        Some(self)
+    }
+}
+
 #[derive(Default, PartialEq, Eq)]
 struct Name {
     // Bookmark metadata in the native model uses the document code page.
@@ -174,13 +189,16 @@ impl<'a> Markers<'a> {
             .iter()
             .filter(|g| matches!(g.word.as_slice(), b"bkmkstart" | b"bkmkend") && g.visible())
             .peekable();
-        let mut encoding = Encoding::default();
+        // An unrecognized selector in a skipped destination cannot
+        // invalidate the enclosing story. Require a known encoding only
+        // at the point where a visible name is decoded.
+        let mut encoding = Some(Encoding::default());
         let mut stack = Vec::new();
         let mut markers = Vec::new();
         for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
             let Some(&group) = groups.peek() else { break };
             if i == group.open {
-                let name = Name::decode(source, package, group, encoding)?;
+                let name = Name::decode(source, package, group, encoding.ok_or_else(uncertain)?)?;
                 markers.push(Marker {
                     group,
                     name,
@@ -191,18 +209,8 @@ impl<'a> Markers<'a> {
             match token {
                 Token::OpenBrace => stack.push(encoding),
                 Token::CloseBrace => encoding = stack.pop().ok_or_else(uncertain)?,
-                Token::Control(word) if !source.fallbacks.skips(span.start) => match word {
-                    ControlWord::FontNumber(n) => {
-                        encoding.font = u16::try_from(*n).map_err(|_| uncertain())?
-                    },
-                    ControlWord::DefaultFont(Some(n)) => {
-                        encoding.default_font = u16::try_from(*n).map_err(|_| uncertain())?;
-                        encoding.font = encoding.default_font;
-                    },
-                    ControlWord::Plain => encoding.font = encoding.default_font,
-                    _ => {
-                        encoding.page = encoding.page.with_control(word).map_err(|_| uncertain())?
-                    },
+                Token::Control(word) if !source.fallbacks.skips(span.start) => {
+                    encoding = encoding.and_then(|state| state.apply(word));
                 },
                 _ => {},
             }
@@ -298,7 +306,11 @@ impl<'a> Markers<'a> {
             };
             Some((marker.start(), document, formatted))
         });
-        let observed = actual.0.iter().filter(|m| !marks.iter().any(|mark| matches!(mark, super::Mark::InsertBookmark {name,..} if name == &m.name.document))).map(|m| (m.start(),m.name.document.as_str(),m.name.formatted.as_str()));
+        let observed = actual.0.iter().filter(|marker| {
+            !marks.iter().any(|mark| {
+                matches!(mark, super::Mark::InsertBookmark { name, .. } if name == &marker.name.document)
+            })
+        }).map(|marker| (marker.start(), marker.name.document.as_str(), marker.name.formatted.as_str()));
         if !expected.eq(observed) {
             return Err(uncertain());
         }
