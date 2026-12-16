@@ -1101,3 +1101,15 @@ fn split_dbcs_uncertainty_starts_after_complete_multibyte_characters() {
         }
     }
 }
+
+#[test]
+fn a_skipped_shape_fallback_inside_an_object_does_not_reserve_a_name() {
+    let input = r"{\rtf1\ansi\pard X{\*\bkmkstart Live}Text{\*\bkmkend Live}Y{\object\objemb{\*\objdata 00}{\result {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}{\shprslt {\*\bkmkstart Taken}Image{\*\bkmkend Taken}}}}}Z\par}";
+    let package = Package::parse(input).unwrap();
+    let mut edit = package.edit();
+    edit.rename_bookmark(0, "Taken").unwrap();
+    assert_eq!(
+        bytes(edit.commit().unwrap().package()),
+        input.replace("Live", "Taken")
+    );
+}

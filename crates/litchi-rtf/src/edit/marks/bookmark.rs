@@ -349,13 +349,19 @@ impl<'a> Markers<'a> {
                 let parent = scopes.last().copied().unwrap_or(NameScope::Imported);
                 scopes.push(parent.child(group));
                 let word = group.word.as_slice();
-                matches!(word, b"bkmkstart" | b"bkmkend")
-                    && (group.visible()
-                        || (group.starred
-                            && (matches!(
+                if !group.starred || !matches!(word, b"bkmkstart" | b"bkmkend") {
+                    return false;
+                }
+                // Body markers determine ordinals. Other imported starts
+                // only reserve their names. A displayed result may also
+                // supply an end that would compete with a body endpoint.
+                group.visible()
+                    || (parent == NameScope::Imported
+                        && (word == b"bkmkstart"
+                            || matches!(
                                 group.scope,
                                 MarkScope::Unprojected | MarkScope::FieldResult
-                            ) || (word == b"bkmkstart" && parent == NameScope::Imported))))
+                            )))
             })
             .peekable();
         // An unrecognized selector in a skipped destination cannot
