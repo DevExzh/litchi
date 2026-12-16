@@ -27,18 +27,6 @@ impl Plan {
     pub(crate) fn operation_bound(&self) -> usize {
         self.assignments.len()
     }
-    fn cell_table(&self) -> Option<litchi_core::Position> {
-        use litchi_docx::document::ElementStep::{Cell, Row, Table};
-        let Selection::Element(path) = &self.target.selection else {
-            return None;
-        };
-        let [Table(table), Row(_), Cell(_)] = path.steps() else {
-            return None;
-        };
-        (self.assignments.len() == 1 && self.assignments[0].key.as_str() == "text")
-            .then_some(*table)
-    }
-
     fn stage(&self, edit: &mut WorkEdit) -> Result<()> {
         for assignment in &self.assignments {
             edit.apply(&self.target, assignment)?;
@@ -119,58 +107,6 @@ impl Docx {
         self.owner().finish(result)
     }
 
-    // Resolve only a direct, indexed cell. Changes in one table cannot
-    // invalidate addresses in another. Controls and other command-only
-    // transformations must still pass through the ordinary setter.
-    fn cell_text_plan(&self, target: &TargetArg<'_>, props: &Props<'_>) -> Option<Plan> {
-        use litchi_core::selector::Predicate;
-        let path = target.path()?.path();
-        let [body, table, row, cell] = path.steps() else {
-            return None;
-        };
-        if !path.is_absolute()
-            || body.name() != "body"
-            || !body.predicates().is_empty()
-            || table.name() != "tbl"
-            || row.name() != "tr"
-            || cell.name() != "tc"
-            || ![table, row, cell]
-                .iter()
-                .all(|s| matches!(s.predicates(), [Predicate::Index(_)]))
-            || props.len() != 1
-            || self.signature() != crate::format::signature::Signature::Unsigned
-        {
-            return None;
-        }
-        let (key, value) = props.iter().next()?;
-        let text = value.as_text()?;
-        if key.as_str() != "text"
-            || text.len() > 4096
-            || text.contains(['\r', '\n', '\u{b}'])
-            || litchi_ooxml_common::mce::mentions_namespace(text.as_bytes())
-        {
-            return None;
-        }
-        let nodes = self.resolve_targets(target).ok()?;
-        let target = admit_targets(&nodes).ok()?.pop()?;
-        let assignments = admit_assignments(TargetKind::Cell, props).ok()?;
-        let plan = Plan {
-            target,
-            assignments: assignments
-                .into_iter()
-                .map(Assignment::into_owned)
-                .collect(),
-        };
-        let position = plan.cell_table()?;
-        let block = self
-            .cached_body()?
-            .nth(litchi_docx::BlockKind::Table, table.index()?)?;
-        if block.transaction_position().ok()? != position || block.xml_bytes().len() > 65536 {
-            return None;
-        }
-        Some(plan)
-    }
-
     /// A `text`-only set on a direct body paragraph `/body/p[N]`, the route [`Docx::set_file`] takes for one operation;
     /// `None` sends anything else to the ordinary setter.
     pub(crate) fn text_plan(
@@ -179,7 +115,10 @@ impl Docx {
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
         let Some(position) = self.direct_body_paragraph(target, props) else {
-            return self.owner().finish(Ok(self.cell_text_plan(target, props)));
+            // A table cell must publish before the following command. Its
+            // first actual change can fail document policy even if earlier
+            // cells were unchanged.
+            return Ok(None);
         };
         let result = admit_assignments(TargetKind::Paragraph, props).map(|assignments| {
             Some(Plan {
@@ -265,36 +204,16 @@ impl Run {
         target: &TargetArg<'_>,
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
-        let plan = self.base.text_plan(target, props)?;
-        if plan
-            .as_ref()
-            .is_some_and(|plan| plan.cell_table().is_some())
-            && self.last_cell_table().is_none()
-        {
-            return Ok(None);
-        }
-        Ok(plan)
-    }
-    fn last_cell_table(&self) -> Option<litchi_core::Position> {
-        self.items.last()?.plan.cell_table()
+        self.base.text_plan(target, props)
     }
     /// Whether the run has replaced a paragraph's text, after which
     /// targets planned against its base may be stale.
     pub(crate) fn has_text(&self) -> bool {
-        !self.texted.is_empty() || self.last_cell_table().is_some()
+        !self.texted.is_empty()
     }
     /// Whether `plan`, resolved against the run's base, still names the
     /// same content in the run's staged state.
     pub(crate) fn admits(&self, plan: &Plan) -> bool {
-        if let Some(last) = self.last_cell_table() {
-            // Each replacement retains at most a 64 KiB cell plus the
-            // escaped short string and its paragraph wrapper. Close well
-            // before the native 16 MiB replacement budget.
-            return self.items.len() < 128
-                && plan
-                    .cell_table()
-                    .is_some_and(|next| next.get() > last.get());
-        }
         match &plan.target.selection {
             Selection::Body(WriteSelection::Paragraph(_)) => true,
             Selection::Body(WriteSelection::Run { paragraph, .. }) => {
@@ -424,15 +343,7 @@ impl Run {
                 true
             } else {
                 self.flush_text()?;
-                // The ordinary cell setter first materializes the native
-                // snapshot inside the property handler.
-                let before = self.projected().map_err(|error| {
-                    if plan.cell_table().is_some() {
-                        super::property_error(error, &plan.assignments[0].key)
-                    } else {
-                        error
-                    }
-                })?;
+                let before = self.projected()?;
                 plan.stage(&mut self.edit)?;
                 before.xml_bytes() != self.projected()?.xml_bytes()
             };
