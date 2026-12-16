@@ -228,7 +228,9 @@ pub(crate) fn slide_text(
             },
             BodyItem::Drawable(Kind::Table) => {
                 let cells = package
-                    .slide_table_cells(slide.index(), table_index)
+                    .slide_body_table(slide.index(), table_index)
+                    .map_err(LeafError::KeynoteTableTitle)?
+                    .cells()
                     .map_err(LeafError::KeynoteTableCells)?;
                 out.table(&cells)?;
                 table_index += 1;

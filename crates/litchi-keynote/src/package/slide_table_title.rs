@@ -581,7 +581,82 @@ impl fmt::Debug for TitleSelection {
     }
 }
 
+/// A slide table in body order. The selected model is borrowed from the
+/// immutable package, so cells, merges and title settings share one lookup.
+pub struct DisplayTable<'a> {
+    package: &'a Package,
+    selection: TitleSelection,
+    model: &'a [u8],
+}
+
+impl DisplayTable<'_> {
+    /// Visibility and outline settings of the table title.
+    #[must_use]
+    pub const fn title(&self) -> Settings {
+        self.selection.before
+    }
+
+    /// Read the selected model's sparse cells and saved formula results.
+    ///
+    /// # Errors
+    ///
+    /// Returns a cell read error on invalid storage, unsupported data or
+    /// exhausted limits.
+    pub fn cells(
+        &self,
+    ) -> Result<crate::slide::table::cells::TableRead, crate::slide::table::cells::Error> {
+        self.package.display_table_cells(
+            self.selection.model_identifier,
+            self.selection.model_message_index,
+            self.model,
+        )
+    }
+
+    /// Read the table's merged regions without decoding its cells again.
+    ///
+    /// # Errors
+    ///
+    /// Returns a merge read error on invalid ranges or exhausted limits.
+    pub fn merges(
+        &self,
+    ) -> Result<
+        Vec<crate::slide::table::merge::Region>,
+        crate::slide::table::merge::transaction::Error,
+    > {
+        self.package.display_table_merges(self.model)
+    }
+}
+
 impl Package {
+    /// Select a table by its zero-based occurrence in
+    /// [the slide body](crate::Slide::body_items). This follows the slide's
+    /// owned-drawable order even after a change in stacking order.
+    ///
+    /// This read checks the slide, owner, table and model. Editing requires
+    /// a separate check of incoming references from the entire package.
+    ///
+    /// # Errors
+    ///
+    /// Returns a selection error for missing or ambiguous tables, invalid
+    /// ownership, unsupported model metadata or an exhausted read budget.
+    pub fn slide_body_table(
+        &self,
+        slide: usize,
+        ordinal: usize,
+    ) -> Result<DisplayTable<'_>, Error> {
+        let selection = select_in_order(self, slide.into(), ordinal.into(), Order::Body)?;
+        let model = self
+            .object(selection.model_identifier)
+            .and_then(|object| object.messages.get(selection.model_message_index))
+            .filter(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
+            .ok_or(Error::InvalidSource)?;
+        Ok(DisplayTable {
+            package: self,
+            selection,
+            model: &model.data,
+        })
+    }
+
     /// Read one existing slide table's lossless title visibility and outline settings.
     pub fn slide_table_title_settings<'slide>(
         &self,
@@ -729,6 +804,20 @@ fn select_table(
     slide_selector: SlideSelector<'_>,
     table_selector: TableSelector,
 ) -> Result<TitleSelection, Error> {
+    select_in_order(package, slide_selector, table_selector, Order::Stacking)
+}
+
+enum Order {
+    Body,
+    Stacking,
+}
+
+fn select_in_order(
+    package: &Package,
+    slide_selector: SlideSelector<'_>,
+    table_selector: TableSelector,
+    order: Order,
+) -> Result<TitleSelection, Error> {
     let mut budget = TitleBudget::new(package)?;
     let catalog = physical_catalog(package)?;
     budget.input(package.source_bytes().len())?;
@@ -749,17 +838,21 @@ fn select_table(
     let z_order = repeated_references(slide_payload, SLIDE_Z_ORDER_FIELD, wire_limits)?;
     budget.references(owned.len().saturating_add(z_order.len()))?;
     let owned_set = checked_reference_set(&owned, &mut budget)?;
-    let _z_order_set = checked_reference_set(&z_order, &mut budget)?;
+    let z_order_set = checked_reference_set(&z_order, &mut budget)?;
     validate_slide_metadata(slide, slide_message_index, &owned, &z_order, &mut budget)?;
 
+    let (ordered, other) = match order {
+        Order::Stacking => (z_order, owned_set),
+        Order::Body => (owned, z_order_set),
+    };
     let mut tables = Vec::new();
     tables
-        .try_reserve_exact(z_order.len())
+        .try_reserve_exact(ordered.len())
         .map_err(|_| Error::Allocation {
-            amount: z_order.len(),
+            amount: ordered.len(),
         })?;
     budget.allocations(1)?;
-    for identifier in z_order {
+    for identifier in ordered {
         let Some((_owner_component, object)) = package.object_with_component(identifier) else {
             return Err(Error::InvalidSource);
         };
@@ -770,7 +863,7 @@ fn select_table(
         {
             continue;
         }
-        if !owned_set.contains(&identifier) {
+        if !other.contains(&identifier) {
             return Err(Error::InvalidSource);
         }
         let (info_index, info_payload) = unique_message(object, TABLE_INFO_MESSAGE_TYPE)?;

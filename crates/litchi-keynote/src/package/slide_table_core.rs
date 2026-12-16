@@ -6594,7 +6594,7 @@ fn decode_info(
     Ok(snapshot)
 }
 
-fn validate_model_payload(
+pub(super) fn validate_model_payload(
     payload: &[u8],
     package: &Package,
     budget: &mut Budget,
@@ -6753,7 +6753,7 @@ pub(super) struct StorageChecks<'index, 'source> {
     pub(super) roles: &'index mut HashMap<u64, bool>,
 }
 
-fn validate_model_storage<'a>(
+pub(super) fn validate_model_storage<'a>(
     package: &'a Package,
     checked: &mut StorageChecks<'_, 'a>,
     model_identifier: u64,

@@ -1837,6 +1837,42 @@ impl Package {
         self.read_table(&selected, &mut budget, &mut None, None)
     }
 
+    pub(super) fn display_table_cells<'a>(
+        &'a self,
+        model_identifier: u64,
+        model_message_index: usize,
+        payload: &'a [u8],
+    ) -> Result<TableRead, Error> {
+        let mut budget = ReadBudget::new(self)?;
+        let wire = &mut budget.budget;
+        let catalog = core::physical_catalog(self).map_err(map_core_error)?;
+        wire.input(self.source_bytes().len())
+            .map_err(map_core_error)?;
+        wire.inventory(self, catalog).map_err(map_core_error)?;
+        let (rows, columns) =
+            core::validate_model_payload(payload, self, wire).map_err(map_core_error)?;
+        core::validate_model_storage(
+            self,
+            &mut core::StorageChecks {
+                messages: &budget.selected_messages,
+                roles: &mut HashMap::new(),
+            },
+            model_identifier,
+            model_message_index,
+            payload,
+            core::SlideMetadata::Discovery,
+            wire,
+        )
+        .map_err(map_core_error)?;
+        let selected = table_storage(self, payload, wire, false).map_err(map_core_error)?;
+        if selected.model().number_of_rows() != rows
+            || selected.model().number_of_columns() != columns
+        {
+            return Err(Error::InvalidSource);
+        }
+        self.read_table(&selected, &mut budget, &mut None, None)
+    }
+
     fn read_table<'source>(
         &self,
         selected: &SelectedSlideTableStorage<'source>,

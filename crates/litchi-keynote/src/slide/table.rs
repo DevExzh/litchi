@@ -7,6 +7,7 @@
 use litchi_core::Position;
 
 pub use self::number_format::At;
+pub use crate::package::slide_table_title::DisplayTable;
 
 /// Effective appearance settings for a table's style graph.
 pub mod appearance;

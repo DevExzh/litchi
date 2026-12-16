@@ -110,6 +110,10 @@ fn shape_style_payload() -> Vec<u8> {
 }
 
 fn synthetic_package() -> TestResult<Vec<u8>> {
+    package_with_stacking_order(&TABLE_INFOS)
+}
+
+fn package_with_stacking_order(order: &[u64]) -> TestResult<Vec<u8>> {
     let document = kn::DocumentArchive {
         super_: tsa::DocumentArchive {
             super_: tsk::DocumentArchive::default(),
@@ -143,7 +147,7 @@ fn synthetic_package() -> TestResult<Vec<u8>> {
         style: reference(90),
         transition: kn::TransitionArchive::default(),
         owned_drawables: TABLE_INFOS.iter().copied().map(reference).collect(),
-        drawables_z_order: TABLE_INFOS.iter().copied().map(reference).collect(),
+        drawables_z_order: order.iter().copied().map(reference).collect(),
         name: Some("Tables".to_owned()),
         in_document: true,
         ..kn::SlideArchive::default()
@@ -153,7 +157,7 @@ fn synthetic_package() -> TestResult<Vec<u8>> {
         .field_infos
         .extend([
             field_reference(vec![7], &TABLE_INFOS),
-            field_reference(vec![42], &TABLE_INFOS),
+            field_reference(vec![42], order),
         ]);
     let mut objects = vec![
         object(1, 1, document.encode_to_vec(), &[2])?,
@@ -287,6 +291,25 @@ fn unknown_value(payload: &[u8]) -> TestResult<u64> {
 }
 
 #[test]
+fn body_table_positions_are_independent_of_stacking_order() -> TestResult {
+    let bytes = package_with_stacking_order(&[TABLE_INFOS[1], TABLE_INFOS[0]])?;
+    let package = Package::from_bytes(&bytes)?;
+    assert!(package.slide_body_table(0, 0)?.title().is_visible());
+    assert!(!package.slide_body_table(0, 1)?.title().is_visible());
+    assert!(
+        !package
+            .slide_table_title_settings(0usize, 0usize)?
+            .is_visible()
+    );
+    assert!(
+        package
+            .slide_table_title_settings(0usize, 1usize)?
+            .is_visible()
+    );
+    Ok(())
+}
+
+#[test]
 fn native_table_title_settings_do_not_require_a_strong_parent_edge() -> TestResult {
     for source in [
         include_bytes!("../../../test-data/iwork/keynote/table-discovery.key").as_slice(),
@@ -298,6 +321,14 @@ fn native_table_title_settings_do_not_require_a_strong_parent_edge() -> TestResu
             package.slide_table_title_settings(0usize, 0usize)?,
             Settings::new(None, None)
         );
+        let display = package.slide_body_table(0, 0)?;
+        assert_eq!(display.title(), Settings::new(None, None));
+        assert_eq!(display.cells()?, package.slide_table_cells(0usize, 0usize)?);
+        assert_eq!(
+            display.merges()?,
+            package.slide_table_merges(0usize, 0usize)?
+        );
+        assert!(package.slide_body_table(0, 1).is_err());
         assert_eq!(exact_bytes(&package)?, source);
     }
     Ok(())
@@ -343,6 +374,7 @@ fn optional_parent_metadata_still_has_to_agree_with_slide_ownership() -> TestRes
             Limits::default(),
         )?;
         let package = Package::from_bytes(&malformed)?;
+        assert!(package.slide_body_table(0, 0).is_err());
         assert!(matches!(
             package.slide_table_title_settings(0usize, 0usize),
             Err(Error::InvalidSource)

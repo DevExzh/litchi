@@ -162,16 +162,12 @@ fn keynote(
                     book.push(format_args!("{}\n\n", iwork_text(text, options)))?;
                 },
                 BodyItem::Drawable(Kind::Table) => {
-                    let cells = package
-                        .slide_table_cells(index, ordinal)
-                        .map_err(LeafError::KeynoteTableCells)?;
-                    let merges = package
-                        .slide_table_merges(index, ordinal)
-                        .map_err(LeafError::KeynoteTableMerges)?;
-                    let title = package
-                        .slide_table_title_settings(index, ordinal)
+                    let selected = package
+                        .slide_body_table(index, ordinal)
                         .map_err(LeafError::KeynoteTableTitle)?;
-                    table(book, &cells, merges, title.is_visible(), options)?;
+                    let cells = selected.cells().map_err(LeafError::KeynoteTableCells)?;
+                    let merges = selected.merges().map_err(LeafError::KeynoteTableMerges)?;
+                    table(book, &cells, merges, selected.title().is_visible(), options)?;
                     ordinal += 1;
                 },
                 BodyItem::Drawable(Kind::Chart) => book.placeholder("Chart")?,
