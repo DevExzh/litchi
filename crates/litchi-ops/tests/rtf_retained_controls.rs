@@ -1160,3 +1160,29 @@ fn appended_tip_has_a_visible_separator_after_a_terminal_skip_control() {
         }
     }
 }
+
+#[test]
+fn physical_line_breaks_do_not_separate_an_appended_tip_from_its_address() {
+    for address in [r#""https://safe.example/x""#, "https://safe.example/x"] {
+        for line in ["\r", "\n", "\r\n", "\r\n\r\n"] {
+            for prefix in ["", "\\uc1\n"] {
+                let code = format!("HYPERLINK {address}{line}{prefix}\\uc2");
+                let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+                let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+                let edited = file
+                    .set(LINK, Props::new().with(Key::wire("tooltip"), "New"))
+                    .unwrap();
+                let bytes = edited.to_bytes().unwrap();
+                assert_eq!(
+                    bytes,
+                    input
+                        .replace(&code, &format!(r#"{code}  \\o "New""#))
+                        .as_bytes()
+                );
+                let reopened = open_bytes(bytes).unwrap();
+                check(&reopened, LINK, "url", "https://safe.example/x");
+                check(&reopened, LINK, "tooltip", "New");
+            }
+        }
+    }
+}

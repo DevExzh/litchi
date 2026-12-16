@@ -48,6 +48,9 @@ def exported_link(path):
 
 def cases():
     for address in (URL, f'"{URL}"'):
+        for line_break in ("\r", "\n", "\r\n", "\r\n\r\n"):
+            for controls in (r"\uc2", "\\uc0\r\n\\uc2"):
+                yield address + line_break + controls, "tooltip", "Café", True
         for controls in (r"\uc2", r"\uc0\uc3", r"\uc2 \uc1"):
             yield address + controls, "tooltip", "Café", True
     for tail in (r"\uc2", r"\uc2 ", r"\uc0\uc3", r" \uc2", r" \uc2\uc1  "):

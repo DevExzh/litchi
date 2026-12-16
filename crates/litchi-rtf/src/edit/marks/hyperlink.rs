@@ -283,11 +283,13 @@ pub(super) fn splices(
                 }
                 (arg.value.clone(), String::new())
             } else {
-                // A final undelimited skip count consumes one space.
-                // The instruction still needs a separator before the switch.
-                let gap = if raw.ends_with(|c: char| c.is_ascii_digit())
-                    && words.trailer(last)?.0.is_empty()
-                {
+                // Physical line breaks disappear from the instruction.
+                // An unterminated skip count consumes the first space as
+                // its RTF delimiter, before the field sees a separator.
+                let (padding, controls) = words.trailer(last)?;
+                let needs_delimiter = controls.ends_with(|c: char| c.is_ascii_digit());
+                let separated = padding.bytes().any(|b| !matches!(b, b'\r' | b'\n'));
+                let gap = if needs_delimiter && !separated {
                     "  "
                 } else {
                     " "
