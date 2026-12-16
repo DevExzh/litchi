@@ -975,3 +975,24 @@ fn removing_a_switch_keeps_the_next_operands_encoding() {
     assert!(std::str::from_utf8(&bytes).unwrap().contains(r"\uc2 "));
     check(&open_bytes(bytes).unwrap(), LINK, "tgtFrame", "é");
 }
+
+#[test]
+fn controls_can_touch_the_word_before_an_operand_separator() {
+    for code in [
+        r#"HYPERLINK\uc2  "old" \\o "Old""#,
+        r#"HYPERLINK "old"\uc2  \\o "Old""#,
+        r#"HYPERLINK "old" \\o\uc1\uc2  "Old""#,
+        r#"HYPERLINK old\uc0\uc2  \\o "Old""#,
+    ] {
+        let input = source(1252, "").replace(r#"HYPERLINK "old""#, code);
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let edited = file
+            .set(LINK, Props::new().with(Key::wire("tooltip"), "Café"))
+            .unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        assert_eq!(bytes, input.replace("Old", r"Caf\u233??").as_bytes());
+        let reopened = open_bytes(bytes).unwrap();
+        check(&reopened, LINK, "url", "old");
+        check(&reopened, LINK, "tooltip", "Café");
+    }
+}

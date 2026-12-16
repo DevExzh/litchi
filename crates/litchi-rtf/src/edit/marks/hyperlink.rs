@@ -85,6 +85,32 @@ impl<'a> Words<'a> {
         .then_some(span.end)
     }
 
+    // A control can touch the end of an unquoted word. Its optional
+    // delimiter belongs to the control, so only a following separator
+    // makes it an operand boundary.
+    fn bare_len(&self, text: &str) -> usize {
+        let len = text
+            .find(|ch: char| ch.is_ascii_whitespace())
+            .unwrap_or(text.len());
+        for (index, _) in text.split_at(len).0.match_indices(r"\uc") {
+            let Some(mut end) = self.skip_end(self.end - text.len() + index) else {
+                continue;
+            };
+            while let Some(next) = self.skip_end(end) {
+                end = next;
+            }
+            if self
+                .source
+                .input
+                .get(end..self.end)
+                .is_some_and(|tail| tail.starts_with(|ch: char| ch.is_ascii_whitespace()))
+            {
+                return index;
+            }
+        }
+        len
+    }
+
     fn next(&mut self) -> Result<Option<(&'a str, Range<usize>)>, Error> {
         let mut rest = self.rest.trim_ascii_start();
         while rest.starts_with(r"\uc")
@@ -104,8 +130,7 @@ impl<'a> Words<'a> {
         let len = if let Some(quoted) = rest.strip_prefix('"') {
             quoted.find('"').ok_or_else(unsupported)? + 2
         } else {
-            rest.find(|ch: char| ch.is_ascii_whitespace())
-                .unwrap_or(rest.len())
+            self.bare_len(rest)
         };
         let (word, remaining) = rest.split_at(len);
         if !remaining.is_empty()
@@ -223,6 +248,9 @@ pub(super) fn splices(
             // Writer requires the closing quote to end the instruction.
             // Keep padding before the switch, never inside its operand.
             let padding = source.input.get(last..range.end).ok_or_else(unsupported)?;
+            if !padding.trim_ascii().is_empty() {
+                return Err(unsupported());
+            }
             if let Some(arg) = arg {
                 let switch = source
                     .input
