@@ -269,6 +269,7 @@ fn locate_font_face_declarations(
     limits: &XmlStreamLimits,
 ) -> Result<(Option<Declarations>, Location)> {
     let declarations = parse(xml, limits)?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -287,7 +288,7 @@ fn locate_font_face_declarations(
         let namespace = namespace_kind(&resolved);
         match event {
             Event::Start(element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = element.local_name().as_ref().to_vec();
                 let depth = stack
@@ -321,7 +322,7 @@ fn locate_font_face_declarations(
                 stack.push((namespace, local));
             },
             Event::Empty(element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = element.local_name().as_ref().to_vec();
                 let depth = stack
@@ -348,7 +349,7 @@ fn locate_font_face_declarations(
                 }
             },
             Event::End(_) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let depth = stack.len();
                 if open_target.is_some_and(|(target_depth, _)| target_depth == depth) {
                     let (_, start) = open_target.take().ok_or_else(|| {

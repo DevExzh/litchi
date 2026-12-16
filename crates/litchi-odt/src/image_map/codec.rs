@@ -118,9 +118,7 @@ pub fn parse_image_maps(xml: &str) -> Result<Vec<ImageMap>> {
     if xml.len() > MAX_XML_BYTES {
         return Err(invalid("image-map input exceeds 64 MiB"));
     }
-    // quick-xml strips a UTF-8 BOM and reports positions relative to the
-    // stripped text, so slice against the same view.
-    let xml = xml.strip_prefix('\u{FEFF}').unwrap_or(xml);
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut maps = Vec::new();
@@ -128,7 +126,7 @@ pub fn parse_image_maps(xml: &str) -> Result<Vec<ImageMap>> {
     let mut active_area: Option<AreaCapture> = None;
 
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| invalid(format!("image-map parsing error: {error}")))?;
@@ -139,7 +137,7 @@ pub fn parse_image_maps(xml: &str) -> Result<Vec<ImageMap>> {
         let office_element =
             matches!(namespace, ResolveResult::Bound(Namespace(value)) if value == OFFICE);
         let event = event.into_owned();
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if draw_element && element.local_name().as_ref() == b"image-map" {

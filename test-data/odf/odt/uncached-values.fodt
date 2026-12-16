@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:automatic-styles>
+  <number:number-style style:name="Amount" number:language="en" number:country="US"><number:number number:decimal-places="2" number:min-integer-digits="1" number:grouping="true"/></number:number-style>
+  <number:percentage-style style:name="Rate"><number:number number:decimal-places="1" number:min-integer-digits="1"/><number:text>%</number:text></number:percentage-style>
+  <number:date-style style:name="Day"><number:year number:style="long"/><number:text>-</number:text><number:month number:style="long"/><number:text>-</number:text><number:day number:style="long"/></number:date-style>
+  <style:style style:name="A" style:family="table-cell" style:data-style-name="Amount"/>
+  <style:style style:name="B" style:family="table-cell" style:data-style-name="Rate"/>
+ </office:automatic-styles>
+ <office:body><office:text>
+  <text:p>Day <text:date text:date-value="2025-04-06" text:fixed="true" style:data-style-name="Day"/></text:p>
+  <table:table table:name="Numbers"><table:table-column table:number-columns-repeated="2"/><table:table-row>
+   <table:table-cell table:style-name="A" office:value-type="float" office:value="9876.5"><text:p/></table:table-cell>
+   <table:table-cell table:style-name="B" office:value-type="percentage" office:value="0.125"><text:p/></table:table-cell>
+  </table:table-row></table:table>
+ </office:text></office:body>
+</office:document>

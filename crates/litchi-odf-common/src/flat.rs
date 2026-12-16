@@ -308,6 +308,7 @@ impl io::Write for BoundedBytes {
 
 /// Scan `xml`'s root start tag and its direct children.
 fn top_level(xml: &str, limits: Limits) -> Result<TopLevel<'_>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = Reader::from_str(xml);
     reader.config_mut().check_end_names = true;
     let mut depth = 0usize;
@@ -316,11 +317,11 @@ fn top_level(xml: &str, limits: Limits) -> Result<TopLevel<'_>> {
     let mut children = Vec::new();
     let mut open_child: Option<(usize, &[u8])> = None;
     loop {
-        let start = offset(reader.buffer_position());
+        let start = offsets.position(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| invalid(format!("flat ODF is not well-formed XML: {error}")))?;
-        let end = offset(reader.buffer_position());
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if depth == 0 {
@@ -395,10 +396,8 @@ impl Parts {
     pub fn split(xml: &[u8], limits: &Limits) -> Result<Self> {
         limits.check_source_bytes(xml.len())?;
         limits.check_content_bytes(xml.len())?;
-        let text = std::str::from_utf8(xml)
+        let body = std::str::from_utf8(xml)
             .map_err(|error| invalid(format!("flat ODF is not UTF-8: {error}")))?;
-        let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
-        let body = &text[bom..];
         let scanned = top_level(body, *limits)?;
         let mut reader = Reader::from_str(scanned.root);
         let Ok(Event::Start(element)) = reader.read_event() else {
@@ -457,7 +456,7 @@ impl Parts {
             for wanted in locals {
                 for (_, range) in scanned.children.iter().filter(|child| child.0 == *wanted) {
                     xml.push_str(&body[range.clone()]);
-                    sources.push(range.start + bom..range.end + bom);
+                    sources.push(range.clone());
                 }
             }
             xml.push_str("</");
@@ -479,7 +478,7 @@ impl Parts {
             length: xml.len(),
             source_digest: Sha256::digest(xml).into(),
             depth: scanned.max_depth,
-            root_inner: scanned.root_end + bom,
+            root_inner: scanned.root_end,
         })
     }
 
@@ -852,10 +851,6 @@ fn writer_error(error: crate::core::PackageWriterError) -> Error {
         }));
     }
     Error::from(error.into_core_error())
-}
-
-fn offset(position: u64) -> usize {
-    usize::try_from(position).unwrap_or(usize::MAX)
 }
 
 /// The local name of the element whose tag starts at `start` with a

@@ -171,22 +171,20 @@ fn scan_page_layouts(
     local_name: &'static [u8],
     require_name: bool,
 ) -> Result<Vec<PageLayout>> {
-    // quick-xml strips a UTF-8 BOM and reports positions relative to the
-    // stripped text, so slice against the same view.
-    let xml = xml.strip_prefix('\u{FEFF}').unwrap_or(xml);
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut layouts = Vec::new();
     let mut active: Option<PageLayoutBuilder> = None;
 
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("styles.xml parsing error: {error}")))?;
         let style_element = bound_to(&namespace, STYLE_NAMESPACE);
         let event = event.into_owned();
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
 
         match event {
             Event::Start(element)
@@ -348,17 +346,18 @@ fn validate_page_layout_xml(expected_name: &str, page_layout_xml: &str) -> Resul
 }
 
 fn find_page_layout(xml: &str, expected_name: &str) -> Result<Option<(usize, usize)>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut active: Option<(usize, usize)> = None;
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("styles.xml parsing error: {error}")))?;
         let style_element = bound_to(&namespace, STYLE_NAMESPACE);
         let event = event.into_owned();
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element)
                 if active.is_none()

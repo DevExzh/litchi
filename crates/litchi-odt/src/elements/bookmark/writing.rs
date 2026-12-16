@@ -237,9 +237,10 @@ fn scan_locations(xml: &str) -> Result<Scan> {
     if xml.len() > MAX_XML_BYTES {
         return invalid(format!("bookmark XML exceeds {MAX_XML_BYTES} bytes"));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
-    let mut previous_end = 0usize;
+    let mut previous_end = offsets.start();
     let mut depth = 0usize;
     let mut open_elements = Vec::new();
     let mut open_ranges = HashMap::<String, usize>::new();
@@ -253,7 +254,7 @@ fn scan_locations(xml: &str) -> Result<Scan> {
             .map_err(|error| Error::InvalidFormat(format!("invalid bookmark XML: {error}")))?;
         let text_element = is_bound(&namespace, TEXT_NAMESPACE);
         drop(namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         let span = Span {
             start: previous_end,
             end: event_end,

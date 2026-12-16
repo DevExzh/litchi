@@ -8,6 +8,7 @@ use crate::CellValue;
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 fn try_push<T>(items: &mut Vec<T>, value: T, resource: &'static str) -> Result<()> {
@@ -130,6 +131,16 @@ impl Table {
             .try_set_attribute("table:style-name", name, "ODT expanded table style name")
     }
 
+    /// Borrow physical rows in source order without cloning their cells.
+    /// Tables in the labeled display projection include wrapped rows.
+    pub fn display_rows(&self) -> impl Iterator<Item = DisplayRow<'_>> {
+        self.element
+            .children
+            .iter()
+            .filter(|e| e.tag_name() == "table:table-row")
+            .map(DisplayRow)
+    }
+
     /// Get all rows in the table
     pub fn rows(&self) -> Result<Vec<TableRow>> {
         let mut rows = Vec::new();
@@ -211,6 +222,75 @@ impl Table {
             max_cols = max_cols.max(row.cells()?.len());
         }
         Ok(max_cols)
+    }
+}
+
+/// One borrowed physical row, before applying ODF repetitions.
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayRow<'a>(&'a Element);
+
+impl<'a> DisplayRow<'a> {
+    /// Number of logical rows represented by this row.
+    pub fn repeat_count(self) -> usize {
+        count(self.0, "table:number-rows-repeated")
+    }
+
+    /// Borrow the row's cells, including the positions covered by merges.
+    pub fn cells(self) -> impl Iterator<Item = DisplayCell<'a>> {
+        self.0.children.iter().filter_map(|e| match e.tag_name() {
+            "table:table-cell" | "table:covered-table-cell" => Some(DisplayCell(e)),
+            _ => None,
+        })
+    }
+}
+
+/// A borrowed table cell or a position covered by an earlier cell.
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayCell<'a>(&'a Element);
+
+fn count(element: &Element, attr: &str) -> usize {
+    element
+        .get_attribute(attr)
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(1)
+        .max(1)
+}
+
+impl<'a> DisplayCell<'a> {
+    /// Whether this position belongs to a spanning cell.
+    pub fn is_covered(self) -> bool {
+        self.0.tag_name() == "table:covered-table-cell"
+    }
+
+    /// Number of logical cells represented by this cell.
+    pub fn repeat_count(self) -> usize {
+        count(self.0, "table:number-columns-repeated")
+    }
+
+    /// Number of rows occupied by this cell.
+    pub fn rowspan(self) -> usize {
+        count(self.0, "table:number-rows-spanned")
+    }
+
+    /// Number of columns occupied by this cell.
+    pub fn colspan(self) -> usize {
+        count(self.0, "table:number-columns-spanned")
+    }
+
+    /// Borrow ordered display text. Editable cells may require joining runs.
+    pub fn text(self) -> Result<Cow<'a, str>> {
+        if self.is_covered() {
+            return Ok(Cow::Borrowed(""));
+        }
+        if self.0.flattened_cell {
+            return Ok(Cow::Borrowed(self.0.text()));
+        }
+        let text = self.0.try_get_text_recursive()?;
+        let trimmed = text.trim();
+        if trimmed.len() == text.len() {
+            return Ok(Cow::Owned(text));
+        }
+        try_owned_string(trimmed, "ODT table-cell text projection").map(Cow::Owned)
     }
 }
 
@@ -399,20 +479,10 @@ impl TableCell {
 
     /// Get the text content of the cell
     pub fn text(&self) -> Result<String> {
-        let text = self.element.try_get_text_recursive()?;
-        let trimmed = text.trim();
-        if trimmed.len() == text.len() {
-            return Ok(text);
+        match DisplayCell(&self.element).text()? {
+            Cow::Borrowed(text) => try_owned_string(text, "ODT ordered cell text"),
+            Cow::Owned(text) => Ok(text),
         }
-        let mut output = String::new();
-        output
-            .try_reserve(trimmed.len())
-            .map_err(|source| Error::Allocation {
-                resource: "ODT table-cell text projection",
-                source,
-            })?;
-        output.push_str(trimmed);
-        Ok(output)
     }
 
     /// Set the text content of the cell

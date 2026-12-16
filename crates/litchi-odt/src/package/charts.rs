@@ -525,20 +525,21 @@ pub(crate) fn locate_objects(xml: &str) -> Result<Vec<ObjectSpan>> {
         start: usize,
         payload: Option<(usize, usize, usize)>,
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut active: Option<Active> = None;
     let mut spans = Vec::new();
     loop {
-        let event_start = position(&reader)?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| {
                 Error::InvalidFormat(format!("invalid embedded chart host XML: {error}"))
             })?;
         let namespace = namespace_kind(&namespace);
-        let event_end = position(&reader)?;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if is_object(namespace, element.local_name().as_ref()) {
@@ -615,6 +616,7 @@ pub(crate) fn insert_at_host(
     host: EmbeddedChartHost<'_>,
     frame: &str,
 ) -> Result<String> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
@@ -624,7 +626,7 @@ pub(crate) fn insert_at_host(
     let mut shapes_end = None;
     let mut matches = 0usize;
     loop {
-        let event_start = position(&reader)?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| {
@@ -744,10 +746,6 @@ fn namespace_kind(namespace: &ResolveResult<'_>) -> NamespaceKind {
         ResolveResult::Bound(Namespace(value)) if *value == TABLE_NS => NamespaceKind::Table,
         _ => NamespaceKind::Other,
     }
-}
-fn position(reader: &NsReader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position())
-        .map_err(|_error| Error::InvalidFormat("XML position exceeds platform limits".to_string()))
 }
 fn invalid<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::InvalidFormat(message.into()))

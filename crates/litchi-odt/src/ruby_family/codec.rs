@@ -282,6 +282,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
     if xml.len() > MAX_XML {
         return Err(bad("ruby XML is too large"));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -303,7 +304,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
                 if stack.len() >= MAX_DEPTH {
                     return Err(bad("ruby XML is too deep"));
                 }
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 let local = start.local_name().as_ref().to_vec();
                 let depth = stack.len() + 1;
@@ -372,7 +373,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
                 stack.push((namespace, local));
             },
             Event::Empty(ref start) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let local = start.local_name().as_ref().to_vec();
                 let depth = stack.len() + 1;
                 let parent = stack.last();
@@ -456,7 +457,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
                     .push_str(&crate::elements::xml::decode_reference(value, "ruby")?);
             },
             Event::End(_) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 let depth = stack.len();
                 let frame = stack
@@ -561,6 +562,7 @@ pub fn insert_ruby_annotation_xml(
     value.validate()?;
     parse_ruby_entries(xml)?;
     let fragment = value.to_xml_fragment()?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut stack: Vec<(Ns, Vec<u8>)> = Vec::new();
@@ -585,7 +587,7 @@ pub fn insert_ruby_annotation_xml(
             Event::Empty(ref start)
                 if namespace == Ns::Text && start.local_name().as_ref() == b"p" =>
             {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 if count == paragraph_index {
                     let raw = &xml[begin..end];
@@ -610,7 +612,7 @@ pub fn insert_ruby_annotation_xml(
                     .as_ref()
                     .is_some_and(|(target_depth, _)| *target_depth == depth)
                 {
-                    let begin = event_start(xml, reader.buffer_position() as usize)?;
+                    let begin = event_start(xml, offsets.position(reader.buffer_position())?)?;
                     return Ok(format!("{}{}{}", &xml[..begin], fragment, &xml[begin..]));
                 }
                 stack.pop();
@@ -662,13 +664,14 @@ pub fn wrap_ruby_annotation_xml(
             return Ok(output);
         }
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut stack: Vec<(Ns, Vec<u8>)> = Vec::new();
     let mut paragraph_count = 0usize;
     let mut target_depth = None;
     let mut text_offset = 0usize;
-    let mut previous_end = 0usize;
+    let mut previous_end = offsets.start();
     let mut events = 0usize;
     let mut pending = None;
 
@@ -681,7 +684,7 @@ pub fn wrap_ruby_annotation_xml(
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| bad(format!("invalid ruby range XML: {error}")))?;
         let namespace = ns(&resolved);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref start) => {
                 if stack.len() >= MAX_DEPTH {
@@ -803,6 +806,7 @@ enum StyleSite {
 }
 fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, StyleSite)> {
     parse_ruby_styles(xml)?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut stack: Vec<(Ns, Vec<u8>)> = Vec::new();
@@ -816,7 +820,7 @@ fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, Styl
         let namespace = ns(&resolved);
         match event {
             Event::Start(ref start) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 let local = start.local_name().as_ref().to_vec();
                 let depth = stack.len() + 1;
@@ -831,7 +835,7 @@ fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, Styl
                 stack.push((namespace, local));
             },
             Event::Empty(ref start) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 let local = start.local_name().as_ref().to_vec();
                 if namespace == Ns::Style
@@ -851,14 +855,14 @@ fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, Styl
             },
             Event::End(_) => {
                 let depth = stack.len();
-                let begin = event_start(xml, reader.buffer_position() as usize)?;
+                let begin = event_start(xml, offsets.position(reader.buffer_position())?)?;
                 if open.is_some_and(|(d, _)| d == depth) {
                     let (_, start) = open
                         .take()
                         .ok_or_else(|| bad("missing open ruby style span"))?;
                     target = Some(Span {
                         start,
-                        end: reader.buffer_position() as usize,
+                        end: offsets.position(reader.buffer_position())?,
                     });
                 }
                 if matches!(stack.last(), Some((Ns::Office, local)) if local == b"styles") {
