@@ -91,7 +91,20 @@ fn eval_comparison(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue
 
     let (lk, rk) = (key(&left, &right), key(&right, &left));
     let ordering = match (&lk, &rk) {
-        (Key::Number(l), Key::Number(r)) => l.partial_cmp(r).unwrap_or(Ordering::Equal),
+        (Key::Number(l), Key::Number(r)) => {
+            let order = l.partial_cmp(r).unwrap_or(Ordering::Equal);
+            // Excel compares the first 15 significant decimal digits.
+            // Only close, unequal values need decimal conversion. A fixed
+            // tolerance would make distinct small numbers equal to zero.
+            if order != Ordering::Equal
+                && (l - r).abs() <= l.abs().max(r.abs()) * 1e-14
+                && format!("{l:.14e}") == format!("{r:.14e}")
+            {
+                Ordering::Equal
+            } else {
+                order
+            }
+        },
         (Key::Text(l), Key::Text(r)) => l.cmp(r),
         (Key::Bool(l), Key::Bool(r)) => l.cmp(r),
         _ => rank(&lk).cmp(&rank(&rk)),
@@ -238,6 +251,37 @@ mod tests {
         match result {
             CellValue::Error(e) => assert_eq!(e, "#VALUE!"),
             _ => panic!("Expected Error result"),
+        }
+    }
+
+    #[test]
+    fn comparisons_preserve_significant_digits_at_decimal_boundaries() {
+        for (left, right, expected) in [
+            (0.1 + 0.2, 0.3, true),
+            (99.999_999_999_999_96, 100.0, true),
+            (99.999_999_999_999_94, 100.0, false),
+            (100.000_000_000_000_4, 100.0, true),
+            (100.000_000_000_000_6, 100.0, false),
+            (1e-24, 0.0, false),
+            (-1e20, -1e20 + 16_384.0, true),
+        ] {
+            let a = CellValue::Float(left);
+            let b = CellValue::Float(right);
+            assert_eq!(
+                eval_binary_op(BinaryOp::Eq, a.clone(), b.clone()),
+                CellValue::Bool(expected),
+                "{left} = {right}"
+            );
+            assert_eq!(
+                eval_binary_op(BinaryOp::Ne, b.clone(), a.clone()),
+                CellValue::Bool(!expected),
+                "{right} <> {left}"
+            );
+            assert_eq!(
+                eval_binary_op(BinaryOp::Gt, a, b),
+                CellValue::Bool(!expected && left > right),
+                "{left} > {right}"
+            );
         }
     }
 

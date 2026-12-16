@@ -360,6 +360,22 @@ fn atan2_refresh_uses_excel_coordinate_order() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn near_boundary_totals_choose_the_correct_conditional_result() {
+    assert_legacy_cache_values(
+        "poi/test-data/spreadsheet/external_name.xls",
+        "Example YTP 2",
+        &[
+            ("BD15", ""),
+            ("BF15", ""),
+            ("BG15", "99.99999999999994"),
+            ("BH15", ""),
+            ("BR15", ""),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {
