@@ -789,3 +789,39 @@ fn nested_chart_sheet_fonts_and_boundaries_are_independent() {
         }
     }
 }
+
+#[test]
+fn unpadded_chart_wrappers_are_limited_to_empty_group_markers() {
+    let wrapped = |kind, len| stream::record(0x0851, &[0x51, 8, 0, 0, kind, 0x10, len, 0]).unwrap();
+    chart_with(&[wrapped(0x33, 0), wrapped(0x34, 0)])
+        .set_cell_appearance(&[target()], &change())
+        .unwrap();
+    for bad in [wrapped(0x33, 1), wrapped(0x26, 0), wrapped(0x26, 2)] {
+        refused_unchanged(&mut chart_with(&[bad]));
+    }
+    refused_unchanged(&mut chart_with(&[
+        wrapped(0x33, 0),
+        stream::record(0x0851, &[0x51, 8, 0, 0, 0x26, 0x10, 2, 0, 5, 0, 0, 0]).unwrap(),
+        wrapped(0x34, 0),
+    ]));
+}
+
+#[test]
+fn pivot_ranges_and_secondary_pie_masks_are_font_free() {
+    let mut records = vec![
+        stream::record(0x1048, &[0; 8]).unwrap(),
+        stream::record(0x1067, &[4, 0, 6]).unwrap(),
+        stream::record(0x1067, &[8, 0, 5, 0]).unwrap(),
+    ];
+    chart_with(&records)
+        .set_cell_appearance(&[target()], &change())
+        .unwrap();
+    records.push(stream::record(0x1026, &[5, 0]).unwrap());
+    refused_unchanged(&mut chart_with(&records));
+    for bad in [
+        stream::record(0x1048, &[0; 7]),
+        stream::record(0x1067, &[8, 0, 0]),
+    ] {
+        refused_unchanged(&mut chart_with(&[bad.unwrap()]));
+    }
+}

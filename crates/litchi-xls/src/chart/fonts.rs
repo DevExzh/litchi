@@ -10,6 +10,8 @@ use std::iter::Peekable;
 
 const PLS: u16 = 0x004d;
 const GEL_FRAME: u16 = 0x1066;
+const S_BASE_REF: u16 = 0x1048;
+const BOP_POP_CUSTOM: u16 = 0x1067;
 const POS: u16 = 0x104f;
 const LEGEND_EXCEPTION: u16 = 0x1043;
 const AL_RUNS: u16 = 0x1050;
@@ -110,6 +112,11 @@ fn scan_chart<'a>(
                 let length = literal_label_length(&before, iter.clone());
                 visit_runs(payload, length, visit)?;
             },
+            // Some producers omit FrtWrapper padding for the two empty
+            // delimiters. Recognize only a complete header and zero-length
+            // Begin or End. Every other wrapped record needs full parsing.
+            FRT_WRAPPER_RECORD_TYPE
+                if matches!(payload, [0x51, 0x08, 0, 0, 0x33 | 0x34, 0x10, 0, 0]) => {},
             FRT_WRAPPER_RECORD_TYPE => {
                 let wrapper = Wrapper::parse(payload)?;
                 visit_record(
@@ -234,6 +241,15 @@ fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<(
         },
         SERIES_TEXT => {
             parse_short_text(data)?;
+        },
+        // A pivot table range and a bit mask of secondary pie data points.
+        S_BASE_REF => exact(data, 8, kind)?,
+        BOP_POP_CUSTOM => {
+            let points = usize::from(u16_at(data, 0)?);
+            if points >= 32_000 {
+                return invalid(kind, "invalid secondary pie point count");
+            }
+            exact(data, 3 + points / 8, kind)?;
         },
         // Chart-local FontX indices are relative to the end of the global
         // table. Even a valid local reference can shift on a global append.
