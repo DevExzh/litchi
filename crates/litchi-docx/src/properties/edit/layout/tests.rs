@@ -146,3 +146,98 @@ fn table_layout_refuses_grid_ordinal_disagreement() {
         assert_eq!(edit.projected().xml_bytes(), edit.source().xml_bytes());
     }
 }
+
+#[test]
+fn table_layout_extended_scalars_are_ordered_and_reversible() {
+    let (table, cell) = paths();
+    for ns in [W, STRICT] {
+        let body = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/><q:tblW q:w="0" q:type="auto"/><w:tblLook w:val="0020"/><q:tblCaption q:val="Old"/></w:tblPr><w:tblGrid/><w:tr><w:tc><w:tcPr><w:vAlign w:val="bottom"/></w:tcPr>{TEXT}</w:tc></w:tr></w:tbl>"#
+        );
+        let mut edit = tree(ns, &body);
+        let change = TablePropertyUpdate {
+            width: Some(Width::Percent(2513)),
+            indent: Some(Twips(-23)),
+            cell_spacing: Some(Twips(55)),
+            column_band_size: Some(2),
+            row_band_size: Some(3),
+            caption: Some("A & B".into()),
+            description: Some("中\nع".into()),
+            ..Default::default()
+        };
+        let direction = if ns == W {
+            TextDirection::TbRl
+        } else {
+            TextDirection::Rl
+        };
+        let flow = TablePropertyUpdate {
+            text_direction: Some(direction),
+            ..Default::default()
+        };
+        let (pct, spacing, indent) = if ns == W {
+            ("2513", "55", "-23")
+        } else {
+            ("50.26%", "2.75pt", "-1.15pt")
+        };
+        let expected = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/><w:tblStyleRowBandSize w:val="3"/><w:tblStyleColBandSize w:val="2"/><q:tblW q:w="{pct}" q:type="pct"/><w:tblCellSpacing w:w="{spacing}" w:type="dxa"/><w:tblInd w:w="{indent}" w:type="dxa"/><w:tblLook w:val="0020"/><q:tblCaption q:val="A &amp; B"/><w:tblDescription w:val="中&#10;ع"/></w:tblPr><w:tblGrid/><w:tr><w:tc><w:tcPr><w:textDirection w:val="{}"/><w:vAlign w:val="bottom"/></w:tcPr>{TEXT}</w:tc></w:tr></w:tbl>"#,
+            direction.as_str()
+        );
+        for _ in 0..2 {
+            edit.set_table_properties_at(&table, &change).unwrap();
+            edit.set_table_properties_at(&cell, &flow).unwrap();
+            assert_eq!(
+                edit.projected().xml_bytes(),
+                tree(ns, &expected).source().xml_bytes()
+            );
+        }
+        let restored = edit
+            .patch()
+            .unwrap()
+            .inverse()
+            .apply(edit.projected())
+            .unwrap();
+        assert_eq!(restored.xml_bytes(), edit.source().xml_bytes());
+    }
+}
+
+#[test]
+fn table_layout_extended_scalars_refuse_unowned_content_even_on_equal_values() {
+    let (table, cell) = paths();
+    let change = TablePropertyUpdate {
+        width: Some(Width::Twips(Twips(55))),
+        caption: Some("A".into()),
+        ..Default::default()
+    };
+    let flow = TablePropertyUpdate {
+        text_direction: Some(TextDirection::TbRl),
+        ..Default::default()
+    };
+    let escaped = W.replace("main", "ma&#105;n");
+    for prop in [
+        r#"<w:tblW w:w="55" v:x="retain"/>"#.into(),
+        r#"<q:tblW xmlns:w="urn:other" q:w="55"/>"#.into(),
+        r#"<w:tblCaption w:val="A"><w:r/></w:tblCaption>"#.into(),
+        r#"<w:tblCaption w:val="A"/><q:tblCaption q:val="A"/>"#.into(),
+        format!(r#"<w:tblCaption xmlns:x="{escaped}" x:val="A"/>"#),
+        format!(r#"<x:tblCaption xmlns:x="{escaped}" w:val="A"/>"#),
+        r#"<mc:AlternateContent><mc:Fallback><w:tblCaption w:val="A"/></mc:Fallback></mc:AlternateContent>"#.into(),
+    ] {
+        let mut edit=tree(W, &format!("<w:tbl><w:tblPr>{prop}</w:tblPr><w:tr><w:tc>{TEXT}</w:tc></w:tr></w:tbl>"));
+        assert!(edit.set_table_properties_at(&table, &change).is_err(), "{prop}");
+        assert_eq!(edit.source().xml_bytes(),edit.projected().xml_bytes());
+    }
+    let body = format!("<w:tbl><w:tr><w:tc>{TEXT}</w:tc></w:tr></w:tbl>");
+    let mut edit = tree(STRICT, &body);
+    assert!(edit.set_table_properties_at(&cell, &flow).is_err());
+    assert!(edit.set_table_properties_at(&table, &flow).is_err());
+    assert!(edit.set_table_properties_at(&cell, &change).is_err());
+    assert_eq!(edit.source().xml_bytes(), edit.projected().xml_bytes());
+    let fields = format!(
+        r#"<w:p><w:r><q:fldChar q:fldCharType="begin"/><w:fldChar w:fldCharType="separate"/></w:r></w:p>{body}<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+    );
+    let mut edit = tree(W, &fields);
+    assert!(edit.set_table_properties_at(&table, &change).is_err());
+    assert!(edit.set_table_properties_at(&cell, &flow).is_err());
+    assert_eq!(edit.source().xml_bytes(), edit.projected().xml_bytes());
+}

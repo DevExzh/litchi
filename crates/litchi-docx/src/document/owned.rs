@@ -543,6 +543,23 @@ impl<P: Clone> Edit<P> {
         Ok(self)
     }
 
+    /// Set selected properties of a direct body table or cell in one edit.
+    ///
+    /// Only the specified properties change. Table captions and descriptions
+    /// are alternative text and leave the cell contents untouched.
+    ///
+    /// # Errors
+    /// Refuses ambiguous targets, invalid properties and unrecognized content
+    /// in a property to be changed before staging any edit.
+    pub fn set_table_properties_at(
+        &mut self,
+        path: &super::ElementPath,
+        update: &crate::properties::TablePropertyUpdate,
+    ) -> Result<&mut Self> {
+        self.inner_mut()?.set_table_properties_at(path, update)?;
+        Ok(self)
+    }
+
     /// Change the direct properties of the table row at `path`.
     ///
     /// See [`super::raw::Tree::format_row_at`].

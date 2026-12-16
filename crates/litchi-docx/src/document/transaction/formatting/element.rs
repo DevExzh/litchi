@@ -1203,6 +1203,20 @@ impl Edit {
         path: &ElementPath,
         update: &properties::TableLayoutUpdate,
     ) -> Result<&mut Self> {
+        self.set_table_properties_at(
+            path,
+            &properties::TablePropertyUpdate {
+                layout: *update,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(crate) fn set_table_properties_at(
+        &mut self,
+        path: &ElementPath,
+        update: &properties::TablePropertyUpdate,
+    ) -> Result<&mut Self> {
         self.ensure_unmanaged("set_table_layout")?;
         let Some(after) = update.rewrite(&self.projected, path)? else {
             return Ok(self);

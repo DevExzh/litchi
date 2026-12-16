@@ -105,7 +105,7 @@ use std::borrow::Cow;
 
 use quick_xml::events::BytesStart;
 
-pub use edit::TableLayoutUpdate;
+pub use edit::{TableLayoutUpdate, TablePropertyUpdate};
 pub use paragraph::{
     Indentation, Justification, Numbering, Paragraph, ParagraphBorders, TabKind, TabLeader,
     TabStop, TextAlignment, TextDirection, TextboxTightWrap,

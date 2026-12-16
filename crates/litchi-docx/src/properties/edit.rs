@@ -33,7 +33,7 @@
 
 mod layout;
 
-pub use layout::TableLayoutUpdate;
+pub use layout::{TableLayoutUpdate, TablePropertyUpdate};
 
 use std::borrow::Cow;
 
@@ -467,6 +467,23 @@ fn measured(number: i64, sign: Sign) -> Result<String, Refusal> {
         return Err(Refusal::InvalidPropertyValue);
     }
     Ok(number.to_string())
+}
+
+fn direction_plan(direction: TextDirection, strict: bool) -> Result<Plan, Refusal> {
+    if strict
+        && matches!(
+            direction,
+            TextDirection::BtLr
+                | TextDirection::LrTb
+                | TextDirection::LrTbV
+                | TextDirection::TbLrV
+                | TextDirection::TbRl
+                | TextDirection::TbRlV
+        )
+    {
+        return Err(Refusal::TransitionalValue);
+    }
+    Ok(single_value(Kind::Exact, direction.as_str().to_owned()))
 }
 
 fn single_value(kind: Kind, token: String) -> Plan {
@@ -1294,22 +1311,7 @@ fn paragraph_changes(
         "textDirection",
         &current.text_direction,
         &target.text_direction,
-        |direction| {
-            if strict
-                && matches!(
-                    direction,
-                    TextDirection::BtLr
-                        | TextDirection::LrTb
-                        | TextDirection::LrTbV
-                        | TextDirection::TbLrV
-                        | TextDirection::TbRl
-                        | TextDirection::TbRlV
-                )
-            {
-                return Err(Refusal::TransitionalValue);
-            }
-            Ok(single_value(Kind::Exact, direction.as_str().to_owned()))
-        },
+        |direction| direction_plan(*direction, strict),
     )?;
     field(
         &mut changes,

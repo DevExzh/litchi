@@ -7,7 +7,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::{CELL_ORDER, MARGIN_ORDER, TABLE_ORDER, TableLayoutUpdate};
+use super::{CELL_ORDER, MARGIN_ORDER, TABLE_ORDER, TablePropertyUpdate};
 use crate::document::{ElementPath, ElementStep, Snapshot};
 use crate::namespace::{
     NamespaceBindings, resolver_bindings, scan_word_element_ranges_with_context_until,
@@ -151,9 +151,11 @@ impl Order {
 pub(super) fn resolve(
     document: &Snapshot,
     path: &ElementPath,
-    update: &TableLayoutUpdate,
+    update: &TablePropertyUpdate,
 ) -> Result<Target> {
     use ElementStep::{Cell, Row, Table};
+    let layout = &update.layout;
+    let extended = update.has_table_properties() || update.text_direction.is_some();
     let (table, cell) = match path.steps() {
         [Table(table)] => (*table, None),
         [Table(table), Row(row), Cell(col)] => (*table, Some((*row, *col))),
@@ -201,6 +203,15 @@ pub(super) fn resolve(
         if sites.len() > 256 {
             return Err(Unsupported(
                 "the document exceeds the supported nesting depth",
+            ));
+        }
+        // A complex field can start in a previous paragraph and span a
+        // table. Without a single authoritative field story (including
+        // revision and compatibility branches), a prior marker leaves the
+        // owner ambiguous. Check skipped subtrees and aliases too.
+        if extended && at < range.start && tag.local_name().as_ref() == b"fldChar" {
+            return Err(Unsupported(
+                "a preceding field marker prevents establishing table ownership",
             ));
         }
         if parent == Site::Skip {
@@ -287,45 +298,56 @@ pub(super) fn resolve(
                     name,
                 )?;
                 match name {
-                    b"tblpPr" if update.justification.is_some() => {
+                    b"tblpPr" if layout.justification.is_some() => {
                         return Err(Unsupported(
                             "a floating table cannot be aligned with the inline table alignment property",
                         ));
                     },
-                    b"tblCellMar" | b"tcMar" if update.has_padding() => Site::Margins,
-                    b"jc" if update.justification.is_some() => {
-                        scalar(&tag, resolver, namespace, &[b"val"])?;
-                        Site::Scalar
+                    b"tblCellMar" | b"tcMar" if layout.has_padding() => Site::Margins,
+                    _ => {
+                        let attrs: &[&[u8]] = match name {
+                            b"tblW" if update.width.is_some() => &[b"w", b"type"],
+                            b"tblCellSpacing" if update.cell_spacing.is_some() => &[b"w", b"type"],
+                            b"tblInd" if update.indent.is_some() => &[b"w", b"type"],
+                            b"tblStyleRowBandSize" if update.row_band_size.is_some() => &[b"val"],
+                            b"tblStyleColBandSize" if update.column_band_size.is_some() => {
+                                &[b"val"]
+                            },
+                            b"tblCaption" if update.caption.is_some() => &[b"val"],
+                            b"tblDescription" if update.description.is_some() => &[b"val"],
+                            b"textDirection" if update.text_direction.is_some() => &[b"val"],
+                            b"jc" if layout.justification.is_some() => &[b"val"],
+                            b"tblLayout" if layout.layout.is_some() => &[b"type"],
+                            b"vAlign" if layout.vertical_align.is_some() => &[b"val"],
+                            _ => &[],
+                        };
+                        if attrs.is_empty() {
+                            Site::Skip
+                        } else {
+                            scalar(&tag, resolver, namespace, attrs)?;
+                            Site::Scalar
+                        }
                     },
-                    b"tblLayout" if update.layout.is_some() => {
-                        scalar(&tag, resolver, namespace, &[b"type"])?;
-                        Site::Scalar
-                    },
-                    b"vAlign" if update.vertical_align.is_some() => {
-                        scalar(&tag, resolver, namespace, &[b"val"])?;
-                        Site::Scalar
-                    },
-                    _ => Site::Skip,
                 }
             },
             Site::Margins => {
                 margins.admit(MARGIN_ORDER, name)?;
                 let requested = match name {
-                    b"top" => update.top,
-                    b"bottom" => update.bottom,
+                    b"top" => layout.top,
+                    b"bottom" => layout.bottom,
                     b"left" | b"start" => {
                         if leading {
                             return Err(Unsupported("both left and start margins are present"));
                         }
                         leading = true;
-                        update.left
+                        layout.left
                     },
                     b"right" | b"end" => {
                         if trailing {
                             return Err(Unsupported("both right and end margins are present"));
                         }
                         trailing = true;
-                        update.right
+                        layout.right
                     },
                     _ => return Err(Unsupported("the cell margins have an unrecognized side")),
                 };
