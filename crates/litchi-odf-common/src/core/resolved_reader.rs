@@ -478,7 +478,10 @@ impl<'a> ResolvedReader<'a> {
         Ok(())
     }
 
-    #[inline]
+    // Keep the scope update separate from the borrowed event loop. With
+    // LTO, inlining it there can split the reader's event into overlapping
+    // stack copies on every token, even on a namespace cache hit.
+    #[inline(never)]
     fn push(&mut self, element: &BytesStart<'_>, empty: bool) -> Result<()> {
         let attempted_depth = self.depth.saturating_add(1);
         if attempted_depth > self.limits.max_depth() {
