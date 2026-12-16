@@ -494,17 +494,17 @@ mod tests {
 
     const COUNT: usize = 128;
 
-    fn styled_document() -> crate::File {
+    fn styled_document(parent: &str) -> crate::File {
         let body = r#"<text:p text:style-name="P">ordinary</text:p>"#.repeat(COUNT);
         let xml = format!(
-            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Body"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold" fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" {parent}><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold" fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
         );
         crate::open_bytes(xml.into_bytes()).unwrap()
     }
 
     #[test]
     fn filtered_paragraphs_decode_only_the_requested_property_group() {
-        let file = styled_document();
+        let file = styled_document(r#"style:parent-style-name="Body""#);
         for (selector, expected) in [
             ("p[text=ordinary]", (0, 0)),
             ("p[style=Body]", (0, 0)),
@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn compound_predicates_share_one_lookup_and_decode_each_group_on_demand() {
-        let file = styled_document();
+        let file = styled_document(r#"style:parent-style-name="Body""#);
         for (selector, matches, groups) in [
             ("p[align=center][bold=true]", COUNT, (COUNT, COUNT)),
             ("p[bold=true][italic=true]", COUNT, (0, COUNT)),
@@ -559,7 +559,7 @@ mod tests {
 
     #[test]
     fn continuing_format_iteration_reuses_the_lookup_and_starts_lazily() {
-        let file = styled_document();
+        let file = styled_document(r#"style:parent-style-name="Body""#);
         let node = file.query("p").unwrap().next().unwrap().unwrap();
         LOOKUPS.set(0);
         STYLE_READS.set((0, 0));
@@ -573,6 +573,19 @@ mod tests {
         assert_eq!(format.next().unwrap().key(), "italic");
         assert!(format.next().is_none());
         assert!(format.next().is_none());
+        assert_eq!(LOOKUPS.get(), 1);
+    }
+
+    #[test]
+    fn absent_common_style_continues_to_the_first_local_group() {
+        let file = styled_document("");
+        let node = file.query("p").unwrap().next().unwrap().unwrap();
+        LOOKUPS.set(0);
+        STYLE_READS.set((0, 0));
+        let mut format = node.view().format().unwrap();
+        assert_eq!(format.next().unwrap().key(), "align");
+        assert_eq!(STYLE_READS.get(), (1, 0));
+        assert_eq!(format.next().unwrap().key(), "bold");
         assert_eq!(LOOKUPS.get(), 1);
     }
 

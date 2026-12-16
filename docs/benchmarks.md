@@ -110,7 +110,8 @@ On styled ODT and FODT paragraphs, `filter_align`, `filter_bold` and
 `filter_align_bold` combines paragraph and character formatting, while
 `filter_bold_italic` checks two character properties. Each filter matches
 half the paragraphs. The corresponding `_cold` cases include opening the file.
-The `all` case exhausts the public format iterator on every paragraph.
+The `first` case reads the first visible formatting entry of every paragraph.
+The `all` case exhausts each paragraph’s public format iterator.
 Use a Criterion filter such as `-- large/fodt/filter_align_bold`,
 `-- large/odt/all` or
 `-- large/ods/truncated` to select a workload.

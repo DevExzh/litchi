@@ -50,7 +50,7 @@ fn styled_paragraphs(count: usize) -> Vec<u8> {
         r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"><office:automatic-styles>"#,
     );
     for (name, align, weight) in [("P1", "center", "bold"), ("P2", "left", "normal")] {
-        write!(xml, r#"<style:style style:name="{name}" style:family="paragraph"><style:paragraph-properties fo:text-align="{align}" fo:margin-left="2cm"/><style:text-properties fo:font-weight="{weight}" fo:font-style="italic"/></style:style>"#).unwrap();
+        write!(xml, r#"<style:style style:name="{name}" style:family="paragraph" style:parent-style-name="Common"><style:paragraph-properties fo:text-align="{align}" fo:margin-left="2cm"/><style:text-properties fo:font-weight="{weight}" fo:font-style="italic"/></style:style>"#).unwrap();
     }
     xml.push_str("</office:automatic-styles><office:body><office:text>");
     for i in 0..count {
@@ -105,19 +105,21 @@ fn filtered_queries(c: &mut Criterion) {
                     );
                 });
             }
-            group.bench_function(BenchmarkId::new("all", count), |b| {
-                b.iter(|| {
-                    let mut paragraphs = 0;
-                    for node in file.query("p").unwrap() {
-                        let node = node.unwrap();
-                        for prop in node.view().format().unwrap() {
-                            black_box(prop);
+            for (op, limit) in [("first", 1), ("all", usize::MAX)] {
+                group.bench_function(BenchmarkId::new(op, count), |b| {
+                    b.iter(|| {
+                        let mut paragraphs = 0;
+                        for node in file.query("p").unwrap() {
+                            let node = node.unwrap();
+                            for prop in node.view().format().unwrap().take(limit) {
+                                black_box(prop);
+                            }
+                            paragraphs += 1;
                         }
-                        paragraphs += 1;
-                    }
-                    assert_eq!(paragraphs, count);
+                        assert_eq!(paragraphs, count);
+                    });
                 });
-            });
+            }
             group.finish();
         }
     }
