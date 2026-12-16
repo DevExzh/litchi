@@ -579,3 +579,82 @@ fn terminal_runs_use_utf16_units_and_require_an_unambiguous_label() {
     refused_unchanged(&mut chart(3, true));
     refused_unchanged(&mut chart(4, false));
 }
+
+fn with_legacy_ext_sst() -> Edit {
+    let mut edit = fixture(false);
+    let g = globals(&edit.stream).unwrap();
+    let sst = g.first(SST).unwrap();
+    let start = g.records[sst].start;
+    let end = g.records[sst + 1..]
+        .iter()
+        .find(|r| r.kind != stream::CONTINUE)
+        .unwrap()
+        .start;
+    let mut strings = vec![9, 0, 0, 0, 9, 0, 0, 0];
+    for letter in b'A'..=b'H' {
+        strings.extend([1, 0, 0, letter]);
+    }
+    let mut group = stream::record(SST, &strings).unwrap();
+    let next = start + group.len();
+    group.extend(stream::record(stream::CONTINUE, &[1, 0, 0, b'I']).unwrap());
+    let mut ext = 8u16.to_le_bytes().to_vec();
+    for (record, offset) in [(start, 12u16), (next, 4)] {
+        ext.extend(((record + usize::from(offset)) as u32).to_le_bytes());
+        ext.extend(offset.to_le_bytes());
+        ext.extend([0x47, 0xa3]);
+    }
+    // One plausible pointer and one that would overflow on relocation.
+    ext.extend_from_within(2..10);
+    ext.extend([0xff; 8]);
+    group.extend(stream::record(EXT_SST, &ext).unwrap());
+    stream::splice(&mut edit.stream, start, end, &group).unwrap();
+    edit
+}
+
+#[test]
+fn legacy_ext_sst_moves_only_live_buckets_and_preserves_reserved_bytes() {
+    for font in [false, true] {
+        let mut edit = with_legacy_ext_sst();
+        let index = |data: &[u8]| {
+            let g = globals(data).unwrap();
+            g.records[g.first(EXT_SST).unwrap()].payload(data).to_vec()
+        };
+        let mut expected = index(&edit.stream);
+        let before = edit.stream.len();
+        let mut style = change();
+        if !font {
+            style.font = FontChange::default();
+        }
+        edit.set_cell_appearance(&[target()], &style).unwrap();
+        let delta = (edit.stream.len() - before) as u32;
+        assert!(delta > 0);
+        for field in [2, 10] {
+            let shifted = u32_at(&expected, field) + delta;
+            expected[field..field + 4].copy_from_slice(&shifted.to_le_bytes());
+        }
+        assert_eq!(index(&edit.stream), expected);
+        edit.commit().unwrap();
+    }
+}
+
+#[test]
+fn malformed_live_ext_sst_buckets_refuse_atomically() {
+    for defect in ["zero stride", "short prefix", "offset", "end", "underflow"] {
+        let mut edit = with_legacy_ext_sst();
+        let g = globals(&edit.stream).unwrap();
+        let ext = g.records[g.first(EXT_SST).unwrap()];
+        let at = ext.start + 4;
+        let data = &mut edit.stream[at..ext.end];
+        match defect {
+            "zero stride" => data[..2].fill(0),
+            "short prefix" => data[0] = 1,
+            "offset" => data[14] = 5,
+            "end" => {
+                data[10..14].copy_from_slice(&(ext.start as u32).to_le_bytes());
+                data[14] = 8;
+            },
+            _ => data[10..14].fill(0),
+        }
+        refused_unchanged(&mut edit);
+    }
+}

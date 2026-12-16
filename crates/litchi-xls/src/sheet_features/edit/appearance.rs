@@ -564,28 +564,7 @@ impl Styles {
             return Err(unsupported("ambiguous global record ownership"));
         }
         if let Some(ext) = unique(&globals.records, EXT_SST)? {
-            let sst = globals
-                .first(SST)
-                .ok_or_else(|| unsupported("ExtSST without an SST"))?;
-            let count = u32_at(globals.records[sst].payload(bytes), 4);
-            let index = crate::SharedStringIndex::parse_payload(count, ext.payload(bytes))
-                .map_err(|_| unsupported("unrecognized shared string index"))?;
-            let group = &globals.records[sst..];
-            let len = 1 + group[1..]
-                .iter()
-                .take_while(|r| r.kind == stream::CONTINUE)
-                .count();
-            for bucket in index.buckets() {
-                if !group[..len]
-                    .binary_search_by_key(&(bucket.record_position() as usize), |r| r.start)
-                    .is_ok_and(|i| {
-                        bucket.record_offset() >= 4
-                            && (bucket.stream_position() as usize) < group[i].end
-                    })
-                {
-                    return Err(unsupported("shared string bucket is outside its record"));
-                }
-            }
+            globals.ext_sst_buckets(bytes, ext)?;
         }
         Ok(Self {
             formatting,

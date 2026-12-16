@@ -310,6 +310,47 @@ impl Globals {
         Ok(bound.position)
     }
 
+    /// Only the required ISSTInf prefix indexes strings. Excel 97 can leave
+    /// unused entries after it and arbitrary bytes in the reserved words.
+    /// Validate the two coordinates together before relocating any pointer.
+    pub(super) fn ext_sst_buckets(&self, bytes: &[u8], ext: Raw) -> Result<std::ops::Range<usize>> {
+        let invalid = || {
+            Error::refused(
+                RefusalKind::UnsupportedContent,
+                "edit sheet features",
+                "unrecognized shared string index",
+            )
+        };
+        let sst = self.first(SST).ok_or_else(invalid)?;
+        let group = &self.records[sst..];
+        let payload = group[0].payload(bytes);
+        let dsst = u32::from(u16_at(ext.payload(bytes), 0));
+        if payload.len() < 8 || dsst == 0 {
+            return Err(invalid());
+        }
+        let count = u32_at(payload, 4).div_ceil(dsst) as usize;
+        if count > (ext.payload(bytes).len() - 2) / 8 {
+            return Err(invalid());
+        }
+        let first = ext.start + 6;
+        let prefix = first..first + count * 8;
+        let len = 1 + group[1..].iter().take_while(|r| r.kind == CONTINUE).count();
+        for bucket in bytes[prefix.clone()].chunks_exact(8) {
+            // [MS-XLS] 2.5.167: ib - cbOffset identifies the record header.
+            let ib = u32_at(bucket, 0) as usize;
+            let offset = usize::from(u16_at(bucket, 4));
+            let start = ib.checked_sub(offset).ok_or_else(invalid)?;
+            let i = group[..len]
+                .binary_search_by_key(&start, |r| r.start)
+                .map_err(|_| invalid())?;
+            // Skip the record header and, in SST, the two string counts.
+            if offset < (if i == 0 { 12 } else { 4 }) || ib >= group[i].end {
+                return Err(invalid());
+            }
+        }
+        Ok(prefix)
+    }
+
     pub(super) fn first(&self, kind: u16) -> Option<usize> {
         self.records.iter().position(|record| record.kind == kind)
     }
@@ -496,23 +537,18 @@ pub(super) fn splice(
             }
         }
     }
-    if in_globals {
-        if let Some(index) = globals.first(EXT_SST) {
-            let record = globals.records[index];
-            let payload = record.payload(stream);
-            for field in (2..payload.len()).step_by(8) {
-                if field + 4 > payload.len() {
-                    break;
-                }
-                let value = u32::from_le_bytes([
-                    payload[field],
-                    payload[field + 1],
-                    payload[field + 2],
-                    payload[field + 3],
-                ]) as usize;
-                if moved(value) {
-                    patches.push((record.start + 4 + field, shift(value)?));
-                }
+    if in_globals
+        && delta != 0
+        && globals
+            .first(SST)
+            .is_some_and(|i| moved(globals.records[i].start))
+        && let Some(index) = globals.first(EXT_SST)
+    {
+        let prefix = globals.ext_sst_buckets(stream, globals.records[index])?;
+        for field in prefix.step_by(8) {
+            let value = u32_at(stream, field) as usize;
+            if moved(value) {
+                patches.push((field, shift(value)?));
             }
         }
     }
