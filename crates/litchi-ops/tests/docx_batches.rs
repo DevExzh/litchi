@@ -2746,3 +2746,30 @@ fn table_layout_refuses_escaped_ordinals_inside_skipped_wrappers() {
         }
     }
 }
+
+#[test]
+fn table_layout_bounds_serialized_alternative_text_and_preserves_the_source() {
+    use litchi_ops::Key;
+    let source = layout_file(SourceMode::Auto, "");
+    let at_limit = format!("{}中a", "\"".repeat(174_762));
+    let over_limit = format!("{at_limit}!");
+    for key in ["caption", "description"] {
+        let set = |file: &File, value: &str| file.set(TABLE_PATH, props! {Key::wire(key) => value});
+        let original = set(&source, "before").unwrap();
+        for file in [&source, &original] {
+            let before = file.to_bytes().unwrap();
+            assert_eq!(
+                set(file, &over_limit).unwrap_err().code(),
+                Code::LimitExceeded
+            );
+            let accepted = set(file, &at_limit).unwrap();
+            let saved = litchi_ops::open_bytes(accepted.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                layout_value(&saved, TABLE_PATH, key).unwrap().len(),
+                at_limit.len()
+            );
+            assert!(saved.dump().unwrap().warnings().is_empty());
+            assert_eq!(file.to_bytes().unwrap(), before);
+        }
+    }
+}

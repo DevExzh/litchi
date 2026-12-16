@@ -1587,24 +1587,57 @@ fn qualified(output: &mut Vec<u8>, prefix: &[u8], local: &[u8]) -> Result<(), Sp
     Ok(())
 }
 
+fn attribute_escape(character: char) -> Option<&'static [u8]> {
+    match character {
+        '&' => Some(b"&amp;"),
+        '<' => Some(b"&lt;"),
+        '>' => Some(b"&gt;"),
+        '"' => Some(b"&quot;"),
+        '\t' => Some(b"&#9;"),
+        '\n' => Some(b"&#10;"),
+        '\r' => Some(b"&#13;"),
+        _ => None,
+    }
+}
+
+/// Check whether a direct property value will fit in one XML attribute
+/// after escaping for the DOCX writer.
+///
+/// # Errors
+/// Returns [`crate::Error::BlockReadLimit`] if the escaped UTF-8 value
+/// exceeds the block reader's per-attribute byte limit.
+pub fn validate_attribute_size(value: &str) -> crate::Result<()> {
+    use crate::document::MAX_BLOCK_ATTRIBUTE_BYTES;
+    // The longest escape is &quot;, six bytes for one byte of input.
+    if value.len() <= MAX_BLOCK_ATTRIBUTE_BYTES / 6 {
+        return Ok(());
+    }
+    let actual = value.chars().fold(0_usize, |len, c| {
+        len.saturating_add(attribute_escape(c).map_or(c.len_utf8(), <[u8]>::len))
+    });
+    if actual > MAX_BLOCK_ATTRIBUTE_BYTES {
+        return Err(Error::BlockReadLimit {
+            resource: "attribute bytes",
+            actual,
+            maximum: MAX_BLOCK_ATTRIBUTE_BYTES,
+        });
+    }
+    Ok(())
+}
+
 /// Escape an attribute value so that it reads back, after attribute-value
 /// normalization, as exactly `value`.
-fn escape_attribute(output: &mut Vec<u8>, value: &str) {
+fn escape_attribute(output: &mut Vec<u8>, value: &str) -> crate::Result<()> {
+    validate_attribute_size(value)?;
     for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#9;"),
-            '\n' => output.extend_from_slice(b"&#10;"),
-            '\r' => output.extend_from_slice(b"&#13;"),
-            _ => {
-                let mut buffer = [0u8; 4];
-                output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-            },
+        if let Some(escape) = attribute_escape(character) {
+            output.extend_from_slice(escape);
+        } else {
+            let mut buffer = [0u8; 4];
+            output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
         }
     }
+    Ok(())
 }
 
 fn write_attribute(
@@ -1623,7 +1656,7 @@ fn write_attribute(
     output.push(b' ');
     qualified(output, prefix, local.as_bytes())?;
     output.extend_from_slice(b"=\"");
-    escape_attribute(output, value);
+    escape_attribute(output, value)?;
     output.push(b'"');
     Ok(())
 }
@@ -2106,7 +2139,7 @@ fn rewrite_tag(
         if let Want::Value(wanted) = &plan.want {
             output.extend_from_slice(&tag[attribute.start..attribute.name_end]);
             output.extend_from_slice(b"=\"");
-            escape_attribute(&mut output, wanted);
+            escape_attribute(&mut output, wanted)?;
             output.push(b'"');
         }
     }

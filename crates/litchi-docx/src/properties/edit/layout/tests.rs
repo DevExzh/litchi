@@ -251,3 +251,40 @@ fn table_layout_extended_scalars_refuse_unowned_content_even_on_equal_values() {
     assert!(edit.set_table_properties_at(&cell, &flow).is_err());
     assert_eq!(edit.source().xml_bytes(), edit.projected().xml_bytes());
 }
+
+#[test]
+fn table_layout_rejects_oversized_escaped_attributes_before_staging() {
+    let (table, _) = paths();
+    let too_many_quotes = "\"".repeat(174_763);
+    for original in [
+        "",
+        r#"<w:tblCaption w:val="previous"/><w:tblDescription w:val="details"/>"#,
+    ] {
+        let mut edit = tree(
+            W,
+            &format!(
+                "<w:tbl><w:tblPr>{original}</w:tblPr><w:tr><w:tc>{TEXT}</w:tc></w:tr></w:tbl>"
+            ),
+        );
+        for (caption, description) in [
+            (Some("a".repeat(1_048_577)), None),
+            (None, Some(too_many_quotes.clone())),
+        ] {
+            let update = TablePropertyUpdate {
+                caption,
+                description,
+                indent: Some(Twips(500)),
+                ..Default::default()
+            };
+            assert!(matches!(
+                edit.set_table_properties_at(&table, &update),
+                Err(Error::Document(crate::Error::BlockReadLimit {
+                    resource: "attribute bytes",
+                    maximum: 1_048_576,
+                    ..
+                }))
+            ));
+            assert_eq!(edit.projected().xml_bytes(), edit.source().xml_bytes());
+        }
+    }
+}
