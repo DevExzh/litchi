@@ -61,10 +61,23 @@ impl fmt::Debug for Selector<'_> {
     }
 }
 
-/// Whether an `xmlns` attribute value in `xml` holds an `&`, read
-/// lexically. Markup that only resembles a declaration, such as text, can
-/// answer `true`; a declaration spelled with a reference never answers
+/// Whether an `xmlns` attribute value in `xml` spells DrawingML with a
+/// reference: it holds an `&` and decodes to a DrawingML namespace. Markup
+/// that only resembles such a declaration, such as text, or a value that
+/// does not decode, can answer `true`; such a declaration never answers
 /// `false`.
+fn decodes_to_drawing(value: &[u8]) -> bool {
+    let Ok(decoded) = litchi_opc::xml_namespace::decoded_uri(
+        value,
+        quick_xml::Reader::from_reader(value).decoder(),
+    ) else {
+        return true;
+    };
+    let decoded = decoded.as_bytes();
+    decoded == b"http://schemas.openxmlformats.org/drawingml/2006/main"
+        || decoded == b"http://purl.oclc.org/ooxml/drawingml/main"
+}
+
 fn referenced_declaration_spelling(xml: &[u8]) -> bool {
     if memchr::memchr(b'&', xml).is_none() {
         return false;
@@ -84,7 +97,8 @@ fn referenced_declaration_spelling(xml: &[u8]) -> bool {
         let Some(end) = memchr::memchr(quote, value) else {
             return true;
         };
-        if memchr::memchr(b'&', &value[..end]).is_some() {
+        let value = &value[..end];
+        if memchr::memchr(b'&', value).is_some() && decodes_to_drawing(value) {
             return true;
         }
     }
@@ -247,11 +261,11 @@ impl Scene {
     pub fn limits(&self) -> Limits {
         self.data.limits
     }
-    /// Whether a namespace declaration in the scene's XML spells its value
+    /// Whether a namespace declaration in the scene's XML spells DrawingML
     /// with a reference, such as `&#x69;`. A reader that decodes the
-    /// reference can then see elements that lexical navigation does not, so
-    /// a value read through navigation does not cover them. The answer errs
-    /// towards `true` and is computed once per scene.
+    /// reference can then see text elements that lexical navigation does
+    /// not, so a text value read through navigation does not cover them.
+    /// The answer errs towards `true` and is computed once per scene.
     #[must_use]
     pub fn has_referenced_namespace_declarations(&self) -> bool {
         *self

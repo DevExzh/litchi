@@ -37,16 +37,23 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
         return false;
     }
     // Navigation reads namespace bindings as spelled. When a binding on the
-    // slide spells its value with a reference, a decoding reader can see
-    // more targets than the reported value covers: the native writer
-    // decides whether anything changes.
+    // slide spells DrawingML with a reference, a decoding reader can see
+    // paragraphs and runs that the reported value of a text property does
+    // not cover: the native writer decides whether anything changes.
     let scene = match node.item() {
         Item::Tree(tree) => Some(&tree.handle),
         Item::Cell(cell) | Item::Row(cell) => Some(&cell.table.handle),
         Item::Paragraph(text) | Item::Run(text) => Some(&text.shape.handle),
         _ => None,
     };
-    if scene.is_some_and(|handle| handle.scene().has_referenced_namespace_declarations()) {
+    if scene.is_some_and(|handle| handle.scene().has_referenced_namespace_declarations())
+        && (crate::format::pptx::spec::RUN_WRITE_TABLE
+            .resolve(spec.name)
+            .is_ok()
+            || crate::format::pptx::spec::PARAGRAPH_WRITE_TABLE
+                .resolve(spec.name)
+                .is_ok())
+    {
         return false;
     }
     // A chart and other extended projections can report properties

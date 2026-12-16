@@ -816,3 +816,21 @@ fn a_reported_value_does_not_skip_runs_bound_through_a_reference() {
         assert!(slide_xml(&edited.to_bytes().unwrap()) == slide_xml(&bytes));
     }
 }
+
+#[test]
+fn a_reference_in_an_unrelated_declaration_keeps_reported_values_unchanged() {
+    // The declaration decodes to a namespace of no text element, so the
+    // reported value covers every run and reapplying it changes nothing.
+    let visible =
+        r#"<a:rPr xmlns:q="urn:a&amp;b" lang="en-US" b="1"/><a:t>Learning PPTX</a:t></a:r>"#;
+    let bytes = variant(
+        r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#,
+        visible,
+    );
+    for file in owners(&bytes) {
+        let edited = file
+            .set(SHAPE, Props::from_wire([("bold", "true")]))
+            .unwrap();
+        assert!(edited.to_bytes().unwrap() == bytes);
+    }
+}
