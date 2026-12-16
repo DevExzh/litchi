@@ -260,13 +260,19 @@ impl Presentation {
     /// # Errors
     /// Returns the same XML and resource errors as [`Self::slides`].
     pub fn slide_texts_with_line_breaks(&self) -> FamilyResult<Vec<String>> {
-        let (slides, report) = Parser::parse_slides_with_report_from_reader(
+        self.slide_texts('\x0b')
+    }
+
+    fn slide_texts(&self, manual_break: char) -> FamilyResult<Vec<String>> {
+        let mut texts = Vec::new();
+        let (_, report) = Parser::parse_slides_with_report_from_reader(
             self.inner.package.content_xml().as_bytes(),
             self.inner.package.styles_xml(),
-            '\x0b',
+            manual_break,
+            Some(&mut texts),
         )?;
         self.publish_tolerance(&report);
-        Ok(slides.iter().map(Slide::all_text).collect())
+        Ok(texts)
     }
 
     /// Inspect inert slide-show settings and ordered custom shows.
@@ -590,16 +596,8 @@ impl Presentation {
     /// # Errors
     /// Returns an error when a package part is missing, malformed, or exceeds a configured limit.
     pub fn text(&self) -> FamilyResult<String> {
-        let slides = self.slides()?;
-        let mut all_text = Vec::new();
-
-        for slide in slides {
-            let text = slide.all_text();
-            if !text.is_empty() {
-                all_text.push(text);
-            }
-        }
-
+        let mut all_text = self.slide_texts('\n')?;
+        all_text.retain(|text| !text.is_empty());
         Ok(all_text.join("\n\n"))
     }
 

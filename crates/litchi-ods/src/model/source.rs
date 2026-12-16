@@ -6,8 +6,15 @@ use std::num::NonZeroUsize;
 /// Metadata for a rectangular range imported from an external data source.
 ///
 /// The link is preserved as inert metadata. Litchi never dereferences it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CellRange {
+    // A worksheet cell carries an optional source. Keep the five strings
+    // off the common path for cells with no external data.
+    inner: Box<CellRangeFields>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct CellRangeFields {
     name: String,
     href: String,
     last_row_spanned: NonZeroUsize,
@@ -18,7 +25,32 @@ pub struct CellRange {
     refresh_delay: Option<String>,
 }
 
+impl std::fmt::Debug for CellRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let fields = &self.inner;
+        f.debug_struct("CellRange")
+            .field("name", &fields.name)
+            .field("href", &fields.href)
+            .field("last_row_spanned", &fields.last_row_spanned)
+            .field("last_column_spanned", &fields.last_column_spanned)
+            .field("actuate_on_request", &fields.actuate_on_request)
+            .field("filter_name", &fields.filter_name)
+            .field("filter_options", &fields.filter_options)
+            .field("refresh_delay", &fields.refresh_delay)
+            .finish()
+    }
+}
+
 impl CellRange {
+    // Metadata budgets count a complete source slot even when absent.
+    // Preserve the inline charges, including the niches of both option
+    // layers used to distinguish untouched, removed and replaced sources.
+    pub(crate) const FIELD_BYTES: usize = size_of::<CellRangeFields>();
+    pub(crate) const RECORD_ADJUSTMENT: usize =
+        size_of::<Option<CellRangeFields>>() - size_of::<Option<Self>>();
+    pub(crate) const EDIT_ADJUSTMENT: usize =
+        size_of::<Option<Option<CellRangeFields>>>() - size_of::<Option<Option<Self>>>();
+
     /// Create inert external-range metadata with positive target dimensions.
     ///
     /// # Errors
@@ -36,49 +68,51 @@ impl CellRange {
             Error::InvalidFormat("cell range source column span must be positive".to_string())
         })?;
         Ok(Self {
-            name: name.into(),
-            href: href.into(),
-            last_row_spanned,
-            last_column_spanned,
-            actuate_on_request: false,
-            filter_name: None,
-            filter_options: None,
-            refresh_delay: None,
+            inner: Box::new(CellRangeFields {
+                name: name.into(),
+                href: href.into(),
+                last_row_spanned,
+                last_column_spanned,
+                actuate_on_request: false,
+                filter_name: None,
+                filter_options: None,
+                refresh_delay: None,
+            }),
         })
     }
 
     /// External source range or object name.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        &self.inner.name
     }
 
     /// Replace the external source range or object name.
     pub fn set_name(&mut self, name: impl Into<String>) {
-        self.name = name.into();
+        self.inner.name = name.into();
     }
 
     /// URI of the external source document.
     #[must_use]
     pub fn href(&self) -> &str {
-        &self.href
+        &self.inner.href
     }
 
     /// Replace the source URI without dereferencing it.
     pub fn set_href(&mut self, href: impl Into<String>) {
-        self.href = href.into();
+        self.inner.href = href.into();
     }
 
     /// Number of rows populated by the imported range.
     #[must_use]
     pub fn rows(&self) -> usize {
-        self.last_row_spanned.get()
+        self.inner.last_row_spanned.get()
     }
 
     /// Number of columns populated by the imported range.
     #[must_use]
     pub fn columns(&self) -> usize {
-        self.last_column_spanned.get()
+        self.inner.last_column_spanned.get()
     }
 
     /// Change the positive target dimensions.
@@ -92,48 +126,48 @@ impl CellRange {
         let columns = NonZeroUsize::new(columns).ok_or_else(|| {
             Error::InvalidFormat("cell range source column span must be positive".to_string())
         })?;
-        self.last_row_spanned = rows;
-        self.last_column_spanned = columns;
+        self.inner.last_row_spanned = rows;
+        self.inner.last_column_spanned = columns;
         Ok(())
     }
 
     /// Whether the source explicitly uses `xlink:actuate="onRequest"`.
     #[must_use]
     pub fn actuate_on_request(&self) -> bool {
-        self.actuate_on_request
+        self.inner.actuate_on_request
     }
 
     /// Control preservation of `xlink:actuate="onRequest"`.
     pub fn set_actuate_on_request(&mut self, enabled: bool) {
-        self.actuate_on_request = enabled;
+        self.inner.actuate_on_request = enabled;
     }
 
     /// Optional import filter name.
     #[must_use]
     pub fn filter_name(&self) -> Option<&str> {
-        self.filter_name.as_deref()
+        self.inner.filter_name.as_deref()
     }
 
     /// Set or clear the import filter name.
     pub fn set_filter_name(&mut self, value: Option<String>) {
-        self.filter_name = value;
+        self.inner.filter_name = value;
     }
 
     /// Optional filter-specific arguments.
     #[must_use]
     pub fn filter_options(&self) -> Option<&str> {
-        self.filter_options.as_deref()
+        self.inner.filter_options.as_deref()
     }
 
     /// Set or clear filter-specific arguments.
     pub fn set_filter_options(&mut self, value: Option<String>) {
-        self.filter_options = value;
+        self.inner.filter_options = value;
     }
 
     /// Optional XML Schema duration controlling refresh frequency.
     #[must_use]
     pub fn refresh_delay(&self) -> Option<&str> {
-        self.refresh_delay.as_deref()
+        self.inner.refresh_delay.as_deref()
     }
 
     /// Set or clear a validated XML Schema refresh duration.
@@ -148,7 +182,7 @@ impl CellRange {
                 "invalid cell range source refresh duration '{delay}'"
             )));
         }
-        self.refresh_delay = value;
+        self.inner.refresh_delay = value;
         Ok(())
     }
 }

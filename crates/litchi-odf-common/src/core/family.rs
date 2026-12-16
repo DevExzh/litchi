@@ -334,7 +334,7 @@ impl Package {
         validate_content_part(content_xml, body_marker, family_name)?;
         // The family checks above bound the part; admit it under the
         // equivalent documented semantic defaults.
-        let content = Content::from_bytes(&content_bytes, crate::SemanticLimits::DEFAULT)?;
+        let content = Content::from_vec(content_bytes, crate::SemanticLimits::DEFAULT)?;
 
         let styles = if archive.has_file("styles.xml")? {
             let declared_size = archive
@@ -354,7 +354,7 @@ impl Package {
                     "ODF styles.xml exceeds the family limit".into(),
                 ));
             }
-            Some(Styles::from_bytes(&bytes, crate::SemanticLimits::DEFAULT)?)
+            Some(Styles::from_vec(bytes, crate::SemanticLimits::DEFAULT)?)
         } else {
             None
         };
@@ -362,7 +362,7 @@ impl Package {
             .has_file("meta.xml")?
             .then(|| archive.get_file("meta.xml"))
             .transpose()?
-            .map(|bytes| Meta::from_bytes(&bytes, xml_limits))
+            .map(|bytes| Meta::from_vec(bytes, xml_limits))
             .transpose()?
             .map(|meta| meta.try_extract_metadata())
             .transpose()?;

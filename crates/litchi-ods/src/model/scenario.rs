@@ -565,6 +565,18 @@ impl Snapshot {
     /// Returns an error when XML is malformed, violates the ODF scenario
     /// grammar, or exceeds `limits`.
     pub fn parse_with(content_xml: &str, requested_limits: Limits) -> Result<Self> {
+        Self::parse_inner(content_xml, requested_limits, || Arc::from(content_xml))
+    }
+
+    pub(crate) fn parse_shared(content: &Arc<str>) -> Result<Self> {
+        Self::parse_inner(content, Limits::default(), || Arc::clone(content))
+    }
+
+    fn parse_inner(
+        content_xml: &str,
+        requested_limits: Limits,
+        retain: impl FnOnce() -> Arc<str>,
+    ) -> Result<Self> {
         let limits = requested_limits.validate()?;
         if content_xml.len() > limits.input_bytes {
             return Err(invalid("content.xml exceeds the scenario input limit"));
@@ -572,7 +584,6 @@ impl Snapshot {
         let mut reader = NsReader::from_str(content_xml);
         reader.config_mut().check_end_names = true;
         reader.config_mut().trim_text(false);
-        let mut buffer = Vec::new();
         let mut depth = 0usize;
         let mut spreadsheet_depth = None;
         let mut sheet: Option<(usize, Option<String>, bool)> = None;
@@ -582,7 +593,7 @@ impl Snapshot {
 
         loop {
             let (namespace, event) = reader
-                .read_resolved_event_into(&mut buffer)
+                .read_resolved_event()
                 .map_err(|error| Error::InvalidXml(error.to_string()))?;
             match event {
                 Event::Start(element) => {
@@ -728,13 +739,12 @@ impl Snapshot {
                 | Event::PI(_)
                 | Event::GeneralRef(_) => {},
             }
-            buffer.clear();
         }
         if depth != 0 || scenario_depth.is_some() {
             return Err(invalid("unfinished scenario XML structure"));
         }
         Ok(Self {
-            content: Arc::from(content_xml),
+            content: retain(),
             scenarios,
             aggregate_bytes,
             limits,

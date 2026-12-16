@@ -17,6 +17,30 @@ use crate::node::spec::FormatSpec;
 use crate::node::{Format, PathStep, Value};
 use crate::path::navigate::{ElementKind, Navigate};
 
+/// Values already requested by the conditions on one candidate. Most
+/// adapters use the format iterator's indexed access. ODT can instead
+/// decode an individual style group and keep it for the next condition.
+#[derive(Default)]
+pub(crate) struct Properties<'a> {
+    format: Option<Format<'a>>,
+    #[cfg(feature = "odt")]
+    pub(crate) odt: crate::format::odt::StyledProperties<'a>,
+}
+
+impl<'a> Properties<'a> {
+    pub(crate) fn get(
+        &mut self,
+        index: usize,
+        format: impl FnOnce() -> Result<Format<'a>>,
+    ) -> Result<Option<Value<'a>>> {
+        let source = match &mut self.format {
+            Some(source) => source,
+            slot @ None => slot.insert(format()?),
+        };
+        Ok(source.get(index))
+    }
+}
+
 /// A format adapter's read access for the query walker.
 ///
 /// The walker asks [`Navigate::children`] for the children of each node it
@@ -102,6 +126,16 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
     /// this way when no other test of the compound reads properties.
     fn prop<'n>(&'n self, node: &'n Self::Node, index: usize) -> Result<Option<Value<'n>>> {
         Ok(self.format(node)?.get(index))
+    }
+
+    /// Read one of several properties requested from the same candidate.
+    fn cached_prop<'n>(
+        &'n self,
+        node: &'n Self::Node,
+        index: usize,
+        properties: &mut Properties<'n>,
+    ) -> Result<Option<Value<'n>>> {
+        properties.get(index, || self.format(node))
     }
 
     /// The number a number-indexed element carries: a worksheet row or
@@ -262,6 +296,15 @@ impl<'f, N: Inspect<'f>> Inspect<'f> for &N {
 
     fn prop<'n>(&'n self, node: &'n Self::Node, index: usize) -> Result<Option<Value<'n>>> {
         (**self).prop(node, index)
+    }
+
+    fn cached_prop<'n>(
+        &'n self,
+        node: &'n Self::Node,
+        index: usize,
+        properties: &mut Properties<'n>,
+    ) -> Result<Option<Value<'n>>> {
+        (**self).cached_prop(node, index, properties)
     }
 
     fn number(&self, node: &Self::Node) -> Option<usize> {
