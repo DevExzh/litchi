@@ -208,7 +208,7 @@ pub(crate) struct ShapeLinks {
 /// of the body properties, place no link and are not recorded; neither is
 /// a decoded child that a new click precedes (`a:rtl`, `a:extLst`, a
 /// mouse-over or hover action), whose position this scan records.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decoded {
     /// The shape's non-visual properties or a click in them: it can shadow
     /// the shape's own click.
@@ -218,6 +218,9 @@ enum Decoded {
     /// A paragraph at this index, which shifts every later paragraph and
     /// hides its runs.
     Paragraph(usize),
+    /// A text run, in any namespace, inside the hidden paragraph at this
+    /// index: a shape-wide link would miss its properties.
+    ParagraphText(usize),
     /// A run at (paragraph, run), which shifts the later runs of its
     /// paragraph; `text` when it is a text run, whose properties a
     /// shape-wide link would write.
@@ -335,29 +338,66 @@ impl ShapeLinks {
     /// one.
     pub(crate) fn scan_for_edit(fragment: &[u8], target: Option<(usize, usize)>) -> Result<Self> {
         let links = Self::scan_with(fragment, true)?;
+        links.refuse_shadowed(target, false)?;
+        Ok(links)
+    }
+
+    /// [`Self::scan_for_edit`] for the run that is the `text_run`th text run
+    /// (`a:r`) of `paragraph`, returning its position among the run-like
+    /// children. Line breaks and fields do not count towards the position,
+    /// so a break or field bound only through a character reference shifts
+    /// nothing a decoding reader would select differently.
+    pub(crate) fn scan_for_text_run_edit(
+        fragment: &[u8],
+        paragraph: usize,
+        text_run: usize,
+    ) -> Result<(Self, usize)> {
+        let links = Self::scan_with(fragment, true)?;
+        let run = links
+            .paragraphs
+            .get(paragraph)
+            .and_then(|runs| {
+                runs.iter()
+                    .enumerate()
+                    .filter(|(_, run)| run.text)
+                    .nth(text_run)
+            })
+            .map(|(index, _)| index)
+            .ok_or_else(|| invalid("the run position is past the last text run"))?;
+        links.refuse_shadowed(Some((paragraph, run)), true)?;
+        Ok((links, run))
+    }
+
+    /// Refuse the edit when a decoded element could shift or shadow
+    /// `target`. With `text_only`, the target was selected among text runs.
+    fn refuse_shadowed(&self, target: Option<(usize, usize)>, text_only: bool) -> Result<()> {
         let text_run = |paragraph: usize, run: usize| {
-            links
-                .paragraphs
+            self.paragraphs
                 .get(paragraph)
                 .and_then(|runs| runs.get(run))
                 .is_some_and(|run| run.text)
         };
-        let shadowed = links.decoded.iter().any(|mark| match (target, *mark) {
+        let shadowed = self.decoded.iter().any(|mark| match (target, *mark) {
             (_, Decoded::Body) => true,
-            (None, Decoded::NonVisual | Decoded::Paragraph(_)) => true,
+            (None, Decoded::NonVisual | Decoded::ParagraphText(_)) => true,
+            // A hidden paragraph without a text run holds nothing a
+            // shape-wide link writes.
+            (None, Decoded::Paragraph(_)) => false,
             // A shape-wide link writes every text run, wherever it sits.
             (None, Decoded::Run { text, .. }) => text,
             (None, Decoded::Within(p, r)) => text_run(p, r),
             (Some(_), Decoded::NonVisual) => false,
-            (Some((paragraph, _)), Decoded::Paragraph(at)) => at <= paragraph,
+            (Some((paragraph, _)), Decoded::Paragraph(at) | Decoded::ParagraphText(at)) => {
+                at <= paragraph
+            },
             (
                 Some((paragraph, run)),
                 Decoded::Run {
                     paragraph: p,
                     run: at,
-                    ..
+                    text,
                 },
-            ) => p == paragraph && at <= run,
+            ) => p == paragraph && at <= run && (text || !text_only),
             (Some(target), Decoded::Within(p, r)) => target == (p, r),
         });
         if shadowed {
@@ -367,7 +407,7 @@ impl ShapeLinks {
                 "a hyperlink cannot be placed when a run, paragraph or property element before it is bound to its namespace only through a character reference",
             ));
         }
-        Ok(links)
+        Ok(())
     }
 
     fn scan_with(fragment: &[u8], edit: bool) -> Result<Self> {
@@ -402,6 +442,20 @@ impl ShapeLinks {
                 Event::Start(ref element) | Event::Empty(ref element) => {
                     let empty = matches!(event, Event::Empty(_));
                     let local = element.local_name().as_ref().to_vec();
+                    if edit
+                        && in_body
+                        && stack.len() == 3
+                        && local == b"r"
+                        && stack
+                            .last()
+                            .is_some_and(|(name, dml, pml, _)| name == b"p" && !dml && !pml)
+                        && out
+                            .decoded
+                            .contains(&Decoded::Paragraph(out.paragraphs.len()))
+                    {
+                        out.decoded
+                            .push(Decoded::ParagraphText(out.paragraphs.len()));
+                    }
                     if decoded && PLACING.contains(&local.as_slice()) {
                         let depth = stack.len();
                         let paragraphs = out.paragraphs.len();
@@ -751,6 +805,24 @@ mod tests {
             &format!(r#"<g:r xmlns:g="{ENCODED}"><g:t>x</g:t></g:r>"#),
         );
         assert!(refused(&text, None));
+        // A hidden paragraph places links only through the text runs it
+        // holds, in either namespace; an empty one still shifts later ones.
+        let empty = SHAPE.replace(
+            "<a:bodyPr/>",
+            &format!(r#"<a:bodyPr/><g:p xmlns:g="{ENCODED}"><g:endParaRPr lang="en-US"/></g:p>"#),
+        );
+        assert!(!refused(&empty, None));
+        assert!(refused(&empty, Some((0, 0))));
+        for run in [
+            "<a:r><a:t>x</a:t></a:r>".to_owned(),
+            format!(r#"<g:r xmlns:g="{ENCODED}"><g:t>x</g:t></g:r>"#),
+        ] {
+            let holding = SHAPE.replace(
+                "<a:bodyPr/>",
+                &format!(r#"<a:bodyPr/><g:p xmlns:g="{ENCODED}">{run}</g:p>"#),
+            );
+            assert!(refused(&holding, None), "{run}");
+        }
     }
 
     #[test]

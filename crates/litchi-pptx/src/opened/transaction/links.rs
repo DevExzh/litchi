@@ -27,7 +27,15 @@ const STRICT_SLIDE_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relati
 #[derive(Clone, Copy)]
 enum Scope {
     Shape,
-    Run { paragraph: usize, run: usize },
+    Run {
+        paragraph: usize,
+        run: usize,
+    },
+    /// A run by its position among the paragraph's text runs.
+    TextRun {
+        paragraph: usize,
+        run: usize,
+    },
 }
 
 fn escape_attribute(value: &str) -> String {
@@ -138,6 +146,33 @@ impl Edit {
         )
     }
 
+    /// [`Self::set_run_hyperlink`] for the run at a zero-based position
+    /// among the text runs (`a:r`) of the paragraph: line breaks and fields
+    /// do not count towards the position.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_run_hyperlink`], with a missing text run in place of
+    /// a missing run.
+    pub fn set_text_run_hyperlink<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        paragraph: Position,
+        text_run: Position,
+        link: Option<&Link>,
+    ) -> Result<bool> {
+        self.write_clicks(
+            slide.into(),
+            shape.into(),
+            Scope::TextRun {
+                paragraph: paragraph.get(),
+                run: text_run.get(),
+            },
+            link,
+        )
+    }
+
     fn write_clicks(
         &mut self,
         slide: crate::slide::Selector<'_>,
@@ -183,13 +218,18 @@ impl Edit {
         }
         let span = shape.common().span()?.range(xml.len())?;
         let fragment = shape.common().self_contained_xml()?;
-        let links = ShapeLinks::scan_for_edit(
-            &fragment,
-            match scope {
-                Scope::Shape => None,
-                Scope::Run { paragraph, run } => Some((paragraph, run)),
+        // The run, by its position among the paragraph's run-like children.
+        let (links, target) = match scope {
+            Scope::Shape => (ShapeLinks::scan_for_edit(&fragment, None)?, None),
+            Scope::Run { paragraph, run } => (
+                ShapeLinks::scan_for_edit(&fragment, Some((paragraph, run)))?,
+                Some((paragraph, run)),
+            ),
+            Scope::TextRun { paragraph, run } => {
+                let (links, run) = ShapeLinks::scan_for_text_run_edit(&fragment, paragraph, run)?;
+                (links, Some((paragraph, run)))
             },
-        )?;
+        };
         let delta = fragment
             .len()
             .checked_sub(span.len())
@@ -207,8 +247,8 @@ impl Edit {
         // The elements the verb writes and the runs that lack properties.
         let mut targets: Vec<&Element> = Vec::new();
         let mut bare: Vec<(usize, &[u8])> = Vec::new();
-        match scope {
-            Scope::Shape => {
+        match target {
+            None => {
                 if let Some(non_visual) = &links.non_visual {
                     targets.push(non_visual);
                 }
@@ -219,7 +259,7 @@ impl Edit {
                     }
                 }
             },
-            Scope::Run { paragraph, run } => {
+            Some((paragraph, run)) => {
                 let slot = links
                     .paragraphs
                     .get(paragraph)
@@ -387,9 +427,9 @@ impl Edit {
             return Err(invalid("the hyperlink edit moved the shape"));
         }
         let read = ShapeLinks::scan(&staged_shape.common().self_contained_xml()?)?;
-        let present = match scope {
-            Scope::Shape => read.shape_click.is_some(),
-            Scope::Run { paragraph, run } => read
+        let present = match target {
+            None => read.shape_click.is_some(),
+            Some((paragraph, run)) => read
                 .paragraphs
                 .get(paragraph)
                 .and_then(|runs| runs.get(run))

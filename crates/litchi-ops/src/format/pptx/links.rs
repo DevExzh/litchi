@@ -359,11 +359,13 @@ impl Pptx {
             .map_err(super::write::native_error)?;
         match owner {
             Owner::Shape(_) => native.set_shape_hyperlink(slide as usize, shape, link)?,
-            Owner::Run(text) => native.set_run_hyperlink(
+            // `run[N]` counts text runs alone, so the run is selected the
+            // same way.
+            Owner::Run(text) => native.set_text_run_hyperlink(
                 slide as usize,
                 shape,
                 Position::new(text.paragraph as usize),
-                Position::new(text.run as usize),
+                Position::new(text.ordinal as usize),
                 link,
             )?,
         };

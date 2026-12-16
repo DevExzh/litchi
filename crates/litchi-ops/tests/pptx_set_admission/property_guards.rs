@@ -834,3 +834,36 @@ fn a_reference_in_an_unrelated_declaration_keeps_reported_values_unchanged() {
         assert!(edited.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n";
+    let field = format!(
+        r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><a:rPr lang="en-US"/><a:t>Field</a:t></g:fld><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>R3</a:t></a:r>"#
+    );
+    let bytes = variant(
+        r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#,
+        &field,
+    );
+    // `run[N]` counts text runs alone: a field, however its binding reads,
+    // does not change which run it selects.
+    for (path, text) in [
+        ("/slide[1]/shape[1]/paragraph[1]/run[1]", "Learning PPTX"),
+        ("/slide[1]/shape[1]/paragraph[1]/run[2]", "R3"),
+    ] {
+        for file in owners(&bytes) {
+            let edited = file
+                .set(
+                    path,
+                    Props::from_wire([("link", "https://example.org/test")]),
+                )
+                .unwrap();
+            let saved = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                saved.get(path).unwrap().view().text().unwrap().as_deref(),
+                Some(text)
+            );
+            assert_eq!(reported(&saved, path, "link"), "https://example.org/test");
+        }
+    }
+}
