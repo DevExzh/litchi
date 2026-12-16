@@ -80,29 +80,7 @@ impl<'a> Reader<'a, '_, '_> {
         list: Option<ListPosition>,
     ) -> Result<Vec<Block>> {
         let mut blocks = Vec::new();
-        let main = n.has_tag_name((OFFICENS, "text"));
-        // Avoid growing and copying a large paragraph buffer when the body
-        // has one block per content element. A list, section or other
-        // container can expand to many blocks, so keep incremental growth
-        // for those documents.
-        if main
-            && let Some(count) =
-                n.children()
-                    .filter(Element::is_element)
-                    .try_fold(0, |count, child| match tag(child) {
-                        (TEXTNS, "p" | "h") | (TABLENS, "table") | (DRAWNS, "frame") => {
-                            Some(count + 1)
-                        },
-                        (OFFICENS, "forms")
-                        | (TEXTNS, "sequence-decls" | "variable-decls" | "user-field-decls") => {
-                            Some(count)
-                        },
-                        _ => None,
-                    })
-        {
-            self.budget.reserve(&mut blocks, count)?;
-        }
-        self.block_children(n, list, &mut blocks, main)?;
+        self.block_children(n, list, &mut blocks, n.has_tag_name((OFFICENS, "text")))?;
         Ok(blocks)
     }
 
