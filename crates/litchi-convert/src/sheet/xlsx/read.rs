@@ -179,10 +179,14 @@ fn read_workbook(
     if let Some(active) = source.active_sheet() {
         workbook.active_sheet = active.position();
     }
-    if target == FileFormat::Xls
-        && let Ok(Some(first)) = source.first_sheet()
-    {
-        workbook.first_visible_sheet = first as usize;
+    match source.first_sheet() {
+        Ok(Some(first)) => workbook.first_visible_sheet = first as usize,
+        Ok(None) => {},
+        Err(_) => recorder.degraded(
+            Category::SheetViews,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?,
     }
     if let Ok(Some(protection)) = source.workbook_protection_metadata() {
         workbook.protection.structure = protection.structure_locked();

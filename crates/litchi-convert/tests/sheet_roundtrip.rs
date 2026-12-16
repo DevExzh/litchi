@@ -118,6 +118,70 @@ fn xlsx_to_xls_keeps_caches_without_an_unencodable_array_anchor() {
 }
 
 #[test]
+fn leftmost_and_active_tabs_survive_conversions_through_xlsb() {
+    let hidden = include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx");
+    let visible = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" state="hidden""#, "");
+    let scrolled = replace_xlsx_xml(
+        &visible,
+        "/xl/workbook.xml",
+        r#" activeTab="1""#,
+        r#" activeTab="0""#,
+    );
+    let implicit = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" firstSheet="1""#, "");
+    for (source, input, active) in [
+        (FileFormat::Xlsx, hidden.as_slice(), 1),
+        (FileFormat::Xlsx, implicit.as_slice(), 1),
+        (FileFormat::Xlsx, scrolled.as_slice(), 0),
+        (
+            FileFormat::Xls,
+            include_bytes!("../../../test-data/poi/test-data/spreadsheet/TwoSheetsOneHidden.xls")
+                .as_slice(),
+            1,
+        ),
+    ] {
+        let binary = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+        let result = convert(&binary.output, FileFormat::Xlsx, &Options::new()).unwrap();
+        let pkg = litchi_xlsx::Package::from_bytes(&result.output).unwrap();
+        let view = pkg.workbook_ref();
+        assert_eq!(view.first_sheet().unwrap(), Some(1), "{source:?}");
+        assert_eq!(view.active_sheet().unwrap().position(), active);
+        let result = convert(&binary.output, FileFormat::Xls, &Options::new()).unwrap();
+        let pkg = litchi_xls::Package::from_bytes(&result.output).unwrap();
+        let reader = pkg.reader_ref().unwrap();
+        let view = reader.workbook_view().primary_window().unwrap();
+        assert_eq!(view.first_visible_sheet_index(), 1);
+        assert_eq!(usize::from(view.active_sheet_index()), active);
+    }
+}
+
+#[test]
+fn unreadable_and_unexported_leftmost_tabs_are_reported() {
+    let hidden = include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx");
+    let invalid = replace_xlsx_xml(
+        hidden,
+        "/xl/workbook.xml",
+        r#" firstSheet="1""#,
+        r#" firstSheet="NaN""#,
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let result = convert(&invalid, target, &Options::new()).unwrap();
+        assert!(result.report.findings().iter().any(|f|
+            f.category == Category::SheetViews && f.reason == Reason::UnreadableSource));
+    }
+    #[cfg(feature = "ods")]
+    {
+        let result = convert(hidden, FileFormat::Ods, &Options::new()).unwrap();
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::SheetViews && f.reason == Reason::NotYetSupported)
+        );
+    }
+}
+
+#[test]
 fn xlsx_to_xls_uses_visible_tab_indices() {
     let hidden = include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx");
     let implicit = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" firstSheet="1""#, "");

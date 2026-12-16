@@ -104,6 +104,7 @@ pub(crate) fn read(
     let mut workbook = Workbook {
         date1904: source.is_1904_date_system(),
         active_sheet: source.active_catalog_position().unwrap_or(0),
+        first_visible_sheet: source.first_catalog_position().unwrap_or(0),
         ..Workbook::default()
     };
     // The converted workbook is authored by litchi.

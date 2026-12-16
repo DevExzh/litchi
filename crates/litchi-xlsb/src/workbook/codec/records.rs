@@ -51,6 +51,7 @@ pub(in crate::workbook) struct ParsedWorkbookInfo {
     pub(in crate::workbook) worksheet_rel_ids: Vec<Option<String>>,
     pub(in crate::workbook) worksheet_states: Vec<u32>,
     pub(in crate::workbook) active_catalog_position: Option<usize>,
+    pub(in crate::workbook) first_catalog_position: Option<usize>,
     pub(in crate::workbook) supporting_links: Vec<SupportingLink>,
     pub(in crate::workbook) external_sheets: Vec<ExternalSheet>,
     pub(in crate::workbook) external_link_rel_ids: Vec<String>,
@@ -199,6 +200,7 @@ impl Workbook {
                     );
                     if info.active_catalog_position.is_none() {
                         info.active_catalog_position = Some(active);
+                        info.first_catalog_position = Some(first);
                     }
                 },
                 kind::WORKBOOK_PROP => {

@@ -788,7 +788,9 @@ fn write_workbook(
             Reason::NotYetSupported,
         )?;
     }
-    builder.set_active_tab(workbook.active_sheet);
+    builder
+        .set_first_tab(workbook.first_visible_sheet)
+        .set_active_tab(workbook.active_sheet);
     let mut package = builder
         .build_with_cells(|index| {
             let (row, column, formulas) = streams[index].take()?;

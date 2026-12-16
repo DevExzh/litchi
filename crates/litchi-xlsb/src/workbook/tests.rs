@@ -56,6 +56,7 @@ fn empty_workbook() -> Workbook {
         worksheet_rel_ids: Vec::new(),
         sheet_tabs: Vec::new(),
         active_catalog_position: None,
+        first_catalog_position: None,
         formula_context: Context::default(),
         raw_limits: crate::raw::Limits::DEFAULT,
         external_link_limits: ExternalLinkLimits::default(),
@@ -401,6 +402,7 @@ fn parse_external_link_with_relationship_type(
         worksheet_rel_ids: Vec::new(),
         sheet_tabs: Vec::new(),
         active_catalog_position: None,
+        first_catalog_position: None,
         formula_context: Context::default(),
         raw_limits: crate::raw::Limits::DEFAULT,
         external_link_limits: ExternalLinkLimits::default(),
@@ -1388,6 +1390,7 @@ fn reads_external_book_metadata_from_local_fixture() {
         worksheet_rel_ids: Vec::new(),
         sheet_tabs: Vec::new(),
         active_catalog_position: None,
+        first_catalog_position: None,
         formula_context: Context::default(),
         raw_limits: crate::raw::Limits::DEFAULT,
         external_link_limits: ExternalLinkLimits::default(),
@@ -1806,6 +1809,7 @@ fn workbook_projection(workbook: &Workbook) -> String {
         worksheet_rel_ids,
         sheet_tabs,
         active_catalog_position,
+        first_catalog_position,
         formula_context,
         raw_limits: _,
         external_link_limits,
@@ -1835,6 +1839,7 @@ fn workbook_projection(workbook: &Workbook) -> String {
          worksheet_positions={worksheet_positions:?}\nworksheet_rel_ids={worksheet_rel_ids:?}\n\
          sheet_tabs={sheet_tabs:?}\n\
          active_catalog_position={active_catalog_position:?}\n\
+         first_catalog_position={first_catalog_position:?}\n\
          formula_context={formula_context:?}\nexternal_link_limits={external_link_limits:?}\n\
          shared_strings={shared_strings:?}\nstyles={styles}\ncalc={calc:?}\nis_1904={is_1904:?}\n\
          pivot_cache_definitions={pivot_cache_definitions:?}\n\

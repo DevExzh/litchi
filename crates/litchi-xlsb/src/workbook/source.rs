@@ -105,6 +105,7 @@ struct SourceInner {
     table_parts: Vec<TablePartMetadata>,
     external_link_parts: Vec<ExternalLinkPartMetadata>,
     active_catalog_position: Option<usize>,
+    first_catalog_position: Option<usize>,
     formula_context: Context,
     external_link_limits: ExternalLinkLimits,
     raw_limits: crate::raw::Limits,
@@ -763,6 +764,7 @@ impl SourceBackedWorkbook {
                 table_parts,
                 external_link_parts,
                 active_catalog_position,
+                first_catalog_position: info.first_catalog_position,
                 formula_context,
                 external_link_limits,
                 raw_limits,
@@ -1144,6 +1146,15 @@ impl SourceBackedWorkbook {
     pub fn active_catalog_position(&self) -> Result<Option<usize>> {
         let _ = preflight_package(&self.inner.package)?;
         let position = self.inner.active_catalog_position;
+        postflight_package(&self.inner.package)?;
+        Ok(position)
+    }
+
+    /// Leftmost tab in the primary view, in the full sheet catalog.
+    /// Returns no position when the workbook omits its book view.
+    pub fn first_catalog_position(&self) -> Result<Option<usize>> {
+        let _ = preflight_package(&self.inner.package)?;
+        let position = self.inner.first_catalog_position;
         postflight_package(&self.inner.package)?;
         Ok(position)
     }
