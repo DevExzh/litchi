@@ -836,6 +836,61 @@ fn a_reference_in_an_unrelated_declaration_keeps_reported_values_unchanged() {
 }
 
 #[test]
+fn declarations_outside_the_text_keep_a_reported_list_unchanged() {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    const RUN: &str =
+        r#"<a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
+    let numbered = r#"<a:p><a:pPr><a:buAutoNum type="arabicParenR" startAt="8"/></a:pPr><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
+    let edits: [(&str, Box<dyn Fn(String) -> String>); 4] = [
+        (
+            "an unused root declaration",
+            Box::new(|xml: String| {
+                xml.replacen("<p:sld ", &format!(r#"<p:sld xmlns:g="{ENCODED}" "#), 1)
+            }),
+        ),
+        (
+            "a declaration in another shape's cell",
+            Box::new(|xml: String| {
+                xml.replacen("<a:tcPr/>", &format!(r#"<g:tcPr xmlns:g="{ENCODED}"/>"#), 1)
+            }),
+        ),
+        (
+            "text that resembles a declaration",
+            Box::new(|xml: String| {
+                xml.replacen(
+                    "<a:t>Learning PPTX</a:t>",
+                    r#"<a:t>Alpha &amp; xmlns="a&amp;b"</a:t>"#,
+                    1,
+                )
+            }),
+        ),
+        (
+            "an unused declaration on the shape",
+            Box::new(|xml: String| {
+                xml.replacen("<p:sp>", &format!(r#"<p:sp xmlns:g="{ENCODED}">"#), 1)
+            }),
+        ),
+    ];
+    for (case, edit) in edits {
+        let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
+            (name == "ppt/slides/slide1.xml").then(|| {
+                assert!(xml.contains(RUN));
+                let xml = edit(xml.replacen(RUN, numbered, 1));
+                assert!(xml.contains("ma&#x69;n") || xml.contains("&amp;"), "{case}");
+                xml
+            })
+        });
+        for file in owners(&bytes) {
+            let shown = reported(&file, SHAPE, "list");
+            let edited = file
+                .set(SHAPE, Props::from_wire([("list", shown.as_str())]))
+                .unwrap();
+            assert!(edited.to_bytes().unwrap() == bytes, "{case}: {shown}");
+        }
+    }
+}
+
+#[test]
 fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
     const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n";
     let field = format!(

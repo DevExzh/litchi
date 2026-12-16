@@ -36,23 +36,24 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if !spec.access.get || !spec.access.set || spec.raw {
         return false;
     }
-    // Navigation reads namespace bindings as spelled. When a binding on the
-    // slide spells DrawingML with a reference, a decoding reader can see
-    // paragraphs and runs that the reported value of a text property does
-    // not cover: the native writer decides whether anything changes.
-    let scene = match node.item() {
+    // Navigation reads namespace bindings as spelled. When an element in
+    // the target's text body is bound to DrawingML through a binding
+    // spelled with a reference, a decoding reader sees paragraphs, runs or
+    // property blocks that the reported value of a text property does not
+    // cover: the native writer decides whether anything changes.
+    let handle = match node.item() {
         Item::Tree(tree) => Some(&tree.handle),
         Item::Cell(cell) | Item::Row(cell) => Some(&cell.table.handle),
         Item::Paragraph(text) | Item::Run(text) => Some(&text.shape.handle),
         _ => None,
     };
-    if scene.is_some_and(|handle| handle.scene().has_referenced_namespace_declarations())
-        && (crate::format::pptx::spec::RUN_WRITE_TABLE
+    if (crate::format::pptx::spec::RUN_WRITE_TABLE
+        .resolve(spec.name)
+        .is_ok()
+        || crate::format::pptx::spec::PARAGRAPH_WRITE_TABLE
             .resolve(spec.name)
-            .is_ok()
-            || crate::format::pptx::spec::PARAGRAPH_WRITE_TABLE
-                .resolve(spec.name)
-                .is_ok())
+            .is_ok())
+        && handle.is_some_and(|handle| handle.binds_text_through_references())
     {
         return false;
     }

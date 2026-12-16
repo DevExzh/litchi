@@ -61,12 +61,13 @@ impl fmt::Debug for Selector<'_> {
     }
 }
 
-/// Whether an `xmlns` attribute value in `xml` spells DrawingML with a
-/// reference: it holds an `&` and decodes to a DrawingML namespace. Markup
-/// that only resembles such a declaration, such as text, or a value that
-/// does not decode, can answer `true`; such a declaration never answers
-/// `false`.
+/// Whether `value`, a namespace binding as spelled, holds a character
+/// reference and decodes to a DrawingML namespace. A value that does not
+/// decode answers `true`.
 fn decodes_to_drawing(value: &[u8]) -> bool {
+    if memchr::memchr(b'&', value).is_none() {
+        return false;
+    }
     let Ok(decoded) = litchi_opc::xml_namespace::decoded_uri(
         value,
         quick_xml::Reader::from_reader(value).decoder(),
@@ -78,31 +79,43 @@ fn decodes_to_drawing(value: &[u8]) -> bool {
         || decoded == b"http://purl.oclc.org/ooxml/drawingml/main"
 }
 
-fn referenced_declaration_spelling(xml: &[u8]) -> bool {
+/// Whether an element inside a text body of the self-contained shape
+/// `xml` is bound to DrawingML only through a binding spelled with a
+/// character reference. Markup that does not parse answers `true`.
+fn decoded_text_elements(xml: &[u8]) -> bool {
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
     if memchr::memchr(b'&', xml).is_none() {
         return false;
     }
-    for at in memchr::memmem::find_iter(xml, b"xmlns") {
-        let rest = &xml[at + b"xmlns".len()..];
-        let Some(equals) = memchr::memchr(b'=', rest) else {
+    let mut reader = quick_xml::NsReader::from_reader(xml);
+    // The depth of the open elements inside a text body, if any.
+    let mut body = 0usize;
+    loop {
+        let Ok((namespace, event)) = reader.read_resolved_event() else {
             return true;
         };
-        let after = rest[equals + 1..].trim_ascii_start();
-        let Some((&quote, value)) = after.split_first() else {
-            return true;
+        let (element, opens) = match &event {
+            Event::Start(element) => (element, true),
+            Event::Empty(element) => (element, false),
+            Event::End(_) => {
+                body = body.saturating_sub(1);
+                continue;
+            },
+            Event::Eof => return false,
+            _ => continue,
         };
-        if quote != b'"' && quote != b'\'' {
+        let inside = body > 0;
+        if inside
+            && let ResolveResult::Bound(Namespace(value)) = namespace
+            && decodes_to_drawing(value)
+        {
             return true;
         }
-        let Some(end) = memchr::memchr(quote, value) else {
-            return true;
-        };
-        let value = &value[..end];
-        if memchr::memchr(b'&', value).is_some() && decodes_to_drawing(value) {
-            return true;
+        if opens && (inside || element.local_name().as_ref() == b"txBody") {
+            body += 1;
         }
     }
-    false
 }
 
 /// Content-free scene selection error.
@@ -131,7 +144,6 @@ struct Data {
     strings: String,
     limits: Limits,
     tolerance: ToleranceReport,
-    referenced_declarations: std::sync::OnceLock<bool>,
 }
 enum Xml {
     Source(litchi_opc::PartData),
@@ -207,7 +219,6 @@ impl Scene {
                 strings,
                 limits,
                 tolerance,
-                referenced_declarations: std::sync::OnceLock::new(),
             }),
         })
     }
@@ -260,18 +271,6 @@ impl Scene {
     #[must_use]
     pub fn limits(&self) -> Limits {
         self.data.limits
-    }
-    /// Whether a namespace declaration in the scene's XML spells DrawingML
-    /// with a reference, such as `&#x69;`. A reader that decodes the
-    /// reference can then see text elements that lexical navigation does
-    /// not, so a text value read through navigation does not cover them.
-    /// The answer errs towards `true` and is computed once per scene.
-    #[must_use]
-    pub fn has_referenced_namespace_declarations(&self) -> bool {
-        *self
-            .data
-            .referenced_declarations
-            .get_or_init(|| referenced_declaration_spelling(self.data.xml.bytes()))
     }
     /// Whether markup compatibility changed the owner bytes.
     #[must_use]
@@ -396,6 +395,21 @@ impl Handle {
             record: &self.scene.data.records[self.index],
             index: self.index,
         })
+    }
+
+    /// Whether an element inside a text body of this shape, such as a
+    /// paragraph, a run or a property block, is bound to DrawingML only
+    /// through a namespace declaration spelled with a character reference,
+    /// such as `&#x69;`. A reader that decodes the reference sees those
+    /// elements and lexical navigation does not, so a text value read
+    /// through navigation does not cover them. Markup that cannot be read
+    /// answers `true`.
+    #[must_use]
+    pub fn binds_text_through_references(&self) -> bool {
+        match self.view().common().self_contained_xml() {
+            Ok(xml) => decoded_text_elements(&xml),
+            Err(_) => true,
+        }
     }
 
     /// Borrow the table projection from this graphic-frame shape.
