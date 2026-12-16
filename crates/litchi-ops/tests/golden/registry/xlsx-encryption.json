@@ -227,6 +227,7 @@
         },
         "theme.color.accent1": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -234,6 +235,7 @@
         },
         "theme.color.accent2": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -241,6 +243,7 @@
         },
         "theme.color.accent3": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -248,6 +251,7 @@
         },
         "theme.color.accent4": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -255,6 +259,7 @@
         },
         "theme.color.accent5": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -262,6 +267,7 @@
         },
         "theme.color.accent6": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -269,6 +275,7 @@
         },
         "theme.color.hlink": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,
@@ -276,6 +283,7 @@
         },
         "theme.color.folHlink": {
           "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
           "colorContext": "drawing",
           "add": false,
           "set": true,

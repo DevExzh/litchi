@@ -86,10 +86,14 @@ workbooks, the application-properties part must already exist to set
 `extended.*` statistics. Setting the iteration count or threshold leaves
 `calc.iterate` unchanged.
 
-The eight theme slots must use direct RGB colours without transforms.
-A plain Transitional workbook with no theme dependencies can acquire its
-first theme. A batch dump restores the palette before the sheets and
-applies the workbook settings after creating all tabs.
+Editing a theme requires an existing, uniquely owned theme whose eight
+slots use direct RGB colours without transforms. Changing a slot changes
+the colour displayed everywhere it is referenced, including in cell styles,
+charts, drawings and `&K` header and footer codes. The references stay intact.
+
+A new XLSX workbook has no theme. A batch dump warns when it skips a
+palette and omits calculation settings that already have their default
+values. It restores the workbook settings after creating all tabs.
 
 ## XLSX cell selection
 

@@ -429,7 +429,7 @@ impl Serialize for ElementJson {
         if element.children().next().is_some() {
             map.serialize_entry("children", &ChildrenJson(element))?;
         }
-        map.serialize_entry("properties", &PropertiesJson(element))?;
+        map.serialize_entry("properties", &PropertiesJson(element, self.schema.format))?;
         let gaps = PropertyGapsJson {
             schema: self.schema,
             element: element.name(),
@@ -502,13 +502,16 @@ impl Serialize for ChildrenJson {
     }
 }
 
-struct PropertiesJson(Element);
+struct PropertiesJson(Element, FileFormat);
 
 impl Serialize for PropertiesJson {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         for property in self.0.properties() {
-            map.serialize_entry(property.name(), &PropertyJson(property))?;
+            let palette = self.1 == FileFormat::Xlsx
+                && self.0.name() == "workbook"
+                && property.name().starts_with("theme.color.");
+            map.serialize_entry(property.name(), &PropertyJson(property, palette))?;
         }
         map.end()
     }
@@ -516,7 +519,7 @@ impl Serialize for PropertiesJson {
 
 /// A property as OfficeCLI's help schema writes it (`type`, `aliases`,
 /// `values`, then `add`/`set`/`get`), with the registry's additions.
-struct PropertyJson(Property);
+struct PropertyJson(Property, bool);
 
 impl Serialize for PropertyJson {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -524,6 +527,9 @@ impl Serialize for PropertyJson {
         let ty = property.value_type();
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("type", ty.schema_type())?;
+        if self.1 {
+            map.serialize_entry("description", "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.")?;
+        }
         if property.aliases().next().is_some() {
             map.serialize_entry("aliases", &Seq(property.aliases()))?;
         }
