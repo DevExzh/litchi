@@ -572,12 +572,33 @@ enum MarkScope {
 }
 
 impl Group {
-    /// The star permits readers to skip an unrecognized destination, but
-    /// does not suppress known metadata or content inside it. Binary object
-    /// data and the unused shape representation are not displayed stories.
+    /// A star permits skipping unknown destinations. Recognized groups
+    /// such as company and author can still contain imported ranges and
+    /// breaks. Keep property values, resource data and unused renderings
+    /// separate from those stories, including when nested in a result.
     fn skipped_on_import(&self) -> bool {
-        (self.starred && !self.recognized)
-            || matches!(self.word.as_slice(), b"objdata" | b"shprslt")
+        (self.starred && (!self.recognized || self.word == b"id"))
+            || matches!(
+                self.word.as_slice(),
+                b"manager"
+                    | b"category"
+                    | b"buptim"
+                    | b"hlinkbase"
+                    | b"template"
+                    | b"linkval"
+                    | b"hlfr"
+                    | b"xmlclose"
+                    | b"fldtype"
+                    | b"filetbl"
+                    | b"themedata"
+                    | b"listtext"
+                    | b"objname"
+                    | b"objalias"
+                    | b"objtime"
+                    | b"objdata"
+                    | b"nonshppict"
+                    | b"shprslt"
+            )
     }
 
     fn child_scope(&self, owner: Option<&Group>, previous: Option<&Token<'_>>) -> MarkScope {
@@ -1253,7 +1274,6 @@ impl SectionScope {
                             | b"fldinst"
                             | b"fldrslt"
                             | b"shppict"
-                            | b"nonshppict"
                             | b"txe"
                             | b"xe"
                             | b"tc"
@@ -1261,7 +1281,6 @@ impl SectionScope {
                             | b"bkmkend"
                             | b"do"
                             | b"result"
-                            | b"filetbl"
                     ) =>
             {
                 Displayed

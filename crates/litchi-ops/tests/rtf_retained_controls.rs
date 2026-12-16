@@ -1273,3 +1273,52 @@ fn ambiguous_story_ownership_prevents_targeting_later_body_content() {
         }
     }
 }
+
+#[test]
+fn resource_and_property_groups_do_not_claim_body_names_or_breaks() {
+    for word in [
+        "manager",
+        "category",
+        "hlinkbase",
+        "template",
+        "themedata",
+        "listtext",
+        "hlfr",
+        "buptim",
+        "linkval",
+        "filetbl",
+        "objname",
+        "objalias",
+        "objtime",
+        "xmlclose",
+        "fldtype",
+        "id",
+    ] {
+        for (path, key, value, nested) in [
+            (
+                "/bookmark[1]",
+                "name",
+                "Other",
+                r"{\*\bkmkstart Other}Text{\*\bkmkend Other}",
+            ),
+            (SECTION, "columns", "3", r"A\sect B"),
+        ] {
+            let property = format!(r"{{\info{{\*\{word} {nested}}}}}");
+            let input = format!(
+                r"{{\rtf1\ansi\sectd\cols2 {property}\pard A{{\*\bkmkstart One}}Text{{\*\bkmkend One}}X\par\sect\sectd\cols4\pard Tail\par}}"
+            );
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            let after = file
+                .set(path, Props::new().with(Key::wire(key), value))
+                .unwrap_or_else(|e| panic!("{path} {word}: {e}"));
+            let bytes = after.to_bytes().unwrap();
+            let expected = if key == "name" {
+                input.replace("One", value)
+            } else {
+                input.replace(r"\cols2", r"\cols3")
+            };
+            assert_eq!(bytes, expected.as_bytes(), "{path} {word}");
+            check(&open_bytes(bytes).unwrap(), path, key, value);
+        }
+    }
+}
