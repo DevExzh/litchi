@@ -23,6 +23,7 @@ use crate::{Error, HeaderKind, HeaderOperation, LimitKind, Limits, Result};
 mod identity_clone;
 mod ingress;
 mod inventory;
+mod message_index;
 pub use ingress::ArchiveIngressRequirements;
 pub use inventory::{
     ArchiveCloneInventory, ArchiveCloneInventoryChunk, ArchiveCloneInventoryError,
@@ -31,6 +32,7 @@ pub use inventory::{
     ArchiveEncodingPreparationKind, ArchiveEncodingPreparationResult,
     ArchiveEncodingPreparationVisitor,
 };
+pub use message_index::MessageIndex;
 
 use identity_clone::{
     checked_replacement_lengths, clone_archive_info_with_identity_remap,
