@@ -8155,11 +8155,9 @@ impl<W: Write> StreamingArchiveWriter<W> {
         // One compressor serves every Deflate member of this archive: taken
         // before the entry borrows the archive, returned only after the
         // member's final Deflate output succeeded.
-        let mut deflate_state = if FAST {
-            self.archive.take_fast_deflate()
-        } else {
-            self.archive.take_reusable_deflate()
-        };
+        let mut deflate_state = self
+            .archive
+            .take_bounded_deflate(self.limits.max_entry_size, FAST);
         let started = self
             .archive
             .new_file(&admission.normalized_name)
@@ -11146,6 +11144,35 @@ mod tests {
             assert_materialized_size_error(error);
             assert_eq!(session.read("valid").unwrap(), VALID);
         }
+    }
+
+    #[test]
+    fn a_small_entry_ceiling_preserves_compressed_bytes_and_match_distances() {
+        let mut payload = vec![0; 15 * 1024];
+        let mut state = 12345_u32;
+        for byte in &mut payload {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *byte = state as u8;
+        }
+        // Include a long-distance match, near the end of the smaller window.
+        let end = payload.len() - 512;
+        payload.copy_within(..512, end);
+        let build = |max_entry_size| {
+            let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits {
+                max_entry_size,
+                ..StreamingArchiveLimits::default()
+            });
+            writer.write_deflated("full", &payload).unwrap();
+            writer.write_deflated_fast("fast", &payload).unwrap();
+            writer.write_deflated("empty", &[]).unwrap();
+            writer.write_deflated("again", &payload).unwrap();
+            writer.finish_to_bytes().unwrap()
+        };
+        let ordinary = build(StreamingArchiveLimits::default().max_entry_size);
+        assert_eq!(build(payload.len() as u64), ordinary);
+        assert_eq!(build(payload.len() as u64 + 1), ordinary);
     }
 
     #[test]

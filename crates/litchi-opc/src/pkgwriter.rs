@@ -443,6 +443,28 @@ impl<'package> PublicationPlan<'package> {
         Ok(())
     }
 
+    /// Once materialized, both XML metadata and payloads have exact sizes.
+    /// Pass the largest one to the ZIP writer so a small package can use a
+    /// smaller Deflate history without changing its compression levels.
+    fn largest_member(&self) -> u64 {
+        let mut largest = self
+            .content_types_xml
+            .iter()
+            .chain(&self.package_rels_xml)
+            .map(|xml| xml.bytes().len())
+            .max()
+            .unwrap_or(0);
+        for part in &self.parts {
+            if let Some(blob) = &part.blob {
+                largest = largest.max(blob.len());
+            }
+            if let Some(rels) = part.relationships.planned() {
+                largest = largest.max(rels.bytes().len());
+            }
+        }
+        largest as u64
+    }
+
     fn write<W: Write, const FAST_RELS: bool>(
         &self,
         physical: &mut PhysPkgWriter<W>,
@@ -1360,7 +1382,11 @@ impl PackageWriter {
                 writer
             },
         };
-        let mut physical = PhysPkgWriter::with_writer(writer);
+        let mut physical = if FAST_RELS {
+            PhysPkgWriter::with_entry_bound(writer, plan.largest_member())
+        } else {
+            PhysPkgWriter::with_writer(writer)
+        };
         plan.write::<_, FAST_RELS>(&mut physical)?;
         let mut finished = physical.finish_into_inner()?;
         finished.flush()?;
@@ -4384,6 +4410,26 @@ mod tests {
                 "the published member must carry the payload byte for byte",
             );
         }
+    }
+
+    #[test]
+    fn the_archive_entry_bound_includes_relationships_larger_than_their_owner() {
+        let mut package = OpcPackage::new();
+        let uri = PackURI::new("/slide.xml").unwrap();
+        let mut part = crate::BlobPart::new(uri.clone(), ct::XML.to_owned(), b"<slide/>".to_vec());
+        let target = format!("https://example.org/{}", "path".repeat(1024));
+        Part::relate_to_ext(&mut part, &target, "urn:test:link");
+        package.add_part(Box::new(part));
+        let plan = PublicationPlan::from_package(&package, package.xml_audit_limits()).unwrap();
+        let rels = plan.parts[0].relationships.planned().unwrap().bytes();
+        assert_eq!(plan.largest_member(), rels.len() as u64);
+        let mut output = Vec::new();
+        PackageWriter::write_to_with_fast_relationships(&mut output, &package).unwrap();
+        assert!(
+            raw_archive(&output)
+                .local_members
+                .contains_key("_rels/slide.xml.rels")
+        );
     }
 
     #[test]

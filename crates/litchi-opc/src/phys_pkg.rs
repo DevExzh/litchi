@@ -1516,11 +1516,17 @@ impl PhysPkgWriter<Cursor<Vec<u8>>> {
 impl<W: Write> PhysPkgWriter<W> {
     /// Create a physical package writer over a sequential sink.
     pub fn with_writer(writer: W) -> Self {
+        Self::with_entry_bound(writer, u64::MAX)
+    }
+
+    pub(crate) fn with_entry_bound(writer: W, maximum: u64) -> Self {
+        let limits = soapberry_zip::office::StreamingArchiveLimits::default();
+        let limits = soapberry_zip::office::StreamingArchiveLimits {
+            max_entry_size: limits.max_entry_size.min(maximum),
+            ..limits
+        };
         Self {
-            archive: soapberry_zip::office::StreamingArchiveWriter::with_writer(
-                writer,
-                soapberry_zip::office::StreamingArchiveLimits::default(),
-            ),
+            archive: soapberry_zip::office::StreamingArchiveWriter::with_writer(writer, limits),
             part_names: PartNamePolicy::Ordinary(PartNameSet::default()),
             directory_spool: false,
         }
