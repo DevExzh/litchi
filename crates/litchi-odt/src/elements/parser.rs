@@ -145,7 +145,6 @@ impl Parser {
         // Depth tracking to avoid parsing nested elements when inside a parent element
         let mut table_depth = 0;
         let mut cell = CellProjection::default();
-        let mut row_wrapper = None;
         let mut list_depth = 0;
         let mut expanded = 0usize;
         let mut document_depth = 0usize;
@@ -235,7 +234,7 @@ impl Parser {
                     }
                     if flatten_nested_tables && table_depth > 0 {
                         if table_depth == 1 && tag_name == "table:table-cell" {
-                            cell.begin(document_depth, row_wrapper.is_some());
+                            cell.begin(document_depth);
                         } else if cell.depth != 0 {
                             cell.start(
                                 &reader,
@@ -354,17 +353,20 @@ impl Parser {
                         {
                             let mut wrapper = super::element::Element::try_new(tag_name)?;
                             copy_attributes(&reader, e, &mut wrapper)?;
-                            row_wrapper.get_or_insert(document_depth);
+                        },
+                        // Display cells use the ordered paragraphs above. Check
+                        // attributes without also building an inline element tree.
+                        _ if cell.depth != 0 && document_depth > cell.depth => {
+                            if table_depth == 1 && !e.attributes_raw().is_empty() {
+                                let mut child = super::element::Element::try_new(tag_name)?;
+                                copy_attributes(&reader, e, &mut child)?;
+                            }
                         },
                         // Handle nested elements within tracked elements
                         _ if !element_stack.is_empty() && table_depth <= 1 && list_depth <= 1 => {
                             let mut element = super::element::Element::try_new(tag_name)?;
 
                             copy_attributes(&reader, e, &mut element)?;
-                            if let Some(prefix) = cell_label {
-                                // Ordinary cells still join their child elements.
-                                element.set_text_owned(format!("\n{prefix}"));
-                            }
                             try_push(
                                 &mut element_stack,
                                 element,
@@ -395,8 +397,9 @@ impl Parser {
                         let layout = foreign.last() == Some(&true)
                             && text.bytes().all(|byte| byte.is_ascii_whitespace());
                         if !layout {
-                            cell.append(element, &text)?;
-                            if table_depth <= 1 || !flatten_nested_tables {
+                            if cell.depth != 0 {
+                                cell.append(&text)?;
+                            } else if table_depth <= 1 || !flatten_nested_tables {
                                 element.try_append_text(&text, "ODT ordered-element text")?;
                             }
                         }
@@ -409,8 +412,9 @@ impl Parser {
                             .map_err(|error| {
                                 Error::InvalidFormat(format!("invalid ODF element CDATA: {error}"))
                             })?;
-                        cell.append(element, &text)?;
-                        if table_depth <= 1 || !flatten_nested_tables {
+                        if cell.depth != 0 {
+                            cell.append(&text)?;
+                        } else if table_depth <= 1 || !flatten_nested_tables {
                             element.try_append_text(&text, "ODT ordered-element CDATA")?;
                         }
                     }
@@ -418,17 +422,15 @@ impl Parser {
                 Event::GeneralRef(ref reference) if citation_depth == 0 => {
                     if let Some(element) = element_stack.last_mut() {
                         let text = decode_reference(reference)?;
-                        cell.append(element, &text)?;
-                        if table_depth <= 1 || !flatten_nested_tables {
+                        if cell.depth != 0 {
+                            cell.append(&text)?;
+                        } else if table_depth <= 1 || !flatten_nested_tables {
                             element.try_append_text(&text, "ODT ordered-element reference")?;
                         }
                     }
                 },
                 Event::End(ref e) => {
                     frames.end(document_depth);
-                    if row_wrapper == Some(document_depth) {
-                        row_wrapper = None;
-                    }
                     if cell.depth != 0 {
                         cell.end(document_depth);
                     }
@@ -643,7 +645,6 @@ impl Parser {
 #[derive(Default)]
 struct CellProjection {
     depth: usize,
-    flatten: bool,
     paragraphs: Vec<CellParagraph>,
     // A logical scope has a paragraph index or hides non-paragraph content
     // such as a citation, a drawing description or indentation.
@@ -654,7 +655,7 @@ struct CellProjection {
 #[derive(Default)]
 struct CellParagraph {
     text: String,
-    // Defer spaces until a cell needs flattening. Offsets fall between UTF-8
+    // Expand spaces in paragraph order. Offsets fall between UTF-8
     // runs and the expansion limit spans all cells in the document.
     spaces: Vec<(usize, usize)>,
     frame_anchor: bool,
@@ -688,10 +689,8 @@ impl CellParagraph {
 }
 
 impl CellProjection {
-    fn begin(&mut self, depth: usize, wrapped_row: bool) {
+    fn begin(&mut self, depth: usize) {
         self.depth = depth;
-        // Preserve paragraph and inline order for the projected rows.
-        self.flatten = wrapped_row;
         self.paragraphs.clear();
         self.scopes.clear();
     }
@@ -701,20 +700,14 @@ impl CellProjection {
         self.paragraphs.get_mut(i)
     }
 
-    fn append(&mut self, parent: &super::element::Element, text: &str) -> Result<()> {
+    fn append(&mut self, text: &str) -> Result<()> {
         if let Some(paragraph) = self.current() {
             paragraph.append(text)?;
-            // The element tree stores a parent's text before all its children.
-            // A suffix after an inline run needs the ordered paragraph instead.
-            if !parent.get_children().is_empty() && !text.trim().is_empty() {
-                self.flatten = true;
-            }
         }
         Ok(())
     }
 
     fn suspend(&mut self, depth: usize, frame: bool) -> Result<()> {
-        self.flatten = true;
         if frame && let Some(host) = self.current() {
             host.frame_anchor = true;
         }
@@ -783,12 +776,16 @@ impl CellProjection {
 
     fn finish(&mut self, element: &mut super::element::Element) -> Result<()> {
         self.depth = 0;
-        if !self.flatten {
+        element.flattened_cell = true;
+        // Most table cells are one paragraph. Move its existing buffer
+        // directly into the projection, including an empty paragraph.
+        if let [paragraph] = self.paragraphs.as_mut_slice()
+            && paragraph.spaces.is_empty()
+            && !paragraph.frame_anchor
+        {
+            element.set_text_owned(std::mem::take(&mut paragraph.text));
             return Ok(());
         }
-        element.get_children_mut().clear();
-        element.flattened_cell = true;
-        element.set_text_owned(String::new());
         let mut first = true;
         for paragraph in &self.paragraphs {
             // Only XML indentation can disappear with a frame anchor.
@@ -952,4 +949,32 @@ pub(super) fn decode_reference(reference: &BytesRef<'_>) -> Result<String> {
         character.encode_utf8(&mut encoded),
         "ODT character reference",
     )
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+    use std::borrow::Cow;
+
+    #[test]
+    fn display_rows_borrow_flattened_cells_and_include_covered_positions() {
+        let xml = r#"<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+            <table:table-rows><table:table-row><table:table-cell table:number-columns-spanned="2">
+            <text:p><text:span>New</text:span> <text:span>York</text:span></text:p><text:p>Next</text:p>
+            </table:table-cell><table:covered-table-cell/></table:table-row></table:table-rows>
+            </table:table>"#;
+        let blocks = Parser::ordered(xml, None, true).unwrap();
+        let Some(OrderElement::Table(table)) = &blocks[0] else {
+            panic!("expected a table")
+        };
+        let mut cells = table.display_rows().next().unwrap().cells();
+        let first = cells.next().unwrap();
+        assert_eq!(first.colspan(), 2);
+        assert!(matches!(
+            first.text().unwrap(),
+            Cow::Borrowed("New York\nNext")
+        ));
+        assert!(cells.next().unwrap().is_covered());
+        assert!(cells.next().is_none());
+    }
 }
