@@ -438,41 +438,56 @@ impl<'a> Parser<'a> {
             .count();
         Self::reserve_picture_payload(data, (digits + usize::from(high_nibble.is_some())) / 2)?;
 
-        for run in text.split_ascii_whitespace() {
-            let mut bytes = run.as_bytes();
-            if let (Some(high), [low, rest @ ..]) = (*high_nibble, bytes) {
-                let low = hex_value(*low);
-                if low > 15 {
-                    return Err(invalid_picture_hex());
-                }
-                data.push((high << 4) | low);
-                *high_nibble = None;
-                bytes = rest;
-            }
-            let (pairs, tail) = bytes.as_chunks::<2>();
-            // One validity branch per chunk, independent of the mix of digits
-            // and letters in the encoded image.
-            for chunk in pairs.chunks(32) {
-                let mut flags = 0;
-                data.extend(chunk.iter().map(|&[hi, lo]| {
-                    let high = hex_value(hi);
-                    let low = hex_value(lo);
-                    flags |= high | low;
-                    (high << 4) | low
-                }));
-                if flags > 15 {
-                    return Err(invalid_picture_hex());
-                }
-            }
-            if let [last] = tail {
-                let high = hex_value(*last);
-                if high > 15 {
-                    return Err(invalid_picture_hex());
-                }
-                *high_nibble = Some(high);
+        // The limit check already counted every non-whitespace byte.
+        // Avoid a second separator scan for contiguous hex payloads.
+        let trimmed = text.trim_ascii();
+        if digits == trimmed.len() {
+            Self::decode_picture_run(trimmed.as_bytes(), data, high_nibble)?;
+        } else {
+            for run in trimmed.split_ascii_whitespace() {
+                Self::decode_picture_run(run.as_bytes(), data, high_nibble)?;
             }
         }
         Ok(digits != 0)
+    }
+
+    fn decode_picture_run(
+        mut bytes: &[u8],
+        data: &mut Vec<u8>,
+        high_nibble: &mut Option<u8>,
+    ) -> crate::Result<()> {
+        if let (Some(high), [low, rest @ ..]) = (*high_nibble, bytes) {
+            let low = hex_value(*low);
+            if low > 15 {
+                return Err(invalid_picture_hex());
+            }
+            data.push((high << 4) | low);
+            *high_nibble = None;
+            bytes = rest;
+        }
+        let (pairs, tail) = bytes.as_chunks::<2>();
+        // One validity branch per chunk, independent of the mix of digits
+        // and letters in the encoded image.
+        for chunk in pairs.chunks(32) {
+            let mut flags = 0;
+            data.extend(chunk.iter().map(|&[hi, lo]| {
+                let high = hex_value(hi);
+                let low = hex_value(lo);
+                flags |= high | low;
+                (high << 4) | low
+            }));
+            if flags > 15 {
+                return Err(invalid_picture_hex());
+            }
+        }
+        if let [last] = tail {
+            let high = hex_value(*last);
+            if high > 15 {
+                return Err(invalid_picture_hex());
+            }
+            *high_nibble = Some(high);
+        }
+        Ok(())
     }
 
     fn reserve_picture_payload(data: &mut Vec<u8>, additional: usize) -> crate::Result<()> {
@@ -1047,6 +1062,23 @@ mod tests {
             bad.replace_range(offset..offset + 1, "g");
             assert!(matches!(
                 Parser::decode_picture_hex(&bad, &mut Vec::new(), &mut None),
+                Err(crate::Error::MalformedDocument(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn contiguous_and_spaced_hex_share_nibbles_and_validation() {
+        let mut high = None;
+        let mut data = Vec::new();
+        for token in [" A ", "", "\r\n", "bCd", "  E  F0  1 ", "ff "] {
+            Parser::decode_picture_hex(token, &mut data, &mut high).unwrap();
+        }
+        assert_eq!(data, [0xab, 0xcd, 0xef, 0x01, 0xff]);
+        assert_eq!(high, None);
+        for token in [" 00xz ", "00 xz", "\r\n00x\n"] {
+            assert!(matches!(
+                Parser::decode_picture_hex(token, &mut Vec::new(), &mut None),
                 Err(crate::Error::MalformedDocument(_))
             ));
         }
