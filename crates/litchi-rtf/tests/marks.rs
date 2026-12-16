@@ -1159,3 +1159,40 @@ fn only_independently_paired_bookmarks_can_be_renamed() {
         }
     }
 }
+
+#[test]
+fn a_known_bookmark_suffix_distinguishes_names_after_a_split_character() {
+    for (page, spelling, different, possible) in [
+        (932, r"N\'89{}\'d4Keep", "N花", "N花Keep"),
+        (932, r"N\'89{\i \'d4}XYZ", "N花Other", "N花XYZ"),
+        (932, r"N\'89{\*\future keep}\'d4Stamp", "NΩ", "N花Stamp"),
+        (932, r"N\'94\'4c\'89{}\'d4Keep", "N猫花", "N猫花Keep"),
+        (932, r"N\'89{}\'d4\'4b\'65\'65\'70", "N花", "N花Keep"),
+        (936, r"N\'b9{}\'faTail", "N国", "N国Tail"),
+        (949, r"N\'b3{\i \'aa}End", "N나Other", "N나End"),
+    ] {
+        let neighbor = format!(r"{{\*\bkmkstart {spelling}}}Text{{\*\bkmkend {spelling}}}");
+        for reversed in [true, false] {
+            let target = r"{\*\bkmkstart A}Text{\*\bkmkend A}";
+            let (first, last, index) = if reversed {
+                (neighbor.as_str(), target, 1)
+            } else {
+                (target, neighbor.as_str(), 0)
+            };
+            let input = format!(r"{{\rtf1\ansi\ansicpg{page}\pard {first} Next {last} End\par}}");
+            let source = Package::parse(&input).unwrap();
+            let mut edit = source.edit();
+            edit.rename_bookmark(index, different).unwrap();
+            let result = edit.commit().unwrap();
+            assert!(bytes(result.package()).contains(&neighbor));
+            assert!(result.package().raw().bookmarks().contains(different));
+            let mut edit = source.edit();
+            edit.rename_bookmark(index, possible).unwrap();
+            assert!(
+                matches!(edit.commit(), Err(Error::Refused(_))),
+                "{spelling}"
+            );
+            assert_eq!(bytes(&source), input);
+        }
+    }
+}

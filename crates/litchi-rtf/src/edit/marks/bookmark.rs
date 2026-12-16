@@ -110,29 +110,32 @@ impl MarkerState {
 struct Name {
     document: String,
     formatted: String,
-    partial_document: bool,
-    partial_formatted: bool,
+    // A split sequence lies between the known prefix and suffix.
+    // None means the entire name decoded without a gap.
+    document_suffix: Option<String>,
+    formatted_suffix: Option<String>,
 }
 
 impl Name {
     fn partial(&self) -> bool {
-        self.partial_document || self.partial_formatted
+        self.document_suffix.is_some() || self.formatted_suffix.is_some()
     }
 
     fn matches(&self, name: &str) -> bool {
-        let possible = |known: &str, partial: bool| {
-            if partial {
+        let possible = |known: &str, suffix: Option<&str>| {
+            if let Some(suffix) = suffix {
                 // A split multibyte character can only complete a non-ASCII
                 // character at this position. Keep the uncertainty local.
                 name.strip_prefix(known)
+                    .and_then(|tail| tail.strip_suffix(suffix))
                     .and_then(|tail| tail.as_bytes().first())
                     .is_some_and(|byte| !byte.is_ascii())
             } else {
                 known == name
             }
         };
-        possible(&self.document, self.partial_document)
-            || possible(&self.formatted, self.partial_formatted)
+        possible(&self.document, self.document_suffix.as_deref())
+            || possible(&self.formatted, self.formatted_suffix.as_deref())
     }
 
     fn decode(
@@ -141,14 +144,13 @@ impl Name {
         group: &Group,
         encoding: MarkerState,
     ) -> Result<Self, Error> {
-        let (document, partial_document) = Self::spelling(source, package, group, encoding, false)?;
-        let (formatted, partial_formatted) =
-            Self::spelling(source, package, group, encoding, true)?;
+        let (document, document_suffix) = Self::spelling(source, package, group, encoding, false)?;
+        let (formatted, formatted_suffix) = Self::spelling(source, package, group, encoding, true)?;
         Ok(Self {
             document,
             formatted,
-            partial_document,
-            partial_formatted,
+            document_suffix,
+            formatted_suffix,
         })
     }
 
@@ -156,11 +158,11 @@ impl Name {
     // can contain complete characters before a split lead byte. Probe at
     // most one encoded scalar at a time (four bytes for UTF-8 or GB18030),
     // stopping at the first invalid sequence, never crossing a control.
-    fn append_valid_prefix(
+    fn append_valid_prefix<'s>(
         name: &mut String,
-        mut text: &str,
+        mut text: &'s str,
         decode: impl Fn(&str) -> crate::Result<String>,
-    ) -> Result<(), Error> {
+    ) -> Result<&'s str, Error> {
         'sequence: while !text.is_empty() {
             let ascii = text.bytes().take_while(u8::is_ascii).count();
             let (prefix, rest) = text.split_at(ascii);
@@ -177,9 +179,52 @@ impl Name {
                     Err(error) => return Err(error.into()),
                 }
             }
-            break;
+            return Ok(rest);
         }
-        Ok(())
+        Ok("")
+    }
+
+    // The first bytes after a split may complete the pending character,
+    // or a reader may decode the new token independently. Keep only text
+    // shared by both interpretations. Never scan past a second error.
+    fn suffix_after_split(
+        pending: &str,
+        text: &str,
+        decode: impl Fn(&str) -> crate::Result<String>,
+    ) -> Result<Option<String>, Error> {
+        let mut joined = pending.to_owned();
+        let mut independent = match decode(text) {
+            Ok(value) => Some(value),
+            Err(crate::Error::MalformedDocument(_)) => None,
+            Err(err) => return Err(err.into()),
+        };
+        for (index, byte) in text.char_indices().take(3) {
+            joined.push(byte);
+            match decode(&joined) {
+                Ok(_) => {
+                    let (_, tail) = text.split_at(index + byte.len_utf8());
+                    let after = match decode(tail) {
+                        Ok(decoded) => decoded,
+                        Err(crate::Error::MalformedDocument(_)) => return Ok(None),
+                        Err(err) => return Err(err.into()),
+                    };
+                    if let Some(separate) = independent.take() {
+                        let bytes = separate
+                            .chars()
+                            .rev()
+                            .zip(after.chars().rev())
+                            .take_while(|(left, right)| left == right)
+                            .map(|(c, _)| c.len_utf8())
+                            .sum::<usize>();
+                        return Ok(Some(after.split_at(after.len() - bytes).1.to_owned()));
+                    }
+                    return Ok(Some(after));
+                },
+                Err(crate::Error::MalformedDocument(_)) => {},
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(independent)
     }
 
     /// The bookmark reader uses its entry code page for the whole name.
@@ -191,8 +236,10 @@ impl Name {
         group: &Group,
         mut state: MarkerState,
         formatted: bool,
-    ) -> Result<(String, bool), Error> {
+    ) -> Result<(String, Option<String>), Error> {
         let mut name = String::new();
+        let mut prefix = None;
+        let mut pending = "";
         let mut units = Vec::new();
         let mut stack = Vec::new();
         let mut hidden = 0_usize;
@@ -244,24 +291,36 @@ impl Name {
             if !units.is_empty() {
                 name.push_str(&String::from_utf16_lossy(&units));
                 units.clear();
+                pending = "";
             }
-            if !encoded || text.is_ascii() {
+            if !encoded || (pending.is_empty() && text.is_ascii()) {
                 name.push_str(text);
+                pending = "";
             } else {
                 let font = state
                     .font
                     .filter(|_| formatted)
                     .and_then(|id| package.model().font_table().get(id));
-                match state.page.decode_source_run(text, font) {
+                let decode = |unit: &str| state.page.decode_source_run(unit, font);
+                if !pending.is_empty() {
+                    if let Some(suffix) = Self::suffix_after_split(pending, text, decode)? {
+                        name.push_str(&suffix);
+                        pending = "";
+                        continue;
+                    }
+                    name.clear();
+                }
+                match decode(text) {
                     Ok(decoded) => name.push_str(&decoded),
                     Err(crate::Error::MalformedDocument(_)) => {
-                        // Formatting or an empty group can separate DBCS
-                        // bytes. Retain the known prefix and prove the whole
-                        // untouched destination survives byte-for-byte.
-                        Self::append_valid_prefix(&mut name, text, |unit| {
-                            state.page.decode_source_run(unit, font)
-                        })?;
-                        return Ok((name, true));
+                        // An unrelated marker can still be distinguished by
+                        // text before the first gap and after the last one.
+                        pending = Self::append_valid_prefix(&mut name, text, decode)?;
+                        if prefix.is_none() {
+                            prefix = Some(std::mem::take(&mut name));
+                        } else {
+                            name.clear();
+                        }
                     },
                     Err(error) => return Err(error.into()),
                 }
@@ -270,7 +329,10 @@ impl Name {
         if !units.is_empty() {
             name.push_str(&String::from_utf16_lossy(&units));
         }
-        Ok((name, false))
+        Ok(match prefix {
+            Some(known) => (known, Some(name)),
+            None => (name, None),
+        })
     }
 }
 
@@ -374,7 +436,7 @@ impl<'a> Markers<'a> {
                 let name = Name::decode(source, package, group, state)?;
                 // Empty destinations have no event. A table field's marker
                 // can be visible to another reader without a body ordinal.
-                if name.partial_document || !name.document.is_empty() {
+                if name.document_suffix.is_some() || !name.document.is_empty() {
                     let undecoded = if name.partial() {
                         Some(
                             source
