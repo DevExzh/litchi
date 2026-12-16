@@ -2711,9 +2711,18 @@ fn rewrite_scoped_paragraph(
             },
         )?
     };
+    // The template of replacement text is the first run lexical navigation
+    // sees, as for any other replacement.
+    let template_kids =
+        (run.is_none() && properties.text.is_some() && !plain).then(|| kids.clone());
     // Formatting every run of the paragraph includes the runs whose binding
     // only decodes to DrawingML: a reader that decodes it formats them too.
-    let kids = if run.is_none() && properties.text.is_none() && properties.has_run_properties() {
+    // Replacement text removes them with the other runs, as such a reader
+    // would otherwise still show their text.
+    let kids = if run.is_none()
+        && !plain
+        && (properties.text.is_some() || properties.has_run_properties())
+    {
         guard::with_decoded_scoped(
             paragraph,
             &physical,
@@ -2784,7 +2793,12 @@ fn rewrite_scoped_paragraph(
         }
     }
     if let Some(text) = properties.text {
-        let template = first_run_properties(paragraph, &kids, scope, plain)?;
+        let template = first_run_properties(
+            paragraph,
+            template_kids.as_deref().unwrap_or(&kids),
+            scope,
+            plain,
+        )?;
         let template = if properties.has_run_properties() {
             let base = if template.is_empty() {
                 let mut empty = b"<".to_vec();

@@ -2452,6 +2452,44 @@ fn a_colour_replaces_a_fill_that_declares_its_own_namespace() -> Result<()> {
 }
 
 #[test]
+fn paragraph_replacement_removes_runs_bound_through_a_reference() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let literal = r#"<a:r><a:rPr lang="en-US"/><a:t>Learning</a:t></a:r>"#;
+    let encoded = format!(r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="de-DE"/><g:t>Wide</g:t></g:r>"#);
+    let paragraph = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    for runs in [
+        format!("{literal}{encoded}"),
+        format!("{encoded}{literal}"),
+        format!("{literal}{encoded}{literal}"),
+        encoded.clone(),
+    ] {
+        let xml = with_paragraphs(&format!("<a:p>{runs}</a:p>"))?;
+        for properties in [
+            TextProperties::default().with_text("Edited"),
+            TextProperties::default()
+                .with_text("Edited")
+                .with_bold(Some(true)),
+            TextProperties::default().with_text(""),
+        ] {
+            let after = stage(&xml, &[TextAssignment::new(paragraph, properties)])?;
+            let body = &after[after.find("<a:p>").unwrap()..];
+            let body = &body[..body.find("</a:p>").unwrap()];
+            assert!(!body.contains("Wide"), "{runs}: {body}");
+            assert!(!body.contains("Learning"), "{runs}: {body}");
+            assert_eq!(
+                body.contains("Edited"),
+                properties.text() != Some(""),
+                "{runs}: {body}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_split_keeps_a_leading_byte_order_mark_as_text() -> Result<()> {
     let span = TextTarget::RunSpan {
         shape: at(0),
