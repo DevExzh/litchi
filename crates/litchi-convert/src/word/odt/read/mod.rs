@@ -476,6 +476,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn direct_body_reserves_only_the_blocks_it_emits() {
+        let paragraphs = "<text:p>Body</text:p>".repeat(257);
+        let xml = format!(
+            r#"<office:text xmlns:office="{OFFICENS}" xmlns:text="{TEXTNS}" xmlns:table="{TABLENS}"><office:forms/><text:sequence-decls/>{paragraphs}<table:table><table:table-row><table:table-cell><text:p>Cell</text:p></table:table-cell></table:table-row></table:table><text:p>End</text:p></office:text>"#
+        );
+        let dom = parse(&xml).unwrap();
+        let options = crate::Options::new();
+        let mut rec = Recorder::new(&options);
+        let mut reader = Reader::new(Metadata::default(), None, &mut rec, FileFormat::Docx);
+        let blocks = reader.blocks(dom.root_element(), None).unwrap();
+        assert_eq!(blocks.len(), 259);
+        assert_eq!(blocks.capacity(), blocks.len());
+        assert!(matches!(blocks[257], Block::Table(_)));
+        assert!(reader.budget.used >= blocks.capacity() * size_of::<Block>());
+    }
+
+    #[test]
     fn frame_breaks_match_the_reopened_word_story() {
         let options = crate::Options::new();
         let mut rec = Recorder::new(&options);
