@@ -47,6 +47,10 @@ def exported_link(path):
 
 
 def cases():
+    for padding in (" ", "  ", "\r\n", " \r\n "):
+        for tip in ("", r' \\o "Old"', r" \\o Old"):
+            yield f'"{URL}"{tip}{padding}', "tooltip", "New tip", True
+    yield f'"{URL}"' + r' \\o "Old"' + "\t", "tooltip", "New tip", True
     for switch in "OTL":
         yield f'"{URL}" \\\\{switch} "{URL}"', "tooltip", "Private tip", False
     yield f'"{URL}"', "tooltip", "New tip", True
@@ -98,17 +102,31 @@ class HyperlinkReopen(unittest.TestCase):
                     if writable:
                         expected[key] = value
                     self.assertEqual(native(after), expected)
-                pairs.append((before, after, key, value, writable))
+                pairs.append((before, after, key, value, writable, URL))
+
+            for index, (suffix, decoded) in enumerate([
+                (r"\uc0\u233 ", "é"), (r"\uc2\u233??", "é"),
+                (r"\uc3\u233???", "é"), (r"\uc1\u233?\uc2\u945??", "éα"),
+            ]):
+                before = folder / f"unicode{index}.rtf"
+                after = folder / f"edited{index}.rtf"
+                before.write_text(r'{\rtf1\ansi\pard X{\field{\*\fldinst HYPERLINK "'
+                                  + URL + suffix + r'" \\o "Old"}{\fldrslt Label}}Y\par}', encoding="ascii")
+                shutil.copyfile(before, after)
+                subprocess.run([CLI, "set", after, LINK, "--prop", "tooltip=New tip"],
+                               capture_output=True, check=True, timeout=120)
+                self.assertEqual(after.read_bytes(), before.read_bytes().replace(b'"Old"', b'"New tip"'))
+                pairs.append((before, after, "tooltip", "New tip", True, URL + decoded))
 
             subprocess.run(
                 [OFFICE, "--headless", "-env:UserInstallation=" + (folder / "profile").as_uri(),
                  "--convert-to", "docx", "--outdir", folder, *folder.glob("*.rtf")],
                 check=True, capture_output=True, timeout=120,
             )
-            for before, after, key, value, writable in pairs:
+            for before, after, key, value, writable, address in pairs:
                 with self.subTest(source=before.name):
                     expected = exported_link(before.with_suffix(".docx"))
-                    self.assertEqual(expected["url"], URL)
+                    self.assertEqual(expected["url"], address)
                     if writable:
                         expected[key] = value
                     self.assertEqual(exported_link(after.with_suffix(".docx")), expected)

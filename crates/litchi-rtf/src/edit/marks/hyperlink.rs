@@ -166,7 +166,27 @@ pub(super) fn splices(
             }
             continue;
         }
-        let (range, prefix) = if let Some(arg) = arg {
+        let (range, prefix) = if *operand == Operand::Tip && last < range.end {
+            // Writer requires the closing quote to end the instruction.
+            // Keep padding before the switch, never inside its operand.
+            let padding = source.input.get(last..range.end).ok_or_else(unsupported)?;
+            if let Some(arg) = arg {
+                let switch = source
+                    .input
+                    .get(arg.start..arg.value.start)
+                    .ok_or_else(unsupported)?;
+                // A literal tab cannot safely move next to the address.
+                let padding = padding.replace('\t', " ");
+                (arg.start..range.end, format!("{padding}{switch}"))
+            } else {
+                if padding.contains('\t') {
+                    return Err(Error::unsupported_source(
+                        "a tab after the RTF address makes the hyperlink target ambiguous",
+                    ));
+                }
+                (range.end..range.end, format!(" {} ", operand.switch()))
+            }
+        } else if let Some(arg) = arg {
             (arg.value.clone(), String::new())
         } else if *operand == Operand::Url {
             (head.end..head.end, " ".to_owned())

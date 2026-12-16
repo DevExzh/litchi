@@ -700,3 +700,37 @@ fn unrelated_unicode_skip_counts_preserve_the_hyperlink_address() {
         }
     }
 }
+
+#[test]
+fn authored_tips_terminate_the_instruction_even_with_producer_padding() {
+    for padding in [" ", "  ", "\r\n", "\t", " \r\n "] {
+        for wrapped in [true, false] {
+            for tip in ["", r#" \\o "Keep""#, r" \\o Keep"] {
+                let contents = format!(r#"HYPERLINK   "https://old.example/path"{tip}{padding}"#);
+                let link = if wrapped {
+                    format!("{{{contents}}}")
+                } else {
+                    contents
+                };
+                let input = source(1252, "").replace(r#"HYPERLINK "old""#, &link);
+                let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+                let result = file.set(LINK, Props::new().with(Key::wire("tooltip"), "New tip"));
+                if tip.is_empty() && padding == "\t" {
+                    assert_eq!(
+                        result.unwrap_err().code(),
+                        litchi_ops::Code::UnsupportedCapability
+                    );
+                    assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+                    continue;
+                }
+                let bytes = result.unwrap().to_bytes().unwrap();
+                let text = std::str::from_utf8(&bytes).unwrap();
+                assert!(text.contains(r#"HYPERLINK   "https://old.example/path""#));
+                assert!(text.contains(r#"\\o "New tip"}"#), "{link}");
+                let reopened = open_bytes(bytes).unwrap();
+                check(&reopened, LINK, "tooltip", "New tip");
+                check(&reopened, LINK, "url", "https://old.example/path");
+            }
+        }
+    }
+}
