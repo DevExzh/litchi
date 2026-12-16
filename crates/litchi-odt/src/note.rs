@@ -571,6 +571,9 @@ impl Notes {
                 "semantic note and structured note-body scans disagree".to_string(),
             ));
         }
+        // Each note was validated at its closing tag and NoteBodyContent::new
+        // checked its nodes and computed the display text. Only the agreement
+        // between those two independent projections remains to be checked.
         for (note, rich_body) in notes.iter_mut().zip(rich_bodies) {
             if note.body != rich_body.display_text() {
                 return Err(Error::InvalidFormat(
@@ -578,7 +581,6 @@ impl Notes {
                 ));
             }
             note.rich_body = Some(rich_body);
-            note.validate()?;
         }
         Ok(notes)
     }
@@ -632,6 +634,9 @@ mod tests {
         );
         let notes = parse_notes(&xml).unwrap();
         assert_eq!(notes.len(), 2);
+        for note in &notes {
+            note.validate().unwrap();
+        }
         assert_eq!(notes[0].class(), NoteClass::Footnote);
         assert_eq!(notes[0].id(), Some("n&1"));
         assert_eq!(notes[0].citation(), "1&");
