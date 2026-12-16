@@ -2,7 +2,7 @@
 
 /// The ordered catalog of rooted body tables.
 pub mod catalog {
-    pub use crate::package::body_table_catalog::{Catalog, Error, LimitKind, Snapshot};
+    pub use crate::package::body_table_catalog::{Catalog, Error, LimitKind, Object, Snapshot};
 }
 /// Typed failures of the body-table cell reader.
 pub mod cells {

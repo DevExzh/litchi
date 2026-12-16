@@ -1,7 +1,7 @@
 //! Focused, read-only catalog coverage for Pages body tables.
 //!
-//! The catalog exposes only rooted source order, validated names, and table
-//! dimensions.  These tests keep the native object graph and archive IDs
+//! The catalog exposes rooted positions, object kinds, validated names and
+//! dimensions. These tests keep the native object graph and archive IDs
 //! behind the package boundary while checking exact source preservation,
 //! selector parity, malformed-source rejection, and bounded ingress.
 
@@ -400,6 +400,97 @@ fn native_catalog_preserves_two_table_order_and_dimensions() -> TestResult {
         ],
         "native-multi",
     )
+}
+
+#[test]
+fn object_positions_distinguish_tables_from_images_charts_and_media() -> TestResult {
+    use litchi_pages::{Position, table::catalog::Object};
+
+    for (source, kind) in [
+        (
+            include_bytes!("../../../test-data/iwork/pages/image-adjustments-native.pages")
+                .as_slice(),
+            Object::Image,
+        ),
+        (
+            include_bytes!("../../../test-data/iwork/pages/chart-data-native.pages").as_slice(),
+            Object::Chart,
+        ),
+        (
+            include_bytes!("../../../test-data/iwork/pages/audio-playback-native.pages").as_slice(),
+            Object::Media,
+        ),
+    ] {
+        let package = Package::from_bytes(source)?;
+        let catalog = package.body_tables()?;
+        assert!(catalog.is_empty());
+        let body = package.body_storage()?;
+        let offset = body
+            .text()
+            .split_once('\u{fffc}')
+            .unwrap()
+            .0
+            .encode_utf16()
+            .count();
+        assert_eq!(catalog.anchors(), &[(Position::new(offset), kind)]);
+        assert_eq!(exact_bytes(&package)?, source);
+    }
+    let package = Package::from_bytes(NATIVE_MULTI)?;
+    let catalog = package.body_tables()?;
+    assert_eq!(catalog.anchors().len(), 2);
+    let body = package.body_storage()?;
+    for (index, &(offset, kind)) in catalog.anchors().iter().enumerate() {
+        assert_eq!(kind, Object::Table(Position::new(index)));
+        assert_eq!(body.text().encode_utf16().nth(offset.get()), Some(0xfffc));
+    }
+    Ok(())
+}
+
+#[test]
+fn an_image_with_a_foreign_parent_is_not_ignored_as_a_non_table() -> TestResult {
+    use litchi_iwa_protos::{tsd, tsp};
+
+    let source = include_bytes!("../../../test-data/iwork/pages/image-adjustments-native.pages");
+    let catalog = litchi_iwa_archive::package::Catalog::from_bytes(source, Default::default())?;
+    for entry in catalog
+        .iter()
+        .filter(|entry| entry.name().ends_with(".iwa"))
+    {
+        let stream = SnappyStream::decompress(entry.data(), Default::default())?;
+        let mut archive = Archive::parse(stream.as_bytes(), Default::default())?;
+        let Some(object) = archive.objects.iter_mut().find(
+            |object| matches!(object.messages.as_slice(), [message] if message.type_ == 3_005),
+        ) else {
+            continue;
+        };
+        let mut image = tsd::ImageArchive::decode(object.messages[0].data.as_slice())?;
+        image.super_.parent = Some(tsp::Reference {
+            identifier: u64::MAX,
+            ..Default::default()
+        });
+        object.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: 3_005,
+                data: image.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        let bytes =
+            SnappyStream::compress(&archive.to_bytes(Default::default())?, Default::default())?;
+        let data = catalog.reassemble_to_bytes(
+            &[EntryEdit::new(entry.name(), &bytes)],
+            ArchiveLimits::default(),
+        )?;
+        let package = Package::from_bytes(&data)?;
+        assert!(matches!(
+            package.body_tables(),
+            Err(BodyTableCatalogError::InvalidSource)
+        ));
+        assert_eq!(exact_bytes(&package)?, data);
+        return Ok(());
+    }
+    panic!("native Pages image is missing")
 }
 
 #[test]

@@ -1159,7 +1159,7 @@ fn body_table_cells_take_values() {
 }
 
 #[test]
-fn chart_lookup_survives_unrelated_table_catalog_damage() {
+fn a_native_chart_is_not_a_broken_table() {
     let file = read("pages/chart-grid-authored-native.pages");
     assert_eq!(
         file.get("/body/chart[1]").unwrap().kind(),
@@ -1174,15 +1174,14 @@ fn chart_lookup_survives_unrelated_table_catalog_damage() {
         )
         .unwrap();
     assert!(edited.get("/body/chart[1]").is_ok());
-    assert_eq!(
-        file.get("/body/tbl[1]").unwrap_err().code(),
-        Code::CorruptFile
-    );
-    assert_eq!(file.query("table").unwrap_err().code(), Code::CorruptFile);
-    assert_eq!(
-        file.document().unwrap().tables().unwrap_err().code(),
-        Code::CorruptFile
-    );
+    for document in [&file, &edited] {
+        assert_eq!(
+            document.get("/body/tbl[1]").unwrap_err().code(),
+            Code::PathNotFound
+        );
+        assert_eq!(document.query("table").unwrap().count(), 0);
+        assert!(document.document().unwrap().tables().unwrap().is_empty());
+    }
 }
 
 #[test]
