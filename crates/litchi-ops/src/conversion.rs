@@ -236,7 +236,18 @@ impl File {
     }
 
     fn original_conversion_bytes(&self) -> Option<&[u8]> {
-        self.conversion_input()?.get().map(|bytes| bytes.as_slice())
+        // Owned ODF documents publish their complete input in one write.
+        // convert() checks and charges that same length before detection,
+        // including for unsupported pairs. A path-backed owner still uses
+        // the snapshot sink so its source revision is checked.
+        match self {
+            #[cfg(feature = "odp")]
+            Self::Odp(handle) => handle.conversion_bytes(),
+            #[cfg(feature = "ods")]
+            Self::Ods(handle) => handle.conversion_bytes(),
+            Self::Odt(handle) => handle.conversion_bytes(),
+            _ => self.conversion_input()?.get().map(|bytes| bytes.as_slice()),
+        }
     }
 
     pub(crate) fn conversion_input(&self) -> Option<&std::sync::OnceLock<std::sync::Arc<Vec<u8>>>> {
@@ -430,6 +441,50 @@ impl File {
 mod tests {
     use super::*;
     use litchi_core::Limits as BudgetLimits;
+
+    #[cfg(feature = "odp")]
+    #[test]
+    fn owned_odp_checks_and_charges_the_complete_input_before_refusing_conversion() {
+        let bytes = crate::create(FileFormat::Odp).unwrap().to_bytes().unwrap();
+        let length = bytes.len() as u64;
+        let file = crate::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(file.original_conversion_bytes().unwrap(), bytes);
+        for (limit, available) in [(length - 1, 0), (length, length - 1), (length, length)] {
+            let budget = Budget::root(
+                "ODP conversion",
+                BudgetLimits::new(u64::MAX, available, u64::MAX, u64::MAX, u64::MAX, u64::MAX),
+            );
+            let options = Options::new()
+                .limits(Limits::new().max_input_bytes(limit))
+                .budget(budget.clone());
+            let error = file
+                .convert_to_with(FileFormat::Pptx, &options)
+                .unwrap_err();
+            if limit < length {
+                assert!(
+                    matches!(error.leaf(), crate::error::Source::Conversion(litchi_convert::Error::LimitExceeded {
+                    limit: litchi_convert::LimitKind::InputBytes, observed, maximum
+                }) if *observed == length && *maximum == limit)
+                );
+            } else if available < length {
+                assert!(
+                    matches!(error.leaf(), crate::error::Source::Conversion(litchi_convert::Error::Budget(reason))
+                    if reason.observed == length && reason.limit == available)
+                );
+            } else {
+                let expected = Error::from_conversion(
+                    litchi_convert::convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap_err(),
+                );
+                assert_eq!(error.code(), expected.code());
+                assert_eq!(error.to_string(), expected.to_string());
+            }
+            assert_eq!(
+                budget.used(Resource::InputBytes),
+                if available == length { length } else { 0 }
+            );
+            assert_eq!(budget.used(Resource::OutputBytes), 0);
+        }
+    }
 
     #[test]
     fn an_edit_replaces_the_byte_openers_conversion_source() {

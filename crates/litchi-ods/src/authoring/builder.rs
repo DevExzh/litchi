@@ -433,13 +433,7 @@ impl Builder {
 pub(crate) fn validate_content_xml(xml: &str) -> Result<()> {
     validate_size(xml)?;
 
-    let xml_limits = XmlStreamLimits::new(
-        MAX_CONTENT_XML_BYTES as u64,
-        MAX_CONTENT_XML_DEPTH,
-        4_000_000,
-        1_000_000,
-        MAX_CONTENT_XML_BYTES,
-    )?;
+    let xml_limits = content_limits()?;
     let mut reader = ResolvedReader::from_xml(xml, xml_limits)?;
     reader.config_mut().check_end_names = true;
     let mut depth = 0usize;
@@ -653,6 +647,17 @@ pub(crate) fn validate_size(xml: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Raw XML policy for structural validation of a packaged spreadsheet.
+pub(crate) fn content_limits() -> Result<XmlStreamLimits> {
+    XmlStreamLimits::new(
+        MAX_CONTENT_XML_BYTES as u64,
+        MAX_CONTENT_XML_DEPTH,
+        4_000_000,
+        1_000_000,
+        MAX_CONTENT_XML_BYTES,
+    )
 }
 
 /// Whether the resolved namespace is the ODF office namespace, classified by

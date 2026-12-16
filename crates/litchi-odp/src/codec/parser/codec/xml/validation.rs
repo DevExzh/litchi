@@ -439,7 +439,7 @@ impl<'event, 'resolver> ElementAttrs<'event, 'resolver> {
         namespace_uri: &[u8],
         local_name: &[u8],
     ) -> Result<Option<String>> {
-        if cached.namespace.matches(namespace_uri) && cached.local_name.as_ref() == local_name {
+        if cached.local_name.as_ref() == local_name && cached.namespace.matches(namespace_uri) {
             return cached
                 .attribute
                 .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())

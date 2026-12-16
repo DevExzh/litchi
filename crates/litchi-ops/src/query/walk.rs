@@ -33,12 +33,12 @@ use std::sync::Arc;
 
 use litchi_core::selector::{Combinator, Path, Position, Step};
 
-use super::inspect::{HeaderBinding, HeaderKey, Inspect};
+use super::inspect::{HeaderBinding, HeaderKey, Inspect, Properties};
 use super::plan::{
     Chain, ExprNode, FastPlan, Plan, Positional, ScopePlan, Shortcut, Structural, Target,
 };
 use crate::error::{Code, Error, Result};
-use crate::node::{Format, Value};
+use crate::node::Value;
 use crate::path::PathArg;
 use crate::path::fence::Scope;
 use crate::path::navigate::{ElementKind, KindSet, Lookup, Navigate, Resolved, Select};
@@ -237,15 +237,15 @@ enum Verdict {
 struct Probe<'c> {
     text: Option<Option<Cow<'c, str>>>,
     style: Option<Option<Cow<'c, str>>>,
-    format: Option<Format<'c>>,
+    properties: Properties<'c>,
 }
 
 impl<'c> Probe<'c> {
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
             text: None,
             style: None,
-            format: None,
+            properties: Properties::default(),
         }
     }
 
@@ -263,15 +263,6 @@ impl<'c> Probe<'c> {
         Ok(self.style.as_ref().and_then(|style| style.as_deref()))
     }
 
-    fn format<'f, N: Inspect<'f>>(&mut self, nav: &'c N, node: &'c N::Node) -> Result<&Format<'c>> {
-        if self.format.is_none() {
-            self.format = Some(nav.format(node)?);
-        }
-        self.format
-            .as_ref()
-            .ok_or_else(|| Error::new(Code::InternalError, "a property read was lost"))
-    }
-
     fn property<'f, N: Inspect<'f>>(
         &mut self,
         nav: &'c N,
@@ -281,7 +272,7 @@ impl<'c> Probe<'c> {
         if N::INDIVIDUAL_PROPERTIES {
             nav.prop(node, index)
         } else {
-            Ok(self.format(nav, node)?.get(index))
+            nav.cached_prop(node, index, &mut self.properties)
         }
     }
 }
@@ -909,12 +900,12 @@ where
                     ordinal,
                     parent: depth.checked_sub(1),
                 };
-                let mut probe = Probe::new();
+                // A kind-only walk needs no per-candidate property state.
                 match fast.test {
                     Shortcut::KindOnly => true,
-                    Shortcut::Expr(expr) => self.expr(expr, &candidate, &mut probe)?,
+                    Shortcut::Expr(expr) => self.expr(expr, &candidate, &mut Probe::new())?,
                     Shortcut::Content(compound) => {
-                        self.content_matches(compound, &candidate, &mut probe)?
+                        self.content_matches(compound, &candidate, &mut Probe::new())?
                     },
                     Shortcut::None => {
                         return Err(Error::new(
@@ -1491,7 +1482,7 @@ where
                 let value = if cond.direct || N::INDIVIDUAL_PROPERTIES {
                     nav.prop(candidate.node, usize::from(index))?
                 } else {
-                    probe.format(nav, candidate.node)?.get(usize::from(index))
+                    probe.property(nav, candidate.node, usize::from(index))?
                 };
                 test.eval(literal, value.as_ref().map(Value::as_scalar))
             },

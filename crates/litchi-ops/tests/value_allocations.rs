@@ -731,6 +731,235 @@ fn rtf_view_materializes_each_body_paragraph_only_once() {
     assert!(bytes <= count * per_paragraph, "requested {bytes} bytes");
 }
 
+#[cfg(feature = "ods")]
+#[test]
+fn late_spreadsheet_structure_errors_do_not_allocate_cell_runs() {
+    use std::io::{Cursor, Write};
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    const MIME: &str = "application/vnd.oasis.opendocument.spreadsheet";
+    fn package(xml: &[u8]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file("mimetype", stored).unwrap();
+        zip.write_all(MIME.as_bytes()).unwrap();
+        zip.start_file(
+            "content.xml",
+            stored.compression_method(CompressionMethod::Deflated),
+        )
+        .unwrap();
+        zip.write_all(xml).unwrap();
+        zip.start_file("META-INF/manifest.xml", stored).unwrap();
+        write!(zip, r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    let cells = "<table:table-cell/>".repeat(10);
+    let rows = format!("<table:table-row>{cells}</table:table-row>").repeat(12_000);
+    for root in ["document", "document-content"] {
+        let flat = root == "document";
+        let mime = if flat {
+            format!(r#" office:mimetype="{MIME}""#)
+        } else {
+            String::new()
+        };
+        let input = |rows: &str, end: &str| {
+            let xml = format!(
+                r#"<office:{root} xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"{mime}><office:body><office:spreadsheet><table:table table:name="Data">{rows}{end}"#
+            );
+            if flat {
+                xml.into_bytes()
+            } else {
+                package(xml.as_bytes())
+            }
+        };
+        let close = format!("</office:spreadsheet></office:body></office:{root}>");
+        litchi_ops::open_bytes(input("", &format!("</table:table>{close}"))).unwrap();
+        for end in [
+            String::new(),
+            format!("</table:table><office:body/>{close}"),
+        ] {
+            let expected = litchi_ops::open_bytes(input("", &end)).unwrap_err();
+            assert_eq!(expected.code(), litchi_ops::Code::CorruptFile);
+            let bytes = input(&rows, &end);
+            let (_, requested) = allocation_measure(|| {
+                let error = litchi_ops::open_bytes(bytes).unwrap_err();
+                assert_eq!(error.code(), expected.code());
+                assert_eq!(error.to_string(), expected.to_string());
+            });
+            // Allow input buffers, inflation and parser scratch. Storing a
+            // worksheet would require at least one Cell per physical run.
+            assert!(
+                requested < 5 * rows.len() + 1_048_576,
+                "{root} requested {requested} bytes"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn flat_paragraph_json_resolves_each_automatic_style_once() {
+    let mut xml = String::from(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Body"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:text>"#,
+    );
+    // An escaped name requires decoding. Looking it up independently for
+    // each character and paragraph key would allocate on every lookup.
+    for _ in 0..128 {
+        xml.push_str(r#"<text:p text:style-name="P&#49;"><text:span>A</text:span><text:span>B</text:span></text:p><text:p>Plain</text:p>"#);
+    }
+    xml.push_str("</office:text></office:body></office:document>");
+    let file = litchi_ops::open_bytes(xml.into_bytes()).unwrap();
+    let mut json = Vec::with_capacity(4096);
+    let mut seen = 0;
+    for node in file.query("p").unwrap() {
+        let node = node.unwrap();
+        json.clear();
+        let count = allocations(|| serde_json::to_writer(&mut json, &node.view()).unwrap());
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(
+            value["preview"],
+            node.view().preview().unwrap().unwrap().to_string()
+        );
+        if seen % 2 == 0 {
+            assert_eq!(value["text"], "AB");
+            assert_eq!(value["style"], "Body");
+            assert_eq!(value["format"]["align"], "center");
+            assert_eq!(value["format"]["bold"], true);
+            assert!(
+                count < 18,
+                "serialized paragraph required {count} allocations"
+            );
+        } else {
+            assert_eq!(value["text"], "Plain");
+            assert!(value["format"].get("bold").is_none());
+            assert!(value["format"].get("align").is_none());
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 256);
+}
+
+#[cfg(all(feature = "odp", feature = "conversion"))]
+#[test]
+fn repeated_odp_conversion_refusals_do_not_copy_the_archive() {
+    use litchi_core::FileFormat;
+    use litchi_odf_common::core::{PackageCompression, PackageWriter, StreamingArchiveLimits};
+    use std::io::Read;
+
+    let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.presentation")
+        .unwrap();
+    writer.add_file("content.xml", br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:presentation/></office:body></office:document-content>"#).unwrap();
+    writer
+        .add_file_reader_with_media_type_and_compression(
+            "Pictures/data.bin",
+            std::io::repeat(0).take(1024 * 1024),
+            "application/octet-stream",
+            PackageCompression::Stored,
+        )
+        .unwrap();
+    let bytes = writer.finish_to_bytes().unwrap();
+    let size = bytes.len();
+    let expected =
+        litchi_convert::convert(&bytes, FileFormat::Pptx, &litchi_convert::Options::new())
+            .unwrap_err()
+            .to_string();
+    for _ in 0..23 {
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let (_, requested) = allocation_measure(|| {
+            let error = file.convert_to(FileFormat::Pptx).unwrap_err();
+            let litchi_ops::error::Source::Conversion(reason) = error.leaf() else {
+                panic!("expected the converter's refusal");
+            };
+            assert_eq!(reason.to_string(), expected);
+        });
+        assert!(
+            requested < size,
+            "conversion requested {requested} bytes for a {size}-byte archive"
+        );
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups() {
+    fn document(count: usize, align: &str, weight: &str) -> litchi_ops::File {
+        let body = r#"<text:p text:style-name="P">ordinary</text:p><text:h text:style-name="P" text:outline-level="2"><text:span text:style-name="R">title</text:span></text:h>"#.repeat(count);
+        let xml = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Common"><style:paragraph-properties fo:text-align="{align}" fo:margin-left="2cm"/><style:text-properties fo:font-weight="{weight}" fo:font-style="italic"/></style:style><style:style style:name="R" style:family="text"><style:text-properties fo:font-weight="{weight}" fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        litchi_ops::open_bytes(xml.into_bytes()).unwrap()
+    }
+
+    fn measure(file: &litchi_ops::File, selector: &str, expected: usize) -> (usize, usize) {
+        // Compile outside the counter so plan-cache admission cannot
+        // affect the comparison between different document sizes.
+        let query = litchi_ops::query::Query::parse(selector).unwrap();
+        let plan = litchi_ops::query::Plan::compile(&query, litchi_core::FileFormat::Odt).unwrap();
+        let exhaust = || {
+            let mut seen = 0;
+            for node in file.query(&plan).unwrap() {
+                std::hint::black_box(node.unwrap());
+                seen += 1;
+            }
+            assert_eq!(seen, expected, "{selector}");
+        };
+        exhaust();
+        allocation_measure(exhaust)
+    }
+
+    let small = document(8, "center", "bold");
+    let large = document(512, "center", "bold");
+    for selector in [
+        "p[align=center]",
+        "p[bold=true]",
+        "p[text=ordinary]",
+        "p[style=Common]",
+        "p[align=center][bold=true]",
+        "p[bold=true][italic=true]",
+        "p[style=Common][align=center]",
+        "h[align=center]",
+        "h[bold=true]",
+        "r[bold=true]",
+    ] {
+        assert_eq!(
+            measure(&small, selector, 8),
+            measure(&large, selector, 512),
+            "{selector}"
+        );
+    }
+    for selector in ["p", "h", "r[bold=true]"] {
+        let node = large.query(selector).unwrap().next().unwrap().unwrap();
+        assert_eq!(allocations(|| node.view().format().unwrap()), 0);
+        assert_eq!(allocations(|| node.view().format().unwrap().next()), 0);
+        // The leaf can allocate while probing alternative length units.
+        // Exhaustion should add neither a cache box nor a lexical String.
+        let leaf = node.as_odt().unwrap().leaf().unwrap();
+        let expected = allocations(|| leaf.paragraph_properties().indent());
+        assert_eq!(
+            allocations(|| node.view().format().unwrap().count()),
+            expected,
+            "{selector}"
+        );
+    }
+    // Reading an escaped property forces the leaf to decode it into an
+    // owned string. An unused group must not do that work.
+    for (selector, align, weight) in [
+        ("p[align=center]", "center", "b&#111;ld"),
+        ("p[bold=true]", "c&#101;nter", "bold"),
+        ("p[text=ordinary]", "c&#101;nter", "b&#111;ld"),
+    ] {
+        let escaped = document(512, align, weight);
+        assert_eq!(
+            measure(&large, selector, 512),
+            measure(&escaped, selector, 512),
+            "{selector}"
+        );
+    }
+}
+
 #[cfg(feature = "rtf")]
 #[test]
 fn rtf_metadata_and_clean_save_do_not_build_an_edit_index() {
