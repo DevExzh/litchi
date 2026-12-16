@@ -551,6 +551,9 @@ struct Group {
     /// The span of that control word.
     word_span: Range<usize>,
     depth: usize,
+    starred: bool,
+    /// The group's parent or an earlier ancestor is an ignored destination.
+    hidden: bool,
 }
 
 /// The tokenized source.
@@ -559,6 +562,8 @@ struct Source<'s> {
     tokens: Vec<Token<'s>>,
     spans: Vec<Range<usize>>,
     groups: Vec<Group>,
+    /// The reader appends each field after processing its nested results.
+    fields: Vec<usize>,
     fallbacks: fallback::Fallbacks,
 }
 
@@ -570,11 +575,30 @@ impl<'s> Source<'s> {
         let bytes = input.as_bytes();
         let mut stack: Vec<usize> = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
+        let mut fields = Vec::new();
         let mut unicode = false;
         for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
             match token {
                 Token::OpenBrace => {
+                    let hidden = stack
+                        .last()
+                        .and_then(|&i| groups.get(i))
+                        .is_some_and(|parent| {
+                            // The instruction can itself contain a Word form
+                            // bookmark. Its star is not an opaque ancestor.
+                            parent.hidden
+                                || (parent.starred
+                                    && !matches!(
+                                        parent.word.as_slice(),
+                                        b"fldinst" | b"fldrslt" | b"ud"
+                                    ))
+                        });
+                    let starred = bytes
+                        .get(span.end..)
+                        .is_some_and(|rest| rest.trim_ascii_start().starts_with(br"\*"));
                     groups.push(Group {
+                        starred,
+                        hidden,
                         range: span.start..span.end,
                         open: index,
                         close: index,
@@ -585,9 +609,14 @@ impl<'s> Source<'s> {
                     stack.push(groups.len() - 1);
                 },
                 Token::CloseBrace => {
-                    if let Some(group) = stack.pop().and_then(|open| groups.get_mut(open)) {
+                    if let Some(open) = stack.pop()
+                        && let Some(group) = groups.get_mut(open)
+                    {
                         group.range.end = span.end;
                         group.close = index;
+                        if !group.hidden && !group.starred && group.word == b"field" {
+                            fields.push(open);
+                        }
                     }
                 },
                 Token::Control(word) => {
@@ -615,6 +644,7 @@ impl<'s> Source<'s> {
         };
         Ok(Self {
             input,
+            fields,
             fallbacks,
             tokens,
             spans,
@@ -692,9 +722,15 @@ impl<'s> Source<'s> {
         Ok(())
     }
 
+    fn field_groups(&self) -> impl Iterator<Item = &Group> {
+        self.fields.iter().filter_map(|&i| self.groups.get(i))
+    }
+
     /// The groups whose first control word is `word`, in source order.
     fn groups_named<'a>(&'a self, word: &'a [u8]) -> impl Iterator<Item = &'a Group> + 'a {
-        self.groups.iter().filter(move |group| group.word == word)
+        self.groups
+            .iter()
+            .filter(move |group| !group.hidden && group.word == word)
     }
 
     /// Match instructions and bookmark names by their Unicode characters,
@@ -759,12 +795,19 @@ impl<'s> Source<'s> {
 
     /// The first child group of `group` named `word`.
     fn child_named(&self, group: &Group, word: &[u8]) -> Option<&Group> {
-        self.groups.iter().find(|child| {
-            child.depth == group.depth + 1
-                && child.range.start > group.range.start
-                && child.range.end < group.range.end
-                && child.word == word
-        })
+        let first = self.groups.partition_point(|item| item.open <= group.open);
+        self.groups
+            .split_at(first)
+            .1
+            .iter()
+            .take_while(|child| child.open < group.close)
+            .find(|child| {
+                !child.hidden
+                    && child.depth == group.depth + 1
+                    && child.range.start > group.range.start
+                    && child.range.end < group.range.end
+                    && child.word == word
+            })
     }
 }
 
@@ -792,11 +835,6 @@ impl Group {
         }
         usize::MAX
     }
-}
-
-/// Collapse white space and trim, for instruction and name comparison.
-fn normalized(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// RTF-escape `text` for character data: backslash and braces, non-ASCII
@@ -880,34 +918,50 @@ struct Splice {
     bytes: String,
 }
 
-/// The source groups of the fields, in the order the native model lists
-/// the fields: the `k`th field whose instruction reads as `I` is the `k`th
-/// source `\field` group whose `\fldinst` reads as `I`.
+/// Match the retained field ordinal, including fields nested in results.
+/// Spaces inside quoted operands are significant.
 fn field_group<'a>(
     source: &'a Source<'_>,
     package: &Package,
     field: usize,
 ) -> Result<&'a Group, Error> {
     let fields = package.fields();
-    let target = normalized(
-        &fields
+    let target = fields
+        .get(field)
+        .ok_or(Error::DestinationOutOfRange("field"))?
+        .instruction
+        .trim();
+    let missing =
+        || Error::unsupported_source("no unambiguous RTF field instruction at this position");
+    if source.fields.len() == fields.len() {
+        let group = source
+            .fields
             .get(field)
-            .ok_or(Error::DestinationOutOfRange("field"))?
-            .instruction,
-    );
-    let occurrence = fields
-        .iter()
-        .take(field)
-        .filter(|held| normalized(&held.instruction) == target)
-        .count();
-    source
-        .groups_named(b"field")
+            .and_then(|&i| source.groups.get(i))
+            .ok_or_else(missing)?;
+        return source
+            .child_named(group, b"fldinst")
+            .filter(|inst| source.group_text(inst).trim() == target)
+            .ok_or_else(missing);
+    }
+    // Fields with no instruction have no model entry. In this case
+    // require a bijection among the occurrences of this instruction.
+    let mut matching = source
+        .field_groups()
         .filter_map(|group| source.child_named(group, b"fldinst"))
-        .filter(|instruction| normalized(&source.group_text(instruction)) == target)
-        .nth(occurrence)
-        .ok_or(Error::unsupported_source(
-            "the RTF field's \\fldinst group is not found in the source",
-        ))
+        .filter(|inst| source.group_text(inst).trim() == target);
+    let mut selected = None;
+    for (index, held) in fields.iter().enumerate() {
+        if held.instruction.trim() == target {
+            let inst = matching.next().ok_or_else(missing)?;
+            if index == field {
+                selected = Some(inst);
+            }
+        }
+    }
+    selected
+        .filter(|_| matching.next().is_none())
+        .ok_or_else(missing)
 }
 
 /// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
@@ -934,8 +988,25 @@ fn bookmark_groups<'a>(
         .ok_or(Error::unsupported_source(
             "the RTF bookmark's \\bkmkstart group is not found in the source",
         ))?;
-    let end = source.groups_named(b"bkmkend").find(|group| {
-        group.range.start > start.range.start && source.group_text(group).trim() == name
+    // The parser pairs equal names as a stack. End markers in an
+    // opaque destination do not participate, even for a zero-length span.
+    let mut nested = 0usize;
+    let end = source.groups.iter().find(|group| {
+        if group.hidden
+            || group.open <= start.open
+            || !matches!(group.word.as_slice(), b"bkmkstart" | b"bkmkend")
+            || source.group_text(group).trim() != name
+        {
+            return false;
+        }
+        if group.word == b"bkmkstart" {
+            nested += 1;
+        } else if nested == 0 {
+            return true;
+        } else {
+            nested -= 1;
+        }
+        false
     });
     source.check_destination_payload(start)?;
     if let Some(end) = end {
@@ -1419,6 +1490,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let arena = Bump::new();
     let source = Source::new(package, input, &arena)?;
     let mut splices = Vec::new();
+    let mut paired_names = Vec::new();
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
     let mut rows = None;
     let mut sections = None;
@@ -1460,6 +1532,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 let (start, end) = bookmark_groups(&source, package, *bookmark)?;
                 splices.push(rename(&source, start, name));
                 if let Some(end) = end {
+                    paired_names.push(name.as_str());
                     splices.push(rename(&source, end, name));
                 }
             },
@@ -1512,7 +1585,31 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
         }
     }
     source.fallbacks.guard(&splices)?;
-    assemble(input, splices)
+    let bytes = assemble(input, splices)?;
+    // The reader synthesizes a missing bookmark end at EOF. Even a
+    // matching content span cannot prove an explicit end survived.
+    if !paired_names.is_empty() {
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| Error::unsupported_source("invalid RTF bookmark text"))?;
+        let arena = Bump::new();
+        let edited = Source::new(package, text, &arena)?;
+        for name in paired_names {
+            let paired = edited
+                .groups_named(b"bkmkstart")
+                .find(|start| edited.group_text(start).trim() == name)
+                .is_some_and(|start| {
+                    edited
+                        .groups_named(b"bkmkend")
+                        .any(|end| end.open > start.close && edited.group_text(end).trim() == name)
+                });
+            if !paired {
+                return Err(Error::unsupported_source(
+                    "RTF bookmark lost a matching endpoint",
+                ));
+            }
+        }
+    }
+    Ok(bytes)
 }
 
 /// Where a paragraph's text starts in its segment: after its root-level
@@ -1612,14 +1709,19 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         if expected_status != right.status {
             return refuse("RTF field status does not match the staged change");
         }
-        if left.result != right.result || left.position != right.position {
+        if left.result != right.result
+            || left.position != right.position
+            || left.owner != right.owner
+            || left.range_end != right.range_end
+            || left.result_events != right.result_events
+        {
             return refuse("an RTF field changed its result or position");
         }
         let staged = marks.iter().find(|mark| matches!(mark,Mark::Hyperlink {field,..}|Mark::FieldInstruction {field,..} if *field==index));
         let matches = match staged {
             Some(Mark::Hyperlink { edits, .. }) => hyperlink::verify(left, right, edits),
             Some(Mark::FieldInstruction { instruction, .. }) => {
-                normalized(&right.instruction) == normalized(instruction)
+                right.instruction.trim() == instruction.trim()
             },
             _ => left.instruction == right.instruction && left.field_type == right.field_type,
         };
@@ -1628,12 +1730,18 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         }
     }
     // Bookmarks: renamed, removed and inserted as staged.
-    let mut expected: Vec<(String, usize)> = source
+    let mut expected: Vec<(String, usize, &str)> = source
         .model()
         .bookmarks()
         .bookmarks()
         .iter()
-        .map(|bookmark| (bookmark.name.to_string(), bookmark.position))
+        .map(|bookmark| {
+            (
+                bookmark.name.to_string(),
+                bookmark.position,
+                bookmark.content.as_ref(),
+            )
+        })
         .collect();
     let mut removed: Vec<usize> = Vec::new();
     let mut inserted: Vec<&str> = Vec::new();
@@ -1649,19 +1757,25 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             _ => {},
         }
     }
-    let kept: Vec<(String, usize)> = expected
+    let kept: Vec<(String, usize, &str)> = expected
         .into_iter()
         .enumerate()
         .filter(|(index, _)| !removed.contains(index))
         .map(|(_, entry)| entry)
         .collect();
-    let observed: Vec<(String, usize)> = candidate
+    let observed: Vec<(String, usize, &str)> = candidate
         .model()
         .bookmarks()
         .bookmarks()
         .iter()
         .filter(|bookmark| !inserted.contains(&bookmark.name.as_ref()))
-        .map(|bookmark| (bookmark.name.to_string(), bookmark.position))
+        .map(|bookmark| {
+            (
+                bookmark.name.to_string(),
+                bookmark.position,
+                bookmark.content.as_ref(),
+            )
+        })
         .collect();
     if kept != observed {
         return refuse("the RTF bookmarks do not read back as staged");
@@ -1702,7 +1816,14 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         && source.annotations().len() == candidate.annotations().len()
         && source.revisions().len() == candidate.revisions().len()
         && source.objects().len() == candidate.objects().len()
-        && source.opaque().len() == candidate.opaque().len()
+        && source
+            .opaque()
+            .iter()
+            .map(|node| (node.kind(), node.source()))
+            .eq(candidate
+                .opaque()
+                .iter()
+                .map(|node| (node.kind(), node.source())))
         && source.model().unknown_syntax_markers() == candidate.model().unknown_syntax_markers();
     if !same {
         return refuse("the RTF mark edit changed tables, drawings, notes or other content");

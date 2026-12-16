@@ -536,3 +536,69 @@ fn complete_unicode_replacements_do_not_discard_opaque_siblings() {
         assert_eq!(bytes(&source), input);
     }
 }
+
+#[test]
+fn skipped_destinations_cannot_supply_a_field_or_bookmark_endpoint() {
+    for prefix in [r"\u80?", r"\u80\'50", r"\u80\'3f", r"\u80P", "P"] {
+        let vendor = format!(
+            r"{{\*\vendor{{\b{{\field{{\*\fldinst {prefix}AGE}}{{\fldrslt Hidden}}}}{{\*\bkmkstart {prefix}AGE}}{{\*\bkmkend {prefix}AGE}}}}}}"
+        );
+        let start = r"{\*\bkmkstart PAGE}";
+        let end = r"{\*\bkmkend PAGE}";
+        let field = r"{\field{\*\fldinst PAGE}{\fldrslt Label}}";
+        let input =
+            format!(r"{{\rtf1\ansi\pard X{vendor}{start}A{vendor}B{end}Y{field}Z{field}\par}}");
+        let package = Package::parse(&input).unwrap();
+        for instruction in ["PAGE", "DATE"] {
+            let mut edit = package.edit();
+            edit.rename_bookmark(0, "NewName").unwrap();
+            edit.set_field_instruction(1, instruction).unwrap();
+            let after = edit.commit().unwrap().into_package();
+            let expected = format!(
+                r"{{\rtf1\ansi\pard X{vendor}{{\*\bkmkstart NewName}}A{vendor}B{{\*\bkmkend NewName}}Y{field}Z{{\field{{\*\fldinst {{ {instruction} }}}}{{\fldrslt Label}}}}\par}}"
+            );
+            assert_eq!(bytes(&after), expected);
+            let reopened = Package::parse(&expected).unwrap();
+            assert_eq!(
+                reopened.raw().bookmarks().get("NewName").unwrap().content,
+                "AB"
+            );
+            assert_eq!(reopened.fields()[0].instruction, "PAGE");
+            assert_eq!(reopened.fields()[1].instruction.trim(), instruction);
+        }
+    }
+}
+
+#[test]
+fn hidden_bookmark_end_does_not_close_a_visible_range_or_get_removed() {
+    let hidden = r"{\*\vendor{\*\bkmkend \u80?AGE}}";
+    let input =
+        format!(r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{hidden}B{{\*\bkmkend PAGE}}Y\par}}");
+    let package = Package::parse(&input).unwrap();
+    let mut edit = package.edit();
+    edit.remove_bookmark(0).unwrap();
+    assert_eq!(
+        bytes(edit.commit().unwrap().package()),
+        format!(r"{{\rtf1\ansi\pard XA{hidden}BY\par}}")
+    );
+}
+
+#[test]
+fn significant_instruction_spaces_survive_an_opaque_lookalike() {
+    let input = r#"{\rtf1\ansi\pard X{\*\vendor{\field{\*\fldinst HYPERLINK "a\u32?b"}{\fldrslt Hidden}}}{\field{\*\fldinst HYPERLINK "a b"}{\fldrslt Label}}Y\par}"#;
+    let file = Package::parse(input).unwrap();
+    let mut edit = file.edit();
+    edit.set_field_instruction(0, r#"HYPERLINK "a  b""#)
+        .unwrap();
+    let after = edit.commit().unwrap().into_package();
+    assert_one_splice(
+        input,
+        &bytes(&after),
+        r#"HYPERLINK "a b""#,
+        r#"{ HYPERLINK "a  b" }"#,
+    );
+    assert_eq!(
+        after.fields()[0].hyperlink().unwrap().external_target(),
+        Some("a  b")
+    );
+}
