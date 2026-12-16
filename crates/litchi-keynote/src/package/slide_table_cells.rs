@@ -86,6 +86,7 @@ impl<'source> SelectedSlideTableStorage<'source> {
     pub(crate) fn read_into<Budget, Sink, Resolve>(
         &self,
         resolve_tile: Resolve,
+        cache: Option<&mut wire_cells::TileCache<'source>>,
         budget: &mut Budget,
         sink: &mut Sink,
     ) -> Result<wire_cells::TableCellReadReport, Budget::Error>
@@ -94,13 +95,24 @@ impl<'source> SelectedSlideTableStorage<'source> {
         Sink: CellValueSink<Budget>,
         Resolve: FnMut(u64, &mut Budget) -> Result<Option<NativeMessages<'source>>, Budget::Error>,
     {
-        wire_cells::read_table_cells(
+        if cache.is_none() {
+            return wire_cells::read_table_cells(
+                self.dimensions(),
+                &self.limits,
+                self.tiles.iter().copied(),
+                resolve_tile,
+                budget,
+                sink,
+            );
+        }
+        wire_cells::read_table_cells_cached(
             self.dimensions(),
             &self.limits,
             self.tiles.iter().copied(),
             resolve_tile,
             budget,
             sink,
+            cache,
         )
     }
 }
@@ -134,7 +146,7 @@ fn select_storage<'source>(
 ) -> core::Result<SelectedSlideTableStorage<'source>> {
     let target = core::select_physical_table(package, slide, table, budget, usage)?;
     let payload = core::model_payload(package, &target)?;
-    let selected = table_storage(package, payload, budget)?;
+    let selected = table_storage(package, payload, budget, false)?;
     if selected.model().number_of_rows() != target.rows
         || selected.model().number_of_columns() != target.columns
     {
@@ -147,6 +159,7 @@ fn table_storage<'a>(
     package: &Package,
     payload: &'a [u8],
     budget: &mut core::Budget,
+    presentation: bool,
 ) -> core::Result<SelectedSlideTableStorage<'a>> {
     let options = budget.storage_codec_options(package)?;
     let mut routes = TileRoutes::default();
@@ -155,6 +168,12 @@ fn table_storage<'a>(
             .map_err(core::storage_failure)?;
     budget.storage_codec_report(report)?;
 
+    if presentation {
+        // The model catalog and the storage ownership walk each follow
+        // their own references. Both can use the validated cell snapshot.
+        budget.references(report.references())?;
+        budget.references(projection.store_references())?;
+    }
     let model = projection.model();
     let data_store = projection.data_store();
     let tile_options = budget.storage_codec_options(package)?;
@@ -188,8 +207,16 @@ fn table_storage<'a>(
         return Err(core::Error::InvalidSource);
     }
     for tile in &routes.values {
-        let _ = core::locate_object(package, tile.object_id())?;
-        core::ensure_unique_identity(package, tile.object_id(), budget)?;
+        if presentation {
+            // The package index has already established unique ownership.
+            budget.work(1)?;
+            package
+                .object(tile.object_id())
+                .ok_or(core::Error::InvalidSource)?;
+        } else {
+            let _ = core::locate_object(package, tile.object_id())?;
+            core::ensure_unique_identity(package, tile.object_id(), budget)?;
+        }
     }
     budget.allocations(routes.values.len())?;
     budget.retained(
@@ -604,6 +631,10 @@ impl TableCellReadBudget for ReadBudget<'_> {
         let bytes = amount
             .checked_mul(size_of::<u32>())
             .ok_or(Error::InvalidSource)?;
+        self.budget.retained(bytes).map_err(map_core_error)
+    }
+
+    fn charge_tile_cache(&mut self, bytes: usize) -> Result<(), Self::Error> {
         self.budget.retained(bytes).map_err(map_core_error)
     }
 
@@ -1809,14 +1840,15 @@ impl Package {
             core::SlideMetadata::Discovery,
         )
         .map_err(map_core_error)?;
-        self.read_table(&selected, &mut budget, &mut None)
+        self.read_table(&selected, &mut budget, &mut None, None)
     }
 
-    fn read_table(
+    fn read_table<'source>(
         &self,
-        selected: &SelectedSlideTableStorage<'_>,
-        budget: &mut ReadBudget<'_>,
+        selected: &SelectedSlideTableStorage<'source>,
+        budget: &mut ReadBudget<'source>,
         formula_names: &mut Option<FormulaNameResolver>,
+        cache: Option<&mut wire_cells::TileCache<'source>>,
     ) -> Result<TableRead, Error> {
         let sidecars = read_sidecars(selected.data_store(), budget)?;
         if formula_names.is_none()
@@ -1839,6 +1871,7 @@ impl Package {
                     .messages(object_id, wire_cells::TILE_MESSAGE_KIND)
                     .map(Some)
             },
+            cache,
             budget,
             &mut sink,
         )?;
@@ -1873,34 +1906,42 @@ fn render_tables<'a>(
     routes: &[(u64, u64)],
     budget: &mut ReadBudget<'a>,
 ) -> Result<HashMap<u64, String>, Error> {
-    let rooted = core::rooted_tables(
-        package,
-        &budget.selected_messages,
-        &mut budget.budget,
-        routes,
-        true,
-    )
-    .map_err(map_core_error)?;
+    let rooted =
+        core::rooted_tables(package, &mut budget.budget, routes, true).map_err(map_core_error)?;
+    let mut roles = HashMap::new();
     let routes: Vec<_> = rooted
         .iter()
-        .map(|t| (t.table_info_identifier, t.model_identifier))
+        .map(|t| (t.table_info_identifier, t.model))
         .collect();
     let mut names = Some(FormulaNameResolver::from_catalog(package, budget, rooted)?);
     let mut tables = HashMap::new();
     let mut remaining = package.semantic_limits().max_text_bytes();
     let mut cells = 0usize;
+    let mut cache = (routes.len() > 1).then(wire_cells::TileCache::default);
     for (id, model) in routes {
-        let Some(model) = model else {
+        let Some((model, slot)) = model else {
             tables.insert(id, String::new());
             continue;
         };
         let object = package.object(model).ok_or(Error::InvalidSource)?;
-        let payload = super::unique_payload(&object.messages, &[6_001], "Keynote table model")
-            .map_err(|_| Error::InvalidSource)?;
+        let payload = &object.messages.get(slot).ok_or(Error::InvalidSource)?.data;
         let selected =
-            table_storage(package, payload, &mut budget.budget).map_err(map_core_error)?;
+            table_storage(package, payload, &mut budget.budget, true).map_err(map_core_error)?;
+        core::validate_storage_routes::<false>(
+            package,
+            &mut core::StorageChecks {
+                messages: &budget.selected_messages,
+                roles: &mut roles,
+            },
+            model,
+            slot,
+            selected.data_store(),
+            core::SlideMetadata::Discovery,
+            &mut budget.budget,
+        )
+        .map_err(map_core_error)?;
         budget.materialized_cells = 0;
-        let read = package.read_table(&selected, budget, &mut names)?;
+        let read = package.read_table(&selected, budget, &mut names, cache.as_mut())?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
         let text = read.table().display_text(remaining).ok_or_else(|| {
@@ -2469,6 +2510,50 @@ mod tests {
         assert_eq!(names.len(), 1);
         assert_eq!(names[0].name.as_ref(), "Table 1");
         assert_ne!(names[0].table_info_identifier, 0);
+    }
+
+    #[test]
+    fn presentation_checks_the_same_storage_edges_without_retaining_edit_routes() {
+        let source =
+            include_bytes!("../../../../test-data/iwork/keynote/slide-table-read-native.key");
+        let package = Package::from_bytes(source).expect("native Keynote table fixture");
+        let mut budget = ReadBudget::new(&package).expect("read budget");
+        let names = core::rooted_table_name_catalog(&package, &mut budget.budget).unwrap();
+        let (model, slot) = names[0].model.unwrap();
+        let payload = &package.object(model).unwrap().messages[slot].data;
+        let selected = table_storage(&package, payload, &mut budget.budget, true).unwrap();
+        let mut roles = HashMap::new();
+        let mut checks = core::StorageChecks {
+            messages: &budget.selected_messages,
+            roles: &mut roles,
+        };
+        let routes = core::validate_storage_routes::<true>(
+            &package,
+            &mut checks,
+            model,
+            slot,
+            selected.data_store(),
+            core::SlideMetadata::Discovery,
+            &mut budget.budget,
+        )
+        .unwrap();
+        assert!(!routes.is_empty());
+        let expected = checks.roles.clone();
+        checks.roles.clear();
+        for _ in 0..2 {
+            let routes = core::validate_storage_routes::<false>(
+                &package,
+                &mut checks,
+                model,
+                slot,
+                selected.data_store(),
+                core::SlideMetadata::Discovery,
+                &mut budget.budget,
+            )
+            .unwrap();
+            assert!(routes.is_empty());
+            assert_eq!(*checks.roles, expected);
+        }
     }
 
     #[test]

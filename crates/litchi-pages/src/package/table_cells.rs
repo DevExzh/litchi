@@ -192,6 +192,16 @@ impl<'source> SelectedBodyTableStorage<'source> {
         Resolve: FnMut(u64, &mut Budget) -> Result<Option<NativeMessages<'source>>, Budget::Error>,
     {
         let tile_references = self.tiles.iter().copied();
+        if cache.is_none() {
+            return wire_cells::read_table_cells(
+                self.dimensions(),
+                &self.limits,
+                tile_references,
+                resolve_tile,
+                budget,
+                sink,
+            );
+        }
         wire_cells::read_table_cells_cached(
             self.dimensions(),
             &self.limits,

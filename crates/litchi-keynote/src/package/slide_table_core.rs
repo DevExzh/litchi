@@ -1315,7 +1315,7 @@ pub(crate) struct Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootedTableName {
     pub(crate) table_info_identifier: u64,
-    pub(super) model_identifier: Option<u64>,
+    pub(super) model: Option<(u64, usize)>,
     pub(crate) name: Box<str>,
 }
 
@@ -1394,7 +1394,7 @@ pub(crate) fn rooted_table_name_catalog(
             routes.push((record.slide_identifier, table_info_identifier));
         }
     }
-    rooted_tables(package, &Default::default(), budget, &routes, false)
+    rooted_tables(package, budget, &routes, false)
 }
 
 // A TileStorage envelope may carry optional settings without any tiles.
@@ -1439,17 +1439,12 @@ fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<b
 
 // Full-show reads already resolved both slide lists and every group in
 // the semantic walk. Reuse those routes instead of walking the graph again.
-pub(super) fn rooted_tables<'a>(
-    package: &'a Package,
-    messages: &litchi_iwa_core::archive::MessageIndex<'a>,
+pub(super) fn rooted_tables(
+    package: &Package,
     budget: &mut Budget,
     routes: &[(u64, u64)],
     read_cells: bool,
 ) -> Result<Vec<RootedTableName>> {
-    let mut checked = StorageChecks {
-        messages,
-        roles: HashMap::new(),
-    };
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
     let mut seen_models = HashSet::new();
@@ -1496,22 +1491,12 @@ pub(super) fn rooted_tables<'a>(
         if read_cells && !seen_models.insert(model_identifier) {
             return Err(Error::InvalidSource);
         }
-        if empty {
+        if read_cells {
             validate_storage_declarations(
                 package,
                 model_object,
                 model_message_index,
                 model_payload,
-                budget,
-            )?;
-        } else if read_cells {
-            validate_model_storage(
-                package,
-                &mut checked,
-                model_identifier,
-                model_message_index,
-                model_payload,
-                SlideMetadata::Discovery,
                 budget,
             )?;
         }
@@ -1542,7 +1527,7 @@ pub(super) fn rooted_tables<'a>(
         names.try_reserve(1).map_err(|_| Error::Allocation(1))?;
         names.push(RootedTableName {
             table_info_identifier,
-            model_identifier: (!empty).then_some(model_identifier),
+            model: (!empty).then_some((model_identifier, model_message_index)),
             name: owned_name.into_boxed_str(),
         });
     }
@@ -1791,7 +1776,7 @@ fn select_table_after_inventory(
         package,
         &mut StorageChecks {
             messages: &Default::default(),
-            roles: HashMap::new(),
+            roles: &mut HashMap::new(),
         },
         model.identifier,
         model_message_index,
@@ -6749,9 +6734,9 @@ fn check_storage_edge(
 
 // A native sidecar may be shared by many models. Validate every physical
 // message header once, but check the requested role on every edge.
-struct StorageChecks<'index, 'source> {
-    messages: &'index litchi_iwa_core::archive::MessageIndex<'source>,
-    roles: HashMap<u64, bool>,
+pub(super) struct StorageChecks<'index, 'source> {
+    pub(super) messages: &'index litchi_iwa_core::archive::MessageIndex<'source>,
+    pub(super) roles: &'index mut HashMap<u64, bool>,
 }
 
 fn validate_model_storage<'a>(
@@ -6780,6 +6765,26 @@ fn validate_model_storage<'a>(
     .map_err(storage_failure)?;
     budget.storage_codec_report(store_report)?;
 
+    validate_storage_routes::<true>(
+        package,
+        checked,
+        model_identifier,
+        model_message_index,
+        store,
+        usage,
+        budget,
+    )
+}
+
+pub(super) fn validate_storage_routes<'a, const RETAIN: bool>(
+    package: &'a Package,
+    checked: &mut StorageChecks<'_, 'a>,
+    model_identifier: u64,
+    model_message_index: usize,
+    store: table_dimension_codec::DataStoreSnapshot<'_>,
+    usage: SlideMetadata,
+    budget: &mut Budget,
+) -> Result<Vec<StorageRoute>> {
     let row_limits = budget.residual(package)?;
     let row_view = WireView::parse(store.row_headers(), row_limits).map_err(|_| Error::Wire)?;
     let row_reference_count = row_view
@@ -6818,16 +6823,21 @@ fn validate_model_storage<'a>(
         .len()
         .checked_add(5)
         .ok_or(Error::InvalidSource)?;
-    budget.allocations(route_count.checked_mul(2).ok_or(Error::InvalidSource)?)?;
-    budget.retained(
-        route_count
-            .checked_mul(size_of::<StorageRoute>())
-            .ok_or(Error::InvalidSource)?,
-    )?;
+    // The focused operation needs physical routes for package metadata.
+    // A full presentation only needs the proof of each storage edge.
     let mut routes = Vec::new();
-    routes
-        .try_reserve_exact(route_count)
-        .map_err(|_| Error::Allocation(route_count))?;
+    budget.allocations(route_count)?;
+    if RETAIN {
+        budget.allocations(route_count)?;
+        budget.retained(
+            route_count
+                .checked_mul(size_of::<StorageRoute>())
+                .ok_or(Error::InvalidSource)?,
+        )?;
+        routes
+            .try_reserve_exact(route_count)
+            .map_err(|_| Error::Allocation(route_count))?;
+    }
     let mut seen = HashMap::new();
     seen.try_reserve(route_count)
         .map_err(|_| Error::Allocation(route_count))?;
@@ -6835,12 +6845,17 @@ fn validate_model_storage<'a>(
         if identifier == 0 || seen.insert(identifier, kind).is_some() {
             return Err(Error::UnsupportedDependency);
         }
-        let location = locate_object(package, identifier)?;
-        if let Some(&bucket) = checked.roles.get(&identifier) {
+        let bucket = checked.roles.get(&identifier).copied();
+        if let Some(bucket) = bucket {
             if bucket != kind.is_bucket() {
                 return Err(Error::UnsupportedDependency);
             }
-        } else {
+            if !RETAIN {
+                return Ok(());
+            }
+        }
+        let location = locate_object(package, identifier)?;
+        if bucket.is_none() {
             if usage == SlideMetadata::EditTarget {
                 ensure_unique_identity(package, identifier, budget)?;
             } else {
@@ -6892,7 +6907,9 @@ fn validate_model_storage<'a>(
                 .map_err(|_| Error::Allocation(1))?;
             checked.roles.insert(identifier, kind.is_bucket());
         }
-        routes.push(StorageRoute { location, kind });
+        if RETAIN {
+            routes.push(StorageRoute { location, kind });
+        }
         Ok(())
     };
     for identifier in rows.identifiers {
