@@ -392,9 +392,147 @@ impl Marker<'_> {
     }
 }
 
+/// Writer materializes legacy form fields as named ranges. Their names
+/// share the bookmark namespace, but have no body bookmark ordinal.
+struct Form {
+    end: usize,
+    explicit: Option<Name>,
+    legacy: Option<Name>,
+}
+
+impl Form {
+    fn from_instruction(source: &Source<'_>, group: &Group) -> Option<Self> {
+        // Formatting can split the keyword. Skip ignorable groups before
+        // it and stop before the (potentially very large) field data.
+        let mut code = String::new();
+        let mut hidden = 0usize;
+        let range = group.open + 1..group.close;
+        for (token, span) in source
+            .tokens
+            .get(range.clone())?
+            .iter()
+            .zip(source.spans.get(range)?)
+        {
+            match token {
+                Token::OpenBrace
+                    if hidden != 0
+                        || source
+                            .bytes()
+                            .get(span.end..)?
+                            .trim_ascii_start()
+                            .starts_with(br"\*") =>
+                {
+                    hidden += 1
+                },
+                Token::CloseBrace => hidden = hidden.saturating_sub(1),
+                _ if hidden != 0 => continue,
+                Token::Text(text) => {
+                    let visible = source.fallbacks.visible_text(span, text);
+                    let word = if code.is_empty() {
+                        visible.trim_start()
+                    } else {
+                        visible
+                    };
+                    code.extend(word.chars().take("FORMDROPDOWN".len() - code.len()));
+                },
+                Token::Control(ControlWord::Unicode(unit)) => {
+                    code.push(char::from_u32(*unit as u32)?)
+                },
+                _ => continue,
+            }
+            if code.len() >= "FORMDROPDOWN".len() || code.contains(char::is_whitespace) {
+                break;
+            }
+        }
+        code.make_ascii_uppercase();
+        ["FORMTEXT", "FORMCHECKBOX", "FORMDROPDOWN"]
+            .iter()
+            .any(|kind| code.starts_with(kind))
+            .then_some(Self {
+                end: group.close,
+                explicit: None,
+                legacy: None,
+            })
+    }
+
+    fn matches(&self, replacement: &str) -> bool {
+        self.explicit
+            .as_ref()
+            .or(self.legacy.as_ref())
+            .map_or(replacement == "Bookmark", |name| name.matches(replacement))
+    }
+
+    /// A legacy datafield has an eight-byte header and a counted byte
+    /// string for the name. Never buffer the remainder of the payload.
+    fn data_name(
+        source: &Source<'_>,
+        group: &Group,
+        state: MarkerState,
+        package: &super::Package,
+    ) -> Result<Option<Name>, Error> {
+        const LIMIT: usize = 9 + u8::MAX as usize;
+        let mut header = Vec::new();
+        let mut high: Option<u8> = None;
+        let tokens = source
+            .tokens
+            .get(group.open + 1..group.close)
+            .ok_or_else(uncertain)?;
+        'payload: for token in tokens {
+            match token {
+                Token::Binary(bin) => {
+                    header.extend(bin.iter().take(LIMIT - header.len()).copied());
+                    if header.len() == LIMIT {
+                        break;
+                    }
+                },
+                Token::Text(text) => {
+                    for byte in text.bytes().filter(|byte| !byte.is_ascii_whitespace()) {
+                        let digit = char::from(byte).to_digit(16).ok_or_else(uncertain)? as u8;
+                        if let Some(first) = high.take() {
+                            header.push(first | digit);
+                            if header.len() == LIMIT {
+                                break 'payload;
+                            }
+                        } else {
+                            high = Some(digit << 4);
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        let Some((&length, rest)) = header.get(8..).and_then(<[u8]>::split_first) else {
+            return Ok(None);
+        };
+        if length == 0 {
+            return Ok(None);
+        }
+        let raw = rest.get(..usize::from(length)).ok_or_else(uncertain)?;
+        let text = raw.iter().copied().map(char::from).collect::<String>();
+        let font = state
+            .font
+            .and_then(|id| package.model().font_table().get(id));
+        Ok(Some(Name {
+            document: state
+                .page
+                .decode_source_run(&text, None)
+                .map_err(|_| uncertain())?,
+            formatted: state
+                .page
+                .decode_source_run(&text, font)
+                .map_err(|_| uncertain())?,
+            document_suffix: None,
+            formatted_suffix: None,
+        }))
+    }
+}
+
 /// The native reader closes unterminated bookmarks at EOF. Preserve the
 /// actual sequence of markers independently of those synthetic ends.
-pub(super) struct Markers<'a>(Vec<Marker<'a>>);
+pub(super) struct Markers<'a> {
+    events: Vec<Marker<'a>>,
+    forms: Vec<Form>,
+}
 
 impl<'a> Markers<'a> {
     pub(super) fn collect(source: &'a Source<'_>, package: &super::Package) -> Result<Self, Error> {
@@ -407,6 +545,11 @@ impl<'a> Markers<'a> {
                 let parent = scopes.last().copied().unwrap_or(NameScope::Imported);
                 scopes.push(parent.child(group));
                 let word = group.word.as_slice();
+                if parent == NameScope::Imported
+                    && matches!(word, b"fldinst" | b"ffname" | b"datafield")
+                {
+                    return true;
+                }
                 if !group.starred || !matches!(word, b"bkmkstart" | b"bkmkend") {
                     return false;
                 }
@@ -428,34 +571,57 @@ impl<'a> Markers<'a> {
         let mut encoding = Some(MarkerState::default());
         let mut stack = Vec::new();
         let mut markers = Vec::new();
+        let mut forms: Vec<Form> = Vec::new();
         for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
             let Some(&group) = groups.peek() else { break };
             if i == group.open {
-                let state = encoding.ok_or_else(uncertain)?;
-                let in_cell =
-                    group.scope == MarkScope::Instruction && state.field_in_table == Some(true);
-                let name = Name::decode(source, package, group, state)?;
-                // Empty destinations have no event. A table field's marker
-                // can be visible to another reader without a body ordinal.
-                if name.document_suffix.is_some() || !name.document.is_empty() {
-                    let undecoded = if name.partial() {
-                        Some(
-                            source
-                                .input
-                                .get(group.range.clone())
-                                .ok_or_else(uncertain)?,
-                        )
-                    } else {
-                        None
-                    };
-                    markers.push(Marker {
-                        undecoded,
-                        group,
-                        name,
-                        projected: group.visible() && !in_cell,
-                        in_table: state.in_table,
-                        replacement: Replacement::Original,
-                    });
+                match group.word.as_slice() {
+                    b"fldinst" => {
+                        if let Some(form) = Form::from_instruction(source, group) {
+                            forms.push(form);
+                        }
+                    },
+                    b"ffname" | b"datafield" => {
+                        if let Some(form) = forms.iter_mut().rev().find(|form| i < form.end) {
+                            let state = encoding.ok_or_else(uncertain)?;
+                            if group.word == b"ffname" {
+                                let name = Name::decode(source, package, group, state)?;
+                                if !name.document.is_empty() || name.partial() {
+                                    form.explicit = Some(name);
+                                }
+                            } else {
+                                form.legacy = Form::data_name(source, group, state, package)?;
+                            }
+                        }
+                    },
+                    _ => {
+                        let state = encoding.ok_or_else(uncertain)?;
+                        let in_cell = group.scope == MarkScope::Instruction
+                            && state.field_in_table == Some(true);
+                        let name = Name::decode(source, package, group, state)?;
+                        // Empty destinations have no event. A table field's marker
+                        // can be visible to another reader without a body ordinal.
+                        if name.document_suffix.is_some() || !name.document.is_empty() {
+                            let undecoded = if name.partial() {
+                                Some(
+                                    source
+                                        .input
+                                        .get(group.range.clone())
+                                        .ok_or_else(uncertain)?,
+                                )
+                            } else {
+                                None
+                            };
+                            markers.push(Marker {
+                                undecoded,
+                                group,
+                                name,
+                                projected: group.visible() && !in_cell,
+                                in_table: state.in_table,
+                                replacement: Replacement::Original,
+                            });
+                        }
+                    },
                 }
                 groups.next();
             }
@@ -468,7 +634,10 @@ impl<'a> Markers<'a> {
                 _ => {},
             }
         }
-        Ok(Self(markers))
+        Ok(Self {
+            events: markers,
+            forms,
+        })
     }
 
     pub(super) fn locate(
@@ -479,7 +648,7 @@ impl<'a> Markers<'a> {
         replacement: Option<&'a str>,
     ) -> Result<(&'a Group, Option<&'a Group>), Error> {
         let mut starts = self
-            .0
+            .events
             .iter()
             .enumerate()
             .filter(|(_, m)| m.start() && m.projected);
@@ -501,13 +670,13 @@ impl<'a> Markers<'a> {
             return Err(uncertain());
         }
         let at = selected.ok_or_else(uncertain)?;
-        let target = self.0.get(at).ok_or_else(uncertain)?;
+        let target = self.events.get(at).ok_or_else(uncertain)?;
         let mut open = None;
         let mut end = None;
         let mut unmatched = false;
         let mut overlap = false;
         let mut other = std::collections::BTreeMap::<&str, Vec<usize>>::new();
-        for (i, marker) in self.0.iter().enumerate() {
+        for (i, marker) in self.events.iter().enumerate() {
             if marker.name.partial() {
                 if (i > at && end.is_none())
                     || marker.name.matches(&target.name.document)
@@ -580,7 +749,7 @@ impl<'a> Markers<'a> {
         // markers at a cell boundary. A rename needs a unique physical pair.
         if replacement.is_some() {
             let close = end.ok_or_else(uncertain)?;
-            if overlap && (target.in_table || self.0.get(close).is_some_and(|m| m.in_table))
+            if overlap && (target.in_table || self.events.get(close).is_some_and(|m| m.in_table))
                 || other
                     .values()
                     .flatten()
@@ -599,12 +768,33 @@ impl<'a> Markers<'a> {
             return Err(uncertain());
         }
         let mut select = |i: usize| -> Result<&'a Group, Error> {
-            let marker = self.0.get_mut(i).ok_or_else(uncertain)?;
+            let marker = self.events.get_mut(i).ok_or_else(uncertain)?;
             source.check_destination_payload(marker.group)?;
             marker.replacement = replacement.map_or(Replacement::Remove, Replacement::Rename);
             Ok(marker.group)
         };
         Ok((select(at)?, end.map(select).transpose()?))
+    }
+
+    /// Writer assigns a numbered copy when importing two ranges with
+    /// the same name. The generated spelling also belongs to a neighbor.
+    fn reserved(&self, name: &str) -> bool {
+        if self.forms.iter().any(|form| form.matches(name)) {
+            return true;
+        }
+        let Some((stem, number)) = name.rsplit_once("_Copy_") else {
+            return false;
+        };
+        let Ok(index) = number.parse::<usize>() else {
+            return false;
+        };
+        let markers = self
+            .events
+            .iter()
+            .filter(|m| m.start() && m.name.matches(stem))
+            .count();
+        let forms = self.forms.iter().filter(|form| form.matches(stem)).count();
+        index != 0 && index < markers + forms
     }
 
     pub(super) fn verify(
@@ -620,8 +810,13 @@ impl<'a> Markers<'a> {
             if let super::Mark::BookmarkName { name, .. }
             | super::Mark::InsertBookmark { name, .. } = mark
             {
+                if actual.reserved(name) {
+                    return Err(Error::unsupported_source(
+                        "another imported RTF range uses this bookmark name",
+                    ));
+                }
                 let mut hits = actual
-                    .0
+                    .events
                     .iter()
                     .filter(|m| m.start() && m.name.matches(name));
                 if !hits.next().is_some_and(|m| {
@@ -632,7 +827,7 @@ impl<'a> Markers<'a> {
                 }
             }
         }
-        let expected = self.0.iter().filter_map(|marker| {
+        let expected = self.events.iter().filter_map(|marker| {
             let (document, formatted) = match marker.replacement {
                 Replacement::Original => (
                     marker.name.document.as_str(),
@@ -643,7 +838,7 @@ impl<'a> Markers<'a> {
             };
             Some((marker.start(), document, formatted, marker.undecoded))
         });
-        let observed = actual.0.iter().filter(|marker| {
+        let observed = actual.events.iter().filter(|marker| {
             !marks.iter().any(|mark| {
                 matches!(mark, super::Mark::InsertBookmark { name, .. } if !marker.name.partial() && name == &marker.name.document)
             })

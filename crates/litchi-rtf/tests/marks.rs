@@ -1208,3 +1208,39 @@ fn distinct_interleaved_ranges_keep_their_original_name_and_endpoint_order() {
         assert_eq!(bytes(result.package()), input.replace(old, "Next"));
     }
 }
+
+#[test]
+fn form_field_names_share_the_imported_bookmark_namespace() {
+    let target = r"{\*\bkmkstart O\u110?e}Text{\*\bkmkend O\u110?e}";
+    let data = r"{\*\datafield 66800000000000000944726f70646f776e31000000000000000000000000000c000300030000000a00060008000a00017801760164}";
+    let field =
+        r"{\*\formfield{\fftype2\ffhaslistbox{\*\ffname Dropd\u111?wn1}{\*\ffl x}{\*\ffl v}}}";
+    for (extra, name) in [(field, "Dropdown1"), (data, "Dropdown1"), ("", "Bookmark")] {
+        let form = format!(r"{{\field\fldpriv{{\*\fldinst FORMDROPDOWN {extra}}}{{\fldrslt }}}}");
+        for body in [format!("{form}{target}"), format!("{target}{form}")] {
+            let input = format!(r"{{\rtf1\ansi\pard A{body}B\par}}");
+            let package = Package::parse(&input).unwrap();
+            let mut edit = package.edit();
+            edit.rename_bookmark(0, name).unwrap();
+            assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{input}");
+            let mut edit = package.edit();
+            edit.rename_bookmark(0, "Free").unwrap();
+            assert_eq!(
+                bytes(edit.commit().unwrap().package()),
+                input.replace(r"O\u110?e", "Free")
+            );
+        }
+    }
+}
+
+#[test]
+fn automatically_numbered_form_names_are_already_reserved() {
+    let form = r"{\field\fldpriv{\*\fldinst FORMDROPDOWN }{\fldrslt }}";
+    let input =
+        format!(r"{{\rtf1\ansi\pard {form}A{form}B{{\*\bkmkstart Mark}}X{{\*\bkmkend Mark}}\par}}");
+    let doc = Package::parse(&input).unwrap();
+    let mut edit = doc.edit();
+    edit.rename_bookmark(0, "Bookmark_Copy_1").unwrap();
+    assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+    assert_eq!(bytes(&doc), input);
+}
