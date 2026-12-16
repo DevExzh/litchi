@@ -123,15 +123,33 @@ fn table_width(text: &str) -> Option<direct::Width> {
     (n >= 0).then_some(direct::Width::Twips(direct::Twips(n)))
 }
 
-/// Authored dimensions and alternative text can exceed the write domain.
-pub(crate) fn replayable_table_property(key: &str, value: &crate::PropValue<'_>) -> bool {
-    match key {
-        "caption" | "description" => value
+/// A dump replays on the default template. Only body attributes go through
+/// its block reader. A style definition can carry the same keys in a
+/// separate part with its own limits.
+pub(crate) fn replayable_property(
+    element: crate::vocab::ElementKind,
+    key: &str,
+    value: &crate::PropValue<'_>,
+) -> bool {
+    use crate::vocab::ElementKind::{Hyperlink, Paragraph, Run, Table};
+    let attribute = || {
+        value
             .as_text()
-            .is_some_and(|s| direct::validate_attribute_size(s).is_ok()),
-        "width" => value.as_text().and_then(table_width).is_some(),
-        "indent" => matches!(value, crate::PropValue::Int(_)),
-        "cellSpacing" => matches!(value, crate::PropValue::Int(0..)),
+            .is_some_and(|s| direct::validate_attribute_size(s).is_ok())
+    };
+    match (element, key) {
+        (
+            Run | Paragraph | Hyperlink,
+            "font" | "font.ascii" | "font.hAnsi" | "font.latin" | "font.ea" | "font.cs"
+            | "lang.latin" | "lang.ea" | "lang.cs",
+        ) => value.as_text().is_some_and(|s| !s.is_empty()) && attribute(),
+        (Hyperlink, "tooltip") | (Table, "caption" | "description") => attribute(),
+        (Table, "style") => value.as_text().is_some_and(|s| {
+            !s.is_empty() && s.len() <= litchi_docx::document::NewTable::MAX_STYLE_BYTES
+        }),
+        (Table, "width") => value.as_text().and_then(table_width).is_some(),
+        (Table, "indent") => matches!(value, crate::PropValue::Int(_)),
+        (Table, "cellSpacing") => matches!(value, crate::PropValue::Int(0..)),
         _ => true,
     }
 }

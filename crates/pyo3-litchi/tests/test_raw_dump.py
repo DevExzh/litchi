@@ -93,6 +93,36 @@ class DumpTests(unittest.TestCase):
             replay = blank.batch(source.dump()).file
             self.assertIn("Retained", L.open_bytes(replay.to_bytes()).text())
 
+    def test_strict_docx_dump_checks_the_replay_template_for_run_attributes(self) -> None:
+        # A bare document keeps the four-byte tab reference. Replaying the
+        # same value onto the default template expands that reference by one.
+        blank = L.create(FileFormat.Docx)
+        data = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(blank.to_bytes())) as src, zipfile.ZipFile(data, "w") as dst:
+            for name in src.namelist():
+                part = src.read(name)
+                if name == "word/document.xml":
+                    part = (
+                        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                        b'<w:body><w:p><w:r><w:t>Retained</w:t></w:r></w:p></w:body></w:document>'
+                    )
+                dst.writestr(name, part)
+        path = "/body/p[1]/r[1]"
+        value = "x" * 1_048_571 + "\tZ"
+        for key in ("font.ascii", "lang.latin"):
+            source = L.open_bytes(data.getvalue()).set(path, {key: value, "bold": True})
+            saved = L.open_bytes(source.to_bytes())
+            self.assertEqual(saved.get(path)["format"][key], value)
+            with self.assertRaises(L.LitchiError) as raised:
+                saved.dump(strict=True)
+            self.assertEqual(raised.exception.code, ErrorCode.UnsupportedProperty)
+            replay = blank.batch(saved.dump()).file
+            reopened = L.open_bytes(replay.to_bytes())
+            self.assertEqual(reopened.text(), "Retained")
+            formatting = reopened.get(path)["format"]
+            self.assertNotIn(key, formatting)
+            self.assertTrue(formatting["bold"])
+
     def test_strict_and_refused(self) -> None:
         with self.assertRaises(L.UnsupportedError) as raised:
             L.create(FileFormat.Odg).dump()

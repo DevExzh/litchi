@@ -2922,6 +2922,67 @@ fn block_attributes_do_not_restrict_style_and_numbering_parts() {
 }
 
 #[test]
+fn block_attributes_dump_warns_by_run_key_and_keeps_other_properties() {
+    let quotes = "\"".repeat(174_763);
+    for (markup, key) in [
+        ("rFonts w:ascii", "font.ascii"),
+        ("rFonts w:hAnsi", "font.hAnsi"),
+        ("rFonts w:eastAsia", "font.ea"),
+        ("rFonts w:cs", "font.cs"),
+        ("lang w:val", "lang.latin"),
+        ("lang w:eastAsia", "lang.ea"),
+        ("lang w:bidi", "lang.cs"),
+    ] {
+        let xml = XML.replace(
+            "<w:t>FIRST_PRIVATE",
+            &format!("<w:rPr><w:{markup}='{quotes}'/><w:b/></w:rPr><w:t>FIRST_PRIVATE"),
+        );
+        let source = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.warnings().len(), 1, "{key}");
+        assert_eq!(dump.warnings()[0].property_wire(), Some(key));
+        let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let saved = litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap();
+        let path = "/body/p[1]/r[1]";
+        assert!(layout_value(&saved, path, key).is_none());
+        assert_eq!(layout_value(&saved, path, "bold").as_deref(), Some("true"));
+        assert_eq!(source.text().unwrap(), saved.text().unwrap());
+    }
+}
+
+#[test]
+fn block_attributes_dump_table_style_limit_is_in_utf8_bytes() {
+    for (style, allowed) in [("é".repeat(126) + "x", true), ("é".repeat(127), false)] {
+        let table = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="{style}"/></w:tblPr><w:tblGrid/><w:tr><w:tc><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        );
+        let source =
+            litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap();
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.warnings().is_empty(), allowed);
+        if !allowed {
+            assert_eq!(dump.warnings().len(), 1);
+            assert_eq!(dump.warnings()[0].property_wire(), Some("style"));
+        }
+        let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let saved = litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            layout_value(&saved, TABLE_PATH, "style").as_deref(),
+            allowed.then_some(style.as_str())
+        );
+        assert_eq!(source.text().unwrap(), saved.text().unwrap());
+    }
+}
+
+#[test]
 fn block_attributes_refuse_unreadable_link_picture_and_simple_field_edits() {
     use litchi_ops::Key;
     const IMAGE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";

@@ -441,12 +441,15 @@ impl Out {
                 },
             };
             #[cfg(feature = "docx")]
-            if self.format == FileFormat::Docx && element == ElementKind::Table {
+            if self.format == FileFormat::Docx {
                 // The table add already supplies automatic width.
-                if key == "width" && value.as_text() == Some("auto") {
+                if element == ElementKind::Table
+                    && key == "width"
+                    && value.as_text() == Some("auto")
+                {
                     continue;
                 }
-                if !crate::format::docx::setters::replayable_table_property(key, &value) {
+                if !crate::format::docx::setters::replayable_property(element, key, &value) {
                     dropped.push(key);
                     continue;
                 }
