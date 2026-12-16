@@ -605,13 +605,18 @@ impl Iwork {
 
     /// Every item in document order, with its place: each item followed by
     /// the items of the part holding its children, then every part's
-    /// deferred items (Keynote character runs), part by part.
-    pub(crate) fn ordered(&self) -> Vec<(At, &Item)> {
-        self.expand_all();
+    /// deferred items (Keynote character runs), part by part, if requested.
+    pub(crate) fn ordered(&self, include_runs: bool) -> Vec<(At, &Item)> {
+        if include_runs || self.format() != litchi_core::FileFormat::Keynote {
+            self.expand_all();
+        }
         let tree = self.tree();
         let mut items = Vec::with_capacity(tree.len());
         for (index, item) in (0_u32..).zip(tree.items()) {
             self.push_ordered(At::new(0, index), item, &mut items);
+        }
+        if !include_runs {
+            return items;
         }
         #[cfg(feature = "keynote")]
         for (part, built) in (1_u32..).zip(self.built().parts.iter()) {
@@ -841,7 +846,7 @@ mod tests {
         // A cell builds the table once.
         assert_eq!(
             text(&file, "/slide[1]/table[1]/tr[1]/tc[1]").as_deref(),
-            Some("\"Buffa discovery\n\"")
+            Some("Buffa discovery\n")
         );
         assert_eq!(states(&file), ["slides 0/1", "slide tables 1/1"]);
         let node = file.get("/slide[1]/table[1]").expect("table");
@@ -860,13 +865,17 @@ mod tests {
             text(&edited, "/slide[1]/table[1]/tr[2]/tc[3]").as_deref(),
             Some("Q3")
         );
-        // A view completes the table.
+        // Text reads cells, but the text already held by a shape need not
+        // be materialized a second time as individual character runs.
         let fresh = open("keynote/table-discovery.key");
+        let text = fresh.view(crate::view::Mode::Text).expect("text");
+        assert_eq!(states(&fresh), ["slides 1/1+layouts", "slide tables 1/1"]);
         fresh.view(crate::view::Mode::Outline).expect("outline");
         assert_eq!(
             states(&fresh),
             ["slides 1/1+layouts", "slide+runs tables 1/1"]
         );
+        assert_eq!(fresh.view(crate::view::Mode::Text).expect("text"), text);
     }
 
     #[cfg(feature = "pages")]

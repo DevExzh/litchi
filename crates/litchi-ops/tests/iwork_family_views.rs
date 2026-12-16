@@ -49,11 +49,51 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|prop| prop.value().to_string())
 }
 
+#[cfg(any(feature = "pages", feature = "keynote"))]
+fn assert_text_once(file: &File, expected: &[&str]) {
+    use litchi_ops::view::Mode;
+    let text = file.view(Mode::Text).unwrap();
+    assert_eq!(text, format!("{}\n", expected.join("\n")));
+    let json = serde_json::to_value(file.view_json(Mode::Text).unwrap()).unwrap();
+    let elements = json["elements"].as_array().unwrap();
+    assert_eq!(elements.len(), expected.len());
+    for (item, expected) in elements.iter().zip(expected) {
+        assert_eq!(&item["text"], expected);
+    }
+    let stats = serde_json::to_value(file.view_json(Mode::Stats).unwrap()).unwrap();
+    assert_eq!(stats["words"], text.split_whitespace().count());
+    assert_eq!(stats["totalCharacters"], expected.concat().chars().count());
+    assert_eq!(file.view(Mode::Text).unwrap(), text);
+}
+
 #[cfg(feature = "pages")]
 mod pages {
     use litchi_ops::Family;
 
     use super::*;
+
+    #[test]
+    fn the_section_does_not_repeat_body_paragraphs_in_text_views() {
+        let file = read("pages/basic.pages");
+        assert_text_once(
+            &file,
+            &[
+                "Litchi native Pages fixture",
+                "Buffa lazy-view migration verification",
+                "2026-08-07",
+            ],
+        );
+        let file = file
+            .set(
+                "/body/p[2]",
+                litchi_ops::props! { litchi_ops::keys::TEXT => "2026-08-07" },
+            )
+            .unwrap();
+        assert_text_once(
+            &file,
+            &["Litchi native Pages fixture", "2026-08-07", "2026-08-07"],
+        );
+    }
 
     #[test]
     fn saved_result_and_expression_are_both_available() {
@@ -188,6 +228,21 @@ mod keynote {
             "/slide[1]/table[1]/tr[1]/tc[1]",
             "North, \"East\"\nWest",
         );
+    }
+
+    #[test]
+    fn the_text_view_skips_paragraph_and_run_copies_of_slide_text() {
+        let file = read("keynote/basic.key");
+        assert_text_once(
+            &file,
+            &[
+                "Litchi native Keynote fixture",
+                "Buffa lazy-view migration verification",
+                "2026-08-07",
+            ],
+        );
+        let annotated = file.view(litchi_ops::view::Mode::Annotated).unwrap();
+        assert!(annotated.contains("/paragraph[1]/run[1]"));
     }
 
     #[test]
