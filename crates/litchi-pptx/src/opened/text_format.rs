@@ -2355,29 +2355,47 @@ fn split_run(
     }
     // Every part of a split repeats the run's markup: it must hold nothing
     // that has to occur once. A span covering the whole text writes one run.
-    if span.start > 0 || span.end < text.len() {
-        guard::repeatable(run, &node, inherited, node.prefix(run))?;
-    }
+    let once = if span.start > 0 || span.end < text.len() {
+        guard::repeatable(run, &node, inherited, node.prefix(run))?
+    } else {
+        Vec::new()
+    };
+    // The first part keeps the comments and processing instructions; the
+    // others are written from a copy without them.
+    let rest = if once.is_empty() {
+        std::borrow::Cow::Borrowed(run)
+    } else {
+        let mut stripped = Vec::with_capacity(run.len());
+        let mut cursor = 0;
+        for range in &once {
+            stripped.extend_from_slice(&run[cursor..range.start]);
+            cursor = range.end;
+        }
+        stripped.extend_from_slice(&run[cursor..]);
+        std::borrow::Cow::Owned(stripped)
+    };
     let plain = TextProperties::default();
     let mut output = Vec::with_capacity(run.len() * 3);
+    let mut source = run;
     if span.start > 0 {
         output.extend_from_slice(&rewrite_scoped_run(
-            run,
+            source,
             &plain,
             Some(&text[..span.start]),
             inherited,
         )?);
+        source = &rest;
     }
     let middle = properties.text.unwrap_or(&text[span.clone()]);
     output.extend_from_slice(&rewrite_scoped_run(
-        run,
+        source,
         properties,
         Some(middle),
         inherited,
     )?);
     if span.end < text.len() {
         output.extend_from_slice(&rewrite_scoped_run(
-            run,
+            &rest,
             &plain,
             Some(&text[span.end..]),
             inherited,
@@ -2439,9 +2457,16 @@ fn decoded_text(run: &[u8], t: &Node, refused: fn() -> Error) -> Result<String> 
             .map_err(|_| invalid("run text holds an unknown entity"))?
             .into_owned());
     }
-    let mut reader = Reader::from_reader(content);
-    reader.config_mut().trim_text(false);
+    // The content is not a document: a leading U+FEFF is character data,
+    // which a reader would take for a byte-order mark and drop.
     let mut escaped = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(after) = rest.strip_prefix("\u{feff}".as_bytes()) {
+        escaped.push('\u{feff}');
+        rest = after;
+    }
+    let mut reader = Reader::from_reader(rest);
+    reader.config_mut().trim_text(false);
     loop {
         match reader
             .read_event()

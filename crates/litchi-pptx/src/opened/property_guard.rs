@@ -273,20 +273,36 @@ pub(super) fn with_decoded(
 
 /// Refuse to repeat `node`'s subtree, which a run split writes once per
 /// part, unless every piece of its markup may occur more than once: the run
-/// and its text element, and the run properties with their recognized
-/// formatting children and attributes. An extension list, an unrecognized
-/// child or attribute (which may carry an identity such as `xml:id`), and a
-/// comment or processing instruction between elements are refused. An
+/// and its text element, and the run properties with the formatting their
+/// schema allows, each child checked against its parent's content model. An
+/// extension list holding extensions, an unrecognized child or attribute
+/// (which may carry an identity such as `xml:id` or a bookmark name), and a
+/// relationship attribute the element does not define are refused. An
 /// element whose binding decodes to DrawingML is recognized formatting.
 /// `prefix` is the DrawingML prefix of a generated fragment with no
 /// document scope.
+///
+/// Comments and processing instructions between elements are kept by one
+/// part only: the returned ranges of `xml` hold them, for the caller to
+/// remove from the copies it writes for the other parts.
 pub(super) fn repeatable(
     xml: &[u8],
     node: &Node,
     inherited: Option<&NamespaceResolver>,
     prefix: &[u8],
-) -> Result<()> {
-    repeatable_at(xml, node, inherited, prefix, 0)
+) -> Result<Vec<Range<usize>>> {
+    let mut once = Vec::new();
+    repeatable_at(xml, node, inherited, prefix, &mut once)?;
+    Ok(once)
+}
+
+fn unrepeatable() -> Error {
+    Error::refused(
+        RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "a run span cannot split a run whose markup holds an extension, an identity or other \
+         content that every part would repeat",
+    )
 }
 
 fn repeatable_at(
@@ -294,16 +310,8 @@ fn repeatable_at(
     node: &Node,
     inherited: Option<&NamespaceResolver>,
     prefix: &[u8],
-    depth: usize,
+    once: &mut Vec<Range<usize>>,
 ) -> Result<()> {
-    let refused = || {
-        Error::refused(
-            RefusalKind::UnsupportedContent,
-            "set_text_properties",
-            "a run span cannot split a run whose markup holds an extension list, an identity \
-             or other content that every part would repeat",
-        )
-    };
     let scope = child_scope(xml, node, inherited)?;
     let local = node.local(xml);
     for attr in tag(xml, node)?.checked_attributes() {
@@ -315,30 +323,34 @@ fn repeatable_at(
         let allowed = if key.contains(&b':') {
             match scope.as_deref() {
                 Some(scope) => {
-                    let (resolved, local) = scope.resolve_attribute(attr.key);
-                    relationship_namespace(&resolved)
+                    let (resolved, name) = scope.resolve_attribute(attr.key);
+                    (relationship_namespace(&resolved)
+                        && relationship_attribute(local, name.as_ref()))
                         || (matches!(
                             resolved,
                             quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(value))
                                 if value == b"http://www.w3.org/XML/1998/namespace"
-                        ) && matches!(local.as_ref(), b"space" | b"lang"))
+                        ) && matches!(name.as_ref(), b"space" | b"lang"))
                 },
-                None => key.starts_with(b"r:") || matches!(key, b"xml:space" | b"xml:lang"),
+                None => match key.strip_prefix(b"r:") {
+                    Some(name) => relationship_attribute(local, name),
+                    None => matches!(key, b"xml:space" | b"xml:lang"),
+                },
             }
         } else {
             repeatable_attribute(local, key)
         };
         if !allowed {
-            return Err(refused());
+            return Err(unrepeatable());
         }
     }
     if node.empty {
         return Ok(());
     }
     let kids = children(xml, node)?;
-    // Nothing but whitespace between the children: a comment or processing
-    // instruction would be repeated, and the text element's content is the
-    // text the split divides.
+    // The text element's content is the text the split divides. Elsewhere
+    // only whitespace, comments and processing instructions may lie between
+    // the children; the last two are kept once.
     if local != b"t" {
         let mut cursor = node.open_end;
         for (start, end) in kids
@@ -346,9 +358,7 @@ fn repeatable_at(
             .map(|kid| (kid.span.start, kid.span.end))
             .chain(std::iter::once((node.close_start, node.close_start)))
         {
-            if !xml[cursor..start].iter().all(u8::is_ascii_whitespace) {
-                return Err(refused());
-            }
+            markup_gap(xml, cursor..start, once)?;
             cursor = end;
         }
     }
@@ -360,46 +370,237 @@ fn repeatable_at(
             None => kid.prefix(xml) == prefix,
         };
         let name = kid.local(xml);
-        let recognized = match (depth, local) {
-            (0, _) => matches!(name, b"rPr" | b"t"),
-            (1, b"rPr") => matches!(
-                name,
-                b"ln"
-                    | b"noFill"
-                    | b"solidFill"
-                    | b"gradFill"
-                    | b"blipFill"
-                    | b"pattFill"
-                    | b"grpFill"
-                    | b"effectLst"
-                    | b"effectDag"
-                    | b"highlight"
-                    | b"uLnTx"
-                    | b"uLn"
-                    | b"uFillTx"
-                    | b"uFill"
-                    | b"latin"
-                    | b"ea"
-                    | b"cs"
-                    | b"sym"
-                    | b"hlinkClick"
-                    | b"hlinkMouseOver"
-                    | b"rtl"
-            ),
-            (1, _) => false,
-            _ => name != b"extLst",
+        let recognized = if name == b"extLst" {
+            // An empty extension list carries nothing; an extension may.
+            extensible(local)
+                && (kid.empty
+                    || (children(xml, kid)?.is_empty()
+                        && xml[kid.open_end..kid.close_start]
+                            .iter()
+                            .all(u8::is_ascii_whitespace)))
+        } else {
+            repeatable_child(local, name)
         };
         if !drawing || !recognized {
-            return Err(refused());
+            return Err(unrepeatable());
         }
-        repeatable_at(xml, kid, scope.as_deref(), prefix, depth + 1)?;
+        if name != b"extLst" {
+            repeatable_at(xml, kid, scope.as_deref(), prefix, once)?;
+        }
     }
     Ok(())
 }
 
+/// Check that `xml[gap]`, the content between two children, is only
+/// whitespace, comments and processing instructions, adding the ranges of
+/// the last two to `once`.
+fn markup_gap(xml: &[u8], gap: Range<usize>, once: &mut Vec<Range<usize>>) -> Result<()> {
+    let mut at = gap.start;
+    while at < gap.end {
+        let rest = &xml[at..gap.end];
+        if rest[0].is_ascii_whitespace() {
+            at += 1;
+            continue;
+        }
+        let (open, close): (&[u8], &[u8]) = if rest.starts_with(b"<!--") {
+            (b"<!--", b"-->")
+        } else if rest.starts_with(b"<?") {
+            (b"<?", b"?>")
+        } else {
+            return Err(unrepeatable());
+        };
+        let end = memchr::memmem::find(&rest[open.len()..], close).ok_or_else(unrepeatable)?
+            + open.len()
+            + close.len();
+        once.push(at..at + end);
+        at += end;
+    }
+    Ok(())
+}
+
+/// Elements whose content model ends in an extension list.
+fn extensible(element: &[u8]) -> bool {
+    matches!(
+        element,
+        b"rPr" | b"hlinkClick" | b"hlinkMouseOver" | b"ln" | b"uLn" | b"blip"
+    )
+}
+
+fn fill(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"noFill" | b"solidFill" | b"gradFill" | b"blipFill" | b"pattFill" | b"grpFill"
+    )
+}
+
+fn color_transform(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"tint"
+            | b"shade"
+            | b"comp"
+            | b"inv"
+            | b"gray"
+            | b"alpha"
+            | b"alphaOff"
+            | b"alphaMod"
+            | b"hue"
+            | b"hueOff"
+            | b"hueMod"
+            | b"sat"
+            | b"satOff"
+            | b"satMod"
+            | b"lum"
+            | b"lumOff"
+            | b"lumMod"
+            | b"red"
+            | b"redOff"
+            | b"redMod"
+            | b"green"
+            | b"greenOff"
+            | b"greenMod"
+            | b"blue"
+            | b"blueOff"
+            | b"blueMod"
+            | b"gamma"
+            | b"invGamma"
+    )
+}
+
+/// The effects of an effect container (EG_Effect).
+fn effect(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"cont"
+            | b"effect"
+            | b"alphaBiLevel"
+            | b"alphaCeiling"
+            | b"alphaFloor"
+            | b"alphaInv"
+            | b"alphaMod"
+            | b"alphaModFix"
+            | b"alphaOutset"
+            | b"alphaRepl"
+            | b"biLevel"
+            | b"blend"
+            | b"blur"
+            | b"clrChange"
+            | b"clrRepl"
+            | b"duotone"
+            | b"fill"
+            | b"fillOverlay"
+            | b"glow"
+            | b"grayscl"
+            | b"hsl"
+            | b"innerShdw"
+            | b"lum"
+            | b"outerShdw"
+            | b"prstShdw"
+            | b"reflection"
+            | b"relOff"
+            | b"softEdge"
+            | b"tint"
+            | b"xfrm"
+    )
+}
+
+/// Whether `parent`'s content model, within a run and its formatting,
+/// allows the child `name` (CT_RegularTextRun, CT_TextCharacterProperties
+/// and the line, fill, effect, color, font and hyperlink types they use).
+/// The parent is named by its local name; where two types share a name the
+/// union of their models is allowed, which admits nothing that carries an
+/// identity.
+fn repeatable_child(parent: &[u8], name: &[u8]) -> bool {
+    match parent {
+        b"r" => matches!(name, b"rPr" | b"t"),
+        b"rPr" => {
+            fill(name)
+                || matches!(
+                    name,
+                    b"ln"
+                        | b"effectLst"
+                        | b"effectDag"
+                        | b"highlight"
+                        | b"uLnTx"
+                        | b"uLn"
+                        | b"uFillTx"
+                        | b"uFill"
+                        | b"latin"
+                        | b"ea"
+                        | b"cs"
+                        | b"sym"
+                        | b"hlinkClick"
+                        | b"hlinkMouseOver"
+                        | b"rtl"
+                )
+        },
+        b"ln" | b"uLn" => {
+            matches!(
+                name,
+                b"noFill"
+                    | b"solidFill"
+                    | b"gradFill"
+                    | b"pattFill"
+                    | b"prstDash"
+                    | b"custDash"
+                    | b"round"
+                    | b"bevel"
+                    | b"miter"
+                    | b"headEnd"
+                    | b"tailEnd"
+            )
+        },
+        b"custDash" => name == b"ds",
+        b"uFill" => fill(name),
+        b"solidFill" | b"highlight" | b"fgClr" | b"bgClr" | b"gs" | b"alphaInv" | b"clrRepl"
+        | b"clrFrom" | b"clrTo" | b"duotone" => color(name),
+        b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr" | b"scrgbClr" | b"hslClr" => {
+            color_transform(name)
+        },
+        b"gradFill" => matches!(name, b"gsLst" | b"lin" | b"path" | b"tileRect"),
+        b"gsLst" => name == b"gs",
+        b"path" => name == b"fillToRect",
+        b"pattFill" => matches!(name, b"fgClr" | b"bgClr"),
+        b"blipFill" => matches!(name, b"blip" | b"srcRect" | b"tile" | b"stretch"),
+        b"stretch" => name == b"fillRect",
+        b"effectLst" => matches!(
+            name,
+            b"blur"
+                | b"fillOverlay"
+                | b"glow"
+                | b"innerShdw"
+                | b"outerShdw"
+                | b"prstShdw"
+                | b"reflection"
+                | b"softEdge"
+        ),
+        b"effectDag" | b"cont" | b"alphaMod" => {
+            // The model of alphaMod is one container; a container holds effects.
+            effect(name)
+        },
+        b"blend" | b"alphaModFix" => name == b"cont",
+        b"glow" | b"innerShdw" | b"outerShdw" | b"prstShdw" => color(name),
+        b"clrChange" => matches!(name, b"clrFrom" | b"clrTo"),
+        b"fill" | b"fillOverlay" => fill(name),
+        b"hlinkClick" | b"hlinkMouseOver" => name == b"snd",
+        _ => false,
+    }
+}
+
+/// Relationship attributes an element defines: a click's target, a sound's
+/// and a picture's part.
+fn relationship_attribute(element: &[u8], name: &[u8]) -> bool {
+    match element {
+        b"hlinkClick" | b"hlinkMouseOver" => name == b"id",
+        b"snd" => name == b"embed",
+        b"blip" => matches!(name, b"embed" | b"link"),
+        _ => false,
+    }
+}
+
 /// Unqualified attributes of a run, its text and the formatting under its
 /// run properties (CT_TextCharacterProperties and the fill, line, effect,
-/// color, font and click types it uses).
+/// color, font and click types it uses). A bookmark name is an identity.
 fn repeatable_attribute(element: &[u8], key: &[u8]) -> bool {
     match element {
         b"r" | b"t" => false,
@@ -423,7 +624,6 @@ fn repeatable_attribute(element: &[u8], key: &[u8]) -> bool {
                 | b"err"
                 | b"smtClean"
                 | b"smtId"
-                | b"bmk"
         ),
         b"latin" | b"ea" | b"cs" | b"sym" => {
             matches!(key, b"typeface" | b"panose" | b"pitchFamily" | b"charset")
@@ -439,6 +639,10 @@ fn repeatable_attribute(element: &[u8], key: &[u8]) -> bool {
                 | b"endSnd"
         ),
         b"snd" => matches!(key, b"name" | b"builtIn"),
+        // A container's name and an effect's reference to one are local to
+        // the property block that holds them.
+        b"cont" => matches!(key, b"type" | b"name"),
+        b"effect" => key == b"ref",
         _ => matches!(
             key,
             // Lines, line ends and dashes.
@@ -451,7 +655,7 @@ fn repeatable_attribute(element: &[u8], key: &[u8]) -> bool {
                 // Effects.
                 | b"blurRad" | b"dist" | b"dir" | b"kx" | b"ky" | b"rad" | b"grow" | b"blend"
                 | b"stA" | b"stPos" | b"endA" | b"endPos" | b"fadeDir" | b"amt" | b"thresh"
-                | b"bright" | b"contrast" | b"name"
+                | b"bright" | b"contrast" | b"a" | b"useA"
         ),
     }
 }

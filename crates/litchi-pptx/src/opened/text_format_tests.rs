@@ -2182,12 +2182,17 @@ fn a_split_repeats_only_recognized_formatting() -> Result<()> {
         refusal(stage(&extension, &[TextAssignment::new(span(2), bold)])),
         litchi_core::edit::RefusalKind::UnsupportedContent
     );
-    // Comments, unrecognized attributes and children are not repeated.
+    // Unrecognized attributes and children, identities, relationship
+    // attributes an element does not define and extensions are not
+    // repeated, at any depth.
     for run in [
-        r#"<a:r><a:rPr lang="fr-CA"><!--ONE--></a:rPr><a:t>alpha</a:t></a:r>"#,
-        r#"<a:r><a:rPr lang="fr-CA"><?pi ONE?></a:rPr><a:t>alpha</a:t></a:r>"#,
         r#"<a:r><a:rPr lang="fr-CA" id="ONE"/><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA" bmk="ONE"/><a:t>alpha</a:t></a:r>"#,
         r#"<a:r><a:rPr lang="fr-CA"><a:future/></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:effectDag><a:cont><a:future name="ONE"/></a:cont></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:solidFill><a:srgbClr val="112233"/><a:future/></a:solidFill></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:latin typeface="X" r:unknown="ONE"/></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><a:ext uri="urn:x"/></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
     ] {
         assert_eq!(
             refusal(stage(
@@ -2218,5 +2223,71 @@ fn a_split_repeats_only_recognized_formatting() -> Result<()> {
         "{after}"
     );
     assert_eq!(after.matches("<g:rPr").count(), 2, "{after}");
+    Ok(())
+}
+
+#[test]
+fn a_split_keeps_comments_once_and_repeats_valid_empty_or_referencing_formatting() -> Result<()> {
+    let span = |start, end| TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start,
+        end,
+    };
+    let bold = TextProperties::default().with_bold(Some(true));
+    let paragraph = |run: &str| with_paragraphs(&format!("<a:p>{run}</a:p>"));
+    // The first part keeps a comment or processing instruction; the others
+    // are written without it.
+    for (marker, start, end) in [
+        ("<!--ONE-->", 2, 5),
+        ("<?pi ONE?>", 2, 5),
+        ("<!--ONE-->", 0, 2),
+    ] {
+        let xml = paragraph(&format!(
+            r#"<a:r><a:rPr lang="fr-CA">{marker}</a:rPr><a:t>alpha</a:t></a:r>"#
+        ))?;
+        let after = stage(&xml, &[TextAssignment::new(span(start, end), bold)])?;
+        assert_eq!(after.matches(marker).count(), 1, "{after}");
+        let first = after.find("<a:r>").unwrap();
+        let second = after[first + 1..].find("<a:r>").unwrap() + first + 1;
+        assert!(after[first..second].contains(marker), "{after}");
+    }
+    // An empty extension list carries nothing, and an effect reference names
+    // a container of its own property block.
+    for run in [
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst/></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:effectDag><a:effect ref="fill"/></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:effectDag><a:cont name="in"><a:blur rad="12700"/></a:cont><a:effect ref="in"/></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:hlinkClick r:id="rId9"/></a:rPr><a:t>alpha</a:t></a:r>"#,
+    ] {
+        let after = stage(&paragraph(run)?, &[TextAssignment::new(span(2, 5), bold)])?;
+        assert!(after.contains("<a:t>al</a:t>"), "{after}");
+        assert!(after.contains(r#"b="1""#), "{after}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_keeps_a_leading_byte_order_mark_as_text() -> Result<()> {
+    let span = TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start: '\u{feff}'.len_utf8(),
+        end: '\u{feff}'.len_utf8() + 5,
+    };
+    let bold = TextProperties::default().with_bold(Some(true));
+    let xml = with_paragraphs(
+        "<a:p><a:r><a:rPr lang=\"en-US\"/><a:t>\u{feff}<![CDATA[Learning]]></a:t></a:r></a:p>",
+    )?;
+    let after = stage(&xml, &[TextAssignment::new(span, bold)])?;
+    assert!(
+        after.contains(
+            "<a:t>\u{feff}</a:t></a:r><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>Learn</a:t>"
+        ),
+        "{after}"
+    );
+    assert!(after.contains("<a:t>ing</a:t>"), "{after}");
     Ok(())
 }
