@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODT text and Markdown now show list and outline labels. Markdown preserves inline text and line breaks in nested tables. In table cells, captions and endnotes follow the complete host paragraph. ODT to DOCX conversion preserves body numbering across inline notes and reuses list definitions for matching starts. Sequences Word cannot reproduce use literal labels.
+- ODT text and Markdown now show list and outline labels. Markdown preserves inline text and line breaks in nested tables. In table cells, captions and endnotes follow the complete host paragraph. When converting ODT to DOCX, body numbering continues across inline notes. Notes with matching starts share a list definition. Sequences Word cannot reproduce use literal labels.
 - ODT text, Markdown and Word conversion retain nested frame text, table cells and cached fixed dates. Empty cells use supported date, decimal and percentage styles with English, German and French number separators. Decimal and percentage styles accept Unicode space separators before percent signs. Only percentage styles scale the value.
 - PowerPoint 4.0 and 95 readers expose master text, placeholders and basic character formatting. They read symbol fonts and multilingual text, preserve multibyte characters across compatible runs and reject malformed runs. Windows font character sets take precedence over the document code page when they specify a script. Markdown includes speaker notes, PPTX preserves font runs and uses less memory for small exports, and ODP carries slide and notes text.
 - Dual-format presentations use the PowerPoint 97 document when present and fall back to the PowerPoint 95 copy when it is absent.
