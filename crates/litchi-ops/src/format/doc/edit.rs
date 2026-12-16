@@ -231,7 +231,7 @@ impl Assignment {
     }
 }
 
-fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Option<ParagraphValue>> {
+pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Option<ParagraphValue>> {
     use litchi_doc::parts::pap::Justification;
 
     let setting = if name.eq_ignore_ascii_case("align") {

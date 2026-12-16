@@ -648,6 +648,7 @@ fn doc_layout(key: &str) -> bool {
 
 fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     let first_item = out.items.len();
+    let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
     let mut tables = 0_usize;
     for child in children(body) {
@@ -656,14 +657,16 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             ElementKind::Paragraph => {
                 paragraphs += 1;
                 let paragraph_path = format!("{path}/p[{paragraphs}]");
-                paragraph(
+                if paragraph(
                     out,
                     &child,
                     path,
                     &paragraph_path,
                     paragraphs <= doc.existing,
                     doc,
-                )?;
+                )? {
+                    single_runs.insert(paragraph_path);
+                }
             },
             ElementKind::Table => {
                 tables += 1;
@@ -675,32 +678,52 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         }
     }
     if out.format == FileFormat::Doc
-        && out.items[first_item..].iter().any(|item| {
-            item.props
-                .as_ref()
-                .is_some_and(|props| props.iter().any(|(key, _)| doc_layout(key.as_str())))
-        })
+        && (single_runs.len() > litchi_core::selector::limits::MAX_ALTERNATIVES
+            || out.items[first_item..].iter().any(|item| {
+                item.props
+                    .as_ref()
+                    .is_some_and(|props| props.iter().any(|(key, _)| doc_layout(key.as_str())))
+            }))
     {
         // New binary Word paragraphs inherit the preceding paragraph's
         // formatting. Create them from the blank template before setting
         // any layout, so absent indents and spacing stay absent on replay.
         out.items[first_item..].sort_by_key(|item| item.command == "set");
-        group_doc_layout(out, first_item, paragraphs);
+        group_doc_settings(out, first_item, paragraphs, &single_runs);
     }
     Ok(())
 }
 
-/// Group identical DOC layouts before setting text or character formatting.
-/// Each selector makes one native edit and retains one pair of snapshots.
-/// Only body paragraphs are recreated by the binary Word dump.
-fn group_doc_layout(out: &mut Out, first: usize, paragraphs: usize) {
+/// Preserve wire order within each group. Layout must precede the first
+/// text replacement (which can split its piece), and character overrides
+/// must follow the text they format.
+fn group_doc_settings(
+    out: &mut Out,
+    first: usize,
+    paragraphs: usize,
+    single_runs: &std::collections::BTreeSet<String>,
+) {
     let split = first + out.items[first..].partition_point(|item| item.command != "set");
     let mut sets = out.items.split_off(split);
     let mut groups = std::collections::BTreeMap::new();
+    let mut characters = std::collections::BTreeMap::new();
     for (index, item) in sets.iter().enumerate() {
         let (Some(props), Some(path)) = (&item.props, item.path.as_deref()) else {
             continue;
         };
+        if let Some(paragraph) = path.strip_suffix("/r[1]") {
+            if single_runs.contains(paragraph) {
+                let signature = props
+                    .iter()
+                    .map(|(key, value)| (key.as_str().to_owned(), value.to_string()))
+                    .collect::<Vec<_>>();
+                let (_, targets) = characters
+                    .entry(signature)
+                    .or_insert_with(|| (props.clone(), Vec::new()));
+                targets.push((index, paragraph.trim_start_matches("/body/").to_owned()));
+            }
+            continue;
+        }
         // Keep style and layout together when the style influences defaults.
         if !props
             .iter()
@@ -711,7 +734,7 @@ fn group_doc_layout(out: &mut Out, first: usize, paragraphs: usize) {
         let layout = props.iter().filter(|(key, _)| doc_layout(key.as_str()));
         let signature = layout
             .clone()
-            .map(|(k, v)| (k.as_str().to_owned(), v.to_string()))
+            .map(|(key, value)| (key.as_str().to_owned(), value.to_string()))
             .collect::<Vec<_>>();
         if !signature.is_empty() {
             let (_, targets) = groups.entry(signature).or_insert_with(|| {
@@ -730,14 +753,7 @@ fn group_doc_layout(out: &mut Out, first: usize, paragraphs: usize) {
         if targets.len() == paragraphs {
             out.set("/body > p", props);
         } else {
-            for chunk in targets.chunks(litchi_core::selector::limits::MAX_ALTERNATIVES) {
-                let selector = chunk
-                    .iter()
-                    .map(|(_, step)| step.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                out.set(&format!("/body/{selector}"), props.clone());
-            }
+            doc_selectors(out, &props, &targets);
         }
         for (index, _) in targets {
             let item = &mut sets[index];
@@ -749,10 +765,37 @@ fn group_doc_layout(out: &mut Out, first: usize, paragraphs: usize) {
             });
         }
     }
+    // Repeated overrides on a single run can address the whole paragraph.
+    // Leave mixed and partial-run assignments on their original paths.
+    characters.retain(|_, (_, targets)| targets.len() > 1);
+    for (_, targets) in characters.values() {
+        for (index, _) in targets {
+            sets[*index].props = None;
+        }
+    }
+    sets.sort_by_key(|item| {
+        item.path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("/r[1]"))
+    });
     out.items.extend(
         sets.into_iter()
-            .filter(|item| !item.props.as_ref().is_some_and(Props::is_empty)),
+            .filter(|item| item.props.as_ref().is_some_and(|props| !props.is_empty())),
     );
+    for (props, targets) in characters.into_values() {
+        doc_selectors(out, &props, &targets);
+    }
+}
+
+fn doc_selectors(out: &mut Out, props: &Props<'static>, targets: &[(usize, String)]) {
+    for chunk in targets.chunks(litchi_core::selector::limits::MAX_ALTERNATIVES) {
+        let selector = chunk
+            .iter()
+            .map(|(_, step)| step.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.set(&format!("/body/{selector}"), props.clone());
+    }
 }
 
 /// One paragraph: `add` under `parent` (or `set`, when the target already
@@ -765,7 +808,7 @@ fn paragraph(
     path: &str,
     existing: bool,
     doc: &Doc,
-) -> Result<()> {
+) -> Result<bool> {
     let excluded = paragraph_excluded(out);
     if node
         .view()
@@ -830,7 +873,8 @@ fn paragraph(
         }
     }
     if doc.runs {
-        inlines(out, node, path, doc)
+        inlines(out, node, path, doc)?;
+        Ok(false)
     } else {
         first_run(out, node, path)
     }
@@ -898,9 +942,11 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
 /// A format whose paragraphs are added with their text (DOC): the first
 /// run takes the run formatting; a paragraph whose runs differ loses the
 /// formatting of the others, reported.
-fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<()> {
+fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
+    let mut children_seen = 0;
     let mut first: Option<Props<'static>> = None;
     for child in children(paragraph) {
+        children_seen += 1;
         let child = child?;
         if child.kind() != ElementKind::Run {
             out.skip(&child);
@@ -921,10 +967,23 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<()> {
         }
     }
     // An empty paragraph is added without a run to format.
-    if let Some(props) = first.filter(|_| !text(paragraph).unwrap_or_default().is_empty()) {
-        out.set(&format!("{path}/r[1]"), props);
+    let Some(props) = first.filter(|props| !props.is_empty()) else {
+        return Ok(false);
+    };
+    let content = text(paragraph)?;
+    if content.is_empty() {
+        return Ok(false);
     }
-    Ok(())
+    let groupable = children_seen == 1
+        && !content.chars().any(char::is_control)
+        && props.iter().all(|(key, _)| {
+            matches!(
+                key.as_str(),
+                "bold" | "italic" | "underline" | "size" | "color" | "font"
+            )
+        });
+    out.set(&format!("{path}/r[1]"), props);
+    Ok(groupable)
 }
 
 fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc) -> Result<()> {

@@ -4,14 +4,15 @@
 //! while their text is replaced or their characters toggled, so consecutive
 //! `set` calls can resolve once, stage in order, and publish one commit:
 //! `text` (variable width) and `bold` and `italic` on
-//! the whole paragraph.  A paragraph takes one kind of change per run (a
+//! the whole paragraph. Direct layout settings share a separate native edit.
+//! A paragraph takes one kind of change per run (a
 //! toggle after a text replacement of the same paragraph, or the reverse,
 //! closes the run first).  Queries and any other property remain barriers
 //! and use the ordinary isolated setter.
 
 use litchi_core::{FileFormat, Position};
 use litchi_doc::Edit;
-use litchi_doc::body_text::{CharacterProperty, TextTarget};
+use litchi_doc::body_text::{CharacterProperty, ParagraphValue, TextTarget};
 use std::mem::size_of;
 
 use super::{Doc, WriteCommit};
@@ -27,6 +28,8 @@ pub(crate) struct Plan {
 
 /// The one property a run stages for a paragraph.
 pub(crate) enum Change {
+    /// Direct layout settings leave text and paragraph positions stable.
+    Layout(Vec<ParagraphValue>),
     /// Replace the paragraph's text.
     Text(String),
     /// Set a character toggle on the whole paragraph; `holds` is whether
@@ -58,6 +61,7 @@ pub(crate) struct Run {
     last_target: Option<(Box<str>, Position)>,
     signed: bool,
     max_snapshot_bytes: usize,
+    max_operations: usize,
     /// Text replacements staged before a native non-text edit. Applying them
     /// in descending paragraph order avoids moving later piece-table offsets
     /// for every replacement while preserving each operation's authored
@@ -75,26 +79,42 @@ impl Doc {
         target: &TargetArg<'_>,
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
-        if target.path().is_none() || props.len() != 1 {
+        if target.path().is_none() {
             return Ok(None);
         }
         let Some((key, value)) = props.iter().next() else {
             return Ok(None);
         };
-        let toggle = key.eq_ignore_ascii_case("bold") || key.eq_ignore_ascii_case("italic");
-        if !key.eq_ignore_ascii_case("text") && !toggle {
-            return Ok(None);
-        }
-        let text = value.as_text();
-        if !toggle && text.is_none() {
-            return Ok(None);
-        }
         let path = target.path().expect("path checked above");
         // A preceding deferred text change can create or remove runs.
         // Let the transaction flush it before resolving any dependent path.
         if !path.path().last().is_some_and(|step| {
             step.name().eq_ignore_ascii_case("p") || step.name().eq_ignore_ascii_case("paragraph")
         }) {
+            return Ok(None);
+        }
+        let toggle = key.eq_ignore_ascii_case("bold") || key.eq_ignore_ascii_case("italic");
+        if !toggle && !key.eq_ignore_ascii_case("text") {
+            // Keep style, text and character combinations together on the
+            // isolated path. Signed edits need the isolated no-op proof.
+            if self.signature() == super::Signature::Signed || props.len() > 9 {
+                return Ok(None);
+            }
+            let mut layout = Vec::with_capacity(props.len());
+            for (key, value) in props.iter() {
+                let Some(setting) = super::edit::paragraph_value(key.as_str(), value)? else {
+                    return Ok(None);
+                };
+                layout.push(setting);
+            }
+            let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
+            return Ok(node.paragraph_position().map(|position| Plan {
+                position,
+                change: Change::Layout(layout),
+            }));
+        }
+        let text = value.as_text();
+        if props.len() != 1 || (!toggle && text.is_none()) {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
@@ -167,6 +187,7 @@ impl Run {
             last_target: None,
             signed: base.signature() == crate::format::signature::Signature::Signed,
             max_snapshot_bytes: remaining_snapshot,
+            max_operations: limits.max_operations(),
             deferred_text: Vec::new(),
             defer_text: true,
         })
@@ -218,6 +239,11 @@ impl Run {
         // One kind of change per paragraph per run: a different kind closes
         // the run so the isolated setter sees the published candidate.
         Ok(plan.filter(|plan| {
+            if self.items.first().is_some_and(|item| {
+                matches!(item.change, Change::Layout(_)) != matches!(plan.change, Change::Layout(_))
+            }) {
+                return false;
+            }
             !self.items.iter().any(|item| {
                 item.position == plan.position && item.change.is_text() != plan.change.is_text()
             })
@@ -237,7 +263,7 @@ impl Run {
             .iter()
             .fold(0usize, |total, item| match &item.change {
                 Change::Text(text) => total.saturating_add(text.len().saturating_mul(2)),
-                Change::Toggle { .. } => total,
+                Change::Toggle { .. } | Change::Layout(_) => total,
             });
         Ok(source
             .saturating_add(text)
@@ -264,6 +290,13 @@ impl Run {
             self.max_snapshot_bytes,
         )?;
         let changed = match &plan.change {
+            Change::Layout(values) => {
+                limit(LimitKind::Operations, values.len(), self.max_operations)?;
+                let slot = self.base.edit_position(plan.position)?;
+                let before = self.edit.changes()?.len();
+                self.edit.set_paragraph_values(slot, values)?;
+                self.edit.changes()?.len() != before
+            },
             Change::Text(text) => {
                 let prior = self
                     .items
@@ -355,11 +388,11 @@ impl Run {
             .iter()
             .fold(0usize, |total, item| match &item.change {
                 Change::Text(text) => total.saturating_add(text.len().saturating_mul(2)),
-                Change::Toggle { .. } => total,
+                Change::Toggle { .. } | Change::Layout(_) => total,
             });
         let incoming = match &plan.change {
             Change::Text(text) => text.len().saturating_mul(2),
-            Change::Toggle { .. } => 0,
+            Change::Toggle { .. } | Change::Layout(_) => 0,
         };
         let Some(total) = source.checked_add(text.saturating_add(incoming)) else {
             return Ok(None);
@@ -388,7 +421,12 @@ impl Run {
             ..
         } = this;
         base.check_source_for_write()?;
-        let operations = items.len();
+        let operations = items.iter().fold(0usize, |n, item| {
+            n.saturating_add(match &item.change {
+                Change::Layout(values) => values.len(),
+                _ => 1,
+            })
+        });
         let before = base.clone();
         let commit = edit.commit()?;
         base.check_source_for_write()?;
@@ -475,6 +513,7 @@ fn logical_noop(base: &Doc, items: &[Item]) -> Result<bool> {
     let mut final_toggles = HashMap::<(Position, CharacterProperty), (bool, bool)>::new();
     for item in items {
         match &item.change {
+            Change::Layout(_) => return Ok(false),
             Change::Text(text) => {
                 final_text.insert(item.position, text.clone());
             },

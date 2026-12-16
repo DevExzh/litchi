@@ -379,3 +379,53 @@ fn paragraph_only_growth_keeps_the_next_reopened_edit_valid() {
         assert_eq!(body_texts(&again), body_texts(&source));
     }
 }
+
+#[test]
+fn distinct_indents_and_alternating_character_overrides_replay_together() {
+    for unique in [false, true] {
+        let mut builder = Builder::new();
+        for i in 0..200 {
+            builder
+                .add_paragraph_with_format(
+                    &format!("Paragraph {i} 組"),
+                    CharacterFormatting {
+                        bold: (i % 2 == 0).then_some(true),
+                        italic: (i % 2 == 1).then_some(true),
+                        ..Default::default()
+                    },
+                    ParagraphFormatting {
+                        alignment: Some(1),
+                        left_indent: Some(if unique { (i + 1) * 20 } else { 120 }),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let file = built(builder);
+        let dump = file.dump().unwrap();
+        let commit = create(litchi_core::FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let back = reopen(commit.file());
+        assert_eq!(body_texts(&back), body_texts(&file));
+        assert_eq!(back.dump().unwrap().items(), dump.items());
+        assert!(dump.items().len() <= if unique { 405 } else { 206 });
+        for i in 0..200 {
+            let path = format!("/body/p[{}]", i + 1);
+            let run = format!("{path}/r[1]");
+            assert_eq!(
+                prop(&back, &path, "indent"),
+                Some(format!("{}pt", if unique { i + 1 } else { 6 }))
+            );
+            assert_eq!(
+                prop(&back, &run, "bold").as_deref() == Some("true"),
+                i % 2 == 0
+            );
+            assert_eq!(
+                prop(&back, &run, "italic").as_deref() == Some("true"),
+                i % 2 == 1
+            );
+        }
+    }
+}
