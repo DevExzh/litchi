@@ -2741,6 +2741,40 @@ impl Edit {
         position: Position,
         text: &str,
     ) -> Result<()> {
+        self.insert_paragraph_at(positions, position, text, false)
+    }
+
+    pub(crate) fn insert_paragraphs(
+        &mut self,
+        position: Position,
+        paragraphs: &[impl AsRef<str>],
+    ) -> Result<()> {
+        let mut candidate = self.clone();
+        let mut positions = None;
+        for (offset, text) in paragraphs.iter().enumerate() {
+            let index = position.get().checked_add(offset).ok_or_else(cp_overflow)?;
+            candidate.insert_paragraph_at(
+                &mut positions,
+                Position::new(index),
+                text.as_ref(),
+                true,
+            )?;
+        }
+        candidate
+            .editor
+            .finish_paragraph_insertions()
+            .map_err(Error::Invalid)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn insert_paragraph_at(
+        &mut self,
+        positions: &mut Option<ParagraphPositions>,
+        position: Position,
+        text: &str,
+        defer_tables: bool,
+    ) -> Result<()> {
         if has_structural_content(text) {
             return Err(Error::Refused(
                 Refusal::ReplacementContainsStructuralContent,
@@ -2772,9 +2806,12 @@ impl Edit {
             .template_paragraph(mark, units)
             .map_err(Error::Invalid)?;
         let at = if at_end { mark_end } else { start };
-        self.editor
-            .insert_paragraph_copy(at, &copy)
-            .map_err(Error::Invalid)?;
+        if defer_tables {
+            self.editor.stage_paragraph_copy(at, &copy)
+        } else {
+            self.editor.insert_paragraph_copy(at, &copy)
+        }
+        .map_err(Error::Invalid)?;
         // The inserted mark inherits the checked ordinary neighbour's PAPX.
         // Appending leaves all indexed CP ranges intact. A middle insertion
         // changes ordinal addressing, so the next operation rebuilds it.

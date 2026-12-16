@@ -2220,6 +2220,17 @@ impl RevisionEditor {
     /// boundary, appending its text as one Unicode piece, shifting modeled
     /// CP tables, and rebuilding the CHPX/PAPX FKPs and the CLX.
     pub(crate) fn insert_paragraph_copy(&mut self, at: u32, copy: &ParagraphCopy) -> Result<()> {
+        let mut candidate = self.clone();
+        candidate.stage_paragraph_copy(at, copy)?;
+        candidate.finish_paragraph_insertions()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    // A private candidate can stage consecutive inserts using the live
+    // piece and run lists. Serialize the replacement tables just once,
+    // after the last insert, so obsolete pages never reach the package.
+    pub(crate) fn stage_paragraph_copy(&mut self, at: u32, copy: &ParagraphCopy) -> Result<()> {
         if at > self.main_ccp {
             return Err(corrupted("paragraph insertion is outside the main story"));
         }
@@ -2247,50 +2258,51 @@ impl RevisionEditor {
             return Err(corrupted("inserted paragraph runs do not cover its text"));
         }
         let saved_selection = self.saved_selection_splice(at, at, added)?;
-        let mut candidate = self.clone();
-        let fc = align2(candidate.word.len())?;
-        candidate.word.resize(fc, 0);
+        let fc = align2(self.word.len())?;
+        self.word.resize(fc, 0);
         for unit in &copy.units {
-            candidate.word.extend_from_slice(&unit.to_le_bytes());
+            self.word.extend_from_slice(&unit.to_le_bytes());
         }
         let fc =
             u32::try_from(fc).map_err(|_error| corrupted("inserted paragraph FC exceeds u32"))?;
-        insert_piece(&mut candidate.pieces, at, added, fc)?;
+        insert_piece(&mut self.pieces, at, added, fc)?;
         let mut cursor = fc;
         for (count, grpprl) in &copy.runs {
             let end = count
                 .checked_mul(2)
                 .and_then(|bytes| cursor.checked_add(bytes))
                 .ok_or_else(|| corrupted("inserted paragraph FC overflow"))?;
-            candidate.chpx.push(FcRun {
+            self.chpx.push(FcRun {
                 start: cursor,
                 end,
                 grpprl: grpprl.clone(),
             });
             cursor = end;
         }
-        candidate.papx.push(PapxRun::new(
+        self.papx.push(PapxRun::new(
             fc,
             cursor,
             copy.papx.clone(),
             super::codec::papx_table_state(&copy.papx)?,
             copy.phe,
         ));
-        candidate.shift_cp_tables(at, 0, added)?;
-        candidate.main_ccp = candidate
+        self.shift_cp_tables(at, 0, added)?;
+        self.main_ccp = self
             .main_ccp
             .checked_add(added)
             .ok_or_else(|| corrupted("main story CP insertion overflow"))?;
-        candidate.rewrite_chpx()?;
-        candidate.rewrite_papx()?;
-        candidate.append_clx_and_cp_tables()?;
-        candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {
-            candidate.apply_saved_selection_splice(replacement)?;
+            self.apply_saved_selection_splice(replacement)?;
         }
-        candidate.commit()?;
-        *self = candidate;
         Ok(())
+    }
+
+    pub(crate) fn finish_paragraph_insertions(&mut self) -> Result<()> {
+        self.rewrite_chpx()?;
+        self.rewrite_papx()?;
+        self.append_clx_and_cp_tables()?;
+        self.patch_sizes()?;
+        self.commit()
     }
 
     /// Deletes one main-story range of whole paragraphs, shifting modeled CP

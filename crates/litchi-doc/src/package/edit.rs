@@ -905,6 +905,29 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         result.map_err(Error::from)
     }
 
+    /// Insert consecutive ordinary paragraphs in order before `position`.
+    /// Each paragraph inherits formatting as in [`Self::insert_paragraph`].
+    /// The edit retains all insertions or none of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same refusals as [`Self::insert_paragraph`], including
+    /// an invalid position, structural text or exceeding an edit limit.
+    pub fn insert_paragraphs(
+        &mut self,
+        position: Position,
+        paragraphs: &[impl AsRef<str>],
+    ) -> Result<()> {
+        match paragraphs {
+            [] => Ok(()),
+            [text] => self.insert_paragraph(position, text.as_ref()),
+            _ => self
+                .inner_mut()?
+                .insert_paragraphs(position, paragraphs)
+                .map_err(Error::from),
+        }
+    }
+
     /// Remove one ordinary main-story paragraph.
     pub fn remove_paragraph(&mut self, position: Position) -> Result<()> {
         self.inner_mut()?
@@ -1255,6 +1278,34 @@ mod tests {
             builder.add_paragraph("before").expect("fixture paragraph");
         }
         builder.build().expect("fixture package")
+    }
+
+    #[test]
+    fn inserting_several_paragraphs_is_ordered_atomic_and_reversible() {
+        let source = package_with_paragraphs(2);
+        let mut edit = source.edit().unwrap();
+        let at = Position::new(1);
+        assert!(
+            edit.insert_paragraphs(at, &["discard", "bad\rmark"])
+                .is_err()
+        );
+        assert_eq!(edit.changes().unwrap().len(), 0);
+        edit.insert_paragraphs(at, &["one", "", "組"]).unwrap();
+        edit.insert_paragraphs(Position::new(5), &["last", "end"])
+            .unwrap();
+        assert_eq!(edit.changes().unwrap().len(), 5);
+        let commit = edit.commit().unwrap();
+        let doc = commit.package().document();
+        assert_eq!(
+            doc.text().unwrap().split_whitespace().collect::<Vec<_>>(),
+            ["before", "one", "組", "before", "last", "end"]
+        );
+        assert_eq!(doc.paragraphs().unwrap().len(), 7);
+        let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            restored.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
     }
 
     #[test]
