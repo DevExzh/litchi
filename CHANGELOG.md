@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Keynote exports nested shapes and tables to text and Markdown. Pages text, streamed text and Markdown include tables, text boxes, footnotes, headers and footers. Pages counts shared header and footer text once toward the document limit and displays it in every assigned slot. Extraction reports inconsistent Keynote table ownership and invalid Pages attachment or footnote positions. Python’s `Document.tables()` now reads Pages tables.
+- Keynote exports nested shapes and tables to text and Markdown and reports inconsistent table ownership. Pages exports tables, text boxes, footnotes, headers and footers to text, streamed text and Markdown. It validates attachment and footnote positions and counts shared header or footer text once toward the document limit while displaying it in each assigned slot. Python’s `Document.tables()` now reads Pages tables.
 - Numbers exports cached formula results, dates, durations, formatted decimals and percentages to text and Markdown. Cell queries can read `cachedValue`. Markdown preserves merged cells in Numbers and Pages tables.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
