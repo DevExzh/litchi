@@ -1052,36 +1052,68 @@ fn is_volatile(formula: &str) -> bool {
     false
 }
 
-fn strip_prefix(name: &str) -> &str {
+fn strip_prefix(mut name: &str) -> &str {
     for prefix in ["_xlfn.", "_xlws."] {
-        if name.len() > prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            return &name[prefix.len()..];
+        if let Some((start, rest)) = name.split_at_checked(prefix.len())
+            && start.eq_ignore_ascii_case(prefix)
+            && !rest.is_empty()
+        {
+            name = rest;
         }
     }
     name
 }
 
-/// Remove the `_xlfn.` and `_xlws.` prefixes outside string literals.
+/// Strip the storage prefixes of modern functions and lambda parameters.
+/// Keep quoted text, worksheet names and structured references intact.
 fn normalize(formula: &str) -> Cow<'_, str> {
-    if !formula.contains("_xl") && !formula.contains("_XL") {
+    if !formula.contains('_') {
         return Cow::Borrowed(formula);
     }
-    let mut output = String::with_capacity(formula.len());
-    let mut quoted = false;
-    let mut rest = formula;
-    while let Some(character) = rest.chars().next() {
-        if character == '"' {
-            quoted = !quoted;
-        } else if !quoted {
-            let stripped = strip_prefix(rest);
-            if stripped.len() != rest.len() {
-                rest = stripped;
-                continue;
+    let mut output = String::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut brackets = 0usize;
+    let mut boundary = true;
+    for (at, ch) in formula.char_indices() {
+        if quote == Some(ch) {
+            quote = None;
+        } else if quote.is_none() {
+            match ch {
+                '"' | '\'' if brackets == 0 => quote = Some(ch),
+                '[' => brackets += 1,
+                ']' => brackets = brackets.saturating_sub(1),
+                '_' if brackets == 0 && boundary => {
+                    let tail = &formula[at..];
+                    let end = tail
+                        .find(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '_'))
+                        .unwrap_or(tail.len());
+                    let (token, after) = tail.split_at(end);
+                    let name = if after.starts_with('(') {
+                        strip_prefix(token)
+                    } else if !after.starts_with('!')
+                        && let Some((prefix, rest)) = token.split_at_checked("_xlpm.".len())
+                        && prefix.eq_ignore_ascii_case("_xlpm.")
+                        && !rest.is_empty()
+                    {
+                        rest
+                    } else {
+                        token
+                    };
+                    if name.len() < token.len() {
+                        output.push_str(&formula[start..at]);
+                        start = at + token.len() - name.len();
+                    }
+                },
+                _ => {},
             }
         }
-        output.push(character);
-        rest = &rest[character.len_utf8()..];
+        boundary = !ch.is_alphanumeric() && !matches!(ch, '_' | '.');
     }
+    if start == 0 {
+        return Cow::Borrowed(formula);
+    }
+    output.push_str(&formula[start..]);
     Cow::Owned(output)
 }
 

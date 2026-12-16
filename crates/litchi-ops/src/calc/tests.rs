@@ -37,6 +37,19 @@ fn modern_function_prefixes_are_removed_outside_strings() {
         normalize("\"_xlfn.\"&_XLFN.CONCAT(A1)"),
         "\"_xlfn.\"&CONCAT(A1)"
     );
+    assert_eq!(
+        normalize(r#"_xlfn.IFERROR(1/0,"北京")"#),
+        r#"IFERROR(1/0,"北京")"#
+    );
+    assert_eq!(
+        normalize("_XlFn._xlws.FILTER('東京 _xlfn.X()'!A1,Table[_xlpm.x])"),
+        "FILTER('東京 _xlfn.X()'!A1,Table[_xlpm.x])"
+    );
+    assert_eq!(
+        normalize(r#"_xlfn.LAMBDA(_xlpm.x,IF(_xlpm.x,"_xlpm.x",_xlpm.x))(2)"#),
+        r#"LAMBDA(x,IF(x,"_xlpm.x",x))(2)"#
+    );
+    assert_eq!(normalize("_xlfn.Report!A1"), "_xlfn.Report!A1");
 }
 
 #[test]

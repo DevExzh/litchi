@@ -125,8 +125,22 @@ pub(crate) fn eval_trim(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         return Ok(CellValue::Error("TRIM expects 1 argument".to_string()));
     }
     let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&v);
-    Ok(CellValue::String(s.trim().to_string()))
+    if matches!(v, CellValue::Error(_)) {
+        return Ok(v);
+    }
+    // Excel TRIM only treats ASCII space as a separator. Preserve tabs,
+    // line breaks and non-breaking spaces, including at the edges.
+    let mut text = to_text(&v);
+    let mut space = true;
+    text.retain(|ch| {
+        let keep = ch != ' ' || !space;
+        space = ch == ' ';
+        keep
+    });
+    if space {
+        text.pop();
+    }
+    Ok(CellValue::String(text))
 }
 
 pub(crate) fn eval_concat(
@@ -509,12 +523,21 @@ mod tests {
     fn test_eval_trim() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
-        let args = vec![str_expr("  hello world  ")];
-        let result = eval_trim(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::String(s) => assert_eq!(s, "hello world"),
-            _ => panic!("Expected String"),
+        for (input, expected) in [
+            ("  hello    world  ", "hello world"),
+            ("    ", ""),
+            ("\u{a0} 文   字 \t\n", "\u{a0} 文 字 \t\n"),
+        ] {
+            assert_eq!(
+                eval_trim(ctx, "Sheet1", &[str_expr(input)]).unwrap(),
+                CellValue::String(expected.to_owned())
+            );
         }
+        let error = CellValue::Error("#DIV/0!".to_owned());
+        assert_eq!(
+            eval_trim(ctx, "Sheet1", &[Expr::Literal(error.clone())]).unwrap(),
+            error
+        );
     }
 
     #[test]

@@ -443,6 +443,46 @@ fn xlsx_refresh_only_writes_array_results_owned_by_one_cell() {
 }
 
 #[test]
+fn xlsx_refresh_handles_unicode_and_preserves_formula_text() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    let bytes = xml_derivative(&source, name, |xml| {
+        xml.replace(
+            "<f>B2*C2</f><v>3.75</v>",
+            r#"<f>_xlfn.IFERROR(1/0,"北京")</f>"#,
+        )
+        .replace(
+            "<f>B3*C3</f><v>12.5</v>",
+            r#"<f t="array" ref="D3">_xlfn.LAMBDA(_xlpm.x,_xlpm.x+1)(12)</f><v>13</v>"#,
+        )
+        .replace("<f>B4*C4</f><v>9.5</v>", "<f>_xlfn.FORMULATEXT(D3)</f>")
+        .replace("<f>B5*C5</f><v>24</v>", r#"<f>TRIM("  北京    駅  ")</f>"#)
+    });
+    let (_dir, file) = open_derivative(&bytes, "xlsx", SourceMode::Auto);
+    let options = Options::new().write_cache(true);
+    let commit = file.refresh(&options).unwrap();
+    let parts = members(&commit.file().to_bytes().unwrap());
+    let sheet = std::str::from_utf8(&parts[name]).unwrap();
+    assert!(sheet.contains("_xlfn.LAMBDA(_xlpm.x,_xlpm.x+1)(12)"));
+    check_commit(&file, &commit, SourceMode::Auto, "xlsx", |reopened| {
+        for (cell, expected) in [
+            ("D2", "北京"),
+            ("D3", "13"),
+            ("D4", "=LAMBDA(x,x+1)(12)"),
+            ("D5", "北京 駅"),
+        ] {
+            let node = reopened.get(&format!("/Sheet1/{cell}")).unwrap();
+            assert_eq!(
+                node.view().text().unwrap().as_deref(),
+                Some(expected),
+                "{cell}"
+            );
+        }
+        assert!(reopened.refresh(&options).unwrap().patch().is_noop());
+    });
+}
+
+#[test]
 fn xlsx_refresh_propagates_a_failed_if_condition_through_array_formulas() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
