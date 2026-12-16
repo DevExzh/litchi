@@ -1,6 +1,7 @@
 //! Typed property values of ODT nodes, read from the leaf on demand.
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 use litchi_core::Metadata;
 use litchi_odt::body::{
@@ -11,6 +12,7 @@ use super::node::{Node, Target};
 use super::spec::Kind;
 use crate::error::Result;
 use crate::node::Value;
+use crate::value::text::StackStr;
 use crate::value::{Color, Length, LengthContext};
 use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 
@@ -211,9 +213,19 @@ fn align(raw: Option<TextAlign>) -> Option<Value<'static>> {
     }))
 }
 
-/// The ODF lexical form of a typed leaf value.
-fn lexical<T: std::fmt::Display>(value: Option<T>) -> Option<String> {
-    value.map(|value| value.to_string())
+// Preserve the leaf's canonical decimal spelling and the unified
+// parser's rounding rules. Only unusually long decimals need a String.
+fn typed_length(
+    value: Option<impl std::fmt::Display>,
+    parse: fn(Option<&str>) -> Option<Value<'static>>,
+) -> Option<Value<'static>> {
+    let value = value?;
+    let mut buffer = StackStr::<48>::new();
+    if write!(&mut buffer, "{value}").is_ok() {
+        parse(Some(buffer.as_str()))
+    } else {
+        parse(Some(&value.to_string()))
+    }
 }
 
 /// A typed ODF colour; `transparent` has no unified colour.
@@ -243,7 +255,7 @@ fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<
         1 => properties.italic().map(Value::Bool),
         2 => properties.underline().map(Value::Bool),
         3 => properties.strike().map(Value::Bool),
-        4 => font_size(lexical(properties.size()).as_deref()),
+        4 => typed_length(properties.size(), font_size),
         5 => rgb(properties.color()),
         6 => properties
             .font()
@@ -400,11 +412,11 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
 fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Option<Value<'a>> {
     match index {
         2 => align(paragraph.align()),
-        3 => length(lexical(paragraph.space_before()).as_deref()),
-        4 => length(lexical(paragraph.space_after()).as_deref()),
-        5 => length(lexical(paragraph.indent()).as_deref()),
-        6 => length(lexical(paragraph.right_indent()).as_deref()),
-        7 => length(lexical(paragraph.first_line_indent()).as_deref()),
+        3 => typed_length(paragraph.space_before(), length),
+        4 => typed_length(paragraph.space_after(), length),
+        5 => typed_length(paragraph.indent(), length),
+        6 => typed_length(paragraph.right_indent(), length),
+        7 => typed_length(paragraph.first_line_indent(), length),
         8 => paragraph
             .line_height()
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
@@ -424,7 +436,7 @@ fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
         4 => align(style.paragraph_properties().align()),
         5 => style.text_properties().bold().map(Value::Bool),
         6 => style.text_properties().italic().map(Value::Bool),
-        7 => font_size(lexical(style.text_properties().size()).as_deref()),
+        7 => typed_length(style.text_properties().size(), font_size),
         8 => rgb(style.text_properties().color()),
         9 => style
             .text_properties()

@@ -163,14 +163,14 @@ fn starts_with_folded(text: &str, prefix: &str) -> bool {
 /// A fixed-capacity UTF-8 buffer that implements [`fmt::Write`] without
 /// allocating. A write that does not fit fails as a whole and leaves the
 /// buffer unchanged, so the contents are always valid UTF-8.
-pub(super) struct StackStr<const N: usize> {
+pub(crate) struct StackStr<const N: usize> {
     bytes: [u8; N],
     len: usize,
 }
 
 impl<const N: usize> StackStr<N> {
     /// An empty buffer.
-    pub(super) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             bytes: [0; N],
             len: 0,
@@ -178,7 +178,7 @@ impl<const N: usize> StackStr<N> {
     }
 
     /// The text written so far.
-    pub(super) fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         // Every write copies a whole `&str`, so the prefix is valid UTF-8.
         std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
     }
