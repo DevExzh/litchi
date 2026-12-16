@@ -1149,6 +1149,62 @@ fn slide_block_edges_keep_the_title_and_drop_terminal_manual_breaks() {
 
 #[cfg(feature = "pptx")]
 #[test]
+fn native_powerpoint_table_grid_follows_the_title_on_all_open_routes() {
+    let path = test_data("microsoft-office/powerpoint/powerpoint-text-table.pptx");
+    let bytes = std::fs::read(&path).unwrap();
+    let expected = concat!(
+        "# Slide 3 Native table: quantities and totals\n\n",
+        "| Item | Quantity | Total |\n",
+        "|----------|----------|----------|\n",
+        "| Apples | 3 | 3.75 |\n",
+        "| Pears | 5 | 12.50 |\n",
+        "| Tea | 2 | 9.50 |\n\n",
+    );
+    for file in [
+        crate::open(path).unwrap(),
+        crate::open_bytes(bytes.clone()).unwrap(),
+        crate::open_bytes_with(
+            bytes,
+            &crate::OpenOptions::new().source_mode(crate::SourceMode::Eager),
+        )
+        .unwrap(),
+    ] {
+        let markdown = file.to_markdown().unwrap();
+        assert!(markdown.contains(expected), "{markdown}");
+        assert_eq!(markdown.matches("Apples").count(), 1);
+        assert_eq!(
+            file.presentation().unwrap().to_markdown().unwrap(),
+            markdown
+        );
+        let html = file
+            .to_markdown_with_options(
+                &MarkdownOptions::new().with_table_style(litchi_markdown::TableStyle::MinimalHtml),
+            )
+            .unwrap();
+        assert!(
+            html.contains("<tr><td>Apples</td><td>3</td><td>3.75</td></tr>"),
+            "{html}"
+        );
+    }
+}
+
+#[cfg(feature = "pptx")]
+#[test]
+fn powerpoint_table_at_slide_start_keeps_header_and_merged_cells() {
+    let file = crate::open(test_data("ooxml/pptx/shapes.pptx")).unwrap();
+    let markdown = file.to_markdown().unwrap();
+    assert!(
+        markdown.contains(
+            "# Slide 4\n\n<table><tr><th>header1</th><th>header2</th><th>header3</th></tr>"
+        ),
+        "{markdown}"
+    );
+    assert!(markdown.contains(r#"<tr><td>A3</td><td colspan="2">B3 and C3 are merged</td></tr>"#));
+    assert!(markdown.contains(r#"<tr><td>A5</td><td colspan="2"></td></tr>"#));
+}
+
+#[cfg(feature = "pptx")]
+#[test]
 fn native_powerpoint_language_and_font_runs_remain_inline() {
     for (name, expected) in [
         (

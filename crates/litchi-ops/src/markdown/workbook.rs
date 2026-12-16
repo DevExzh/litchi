@@ -139,7 +139,7 @@ impl<'a> Book<'a> {
         }
     }
 
-    #[cfg(any(feature = "pages", feature = "keynote"))]
+    #[cfg(any(feature = "pages", feature = "keynote", feature = "pptx"))]
     pub(super) fn push(&mut self, value: impl fmt::Display) -> Result<()> {
         write!(self.out, "{value}").map_err(byte_limit)
     }
@@ -171,6 +171,7 @@ impl<'a> Book<'a> {
         }
     }
 
+    #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)
     }
@@ -324,6 +325,18 @@ pub(crate) struct Grid {
 }
 
 impl Grid {
+    /// Slides specify a physical table, including any blank outer cells.
+    #[cfg(feature = "pptx")]
+    pub(super) fn include_cell(&mut self, r: u32, c: u32) -> Result<()> {
+        let cell = Rectangle {
+            r,
+            c,
+            end_r: r,
+            end_c: c,
+        };
+        self.bounds.get_or_insert(cell).include(cell)
+    }
+
     pub(crate) fn cell(&mut self, r: u32, c: u32, text: impl fmt::Display) -> Result<()> {
         let start = self.arena.text.len();
         write!(self.arena, "{text}").map_err(byte_limit)?;

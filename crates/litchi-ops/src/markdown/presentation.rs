@@ -7,7 +7,7 @@ use litchi_core::Metadata;
 use litchi_markdown::LineBreakStyle;
 use litchi_markdown::{MarkdownOptions, escape};
 
-#[cfg(any(feature = "yaml", feature = "odp", feature = "ppt"))]
+#[cfg(any(feature = "yaml", feature = "odp", feature = "ppt", feature = "pptx"))]
 use crate::view::presentation::Inner;
 use crate::view::presentation::Slide;
 use crate::{PresentationView, Result};
@@ -84,6 +84,25 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         return Ok(out);
     }
 
+    #[cfg(feature = "pptx")]
+    #[allow(
+        irrefutable_let_patterns,
+        reason = "PPTX can be the only presentation format"
+    )]
+    if let Inner::Pptx(pptx) = view.inner() {
+        let mut book = super::workbook::Book::new(options);
+        book.push(metadata_md)?;
+        let mut number = 0;
+        pptx.visit_markdown_slides(|slide, tables| {
+            number += 1;
+            if number > 1 {
+                book.push("\n\n---\n\n")?;
+            }
+            write_pptx_slide(&mut book, options, number, &slide, &tables)
+        })?;
+        return Ok(book.finish());
+    }
+
     // Use the fast path that extracts text without shape parsing, which is
     // significantly faster for PPT files.
     let ordinary = || view.extract_text_for_markdown(|slide| slide_text(slide, options));
@@ -123,6 +142,74 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     }
 
     Ok(content_md)
+}
+
+/// Interleave blocks in producer order. Only the text before the first
+/// table can supply the slide heading.
+#[cfg(feature = "pptx")]
+fn write_pptx_slide(
+    book: &mut super::workbook::Book<'_>,
+    options: &MarkdownOptions,
+    number: usize,
+    slide: &crate::pptx::parts::SlideText,
+    tables: &[crate::pptx::parts::TextTable],
+) -> Result<()> {
+    let mut start = 0;
+    let mut first_break = 0;
+    let mut prose = String::new();
+    let soft = options.line_break_style == LineBreakStyle::Soft;
+    for table in tables.iter().map(Some).chain(std::iter::once(None)) {
+        let end = table.map_or(slide.text.len(), |t| t.range.start);
+        let last_break = table.map_or(slide.line_breaks.len(), |t| t.line_breaks.start);
+        let text = marked_text(
+            &slide.text[start..end],
+            &slide.line_breaks[first_break..last_break],
+            start,
+            soft,
+        );
+        prose.clear();
+        let body = if start == 0 {
+            let (first, body) = split_title_and_body(&text);
+            write_slide_heading(&mut prose, number, first, options);
+            prose.push_str("\n\n");
+            body
+        } else {
+            text.strip_prefix('\n').unwrap_or(&text)
+        };
+        if !body.is_empty() {
+            write_slide_text(&mut prose, body, options);
+            prose.push_str("\n\n");
+        }
+        book.push(&prose)?;
+        let Some(table) = table else { break };
+        let mut grid = book.grid();
+        for (r, row) in table.rows.iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                let text = marked_text(
+                    &slide.text[cell.range.clone()],
+                    &slide.line_breaks[cell.line_breaks.clone()],
+                    cell.range.start,
+                    false,
+                );
+                // The slide reader caps physical cells below u32::MAX and
+                // validates each span against the occupied rows and columns.
+                grid.include_cell(r as u32, c as u32)?;
+                grid.cell(r as u32, c as u32, text)?;
+                if cell.row_span > 1 || cell.column_span > 1 {
+                    grid.merge(
+                        r as u32,
+                        c as u32,
+                        (r + cell.row_span - 1) as u32,
+                        (c + cell.column_span - 1) as u32,
+                    )?;
+                }
+            }
+        }
+        book.table(grid)?;
+        start = table.range.end;
+        first_break = table.line_breaks.end;
+    }
+    Ok(())
 }
 
 /// Text for a slide, with explicit breaks distinguished from run and shape separators.
@@ -173,14 +260,31 @@ fn detached_odp_text(data: &litchi_odp::Slide) -> String {
 
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>], title_only: bool) -> String {
+    marked_text(text, breaks, 0, title_only).into_owned()
+}
+
+#[cfg(any(feature = "ppt", feature = "pptx"))]
+fn marked_text<'a>(
+    text: &'a str,
+    breaks: &[std::ops::Range<usize>],
+    offset: usize,
+    title_only: bool,
+) -> std::borrow::Cow<'a, str> {
+    if breaks.is_empty() {
+        return text.into();
+    }
     let mut marked = String::with_capacity(text.len());
     let mut start = 0;
     for range in breaks {
         // A caller may have replaced the public text of this detached slide.
-        let (Some(before), Some("" | "\n")) =
-            (text.get(start..range.start), text.get(range.clone()))
-        else {
-            return text.to_owned();
+        let (Some(from), Some(to)) = (
+            range.start.checked_sub(offset),
+            range.end.checked_sub(offset),
+        ) else {
+            return text.into();
+        };
+        let (Some(before), Some("" | "\n")) = (text.get(start..from), text.get(from..to)) else {
+            return text.into();
         };
         // Soft PPTX body text already contains the flattened line breaks.
         if title_only && before.contains('\n') {
@@ -188,10 +292,10 @@ fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>], title_only: 
         }
         marked.push_str(before);
         marked.push('\x0b');
-        start = range.end;
+        start = to;
     }
     marked.push_str(&text[start..]);
-    marked
+    marked.into()
 }
 
 /// The first text object supplies the title, including all its native paragraphs.
@@ -257,6 +361,38 @@ fn split_title_and_body(text: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "pptx")]
+    #[test]
+    fn powerpoint_shapes_surround_multiline_table_cells() -> Result<()> {
+        use crate::pptx::parts::{SlideText, TextCell, TextTable};
+
+        let slide = SlideText {
+            text: "Before\nA\nB\nAfter\nmore".into(),
+            name: String::new(),
+            line_breaks: vec![8..8, 8..9, 16..17],
+        };
+        let cell = TextCell {
+            range: 7..10,
+            line_breaks: 0..2,
+            column_span: 1,
+            row_span: 1,
+        };
+        let table = TextTable {
+            range: 6..10,
+            line_breaks: 0..2,
+            rows: vec![vec![cell]],
+        };
+        let options = MarkdownOptions::new().with_line_break_style(LineBreakStyle::Hard);
+        let mut book = super::super::workbook::Book::new(&options);
+        write_pptx_slide(&mut book, &options, 1, &slide, &[table])?;
+        assert_eq!(
+            book.finish(),
+            "# Slide 1 Before\n\n| A<br><br>B |\n|----------|\n\nAfter\\\nmore\n\n"
+        );
+        Ok(())
+    }
+
     #[test]
     fn native_paragraphs_stay_in_titles_and_separate_body_paragraphs() {
         for (style, title_br, body_br) in [
