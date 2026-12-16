@@ -1174,8 +1174,45 @@ fn default_archive_info_bounds_are_safe(message_infos: &[MessageInfo]) -> bool {
     outside == 0
 }
 
+// Bound lookahead by one small allocation. Dense components often have
+// hundreds of consecutive objects with one short message header. Count
+// their frames without walking payloads or retaining any metadata. This
+// is only a capacity hint. Admission always runs on every original byte.
+fn short_frames(mut input: &[u8], bound: usize) -> usize {
+    fn next(input: &[u8]) -> Option<&[u8]> {
+        let (&width, rest) = input.split_first()?;
+        if width >= 128 {
+            return None;
+        }
+        let (header, tail) = rest.split_at_checked(usize::from(width))?;
+        let id = header.strip_prefix(&[8])?;
+        let (_, skip) = litchi_iwa_common::decode_varint_from_bytes(id).ok()?;
+        let (&width, body) = id.get(skip..)?.strip_prefix(&[18])?.split_first()?;
+        if usize::from(width) != body.len() {
+            return None;
+        }
+        let kind = body.strip_prefix(&[8])?;
+        let (_, skip) = litchi_iwa_common::decode_varint_from_bytes(kind).ok()?;
+        let body = kind.get(skip..)?;
+        let length = body
+            .strip_prefix(&[0x12, 3, 1, 0, 5])
+            .unwrap_or(body)
+            .strip_prefix(&[24])?;
+        let (size, _) = litchi_iwa_common::decode_varint_from_bytes(length).ok()?;
+        tail.get(usize::try_from(size).ok()?..)
+    }
+    let mut count = 0;
+    while count < bound
+        && let Some(tail) = next(input)
+    {
+        count += 1;
+        input = tail;
+    }
+    count
+}
+
 // A flat ArchiveInfo often contains only an identifier and an array of
-// type/length pairs, optionally with a single packed object reference. The
+// type/length pairs, optionally with packed object references. The
 // caller has already charged the complete wire tree. Decode this exact
 // canonical layout straight into the retained records, avoiding a second
 // array of message metadata. Any other layout uses the full codec, including
@@ -1238,12 +1275,16 @@ fn flat_header(source: &[u8], count: usize, limits: Limits) -> Option<ArchiveInf
             if usize::from(*width) != packed.len() {
                 return None;
             }
-            let id = varint(&mut packed)?;
-            if !packed.is_empty() {
+            // Count terminators before reserving. The one-byte record
+            // length bounds this scan, even for a truncated final ID.
+            let count = packed.iter().filter(|byte| **byte < 128).count();
+            if count == 0 {
                 return None;
             }
-            references.try_reserve_exact(1).ok()?;
-            references.push(id);
+            references.try_reserve_exact(count).ok()?;
+            while !packed.is_empty() {
+                references.push(varint(&mut packed)?);
+            }
         }
         if index == 0 {
             messages.try_reserve_exact(count).ok()?;
@@ -4631,6 +4672,23 @@ impl Archive {
                         data: owned,
                     });
                     cursor = end;
+                }
+                if objects.len() == objects.capacity() {
+                    // Do one bounded lookahead after the first validated record.
+                    // At the tail, even a zero-length header needs a prefix.
+                    let remaining = &data[payload_end..];
+                    let available = limits.max_objects() - objects.len();
+                    let mut growth = objects
+                        .len()
+                        .min(remaining.len().saturating_add(1))
+                        .min(available);
+                    if objects.is_empty() && selected_identifier.is_none() {
+                        let bound = (64 * 1024 / size_of::<ArchiveObject>()).min(available - 1);
+                        growth = growth.max(short_frames(remaining, bound) + 1);
+                    }
+                    objects
+                        .try_reserve_exact(growth.max(1))
+                        .map_err(|_| Error::allocation("IWA objects", growth))?;
                 }
                 objects.push(ArchiveObject {
                     archive_info,
@@ -11334,6 +11392,40 @@ mod tests {
                 super::flat_header(&header, count, limits),
                 Some(ArchiveInfo::decode(&header, limits)?)
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn packed_references_and_dense_object_tails_match_the_full_decoder() -> Result<()> {
+        let limits = Limits::default();
+        let mut archive = Archive {
+            objects: Vec::new(),
+        };
+        for n in [64usize, 256, 1024] {
+            while archive.objects.len() <= n {
+                let id = archive.objects.len() as u64 + 1;
+                let mut object = ArchiveObject::new(
+                    id,
+                    vec![RawMessage {
+                        type_: 6001,
+                        data: Vec::new(),
+                    }],
+                    limits,
+                )?;
+                object.archive_info.message_infos[0].object_references =
+                    vec![1, 127, 128, id, u64::MAX];
+                let header = encode_archive_info(&object.archive_info, limits)?;
+                assert_eq!(
+                    super::flat_header(&header, 1, limits),
+                    Some(ArchiveInfo::decode(&header, limits)?)
+                );
+                archive.objects.push(object);
+            }
+            let bytes = archive.to_bytes(limits)?;
+            let read = Archive::parse(&bytes, limits)?;
+            assert_eq!(read.objects.len(), n + 1);
+            assert_eq!(read.to_bytes(limits)?, bytes);
         }
         Ok(())
     }
