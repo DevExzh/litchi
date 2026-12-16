@@ -23,6 +23,8 @@ const SELECTED_URI: &str = "/word/document.xml";
 const UNUSED_MEMBER: &str = "custom/unused.bin";
 const SELECTED_PAYLOAD: &[u8] = b"<document>selected</document>";
 const UNUSED_PAYLOAD: &[u8] = b"unselected ordinary payload";
+const REPLACEMENT_PAYLOAD: &[u8] =
+    b"<document>a replacement whose archive is longer than the original</document>";
 
 fn pack(uri: &str) -> PackURI {
     PackURI::new(uri).unwrap()
@@ -238,7 +240,11 @@ fn path_with_limits_matches_from_vec_and_rejects_exact_too_small_input_and_part_
 #[test]
 fn path_source_reports_external_change_without_retargeting_or_stale_hydration() {
     let original = archive_bytes(SELECTED_PAYLOAD, UNUSED_PAYLOAD);
-    let replacement = archive_bytes(b"<document>replacement</document>", UNUSED_PAYLOAD);
+    let replacement = archive_bytes(REPLACEMENT_PAYLOAD, UNUSED_PAYLOAD);
+    // Windows detects a rewrite from the file length and last-write time, and a
+    // rewrite within one clock tick keeps the same timestamp. A replacement of
+    // a different length makes the change observable however fast it happens.
+    assert_ne!(original.len(), replacement.len());
     let file = write_fixture(&original);
     let package = SourceBackedPackage::from_path(file.path(), SourceLimits::default()).unwrap();
     let selected = package.part(&pack(SELECTED_URI)).unwrap();
@@ -254,8 +260,5 @@ fn path_source_reports_external_change_without_retargeting_or_stale_hydration() 
     ));
 
     let reopened = SourceBackedPackage::from_path(file.path(), SourceLimits::default()).unwrap();
-    assert_eq!(
-        selected_payload(&reopened),
-        b"<document>replacement</document>"
-    );
+    assert_eq!(selected_payload(&reopened), REPLACEMENT_PAYLOAD);
 }
