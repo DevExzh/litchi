@@ -61,6 +61,36 @@ impl fmt::Debug for Selector<'_> {
     }
 }
 
+/// Whether an `xmlns` attribute value in `xml` holds an `&`, read
+/// lexically. Markup that only resembles a declaration, such as text, can
+/// answer `true`; a declaration spelled with a reference never answers
+/// `false`.
+fn referenced_declaration_spelling(xml: &[u8]) -> bool {
+    if memchr::memchr(b'&', xml).is_none() {
+        return false;
+    }
+    for at in memchr::memmem::find_iter(xml, b"xmlns") {
+        let rest = &xml[at + b"xmlns".len()..];
+        let Some(equals) = memchr::memchr(b'=', rest) else {
+            return true;
+        };
+        let after = rest[equals + 1..].trim_ascii_start();
+        let Some((&quote, value)) = after.split_first() else {
+            return true;
+        };
+        if quote != b'"' && quote != b'\'' {
+            return true;
+        }
+        let Some(end) = memchr::memchr(quote, value) else {
+            return true;
+        };
+        if memchr::memchr(b'&', &value[..end]).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Content-free scene selection error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -87,6 +117,7 @@ struct Data {
     strings: String,
     limits: Limits,
     tolerance: ToleranceReport,
+    referenced_declarations: std::sync::OnceLock<bool>,
 }
 enum Xml {
     Source(litchi_opc::PartData),
@@ -162,6 +193,7 @@ impl Scene {
                 strings,
                 limits,
                 tolerance,
+                referenced_declarations: std::sync::OnceLock::new(),
             }),
         })
     }
@@ -214,6 +246,18 @@ impl Scene {
     #[must_use]
     pub fn limits(&self) -> Limits {
         self.data.limits
+    }
+    /// Whether a namespace declaration in the scene's XML spells its value
+    /// with a reference, such as `&#x69;`. A reader that decodes the
+    /// reference can then see elements that lexical navigation does not, so
+    /// a value read through navigation does not cover them. The answer errs
+    /// towards `true` and is computed once per scene.
+    #[must_use]
+    pub fn has_referenced_namespace_declarations(&self) -> bool {
+        *self
+            .data
+            .referenced_declarations
+            .get_or_init(|| referenced_declaration_spelling(self.data.xml.bytes()))
     }
     /// Whether markup compatibility changed the owner bytes.
     #[must_use]

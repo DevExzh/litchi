@@ -785,3 +785,31 @@ fn attribute_formatting_and_text_write_a_unique_encoded_owner() {
         Code::UnsupportedProperty,
     );
 }
+
+#[test]
+fn a_reported_value_does_not_skip_runs_bound_through_a_reference() {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n";
+    let visible = r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#;
+    let hidden = |bold: &str| {
+        format!(
+            r#"<a:rPr lang="en-US" b="1"/><a:t>Learning PPTX</a:t></a:r><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" b="{bold}"/><g:t>Hidden</g:t></g:r>"#
+        )
+    };
+    // The visible run already has the value; the decoded one does not.
+    let bytes = variant(visible, &hidden("0"));
+    for file in owners(&bytes) {
+        let edited = file
+            .set(SHAPE, Props::from_wire([("bold", "true")]))
+            .unwrap();
+        let xml = slide_xml(&edited.to_bytes().unwrap());
+        assert!(xml.contains(r#"<g:rPr lang="fr-FR" b="1"/>"#), "{xml}");
+    }
+    // When every run has it, the edit changes nothing.
+    let bytes = variant(visible, &hidden("1"));
+    for file in owners(&bytes) {
+        let edited = file
+            .set(SHAPE, Props::from_wire([("bold", "true")]))
+            .unwrap();
+        assert!(slide_xml(&edited.to_bytes().unwrap()) == slide_xml(&bytes));
+    }
+}

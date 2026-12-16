@@ -36,6 +36,19 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if !spec.access.get || !spec.access.set || spec.raw {
         return false;
     }
+    // Navigation reads namespace bindings as spelled. When a binding on the
+    // slide spells its value with a reference, a decoding reader can see
+    // more targets than the reported value covers: the native writer
+    // decides whether anything changes.
+    let scene = match node.item() {
+        Item::Tree(tree) => Some(&tree.handle),
+        Item::Cell(cell) | Item::Row(cell) => Some(&cell.table.handle),
+        Item::Paragraph(text) | Item::Run(text) => Some(&text.shape.handle),
+        _ => None,
+    };
+    if scene.is_some_and(|handle| handle.scene().has_referenced_namespace_declarations()) {
+        return false;
+    }
     // A chart and other extended projections can report properties
     // outside the base navigation table. Use the public format iterator
     // for those, retaining direct access for the hot shape keys.
