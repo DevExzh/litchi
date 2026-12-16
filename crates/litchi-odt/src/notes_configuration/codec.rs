@@ -482,6 +482,7 @@ fn locate_configuration(
     limits: &XmlStreamLimits,
 ) -> Result<(Option<XmlSpan>, StylesSite)> {
     parse(xml, limits)?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml_document(xml, *limits).map_err(|error| {
         litchi_odf_common::map_resolved_reader_error(error, "invalid ODT notes XML")
     })?;
@@ -496,7 +497,7 @@ fn locate_configuration(
         let namespace = namespace_kind(&resolved);
         match event {
             Event::Start(ref element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = element.local_name().as_ref().to_vec();
                 let depth = stack.len() + 1;
@@ -510,7 +511,7 @@ fn locate_configuration(
                 stack.push((namespace, local));
             },
             Event::Empty(ref element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = element.local_name().as_ref().to_vec();
                 if namespace == NamespaceKind::Text
@@ -535,7 +536,7 @@ fn locate_configuration(
                 }
             },
             Event::End(_) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let depth = stack.len();
                 if open_target.is_some_and(|(target_depth, _)| target_depth == depth) {
