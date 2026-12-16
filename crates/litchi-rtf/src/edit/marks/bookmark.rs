@@ -381,6 +381,7 @@ struct Marker<'a> {
     group: &'a Group,
     name: Name,
     projected: bool,
+    story: Option<&'a Group>,
     in_table: bool,
     undecoded: Option<&'a str>,
     replacement: Replacement<'a>,
@@ -540,29 +541,27 @@ impl<'a> Markers<'a> {
         let mut groups = source
             .groups
             .iter()
-            .filter(|group| {
+            .filter_map(|group| {
                 scopes.truncate(group.depth);
-                let parent = scopes.last().copied().unwrap_or(NameScope::Imported);
-                scopes.push(parent.child(group));
+                let (parent, owner) = scopes
+                    .last()
+                    .copied()
+                    .unwrap_or((NameScope::Imported, None));
                 let word = group.word.as_slice();
-                if parent == NameScope::Imported
-                    && matches!(word, b"fldinst" | b"ffname" | b"datafield")
-                {
-                    return true;
-                }
-                if !group.starred || !matches!(word, b"bkmkstart" | b"bkmkend") {
-                    return false;
-                }
-                // Body markers determine ordinals. Other imported starts
-                // only reserve their names. A displayed result may also
-                // supply an end that would compete with a body endpoint.
-                group.visible()
-                    || (parent == NameScope::Imported
-                        && (word == b"bkmkstart"
-                            || matches!(
-                                group.scope,
-                                MarkScope::Unprojected | MarkScope::FieldResult
-                            )))
+                let story = match word {
+                    b"header" | b"headerl" | b"headerr" | b"headerf" | b"footer" | b"footerl"
+                    | b"footerr" | b"footerf" | b"footnote" | b"annotation" | b"shptxt"
+                    | b"dptxbxtext" => Some(group),
+                    _ => owner,
+                };
+                scopes.push((parent.child(group), story));
+                // Every imported endpoint can affect pairing. An end in a
+                // displayed result may consume a body start even when the
+                // spelling differs. Separate stories have their own pairs.
+                let marker = group.starred && matches!(word, b"bkmkstart" | b"bkmkend");
+                let form = matches!(word, b"fldinst" | b"ffname" | b"datafield");
+                ((marker && group.visible()) || (parent == NameScope::Imported && (marker || form)))
+                    .then_some((group, owner))
             })
             .peekable();
         // An unrecognized selector in a skipped destination cannot
@@ -573,7 +572,9 @@ impl<'a> Markers<'a> {
         let mut markers = Vec::new();
         let mut forms: Vec<Form> = Vec::new();
         for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
-            let Some(&group) = groups.peek() else { break };
+            let Some(&(group, story)) = groups.peek() else {
+                break;
+            };
             if i == group.open {
                 match group.word.as_slice() {
                     b"fldinst" => {
@@ -617,6 +618,7 @@ impl<'a> Markers<'a> {
                                 group,
                                 name,
                                 projected: group.visible() && !in_cell,
+                                story,
                                 in_table: state.in_table,
                                 replacement: Replacement::Original,
                             });
@@ -673,6 +675,7 @@ impl<'a> Markers<'a> {
         let target = self.events.get(at).ok_or_else(uncertain)?;
         let mut open = None;
         let mut end = None;
+        let mut embedded = std::collections::BTreeMap::<(usize, &str), usize>::new();
         let mut unmatched = false;
         let mut overlap = false;
         let mut other = std::collections::BTreeMap::<&str, Vec<usize>>::new();
@@ -694,6 +697,35 @@ impl<'a> Markers<'a> {
                 return Err(Error::unsupported_source(
                     "another RTF bookmark has this name under the document or font encoding",
                 ));
+            }
+            if !marker.projected
+                && let Some(story) = marker.story
+            {
+                // An embedded start can replace the outer name even
+                // when it has a matching end inside that story.
+                if i > at && end.is_none() && marker.start() {
+                    return Err(uncertain());
+                }
+                // An incomplete inline story can consume the next body
+                // range in Writer. Require its own endpoints to balance
+                // before relying on the following body ordinal.
+                if replacement.is_some()
+                    && i < at
+                    && matches!(
+                        story.word.as_slice(),
+                        b"footnote" | b"shptxt" | b"dptxbxtext"
+                    )
+                {
+                    let count = embedded
+                        .entry((story.open, &marker.name.document))
+                        .or_default();
+                    if marker.start() {
+                        *count += 1;
+                    } else {
+                        *count = count.checked_sub(1).ok_or_else(uncertain)?;
+                    }
+                }
+                continue;
             }
             if !marker.projected {
                 // Never edit these groups. An intervening marker in a
@@ -751,6 +783,9 @@ impl<'a> Markers<'a> {
         // markers at a cell boundary. A rename needs a unique physical pair.
         if replacement.is_some() {
             let close = end.ok_or_else(uncertain)?;
+            if embedded.values().any(|&count| count != 0) {
+                return Err(uncertain());
+            }
             if overlap && (target.in_table || self.events.get(close).is_some_and(|m| m.in_table))
                 || other
                     .values()

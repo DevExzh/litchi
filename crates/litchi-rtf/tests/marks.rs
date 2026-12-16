@@ -1263,3 +1263,27 @@ fn an_orphan_end_can_consume_the_selected_bookmark_start() {
         }
     }
 }
+
+#[test]
+fn imported_ends_and_incomplete_inline_stories_cannot_shift_a_body_range() {
+    for name in ["Outer", r"\u79?uter"] {
+        let start = format!(r"{{\*\bkmkstart {name}}}");
+        let end = format!(r"{{\*\bkmkend {name}}}");
+        for body in [
+            format!(r"{start}A{{\info{{\*\company {{\*\bkmkend Other}}}}}}B{end}"),
+            format!(r"{start}A{{\upr{{X{{\*\ud {end}}}}}{{\*\ud Safe}}}}B{end}"),
+            format!(r"{{\footnote {{\*\bkmkstart Inner}}Text}}{start}AB{end}"),
+            format!(r"{{\footnote {{\*\bkmkend Inner}}Text}}{start}AB{end}"),
+            format!(
+                r"{{\shp{{\*\shpinst{{\sp{{\sn shapeType}}{{\sv 202}}}}{{\shptxt {{\*\bkmkend X}}A{{\*\bkmkstart X}}}}}}}}{start}AB{end}"
+            ),
+        ] {
+            let input = format!(r"{{\rtf1\ansi\pard Start {body} End\par}}");
+            let doc = Package::parse(&input).unwrap();
+            let mut edit = doc.edit();
+            edit.rename_bookmark(0, "Next").unwrap();
+            assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{body}");
+            assert_eq!(bytes(&doc), input);
+        }
+    }
+}
