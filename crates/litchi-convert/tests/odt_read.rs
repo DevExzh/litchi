@@ -899,3 +899,75 @@ fn note_tables_continue_at_the_resolved_start_without_a_boundary_marker() {
         }
     }
 }
+
+#[test]
+fn cross_story_ids_and_named_jumps_restore_independent_counters() {
+    let resume = r#"text:continue-numbering="true""#;
+    let named = r#"text:continue-list="seed""#;
+    let seed = r#"xml:id="seed""#;
+    let list = |attr: &str, start: &str, text: &str| {
+        format!(
+            r#"<text:list text:style-name="L" {attr}><text:list-item {start}><text:p>{text}</text:p></text:list-item></text:list>"#
+        )
+    };
+    let note = |i: usize, attr: &str, start: &str| {
+        numbered_note(
+            "endnote",
+            i,
+            &format!(
+                "<text:p>Head{i}</text:p>{}",
+                list(attr, start, &format!("Note{i}"))
+            ),
+        )
+    };
+    let five = r#"text:start-value="5""#;
+    let after = list(resume, "", "After");
+    let body_id = list(seed, five, "Before") + &note(1, named, "") + &after;
+    let note_id = note(1, seed, five) + &list(named, "", "Between") + &note(2, resume, "");
+    let jump = |attr: &str| {
+        note(1, seed, "")
+            + &list(attr, r#"text:start-value="2""#, "Before")
+            + &note(2, "", "")
+            + &note(3, named, "")
+            + &after
+    };
+    for (body, expected, note_starts) in [
+        (body_id, "6. After", vec![1]),
+        (note_id, "6. Note2", vec![5, 6]),
+        (jump(resume), "3. After", vec![1, 1, 2]),
+        (jump(""), "1. After", vec![1, 1, 2]),
+    ] {
+        let source = numbered_source(DECIMAL, &body);
+        let flat = litchi_odt::flat::Document::from_bytes(source.as_bytes()).unwrap();
+        assert!(flat.text().unwrap().ends_with(expected));
+        let packed = flat.to_package().unwrap().to_bytes().unwrap();
+        for bytes in [source.as_bytes(), packed.as_slice()] {
+            let package = to_docx(bytes);
+            let (doc, _) = litchi_docx::compose::read(&package).unwrap();
+            let starts = doc
+                .endnotes
+                .iter()
+                .map(|n| {
+                    let litchi_docx::compose::Block::Paragraph(p) = &n.blocks[1] else {
+                        panic!("expected numbered note paragraph")
+                    };
+                    let instance =
+                        &doc.numbering.instances[p.props.numbering.unwrap().instance.unwrap()];
+                    doc.numbering.definitions[instance.definition].levels[0].start
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(starts, note_starts);
+            if expected.ends_with("After") {
+                assert!(
+                    package
+                        .document()
+                        .unwrap()
+                        .text_with_list_labels()
+                        .unwrap()
+                        .replace('\t', " ")
+                        .ends_with(expected)
+                );
+            }
+        }
+    }
+}
