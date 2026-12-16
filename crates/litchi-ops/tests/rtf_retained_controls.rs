@@ -1081,3 +1081,58 @@ fn visible_unicode_in_a_fallback_propagates_through_fields_and_alternates() {
         }
     }
 }
+
+#[test]
+fn terminal_skip_controls_are_outside_quoted_and_unquoted_tips() {
+    for tip in [r#""Old""#, "Old"] {
+        for tail in [r"\uc2", r"\uc2 ", r"\uc0", r"\uc0\uc3", r"\uc2 \uc1"] {
+            let code = format!(r#"HYPERLINK "old" \\o {tip}{tail}"#);
+            let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            for (value, expected) in [("New tip", r#""New tip""#), ("Café", r#""Caf\u233?""#)] {
+                let updated = file
+                    .set(LINK, Props::new().with(Key::wire("tooltip"), value))
+                    .unwrap();
+                let bytes = updated.to_bytes().unwrap();
+                assert_eq!(bytes, input.replace(tip, expected).as_bytes(), "{code}");
+                let reopened = open_bytes(bytes).unwrap();
+                check(&reopened, LINK, "tooltip", value);
+                check(&reopened, LINK, "url", "old");
+            }
+            let cleared = file
+                .set(LINK, Props::new().with(Key::wire("tooltip"), ""))
+                .unwrap();
+            assert_eq!(
+                cleared.to_bytes().unwrap(),
+                input.replace(&format!(r"\\o {tip}"), "").as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn tip_padding_moves_without_changing_the_effective_skip_count() {
+    for padding in [" ", "   ", "\r\n ", " \t"] {
+        let code = format!(r#"HYPERLINK "old" \\o \uc2 "Old" \uc3\uc0 {padding}"#);
+        let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+        let file = open_bytes(input.into_bytes()).unwrap();
+        let updated = file
+            .set(LINK, Props::new().with(Key::wire("tooltip"), "Été"))
+            .unwrap();
+        let bytes = updated.to_bytes().unwrap();
+        assert!(
+            std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains(r#"\\o \uc2 "\u201??t\u233??"\uc3\uc0 "#)
+        );
+        check(&open_bytes(bytes).unwrap(), LINK, "tooltip", "Été");
+        let cleared = file
+            .set(LINK, Props::new().with(Key::wire("tooltip"), ""))
+            .unwrap();
+        assert!(
+            std::str::from_utf8(&cleared.to_bytes().unwrap())
+                .unwrap()
+                .contains(r"\uc3\uc0 ")
+        );
+    }
+}

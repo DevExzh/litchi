@@ -86,8 +86,8 @@ impl<'a> Words<'a> {
     }
 
     // A control can touch the end of an unquoted word. Its optional
-    // delimiter belongs to the control, so only a following separator
-    // makes it an operand boundary.
+    // delimiter belongs to the control. A following separator or the
+    // end of the instruction makes it an operand boundary.
     fn bare_len(&self, text: &str) -> usize {
         let len = text
             .find(|ch: char| ch.is_ascii_whitespace())
@@ -99,16 +99,37 @@ impl<'a> Words<'a> {
             while let Some(next) = self.skip_end(end) {
                 end = next;
             }
-            if self
-                .source
-                .input
-                .get(end..self.end)
-                .is_some_and(|tail| tail.starts_with(|ch: char| ch.is_ascii_whitespace()))
-            {
+            if self.source.input.get(end..self.end).is_some_and(|tail| {
+                tail.is_empty() || tail.starts_with(|ch: char| ch.is_ascii_whitespace())
+            }) {
                 return index;
             }
         }
         len
+    }
+
+    /// Separate literal padding from skip controls and their delimiters.
+    /// Writer consumes padding after the closing quote as tip text.
+    fn trailer(&self, mut offset: usize) -> Result<(String, String), Error> {
+        let mut padding = String::new();
+        let mut controls = String::new();
+        while offset < self.end {
+            let tail = self
+                .source
+                .input
+                .get(offset..self.end)
+                .ok_or_else(unsupported)?;
+            let space = tail.len() - tail.trim_ascii_start().len();
+            if space != 0 {
+                padding.push_str(tail.split_at(space).0);
+                offset += space;
+            } else {
+                let end = self.skip_end(offset).ok_or_else(unsupported)?;
+                controls.push_str(self.source.input.get(offset..end).ok_or_else(unsupported)?);
+                offset = end;
+            }
+        }
+        Ok((padding, controls))
     }
 
     fn next(&mut self) -> Result<Option<(&'a str, Range<usize>)>, Error> {
@@ -226,7 +247,7 @@ pub(super) fn splices(
                     .input
                     .get(arg.start + operand.switch().len()..arg.value.start)
                     .ok_or_else(unsupported)?;
-                let retained = if separator.contains(r"\uc") {
+                let mut retained = if separator.contains(r"\uc") {
                     separator.to_owned()
                 } else {
                     String::new()
@@ -235,6 +256,7 @@ pub(super) fn splices(
                     // Clearing a padded tip must not leave a literal tab
                     // next to the address or another switch.
                     range: arg.start..if padded_with_tab && *operand == Operand::Tip {
+                        retained.push_str(&words.trailer(last)?.1);
                         range.end
                     } else {
                         arg.value.end
@@ -245,22 +267,21 @@ pub(super) fn splices(
             continue;
         }
         let (range, prefix) = if *operand == Operand::Tip && last < range.end {
-            // Writer requires the closing quote to end the instruction.
-            // Keep padding before the switch, never inside its operand.
-            let padding = source.input.get(last..range.end).ok_or_else(unsupported)?;
             if let Some(arg) = arg {
-                // Moving an encoding control across an existing tip could
-                // change its skip count. Appending a new tip after one is safe.
-                if !padding.trim_ascii().is_empty() {
-                    return Err(unsupported());
+                let (padding, controls) = words.trailer(last)?;
+                if !padding.is_empty() {
+                    // Move only whitespace. The original controls must stay
+                    // after the value, outside the scope of the new text.
+                    out.push(Splice {
+                        range: arg.start..arg.start,
+                        bytes: padding.replace('\t', " "),
+                    });
+                    out.push(Splice {
+                        range: last..range.end,
+                        bytes: controls,
+                    });
                 }
-                let switch = source
-                    .input
-                    .get(arg.start..arg.value.start)
-                    .ok_or_else(unsupported)?;
-                // A literal tab cannot safely move next to the address.
-                let padding = padding.replace('\t', " ");
-                (arg.start..range.end, format!("{padding}{switch}"))
+                (arg.value.clone(), String::new())
             } else {
                 (range.end..range.end, format!(" {} ", operand.switch()))
             }
