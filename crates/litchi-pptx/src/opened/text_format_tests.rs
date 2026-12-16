@@ -2562,6 +2562,46 @@ fn paragraph_replacement_removes_runs_bound_through_a_reference() -> Result<()> 
 }
 
 #[test]
+fn cell_fills_replace_paints_bound_through_a_reference() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let cell = source.find("<a:tc>").unwrap();
+    let end = source[cell..].find("</a:tc>").unwrap() + cell;
+    let body_end = source[cell..end].find("</a:txBody>").unwrap() + cell + "</a:txBody>".len();
+    let target = TextTarget::Cell {
+        shape: at(1),
+        row: at(0),
+        column: at(0),
+    };
+    let green = TextProperties::default().with_fill(Some(CellFill::Rgb(Rgb([0, 0xFF, 0]))));
+    for (inner, expected) in [
+        (
+            r#"<g:solidFill><g:srgbClr val="AA0000"/></g:solidFill>"#,
+            r#"<g:solidFill><g:srgbClr val="00FF00"/></g:solidFill></g:tcPr>"#,
+        ),
+        (
+            r#"<g:lnL w="12700"><g:solidFill><g:srgbClr val="00AA00"/></g:solidFill></g:lnL>"#,
+            r#"</g:lnL><g:solidFill><g:srgbClr val="00FF00"/></g:solidFill></g:tcPr>"#,
+        ),
+    ] {
+        let xml = format!(
+            r#"{}<g:tcPr xmlns:g="{ENCODED}" marL="25400">{inner}</g:tcPr>{}"#,
+            &source[..body_end],
+            &source[end..]
+        );
+        let after = stage(&xml, &[TextAssignment::new(target, green)])?;
+        let cell = &after[after.find("<a:tc>").unwrap()..];
+        let cell = &cell[..cell.find("</a:tc>").unwrap()];
+        assert!(cell.contains(expected), "{cell}");
+        assert!(!cell.contains("AA0000"), "{cell}");
+        // The same paint again changes nothing.
+        let again = stage(&after, &[TextAssignment::new(target, green)])?;
+        assert_eq!(again, after);
+    }
+    Ok(())
+}
+
+#[test]
 fn cell_margins_edit_properties_bound_through_a_reference() -> Result<()> {
     let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
     let cell = source.find("<a:tc>").unwrap();

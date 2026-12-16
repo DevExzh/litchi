@@ -1737,7 +1737,17 @@ fn same_cell_fill(
     let Some(tcpr) = tcpr else {
         return Ok(requested.is_none());
     };
-    let children_of_props = drawing_children(xml, tcpr, inherited)?;
+    // The fill slot is read whatever its binding: a paint bound through a
+    // reference is the one a decoding reader shows. Other children are not
+    // read.
+    let children_of_props = guard::filter_consumed(
+        xml,
+        tcpr,
+        &children(xml, tcpr)?,
+        inherited,
+        guard::Namespace::Drawing,
+        guard::Consumed::Matching(&|name: &[u8]| tcpr_rank(name) == 7),
+    )?;
     let mut paints = children_of_props
         .iter()
         .filter(|n| tcpr_rank(n.local(xml)) == 7);
@@ -1754,7 +1764,14 @@ fn same_cell_fill(
         return Ok(false);
     }
     let prop_scope = inherited.map(|s| element_scope(xml, tcpr, s)).transpose()?;
-    let colors = drawing_children(xml, paint, prop_scope.as_ref())?;
+    let colors = guard::filter_consumed(
+        xml,
+        paint,
+        &children(xml, paint)?,
+        prop_scope.as_ref(),
+        guard::Namespace::Drawing,
+        guard::Consumed::Matching(&|_: &[u8]| true),
+    )?;
     let [color] = colors.as_slice() else {
         return Ok(false);
     };

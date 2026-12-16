@@ -1038,8 +1038,11 @@ fn replacement(
         if !allowed_child(name, kid.local(xml)) {
             return Err(opaque());
         }
+        // A recognized child bound to DrawingML only through a reference is
+        // the same formatting to a reader that decodes the binding.
         if let Some(scope) = scope.as_deref()
             && !member(xml, &kid, scope, Drawing)?
+            && !decoded_member(xml, &kid, scope, Drawing)?
         {
             return Err(opaque());
         }
