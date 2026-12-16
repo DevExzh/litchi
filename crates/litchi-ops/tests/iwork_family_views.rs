@@ -18,7 +18,7 @@ fn read(relative: &str) -> File {
     litchi_ops::open_bytes(std::fs::read(path).expect("read fixture")).expect("open")
 }
 
-#[cfg(feature = "pages")]
+#[cfg(any(feature = "pages", feature = "keynote"))]
 fn text(file: &File, path: &str) -> Option<String> {
     file.get(path)
         .expect("path")
@@ -26,6 +26,17 @@ fn text(file: &File, path: &str) -> Option<String> {
         .text()
         .expect("text")
         .map(Cow::into_owned)
+}
+
+#[cfg(any(feature = "pages", feature = "keynote"))]
+fn round_trip_cell(source: &str, path: &str, value: &str) -> File {
+    let file = read(source)
+        .set(path, litchi_ops::props! { litchi_ops::keys::TEXT => value })
+        .expect("write cell");
+    let reopened = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&reopened, path).as_deref(), Some(value));
+    assert_eq!(prop(&reopened, path, "text").as_deref(), Some(value));
+    reopened
 }
 
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
@@ -43,6 +54,19 @@ mod pages {
     use litchi_ops::Family;
 
     use super::*;
+
+    #[test]
+    fn table_cell_text_is_literal_in_both_views() {
+        let value = "North, \"East\"\nWest";
+        let file = round_trip_cell(
+            "pages/body-table-catalog-native.pages",
+            "/body/tbl[1]/tr[1]/tc[1]",
+            value,
+        );
+        let tables = file.document().unwrap().tables().unwrap();
+        let rows = tables[0].rows().unwrap();
+        assert_eq!(rows[0].cells().unwrap()[0].text().unwrap(), value);
+    }
 
     #[test]
     fn the_document_view_reads_the_paragraphs_and_tables_the_node_view_addresses() {
@@ -129,6 +153,15 @@ mod keynote {
     use litchi_ops::Family;
 
     use super::*;
+
+    #[test]
+    fn table_cell_text_keeps_quotes_and_line_breaks() {
+        round_trip_cell(
+            "keynote/table-discovery.key",
+            "/slide[1]/table[1]/tr[1]/tc[1]",
+            "North, \"East\"\nWest",
+        );
+    }
 
     #[test]
     fn the_presentation_view_reads_every_slide_with_its_title_and_notes() {

@@ -773,7 +773,7 @@ pub(super) fn build_table(
         let position = cell.position();
         values.insert(
             (position.row() as usize, position.column() as usize),
-            (cell.value().to_string(), value_type(cell.value())),
+            (cell.value().as_text(), value_type(cell.value())),
         );
     }
     for comment in read.iter_comments() {

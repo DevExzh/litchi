@@ -321,7 +321,7 @@ impl Cell {
             #[cfg(feature = "odt")]
             Self::Odt(cell) => cell.text().map_err(super::odt_error),
             #[cfg(feature = "pages")]
-            Self::Pages(value) => Ok(pages_text(value)),
+            Self::Pages(value) => Ok(value.as_text()),
         }
     }
 
@@ -476,15 +476,6 @@ fn pages_row(
                 .unwrap_or_default()
         })
         .collect()
-}
-
-/// The displayed text of a Pages cell value; an empty value has none.
-#[cfg(feature = "pages")]
-fn pages_text(value: &litchi_pages::table::read::Value) -> String {
-    match value {
-        litchi_pages::table::read::Value::Empty => String::new(),
-        value => value.to_string(),
-    }
 }
 
 /// Interpret an explicit span count as a merge state. Formats that store

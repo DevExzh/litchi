@@ -1124,7 +1124,7 @@ pub(super) fn build_table(
             .done();
         for column in 0..columns {
             let value = table.get(litchi_keynote::slide::table::cells::At::new(row, column));
-            let shown = value.map(ToString::to_string);
+            let shown = value.map(litchi_keynote::slide::table::cells::Value::as_text);
             tree.push(row_item, Kind::Cell)
                 .prop("text", text(shown.as_deref()))
                 .prop("type", text(value.map(value_type)))
