@@ -106,9 +106,13 @@ Additional ODS and FODS inputs end prematurely or contain a misplaced body
 after 120,000 cells.
 
 On styled ODT and FODT paragraphs, `filter_align`, `filter_bold` and
-`filter_text` visit every match on an already opened document. The corresponding
-`_cold` cases include opening the file. Each selector matches half the paragraphs.
-Use a Criterion filter such as `-- large/fodt/filter_align` or
+`filter_text` visit every match on an already opened document.
+`filter_align_bold` combines paragraph and character formatting, while
+`filter_bold_italic` checks two character properties. Each filter matches
+half the paragraphs. The corresponding `_cold` cases include opening the file.
+The `all` case exhausts the public format iterator on every paragraph.
+Use a Criterion filter such as `-- large/fodt/filter_align_bold`,
+`-- large/odt/all` or
 `-- large/ods/truncated` to select a workload.
 
 ```sh

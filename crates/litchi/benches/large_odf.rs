@@ -82,6 +82,8 @@ fn filtered_queries(c: &mut Criterion) {
                 ("align", "p[align=center]"),
                 ("bold", "p[bold=true]"),
                 ("text", "p[text=ordinary]"),
+                ("align_bold", "p[align=center][bold=true]"),
+                ("bold_italic", "p[bold=true][italic=true]"),
             ] {
                 let query = |file: &litchi::File| {
                     let mut matches = 0;
@@ -103,6 +105,19 @@ fn filtered_queries(c: &mut Criterion) {
                     );
                 });
             }
+            group.bench_function(BenchmarkId::new("all", count), |b| {
+                b.iter(|| {
+                    let mut paragraphs = 0;
+                    for node in file.query("p").unwrap() {
+                        let node = node.unwrap();
+                        for prop in node.view().format().unwrap() {
+                            black_box(prop);
+                        }
+                        paragraphs += 1;
+                    }
+                    assert_eq!(paragraphs, count);
+                });
+            });
             group.finish();
         }
     }
