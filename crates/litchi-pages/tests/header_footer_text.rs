@@ -1553,7 +1553,9 @@ fn many_sections_reuse_one_template_with_unrelated_messages() -> TestResult {
                 &[(&[1], &[100]), (&[2], &[101])],
             );
             *archive.object_mut(60).unwrap() = template;
-            archive.objects.retain(|o| !matches!(o.archive_info.identifier,Some(61..=65)));
+            archive
+                .objects
+                .retain(|o| !matches!(o.archive_info.identifier, Some(61..=65)));
             Ok(())
         })?;
         let package = Package::from_bytes(&source)?;

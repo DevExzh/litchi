@@ -182,6 +182,7 @@ pub(crate) struct Located<'a> {
 pub(crate) struct ObjectIndex<'a> {
     package: &'a Package,
     objects: HashMap<u64, (usize, usize)>,
+    messages: litchi_iwa_core::archive::MessageIndex<'a>,
 }
 
 impl<'a> ObjectIndex<'a> {
@@ -206,7 +207,25 @@ impl<'a> ObjectIndex<'a> {
                 }
             }
         }
-        Ok(Self { package, objects })
+        Ok(Self {
+            package,
+            objects,
+            messages: Default::default(),
+        })
+    }
+
+    pub(crate) fn selected(
+        &self,
+        object: &'a ArchiveObject,
+        kinds: &[u32],
+    ) -> GraphResult<litchi_iwa_core::archive::MessageSelection<'a>> {
+        let id = object
+            .archive_info
+            .identifier
+            .ok_or(GraphError::InvalidSource)?;
+        self.messages
+            .select(id, &object.messages, kinds)
+            .map_err(|_| GraphError::Allocation { amount: 1 })
     }
 
     pub(crate) fn get(&self, identifier: NonZeroU64) -> GraphResult<Located<'a>> {
@@ -335,13 +354,12 @@ pub(crate) fn resolve_body(index: &ObjectIndex<'_>, budget: &mut Budget) -> Grap
         })?;
     let mut drawables = std::collections::HashSet::new();
     let mut classifications = HashMap::new();
-    let messages = litchi_iwa_core::archive::MessageIndex::default();
     for (character_index, attachment) in entries {
         budget.work(1)?;
         let classified = if let Some(&cached) = classifications.get(&attachment) {
             cached
         } else {
-            let classified = classify_attachment(index, attachment, &messages, budget)?;
+            let classified = classify_attachment(index, attachment, budget)?;
             classifications
                 .try_reserve(1)
                 .map_err(|_| GraphError::Allocation { amount: 1 })?;
@@ -368,22 +386,15 @@ pub(crate) fn resolve_body(index: &ObjectIndex<'_>, budget: &mut Budget) -> Grap
     Ok(Body { root, anchors })
 }
 
-fn classify_attachment<'a>(
-    index: &ObjectIndex<'a>,
+fn classify_attachment(
+    index: &ObjectIndex<'_>,
     attachment: NonZeroU64,
-    messages: &litchi_iwa_core::archive::MessageIndex<'a>,
     budget: &mut Budget,
 ) -> GraphResult<Option<(usize, NonZeroU64)>> {
     let object = index.get(attachment)?.object;
     budget.work(object.messages.len())?;
     validate_message_table(object)?;
-    let selected = messages
-        .select(
-            attachment.get(),
-            &object.messages,
-            &[DRAWABLE_ATTACHMENT_MESSAGE_TYPE],
-        )
-        .map_err(|_| GraphError::Allocation { amount: 1 })?;
+    let selected = index.selected(object, &[DRAWABLE_ATTACHMENT_MESSAGE_TYPE])?;
     let Some((position, message)) = selected.unique().map_err(|_| GraphError::InvalidSource)?
     else {
         return Ok(None);
@@ -541,7 +552,7 @@ pub(crate) fn unique_field<'a>(
     Ok(found)
 }
 
-fn validate_message_table(object: &ArchiveObject) -> GraphResult<()> {
+pub(crate) fn validate_message_table(object: &ArchiveObject) -> GraphResult<()> {
     if object.messages.len() != object.archive_info.message_infos.len() {
         return Err(GraphError::InvalidSource);
     }

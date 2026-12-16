@@ -145,17 +145,21 @@ impl Package {
         for anchor in &body.anchors {
             let object = index.get(anchor.drawable).map_err(graph_error)?.object;
             let at = anchor.character_index as usize;
-            if object
-                .messages
-                .iter()
-                .any(|m| matches!(m.type_, 6_000 | 6_003))
+            if !index
+                .selected(object, &[6000, 6003])
+                .map_err(graph_error)?
+                .candidates()
+                .is_empty()
             {
                 tables.insert(at);
                 continue;
             }
-            let Some((message_index, shape)) =
-                graph::unique_optional_message(object, graph::SHAPE_INFO_MESSAGE_TYPE)
-                    .map_err(graph_error)?
+            graph::validate_message_table(object).map_err(graph_error)?;
+            let Some((message_index, shape)) = index
+                .selected(object, &[graph::SHAPE_INFO_MESSAGE_TYPE])
+                .map_err(graph_error)?
+                .unique()
+                .map_err(|_| invalid())?
             else {
                 continue;
             };
@@ -170,8 +174,12 @@ impl Package {
                 return Err(invalid());
             }
             let object = index.get(storage).map_err(graph_error)?.object;
-            let (slot, message) =
-                body_drawable_text::storage_message(object).map_err(|_| invalid())?;
+            let (slot, message) = index
+                .selected(object, &[2001, 2022])
+                .map_err(graph_error)?
+                .unique()
+                .map_err(|_| invalid())?
+                .ok_or_else(invalid)?;
             graph::validate_message_metadata(object, slot).map_err(graph_error)?;
             budget.work(message.data.len()).map_err(graph_error)?;
             let limits =
