@@ -84,6 +84,22 @@ impl Format {
         }
     }
 
+    /// An effective font alone cannot prove that the replay preserved the
+    /// stored modifiers. Check every slot, including those left inherited.
+    fn matches_saved(&self, doc: &litchi_doc::Document, run: &litchi_doc::Run) -> Result<bool> {
+        if let Self::FontSlots(expected) = self {
+            let Some(slots) = litchi_doc::writer::font_table::direct_font_slots(doc, run) else {
+                return Ok(false);
+            };
+            return Ok(font_slot_names(doc, slots)? == **expected);
+        }
+        let font = match (self, run.font_index()) {
+            (Self::Font(_), Some(index)) => doc.font_name(index)?,
+            _ => None,
+        };
+        Ok(self.holds(run, font, false))
+    }
+
     fn stage(
         &self,
         edit: &mut litchi_doc::Edit<'static>,
@@ -269,15 +285,24 @@ impl Assignment {
         let node = Node::paragraph(doc, position);
         let paragraph = node.native_paragraph()?.ok_or_else(refused)?;
         let properties = paragraph.properties();
-        let target = Target::of(&node, true)?;
         if properties.style_index.unwrap_or(0) != style
             || self.layout.iter().any(|value| !value.matches(properties))
-            || self
-                .formats
-                .iter()
-                .any(|format| !target.holds(format, false))
         {
             return Err(refused());
+        }
+        if !self.formats.is_empty() {
+            let runs = paragraph.runs()?;
+            if runs.is_empty() {
+                return Err(refused());
+            }
+            let reader = doc.reader()?;
+            for run in &runs {
+                for format in &self.formats {
+                    if !format.matches_saved(reader, run)? {
+                        return Err(refused());
+                    }
+                }
+            }
         }
         if let Some(text) = &self.text
             && node.paragraph_text()?.as_deref()

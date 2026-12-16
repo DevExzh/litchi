@@ -1369,6 +1369,56 @@ fn doc_font_replay_rejects_a_missing_record_even_for_a_scalar_assignment() {
 }
 
 #[test]
+fn doc_font_replay_verifies_direct_slots_alongside_paragraph_style_and_overrides() {
+    use litchi_doc::writer::font_table::direct_font_slots;
+    use litchi_ops::BatchItem;
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut meta = BatchItem::new("meta");
+    meta.dump_version = Some(2);
+    let mut text = BatchItem::new("set");
+    text.path = Some("/body/p[1]".into());
+    text.props = Some(Props::new().with(Key::wire("text"), "first 漢字 עברית"));
+    for style in ["style", "styleId"] {
+        for faces in [
+            ["", "Arial", "", "", ""],
+            ["Arial", "Arial", "", "Arial", ""],
+            ["", "", "MS Mincho", "", "David"],
+            ["", "Arial", "MS Mincho", "Courier New", "David"],
+        ] {
+            let mut set = BatchItem::new("set");
+            set.path = text.path.clone();
+            set.props = Some(
+                Props::new()
+                    .with(Key::wire(style), "Normal")
+                    .with(Key::wire("font"), faces.to_vec())
+                    .with(Key::wire("bold"), true)
+                    .with(Key::wire("italic"), false),
+            );
+            let commit = blank
+                .batch([&meta, &text, &set], BatchMode::Atomic)
+                .unwrap();
+            let file = reopen(commit.file());
+            for saved in [&file, &strict_doc_roundtrip(&file)] {
+                let doc = litchi_doc::Package::from_bytes(&saved.to_bytes().unwrap())
+                    .unwrap()
+                    .document();
+                let paragraphs = doc.paragraphs().unwrap();
+                let paragraph = &paragraphs[0];
+                assert_eq!(paragraph.properties().style_index.unwrap_or(0), 0);
+                let run = &paragraph.runs().unwrap()[0];
+                assert_eq!(run.bold(), Some(true));
+                assert_eq!(run.italic(), Some(false));
+                let actual = direct_font_slots(&doc, run).unwrap();
+                for (slot, face) in actual.into_iter().zip(faces) {
+                    let name = slot.and_then(|index| doc.font_name(index).unwrap());
+                    assert_eq!(name, (!face.is_empty()).then_some(face));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn malformed_doc_font_lists_are_atomic_and_confined_to_blank_replay() {
     use litchi_ops::BatchItem;
     let blank = create(litchi_core::FileFormat::Doc).unwrap();
