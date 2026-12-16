@@ -972,13 +972,9 @@ fn write_cache(
             write_text_element(output, cell_name, "v", &escape_xml(value.as_str()));
         },
         Value::Text(value) => {
-            require_xml_text(value.as_str())?;
-            write_text_element(
-                output,
-                cell_name,
-                "v",
-                &escape_xml(&encode_spreadsheet_text(value.as_str())),
-            );
+            let encoded = encode_spreadsheet_text(value.as_str());
+            require_xml_text(&encoded)?;
+            write_text_element(output, cell_name, "v", &escape_xml(&encoded));
         },
         Value::Date(value) => {
             require_xml_text(value)?;

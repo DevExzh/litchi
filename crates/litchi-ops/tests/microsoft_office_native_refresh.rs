@@ -465,6 +465,35 @@ fn xlsx_text_formula_caches_protect_literal_escapes_and_carriage_returns() {
 }
 
 #[test]
+fn xlsx_refresh_escapes_control_characters_in_missing_and_stale_text_caches() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    let bytes = xml_derivative(&source, name, |xml| {
+        xml.replace(
+            r#"<c r="A2" t="s"><v>5</v></c>"#,
+            r#"<c r="A2" t="inlineStr"><is><t>Ctrl _x000B_ tab _x005F_x000B_</t></is></c>"#,
+        )
+        .replace("<f>B2*C2</f><v>3.75</v>", "<f>A2</f>")
+        .replace(
+            r#"<c r="D3"><f>B3*C3</f><v>12.5</v></c>"#,
+            r#"<c r="D3" t="str"><f>$A$2</f><v>stale</v></c>"#,
+        )
+    });
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let (_dir, file) = open_derivative(&bytes, "xlsx", mode);
+        let options = Options::new().write_cache(true);
+        let commit = file.refresh(&options).unwrap();
+        let parts = members(&commit.file().to_bytes().unwrap());
+        let sheet = std::str::from_utf8(&parts[name]).unwrap();
+        assert!(sheet.contains("<f>A2</f><v>Ctrl _x000B_ tab _x005F_x000B_</v>"));
+        assert!(sheet.contains("<f>$A$2</f><v>Ctrl _x000B_ tab _x005F_x000B_</v>"));
+        check_commit(&file, &commit, mode, "xlsx", |reopened| {
+            assert!(reopened.refresh(&options).unwrap().patch().is_noop());
+        });
+    }
+}
+
+#[test]
 fn native_workbook_cache_refresh_writes_only_stale_results_including_after_chart_tabs() {
     use litchi_ops::calc::{Origin, Value};
     for ext in ["xls", "xlsx", "xlsb"] {
