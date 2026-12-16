@@ -236,3 +236,15 @@ pub(crate) fn decode_reference(reference: &BytesRef<'_>, context: &str) -> Resul
         "ODT character reference",
     )
 }
+
+// A local name in an XML tag cannot contain character references.
+// Use this only to rule out absent tags. Resolve possible matches with
+// the namespace-aware reader, including alternate and default prefixes.
+pub(crate) fn possible_element(xml: &[u8], names: [&[u8]; 2]) -> bool {
+    names.into_iter().any(|needle| {
+        memchr::memmem::find_iter(xml, needle).any(|at| {
+            xml.get(at + needle.len())
+                .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+        })
+    })
+}

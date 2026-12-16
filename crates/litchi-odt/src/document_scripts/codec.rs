@@ -259,13 +259,14 @@ pub fn parse_scripts(xml: &str, limits: &XmlStreamLimits) -> Result<Option<Scrip
     let mut root_namespaces = Vec::new();
     let mut result = None;
 
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader.read_resolved_event().map_err(|error| {
             litchi_odf_common::map_resolved_reader_error(error, "invalid ODF script XML")
         })?;
         let namespace = namespace_kind(&namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if depth == 0 {
@@ -356,13 +357,14 @@ fn parse_scripts_element(
     let mut event_listeners = Vec::new();
     let mut listener_container_seen = false;
     let mut text_bytes = 0usize;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader.read_resolved_event().map_err(|error| {
             litchi_odf_common::map_resolved_reader_error(error, "invalid office:scripts XML")
         })?;
         let namespace = namespace_kind(&namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element)
                 if bound_to(&namespace, OFFICE_NAMESPACE)
@@ -461,13 +463,14 @@ fn parse_event_listeners(
     limits: &XmlStreamLimits,
 ) -> Result<Vec<EventListener>> {
     let mut listeners = Vec::new();
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader.read_resolved_event().map_err(|error| {
             litchi_odf_common::map_resolved_reader_error(error, "invalid event-listener XML")
         })?;
         let namespace = namespace_kind(&namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Empty(element)
                 if bound_to(&namespace, SCRIPT_NAMESPACE)
@@ -647,8 +650,9 @@ fn capture_inner_xml(
     limits: &XmlStreamLimits,
 ) -> Result<String> {
     let mut depth = 0usize;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader.read_resolved_event().map_err(|error| {
             litchi_odf_common::map_resolved_reader_error(error, "invalid embedded script XML")
         })?;
@@ -691,12 +695,13 @@ fn capture_full_xml(
     limits: &XmlStreamLimits,
 ) -> Result<String> {
     let mut depth = 0usize;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     loop {
         let (namespace, event) = reader.read_resolved_event().map_err(|error| {
             litchi_odf_common::map_resolved_reader_error(error, "invalid preserved listener XML")
         })?;
         let namespace = namespace_kind(&namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(_) => {
                 depth += 1;

@@ -178,10 +178,6 @@ impl std::fmt::Debug for PartsView<'_> {
     }
 }
 
-fn offset(value: u64) -> Result<u32> {
-    u32::try_from(value).map_err(|_error| Error::InvalidFormat("ODT XML offset overflow".into()))
-}
-
 fn bounded<T>(list: &[T], what: &str) -> Result<()> {
     if list.len() >= MAX_ENTRIES {
         return Err(Error::InvalidFormat(format!(
@@ -221,6 +217,7 @@ impl Parts {
 
 /// Where a list style is declared, by scan.
 fn scan_styles(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -231,11 +228,11 @@ fn scan_styles(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> 
     let mut master: Option<u32> = None;
     let mut region: Option<RegionData> = None;
     loop {
-        let start = offset(reader.buffer_position())?;
+        let start = offsets.position_u32(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT styles.xml: {error}")))?;
-        let end = offset(reader.buffer_position())?;
+        let end = offsets.position_u32(reader.buffer_position())?;
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let empty = matches!(xml.as_bytes().get(end as usize - 2), Some(b'/'));
@@ -479,6 +476,7 @@ enum Open {
 }
 
 fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -487,11 +485,11 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
     let mut level: Option<LevelData> = None;
     let mut in_body = false;
     loop {
-        let start = offset(reader.buffer_position())?;
+        let start = offsets.position_u32(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT content.xml: {error}")))?;
-        let end = offset(reader.buffer_position())?;
+        let end = offsets.position_u32(reader.buffer_position())?;
         let (tag, empty) = match event {
             Event::Start(tag) => (tag, false),
             Event::Empty(tag) => (tag, true),
@@ -1875,16 +1873,17 @@ impl Region<'_> {
         let styles = self.view.styles_xml();
         let span = self.data().span;
         let content = &styles[span.content()];
+        let offsets = crate::core::private::XmlOffsets::new(content);
         let mut reader = Reader::from_str(content);
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = false;
         let mut first: Option<String> = None;
         loop {
-            let start = usize::try_from(reader.buffer_position()).unwrap_or(0);
+            let start = offsets.position(reader.buffer_position())?;
             let event = reader
                 .read_event()
                 .map_err(|error| Error::InvalidFormat(format!("ODT styles.xml: {error}")))?;
-            let end = usize::try_from(reader.buffer_position()).unwrap_or(content.len());
+            let end = offsets.position(reader.buffer_position())?;
             let tag = match &event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
                 Event::Eof => break,
@@ -1906,7 +1905,9 @@ impl Region<'_> {
                 )));
             }
             if first.is_none() {
-                let raw = &content[start..end];
+                let raw = content
+                    .get(start..end)
+                    .ok_or_else(|| Error::InvalidFormat("invalid ODT region tag range".into()))?;
                 let paragraph = matches!(
                     prefixes.resolve(name.as_ref()),
                     Some((Ns::Text, b"p" | b"h"))

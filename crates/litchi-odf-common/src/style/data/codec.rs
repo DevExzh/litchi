@@ -43,11 +43,6 @@ pub(crate) struct Frame {
     pub(crate) local: String,
 }
 
-pub(crate) fn byte_offset(offset: u64, context: &str) -> Result<usize> {
-    usize::try_from(offset)
-        .map_err(|error| bad(format!("{context} byte offset is out of range: {error}")))
-}
-
 /// Parse direct data styles from both standard style containers in one XML part.
 ///
 /// # Errors
@@ -59,6 +54,7 @@ pub fn parse_data_styles_xml(
     part: Part,
     limits: XmlStreamLimits,
 ) -> std::result::Result<Styles, crate::Error> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, limits)?;
     if !xml.contains("-style") {
         return Ok(Styles::default());
@@ -89,7 +85,7 @@ pub fn parse_data_styles_xml(
                 }
                 let direct = direct_style_section(&frames);
                 reject_spoofed_container(namespace.as_deref(), &local, direct.is_some())?;
-                let end = byte_offset(reader.buffer_position(), "data-style XML")?;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 if !nodes.is_empty()
                     || direct.is_some()
@@ -114,7 +110,7 @@ pub fn parse_data_styles_xml(
                 let local = decode(element.local_name().as_ref(), "element name")?;
                 let direct = direct_style_section(&frames);
                 reject_spoofed_container(namespace.as_deref(), &local, direct.is_some())?;
-                let end = byte_offset(reader.buffer_position(), "data-style XML")?;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 if !nodes.is_empty() {
                     let node = Node {
@@ -189,7 +185,7 @@ pub fn parse_data_styles_xml(
                 )?;
             },
             Event::End(_) => {
-                let end = byte_offset(reader.buffer_position(), "data-style XML")?;
+                let end = offsets.position(reader.buffer_position())?;
                 if !nodes.is_empty()
                     && nodes.len() == frames.len() - active_base_depth(&frames, &nodes)
                 {

@@ -1,7 +1,7 @@
 //! Lossless XML mutation and neutral package accessors.
 
 use super::{
-    Frame, Kind, NUMBER, OFFICE, Part, STYLE, Section, Style, Styles, Version, bad, byte_offset,
+    Frame, Kind, NUMBER, OFFICE, Part, STYLE, Section, Style, Styles, Version, bad,
     collect_attributes, decode, direct_style_section, event_start, frame_section, invalid,
     namespace_uri, parse_data_styles_xml, read_document_version, validate_name,
 };
@@ -154,6 +154,7 @@ fn find_style_span(
     wanted_name: &str,
     limits: XmlStreamLimits,
 ) -> Result<(Option<XmlSpan>, Option<ContainerSpan>), crate::Error> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, limits)?;
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -168,7 +169,7 @@ fn find_style_span(
             Event::Start(ref element) => {
                 let namespace = namespace_uri(&resolved)?;
                 let local = decode(element.local_name().as_ref(), "element name")?;
-                let end = byte_offset(reader.buffer_position(), "data-style XML")?;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let direct = direct_style_section(&frames);
                 frames.push(Frame {
@@ -221,7 +222,7 @@ fn find_style_span(
             Event::Empty(ref element) => {
                 let namespace = namespace_uri(&resolved)?;
                 let local = decode(element.local_name().as_ref(), "element name")?;
-                let end = byte_offset(reader.buffer_position(), "data-style XML")?;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let direct = direct_style_section(&frames);
                 let current = Frame {
@@ -265,7 +266,7 @@ fn find_style_span(
                 }
             },
             Event::End(_) => {
-                let end = byte_offset(reader.buffer_position(), "data-style XML")?;
+                let end = offsets.position(reader.buffer_position())?;
                 let end_start = event_start(xml, end)?;
                 let depth = frames.len();
                 if active.is_some_and(|(active_depth, _)| active_depth == depth) {

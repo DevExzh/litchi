@@ -3,12 +3,14 @@
 use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
+use memchr::memmem::find;
 use quick_xml::{NsReader, events::Event, name::QName};
 
 use super::codec::{Hyperlinks, parse_hyperlinks};
 use super::{Document, SourceBackedDocument};
 use crate::elements::field::NoteBodies;
 use crate::elements::parser::{OrderElement, Parser};
+use crate::elements::text::{ListLabel, Numbering};
 use crate::elements::xml::{OFFICE_NAMESPACE, TEXT_NAMESPACE, XLINK_NAMESPACE, is_bound};
 use crate::note::Note;
 use crate::note::{NoteClass, Notes};
@@ -60,6 +62,35 @@ impl<'a> TextContent<'a> {
         Parser::parse_elements_in_order(&self.content)
     }
 
+    /// Display blocks with lists expanded in place. Generated labels are
+    /// returned separately from paragraph text and included in table cells.
+    pub fn labeled_elements(
+        &self,
+    ) -> Result<impl Iterator<Item = (OrderElement, Option<ListLabel>)>> {
+        let mut labels = Vec::new();
+        let content = crate::elements::text::display_source(&self.content, self.styles.as_deref());
+        // Ordinary paragraphs need no counter, display-label or frame state.
+        let elements = if crate::elements::text::ListStyles::needed(&content)
+            || find(content.as_bytes(), b"text-box").is_some()
+        {
+            let mut numbering = Numbering::new(&content, self.styles.as_deref());
+            Parser::ordered(&content, Some((&mut numbering, &mut labels)), true)?
+        } else {
+            Parser::ordered(&content, None, true)?
+        };
+        let mut labels = labels.into_iter().peekable();
+        Ok(elements
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(index, element)| {
+                let element = element?;
+                let label = labels
+                    .next_if(|(slot, _)| *slot == index)
+                    .map(|(_, label)| label);
+                Some((element, label))
+            }))
+    }
+
     /// The inline hyperlinks outside review comments.
     pub fn hyperlinks(&self) -> Result<Vec<(String, String)>> {
         parse_hyperlinks(&self.content)
@@ -97,10 +128,19 @@ impl<'a> TextContent<'a> {
         if has_unambiguous_link(&self.content) && !self.hyperlinks()?.is_empty() {
             return Ok(Some(PlacementFeature::Hyperlinks));
         }
+        // No local name can be spelled using XML character references.
+        // False positives take the ordinary namespace-aware validation path.
+        let bytes = self.content.as_bytes();
+        let possible_note = find(bytes, b":note").is_some() || find(bytes, b"<note").is_some();
+        let possible_link = crate::elements::xml::possible_element(bytes, [b":a", b"<a"]);
+        if !possible_note && !possible_link {
+            return self
+                .has_images()
+                .map(|found| found.then_some(PlacementFeature::Images));
+        }
         let mut links = Ok(Hyperlinks::default());
         let mut notes = Ok(Notes::default());
         let mut bodies = Ok(NoteBodies::default());
-        let possible_note = self.content.contains(":note") || self.content.contains("<note");
         let mut complete = false;
         let images = self.images(Some(&mut |reader, ns, event| {
             if matches!(event, Event::Eof) {
@@ -108,12 +148,14 @@ impl<'a> TextContent<'a> {
                 return;
             }
             let text = is_bound(ns, TEXT_NAMESPACE);
-            if let Ok(scan) = &mut links
+            if possible_link
+                && let Ok(scan) = &mut links
                 && let Err(error) = scan.event(reader, text, event)
             {
                 links = Err(error);
             }
-            if let Ok(scan) = &mut notes
+            if possible_note
+                && let Ok(scan) = &mut notes
                 && let Err(error) = scan.event(reader, text, event)
             {
                 notes = Err(error);
@@ -163,7 +205,6 @@ pub enum PlacementFeature {
 /// rebind them, and no comment, CDATA, DTD or PI can enclose the candidate.
 /// Other spellings and scopes use the shared namespace-aware scanner.
 fn has_unambiguous_link(xml: &str) -> bool {
-    use memchr::memmem::find;
     let bytes = xml.as_bytes();
     let Some(at) = find(bytes, b"<text:a ") else {
         return false;
@@ -208,15 +249,16 @@ fn has_unambiguous_link(xml: &str) -> bool {
 }
 
 fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
-    if !content.contains("annotation") {
+    if find(content.as_bytes(), b"annotation").is_none() {
         return Ok(Cow::Borrowed(content));
     }
+    let offsets = crate::core::private::XmlOffsets::new(content);
     let mut reader = NsReader::from_str(content);
     let mut output = String::new();
     let mut copied = 0;
     let xml_error = |error| Error::InvalidFormat(format!("invalid ODT annotation XML: {error}"));
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = offsets.position(reader.buffer_position())?;
         let (ns, event) = reader.read_resolved_event().map_err(xml_error)?;
         match event {
             Event::Eof => break,
@@ -235,8 +277,12 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
                         }
                     })?;
                 }
-                output.push_str(&content[copied..start]);
-                copied = reader.buffer_position() as usize;
+                output.push_str(
+                    content.get(copied..start).ok_or_else(|| {
+                        Error::InvalidFormat("invalid ODT annotation range".into())
+                    })?,
+                );
+                copied = offsets.position(reader.buffer_position())?;
             },
             _ => {},
         }
@@ -244,7 +290,11 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
     if copied == 0 {
         Ok(Cow::Borrowed(content))
     } else {
-        output.push_str(&content[copied..]);
+        output.push_str(
+            content
+                .get(copied..)
+                .ok_or_else(|| Error::InvalidFormat("invalid ODT annotation suffix".into()))?,
+        );
         Ok(Cow::Owned(output))
     }
 }
@@ -252,6 +302,77 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_note_slots_keep_host_order_and_item_labels() {
+        use std::fmt::Write;
+        let mut xml = String::from(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles><t:list-style style:name="L"><t:list-level-style-number t:level="1" style:num-format="1" style:num-suffix="."/></t:list-style></office:styles>
+        <office:body><office:text>"#,
+        );
+        for i in 1..=256 {
+            write!(xml, r#"<t:p>Left{i}<t:note t:id="n{i}" t:note-class="endnote"><t:note-citation>{i}</t:note-citation><t:note-body><t:p>Heading{i}</t:p><t:list t:style-name="L"><t:list-item><t:p>First</t:p></t:list-item><t:list-item><t:p>Last</t:p></t:list-item></t:list></t:note-body></t:note>Right</t:p>"#).unwrap();
+        }
+        xml.push_str("</office:text></office:body></office:document>");
+        let document = crate::flat::Document::from_bytes(xml.as_bytes())
+            .unwrap()
+            .to_package()
+            .unwrap()
+            .document()
+            .unwrap();
+        let content = document.text_content().unwrap();
+        assert_eq!(content.placement_feature().unwrap(), None);
+        let mut blocks = content.labeled_elements().unwrap().map(|(element, label)| {
+            let OrderElement::Paragraph(p) = element else {
+                panic!("expected paragraph")
+            };
+            (p.text().unwrap(), label.map(|l| l.text))
+        });
+        for i in 1..=256 {
+            assert_eq!(blocks.next(), Some((format!("Left{i}Right"), None)));
+            assert_eq!(blocks.next(), Some((format!("Heading{i}"), None)));
+            assert_eq!(blocks.next(), Some(("First".into(), Some("1.".into()))));
+            assert_eq!(blocks.next(), Some(("Last".into(), Some("2.".into()))));
+        }
+        assert!(blocks.next().is_none());
+    }
+
+    #[test]
+    fn plain_paragraphs_and_alternate_prefix_links_keep_their_placement() {
+        let base = r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text><t:p>BODY</t:p></office:text></office:body></office:document>"#;
+        for (body, placement) in [
+            ("Plain", None),
+            (
+                r#"<t:a
+                xlink:href="target">Link</t:a>"#,
+                Some(PlacementFeature::Hyperlinks),
+            ),
+            (
+                r#"<a xmlns="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xlink:href="target"/>"#,
+                Some(PlacementFeature::Hyperlinks),
+            ),
+            (
+                r#"<t:note t:note-class="footnote"><t:note-citation>1</t:note-citation><t:note-body><t:p>Note</t:p></t:note-body></t:note>"#,
+                Some(PlacementFeature::Footnotes),
+            ),
+        ] {
+            let flat = base.replace("BODY", body);
+            let document = crate::flat::Document::from_bytes(flat.as_bytes())
+                .unwrap()
+                .to_package()
+                .unwrap()
+                .document()
+                .unwrap();
+            let content = document.text_content().unwrap();
+            assert_eq!(content.placement_feature().unwrap(), placement);
+            if placement.is_none() {
+                let elements = content.labeled_elements().unwrap().collect::<Vec<_>>();
+                assert_eq!(elements.len(), 1);
+                assert!(matches!(elements[0], (OrderElement::Paragraph(_), None)));
+            }
+        }
+    }
 
     #[test]
     fn hyperlink_shortcut_requires_a_bound_element_and_attribute() {

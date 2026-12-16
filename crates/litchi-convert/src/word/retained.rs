@@ -273,7 +273,6 @@ pub(super) fn style_bytes(s: &Style) -> usize {
         + para_heap(&s.paragraph)
 }
 
-#[cfg(feature = "rtf")]
 pub(super) fn level_bytes(l: &ListLevel) -> usize {
     size_of::<ListLevel>()
         + run_heap(&l.run)

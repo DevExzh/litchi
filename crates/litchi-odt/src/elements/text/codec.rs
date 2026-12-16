@@ -7,8 +7,8 @@
 
 use super::model::Block;
 use super::{
-    Heading, Paragraph, parse_block_at, parse_paragraph_at, parse_text_block_texts,
-    parse_text_blocks,
+    Heading, ListLabel, Numbering, Paragraph, displayed_text_blocks, parse_block_at,
+    parse_paragraph_at, parse_text_blocks,
 };
 use litchi_core::{
     Error, Result, SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport,
@@ -29,52 +29,100 @@ const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1
 /// and callers that provide an `office:text` fragment keep their existing
 /// source unchanged.
 fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut depth = 0usize;
     let mut body_depth = None;
-    let mut text_depth = None;
     let mut root_is_text = false;
+    let mut content_root = false;
+    let mut closing = "";
     let mut root_namespace_attributes = Vec::new();
     let mut text_start = None;
     let mut text_end = None;
 
     loop {
-        let event_start = reader.buffer_position();
-        let (namespace, event) = reader
-            .read_resolved_event()
+        let event_start = offsets.position(reader.buffer_position())?;
+        let event = reader
+            .read_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODF text XML: {error}")))?;
         match event {
             Event::Start(element) => {
                 depth = depth.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text nesting depth overflow".into())
                 })?;
+                // Automatic styles cannot contain the document body. Skip
+                // their contents here, retaining XML end-tag validation.
+                if content_root
+                    && depth == 2
+                    && element.name().as_ref() == b"office:automatic-styles"
+                    && office_name(
+                        &reader.resolver().resolve_element(element.name()).0,
+                        &element,
+                        b"automatic-styles",
+                    )
+                {
+                    reader.read_to_end(element.name()).map_err(|error| {
+                        Error::InvalidFormat(format!("invalid ODF text XML: {error}"))
+                    })?;
+                    depth -= 1;
+                    continue;
+                }
+                if depth != 1 && !matches!(element.local_name().as_ref(), b"body" | b"text") {
+                    continue;
+                }
+                let namespace = reader.resolver().resolve_element(element.name()).0;
                 if depth == 1 {
                     root_is_text = office_name(&namespace, &element, b"text");
+                    closing = match element.name().as_ref() {
+                        b"office:document-content"
+                            if office_name(&namespace, &element, b"document-content") =>
+                        {
+                            "</office:body></office:document-content>"
+                        },
+                        b"office:document" if office_name(&namespace, &element, b"document") => {
+                            "</office:body></office:document>"
+                        },
+                        _ => "",
+                    };
+                    content_root = !closing.is_empty();
                     root_namespace_attributes = namespace_attributes(&element)?;
                 }
                 if office_name(&namespace, &element, b"body") {
                     body_depth = Some(depth);
+                    content_root &= depth == 2 && element.name().as_ref() == b"office:body";
                 }
                 if office_name(&namespace, &element, b"text")
                     && (root_is_text || body_depth == depth.checked_sub(1))
                 {
-                    text_depth = Some(depth);
+                    // The usual package ends with these exact three closing
+                    // tags. The block decoder validates the entire selected
+                    // office:text element, so avoid tokenizing it twice.
+                    if content_root
+                        && depth == 3
+                        && element.name().as_ref() == b"office:text"
+                        && let Some(body) = xml.trim_end().strip_suffix(closing)
+                        && body.ends_with("</office:text>")
+                    {
+                        text_start = Some(event_start);
+                        text_end = Some(body.len());
+                        break;
+                    }
+                    // The block decoder resolves namespaces inside the body.
+                    // Only its outer range is needed here.
+                    reader.read_to_end(element.name()).map_err(|error| {
+                        Error::InvalidFormat(format!("invalid ODF text XML: {error}"))
+                    })?;
+                    depth -= 1;
                     if !root_is_text {
                         text_start = Some(event_start);
+                        text_end = Some(offsets.position(reader.buffer_position())?);
                     }
                 }
             },
-            Event::End(element) => {
-                if text_depth == Some(depth) {
-                    if !root_is_text {
-                        text_end = Some(reader.buffer_position());
-                    }
-                    text_depth = None;
-                }
+            Event::End(_) => {
                 if body_depth == Some(depth) {
                     body_depth = None;
                 }
-                let _ = element;
                 depth = depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".into())
                 })?;
@@ -88,10 +136,6 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
     let (Some(start), Some(end)) = (text_start, text_end) else {
         return Ok(Cow::Borrowed(xml));
     };
-    let start = usize::try_from(start)
-        .map_err(|_| Error::InvalidFormat("flat ODT body text start overflows usize".into()))?;
-    let end = usize::try_from(end)
-        .map_err(|_| Error::InvalidFormat("flat ODT body text end overflows usize".into()))?;
     let fragment = xml
         .get(start..end)
         .ok_or_else(|| Error::InvalidFormat("flat ODT body text range is invalid UTF-8".into()))?;
@@ -229,20 +273,43 @@ impl Elements {
     ///
     /// The decoder validates every block's attributes exactly like the
     /// retained-element parsers but builds no `Element` tree; only the
-    /// per-block text is retained (see `parse_text_block_texts`).
+    /// per-block text is retained (see `displayed_text_blocks`).
     pub fn extract_text(xml_content: &str) -> Result<String> {
+        Self::extract_with_styles(xml_content, None)
+    }
+
+    pub(crate) fn labels(xml_content: &str, styles: Option<&str>) -> Result<Vec<ListLabel>> {
+        let display = super::display_source(xml_content, styles);
+        let xml_content = display.as_ref();
         let source = body_text_source(xml_content)?;
-        let mut texts = parse_text_block_texts(source.as_ref())?.into_iter();
+        let mut labels = Vec::new();
+        displayed_text_blocks(
+            &source,
+            Numbering::new(xml_content, styles),
+            Some(&mut labels),
+        )?;
+        Ok(labels)
+    }
+
+    pub(crate) fn extract_with_styles(xml_content: &str, styles: Option<&str>) -> Result<String> {
+        let display = super::display_source(xml_content, styles);
+        let xml_content = display.as_ref();
+        let source = body_text_source(xml_content)?;
+        let mut texts =
+            displayed_text_blocks(&source, Numbering::new(xml_content, styles), None)?.into_iter();
         let Some(mut output) = texts.next() else {
             return Ok(String::new());
         };
+        // Block and text limits bound the sum, including one separator
+        // before each remaining block.
+        let extra = texts.as_slice().iter().map(|t| 1 + t.len()).sum();
+        output
+            .try_reserve_exact(extra)
+            .map_err(|source| Error::Allocation {
+                resource: "ODT full-text projection",
+                source,
+            })?;
         for text in texts {
-            output
-                .try_reserve(1usize.saturating_add(text.len()))
-                .map_err(|source| Error::Allocation {
-                    resource: "ODT full-text projection",
-                    source,
-                })?;
             output.push('\n');
             output.push_str(&text);
         }
@@ -252,23 +319,31 @@ impl Elements {
     /// Write visible text blocks directly to a bounded sequential sink.
     pub(crate) fn write_text_to<W: Write + ?Sized>(
         xml_content: &str,
+        styles: Option<&str>,
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
         let mut writer = SequentialTextWriter::new(output, options);
-        Self::write_text_to_with_writer(xml_content, &mut writer)?;
+        Self::write_text_to_with_writer(xml_content, styles, &mut writer)?;
         Ok(writer.finish())
     }
 
     /// Feed visible text blocks into an already-progressing sink writer.
     pub(crate) fn write_text_to_with_writer<'options, 'output, W: Write + ?Sized>(
         xml_content: &str,
+        styles: Option<&str>,
         writer: &mut SequentialTextWriter<'options, 'output, W>,
     ) -> std::result::Result<(), TextOutputError<Error>> {
+        let display = super::display_source(xml_content, styles);
+        let xml_content = display.as_ref();
         let source = match body_text_source(xml_content) {
             Ok(source) => source,
             Err(error) => return Err(writer.document_error(error)),
         };
-        super::write_text_blocks_to_writer(source.as_ref(), writer)
+        super::write_text_blocks_to_writer(
+            source.as_ref(),
+            Numbering::new(xml_content, styles),
+            writer,
+        )
     }
 }

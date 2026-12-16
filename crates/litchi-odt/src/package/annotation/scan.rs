@@ -26,6 +26,7 @@ pub(crate) fn scan(xml: &str, host: AnnotationHost, limits: &XmlStreamLimits) ->
     if xml.len() > MAX_XML || u64::try_from(xml.len()).unwrap_or(u64::MAX) > limits.max_bytes() {
         return invalid("annotation host XML exceeds size limit");
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut frames: Vec<Frame> = Vec::new();
@@ -40,14 +41,14 @@ pub(crate) fn scan(xml: &str, host: AnnotationHost, limits: &XmlStreamLimits) ->
     let mut events = 0usize;
     let mut attributes = 0usize;
     loop {
-        let start = position(&reader)?;
+        let start = offsets.position(reader.buffer_position())?;
         let (resolved, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| {
                 Error::InvalidFormat(format!("invalid annotation host XML: {error}"))
             })?;
         let ns = namespace(&resolved);
-        let end = position(&reader)?;
+        let end = offsets.position(reader.buffer_position())?;
         check_event_budget(&event, start, end, &mut attributes, limits)?;
         events = events
             .checked_add(1)
@@ -675,11 +676,6 @@ fn namespace(value: &ResolveResult<'_>) -> Ns {
         ResolveResult::Bound(Namespace(value)) if *value == DRAW_NS => Ns::Draw,
         _ => Ns::Other,
     }
-}
-
-fn position(reader: &NsReader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position())
-        .map_err(|_error| invalid_error("annotation XML position overflow"))
 }
 
 fn qname(value: &[u8]) -> Result<String> {

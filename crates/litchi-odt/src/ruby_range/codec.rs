@@ -44,6 +44,7 @@ pub(super) fn locate_balanced_ruby_ranges(
     paragraph_index: usize,
     range: &Range<usize>,
 ) -> Result<Vec<Span>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -53,7 +54,7 @@ pub(super) fn locate_balanced_ruby_ranges(
     let mut paragraph_count = 0usize;
     let mut target_depth = None;
     let mut text_offset = 0usize;
-    let mut previous_end = 0usize;
+    let mut previous_end = offsets.start();
     let mut next_frame_id = 0usize;
     let mut ruby_epoch = 0usize;
     let mut open_rubies = 0usize;
@@ -68,7 +69,7 @@ pub(super) fn locate_balanced_ruby_ranges(
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| bad(format!("invalid ruby structural range XML: {error}")))?;
         let namespace = ns(&resolved);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         if target_depth.is_some() {
             if text_offset == range.start {
                 record_range_boundary(

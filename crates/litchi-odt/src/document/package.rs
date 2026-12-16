@@ -13,6 +13,7 @@ use litchi_core::{Error, Result};
 use litchi_odf_common::core::private::neutralize_prologue_doctype_bytes;
 use litchi_odf_common::leniency::ContentDefect;
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits, XmlStreamLimits};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 impl Document {
@@ -252,6 +253,26 @@ impl Document {
         get_file(self, path).map(Some)
     }
 
+    /// Read the original bytes of a package member, borrowing retained XML
+    /// when available. Missing members return `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the member exists but cannot be read.
+    pub fn member_bytes(&self, path: &str) -> Result<Option<Cow<'_, [u8]>>> {
+        let xml = match path {
+            // Opening can neutralize a document type declaration in the
+            // parsed content. Keep the original bytes for tolerant reads.
+            "content.xml" if self.tolerance_report().is_clean() => {
+                Some(self.state.content.xml_content())
+            },
+            "styles.xml" => self.state.styles.as_ref().map(Styles::xml_content),
+            "meta.xml" => self.state.meta.as_ref().map(Meta::xml_content),
+            _ => return self.member_data(path).map(|part| part.map(Cow::Owned)),
+        };
+        Ok(xml.map(|text| Cow::Borrowed(text.as_bytes())))
+    }
+
     // Ordinary paragraph edits should use `Document::edit()` and commit an
     // immutable transaction. `MutableDocument` remains the compatibility
     // surface for structural families that have not migrated yet.
@@ -474,6 +495,115 @@ mod tests {
 
     const VALID_BODY: &str =
         r#"<office:body><office:text><text:p>hello</text:p></office:text></office:body>"#;
+    #[test]
+    fn retained_members_match_the_archive_even_after_content_repair() {
+        use std::borrow::Cow;
+
+        let xml = content(VALID_BODY);
+        let styles = styles_document("");
+        let bytes = odt_package(&xml, Some(&styles), None);
+        let doc = crate::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        for name in ["content.xml", "styles.xml"] {
+            let part = doc.member_bytes(name).unwrap().unwrap();
+            assert!(matches!(part, Cow::Borrowed(_)));
+            assert_eq!(part.as_ref(), doc.get_file(name).unwrap());
+        }
+        assert!(doc.member_bytes("meta.xml").unwrap().is_none());
+        let original = xml.replacen("?>", "?><!DOCTYPE office:document-content>", 1);
+        let bytes = odt_package(&original, None, None);
+        let doc = crate::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        assert!(!doc.tolerance_report().is_clean());
+        let content = doc.member_bytes("content.xml").unwrap().unwrap();
+        assert_eq!(content.as_ref(), original.as_bytes());
+        assert_ne!(content.as_ref(), doc.transaction_content_xml().as_bytes());
+    }
+
+    #[test]
+    fn body_and_display_offsets_keep_the_original_bom_bytes() {
+        let paragraph = "<text:p>Été 一</text:p>";
+        for decl in ["", r#"<?xml version="1.0" encoding="UTF-8"?>"#] {
+            for padding in ["", " ", "  ", "   "] {
+                for closing in ["", "\n  "] {
+                    let bom = '\u{feff}';
+                    let xml = format!(
+                        r#"{bom}{decl}<office:document-content xmlns:office="{OFFICE}" xmlns:text="{TEXT}"><office:body>{padding}<office:text>{paragraph}</office:text>{closing}</office:body></office:document-content>"#
+                    );
+                    let bytes = odt_package(&xml, None, None);
+                    let package = crate::Package::from_bytes(&bytes).unwrap();
+                    let doc = package.document().unwrap();
+                    let mut output = Vec::new();
+                    doc.write_text_to(&mut output, Default::default()).unwrap();
+                    assert_eq!(output, "Été 一".as_bytes());
+                    assert_eq!(doc.text().unwrap(), "Été 一");
+                    assert_eq!(
+                        doc.body()
+                            .unwrap()
+                            .root()
+                            .children()
+                            .next()
+                            .unwrap()
+                            .text()
+                            .unwrap(),
+                        "Été 一"
+                    );
+                    assert_eq!(
+                        doc.member_bytes("content.xml").unwrap().unwrap().as_ref(),
+                        xml.as_bytes()
+                    );
+                    assert_eq!(package.to_bytes().unwrap(), bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bom_display_keeps_list_styles_value_formats_and_annotation_boundaries() {
+        use crate::elements::parser::OrderElement;
+
+        let xml = content(
+            r#"<office:body><office:text><text:list text:style-name="L"><text:list-item><text:p>É<office:annotation><text:p>Hidden</text:p></office:annotation>té</text:p></text:list-item></text:list></office:text></office:body>"#,
+        );
+        let styles = format!(
+            r#"<office:document-styles xmlns:office="{OFFICE}" xmlns:style="{STYLE}" xmlns:text="{TEXT}" office:version="1.4"><office:styles>
+            <text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="." text:start-value="8"/></text:list-style>
+            </office:styles></office:document-styles>"#,
+        );
+        let xml = format!("\u{feff}{xml}");
+        let styles = format!("\u{feff}{styles}");
+        let bytes = odt_package(&xml, Some(&styles), None);
+        let doc = crate::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        let content = doc.text_content().unwrap();
+        let mut blocks = content.labeled_elements().unwrap();
+        let Some((OrderElement::Paragraph(p), Some(label))) = blocks.next() else {
+            panic!("missing numbered paragraph");
+        };
+        assert_eq!(label.text, "8.");
+        assert_eq!(p.text().unwrap(), "Été");
+        assert!(blocks.next().is_none());
+        let body = doc.body().unwrap();
+        assert!(
+            crate::body::Parts::build(body)
+                .unwrap()
+                .view(body)
+                .list_style("L")
+                .is_some()
+        );
+
+        let flat = include_str!("../../../../test-data/odf/odt/uncached-values.fodt");
+        let text =
+            crate::elements::text::TextElements::extract_text(&format!("\u{feff}{flat}")).unwrap();
+        assert_eq!(text, "Day 2025-04-06\n9,876.50\n12.5%");
+    }
+
     const STYLE_A: &str = r#"<style:style style:name="A" style:family="paragraph"></style:style>"#;
     // A duplicate style attribute: the styles parse fails with
     // "invalid ODT style attribute: …".

@@ -1486,19 +1486,20 @@ fn end_tag(tag: &str) -> String {
 }
 
 /// The direct child elements of `content` with their ranges (relative).
-fn direct_children(content: &str) -> Vec<(String, Range<usize>)> {
+fn direct_children(content: &str) -> Result<Vec<(String, Range<usize>)>> {
     let mut out = Vec::new();
+    let offsets = crate::core::private::XmlOffsets::new(content);
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
     let mut depth = 0usize;
     let mut open: Option<(String, usize)> = None;
     loop {
-        let start = usize::try_from(reader.buffer_position()).unwrap_or(0);
+        let start = offsets.position(reader.buffer_position())?;
         let Ok(event) = reader.read_event() else {
             break;
         };
-        let end = usize::try_from(reader.buffer_position()).unwrap_or(0);
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(tag) => {
                 if depth == 0 {
@@ -1529,7 +1530,7 @@ fn direct_children(content: &str) -> Vec<(String, Range<usize>)> {
             _ => {},
         }
     }
-    out
+    Ok(out)
 }
 
 /// The family of a derived automatic style.
@@ -1589,7 +1590,7 @@ impl StyleAllocator {
                 &text_changes,
                 &paragraph_changes,
                 tabs.as_deref(),
-            ),
+            )?,
             None => {
                 let mut out = String::from("<");
                 prefixes.push_name(&mut out, Ns::Style, "style");
@@ -1678,8 +1679,9 @@ fn clone_style(
     text: &[(Ns, &'static str, String)],
     paragraph: &[(Ns, &'static str, String)],
     tabs: Option<&str>,
-) -> String {
+) -> Result<String> {
     let source = style.xml();
+    let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -1702,12 +1704,14 @@ fn clone_style(
             .collect()
     };
     loop {
-        let start = usize::try_from(reader.buffer_position()).unwrap_or(0);
+        let start = offsets.position(reader.buffer_position())?;
         let Ok(event) = reader.read_event() else {
             break;
         };
-        let end = usize::try_from(reader.buffer_position()).unwrap_or(0);
-        let raw = &source[start..end];
+        let end = offsets.position(reader.buffer_position())?;
+        let raw = source
+            .get(start..end)
+            .ok_or_else(|| Error::InvalidFormat("invalid ODT style range".into()))?;
         if skip > 0 {
             match event {
                 Event::Start(_) => skip += 1,
@@ -1807,7 +1811,7 @@ fn clone_style(
             _ => out.push_str(raw),
         }
     }
-    out
+    Ok(out)
 }
 
 /// One splice of a source part.
@@ -2186,7 +2190,7 @@ fn whole_content(target: Node<'_>, text: &str, kept: &[Kept], out: &mut String) 
         },
         Kind::Footnote | Kind::Endnote => {
             let range = target.content_range();
-            for (name, child) in direct_children(&content[range.clone()]) {
+            for (name, child) in direct_children(&content[range.clone()])? {
                 if prefixes.is(name.as_bytes(), Ns::Text, "note-citation") {
                     let child = range.start + child.start..range.start + child.end;
                     out.push_str(&content[child]);
@@ -2203,7 +2207,7 @@ fn whole_content(target: Node<'_>, text: &str, kept: &[Kept], out: &mut String) 
         },
         Kind::Annotation => {
             let range = target.content_range();
-            for (name, child) in direct_children(&content[range.clone()]) {
+            for (name, child) in direct_children(&content[range.clone()])? {
                 let keep = prefixes
                     .resolve(name.as_bytes())
                     .is_some_and(|(ns, local)| {

@@ -232,6 +232,7 @@ fn scan<'a>(body: Body<'a>, names: &'static [&'static str]) -> Result<Vec<TextFi
     let base = root.range().start;
     let region = &content[root.range()];
     let prefixes = body.prefixes();
+    let offsets = crate::core::private::XmlOffsets::new(region);
     let mut reader = Reader::from_str(region);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -241,11 +242,11 @@ fn scan<'a>(body: Body<'a>, names: &'static [&'static str]) -> Result<Vec<TextFi
     let mut depth = 0usize;
     let mut skip = 0usize;
     loop {
-        let before = usize::try_from(reader.buffer_position()).unwrap_or(0);
+        let before = offsets.position(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT body markup: {error}")))?;
-        let after = usize::try_from(reader.buffer_position()).unwrap_or(region.len());
+        let after = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(tag) => {
                 depth += 1;

@@ -16,6 +16,8 @@ mod docx;
 mod inline;
 #[cfg(any(feature = "pages", feature = "keynote"))]
 mod iwork;
+#[cfg(feature = "odt")]
+mod odt_table;
 #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
 mod presentation;
 #[cfg(feature = "rtf")]
