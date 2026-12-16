@@ -3143,25 +3143,51 @@ pub fn read_decimal128_le(data: &[u8]) -> Result<f64> {
 }
 
 fn decode_decimal128_le(data: &[u8]) -> Result<FiniteF64> {
-    if data.len() != 16 {
-        return Err(Error::ParseError(
-            "Expected a sixteen-byte Numbers decimal128 field".to_owned(),
-        ));
-    }
-    let exponent = (u16::from(data[15] & 0x7f) << 7) | u16::from(data[14] >> 1);
-    let mut coefficient = f64::from(data[14] & 1);
-    for byte in data[..14].iter().rev() {
-        coefficient = coefficient * 256.0 + f64::from(*byte);
-    }
-    let signed_coefficient = if data[15] & 0x80 != 0 {
-        -coefficient
-    } else {
-        coefficient
-    };
-    let value = signed_coefficient * 10f64.powi(i32::from(exponent) - DECIMAL128_EXPONENT_BIAS);
-    FiniteF64::new(value).map_err(|_error| {
+    let bytes: [u8; 16] = data.try_into().map_err(|_| {
+        Error::ParseError("Expected a sixteen-byte Numbers decimal128 field".to_owned())
+    })?;
+    let bits = u128::from_le_bytes(bytes);
+    let coefficient = bits & ((1u128 << DECIMAL128_COEFFICIENT_BITS) - 1);
+    let biased = ((bits >> DECIMAL128_COEFFICIENT_BITS) & 0x3fff) as i32;
+    let exponent = biased - DECIMAL128_EXPONENT_BIAS;
+    let invalid = || {
         Error::ParseError("Numbers BNC decimal128 field must decode to a finite value".to_owned())
-    })
+    };
+    // The high exponent patterns include infinity and NaN, even with a
+    // zero coefficient. They are outside the finite layout written here.
+    if biased >= 0x3000 {
+        return Err(invalid());
+    }
+    // A binary64 can represent both operands exactly in this range.
+    // Divide by an integer power of ten to avoid rounding the reciprocal
+    // and then rounding again when multiplying it by the coefficient.
+    let magnitude = if coefficient <= (1 << 53) && (-22..=22).contains(&exponent) {
+        let digits = coefficient as u64 as f64;
+        if exponent < 0 {
+            digits / 10f64.powi(-exponent)
+        } else {
+            digits * 10f64.powi(exponent)
+        }
+    } else {
+        // Let the decimal parser perform the single rounding for wide
+        // coefficients and for exponents near the limits of binary64.
+        use std::io::Write as _;
+        let mut bytes = [0; 48];
+        let capacity = bytes.len();
+        let mut output = &mut bytes[..];
+        write!(output, "{coefficient}e{exponent}").map_err(|_| invalid())?;
+        let length = capacity - output.len();
+        std::str::from_utf8(&bytes[..length])
+            .ok()
+            .and_then(|text| text.parse::<f64>().ok())
+            .ok_or_else(invalid)?
+    };
+    let value = if bits >> DECIMAL128_SIGN_BIT == 0 {
+        magnitude
+    } else {
+        -magnitude
+    };
+    FiniteF64::new(value).map_err(|_| invalid())
 }
 
 /// Encode the finite `f64`'s shortest round-tripping decimal spelling into
@@ -3273,6 +3299,38 @@ mod tests {
     use super::*;
 
     const TEST_LIMITS: Limits = Limits::DEFAULT;
+
+    #[test]
+    fn decimal_fields_round_trip_without_a_second_rounding_step() {
+        for number in [
+            0.0,
+            -0.0,
+            1.15,
+            -1.15,
+            0.76428,
+            -1.07683,
+            9_007_199_254_740_992.0,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+        ] {
+            let bytes = decimal128_le(number).unwrap();
+            let decoded = read_decimal128_le(&bytes).unwrap();
+            assert_eq!(decoded.to_bits(), number.to_bits(), "{number:?}");
+        }
+        // A native cell can keep more digits than the shortest f64 spelling.
+        let wide = 1_234_567_890_123_456_789_012_345_678_901_234_u128
+            | (0x17ff_u128 << DECIMAL128_COEFFICIENT_BITS);
+        assert_eq!(
+            read_decimal128_le(&wide.to_le_bytes()).unwrap(),
+            1.234_567_890_123_456_7
+        );
+        for high_byte in [0x78, 0x7c, 0xf8, 0xfc] {
+            let mut bytes = [0; 16];
+            bytes[15] = high_byte;
+            assert!(read_decimal128_le(&bytes).is_err());
+        }
+    }
 
     fn finite(value: f64) -> FiniteF64 {
         FiniteF64::new(value).expect("finite test scalar")

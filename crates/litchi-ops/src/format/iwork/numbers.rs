@@ -1151,9 +1151,13 @@ fn formula_expression(value: &PropValue<'_>) -> Result<Option<Expression>> {
     let text = super::write::text(value, "formula")?;
     match text {
         None => Ok(None),
-        Some(text) => Expression::parse(&text).map(Some).map_err(|error| {
-            edit_error(EditError::Formula(error)).with_property_wire("formula".to_owned())
-        }),
+        Some(text) => {
+            Expression::parse_with_number_check(&text, crate::import::formula_number_round_trips)
+                .map(Some)
+                .map_err(|error| {
+                    edit_error(EditError::Formula(error)).with_property_wire("formula".to_owned())
+                })
+        },
     }
 }
 

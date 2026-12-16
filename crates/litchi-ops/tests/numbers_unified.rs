@@ -406,6 +406,33 @@ fn formula_selectors_keep_the_expression_and_can_match_the_saved_result() {
 }
 
 #[test]
+fn decimal_formula_results_keep_their_value_and_display_after_reopening() {
+    let source = read("formula-budget-native.numbers");
+    let target = "/sheet[1]/table[1]/C3";
+    for (formula, cached) in [("=115/100", 1.15), ("=76428/100000", 0.76428)] {
+        let edited = source
+            .set(
+                target,
+                props! {
+                    litchi_ops::Key::wire("formula") => formula,
+                    litchi_ops::Key::wire("cachedValue") => cached
+                },
+            )
+            .unwrap();
+        let file = reopen(&edited);
+        let expected = cached.to_string();
+        assert_eq!(prop(&file, target, "cachedValue"), Some(expected.clone()));
+        assert!(file.text().unwrap().lines().any(|line| line == expected));
+        assert!(
+            file.view(Mode::Text)
+                .unwrap()
+                .lines()
+                .any(|line| line == expected)
+        );
+    }
+}
+
+#[test]
 fn writes_cached_formulas_through_the_unified_route() {
     let source = read("formula-budget-native.numbers");
     let source_bytes = source.to_bytes().expect("source bytes");
@@ -1965,16 +1992,7 @@ fn mixed_rows_skip_unchanged_formula_slots_and_refresh_dependents() {
             .get(litchi_numbers::At::new(0, 0))
             .map(|v| v.as_text())
             .unwrap_or_default();
-        // The legacy reader scales the coefficient by an integer power
-        // of ten, including when a formula shares the edited row.
-        assert_eq!(
-            scalar,
-            if replacement == "0.3" {
-                "0.30000000000000004"
-            } else {
-                replacement
-            }
-        );
+        assert_eq!(scalar, replacement);
         assert_eq!(cached_number(table, 0, 1), 2.0);
     }
     let first = csv_import(&file, "1,=A1+1,=B1+1");
@@ -2217,13 +2235,16 @@ fn range_mirrors_survive_overlaps_duplicate_ranges_and_replacements() {
 }
 
 #[test]
-fn formula_import_and_refresh_match_native_cache_and_refusal_behavior() {
+fn formula_import_and_refresh_keep_large_decimal_values() {
     let blank = create(FileFormat::Numbers).unwrap();
     let a = "/sheet[1]/table[1]/A1";
     let b = "/sheet[1]/table[1]/B1";
     for (expr, expected) in [
         ("=1000000000000000+1/4", 1_000_000_000_000_000.0 + 0.25),
         ("=1000000000000000+2/4", 1000000000000000.5),
+        ("=1000000000000000+3/4", 1_000_000_000_000_000.0 + 0.75),
+        ("=1000000000000+1/512", 1_000_000_000_000.0 + 1.0 / 512.0),
+        ("=1000000000000000100", 1_000_000_000_000_000_100.0),
         ("=123456789012345+1/8", 123_456_789_012_345.0 + 0.125),
         ("=123456789012345+1/4", 123456789012345.25),
         ("=987654312098761/8", 987654312098761.0 / 8.0),
@@ -2248,24 +2269,6 @@ fn formula_import_and_refresh_match_native_cache_and_refusal_behavior() {
             );
         }
     }
-    for expr in [
-        "=1000000000000000+3/4",
-        "=1000000000000+1/512",
-        "=1000000000000000100",
-    ] {
-        let direct = blank
-            .set(a, props! {litchi_ops::Key::wire("formula")=>expr})
-            .unwrap_err();
-        let imported = blank
-            .import(
-                a,
-                expr.as_bytes(),
-                &litchi_ops::import::Options::csv().formulas(true),
-            )
-            .unwrap_err();
-        assert_eq!(direct.code(), Code::InvalidInput, "{expr}");
-        assert_eq!(imported.code(), direct.code(), "{expr}");
-    }
     let source = csv_import(&blank, "=1000000000000000+B1/4");
     for i in 1..=4 {
         let setter = source
@@ -2279,9 +2282,7 @@ fn formula_import_and_refresh_match_native_cache_and_refusal_behavior() {
             )
             .unwrap();
         assert!(setter.to_bytes().unwrap() == data.file().to_bytes().unwrap());
-        // The native cache stores the shortest decimal and decodes it by
-        // scaling the coefficient, so three quarters reads as seven eighths.
-        let fraction = if i == 3 { 0.875 } else { f64::from(i) / 4.0 };
+        let fraction = f64::from(i) / 4.0;
         for file in [&setter, data.file()] {
             let pkg = leaf(file);
             assert_eq!(
@@ -2360,6 +2361,35 @@ fn randomized_csv_formula_replacements_preserve_every_dependent_cache() {
             }
         }
     }
+}
+
+#[test]
+fn formula_writes_refuse_literals_that_would_change_the_requested_number() {
+    let source = read("formula-budget-native.numbers");
+    let original = source.to_bytes().unwrap();
+    let target = "/sheet[1]/table[1]/C3";
+    for expr in [
+        "=1000000000000000101",
+        "=9007199254740993",
+        "=SUM(B3,0.10000000000000001)",
+        "=1e-400+1",
+    ] {
+        let direct = source
+            .set(target, props! {litchi_ops::Key::wire("formula")=>expr})
+            .unwrap_err();
+        let cached = source
+            .set(
+                target,
+                props! {
+                    litchi_ops::Key::wire("formula") => expr,
+                    litchi_ops::Key::wire("cachedValue") => 42
+                },
+            )
+            .unwrap_err();
+        assert_eq!(direct.code(), Code::InvalidValue, "{expr}");
+        assert_eq!(cached.code(), direct.code(), "{expr}");
+    }
+    assert!(source.to_bytes().unwrap() == original);
 }
 
 #[test]

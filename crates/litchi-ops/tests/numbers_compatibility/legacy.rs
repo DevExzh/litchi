@@ -294,9 +294,8 @@ pub(super) fn observations(directory: Option<&Path>) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-// Native writers can store a scalar beside a formula even when a standalone
-// write of that scalar would fail verification. Always read the original
-// bytes and compare both the exposed value and the applied highlight rule.
+// Read the original packages with both a decimal scalar and a formula.
+// The scalar must survive both native and unified reads exactly.
 fn mixed_formula_values(out: &mut Vec<u8>, directory: Option<&Path>) -> Result {
     for (i, number) in [
         0.3,
@@ -325,6 +324,19 @@ fn mixed_formula_values(out: &mut Vec<u8>, directory: Option<&Path>) -> Result {
         let file = litchi_ops::open_bytes(bytes(&p)?)?;
         let book = file.workbook()?;
         let sheet = WorkbookTrait::worksheet_by_index(&book, 0)?;
+        #[cfg(test)]
+        {
+            assert!(
+                matches!(table.get(A), Some(Value::Number(v)) if v.get().to_bits() == number.to_bits()),
+                "{number}"
+            );
+            assert_eq!(sheet.cell(1, 1)?.value(), &CellValue::Float(number));
+            let hits = file
+                .query(format!("{TABLE}/cell[value={number}]").as_str())?
+                .collect::<litchi_ops::Result<Vec<_>>>()?;
+            assert_eq!(hits.len(), 1, "{number}");
+            assert_eq!(hits[0].path().to_string(), format!("{TABLE}/A1"));
+        }
         writeln!(
             out,
             "{number} {:?} {:?} {:?} {:?} {:?}",
