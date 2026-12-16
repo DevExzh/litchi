@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Binary Word (DOC) supports alignment, indents, spacing, keep options and page breaks before ordinary body paragraphs with one text piece and a private formatting run.
-  Batch dumps group repeated layouts and single-run formatting. Atomic replay groups successive inserts and layout edits, including paragraphs with distinct indents. JSON batches reject fractional twips. Style overrides respect the requested underline, and paragraph and character edits keep the document size current for later edits.
+  Batch dumps group repeated layouts and single-run formatting. Atomic replay groups successive inserts and layout edits, including tabbed text and distinct indents. JSON batches reject fractional twips. Style overrides respect the requested underline, and paragraph and character edits keep the document size current for later edits.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
