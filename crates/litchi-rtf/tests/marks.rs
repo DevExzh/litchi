@@ -974,6 +974,10 @@ fn an_unrelated_split_dbcs_name_is_preserved_in_either_order() {
 fn an_unresolved_dbcs_name_must_not_alias_an_edited_endpoint() {
     let input = r"{\rtf1\ansi\ansicpg932\pard {\*\bkmkstart A}AB{\*\bkmkend A} Tail {\*\bkmkstart N\'82{}\'a0}CD{\*\bkmkend N\'82{}\'a0} End\par}";
     let package = Package::parse(input).unwrap();
+    let mut independent = package.edit();
+    independent.rename_bookmark(0, "Newé").unwrap();
+    let renamed = independent.commit().unwrap();
+    assert!(renamed.package().raw().bookmarks().contains("Newé"));
     for (index, name) in [(0, "Nあ"), (1, "Other")] {
         let mut edit = package.edit();
         edit.rename_bookmark(index, name).unwrap();

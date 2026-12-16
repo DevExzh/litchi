@@ -115,10 +115,11 @@ impl Name {
             return self.document == name || self.formatted == name;
         }
         // Every supported byte-stream code page is ASCII compatible.
-        // The unresolved high byte cannot complete an ASCII-only suffix.
+        // The unresolved high byte cannot be the next ASCII character.
         [&self.document, &self.formatted].iter().any(|prefix| {
             name.strip_prefix(prefix.as_str())
-                .is_some_and(|tail| !tail.is_ascii())
+                .and_then(|tail| tail.as_bytes().first())
+                .is_some_and(|byte| !byte.is_ascii())
         })
     }
 
