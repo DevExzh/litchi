@@ -38,14 +38,7 @@ fn color(color: Option<RGBColor>) -> String {
 
 /// `<w:rPr>` with every set property, or nothing.
 pub(super) fn run(xml: &mut Xml, props: &RunProps, context: &mut Context<'_>) -> Result<()> {
-    let mut inner = Xml::fragment();
-    run_values(&mut inner, props, context)?;
-    if !inner.is_empty() {
-        xml.open("w:rPr", &[]);
-        xml.raw(&inner.into_string());
-        xml.close("w:rPr");
-    }
-    Ok(())
+    xml.optional("w:rPr", |xml| run_values(xml, props, context))
 }
 
 /// The children of a `w:rPr`.
@@ -54,7 +47,7 @@ pub(super) fn run_values(xml: &mut Xml, props: &RunProps, context: &mut Context<
         xml.val("w:rStyle", id);
     }
     if !props.fonts.is_empty() {
-        let mut attributes = Vec::new();
+        let mut attributes = smallvec::SmallVec::<[(&str, &str); 5]>::new();
         if let Some(font) = &props.fonts.ascii {
             attributes.push(("w:ascii", font.as_str()));
         }
@@ -157,7 +150,7 @@ pub(super) fn run_values(xml: &mut Xml, props: &RunProps, context: &mut Context<
         );
     }
     if !props.language.is_empty() {
-        let mut attributes = Vec::new();
+        let mut attributes = smallvec::SmallVec::<[(&str, &str); 3]>::new();
         let mut unknown = false;
         for (name, id) in [
             ("w:val", props.language.latin),
@@ -258,27 +251,20 @@ pub(super) fn paragraph(
     section: Option<&str>,
     context: &mut Context<'_>,
 ) -> Result<()> {
-    let mut inner = Xml::fragment();
-    paragraph_values(&mut inner, props, context)?;
-    let mut mark_xml = Xml::fragment();
-    run_values(&mut mark_xml, mark, context)?;
-    if let (Some(owner), Some(id)) = (&mark.revision, mark_id) {
-        revision(&mut mark_xml, owner, id, true);
-    }
-    if !mark_xml.is_empty() {
-        inner.open("w:rPr", &[]);
-        inner.raw(&mark_xml.into_string());
-        inner.close("w:rPr");
-    }
-    if let Some(section) = section {
-        inner.raw(section);
-    }
-    if !inner.is_empty() {
-        xml.open("w:pPr", &[]);
-        xml.raw(&inner.into_string());
-        xml.close("w:pPr");
-    }
-    Ok(())
+    xml.optional("w:pPr", |xml| {
+        paragraph_values(xml, props, context)?;
+        xml.optional("w:rPr", |xml| {
+            run_values(xml, mark, context)?;
+            if let (Some(owner), Some(id)) = (&mark.revision, mark_id) {
+                revision(xml, owner, id, true);
+            }
+            Ok(())
+        })?;
+        if let Some(section) = section {
+            xml.raw(section);
+        }
+        Ok(())
+    })
 }
 
 /// The children of a `w:pPr` up to (not including) its `w:rPr`.
@@ -346,7 +332,7 @@ pub(super) fn paragraph_values(
     xml.toggle("w:bidi", props.bidi);
     let spacing = spacing_attributes(props);
     if !spacing.is_empty() {
-        let attributes: Vec<(&str, &str)> = spacing
+        let attributes: smallvec::SmallVec<[(&str, &str); 8]> = spacing
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
@@ -354,7 +340,7 @@ pub(super) fn paragraph_values(
     }
     let indent = indent_attributes(props);
     if !indent.is_empty() {
-        let attributes: Vec<(&str, &str)> = indent
+        let attributes: smallvec::SmallVec<[(&str, &str); 6]> = indent
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect();

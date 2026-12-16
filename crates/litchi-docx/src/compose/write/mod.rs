@@ -129,6 +129,9 @@ fn write_package(
         parts: Vec::new(),
         media: vec![None; model.images.len()],
         table_cells: 0,
+        default_paragraph: model.styles.iter().position(|style| {
+            style.kind == crate::compose::model::StyleKind::Paragraph && style.is_default
+        }),
         drawing_id: 0,
         headers: 0,
         footers: 0,
@@ -278,6 +281,7 @@ struct PendingPart {
 
 pub(super) struct Writer<'m, 'r> {
     table_cells: usize,
+    default_paragraph: Option<usize>,
     pub(super) model: &'m Document,
     resources: &'m CompositionResources,
     pub(super) recorder: &'r mut Recorder,
