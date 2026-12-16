@@ -250,6 +250,45 @@ enum Replacement<'a> {
     Remove,
 }
 
+/// Writer shares bookmark names across stories. Track the names it
+/// imports independently of which groups have native body offsets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameScope {
+    Imported,
+    Ansi,
+    Skipped,
+}
+
+impl NameScope {
+    fn child(self, group: &Group) -> Self {
+        use NameScope::{Ansi, Imported, Skipped};
+        if self == Skipped {
+            return Skipped;
+        }
+        let word = group.word.as_slice();
+        if group.starred && word == b"ud" {
+            return Imported;
+        }
+        if self == Ansi {
+            // An ordinary field in an ANSI alternative is not imported.
+            // A nested ud, including one under formatting, resumes import.
+            return if group.starred || matches!(word, b"field" | b"upr" | b"object" | b"shp") {
+                Skipped
+            } else {
+                Ansi
+            };
+        }
+        match word {
+            b"upr" => Ansi,
+            b"shprslt" | b"fonttbl" | b"colortbl" | b"stylesheet" | b"listtable"
+            | b"listoverridetable" | b"revtbl" => Skipped,
+            b"fldinst" | b"fldrslt" | b"shpinst" | b"shppict" | b"generator" => Imported,
+            _ if group.starred => Skipped,
+            _ => Imported,
+        }
+    }
+}
+
 struct Marker<'a> {
     group: &'a Group,
     name: Name,
@@ -270,14 +309,22 @@ pub(super) struct Markers<'a>(Vec<Marker<'a>>);
 
 impl<'a> Markers<'a> {
     pub(super) fn collect(source: &'a Source<'_>, package: &super::Package) -> Result<Self, Error> {
+        let mut scopes = Vec::new();
         let mut groups = source
             .groups
             .iter()
-            .filter(|g| {
-                matches!(g.word.as_slice(), b"bkmkstart" | b"bkmkend")
-                    && (g.visible()
-                        || (g.starred
-                            && matches!(g.scope, MarkScope::Unprojected | MarkScope::FieldResult)))
+            .filter(|group| {
+                scopes.truncate(group.depth);
+                let parent = scopes.last().copied().unwrap_or(NameScope::Imported);
+                scopes.push(parent.child(group));
+                let word = group.word.as_slice();
+                matches!(word, b"bkmkstart" | b"bkmkend")
+                    && (group.visible()
+                        || (group.starred
+                            && (matches!(
+                                group.scope,
+                                MarkScope::Unprojected | MarkScope::FieldResult
+                            ) || (word == b"bkmkstart" && parent == NameScope::Imported))))
             })
             .peekable();
         // An unrecognized selector in a skipped destination cannot
@@ -376,7 +423,7 @@ impl<'a> Markers<'a> {
             let matches = marker.name.document == target.name.document
                 || marker.name.formatted == target.name.formatted;
             let renamed = replacement.is_some_and(|name| marker.name.matches(name));
-            if i != at && marker.start() && marker.group.visible() && renamed {
+            if i != at && marker.start() && renamed {
                 return Err(Error::unsupported_source(
                     "another RTF bookmark has this name under the document or font encoding",
                 ));
@@ -453,7 +500,7 @@ impl<'a> Markers<'a> {
                 let mut hits = actual
                     .0
                     .iter()
-                    .filter(|m| m.start() && m.group.visible() && m.name.matches(name));
+                    .filter(|m| m.start() && m.name.matches(name));
                 if !hits.next().is_some_and(|m| {
                     m.projected && m.name.document == *name && m.name.formatted == *name
                 }) || hits.next().is_some()

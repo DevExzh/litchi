@@ -1014,3 +1014,52 @@ fn bookmark_collisions_include_encoding_changes_inside_the_destination() {
         );
     }
 }
+
+#[test]
+fn imported_bookmark_names_are_reserved_without_changing_body_ordinals() {
+    let target = r"{\*\bkmkstart T\u97?rget}First{\*\bkmkend T\u97?rget}";
+    for wrapper in [
+        r"{\field{\*\fldinst PAGE}{\fldrslt @}}",
+        r"{\object\objemb{\*\objdata 00}{\result @}}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt @}}}",
+        r"{\header @}",
+        r"{\footnote @}",
+        r"{\upr{{\*\ud @}}{\*\ud Safe}}",
+    ] {
+        for (raw, replacement) in [(r"S\u101?cond", "Second"), (r"R\'c1", "RБ")] {
+            let neighbor = wrapper.replace(
+                '@',
+                &format!(r"{{\f1{{\*\bkmkstart {raw}}}Text{{\*\bkmkend {raw}}}}}"),
+            );
+            for (left, right) in [(target, neighbor.as_str()), (neighbor.as_str(), target)] {
+                let input = format!(
+                    r"{{\rtf1\ansi\ansicpg1252{{\fonttbl{{\f0\fnil\fcharset0 Arial;}}{{\f1\fnil\fcharset204 Other;}}}}\pard A{left}B{right}C\par}}"
+                );
+                let source = Package::parse(&input).unwrap();
+                assert_eq!(source.raw().bookmarks().bookmarks().len(), 1);
+                let mut edit = source.edit();
+                edit.rename_bookmark(0, replacement).unwrap();
+                assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{wrapper}");
+                assert_eq!(bytes(&source), input);
+                let mut edit = source.edit();
+                edit.rename_bookmark(0, "Unique").unwrap();
+                assert_eq!(
+                    bytes(edit.commit().unwrap().package()),
+                    input.replace(r"T\u97?rget", "Unique")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn skipped_bookmarks_do_not_reserve_names_in_the_document() {
+    let input = r"{\rtf1\ansi\pard A{\*\bkmkstart Target}Text{\*\bkmkend Target}B{\*\vendor{\field{\*\fldinst PAGE}{\fldrslt {\*\bkmkstart Second}Hidden{\*\bkmkend Second}}}}C\par}";
+    let source = Package::parse(input).unwrap();
+    let mut edit = source.edit();
+    edit.rename_bookmark(0, "Second").unwrap();
+    assert_eq!(
+        bytes(edit.commit().unwrap().package()),
+        input.replace("Target", "Second")
+    );
+}
