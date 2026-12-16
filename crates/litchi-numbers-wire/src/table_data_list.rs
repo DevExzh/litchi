@@ -7,6 +7,8 @@
 
 use std::collections::HashSet;
 
+pub mod shared;
+
 /// Legacy root `TableDataList` message type.
 pub const TABLE_DATA_LIST_MESSAGE_KIND: u32 = 6_005;
 /// Native root `TableDataList` compatibility message type.
@@ -286,9 +288,35 @@ pub fn read_list_with_decoder<'source, Root, Segments, Resolve, Decoder>(
     object_id: u64,
     expected_type: i32,
     root_messages: Root,
+    resolve_segment: Resolve,
+    decoder: &mut Decoder,
+    policy: ListReadPolicy,
+) -> Result<Vec<(u32, Decoder::Value)>, Decoder::Error>
+where
+    Root: IntoIterator<Item = Message<'source>>,
+    Segments: IntoIterator<Item = Message<'source>>,
+    Resolve: FnMut(u64, &mut Decoder) -> Result<Option<Segments>, Decoder::Error>,
+    Decoder: ListDecoder<'source>,
+{
+    read_into(
+        object_id,
+        expected_type,
+        root_messages,
+        resolve_segment,
+        decoder,
+        policy,
+        None,
+    )
+}
+
+fn read_into<'source, Root, Segments, Resolve, Decoder>(
+    object_id: u64,
+    expected_type: i32,
+    root_messages: Root,
     mut resolve_segment: Resolve,
     decoder: &mut Decoder,
     policy: ListReadPolicy,
+    mut selection: Option<&mut shared::Selection<'_, Decoder::Value>>,
 ) -> Result<Vec<(u32, Decoder::Value)>, Decoder::Error>
 where
     Root: IntoIterator<Item = Message<'source>>,
@@ -362,6 +390,15 @@ where
     };
 
     for segment_id in segment_refs.drain(..) {
+        let cache_key = (expected_type, segment_id);
+        if let Some(shared) = selection.as_deref_mut()
+            && shared
+                .reuse(cache_key)
+                .map_err(|issue| decoder.map_issue(issue))?
+        {
+            continue;
+        }
+        let mut validated = None;
         let Some(segment_messages) = (match resolve_segment(segment_id, decoder) {
             Ok(messages) => messages,
             Err(error) => {
@@ -459,6 +496,10 @@ where
                 continue;
             }
 
+            if selection.is_some() && structural_error.is_none() && semantic_error.is_none() {
+                validated = Some(segment_values);
+                continue;
+            }
             for (key, value) in segment_values {
                 if keys.contains(&key) {
                     record_issue(
@@ -504,6 +545,13 @@ where
                 }
                 values.push((key, value));
             }
+        }
+        if segment_count == 1
+            && let (Some(shared), Some(entries)) = (selection.as_deref_mut(), validated)
+        {
+            shared
+                .remember(cache_key, entries)
+                .map_err(|issue| decoder.map_issue(issue))?;
         }
         if segment_count == 0 {
             record_issue(

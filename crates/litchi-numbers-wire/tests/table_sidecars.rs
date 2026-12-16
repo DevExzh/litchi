@@ -234,6 +234,7 @@ enum HarnessError {
 
 #[derive(Debug, Default)]
 struct Budget {
+    segments: Option<litchi_numbers_wire::table_data_list::shared::SegmentCache<SidecarValue>>,
     max_entries: usize,
     refuse: Option<(SidecarKind, SidecarAllocation)>,
     list_reports: Vec<(SidecarKind, storage::DecodeReport)>,
@@ -261,6 +262,11 @@ impl Budget {
 }
 
 impl SidecarReadBudget for Budget {
+    fn segments(
+        &mut self,
+    ) -> Option<&mut litchi_numbers_wire::table_data_list::shared::SegmentCache<SidecarValue>> {
+        self.segments.as_mut()
+    }
     type Error = HarnessError;
 
     fn list_options(
@@ -1029,4 +1035,63 @@ fn materialization_resolves_present_rich_text_and_formula_sidecars() {
         [SidecarReference::new(44).unwrap()]
     );
     assert_eq!(resolver.formula_calls, [(5, number_formula().len())]);
+}
+
+#[test]
+fn shared_segments_decode_once_but_validate_every_root() {
+    use litchi_numbers_wire::table_data_list::CoordinatorIssue;
+    for n in [64, 256, 1024] {
+        let mut budget = Budget::generous();
+        budget.segments = Some(Default::default());
+        let kind = SidecarKind::Strings;
+        let m = n / 2;
+        let entries = (1..=m)
+            .map(|i| string_entry(2 * i, "shared"))
+            .collect::<Vec<_>>();
+        let segment = sidecar_segment(kind, 1, 2 * n, &entries);
+        let root = list_root_with_segments(kind, &[], &[7]);
+        let mut calls = 0;
+        let mut load = |id, src: &[u8], budget: &mut Budget| {
+            read_sidecar_list(
+                kind,
+                id,
+                [Message::new(TABLE_DATA_LIST_MESSAGE_KIND, src)],
+                |id, _| {
+                    calls += 1;
+                    assert_eq!(id, 7);
+                    Ok(Some([Message::new(
+                        TABLE_DATA_LIST_SEGMENT_MESSAGE_KIND,
+                        &segment,
+                    )]))
+                },
+                budget,
+            )
+        };
+        let first = load(100, &root, &mut budget).unwrap();
+        for i in 1..n {
+            let list = load(100 + u64::from(i), &root, &mut budget).unwrap();
+            assert_eq!(list.len(), m as usize);
+            assert!(std::ptr::eq(
+                first.get((i % m + 1) * 2).unwrap(),
+                list.get((i % m + 1) * 2).unwrap()
+            ));
+        }
+        let extra = list_root_with_segments(kind, &[string_entry(3, "root")], &[7]);
+        let combined = load(3000, &extra, &mut budget).unwrap();
+        assert_eq!(
+            combined.iter().take(3).map(|e| e.0).collect::<Vec<_>>(),
+            [2, 3, 4]
+        );
+        assert_eq!(combined.get(3).unwrap().text(), Some("root"));
+        let duplicate = list_root_with_segments(kind, &[string_entry(4, "bad")], &[7]);
+        assert!(matches!(
+            load(3001, &duplicate, &mut budget),
+            Err(HarnessError::Issue(SidecarIssue::Coordinator(
+                CoordinatorIssue::DuplicateEntryKey { key: 4 }
+            )))
+        ));
+        budget.max_entries = m as usize - 1;
+        assert!(load(3002, &root, &mut budget).is_err());
+        assert_eq!(calls, 1);
+    }
 }
