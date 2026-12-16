@@ -106,7 +106,7 @@ pub(super) fn direct_body_edit(base: &Docx, budget: usize) -> Result<Option<Work
         WorkEdit::Eager(edit) => edit.source()?,
         WorkEdit::Source(edit) => edit.source()?,
     };
-    Ok(blocks.has_direct_paragraph_layout(&source).then_some(edit))
+    Ok(blocks.has_direct_paragraph_axis(&source).then_some(edit))
 }
 
 pub(super) fn check_changed_policy(base: &Docx) -> Result<()> {

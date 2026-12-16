@@ -366,6 +366,7 @@ impl Body {
 pub(crate) struct AppendLayout {
     pub(crate) offset: usize,
     ranges: super::ParagraphIndex<super::Range>,
+    tables: Arc<[super::Range]>,
     namespaces: super::ParagraphIndex<crate::namespace::NamespaceBindings>,
     len: usize,
     elements: usize,
@@ -378,22 +379,20 @@ impl AppendLayout {
         source: &super::Snapshot,
         blocks: &crate::Blocks,
     ) -> Result<Option<Self>> {
-        if !blocks.has_direct_paragraph_layout(source) || !source.paragraph_body {
+        if !blocks.has_direct_paragraph_axis(source) {
             return Ok(None);
         }
         let body = body_of_snapshot(source)?;
         let Some(prefix) = body.prefix else {
             return Ok(None);
         };
-        if source.paragraph_count() == 0
-            || !source.tables.is_empty()
-            || !source.block_controls.is_empty()
-        {
+        if source.paragraph_count() == 0 || !source.block_controls.is_empty() {
             return Ok(None);
         }
         Ok(Some(Self {
             offset: source.body_content_end(),
             ranges: source.paragraphs.clone(),
+            tables: source.tables.clone(),
             namespaces: source.paragraph_namespaces.clone(),
             len: source.xml_bytes().len(),
             elements: source.elements,
@@ -427,9 +426,9 @@ impl AppendLayout {
             },
             paragraphs: self.ranges.clone(),
             paragraph_namespaces: self.namespaces.clone(),
-            tables: Arc::default(),
+            tables: self.tables.clone(),
             block_controls: Arc::default(),
-            paragraph_body: true,
+            paragraph_body: self.tables.is_empty(),
             elements: self.elements,
             content_end: u32::try_from(self.offset).map_err(|_| Error::SemanticPrecondition)?,
             conformance: self.conformance,

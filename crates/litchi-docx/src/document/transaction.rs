@@ -1149,7 +1149,7 @@ pub struct Snapshot {
     xml: XmlStorage,
     pub(super) paragraphs: ParagraphIndex<Range>,
     paragraph_namespaces: ParagraphIndex<NamespaceBindings>,
-    tables: Arc<[Range]>,
+    pub(super) tables: Arc<[Range]>,
     block_controls: Arc<[Range]>,
     pub(super) paragraph_body: bool,
     elements: usize,

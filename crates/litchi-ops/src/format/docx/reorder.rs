@@ -1,4 +1,4 @@
-//! Direct ordinal removals and moves in an indexed paragraph-only body.
+//! Direct ordinal removals and moves in an indexed body.
 
 use litchi_core::Position;
 use litchi_core::selector::Predicate;
@@ -14,6 +14,7 @@ pub(crate) struct Run {
     base: Docx,
     edit: WorkEdit,
     count: usize,
+    has_tables: bool,
     changed: bool,
     budget: usize,
 }
@@ -49,16 +50,16 @@ impl Run {
             let Some(edit) = direct_body_edit(base, budget)? else {
                 return Ok(None);
             };
-            let count = match &edit {
+            let projected = match &edit {
                 WorkEdit::Eager(edit) => edit.projected()?,
                 WorkEdit::Source(edit) => edit.projected()?,
-            }
-            .paragraph_count();
+            };
             Ok(Some(Self {
                 first,
                 base: base.clone(),
                 edit,
-                count,
+                count: projected.paragraph_count(),
+                has_tables: projected.table_count() != 0,
                 changed: false,
                 budget,
             }))
@@ -81,6 +82,11 @@ impl Run {
                 return Ok(None);
             }
             let changed = if let Some(to) = to {
+                // A move addresses a body child, which may be a table.
+                // Only removals use the paragraph axis exclusively.
+                if self.has_tables {
+                    return Ok(None);
+                }
                 let destination = match to {
                     Placement::Start => 0,
                     Placement::End => self.count - 1,

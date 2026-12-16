@@ -1,4 +1,4 @@
-//! Reuse the native paragraph spans for an already indexed, paragraph-only body.
+//! Reuse the native paragraph spans for an already indexed, body of direct paragraphs and tables.
 
 use super::{BlockEntry, BlockIndex, BlockKind, Blocks, Element, Index, NamespaceBindings};
 use crate::document::{Operation, Patch, Snapshot};
@@ -41,6 +41,14 @@ impl Blocks {
     /// refer to the native paragraph axis after insertion, removal or movement.
     #[must_use]
     pub fn has_direct_paragraph_layout(&self, source: &Snapshot) -> bool {
+        source.paragraph_body && self.has_direct_paragraph_axis(source)
+    }
+
+    /// Whether visible paragraph ordinals agree with the native direct
+    /// paragraph positions, allowing intervening tables. Body child offsets
+    /// (for example a move destination) need not be paragraph positions.
+    #[must_use]
+    pub fn has_direct_paragraph_axis(&self, source: &Snapshot) -> bool {
         if !std::ptr::eq(self.source.as_slice(), source.xml_bytes())
             && self.source.as_slice() != source.xml_bytes()
         {
@@ -110,6 +118,9 @@ impl Blocks {
             }
             section.start = start;
         }
+        if !target.tables.is_empty() {
+            return mixed_blocks(target, scope, section);
+        }
         Some(Self {
             source: target.shared_xml().ok()?,
             index: Index::Paragraphs(Arc::new(ParagraphBody {
@@ -122,6 +133,53 @@ impl Blocks {
     }
 }
 
+/// Merge the native ranges in document order. Paragraph insertions and
+/// removals change both the offsets and the interleaving, but cannot change
+/// a retained table's kind or its namespace bindings.
+fn mixed_blocks(
+    target: &Snapshot,
+    scope: &NamespaceBindings,
+    section: Option<BlockEntry>,
+) -> Option<Blocks> {
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(
+            target.paragraph_count() + target.table_count() + usize::from(section.is_some()),
+        )
+        .ok()?;
+    let mut counts = [0; BlockKind::COUNT];
+    let mut paragraphs = target.paragraphs.iter().peekable();
+    let mut tables = target.tables.iter().peekable();
+    while paragraphs.peek().is_some() || tables.peek().is_some() {
+        let (range, element) = match (paragraphs.peek(), tables.peek()) {
+            (Some(p), Some(t)) if p.start < t.start => (paragraphs.next()?, Element::Paragraph),
+            (_, Some(_)) => (tables.next()?, Element::Table),
+            _ => (paragraphs.next()?, Element::Paragraph),
+        };
+        let kind = element.default_kind();
+        let ordinal = counts[kind.slot()];
+        counts[kind.slot()] += 1;
+        entries.push(BlockEntry {
+            start: range.start,
+            length: range.length,
+            ordinal,
+            direct: ordinal,
+            kind,
+            element,
+            wrapped: false,
+            namespaces: Arc::clone(scope),
+        });
+    }
+    if let Some(section) = section {
+        counts[BlockKind::SectionProperties.slot()] = 1;
+        entries.push(section);
+    }
+    let index =
+        BlockIndex::from_entries(entries, counts, crate::parts::memo::RawPositions::Preserved)
+            .ok()?;
+    Some(Blocks::new(target.shared_xml().ok()?, Arc::new(index)))
+}
+
 /// Establish the correspondence once using the independently scanned visible
 /// entries. All top-level captures must be the body's scope, so inserting a
 /// paragraph cannot increase the block reader's namespace-capture charge.
@@ -130,7 +188,7 @@ fn classify_source<'a>(
     index: &'a BlockIndex,
     source: &Snapshot,
 ) -> Option<(&'a NamespaceBindings, Option<&'a BlockEntry>)> {
-    if !source.paragraph_body
+    if (!source.paragraph_body && source.tables.is_empty())
         || !index.positions.is_preserved()
         || mentions_namespace(source.xml_bytes())
         || source.xml_bytes().starts_with(b"\xef\xbb\xbf")
@@ -138,8 +196,8 @@ fn classify_source<'a>(
         return None;
     }
     let scope = &index.entries.first()?.namespaces;
-    let count = source.paragraph_count();
-    let (paragraphs, sections) = index.entries.split_at_checked(count)?;
+    let count = source.paragraph_count() + source.table_count();
+    let (children, sections) = index.entries.split_at_checked(count)?;
     let section = match sections {
         [] => None,
         [section]
@@ -152,17 +210,27 @@ fn classify_source<'a>(
         },
         _ => return None,
     };
-    for (i, entry) in paragraphs.iter().enumerate() {
-        if entry.kind != BlockKind::Paragraph
-            || entry.wrapped
-            || entry.direct as usize != i
-            || &entry.namespaces != scope
-            || source.paragraph_span(Position::new(i)) != Some((entry.start, entry.length))
+    for entry in children {
+        if entry.wrapped
+            || entry.direct != entry.ordinal
+            || (!Arc::ptr_eq(&entry.namespaces, scope) && &entry.namespaces != scope)
         {
             return None;
         }
+        let ordinal = entry.ordinal as usize;
+        let span = match entry.kind {
+            BlockKind::Paragraph => source.paragraph_span(Position::new(ordinal))?,
+            BlockKind::Table => {
+                let range = source.tables.get(ordinal)?;
+                (range.start, range.length)
+            },
+            _ => return None,
+        };
+        if span != (entry.start, entry.length) {
+            return None;
+        }
     }
-    let first = paragraphs.first()?;
+    let first = children.first()?;
     let first = super::range_bytes(source.xml_bytes(), first.start, first.length);
     let mut reader = quick_xml::Reader::from_reader(first);
     let root = match reader.read_event().ok()? {
