@@ -341,7 +341,10 @@ pub(crate) fn audit_attributes(
     resolver: &NamespaceResolver,
     decoder: Decoder,
 ) -> Result<()> {
-    let mut seen = std::collections::BTreeSet::new();
+    // Most properties carry a single value. Keep a bounded prefix on the
+    // stack and retain logarithmic insertion for long attribute lists.
+    let mut first = SmallVec::<[_; 4]>::new();
+    let mut rest = std::collections::BTreeSet::new();
     for attribute in element.checked_attributes() {
         let attribute =
             attribute.map_err(|_| Error::Xml("malformed property XML attribute".into()))?;
@@ -351,14 +354,34 @@ pub(crate) fn audit_attributes(
             Resolution::Unbound => (1, &b""[..], local),
             Resolution::Undeclared => (2, prefix.unwrap_or_default(), local),
         };
-        if !seen.insert(key) {
+        if first.contains(&key) || (first.len() == first.inline_size() && !rest.insert(key)) {
             return Err(Error::Xml(
                 "duplicate expanded property XML attribute".into(),
             ));
+        }
+        if first.len() < first.inline_size() {
+            first.push(key);
         }
         attribute
             .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
             .map_err(|_| Error::Xml("malformed property XML attribute value".into()))?;
     }
     Ok(())
+}
+
+#[test]
+fn expanded_attribute_duplicates_cross_the_inline_storage_boundary() {
+    for name in ["first", "last"] {
+        let xml = format!(
+            "<p xmlns:a='urn:test' xmlns:b='urn:test' a:first='a' next='n' a:last='z' b:{name}='again'/>"
+        );
+        let mut reader = NsReader::from_reader(xml.as_bytes());
+        let Event::Empty(element) = reader.read_event().unwrap() else {
+            panic!("expected an empty element")
+        };
+        let error = audit_attributes(&element, reader.resolver(), reader.decoder()).unwrap_err();
+        assert!(
+            matches!(error, Error::Xml(message) if message == "duplicate expanded property XML attribute")
+        );
+    }
 }
