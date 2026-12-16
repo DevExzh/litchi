@@ -1193,15 +1193,20 @@ fn validate_table_info_metadata(
     let info = &object.archive_info.message_infos[message_index];
     if !info.object_references.is_empty() {
         let frequencies = reference_frequencies(&info.object_references, budget)?;
-        if frequencies.get(&parent).copied() != Some(1)
+        // Native Keynote stores the parent as a weak back-reference.
+        // Its payload was checked against the selected slide, which must
+        // own this drawable and include it in z-order. The model is strong.
+        if frequencies.get(&parent).is_some_and(|&count| count != 1)
             || frequencies.get(&model).copied() != Some(1)
         {
             return Err(Error::InvalidSource);
         }
     }
     for field in &info.field_infos {
-        if field.path.as_slice() == [TABLE_MODEL_FIELD]
-            && field.object_references.as_slice() != [model]
+        if (field.path.as_slice() == [TABLE_MODEL_FIELD]
+            && field.object_references.as_slice() != [model])
+            || (field.path.as_slice() == [TABLE_SUPER_FIELD, DRAWABLE_PARENT_FIELD]
+                && field.object_references.as_slice() != [parent])
         {
             return Err(Error::InvalidSource);
         }
