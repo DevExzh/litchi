@@ -42,7 +42,7 @@ impl<T> ParagraphIndex<T> {
         chunk.entries.get(index - chunk.start)
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = &T> {
+    pub(in crate::document) fn iter(&self) -> impl Iterator<Item = &T> {
         self.prefix
             .iter()
             .chain(self.suffix.iter().flat_map(|chunk| chunk.entries.iter()))
