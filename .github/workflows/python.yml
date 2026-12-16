@@ -71,7 +71,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Python tooling
-        run: python -m pip install 'maturin>=1.9,<2' pytest 'mypy>=1.19' 'pyright>=1.1.400'
+        run: python -m pip install 'maturin>=1.9,<2' pytest 'mypy>=2.5' 'pyright>=1.1.400'
 
       - name: Build the wheel
         run: maturin build --manifest-path crates/pyo3-litchi/Cargo.toml --out dist
