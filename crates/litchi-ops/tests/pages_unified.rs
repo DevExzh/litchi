@@ -1601,3 +1601,37 @@ fn streaming_pages_text_includes_tables_and_respects_output_limits() {
     assert!(error.limit().is_some());
     assert!(bytes.is_empty());
 }
+
+#[test]
+fn header_and_footer_queries_propagate_aggregate_text_limits() {
+    let edited = read("pages/basic.pages")
+        .set(
+            "/section[1]/header[1]",
+            props! {litchi_ops::Key::wire("text")=>"h".repeat(4096)},
+        )
+        .unwrap();
+    let options = litchi_ops::OpenOptions::new().pages_options(
+        litchi_pages::OpenOptions::new().semantic_limits(
+            litchi_pages::SemanticLimits::builder()
+                .max_text_bytes(1024)
+                .unwrap()
+                .build()
+                .unwrap(),
+        ),
+    );
+    let file = litchi_ops::open_bytes_with(edited.to_bytes().unwrap(), &options).unwrap();
+    for query in ["header", "footer", "section > header", "*"] {
+        assert_eq!(
+            file.query(query)
+                .err()
+                .expect("header projection exceeds the limit")
+                .code(),
+            Code::LimitExceeded
+        );
+    }
+    assert_eq!(
+        file.get("/section[1]/header[1]").err().unwrap().code(),
+        Code::LimitExceeded
+    );
+    assert!(file.query("section").is_ok());
+}

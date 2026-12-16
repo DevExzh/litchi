@@ -601,7 +601,11 @@ pub(crate) fn build(package: &Package) -> Result<(super::Tree, Box<[super::Part]
             .label(Some(sheet.name()))
             .leaf([sheet_index, 0, 0, 0])
             .done();
-        if let Ok(drawables) = package.sheet_drawable_list(SheetSelector::index(sheet_index)) {
+        if let Some(drawables) = super::optional_read(
+            package
+                .sheet_drawable_list(SheetSelector::index(sheet_index))
+                .map_err(|e| leaf_refusal(LeafError::NumbersDrawables(e), FileFormat::Numbers)),
+        )? {
             for drawable in drawables
                 .iter()
                 .filter(|drawable| drawable.kind() == litchi_numbers::sheet::drawable::Kind::Chart)

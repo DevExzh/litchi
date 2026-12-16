@@ -275,6 +275,30 @@ pub(crate) fn leaf_error(error: LeafError, format: FileFormat) -> Error {
     Error::from(error).with_format(format)
 }
 
+#[cfg(feature = "pages")]
+impl From<litchi_pages::PackageError> for Error {
+    fn from(error: litchi_pages::PackageError) -> Self {
+        leaf_error(LeafError::Pages(error), FileFormat::Pages)
+    }
+}
+
+/// A missing optional projection can leave its siblings readable. A
+/// resource refusal must reach the caller even on a best-effort read.
+pub(super) fn optional_read<T>(value: Result<T>) -> Result<Option<T>> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(error)
+            if matches!(
+                error.code(),
+                crate::Code::LimitExceeded | crate::Code::InternalError
+            ) =>
+        {
+            Err(error)
+        },
+        Err(_) => Ok(None),
+    }
+}
+
 /// What the iWork arm of detection made of a ZIP input.
 pub(crate) enum Detected {
     /// An iWork package of an enabled format, opened.
@@ -477,7 +501,9 @@ impl Iwork {
 
     fn built(&self) -> &Built {
         #[cfg(feature = "pages")]
-        if let Some(full) = self.0.full.get() {
+        if let Some(full) = self.0.full.get()
+            && full.error.is_none()
+        {
             return full;
         }
         self.0.tree.get_or_init(|| Built::new(self.0.owner.tree()))
@@ -552,6 +578,17 @@ impl Iwork {
             .and_then(|built| built.error.is_none().then_some(built))
             .expect("chart At must refer to an initialized chart entry");
         built.tree.item(at.index)
+    }
+
+    #[cfg(feature = "pages")]
+    fn check_regions(&self) -> Result<()> {
+        if matches!(self.owner(), Owner::Pages(_)) {
+            self.expand_all();
+            if let Some(error) = self.0.full.get().and_then(|built| built.error.as_ref()) {
+                return Err(error.clone());
+            }
+        }
+        Ok(())
     }
 
     /// Complete the tree (views and whole-tree reads).
