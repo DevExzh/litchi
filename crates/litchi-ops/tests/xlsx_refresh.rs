@@ -500,6 +500,22 @@ fn payments_use_the_total_periods_and_coerce_all_arguments() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn mirr_discounts_the_first_cash_flow_at_period_zero() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("D956", "0.1260941303659051"),
+            ("E956", "0.18736225093283743"),
+            ("F956", "0.07039493966027677"),
+            ("G956", "#DIV/0!"),
+            ("H956", "-1"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

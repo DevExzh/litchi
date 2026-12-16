@@ -856,54 +856,52 @@ pub(crate) fn eval_mirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         ));
     }
 
-    let range = flatten_range_expr(ctx, current_sheet, &args[0])?;
-    let mut cash_flows = Vec::new();
-    for v in range.values {
-        if let Some(n) = to_number(&v) {
-            cash_flows.push(n);
+    let mut rates = [0.0; 2];
+    for (arg, slot) in args[1..].iter().zip(&mut rates) {
+        let value = evaluate_expression(ctx, current_sheet, arg)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(value);
         }
+        let Some(rate) = crate::engine::bin_op::arithmetic(&value, ctx.is_1904_date_system())
+        else {
+            return Ok(CellValue::Error("#VALUE!".into()));
+        };
+        *slot = rate;
     }
-
-    if cash_flows.len() < 2 {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
-    }
-
-    let has_pos = cash_flows.iter().any(|v| *v > 0.0);
-    let has_neg = cash_flows.iter().any(|v| *v < 0.0);
-    if !has_pos || !has_neg {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
-    }
-
-    let finance_rate = match number_arg(ctx, current_sheet, &args[1])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let reinvest_rate = match number_arg(ctx, current_sheet, &args[2])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-
-    let mut npv_pos = 0.0;
-    let mut npv_neg = 0.0;
-    for (i, &cf) in cash_flows.iter().enumerate() {
-        if cf >= 0.0 {
-            npv_pos += cf / (1.0 + reinvest_rate).powi(i as i32);
-        } else {
-            npv_neg += cf / (1.0 + finance_rate).powi(i as i32);
+    let [finance_rate, reinvest_rate] = rates;
+    // Each numeric cell advances the period, including a zero cash flow.
+    // The first outflow is already at the start and receives no discount.
+    let mut periods = 0_usize;
+    let mut discount = 1.0;
+    let mut present_cost = 0.0;
+    let mut future_income = 0.0;
+    let mut error = None;
+    for_each_value_in_expr(ctx, current_sheet, &args[0], |value| {
+        if let Some(flow) = to_number(value) {
+            future_income *= 1.0 + reinvest_rate;
+            if flow < 0.0 {
+                present_cost -= flow / discount;
+            } else {
+                future_income += flow;
+            }
+            discount *= 1.0 + finance_rate;
+            periods += 1;
+        } else if matches!(value, CellValue::Error(_)) && error.is_none() {
+            error = Some(value.clone());
         }
+        Ok(())
+    })?;
+    if let Some(error) = error {
+        return Ok(error);
     }
-
-    if npv_neg == 0.0 {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
+    if periods < 2 || present_cost == 0.0 || finance_rate == -1.0 || reinvest_rate == -1.0 {
+        return Ok(CellValue::Error("#DIV/0!".into()));
     }
-
-    let n = cash_flows.len() as f64;
-    let mirr = ((-npv_pos * (1.0 + reinvest_rate).powf(n - 1.0))
-        / (npv_neg * (1.0 + finance_rate)))
-        .powf(1.0 / (n - 1.0))
-        - 1.0;
-
-    Ok(CellValue::Float(mirr))
+    let result = (future_income / present_cost).powf(1.0 / (periods - 1) as f64) - 1.0;
+    if !result.is_finite() {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
+    Ok(CellValue::Float(result))
 }
 
 pub(crate) fn eval_fvschedule(
@@ -1875,7 +1873,39 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_mirr_requires_mixed_cash_flows() {
+    fn mirr_discounts_from_the_first_period_and_reinvests_through_the_last() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.add_range(
+            "Sheet1",
+            1,
+            1,
+            4,
+            1,
+            [-100, 40, 70, 0].into_iter().map(CellValue::Int).collect(),
+        );
+        engine.set_cell("Sheet1", 5, 1, CellValue::Error("#N/A".into()));
+        for (formula, expected) in [
+            ("MIRR(A1:A4,0.1,0.12)", 0.08739326032124239),
+            ("MIRR(A1:A4,0.5,0.12)", 0.08739326032124239),
+            ("MIRR(A1:A3,0.1,0.12)", (114.8_f64 / 100.0).sqrt() - 1.0),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            let value = evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
+            assert!(
+                (to_number(&value).unwrap() - expected).abs() < 1e-12,
+                "{formula}"
+            );
+        }
+        let expr = parse_expression("Sheet1", "MIRR(A1:A5,0.1,0.12)").unwrap();
+        assert_eq!(
+            evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+            CellValue::Error("#N/A".into())
+        );
+    }
+
+    #[test]
+    fn test_eval_mirr_requires_an_outflow() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
         // Set up cells with all positive cash flows
