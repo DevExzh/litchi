@@ -662,7 +662,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Editing a flat ODT paragraph with a UTF-8 byte order mark no longer risks a panic on multibyte text. ODT and flat ODT readers preserve section boundaries and script contents and recognize document type declarations after the mark. Paragraph and run queries preserve a leading U+FEFF in the text and the requested number of spaces.
+- Editing paragraphs in a flat ODT file with a UTF-8 byte order mark now preserves multibyte text without panicking. ODT and flat ODT readers preserve section boundaries and script contents and recognize document type declarations after the mark. Paragraph and run queries preserve a leading U+FEFF in the text and the requested number of spaces.
 - Streamed XLSB cells report the same grid bounds errors as worksheet drafts and reject oversized style indices and formula metadata on scalar values.
 - Compressed RTF preserves overlapping text across dictionary wraps. Unix document and picture readers reject named pipes without waiting for a writer. Stream readers still accept piped process descriptors. PPT slide insertion explains refusals, and PPTX comments and XLSX conversion findings have a stable order.
 - ODP edits and saves use the opened file even after a path replacement. ODS export keeps case-distinct names, prefers user declarations in exact collisions with Excel built-ins and reports the original source positions. OPC and OOXML attribute wildcard imports work together again. Evaluator documentation builds with default features, and XML asset checks ignore the checkout name.
