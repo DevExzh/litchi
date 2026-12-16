@@ -53,12 +53,44 @@ impl Output {
     }
 }
 
+/// One paragraph's template. Its first copy is written as read; later
+/// copies leave out comments and processing instructions, which occur once,
+/// and are refused when the copied markup holds an identity.
 struct Template {
     before_runs: Vec<u8>,
     run_open: Vec<u8>,
     run_close: Vec<u8>,
     soft_break: Vec<u8>,
     after_runs: Vec<u8>,
+    later: Later,
+    paragraph_written: bool,
+    run_written: bool,
+}
+
+/// The template parts every copy after the first writes.
+struct Later {
+    before_runs: Vec<u8>,
+    run_open: Vec<u8>,
+    after_runs: Vec<u8>,
+    paragraph_identity: bool,
+    run_identity: bool,
+}
+
+/// `fragment` without its comments and processing instructions.
+fn without_notes(fragment: &[u8]) -> Result<Vec<u8>> {
+    Ok(super::expanded::without(
+        fragment,
+        &super::expanded::markup_notes(fragment)?,
+    ))
+}
+
+fn repeated_identity() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "text with several lines repeats paragraph or run markup that holds an identity, \
+         which may occur only once",
+    )
 }
 
 impl Template {
@@ -81,10 +113,20 @@ impl Template {
             }
         }
         let props = |name: &[u8]| child(xml, &kids, name).map(|kid| &xml[kid.span.clone()]);
-        let mut before_runs = opening(xml, &p);
-        before_runs.extend_from_slice(props(b"pPr").unwrap_or_default());
-        let mut after_runs = props(b"endParaRPr").unwrap_or_default().to_vec();
+        let paragraph_open = opening(xml, &p);
+        let ppr = props(b"pPr").unwrap_or_default();
+        let end = props(b"endParaRPr").unwrap_or_default();
+        let paragraph_identity = super::expanded::holds_identity(&paragraph_open)?
+            || super::expanded::holds_identity(ppr)?
+            || super::expanded::holds_identity(end)?;
+        let mut before_runs = paragraph_open.clone();
+        before_runs.extend_from_slice(ppr);
+        let mut later_before = paragraph_open;
+        later_before.extend_from_slice(&without_notes(ppr)?);
+        let mut after_runs = end.to_vec();
         after_runs.extend_from_slice(&closing(p.qname(xml)));
+        let mut later_after = without_notes(end)?;
+        later_after.extend_from_slice(&closing(p.qname(xml)));
         let mut soft_break = vec![b'<'];
         soft_break.extend_from_slice(&qualified(p.prefix(xml), "br"));
         soft_break.extend_from_slice(b"/>");
@@ -98,14 +140,21 @@ impl Template {
             (empty.as_slice(), root(&empty)?)
         };
         let run_kids = children(run_xml, &run)?;
-        let mut run_open = opening(run_xml, &run);
-        if let Some(rpr) = child(run_xml, &run_kids, b"rPr") {
-            run_open.extend_from_slice(&run_xml[rpr.span.clone()]);
-        }
+        let run_tag = opening(run_xml, &run);
+        let rpr =
+            child(run_xml, &run_kids, b"rPr").map_or(&[][..], |rpr| &run_xml[rpr.span.clone()]);
+        let run_identity =
+            super::expanded::holds_identity(&run_tag)? || super::expanded::holds_identity(rpr)?;
         let t = qualified(run.prefix(run_xml), "t");
-        run_open.push(b'<');
-        run_open.extend_from_slice(&t);
-        run_open.push(b'>');
+        let mut text_open = vec![b'<'];
+        text_open.extend_from_slice(&t);
+        text_open.push(b'>');
+        let mut run_open = run_tag.clone();
+        run_open.extend_from_slice(rpr);
+        run_open.extend_from_slice(&text_open);
+        let mut later_run_open = run_tag;
+        later_run_open.extend_from_slice(&without_notes(rpr)?);
+        later_run_open.extend_from_slice(&text_open);
         let mut run_close = closing(&t);
         run_close.extend_from_slice(&closing(run.qname(run_xml)));
         Ok(Self {
@@ -114,21 +163,50 @@ impl Template {
             run_close,
             soft_break,
             after_runs,
+            later: Later {
+                before_runs: later_before,
+                run_open: later_run_open,
+                after_runs: later_after,
+                paragraph_identity,
+                run_identity,
+            },
+            paragraph_written: false,
+            run_written: false,
         })
     }
 
-    fn write(&self, line: &str, output: &mut Output) -> Result<()> {
-        output.append(&self.before_runs)?;
+    fn write(&mut self, line: &str, output: &mut Output) -> Result<()> {
+        let first_paragraph = !std::mem::replace(&mut self.paragraph_written, true);
+        if !first_paragraph && self.later.paragraph_identity {
+            return Err(repeated_identity());
+        }
+        output.append(if first_paragraph {
+            &self.before_runs
+        } else {
+            &self.later.before_runs
+        })?;
         for (i, segment) in line.split('\u{b}').enumerate() {
             if i > 0 {
                 output.append(&self.soft_break)?;
             }
-            output.append(&self.run_open)?;
+            let first_run = !std::mem::replace(&mut self.run_written, true);
+            if !first_run && self.later.run_identity {
+                return Err(repeated_identity());
+            }
+            output.append(if first_run {
+                &self.run_open
+            } else {
+                &self.later.run_open
+            })?;
             let escaped = escape_character_data(segment, output.maximum)?;
             output.append(escaped.as_bytes())?;
             output.append(&self.run_close)?;
         }
-        output.append(&self.after_runs)
+        output.append(if first_paragraph {
+            &self.after_runs
+        } else {
+            &self.later.after_runs
+        })
     }
 }
 
@@ -158,7 +236,7 @@ pub(in crate::opened) fn rewrite(
     let mut lines = text.split('\n');
     for (i, paragraph) in paragraphs.iter().enumerate() {
         output.append(span_bytes(xml, *cursor..paragraph.start)?)?;
-        let template = Template::read(span_bytes(xml, paragraph.clone())?)?;
+        let mut template = Template::read(span_bytes(xml, paragraph.clone())?)?;
         if let Some(line) = lines.next() {
             template.write(line, output)?;
         }

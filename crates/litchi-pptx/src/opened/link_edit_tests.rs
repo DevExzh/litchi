@@ -312,3 +312,41 @@ fn a_new_click_takes_a_drawing_prefix_bound_where_it_goes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn shape_text_lines_keep_template_comments_once_and_refuse_repeated_identities() -> Result<()> {
+    // Comments and processing instructions in the template stay in the first
+    // copy only.
+    let package = deck(
+        r#"<a:p><a:pPr algn="ctr"><!--Para--></a:pPr><a:r><a:rPr lang="de-DE"><!--Marker--><a:latin typeface="Keep"/></a:rPr><a:t>First</a:t></a:r><a:endParaRPr lang="de-DE"><!--End--></a:endParaRPr></a:p>"#,
+    );
+    let mut edit = package.edit()?;
+    edit.set_shape_text(0_usize, 0_usize, "Alpha\nOmega\u{b}Tail")?;
+    let after = slide(&edit.commit()?.into_package());
+    for note in ["<!--Para-->", "<!--Marker-->", "<!--End-->"] {
+        assert_eq!(after.matches(note).count(), 1, "{note} {after}");
+    }
+    assert_eq!(after.matches(r#"typeface="Keep""#).count(), 3, "{after}");
+    assert!(after.contains("<a:t>Omega</a:t>") && after.contains("<a:t>Tail</a:t>"));
+
+    // An identity in the copied markup may occur once: more lines are
+    // refused, a single line is written.
+    for paragraph in [
+        r#"<a:p><a:r><a:rPr lang="de-DE"><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></a:ext></a:extLst></a:rPr><a:t>First</a:t></a:r></a:p>"#,
+        r#"<a:p><a:pPr><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></a:ext></a:extLst></a:pPr><a:r><a:rPr lang="de-DE"/><a:t>First</a:t></a:r></a:p>"#,
+    ] {
+        let package = deck(paragraph);
+        let mut edit = package.edit()?;
+        let error = edit
+            .set_shape_text(0_usize, 0_usize, "Alpha\nOmega")
+            .and_then(|_| edit.commit().map(drop))
+            .unwrap_err();
+        assert!(matches!(error, Error::Refused(_)), "{error}");
+        let package = deck(paragraph);
+        let mut edit = package.edit()?;
+        edit.set_shape_text(0_usize, 0_usize, "Alpha")?;
+        let after = slide(&edit.commit()?.into_package());
+        assert_eq!(after.matches("Once22").count(), 1, "{after}");
+    }
+    Ok(())
+}
