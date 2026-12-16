@@ -54,7 +54,7 @@ pub(super) fn exclusive(opc: &OpcPackage, part: &PackURI, present: bool) -> Resu
 /// Require exactly one package-level office document and one incoming
 /// internal edge. The tolerant graph alone cannot prove either fact.
 pub(super) fn owner(opc: &OpcPackage) -> Result<&dyn litchi_opc::Part> {
-    use litchi_opc::constants::relationship_type as rt;
+    use litchi_opc::constants::{content_type as ct, relationship_type as rt};
     let main = opc.main_document_part()?;
     let mut links = opc.rels().iter().filter(|link| {
         matches!(
@@ -72,6 +72,22 @@ pub(super) fn owner(opc: &OpcPackage) -> Result<&dyn litchi_opc::Part> {
         return Err(ambiguous());
     }
     exclusive(opc, main.partname(), true)?;
+    // A separate metadata assignment can precede or follow these settings
+    // in the same atomic batch. Neither endpoint may alias another owner's
+    // document properties. The physical relationship audit above covers
+    // the entire graph, including edges the tolerant reader discarded.
+    for ty in [
+        ct::OPC_CORE_PROPERTIES,
+        ct::OFC_EXTENDED_PROPERTIES,
+        ct::OFC_CUSTOM_PROPERTIES,
+    ] {
+        let mut parts = opc.iter_parts().filter(|part| part.content_type() == ty);
+        if let Some(part) = parts.next()
+            && (parts.next().is_some() || !exclusively_owned(opc, [part.partname()])?)
+        {
+            return Err(ambiguous());
+        }
+    }
     Ok(main)
 }
 

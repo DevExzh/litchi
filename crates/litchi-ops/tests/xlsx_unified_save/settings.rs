@@ -492,3 +492,46 @@ fn normalized_rgb_equality_keeps_source_lexical_form() {
     let file = open_bytes_owner(input.clone(), false);
     assert_eq!(file.set("/", policy()).unwrap().to_bytes().unwrap(), input);
 }
+
+#[test]
+fn separate_metadata_and_setting_commands_cannot_publish_shared_properties() {
+    let source = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/",
+            Props::new()
+                .with(Key::wire("title"), "Original")
+                .with(Key::wire("extended.company"), "Owner"),
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for (name, property) in [("core", "title"), ("app", "extended.company")] {
+        let input = modify(&source, |parts| {
+            parts.insert("xl/worksheets/_rels/sheet1.xml.rels".into(), format!(r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="other" Type="urn:test" Target="../../docProps/{name}.xml"/></Relationships>"#));
+        });
+        let file = open_bytes_owner(input.clone(), false);
+        for setting in [
+            Props::new().with(Key::wire("calc.iterate"), true),
+            Props::new().with(Key::wire("theme.color.accent2"), "#77AABB"),
+        ] {
+            for before in [true, false] {
+                let error = file
+                    .edit(|edit| {
+                        let metadata = || Props::new().with(Key::wire(property), "Changed");
+                        if before {
+                            edit.set("/", metadata())?;
+                        }
+                        edit.set("/", setting.clone())?;
+                        if !before {
+                            edit.set("/", metadata())?;
+                        }
+                        Ok(())
+                    })
+                    .unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedCapability);
+                assert_eq!(file.to_bytes().unwrap(), input);
+            }
+        }
+    }
+}
