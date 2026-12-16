@@ -293,7 +293,7 @@ enum NameScope {
 impl NameScope {
     fn child(self, group: &Group) -> Self {
         use NameScope::{Ansi, Imported, Skipped};
-        if self == Skipped {
+        if self == Skipped || group.skipped_on_import() {
             return Skipped;
         }
         let word = group.word.as_slice();
@@ -309,14 +309,9 @@ impl NameScope {
                 Ansi
             };
         }
-        match word {
-            b"upr" => Ansi,
-            b"shprslt" | b"fonttbl" | b"colortbl" | b"stylesheet" | b"listtable"
-            | b"listoverridetable" | b"revtbl" => Skipped,
-            b"fldinst" | b"fldrslt" | b"shpinst" | b"shppict" | b"generator" => Imported,
-            _ if group.starred => Skipped,
-            _ => Imported,
-        }
+        // All recognized destinations can contribute names, including
+        // starred children of info. This does not give them body offsets.
+        if word == b"upr" { Ansi } else { Imported }
     }
 }
 

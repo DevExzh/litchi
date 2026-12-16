@@ -1113,3 +1113,27 @@ fn a_skipped_shape_fallback_inside_an_object_does_not_reserve_a_name() {
         input.replace("Live", "Taken")
     );
 }
+
+#[test]
+fn known_starred_metadata_reserves_bookmark_names_without_body_ordinals() {
+    let target = r"{\*\bkmkstart T\u97?rget}First{\*\bkmkend T\u97?rget}";
+    for word in [
+        "company", "author", "title", "subject", "keywords", "operator", "comment", "doccomm",
+    ] {
+        let metadata =
+            format!(r"{{\info{{\*\{word} {{\*\bkmkstart Other}}Text{{\*\bkmkend Other}}}}}}");
+        let input = format!(r"{{\rtf1\ansi{metadata}\pard {target}C\par}}");
+        let package = Package::parse(&input).unwrap();
+        assert_eq!(package.raw().bookmarks().bookmarks().len(), 1);
+        let mut edit = package.edit();
+        edit.rename_bookmark(0, "Other").unwrap();
+        assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{word}");
+        assert_eq!(bytes(&package), input);
+        let mut edit = package.edit();
+        edit.rename_bookmark(0, "Available").unwrap();
+        assert_eq!(
+            bytes(edit.commit().unwrap().package()),
+            input.replace(r"T\u97?rget", "Available")
+        );
+    }
+}

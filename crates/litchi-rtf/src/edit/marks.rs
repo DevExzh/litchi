@@ -553,6 +553,7 @@ struct Group {
     word_span: Range<usize>,
     depth: usize,
     starred: bool,
+    recognized: bool,
     scope: MarkScope,
 }
 
@@ -571,6 +572,14 @@ enum MarkScope {
 }
 
 impl Group {
+    /// The star permits readers to skip an unrecognized destination, but
+    /// does not suppress known metadata or content inside it. Binary object
+    /// data and the unused shape representation are not displayed stories.
+    fn skipped_on_import(&self) -> bool {
+        (self.starred && !self.recognized)
+            || matches!(self.word.as_slice(), b"objdata" | b"shprslt")
+    }
+
     fn child_scope(&self, owner: Option<&Group>, previous: Option<&Token<'_>>) -> MarkScope {
         use MarkScope::{Body, FieldResult, Hidden, Instruction, Story, Unprojected};
         if self.scope == Hidden {
@@ -675,6 +684,7 @@ impl<'s> Source<'s> {
                         .is_some_and(|rest| rest.trim_ascii_start().starts_with(br"\*"));
                     groups.push(Group {
                         starred,
+                        recognized: false,
                         scope,
                         range: span.start..span.end,
                         open: index,
@@ -705,6 +715,7 @@ impl<'s> Source<'s> {
                             let raw = bytes.get(span.clone()).unwrap_or_default();
                             let name = control_name(raw);
                             if !name.is_empty() {
+                                group.recognized = !matches!(word, ControlWord::Unknown(..));
                                 group.word = name.to_vec();
                                 group.word_span = span.clone();
                             }
