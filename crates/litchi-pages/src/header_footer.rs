@@ -188,7 +188,9 @@ pub struct HeaderFooter {
     template: Template,
     kind: Kind,
     slot: Position,
-    text: Box<str>,
+    text: Arc<str>,
+    // Keep the length available to the const accessor.
+    text_bytes: usize,
 }
 
 impl fmt::Debug for HeaderFooter {
@@ -211,8 +213,7 @@ impl HeaderFooter {
     /// Construct a semantic region from borrowed section-name and text input.
     ///
     /// The section name is optional because a native section may omit its
-    /// visible name. The region owns its text and shares its section name
-    /// across clones.
+    /// visible name. Clones share both the name and the text.
     #[must_use]
     pub fn new(
         section_position: Position,
@@ -222,13 +223,14 @@ impl HeaderFooter {
         slot: Position,
         text: impl Into<Box<str>>,
     ) -> Self {
-        Self::with_shared_name(
+        let text: Box<str> = text.into();
+        Self::with_shared_text(
             section_position,
             section_name.map(Into::into),
             template,
             kind,
             slot,
-            text.into(),
+            Arc::from(text),
         )
     }
 
@@ -242,25 +244,26 @@ impl HeaderFooter {
         slot: Position,
         text: Box<str>,
     ) -> Self {
-        Self::with_shared_name(
+        Self::with_shared_text(
             section_position,
             section_name.map(Arc::from),
             template,
             kind,
             slot,
-            text,
+            Arc::from(text),
         )
     }
 
-    pub(crate) fn with_shared_name(
+    pub(crate) fn with_shared_text(
         section_position: Position,
         section_name: Option<Arc<str>>,
         template: Template,
         kind: Kind,
         slot: Position,
-        text: Box<str>,
+        text: Arc<str>,
     ) -> Self {
         Self {
+            text_bytes: text.len(),
             section_position,
             section_name,
             template,
@@ -321,7 +324,7 @@ impl HeaderFooter {
     /// Return the number of UTF-8 bytes in the text.
     #[must_use]
     pub const fn text_bytes(&self) -> usize {
-        self.text.len()
+        self.text_bytes
     }
 
     /// Return the number of UTF-8 bytes in the optional section name.

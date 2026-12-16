@@ -1439,16 +1439,22 @@ fn text_rejects_self_referencing_drawable_attachments() -> TestResult {
 }
 
 #[test]
-fn retained_header_text_is_charged_once_per_slot_before_publication() -> TestResult {
+fn retained_header_text_is_charged_once_per_storage_across_sections() -> TestResult {
     use litchi_pages::{OpenOptions, PackageError, SemanticLimits};
     let bytes = build_fixture()?;
     let package = Package::from_bytes(&bytes)?;
-    let total = "AlphaBetaIntroAppendix".len()
-        + package
-            .header_footer_regions()?
+    // Storage 100 is referenced from three slots across two sections.
+    let regions = package.header_footer_regions()?;
+    let shared: Vec<_> = regions.iter().filter(|r| r.text() == SHARED_TEXT).collect();
+    assert_eq!(shared.len(), 3);
+    assert!(
+        shared
             .iter()
-            .map(|r| r.text_bytes())
-            .sum::<usize>();
+            .all(|r| std::ptr::eq(r.text(), shared[0].text()))
+    );
+    let total = "AlphaBetaIntroAppendix".len()
+        + regions.iter().map(|r| r.text_bytes()).sum::<usize>()
+        - 2 * SHARED_TEXT.len();
     let open = |limit| -> TestResult<Package> {
         let limits = SemanticLimits::builder().max_text_bytes(limit)?.build()?;
         Ok(Package::from_bytes_with_options(
@@ -1456,12 +1462,35 @@ fn retained_header_text_is_charged_once_per_slot_before_publication() -> TestRes
             OpenOptions::new().semantic_limits(limits),
         )?)
     };
-    assert_eq!(open(total)?.header_footer_regions()?.len(), 12);
+    let exact = open(total)?;
+    assert_eq!(exact.header_footer_regions()?.len(), 12);
+    assert_eq!(exact.text()?.matches(SHARED_TEXT).count(), 3);
+    assert_eq!(
+        exact
+            .text_blocks()?
+            .iter()
+            .filter(|s| **s == SHARED_TEXT)
+            .count(),
+        3
+    );
     let short = open(total - 1)?;
     assert!(matches!(
         short.header_footer_regions(),
         Err(PackageError::Limit { .. })
     ));
     assert!(short.text().is_err());
+    Ok(())
+}
+
+#[test]
+fn equal_header_strings_from_distinct_storages_stay_distinct() -> TestResult {
+    let bytes = rewrite_object_payload(&build_fixture()?, DOCUMENT_MEMBER, 101, |kind, _| {
+        Ok((kind, storage_payload(SHARED_TEXT)?))
+    })?;
+    let package = Package::from_bytes(&bytes)?;
+    let slots = package.header_footer_regions()?;
+    assert_eq!(slots[0].text(), slots[1].text());
+    assert!(!std::ptr::eq(slots[0].text(), slots[1].text()));
+    assert!(std::ptr::eq(slots[0].text(), slots[3].text()));
     Ok(())
 }

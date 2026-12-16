@@ -477,8 +477,8 @@ impl Edit<'_> {
                     LimitKind::RetainedBytes,
                     selected.text.len().saturating_mul(2),
                 )?;
-                self.before = Some(selected.text.clone());
-                self.after = selected.text.clone();
+                self.before = Some(selected.text.to_string());
+                self.after = selected.text.to_string();
             }
             self.resolved = Some(selected.resolved);
         }
@@ -815,7 +815,7 @@ mod tests {
 #[derive(Clone, Debug)]
 struct SlotRecord {
     resolved: ResolvedSelector,
-    text: String,
+    text: Arc<str>,
 }
 
 struct MetadataMatch<'a> {
@@ -1000,7 +1000,18 @@ impl Package {
             .map_err(|_| PackageError::Allocation {
                 amount: records.len(),
             })?;
+        // Bound the expanded display independently of retained storage.
+        // Every logical slot is emitted even when its text is shared.
+        let display_limit = effective_text_limit(self.state.source.limits());
+        let mut displayed = 0usize;
         for record in records {
+            displayed = displayed.saturating_add(record.text.len());
+            if displayed > display_limit {
+                return Err(PackageError::PayloadLimit {
+                    observed: displayed,
+                    limit: display_limit,
+                });
+            }
             let selector = record.resolved.public;
             let position = selector
                 .section()
@@ -1010,13 +1021,13 @@ impl Package {
                 .sections()
                 .get(position.get())
                 .ok_or_else(|| region_error(Error::InvalidSource))?;
-            values.push(HeaderFooter::with_shared_name(
+            values.push(HeaderFooter::with_shared_text(
                 position,
                 section.shared_name(),
                 selector.template(),
                 selector.kind(),
                 selector.slot(),
-                record.text.into_boxed_str(),
+                record.text,
             ));
         }
         Ok(values.into_boxed_slice())
@@ -1057,7 +1068,7 @@ impl Package {
             .iter()
             .find(|record| record.resolved == patch.selector)
             .ok_or(Error::PatchConflict)?;
-        if selected.text != patch.before {
+        if selected.text.as_ref() != patch.before {
             return Err(Error::PatchConflict);
         }
         if !self.state.source.source_is_exact()
@@ -1086,7 +1097,7 @@ impl Package {
                 .iter()
                 .find(|record| record.resolved == *alias)
                 .ok_or(Error::Verification)?;
-            if found.text != patch.after {
+            if found.text.as_ref() != patch.after {
                 return Err(Error::Verification);
             }
         }
@@ -1139,7 +1150,7 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         .iter()
         .find(|record| record.resolved == selector)
         .ok_or(Error::PatchConflict)?;
-    if selected.text != before {
+    if selected.text.as_ref() != before {
         return Err(Error::PatchConflict);
     }
     if before == edit.after {
@@ -1279,7 +1290,7 @@ fn publish_rewrite(
             .iter()
             .find(|record| record.resolved == *alias)
             .ok_or(Error::Verification)?;
-        if found.text != after {
+        if found.text.as_ref() != after {
             return Err(Error::Verification);
         }
     }
@@ -1373,6 +1384,7 @@ fn discover_slots(
             .ok_or(Error::InvalidSource)
     };
     let mut records = Vec::new();
+    let mut decoded = HashMap::<u64, Arc<str>>::new();
     for (section_index, section_id) in section_ids.into_iter().enumerate() {
         let (_, section_object) = lookup(section_id, budget)?;
         let section_payload = unique_message(section_object, SECTION_MESSAGE_TYPE)?;
@@ -1446,39 +1458,25 @@ fn discover_slots(
                 for (slot, storage_id) in references.enumerate() {
                     declared.require(storage_id, template_field)?;
                     let (component_index, storage_object) = lookup(storage_id, budget)?;
-                    let payload =
-                        super::unique_text_payload(&storage_object.messages, nonzero(storage_id)?)
-                            .map_err(map_package_error)?;
-                    let limits = storage_rewrite_limits(source.state.source.limits())
-                        .map_err(|_| Error::InvalidSource)?;
-                    let residual = residual_storage_limits(limits, budget)?;
-                    let validation = litchi_iwa_text_wire::validate_storage(payload, residual)
-                        .map_err(map_text_error)?;
-                    if validation.storage_kind() != 1 {
-                        return Err(Error::Refused(Refusal::UnsupportedDependency));
-                    }
-                    budget.charge_text_validation(payload.len(), validation)?;
-                    if let SlotUse::Projection(text) = &mut usage {
-                        text.charge(validation.utf8_len(), 0)
-                            .map_err(|_| Error::Limit {
-                                kind: LimitKind::TextBytes,
-                                observed: text.retained_bytes.saturating_add(validation.utf8_len())
-                                    as u64,
-                                maximum: text.maximum_bytes as u64,
-                            })?;
-                    }
-                    budget.charge_text_allocation(validation)?;
-                    let residual = residual_storage_limits(limits, budget)?;
-                    let decoded = litchi_iwa_text_wire::decode_storage(payload, residual)
-                        .map_err(map_text_error)?;
-                    if decoded.validation() != validation {
-                        return Err(Error::Verification);
-                    }
-                    budget.charge_text_validation(payload.len(), decoded.validation())?;
-                    let text = decoded.into_storage().into_text();
-                    if matches!(usage, SlotUse::Edit) {
-                        validate_authored(&text)?;
-                    }
+                    // Each template must declare its own edge. The object
+                    // index above proves that the target has one physical owner.
+                    let text = if let Some(text) = decoded.get(&storage_id) {
+                        Arc::clone(text)
+                    } else {
+                        budget.charge(LimitKind::ScratchBytes, size_of::<(u64, Arc<str>)>())?;
+                        decoded.try_reserve(1).map_err(|_| Error::Allocation {
+                            amount: decoded.len().saturating_add(1),
+                        })?;
+                        let text = decode_slot_text(
+                            source,
+                            storage_id,
+                            storage_object,
+                            budget,
+                            &mut usage,
+                        )?;
+                        decoded.insert(storage_id, Arc::clone(&text));
+                        text
+                    };
                     let public = HeaderFooterSelector::new(
                         SectionSelector::index(section_index),
                         template,
@@ -1509,6 +1507,47 @@ fn discover_slots(
     reject_unattributed_storage_owners(source, &records, budget)?;
     reject_metadata_storage_owners(source, &records, budget)?;
     Ok(records)
+}
+
+fn decode_slot_text(
+    source: &Package,
+    storage_id: u64,
+    storage_object: &litchi_iwa_core::ArchiveObject,
+    budget: &mut TransactionBudget,
+    usage: &mut SlotUse<'_>,
+) -> Result<Arc<str>, Error> {
+    let payload = super::unique_text_payload(&storage_object.messages, nonzero(storage_id)?)
+        .map_err(map_package_error)?;
+    let limits =
+        storage_rewrite_limits(source.state.source.limits()).map_err(|_| Error::InvalidSource)?;
+    let residual = residual_storage_limits(limits, budget)?;
+    let validation =
+        litchi_iwa_text_wire::validate_storage(payload, residual).map_err(map_text_error)?;
+    if validation.storage_kind() != 1 {
+        return Err(Error::Refused(Refusal::UnsupportedDependency));
+    }
+    budget.charge_text_validation(payload.len(), validation)?;
+    if let SlotUse::Projection(text) = usage {
+        text.charge(validation.utf8_len(), 0)
+            .map_err(|_| Error::Limit {
+                kind: LimitKind::TextBytes,
+                observed: text.retained_bytes.saturating_add(validation.utf8_len()) as u64,
+                maximum: text.maximum_bytes as u64,
+            })?;
+    }
+    budget.charge_text_allocation(validation)?;
+    let residual = residual_storage_limits(limits, budget)?;
+    let decoded =
+        litchi_iwa_text_wire::decode_storage(payload, residual).map_err(map_text_error)?;
+    if decoded.validation() != validation {
+        return Err(Error::Verification);
+    }
+    budget.charge_text_validation(payload.len(), decoded.validation())?;
+    let text = decoded.into_storage().into_text();
+    if matches!(usage, SlotUse::Edit) {
+        validate_authored(&text)?;
+    }
+    Ok(Arc::from(text))
 }
 
 fn rooted_section_ids(source: &Package, budget: &mut TransactionBudget) -> Result<Vec<u64>, Error> {
