@@ -152,6 +152,36 @@ impl Name {
         })
     }
 
+    // Transport characters represent individual bytes. A malformed token
+    // can contain complete characters before a split lead byte. Probe at
+    // most one encoded scalar at a time (four bytes for UTF-8 or GB18030),
+    // stopping at the first invalid sequence, never crossing a control.
+    fn append_valid_prefix(
+        name: &mut String,
+        mut text: &str,
+        decode: impl Fn(&str) -> crate::Result<String>,
+    ) -> Result<(), Error> {
+        'sequence: while !text.is_empty() {
+            let ascii = text.bytes().take_while(u8::is_ascii).count();
+            let (prefix, rest) = text.split_at(ascii);
+            name.push_str(prefix);
+            for (index, byte) in rest.char_indices().take(4) {
+                let (unit, tail) = rest.split_at(index + byte.len_utf8());
+                match decode(unit) {
+                    Ok(decoded) => {
+                        name.push_str(&decoded);
+                        text = tail;
+                        continue 'sequence;
+                    },
+                    Err(crate::Error::MalformedDocument(_)) => {},
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            break;
+        }
+        Ok(())
+    }
+
     /// The bookmark reader uses its entry code page for the whole name.
     /// Writer also applies font and page changes inside the marker, and
     /// ignores text in nested ignorable destinations.
@@ -228,8 +258,9 @@ impl Name {
                         // Formatting or an empty group can separate DBCS
                         // bytes. Retain the known prefix and prove the whole
                         // untouched destination survives byte-for-byte.
-                        let ascii = text.bytes().take_while(u8::is_ascii).count();
-                        name.push_str(text.split_at(ascii).0);
+                        Self::append_valid_prefix(&mut name, text, |unit| {
+                            state.page.decode_source_run(unit, font)
+                        })?;
                         return Ok((name, true));
                     },
                     Err(error) => return Err(error.into()),

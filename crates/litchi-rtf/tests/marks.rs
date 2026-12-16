@@ -1063,3 +1063,41 @@ fn skipped_bookmarks_do_not_reserve_names_in_the_document() {
         input.replace("Target", "Second")
     );
 }
+
+#[test]
+fn split_dbcs_uncertainty_starts_after_complete_multibyte_characters() {
+    for (page, prefix, split, other, collision) in [
+        (932, r"N\'94\'4c", r"\'89{}\'d4", "N花", "N猫花"),
+        (
+            932,
+            r"N\'94\'4c\'94\'4c",
+            r"\'89{\b \'d4}",
+            "N猫花",
+            "N猫猫花",
+        ),
+        (936, r"N\'cb\'ae", r"\'b9\b0 \'fa", "N国", "N水国"),
+        (949, r"N\'b0\'a1", r"\'b3{}\'aa", "N나", "N가나"),
+    ] {
+        let name = format!("{prefix}{split}");
+        let neighbor = format!(r"{{\*\bkmkstart {name}}}Text{{\*\bkmkend {name}}}");
+        for reverse in [false, true] {
+            let first = r"{\*\bkmkstart A}One{\*\bkmkend A}";
+            let (a, b, index) = if reverse {
+                (neighbor.as_str(), first, 1)
+            } else {
+                (first, neighbor.as_str(), 0)
+            };
+            let input = format!(r"{{\rtf1\ansi\ansicpg{page}\pard {a} Next {b} End\par}}");
+            let package = Package::parse(&input).unwrap();
+            let mut edit = package.edit();
+            edit.rename_bookmark(index, other).unwrap();
+            let result = edit.commit().unwrap();
+            assert!(bytes(result.package()).contains(&neighbor));
+            assert!(result.package().raw().bookmarks().contains(other));
+            let mut edit = package.edit();
+            edit.rename_bookmark(index, collision).unwrap();
+            assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+            assert_eq!(bytes(&package), input);
+        }
+    }
+}
