@@ -13,7 +13,9 @@ use crate::metadata;
 use crate::part_edit::Staged;
 use crate::{DateSystem, EditOptions, Package, Result};
 
+mod calculation;
 mod guard;
+pub use calculation::Calculation;
 
 crate::part_edit::family!("workbook settings");
 
@@ -115,19 +117,24 @@ impl Update {
             };
             assign(&layout.mode, "calcPr", "calcMode", lexical)?;
         }
-        let mut output = Vec::with_capacity(xml.len());
-        let mut cursor = 0;
-        for (span, text) in edits {
-            output.extend_from_slice(
-                xml.get(cursor..span.start)
-                    .ok_or_else(|| unsupported("workbook properties overlap"))?,
-            );
-            output.extend_from_slice(text.as_bytes());
-            cursor = span.end;
-        }
-        output.extend_from_slice(&xml[cursor..]);
-        Ok(output)
+        splice(xml, edits)
     }
+}
+
+fn splice(xml: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
+    edits.sort_by_key(|(range, _)| range.start);
+    let mut output = Vec::with_capacity(xml.len());
+    let mut cursor = 0;
+    for (span, text) in edits {
+        output.extend_from_slice(
+            xml.get(cursor..span.start)
+                .ok_or_else(|| unsupported("workbook properties overlap"))?,
+        );
+        output.extend_from_slice(text.as_bytes());
+        cursor = span.end;
+    }
+    output.extend_from_slice(&xml[cursor..]);
+    Ok(output)
 }
 
 impl Package {
