@@ -2259,6 +2259,7 @@ fn a_split_keeps_comments_once_and_repeats_valid_empty_or_referencing_formatting
     // a container of its own property block.
     for run in [
         r#"<a:r><a:rPr lang="fr-CA"><a:extLst/></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><!--ONE--></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
         r#"<a:r><a:rPr lang="fr-CA"><a:effectDag><a:effect ref="fill"/></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#,
         r#"<a:r><a:rPr lang="fr-CA"><a:effectDag><a:cont name="in"><a:blur rad="12700"/></a:cont><a:effect ref="in"/></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#,
         r#"<a:r><a:rPr lang="fr-CA"><a:hlinkClick r:id="rId9"/></a:rPr><a:t>alpha</a:t></a:r>"#,

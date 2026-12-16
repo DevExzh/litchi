@@ -451,13 +451,12 @@ fn repeatable_at(
         let recognized = if name == b"extLst" {
             // An empty extension list carries nothing; an extension may, and
             // so may an attribute of the list, such as an identity.
+            // Comments and processing instructions in it are kept once.
             extensible(local)
                 && declarations_only(xml, kid)?
                 && (kid.empty
                     || (children(xml, kid)?.is_empty()
-                        && xml[kid.open_end..kid.close_start]
-                            .iter()
-                            .all(u8::is_ascii_whitespace)))
+                        && markup_gap(xml, kid.open_end..kid.close_start, once).is_ok()))
         } else {
             repeatable_child(local, name)
         };
