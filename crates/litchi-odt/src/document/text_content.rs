@@ -82,11 +82,12 @@ impl<'a> TextContent<'a> {
         Ok(elements
             .into_iter()
             .enumerate()
-            .map(move |(index, element)| {
+            .filter_map(move |(index, element)| {
+                let element = element?;
                 let label = labels
                     .next_if(|(slot, _)| *slot == index)
                     .map(|(_, label)| label);
-                (element, label)
+                Some((element, label))
             }))
     }
 
@@ -292,6 +293,40 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_note_slots_keep_host_order_and_item_labels() {
+        use std::fmt::Write;
+        let mut xml = String::from(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles><t:list-style style:name="L"><t:list-level-style-number t:level="1" style:num-format="1" style:num-suffix="."/></t:list-style></office:styles>
+        <office:body><office:text>"#,
+        );
+        for i in 1..=256 {
+            write!(xml, r#"<t:p>Left{i}<t:note t:id="n{i}" t:note-class="endnote"><t:note-citation>{i}</t:note-citation><t:note-body><t:p>Heading{i}</t:p><t:list t:style-name="L"><t:list-item><t:p>First</t:p></t:list-item><t:list-item><t:p>Last</t:p></t:list-item></t:list></t:note-body></t:note>Right</t:p>"#).unwrap();
+        }
+        xml.push_str("</office:text></office:body></office:document>");
+        let document = crate::flat::Document::from_bytes(xml.as_bytes())
+            .unwrap()
+            .to_package()
+            .unwrap()
+            .document()
+            .unwrap();
+        let content = document.text_content().unwrap();
+        let mut blocks = content.labeled_elements().unwrap().map(|(element, label)| {
+            let OrderElement::Paragraph(p) = element else {
+                panic!("expected paragraph")
+            };
+            (p.text().unwrap(), label.map(|l| l.text))
+        });
+        for i in 1..=256 {
+            assert_eq!(blocks.next(), Some((format!("Left{i}Right"), None)));
+            assert_eq!(blocks.next(), Some((format!("Heading{i}"), None)));
+            assert_eq!(blocks.next(), Some(("First".into(), Some("1.".into()))));
+            assert_eq!(blocks.next(), Some(("Last".into(), Some("2.".into()))));
+        }
+        assert!(blocks.next().is_none());
+    }
 
     #[test]
     fn plain_paragraphs_and_alternate_prefix_links_keep_their_placement() {
