@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PowerPoint 4.0 and 95 readers expose master text, placeholders and basic character formatting. They read symbol fonts and multilingual text, preserve multibyte characters across compatible runs and reject malformed runs. Windows font character sets take precedence over the document code page when they specify a script. Markdown includes speaker notes, PPTX preserves font runs and uses less memory for small exports, and ODP carries slide and notes text.
+- Dual-format presentations use the PowerPoint 97 document when present and fall back to the PowerPoint 95 copy when it is absent.
 - RTF edits now support section numbering and direction, column separators, table row layout, cell vertical alignment, inline picture dimensions, hyperlink targets and display options, and field locks.
   Bookmark renames preserve column bounds and public status across Unicode and code-page spellings. Section edits guard against breaks in field results and Unicode alternates. Hyperlinks require lowercase switches, no tabs between operands and any screen tip last.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.

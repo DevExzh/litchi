@@ -1217,7 +1217,38 @@ fn check_paragraph_neighbors(
     if groups.is_empty() {
         return (0, 0);
     }
-    let package = litchi_ppt::Package::from_bytes(raw).unwrap();
+    let package = match litchi_ppt::Package::from_bytes(raw) {
+        Ok(package) => package,
+        Err(litchi_ppt::Error::UnsupportedVersion { .. }) => {
+            // The older files expose paragraphs and runs through a
+            // separate, read-only native reader.
+            let deck = litchi_ppt::powerpoint95::Presentation::from_bytes(raw).unwrap();
+            let mut checked = 0;
+            for slide in deck.slides() {
+                for (index, shape) in slide.texts().iter().enumerate() {
+                    let parent = format!("/slide[{}]/shape[{}]", slide.number(), index + 1);
+                    let paths = groups.remove(&parent).unwrap();
+                    assert_eq!(paths.len(), shape.paragraphs().count(), "{name:?} {parent}");
+                    for (path, part) in paths.iter().zip(shape.paragraphs()) {
+                        assert_eq!(text(source, path), part, "{name:?} {path}");
+                        let mut runs = String::new();
+                        for n in 1.. {
+                            let Ok(run) = source.get(format!("{path}/run[{n}]").as_str()) else {
+                                break;
+                            };
+                            runs.push_str(&run.view().text().unwrap().unwrap());
+                        }
+                        assert_eq!(runs, part.replace('\u{b}', ""), "{name:?} {path}");
+                        checked += 1;
+                    }
+                }
+            }
+            assert!(groups.is_empty());
+            assert_eq!(source.to_bytes().unwrap(), raw);
+            return (checked, 0);
+        },
+        Err(error) => panic!("{name:?}: {error}"),
+    };
     let presentation = package.presentation().unwrap();
     let (mut checked, mut edited) = (0, 0);
     for (shape, paths) in groups {

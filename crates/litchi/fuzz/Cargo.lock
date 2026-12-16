@@ -1455,6 +1455,7 @@ dependencies = [
  "litchi-equation",
  "litchi-imgconv",
  "litchi-odf-common",
+ "litchi-odp",
  "litchi-ods",
  "litchi-odt",
  "litchi-ole-common",

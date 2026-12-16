@@ -19,7 +19,7 @@ use crate::path::navigate::KindSet;
 pub(crate) struct Children<'f> {
     file: &'f Ppt,
     kinds: KindSet<Kind>,
-    state: State,
+    state: State<'f>,
     /// A query walk also visits a slide's notes after its shape tree; a view
     /// listing does not, as in the PPTX adapter.
     notes: Option<u32>,
@@ -39,7 +39,8 @@ struct Extra<'f> {
 // Gap-only vocabulary kinds need no counters in every traversal frame.
 const COUNTER_COUNT: usize = Kind::Connector as usize + 1;
 
-enum State {
+enum State<'f> {
+    LegacyText(Box<super::legacy::Children<'f>>),
     Done,
     LegacyShapes {
         slide: usize,
@@ -447,7 +448,7 @@ impl<'f> Children<'f> {
             Item::Slide(slide) if let Some(legacy) = file.powerpoint95() => State::LegacyShapes {
                 slide: slide.position,
                 next: 0,
-                end: if kinds.contains(Kind::Shape) {
+                end: if kinds.contains(Kind::Shape) || kinds.contains(Kind::Placeholder) {
                     legacy
                         .slides()
                         .get(slide.position)
@@ -455,6 +456,13 @@ impl<'f> Children<'f> {
                 } else {
                     0
                 },
+            },
+            Item::Element(element)
+                if let super::elements::Element::Legacy(text) = &**element
+                    && text.child_kind().is_some_and(|kind| kinds.contains(kind))
+                    && let Some(children) = text.children(parent) =>
+            {
+                State::LegacyText(Box::new(children))
             },
             Item::Presentation => State::Done,
             Item::Slide(slide) if wants_shapes(kinds) => State::Shapes {
@@ -551,19 +559,43 @@ impl<'f> Children<'f> {
         Ok(next)
     }
 
-    fn step_state(&mut self, state: State) -> Result<Option<Node<'f>>> {
+    fn step_state(&mut self, state: State<'f>) -> Result<Option<Node<'f>>> {
         match state {
             State::Done => Ok(None),
-            State::LegacyShapes { slide, next, end } => {
-                if next == end {
-                    return Ok(None);
+            State::LegacyText(mut children) => {
+                let next = children.next();
+                if next.is_some() {
+                    self.state = State::LegacyText(children);
                 }
-                self.state = State::LegacyShapes {
-                    slide,
-                    next: next + 1,
-                    end,
-                };
-                Ok(Some(Node::legacy_shape(self.file, slide, next)))
+                Ok(next)
+            },
+            State::LegacyShapes { slide, next, end } => {
+                for index in next..end {
+                    // The implicit walk has always exposed every legacy
+                    // shape. Only an explicit placeholder axis narrows it.
+                    let kind = if self.kinds.contains(Kind::Shape) {
+                        Kind::Shape
+                    } else if self.kinds.contains(Kind::Placeholder)
+                        && self
+                            .file
+                            .powerpoint95()
+                            .and_then(|p| p.slides().get(slide))
+                            .and_then(|s| s.texts().get(index))
+                            .and_then(|t| t.placeholder_name())
+                            .is_some()
+                    {
+                        Kind::Placeholder
+                    } else {
+                        continue;
+                    };
+                    self.state = State::LegacyShapes {
+                        slide,
+                        next: index + 1,
+                        end,
+                    };
+                    return Ok(Some(Node::legacy_shape(self.file, slide, index, kind)));
+                }
+                Ok(None)
             },
             State::Bands(mut bands) => {
                 if bands.next >= bands.end {

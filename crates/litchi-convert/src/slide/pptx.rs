@@ -40,6 +40,15 @@ pub(super) fn write(
     source: authoring::SourceDeck,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_pptx::Package> {
+    let opc = assemble(source, recorder)?;
+    litchi_pptx::Package::from_opc_package(opc)
+        .map_err(|error| Error::write(FileFormat::Pptx, error))
+}
+
+pub(super) fn assemble(
+    source: authoring::SourceDeck,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_opc::OpcPackage> {
     let authoring::SourceDeck {
         mut deck,
         document_summary,
@@ -101,8 +110,7 @@ pub(super) fn write(
     if let Some(thumbnail) = thumbnail {
         thumbnail.add_to(&mut opc)?;
     }
-    litchi_pptx::Package::from_opc_package(opc)
-        .map_err(|error| Error::write(FileFormat::Pptx, error))
+    Ok(opc)
 }
 
 /// A connector has no text body in PresentationML.
