@@ -362,11 +362,43 @@ impl<'a> ResolvedReader<'a> {
         Ok(event)
     }
 
+    /// Inspect an event with its in-scope namespace bindings. Applies the
+    /// same checks as [`Self::read_event`] and keeps the event in the XML
+    /// reader's return slot for consumers that only need a reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns the XML or policy error before calling the visitor.
+    #[inline]
+    pub fn visit_event<T>(
+        &mut self,
+        visit: impl FnOnce(&NamespaceResolver, &Event<'a>) -> T,
+    ) -> Result<T> {
+        if self.document.enabled {
+            let event = self.read_event()?;
+            return Ok(visit(&self.resolver, &event));
+        }
+        let start = self.begin_slice_event()?;
+        match self.reader.read_event() {
+            Ok(ref event) => {
+                self.check_token_bytes(start)?;
+                self.track_scope(event)?;
+                Ok(visit(&self.resolver, event))
+            },
+            Err(error) => Err(map_reader_error(error)),
+        }
+    }
+
     #[inline(always)]
-    fn next_slice_event(&mut self) -> Result<(Event<'a>, u64)> {
+    fn begin_slice_event(&mut self) -> Result<u64> {
         self.pop_pending_scope();
         self.admit_event()?;
-        let start = self.reader.buffer_position();
+        Ok(self.reader.buffer_position())
+    }
+
+    #[inline(always)]
+    fn next_slice_event(&mut self) -> Result<(Event<'a>, u64)> {
+        let start = self.begin_slice_event()?;
         let event = self.reader.read_event().map_err(map_reader_error)?;
         self.check_token_bytes(start)?;
         Ok((event, start))
@@ -478,10 +510,7 @@ impl<'a> ResolvedReader<'a> {
         Ok(())
     }
 
-    // Keep the scope update separate from the borrowed event loop. With
-    // LTO, inlining it there can split the reader's event into overlapping
-    // stack copies on every token, even on a namespace cache hit.
-    #[inline(never)]
+    #[inline]
     fn push(&mut self, element: &BytesStart<'_>, empty: bool) -> Result<()> {
         let attempted_depth = self.depth.saturating_add(1);
         if attempted_depth > self.limits.max_depth() {
@@ -1209,6 +1238,43 @@ mod cache_tests {
             ResolveResult::Unbound => (0, Vec::new()),
             ResolveResult::Bound(Namespace(uri)) => (1, uri.to_vec()),
             ResolveResult::Unknown(prefix) => (2, prefix),
+        }
+    }
+
+    #[test]
+    fn event_visitors_observe_scope_exit_and_fail_before_the_visit_on_limit() {
+        let xml = r#"<p:r xmlns:p="outer"><p:x xmlns:p="inner"/><p:x/><p:y n="1"/></p:r>"#;
+        for document in [false, true] {
+            let mut reader =
+                ResolvedReader::from_xml(xml, XmlStreamLimits::new(256, 4, 12, 2, 128).unwrap())
+                    .unwrap();
+            if document {
+                reader.enable_document_validation();
+            }
+            for expected in ["outer", "inner", "outer"] {
+                reader
+                    .visit_event(|resolver, event| {
+                        let (Event::Start(tag) | Event::Empty(tag)) = event else {
+                            panic!("expected element")
+                        };
+                        assert_eq!(
+                            namespace_view(resolver.resolve_element(tag.name()).0),
+                            (1, expected.as_bytes().to_vec())
+                        );
+                    })
+                    .unwrap();
+            }
+            let error = reader
+                .visit_event(|_, _| panic!("unexpected visit"))
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                Error::Limit {
+                    kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                    observed: 3,
+                    maximum: 2
+                }
+            ));
         }
     }
 
