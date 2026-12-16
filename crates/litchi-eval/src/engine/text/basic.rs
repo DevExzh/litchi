@@ -1,7 +1,8 @@
 use crate::engine::{
-    EvalCtx, evaluate_expression, for_each_value_in_expr, is_blank, to_bool, to_text,
+    EvalCtx, evaluate_expression, evaluate_intersection, for_each_value_in_expr, is_blank, to_bool,
+    to_text,
 };
-use crate::parser::{Expr, RangeRef};
+use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use super::helpers::{to_non_negative_int, to_positive_int};
@@ -189,40 +190,13 @@ pub(crate) fn eval_concatenate(
 ) -> Result<CellValue> {
     let mut out = String::new();
     for arg in args {
-        let value = match arg {
-            Expr::Range(range) => intersect(ctx, range)?,
-            Expr::Name(name) => match ctx.resolve_name(current_sheet, name)? {
-                Some(crate::engine::ResolvedName::Range(range)) => intersect(ctx, &range)?,
-                Some(crate::engine::ResolvedName::Cell { sheet, row, col }) => {
-                    ctx.get_cell_value(&sheet, row, col)?
-                },
-                None => return Ok(CellValue::Error("#NAME?".into())),
-            },
-            _ => evaluate_expression(ctx, current_sheet, arg)?,
-        };
+        let value = evaluate_intersection(ctx, current_sheet, arg)?;
         if matches!(value, CellValue::Error(_)) {
             return Ok(value);
         }
         out.push_str(&to_text(&value));
     }
     Ok(CellValue::String(out))
-}
-
-fn intersect(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<CellValue> {
-    let row = range.start_row;
-    let col = range.start_col;
-    if row == range.end_row && col == range.end_col {
-        return ctx.get_cell_value(&range.sheet, row, col);
-    }
-    if let Some((_, r, c)) = ctx.current_position() {
-        if row == range.end_row && (col.min(range.end_col)..=col.max(range.end_col)).contains(&c) {
-            return ctx.get_cell_value(&range.sheet, row, c);
-        }
-        if col == range.end_col && (row.min(range.end_row)..=row.max(range.end_row)).contains(&r) {
-            return ctx.get_cell_value(&range.sheet, r, col);
-        }
-    }
-    Ok(CellValue::Error("#VALUE!".into()))
 }
 
 pub(crate) fn eval_textjoin(

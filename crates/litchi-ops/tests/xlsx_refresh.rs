@@ -517,6 +517,30 @@ fn mirr_discounts_the_first_cash_flow_at_period_zero() {
 
 #[test]
 #[cfg(feature = "xls")]
+fn scalar_type_tests_intersect_ranges_before_checking_the_value() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("J804", "TRUE"),
+            ("K804", "FALSE"),
+            ("L804", "TRUE"),
+            ("G812", "TRUE"),
+            ("H812", "TRUE"),
+            ("J812", "FALSE"),
+            ("K812", "FALSE"),
+            ("L812", "FALSE"),
+            ("L816", "FALSE"),
+            ("K824", "TRUE"),
+            ("P828", "FALSE"),
+            ("Q828", "FALSE"),
+            ("K840", "FALSE"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
 fn dollar_uses_the_current_region_of_an_excel_binary_workbook() {
     use litchi_core::sheet::WorkbookTrait;
 

@@ -30,6 +30,10 @@ impl EngineCtx for SubtotalInputs<'_> {
         self.0.requires_scalar()
     }
 
+    fn in_array_formula(&self) -> bool {
+        self.0.in_array_formula()
+    }
+
     fn current_position(&self) -> Option<(String, u32, u32)> {
         self.0.current_position()
     }

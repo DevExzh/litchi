@@ -312,6 +312,10 @@ pub(crate) trait EngineCtx: Send + Sync {
         false
     }
 
+    fn in_array_formula(&self) -> bool {
+        false
+    }
+
     /// Returns the current evaluation position (sheet, row, col) if a formula is being
     /// evaluated. This is primarily used by functions such as ROW() or COLUMN() that need
     /// to know the location of the formula cell when no explicit reference is supplied.
@@ -375,7 +379,7 @@ struct At<'e, 'w, W: WorkbookTrait + ?Sized> {
     evaluator: &'e FormulaEvaluator<'w, W>,
     session: &'e EvalSession,
     position: (String, u32, u32),
-    require_scalar: bool,
+    is_array: bool,
 }
 
 #[derive(Clone)]
@@ -402,7 +406,11 @@ where
     }
 
     fn requires_scalar(&self) -> bool {
-        self.require_scalar
+        self.is_array || self.evaluator.require_scalar
+    }
+
+    fn in_array_formula(&self) -> bool {
+        self.is_array
     }
 
     fn raw_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
@@ -444,7 +452,7 @@ where
 {
     fn resolve_name(&self, current_sheet: &str, name: &str) -> Result<Option<ResolvedName>> {
         let resolved = self.evaluator.resolve_name(current_sheet, name)?;
-        if self.require_scalar && resolved.is_none() {
+        if self.requires_scalar() && resolved.is_none() {
             return Err(UNSUPPORTED_FORMULA);
         }
         Ok(resolved)
@@ -1022,7 +1030,7 @@ where
                 evaluator: self,
                 session,
                 position: (sheet_name.to_owned(), row, col),
-                require_scalar: is_array || self.require_scalar,
+                is_array,
             };
             // A formula that points to an empty cell yields numeric zero.
             // Convert the result before memoizing it, so a dependent formula
@@ -1158,6 +1166,8 @@ mod evaluator_tests {
             "SUM(A2:A3+B2:B3)",
             "SUM({1,2,3})",
             "SUM(SEQUENCE(3))",
+            "SUM(ISNUMBER(A2:A3))",
+            "CONCATENATE(A2:A3)",
             "SUM(VSTACK(2,4))",
             "IFERROR(UNSUPPORTEDMAP(B2),0)",
             "B2#",

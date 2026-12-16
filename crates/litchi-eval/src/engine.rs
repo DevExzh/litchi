@@ -9,7 +9,7 @@
 use litchi_core::sheet::{CellValue, Result};
 
 pub(crate) use super::EngineCtx;
-use super::parser::Expr;
+use super::parser::{Expr, RangeRef};
 pub(crate) use registry::DispatchCtx;
 
 pub(crate) type EvalCtx<'a> = &'a dyn DispatchCtx;
@@ -17,7 +17,7 @@ pub(crate) type EvalCtx<'a> = &'a dyn DispatchCtx;
 #[derive(Debug, Clone)]
 pub(crate) enum ResolvedName {
     Cell { sheet: String, row: u32, col: u32 },
-    Range(super::parser::RangeRef),
+    Range(RangeRef),
 }
 pub(crate) trait ReferenceResolver {
     fn resolve_name(&self, _current_sheet: &str, _name: &str) -> Result<Option<ResolvedName>> {
@@ -178,6 +178,45 @@ pub(crate) mod test_helpers {
     }
 
     impl ReferenceResolver for TestEngine {}
+}
+
+/// Legacy scalar functions take the one value in a range that shares the
+/// formula's row or column. An ambiguous intersection yields #VALUE!.
+/// An array formula must see the full range or remain unsupported.
+pub(crate) fn evaluate_intersection(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    arg: &Expr,
+) -> Result<CellValue> {
+    match arg {
+        Expr::Range(range) => intersect(ctx, range),
+        Expr::Name(name) => match ctx.resolve_name(current_sheet, name)? {
+            Some(ResolvedName::Range(range)) => intersect(ctx, &range),
+            Some(ResolvedName::Cell { sheet, row, col }) => ctx.get_cell_value(&sheet, row, col),
+            None => Ok(CellValue::Error("#NAME?".into())),
+        },
+        _ => evaluate_expression(ctx, current_sheet, arg),
+    }
+}
+
+fn intersect(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<CellValue> {
+    let row = range.start_row;
+    let col = range.start_col;
+    if row == range.end_row && col == range.end_col {
+        return ctx.get_cell_value(&range.sheet, row, col);
+    }
+    if ctx.in_array_formula() {
+        return Err(crate::UNSUPPORTED_FORMULA);
+    }
+    if let Some((_, r, c)) = ctx.current_position() {
+        if row == range.end_row && (col.min(range.end_col)..=col.max(range.end_col)).contains(&c) {
+            return ctx.get_cell_value(&range.sheet, row, c);
+        }
+        if col == range.end_col && (row.min(range.end_row)..=row.max(range.end_row)).contains(&r) {
+            return ctx.get_cell_value(&range.sheet, r, col);
+        }
+    }
+    Ok(CellValue::Error("#VALUE!".into()))
 }
 
 /// Evaluate a parsed expression in the context of an evaluation engine.
@@ -391,7 +430,7 @@ pub(crate) fn flatten_range_expr(
     }
 }
 
-fn flatten_reference(ctx: EvalCtx<'_>, range: &crate::parser::RangeRef) -> Result<FlatRange> {
+fn flatten_reference(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<FlatRange> {
     let sr = range.start_row.min(range.end_row);
     let er = range.start_row.max(range.end_row);
     let sc = range.start_col.min(range.end_col);
