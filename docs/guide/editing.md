@@ -141,12 +141,17 @@ write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
 On a direct DOCX body table, set `width` to `auto`, a nonnegative number
-of twips or a percentage in increments of 0.02%. Use signed twips for
-`indent` and nonnegative twips for `cellSpacing`. The `rowBandSize` and
-`colBandSize` counts affect styles with banding enabled. Use `caption` and
-`description` for nonempty accessible table text. A cell's `textDirection` sets its
-text flow. For example, use `tbRl` in Transitional files and `rl` in Strict
-files for vertical text.
+of twips or a percentage in increments of 0.02%. Trailing zeros are
+optional, so `50.020%` and `50.02%` set the same width. Use signed twips
+for `indent` and nonnegative twips for `cellSpacing`. Setting a dimension
+writes the exact value even if the previous value rounded to it on read.
+
+The `rowBandSize` and `colBandSize` counts affect styles with banding
+enabled. Use `caption` and `description` for nonempty accessible table
+text. Each must fit in 1 MiB after XML escaping. A dump warns and omits
+any value that would exceed this limit on replay. A cell's `textDirection`
+sets its text flow. For vertical text, use `tbRl` in Transitional files
+and `rl` in Strict files.
 
 These properties can share a layout assignment. Use separate commands
 in an atomic batch to change text, style or borders as well. A preceding
