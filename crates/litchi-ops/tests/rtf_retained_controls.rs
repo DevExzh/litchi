@@ -777,3 +777,39 @@ fn only_the_unicode_alternate_can_split_a_visible_field_result() {
         }
     }
 }
+
+#[test]
+fn literal_tabs_between_link_operands_are_ambiguous_for_every_edit() {
+    for parts in [
+        ("HYPERLINK", r#""https://old.example/path" \\o "Old""#),
+        (r#"HYPERLINK "https://old.example/path""#, r#"\\o "Old""#),
+        (r#"HYPERLINK "https://old.example/path" \\o"#, r#""Old""#),
+        (
+            r#"HYPERLINK "https://old.example/path" \\n"#,
+            r#"\\t "_blank""#,
+        ),
+    ] {
+        for sep in ["\t", " \t", "\t ", " \t "] {
+            let code = format!("{}{sep}{}", parts.0, parts.1);
+            let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            for (key, value) in [
+                ("url", "https://new.example"),
+                ("tooltip", "New tip"),
+                ("tooltip", ""),
+                ("anchor", "X"),
+                ("tgtFrame", "_self"),
+            ] {
+                let err = file
+                    .set(LINK, Props::new().with(Key::wire(key), value))
+                    .unwrap_err();
+                assert_eq!(
+                    err.code(),
+                    litchi_ops::Code::UnsupportedCapability,
+                    "{code}"
+                );
+            }
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        }
+    }
+}

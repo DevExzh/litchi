@@ -101,8 +101,13 @@ pub(super) fn splices(
 ) -> Result<(), Error> {
     let range = super::inline::simple_instruction(source, inst)?;
     let raw = source.input.get(range.clone()).ok_or_else(unsupported)?;
-    // Some producers, including earlier versions of this writer, put a
-    // Unicode skip count at the start of the instruction's inner group.
+    // Writer can treat a tab and the rest of the instruction as part
+    // of the address. Terminal padding is handled separately below.
+    if raw.trim_ascii_end().contains('\t') {
+        return Err(Error::unsupported_source(
+            "a literal tab in an RTF hyperlink makes the target ambiguous",
+        ));
+    }
     let mut words = Words {
         rest: raw,
         end: range.end,
