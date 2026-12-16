@@ -1478,8 +1478,11 @@ impl Package {
             wire_limits,
             SemanticPath::SlideTransition { index },
         )?;
+        let path = SemanticPath::Slide { index };
+        let view = WireView::parse(payload, wire_limits)
+            .map_err(|error| map_wire_preflight_error(error, "Keynote slide", path))?;
         let builds = decode_slide_repeated_references(
-            payload,
+            &view,
             wire_limits,
             2,
             preflight.builds,
@@ -1487,13 +1490,55 @@ impl Package {
             SemanticPath::Slide { index },
         )?;
         let owned_drawables = decode_slide_repeated_references(
-            payload,
+            &view,
             wire_limits,
             7,
             preflight.owned_drawables,
             "Keynote slide drawable reference",
             SemanticPath::Slide { index },
         )?;
+        // The text walk follows ownership order. A table present only in
+        // z-order would never reach it. Check both routes before rendering,
+        // including explicit declarations left behind by a missing edge.
+        let mut slide_tables = std::collections::HashMap::new();
+        let mut check_table = |id| -> ReadResult<()> {
+            if !slide_tables.contains_key(&id)
+                && self
+                    .object(id)
+                    .is_some_and(|object| object.messages.iter().any(|m| m.type_ == 6_000))
+            {
+                slide_tables
+                    .try_reserve(1)
+                    .map_err(|_| ReadError::Allocation {
+                        resource: "Keynote slide table references",
+                        amount: slide_tables.len().saturating_add(1),
+                    })?;
+                slide_tables.insert(id, table_text(id)?);
+            }
+            Ok(())
+        };
+        for &id in &owned_drawables {
+            check_table(id)?;
+        }
+        for field in view.fields().filter(|field| field.number() == 42) {
+            let context = "Keynote slide z-order reference";
+            let id = require_length_delimited(field, context)
+                .and_then(|_| validate_reference_payload(field.payload(), wire_limits, context))
+                .map_err(|error| map_wire_preflight_error(error, "Keynote slide", path))?;
+            check_table(id)?;
+        }
+        for info in &object.archive_info.message_infos {
+            if info.type_ != SLIDE_MESSAGE_TYPE {
+                continue;
+            }
+            for field in &info.field_infos {
+                if matches!(field.path.as_slice(), [7] | [42]) {
+                    for &id in &field.object_references {
+                        check_table(id)?;
+                    }
+                }
+            }
+        }
         let mut builder = Slide::builder(index);
         builder.set_skipped(is_skipped);
         builder
@@ -1597,11 +1642,7 @@ impl Package {
                 slide: index,
                 index: drawable_index,
             };
-            if self
-                .object(drawable_identifier)
-                .is_some_and(|object| object.messages.iter().any(|m| m.type_ == 6_000))
-                && let Some(text) = table_text(drawable_identifier)?
-            {
+            if let Some(&Some(text)) = slide_tables.get(&drawable_identifier) {
                 budget.charge_text(text.len(), path)?;
                 builder.push_text(text.to_owned());
                 continue;
@@ -3561,15 +3602,13 @@ fn map_transition_projection_error(
 }
 
 fn decode_slide_repeated_references(
-    payload: &[u8],
+    view: &WireView<'_>,
     wire_limits: WireLimits,
     field_number: u32,
     expected: usize,
     context: &'static str,
     path: SemanticPath,
 ) -> ReadResult<Vec<u64>> {
-    let view = WireView::parse(payload, wire_limits)
-        .map_err(|error| map_wire_preflight_error(error, "Keynote slide", path))?;
     let mut references = Vec::new();
     references
         .try_reserve_exact(expected)

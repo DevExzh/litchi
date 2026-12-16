@@ -1806,6 +1806,52 @@ fn slide_text_accepts_independent_reference_declarations_but_checks_ownership() 
 }
 
 #[test]
+fn table_ownership_is_checked_even_without_an_owned_table() -> TestResult {
+    for (remove_owned, remove_order, declare) in [
+        (true, false, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        let member = "Index/Slide-2652150.iwa";
+        let bytes = replace_member_archive(NATIVE_CELLS, member, |archive| {
+            let slide = archive.object_mut(2_652_150).unwrap();
+            let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+            for (field, list, remove) in [
+                (7, &mut payload.owned_drawables, remove_owned),
+                (42, &mut payload.drawables_z_order, remove_order),
+            ] {
+                if declare {
+                    let ids: Vec<_> = list.iter().map(|r| r.identifier).collect();
+                    slide.archive_info.message_infos[0]
+                        .field_infos
+                        .push(field_reference(vec![field], &ids));
+                }
+                if remove {
+                    assert_eq!(list.pop().unwrap().identifier, 2_653_181);
+                }
+            }
+            slide.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: SLIDE_MESSAGE_TYPE,
+                    data: payload.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&bytes)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+        assert!(package.slides().is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn populated_tile_storage_requires_a_nonzero_stride() -> TestResult {
     for size in [None, Some(0)] {
         let data = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
