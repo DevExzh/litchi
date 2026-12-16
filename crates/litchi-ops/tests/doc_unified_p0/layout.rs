@@ -1190,3 +1190,189 @@ fn inherited_and_explicit_fonts_with_conflicting_charsets_are_ambiguous() {
         Code::UnsupportedCapability
     );
 }
+
+fn strict_doc_roundtrip(source: &File) -> File {
+    let dump = source.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    let wire = serde_json::to_vec(&dump).unwrap();
+    let items = batch::from_bytes(&wire, &batch::SourceLimits::default()).unwrap();
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let commit = blank.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
+    let back = reopen(commit.file());
+    assert_eq!(back.dump().unwrap().items(), dump.items());
+    back
+}
+
+#[test]
+fn explicit_latin_font_keeps_the_inherited_east_asian_face() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use litchi_doc::writer::font_table::FontTableBuilder;
+    use litchi_ops::BatchItem;
+    let mut fonts = FontTableBuilder::new();
+    fonts.get_or_add("MS Mincho");
+    let data = fonts.generate();
+    let mut table = vec![1, 0, 0, 0];
+    table.extend_from_slice(&data[5 + usize::from(data[4])..]);
+    table[8] = 128;
+    let mut meta = BatchItem::new("meta");
+    meta.dump_version = Some(2);
+    meta.doc_fonts = Some(STANDARD.encode(table).into());
+    let mut text = BatchItem::new("set");
+    text.path = Some("/body/p[1]".into());
+    text.props = Some(Props::new().with(Key::wire("text"), "漢字 한글 テスト"));
+    let mut font = BatchItem::new("set");
+    font.path = Some("/body/p[1]/r[1]".into());
+    font.props = Some(Props::new().with(Key::wire("font"), "Times New Roman"));
+    let mut file = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(&[meta, text, font], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    for _ in 0..2 {
+        file = strict_doc_roundtrip(&file);
+        let doc = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        let p = doc.paragraphs().unwrap();
+        let run = &p[0].runs().unwrap()[0];
+        assert_eq!(
+            doc.font_name(run.font_index().unwrap()).unwrap(),
+            Some("Times New Roman")
+        );
+        assert_eq!(run.properties().font_index_fe, None);
+        assert_eq!(doc.font_name(0).unwrap(), Some("MS Mincho"));
+    }
+}
+
+#[test]
+fn ordinary_ascii_assignment_does_not_acquire_a_complex_script_font_on_replay() {
+    let mut writer = Builder::new();
+    writer.add_paragraph("עברית").unwrap();
+    writer
+        .add_paragraph_with_format(
+            "control",
+            CharacterFormatting {
+                font_name: Some("Courier New".into()),
+                ..Default::default()
+            },
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    let source = built(writer);
+    let mut file = source
+        .set("/body/p[1]/r[1]", props! {Key::wire("font")=>"Courier New"})
+        .unwrap();
+    for _ in 0..2 {
+        file = strict_doc_roundtrip(&file);
+        let doc = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        let p = doc.paragraphs().unwrap();
+        let run = &p[0].runs().unwrap()[0];
+        assert_eq!(
+            doc.font_name(run.font_index().unwrap()).unwrap(),
+            Some("Courier New")
+        );
+        assert_eq!(run.properties().font_index_other, None);
+        assert_eq!(run.properties().font_index_bidi, None);
+    }
+}
+
+#[test]
+fn sparse_doc_fonts_preserve_the_direct_modifier_set_through_two_replays() {
+    use litchi_doc::writer::font_table::direct_font_slots;
+    use litchi_ops::BatchItem;
+    let mut meta = BatchItem::new("meta");
+    meta.dump_version = Some(2);
+    let mut items = vec![meta];
+    let faces = ["Courier New", "MS Mincho", "Arial", "David"];
+    for i in 0..32 {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/body".into());
+        add.kind = Some("paragraph".into());
+        add.props = Some(Props::new().with(Key::wire("text"), "Latin 漢字 עברית"));
+        items.push(add);
+        let mut layout = BatchItem::new("set");
+        layout.path = Some(format!("/body/p[{}]", i + 2).into());
+        layout.props = Some(Props::new().with(Key::wire("align"), "center"));
+        items.push(layout);
+        if i % 16 != 0 {
+            let mut names = vec![String::new()];
+            for (bit, name) in faces.iter().enumerate() {
+                names.push(if i & (1 << bit) != 0 {
+                    name.to_string()
+                } else {
+                    String::new()
+                });
+            }
+            let mut font = BatchItem::new("set");
+            font.path = Some(format!("/body/p[{}]/r[1]", i + 2).into());
+            font.props = Some(Props::new().with(Key::wire("font"), names));
+            items.push(font);
+        }
+    }
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut file = blank.batch(&items, BatchMode::Atomic).unwrap().into_file();
+    for _ in 0..2 {
+        file = strict_doc_roundtrip(&file);
+        let doc = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        for (i, p) in doc.paragraphs().unwrap().iter().skip(1).enumerate() {
+            let slots = direct_font_slots(&doc, &p.runs().unwrap()[0]).unwrap();
+            assert_eq!(slots[0], None);
+            for (bit, name) in faces.iter().enumerate() {
+                let actual = slots[bit + 1].and_then(|index| doc.font_name(index).unwrap());
+                assert_eq!(actual, (i & (1 << bit) != 0).then_some(*name));
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_doc_font_lists_are_atomic_and_confined_to_blank_replay() {
+    use litchi_ops::BatchItem;
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let before = blank.to_bytes().unwrap();
+    let mut meta = BatchItem::new("meta");
+    meta.dump_version = Some(2);
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/body".into());
+    add.kind = Some("paragraph".into());
+    add.props = Some(Props::new().with(Key::wire("text"), "abc"));
+    let mut set = BatchItem::new("set");
+    set.path = Some("/body/p[2]/r[1]".into());
+    for invalid in [
+        vec!["Arial"; 4],
+        vec!["Arial"; 6],
+        vec![""; 5],
+        vec!["", "Arial", "", "bad\0name", ""],
+    ] {
+        set.props = Some(Props::new().with(Key::wire("font"), invalid));
+        let error = blank
+            .batch([&meta, &add, &set], BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(error.item(), Some(2));
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(blank.to_bytes().unwrap(), before);
+    }
+    set.props = Some(Props::new().with(Key::wire("font"), vec!["", "Arial", "", "", ""]));
+    assert_eq!(
+        blank
+            .batch([&add, &set], BatchMode::Atomic)
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    assert_eq!(blank.to_bytes().unwrap(), before);
+}
