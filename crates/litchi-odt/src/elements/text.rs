@@ -22,7 +22,7 @@ use std::{collections::VecDeque, io::Write};
 
 pub use codec::Elements;
 pub(crate) use labels::Numbering;
-pub use labels::{ListCounters, ListLabel, ListStyles};
+pub use labels::{ListContinuation, ListCounters, ListLabel, ListStyles};
 pub use model::{Block, Kind, LinkActuate, LinkShow};
 pub use values::ValueStyles;
 pub(crate) use values::display_source;

@@ -710,3 +710,123 @@ fn completed_note_counters_continue_across_classes_and_seed_nested_starts() {
         }
     }
 }
+
+#[test]
+fn an_intervening_list_must_match_the_implicit_style_in_both_directions() {
+    let styles = format!(
+        r#"{DECIMAL}<text:list-style style:name="K"><text:list-level-style-number text:level="1" style:num-format="A" style:num-suffix="."/></text:list-style>"#
+    );
+    let resume = r#"text:continue-numbering="true""#;
+    let body_list = |style: &str, attr: &str, start: &str, text: &str| {
+        format!(
+            r#"<text:list text:style-name="{style}" {attr}><text:list-item {start}><text:p>{text}</text:p></text:list-item></text:list>"#
+        )
+    };
+    let note = |i, style: &str, attr: &str| {
+        let items = format!(
+            "<text:list-item><text:p>N{i}Alpha</text:p></text:list-item><text:list-item><text:p>N{i}Beta</text:p></text:list-item>"
+        );
+        numbered_note(
+            "endnote",
+            i,
+            &note_list(i, attr, &items)
+                .replace(r#"style-name="L""#, &format!(r#"style-name="{style}""#)),
+        )
+    };
+    for style in ["L", "K"] {
+        for intervening in ["L", "K"] {
+            for request in ["", resume] {
+                let continued = request == resume && style == intervening;
+                let body = body_list(style, "", r#"text:start-value="4""#, "First")
+                    + &note(1, intervening, request)
+                    + &body_list(style, resume, "", "After");
+                let expected = match (style, continued) {
+                    ("K", true) => "E. After",
+                    ("K", false) => "A. After",
+                    (_, true) => "5. After",
+                    (_, false) => "1. After",
+                };
+                let source = numbered_source(&styles, &body);
+                let flat = litchi_odt::flat::Document::from_bytes(source.as_bytes()).unwrap();
+                assert!(flat.text().unwrap().ends_with(expected));
+                let docx = to_docx(source.as_bytes());
+                assert!(
+                    docx.document()
+                        .unwrap()
+                        .text_with_list_labels()
+                        .unwrap()
+                        .replace('\t', " ")
+                        .ends_with(expected)
+                );
+
+                let body = note(1, style, "")
+                    + &body_list(intervening, request, "", "Between")
+                    + &note(2, style, resume);
+                let source = numbered_source(&styles, &body);
+                let flat = litchi_odt::flat::Document::from_bytes(source.as_bytes()).unwrap();
+                let expected = match (style, continued) {
+                    ("K", true) => "C. N2Alpha",
+                    ("K", false) => "A. N2Alpha",
+                    (_, true) => "3. N2Alpha",
+                    (_, false) => "1. N2Alpha",
+                };
+                assert!(flat.text().unwrap().contains(expected));
+                let (doc, _) = litchi_docx::compose::read(&to_docx(source.as_bytes())).unwrap();
+                let instance = doc.numbering.instances.last().unwrap();
+                assert_eq!(
+                    doc.numbering.definitions[instance.definition].levels[0].start,
+                    if continued { 3 } else { 1 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_note_ids_remain_usable_after_incompatible_body_lists() {
+    let styles = format!(
+        r#"{DECIMAL}<text:list-style style:name="K"><text:list-level-style-number text:level="1" style:num-format="A" style:num-suffix="."/></text:list-style>
+        <text:list-style style:name="M"><text:list-level-style-number text:level="1" style:num-format="1" text:start-value="3" style:num-suffix="."/></text:list-style>"#
+    );
+    let resume = r#"text:continue-numbering="true""#;
+    let pair = |i, attr: &str| {
+        numbered_note(
+            "endnote",
+            i,
+            &note_list(
+                i,
+                attr,
+                &format!(
+                    "<text:list-item><text:p>N{i}Alpha</text:p></text:list-item><text:list-item><text:p>N{i}Beta</text:p></text:list-item>"
+                ),
+            ),
+        )
+    };
+    for initial in ["", "K", "L"] {
+        let first = if initial.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"<text:list text:style-name="{initial}"><text:list-item text:start-value="4"><text:p>First</text:p></text:list-item></text:list>"#
+            )
+        };
+        for between in ["L", "K", "M"] {
+            let jump = format!(
+                r#"<text:list text:style-name="{between}" {resume}><text:list-item><text:p>Jump</text:p></text:list-item></text:list>"#
+            );
+            for request in ["", resume] {
+                let before = pair(1, &format!(r#"xml:id="seed" {request}"#));
+                for attr in [resume, r#"text:continue-list="seed""#] {
+                    let after = pair(2, attr);
+                    let body = format!("{first}{before}{jump}{after}");
+                    let start = if between == "L" || attr != resume {
+                        3
+                    } else {
+                        1
+                    };
+                    check_note_continuation(&styles, &body, start, false);
+                }
+            }
+        }
+    }
+}

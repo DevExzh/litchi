@@ -400,13 +400,56 @@ impl ListIds {
     }
 }
 
+/// The last list eligible for implicit continuation in a body or note.
+/// Style and sequence indices are assigned by the caller. Explicit list
+/// IDs remain addressable independently of this history.
+#[derive(Clone, Copy, Default)]
+pub struct ListContinuation {
+    previous: Option<(usize, usize)>,
+}
+
+impl ListContinuation {
+    /// Resolve a top-level list. Set `implicit` only when continuation was
+    /// requested without an ID. `named` is the result of resolving an ID.
+    /// A body and its notes use separate counters, but an intervening list
+    /// can interrupt implicit continuation in the other history.
+    #[must_use]
+    pub fn resolve(
+        self,
+        style: usize,
+        implicit: bool,
+        named: Option<usize>,
+        other: Option<&mut Self>,
+    ) -> Option<usize> {
+        let compatible = self
+            .previous
+            .filter(|&(prior, _)| prior == style)
+            .map(|(_, seq)| seq);
+        // A compatible implicit continuation can start at one in this
+        // story while preserving the other story's counter. A named jump
+        // preserves it only if it resumes the same eligible sequence.
+        if let Some(other) = other
+            && let Some((prior, _)) = other.previous
+            && (prior != style || (!implicit && (named.is_none() || named != compatible)))
+        {
+            other.previous = None;
+        }
+        if implicit { compatible } else { named }
+    }
+
+    /// Record the selected sequence after allocating or resuming a list.
+    pub fn remember(&mut self, style: usize, sequence: usize) {
+        self.previous = Some((style, sequence));
+    }
+}
+
 #[derive(Default)]
 struct ListHistory {
     // Slot zero is reused by anonymous top-level lists. Only sequences
     // addressable through an ID need to outlive the next unrelated list.
     instances: Vec<ListCounters>,
     ids: ListIds,
-    previous: Option<(usize, usize)>,
+    continuation: ListContinuation,
 }
 
 #[derive(Default)]
@@ -874,7 +917,7 @@ impl<'a> Numbering<'a> {
                 let style = if let Some(style) = style {
                     style
                 } else {
-                    self.story.lists.previous = None;
+                    self.story.lists.continuation = ListContinuation::default();
                     self.catalog.default_list?
                 };
                 let story = &mut self.story;
@@ -883,7 +926,7 @@ impl<'a> Numbering<'a> {
                 } else {
                     attrs.reference.as_deref()
                 };
-                let previous = if attrs.resume == Some(false) {
+                let named = if attrs.resume == Some(false) {
                     None
                 } else {
                     reference.and_then(|v| story.lists.ids.lookup(v.trim_start_matches('#')))
@@ -900,33 +943,22 @@ impl<'a> Numbering<'a> {
                     }
                     i
                 } else {
-                    // An independent list in a note interrupts an implicit
-                    // continuation in the enclosing story. Explicit IDs
-                    // still refer to that story's original counters.
-                    if story.in_note
-                        && attrs.resume != Some(true)
-                        && reference.is_none()
-                        && let Some((_, outer)) = self.suspended.last_mut()
-                    {
-                        outer.lists.previous = None;
-                    }
-                    if attrs.resume != Some(true)
-                        && let Some(notes) = &mut story.notes
-                    {
-                        notes.previous = None;
-                    }
+                    let other = if story.in_note {
+                        self.suspended
+                            .last_mut()
+                            .map(|(_, outer)| &mut outer.lists.continuation)
+                    } else {
+                        story.notes.as_mut().map(|notes| &mut notes.continuation)
+                    };
+                    let continued = story.lists.continuation.resolve(
+                        style,
+                        attrs.resume == Some(true) && reference.is_none(),
+                        named,
+                        other,
+                    );
                     if story.lists.instances.is_empty() {
                         story.lists.instances.push(ListCounters::default());
                     }
-                    let continued = previous.or_else(|| {
-                        story
-                            .lists
-                            .previous
-                            .filter(|(prev, _)| {
-                                *prev == style && attrs.resume == Some(true) && reference.is_none()
-                            })
-                            .map(|(_, index)| index)
-                    });
                     let i = if continued == Some(0)
                         && attrs.id.is_some()
                         && story.lists.ids.len() < super::MAX_TEXT_BLOCKS
@@ -943,7 +975,7 @@ impl<'a> Numbering<'a> {
                         story.lists.instances[0].reset(1);
                         0
                     };
-                    story.lists.previous = Some((style, i));
+                    story.lists.continuation.remember(style, i);
                     i
                 };
                 if let Some(id) = attrs.id
@@ -1046,6 +1078,28 @@ impl<'a> Numbering<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_compatible_sequence_preserves_the_other_story() {
+        let mut here = ListContinuation::default();
+        here.remember(1, 10);
+        for (style, implicit, named, selected, retained) in [
+            (1, true, None, Some(10), Some(20)),
+            (1, false, Some(10), Some(10), Some(20)),
+            (1, false, Some(11), Some(11), None),
+            (2, false, Some(10), Some(10), None),
+            (2, true, None, None, None),
+            (1, false, None, None, None),
+        ] {
+            let mut other = ListContinuation::default();
+            other.remember(1, 20);
+            assert_eq!(
+                here.resolve(style, implicit, named, Some(&mut other)),
+                selected
+            );
+            assert_eq!(other.resolve(1, true, None, None), retained);
+        }
+    }
 
     #[test]
     fn numbering_scan_does_not_confuse_style_metadata_with_blocks() {

@@ -1,4 +1,5 @@
 use super::*;
+use litchi_odt::elements::text::ListContinuation;
 
 fn number_format(value: &str) -> Option<NumberFormat> {
     Some(NumberFormat(match value {
@@ -59,7 +60,7 @@ pub(super) struct Sequence {
 #[derive(Default)]
 pub(super) struct ListHistory<'a> {
     ids: HashMap<&'a str, usize>,
-    pub(super) previous: Option<(usize, usize)>,
+    pub(super) continuation: ListContinuation,
     anonymous: Option<usize>,
 }
 
@@ -70,7 +71,7 @@ pub(super) struct ListStory<'a> {
     pub(super) first_instance: usize,
     outline: Option<ListPosition>,
     pub(super) header: bool,
-    pub(super) interrupts_continuation: bool,
+    pub(super) enclosing: Option<ListContinuation>,
 }
 
 pub(super) enum Marker {
@@ -302,7 +303,6 @@ impl<'a> Reader<'a, '_, '_> {
             n.attribute((TEXTNS, "continue-list"))
         };
         let resume = n.attribute((TEXTNS, "continue-numbering"));
-        let previous = self.lists.history.previous;
         let sequence = if let Some(parent) = parent {
             let state = &mut self.sequences[parent.sequence];
             if !structural_parent && !matches!(resume, Some("true" | "1")) && level <= 9 {
@@ -312,45 +312,46 @@ impl<'a> Reader<'a, '_, '_> {
                 state.instances[at..].fill(None);
             }
             parent.sequence
-        } else if let Some(seq) = reference
-            .filter(|_| !matches!(resume, Some("false" | "0")))
-            .and_then(|name| {
-                self.lists
-                    .history
-                    .ids
-                    .get(name.trim_start_matches('#'))
-                    .copied()
-            })
-        {
-            seq
-        } else if reference.is_none()
-            && matches!(resume, Some("true" | "1"))
-            && let Some((prior, seq)) = previous
-            && prior == def
-        {
-            seq
-        } else if id.is_none() && matches!(self.story, Story::Footnote | Story::Endnote) {
-            // Once replaced, an unnamed sequence can no longer be resumed.
-            // Keep its slot for the next independent note list.
-            if let Some(i) = self.lists.history.anonymous {
-                self.sequences[i] = Sequence::default();
-                i
-            } else {
-                let i = self.new_sequence()?;
-                self.lists.history.anonymous = Some(i);
-                i
-            }
         } else {
-            self.new_sequence()?
+            let named = reference
+                .filter(|_| !matches!(resume, Some("false" | "0")))
+                .and_then(|name| {
+                    self.lists
+                        .history
+                        .ids
+                        .get(name.trim_start_matches('#'))
+                        .copied()
+                });
+            let other = self
+                .lists
+                .enclosing
+                .as_mut()
+                .unwrap_or(&mut self.lists.notes.continuation);
+            let continued = self.lists.history.continuation.resolve(
+                def,
+                reference.is_none() && matches!(resume, Some("true" | "1")),
+                named,
+                Some(other),
+            );
+            let sequence = if let Some(sequence) = continued {
+                sequence
+            } else if id.is_none() && matches!(self.story, Story::Footnote | Story::Endnote) {
+                // Once replaced, an unnamed sequence can no longer be resumed.
+                // Keep its slot for the next independent note list.
+                if let Some(i) = self.lists.history.anonymous {
+                    self.sequences[i] = Sequence::default();
+                    i
+                } else {
+                    let i = self.new_sequence()?;
+                    self.lists.history.anonymous = Some(i);
+                    i
+                }
+            } else {
+                self.new_sequence()?
+            };
+            self.lists.history.continuation.remember(def, sequence);
+            sequence
         };
-        if parent.is_none() {
-            if !matches!(resume, Some("true" | "1")) {
-                self.lists.notes.previous = None;
-            }
-            self.lists.interrupts_continuation |=
-                reference.is_none() && !matches!(resume, Some("true" | "1"));
-            self.lists.history.previous = Some((def, sequence));
-        }
         if let Some(id) = id {
             if self.lists.history.anonymous == Some(sequence) {
                 self.lists.history.anonymous = None;
