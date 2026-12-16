@@ -108,6 +108,13 @@ seconds. This keeps edits targeted at the same cells when the display
 changes. Use `cell[cachedValue=6]` to find formulas with a saved numeric
 result of 6.
 
+Litchi converts a Numbers decimal cell to the nearest binary64 value in
+one rounding step. When setting `formula` through `File::set`, use a
+decimal value that matches the stored number's shortest spelling
+or its exact decimal expansion. For example, `=1.15`
+and `=123456789012345.125` are accepted. The edit rejects
+`=9007199254740993` because it would reopen as `=9007199254740992`.
+
 ```rust
 use litchi::markdown::ToMarkdown;
 
