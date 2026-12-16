@@ -47,7 +47,7 @@ fn modern_function_prefixes_are_removed_outside_strings() {
     );
     assert_eq!(
         normalize(r#"_xlfn.LAMBDA(_xlpm.x,IF(_xlpm.x,"_xlpm.x",_xlpm.x))(2)"#),
-        r#"LAMBDA(x,IF(x,"_xlpm.x",x))(2)"#
+        r#"LAMBDA(_xlpm.x,IF(_xlpm.x,"_xlpm.x",_xlpm.x))(2)"#
     );
     assert_eq!(normalize("_xlfn.Report!A1"), "_xlfn.Report!A1");
 }

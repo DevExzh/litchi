@@ -114,6 +114,45 @@ fn unsupported_array_calculations_and_unresolved_sum_inputs_keep_their_caches() 
 }
 
 #[test]
+fn formula_text_keeps_spill_operators_and_lambda_parameters() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/libreoffice-core/sc/qa/unit/data");
+    for (fixture, samples) in [
+        (
+            "functions/dynamic_array/xlsx/DynamicArrayFixture.xlsx",
+            [
+                ("Implicit intersection Operator!D5", "=@$G$7:$G$9"),
+                ("Implicit intersection Operator!D39", "=@$G$45#"),
+                ("Spill Operator!D75", "=SUM(H5#)"),
+            ],
+        ),
+        (
+            "xlsx/LambdaAndRelatedFunctions.xlsx",
+            [
+                ("Function_Lambda!D2", "=LAMBDA(a, 2)(1)"),
+                ("Function_Lambda!D28", "=LAMBDA(x,f, f(x))(100,SUM)"),
+                ("Function_Lambda!D38", "=LAMBDA(x,[y],[z], x + y + z)(7)"),
+            ],
+        ),
+    ] {
+        let file = litchi_ops::open(data.join(fixture)).unwrap();
+        let commit = file.refresh(&Options::new().write_cache(true)).unwrap();
+        for (path, text) in samples {
+            let field = commit
+                .value()
+                .fields()
+                .iter()
+                .find(|field| field.location() == Some(path))
+                .unwrap();
+            assert_eq!(field.status(), Status::Unchanged, "{path}");
+            let node = commit.file().get(path).unwrap();
+            assert_eq!(node.view().text().unwrap().as_deref(), Some(text), "{path}");
+        }
+        assert!(commit.patch().is_noop(), "{fixture}");
+    }
+}
+
+#[test]
 fn refresh_avoids_double_counting_nested_subtotals() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/subtotal-above.xlsx");

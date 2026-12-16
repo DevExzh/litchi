@@ -1064,7 +1064,7 @@ fn strip_prefix(mut name: &str) -> &str {
     name
 }
 
-/// Strip the storage prefixes of modern functions and lambda parameters.
+/// Strip the storage prefixes of modern functions for evaluation.
 /// Keep quoted text, worksheet names and structured references intact.
 fn normalize(formula: &str) -> Cow<'_, str> {
     if !formula.contains('_') {
@@ -1089,18 +1089,8 @@ fn normalize(formula: &str) -> Cow<'_, str> {
                         .find(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '_'))
                         .unwrap_or(tail.len());
                     let (token, after) = tail.split_at(end);
-                    let name = if after.starts_with('(') {
-                        strip_prefix(token)
-                    } else if !after.starts_with('!')
-                        && let Some((prefix, rest)) = token.split_at_checked("_xlpm.".len())
-                        && prefix.eq_ignore_ascii_case("_xlpm.")
-                        && !rest.is_empty()
-                    {
-                        rest
-                    } else {
-                        token
-                    };
-                    if name.len() < token.len() {
+                    let name = strip_prefix(token);
+                    if name.len() < token.len() && after.starts_with('(') {
                         output.push_str(&formula[start..at]);
                         start = at + token.len() - name.len();
                     }

@@ -3,6 +3,8 @@ use litchi_core::sheet::{CellValue, Result};
 use super::super::parser::Expr;
 use super::{EvalCtx, ResolvedName, evaluate_expression, is_blank, to_number};
 
+mod formula_text;
+
 const EPS: f64 = 1e-12;
 
 pub(crate) fn error_code(value: &CellValue) -> Option<&str> {
@@ -96,6 +98,11 @@ pub(crate) fn classify_reference(
                 "Unknown name: {}",
                 name
             )))),
+        },
+        // A dynamic spill may refer to an entire range. Its shape is
+        // unavailable to the scalar evaluator, even for ISREF.
+        Expr::FunctionCall { name, .. } if ctx.requires_scalar() && name == "ANCHORARRAY" => {
+            Err(crate::UNSUPPORTED_FORMULA)
         },
         _ => Ok(ReferenceKind::None),
     }
@@ -337,11 +344,9 @@ pub(crate) fn eval_formulatext(
 
     let raw = ctx.raw_cell_value(sheet.as_str(), row, col)?;
     match raw {
-        CellValue::Formula { formula, .. } => {
-            let mut result = String::from("=");
-            result.push_str(&formula);
-            Ok(CellValue::String(result))
-        },
+        CellValue::Formula {
+            formula, is_array, ..
+        } => Ok(CellValue::String(formula_text::display(&formula, is_array))),
         _ => Ok(CellValue::Error("#N/A".to_string())),
     }
 }
