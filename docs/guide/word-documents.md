@@ -121,8 +121,12 @@ automatic spacing on the side being changed.
 You can apply a paragraph style and override its character formatting in
 one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.
+Setting `underline` to `single` replaces an inherited double underline.
+
 Batch dumps group paragraphs with the same layout, including nonadjacent
-paragraphs, so replay can apply the settings in fewer edits.
+paragraphs. They can also group repeated character formatting on single-run
+paragraphs. Atomic replay shares an edit across consecutive paragraph
+appends or layout assignments, even when each indent is different.
 
 ## Section settings in binary Word documents
 
