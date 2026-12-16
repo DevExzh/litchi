@@ -37,6 +37,13 @@ impl<'a> XmlOffsets<'a> {
         self.prefix
     }
 
+    /// Use a single translation for consumers that only retain event slices.
+    /// A range checked with `str::get` on this view maps both ends back
+    /// into the original input without inspecting the signature per event.
+    pub(super) fn reader_view(xml: &'a str) -> &'a str {
+        xml.get(Self::new(xml).start()..).unwrap_or_default()
+    }
+
     /// Return the same checked offset for a compact body index.
     #[inline]
     pub fn position_u32(self, raw: u64) -> Result<u32> {

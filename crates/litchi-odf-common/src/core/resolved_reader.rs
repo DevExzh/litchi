@@ -113,7 +113,7 @@ impl std::fmt::Debug for OrdinaryAttributes<'_> {
 impl<'a> OrdinaryAttributes<'a> {
     fn new(source: &'a str) -> Self {
         Self {
-            source,
+            source: super::xml_offsets::XmlOffsets::reader_view(source),
             entries: [(&[], 0); 16],
         }
     }
@@ -127,10 +127,9 @@ impl<'a> OrdinaryAttributes<'a> {
     fn remember(&mut self, raw: &[u8], end: u64, empty: bool, count: usize) {
         // The position is after '>' or '/>'. A lexical mismatch (e.g. a
         // different input origin) simply leaves the entry unpopulated.
-        if let Ok(position) = super::xml_offsets::XmlOffsets::new(self.source).position(end)
-            && let Some(end) = position.checked_sub(if empty { 2 } else { 1 })
-            && let Some(start) = end.checked_sub(raw.len())
-            && let Some(source) = self.source.get(start..end).map(str::as_bytes)
+        let end = (end as usize).saturating_sub(if empty { 2 } else { 1 });
+        let start = end.saturating_sub(raw.len());
+        if let Some(source) = self.source.get(start..end).map(str::as_bytes)
             && (std::ptr::eq(source, raw) || source == raw)
         {
             self.entries[Self::slot(raw)] = (source, count);
@@ -729,13 +728,9 @@ impl<'a> ResolvedReader<'a> {
                 bindings: declarations,
                 bytes: declaration_bytes,
             });
-        } else if !self.document.enabled
-            && complete
-            && (self.check_attribute_errors || self.attributes - before == 1)
-        {
-            // The ODT opening scan defers duplicate-name checks. A complete
-            // single attribute cannot have a duplicate, so its count is safe
-            // to reuse even if the caller later enables strict checks.
+        } else if complete && !self.document.enabled {
+            // Switching from deferred to strict checks clears every entry,
+            // so complete lists can be reused within either mode.
             self.ordinary.remember(
                 element.attributes_raw(),
                 self.reader.buffer_position(),
@@ -1349,40 +1344,53 @@ mod cache_tests {
     }
 
     #[test]
-    fn deferred_attribute_checks_reuse_only_complete_single_attributes() {
+    fn deferred_checks_cache_complete_lists_in_original_utf8_bytes() {
         for buffered in [false, true] {
-            let xml = "<r><p x='1'/><p x='1'/><p x='1' broken/><p x='1' x='1'/><p x='1'/></r>";
-            let mut reader =
-                ResolvedReader::from_xml(xml, XmlStreamLimits::new(128, 4, 10, 5, 64).unwrap())
-                    .unwrap();
-            reader.set_attribute_error_checks(false);
-            let mut buf = Vec::new();
-            for count in [0, 1, 2, 3, 5] {
-                if buffered {
-                    buf.clear();
-                    reader.read_resolved_event_into(&mut buf).unwrap();
-                } else {
-                    reader.read_event().unwrap();
+            for prefix in ["", "\u{feff}"] {
+                let attrs = " x='🙂' y='é'";
+                let xml =
+                    format!("{prefix}<r>文<p{attrs}/><p{attrs}/><p x='1' broken/><p x='1'/></r>");
+                let mut reader = ResolvedReader::from_xml(
+                    &xml,
+                    XmlStreamLimits::new(128, 4, 10, 5, 64).unwrap(),
+                )
+                .unwrap();
+                reader.set_attribute_error_checks(false);
+                let mut buf = Vec::new();
+                for count in [0, 0, 2, 4, 5] {
+                    if buffered {
+                        buf.clear();
+                        reader.read_resolved_event_into(&mut buf).unwrap();
+                    } else {
+                        reader.read_event().unwrap();
+                    }
+                    assert_eq!(reader.attribute_count(), count);
                 }
-                assert_eq!(reader.attribute_count(), count);
+                let cached = reader
+                    .ordinary
+                    .entries
+                    .iter()
+                    .filter(|(raw, _)| !raw.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>();
+                assert_eq!(cached, [(attrs.as_bytes(), 2)]);
+                reader.set_attribute_error_checks(true);
+                assert!(
+                    reader
+                        .ordinary
+                        .entries
+                        .iter()
+                        .all(|(raw, _)| raw.is_empty())
+                );
+                assert!(matches!(
+                    reader.read_event(),
+                    Err(Error::Limit {
+                        kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                        observed: 6,
+                        maximum: 5
+                    })
+                ));
             }
-            let cached = reader
-                .ordinary
-                .entries
-                .iter()
-                .filter(|(raw, _)| !raw.is_empty())
-                .copied()
-                .collect::<Vec<_>>();
-            assert_eq!(cached, [(b" x='1'".as_slice(), 1)]);
-            reader.set_attribute_error_checks(true);
-            assert!(matches!(
-                reader.read_event(),
-                Err(Error::Limit {
-                    kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
-                    observed: 6,
-                    maximum: 5
-                })
-            ));
         }
     }
 
