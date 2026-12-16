@@ -1244,3 +1244,22 @@ fn automatically_numbered_form_names_are_already_reserved() {
     assert!(matches!(edit.commit(), Err(Error::Refused(_))));
     assert_eq!(bytes(&doc), input);
 }
+
+#[test]
+fn an_orphan_end_can_consume_the_selected_bookmark_start() {
+    for name in ["Out", r"O\u117?t"] {
+        for fragment in [
+            r"{\*\bkmkend In}",
+            r"{\field{\*\fldinst PAGE}{\fldrslt {\*\bkmkend In}}}",
+        ] {
+            let input = format!(
+                r"{{\rtf1\ansi\pard Start {{\*\bkmkstart {name}}}one{fragment}two{{\*\bkmkend {name}}}three End\par}}"
+            );
+            let doc = Package::parse(&input).unwrap();
+            let mut edit = doc.edit();
+            edit.rename_bookmark(0, "Next").unwrap();
+            assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+            assert_eq!(bytes(&doc), input);
+        }
+    }
+}

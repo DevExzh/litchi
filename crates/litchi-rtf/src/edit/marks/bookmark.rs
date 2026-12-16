@@ -699,7 +699,7 @@ impl<'a> Markers<'a> {
                 // Never edit these groups. An intervening marker in a
                 // displayed result or a known destination can close the
                 // range in another reader before the native endpoint.
-                if i > at && end.is_none() && (marker.start() || matches || renamed) {
+                if i > at && end.is_none() {
                     return Err(uncertain());
                 }
                 continue;
@@ -739,8 +739,10 @@ impl<'a> Markers<'a> {
                     }
                 }
             } else if i > at {
+                // An orphan end can consume the outstanding start even
+                // if the expected spelling appears again later.
                 unmatched = true;
-                if renamed {
+                if renamed || (replacement.is_some() && end.is_none()) {
                     return Err(uncertain());
                 }
             }
