@@ -47,6 +47,11 @@ def exported_link(path):
 
 
 def cases():
+    for control in (r"\uc0 ", r"\uc2 ", r"\uc1\uc3 "):
+        for position in range(3):
+            words = [f'"{URL}"', r"\\o", '"Old"']
+            words[position] = control + words[position]
+            yield " ".join(words), "tooltip", "Café", True
     for separator in ("\t", " \t", "\t ", " \t "):
         yield f'"{URL}"{separator}' + r'\\o "Old"', "tooltip", "New tip", False
         yield f'"{URL}"' + r' \\o' + separator + '"Old"', "tooltip", "New tip", False

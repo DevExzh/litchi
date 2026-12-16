@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{Error, Group, Source, Splice};
+use super::{ControlWord, Error, Group, Source, Splice, Token};
 use crate::field::{Field, HyperlinkField};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,13 +61,42 @@ fn unsupported() -> Error {
 }
 
 struct Words<'a> {
+    source: &'a Source<'a>,
     rest: &'a str,
     end: usize,
 }
 
 impl<'a> Words<'a> {
+    /// A Unicode skip control has no field-code characters. Only consume
+    /// actual lexer tokens, never a literal escaped backslash or fallback.
+    fn skip_end(&self, offset: usize) -> Option<usize> {
+        let index = self
+            .source
+            .spans
+            .partition_point(|span| span.start < offset);
+        let span = self.source.spans.get(index)?;
+        (span.start == offset
+            && span.end <= self.end
+            && matches!(
+                self.source.tokens.get(index),
+                Some(Token::Control(ControlWord::UnicodeSkip(_)))
+            )
+            && !self.source.fallbacks.skips(offset))
+        .then_some(span.end)
+    }
+
     fn next(&mut self) -> Result<Option<(&'a str, Range<usize>)>, Error> {
-        let rest = self.rest.trim_ascii_start();
+        let mut rest = self.rest.trim_ascii_start();
+        while rest.starts_with(r"\uc")
+            && let Some(end) = self.skip_end(self.end - rest.len())
+        {
+            rest = self
+                .source
+                .input
+                .get(end..self.end)
+                .ok_or_else(unsupported)?
+                .trim_ascii_start();
+        }
         if rest.is_empty() {
             return Ok(None);
         }
@@ -79,7 +108,10 @@ impl<'a> Words<'a> {
                 .unwrap_or(rest.len())
         };
         let (word, remaining) = rest.split_at(len);
-        if !remaining.is_empty() && !remaining.starts_with(|ch: char| ch.is_ascii_whitespace()) {
+        if !remaining.is_empty()
+            && !remaining.starts_with(|ch: char| ch.is_ascii_whitespace())
+            && self.skip_end(start + len).is_none()
+        {
             return Err(unsupported());
         }
         self.rest = remaining;
@@ -108,22 +140,9 @@ pub(super) fn splices(
             "a literal tab in an RTF hyperlink makes the target ambiguous",
         ));
     }
-    // Delimiter spaces between two control words are optional. Consume
-    // only the leading skip controls, leaving their original bytes in place.
-    let mut start = range.start;
-    let first = source.spans.partition_point(|span| span.end <= start);
-    for (token, span) in source.tokens.iter().zip(&source.spans).skip(first) {
-        if span.end > range.end {
-            break;
-        }
-        match token {
-            super::Token::Control(super::ControlWord::UnicodeSkip(_)) => start = span.end,
-            super::Token::Text(text) if text.trim_ascii().is_empty() => {},
-            _ => break,
-        }
-    }
     let mut words = Words {
-        rest: source.input.get(start..range.end).ok_or_else(unsupported)?,
+        source,
+        rest: raw,
         end: range.end,
     };
     let (keyword, head) = words.next()?.ok_or_else(unsupported)?;
@@ -176,6 +195,17 @@ pub(super) fn splices(
         let arg = args.iter().find(|arg| arg.operand == *operand);
         if replacement.is_empty() {
             if let Some(arg) = arg {
+                // Removing a switch must not reset the skip count inherited
+                // by a later operand. Retain the separator if it sets one.
+                let separator = source
+                    .input
+                    .get(arg.start + operand.switch().len()..arg.value.start)
+                    .ok_or_else(unsupported)?;
+                let retained = if separator.contains(r"\uc") {
+                    separator.to_owned()
+                } else {
+                    String::new()
+                };
                 out.push(Splice {
                     // Clearing a padded tip must not leave a literal tab
                     // next to the address or another switch.
@@ -184,7 +214,7 @@ pub(super) fn splices(
                     } else {
                         arg.value.end
                     },
-                    bytes: String::new(),
+                    bytes: retained,
                 });
             }
             continue;
@@ -217,7 +247,7 @@ pub(super) fn splices(
         let skip = if replacement.is_ascii() {
             1
         } else {
-            source.unicode_skip_at(range.start)?
+            source.unicode_skip_at(arg.map_or(range.start, |a| a.value.start))?
         };
         let escaped = super::escape_with_skip(replacement, skip);
         out.push(Splice {

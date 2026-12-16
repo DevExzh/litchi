@@ -909,3 +909,69 @@ fn nested_unicode_breaks_in_fallbacks_cannot_leak_to_another_section() {
         }
     }
 }
+
+#[test]
+fn operand_boundary_skip_controls_survive_link_edits() {
+    for prefix in [r"\uc2 ", r"\uc0 ", r"\uc1\uc2 ", r"\uc3\uc2 ", r"\uc0\uc1 "] {
+        for pos in 0..3 {
+            let mut parts = [
+                r#""old""#.to_owned(),
+                r"\\o".to_owned(),
+                r#""Old""#.to_owned(),
+            ];
+            parts[pos].insert_str(0, prefix);
+            let code = format!("HYPERLINK {}", parts.join(" "));
+            let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            for (key, value) in [
+                ("tooltip", "New tip"),
+                ("tooltip", "Étoile"),
+                ("url", "new"),
+            ] {
+                let edited = file
+                    .set(LINK, Props::new().with(Key::wire(key), value))
+                    .unwrap();
+                let bytes = edited.to_bytes().unwrap();
+                let output = std::str::from_utf8(&bytes).unwrap();
+                assert!(output.contains(prefix));
+                if value.is_ascii() {
+                    let old_value = if key == "url" { "old" } else { "Old" };
+                    assert_eq!(output, input.replace(old_value, value));
+                }
+                let reopened = open_bytes(bytes).unwrap();
+                check(&reopened, LINK, key, value);
+                if key == "url" {
+                    check(&reopened, LINK, "tooltip", "Old");
+                } else {
+                    check(&reopened, LINK, "url", "old");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_a_switch_keeps_the_next_operands_encoding() {
+    let input = source(1252, "").replace(
+        r#"HYPERLINK "old""#,
+        r#"HYPERLINK "old" \\t \uc2 "_self" \\o "\u233??""#,
+    );
+    let file = open_bytes(input.into_bytes()).unwrap();
+    let edited = file.set(LINK, Props::new().with(Key::wire("tgtFrame"), ""));
+    // Removing the frame can expose a tip that was previously hidden.
+    assert_eq!(
+        edited.unwrap_err().code(),
+        litchi_ops::Code::UnsupportedCapability
+    );
+    let input = source(1252, "").replace(
+        r#"HYPERLINK "old""#,
+        r#"HYPERLINK "old" \\l \uc2 "Here" \\t "\u233??""#,
+    );
+    let edited = open_bytes(input.into_bytes())
+        .unwrap()
+        .set(LINK, Props::new().with(Key::wire("anchor"), ""))
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    assert!(std::str::from_utf8(&bytes).unwrap().contains(r"\uc2 "));
+    check(&open_bytes(bytes).unwrap(), LINK, "tgtFrame", "é");
+}
