@@ -319,7 +319,12 @@ fn typed_dates_and_durations_show_calendar_values_and_keep_stored_seconds() {
         assert_eq!(prop(&file, &path, "value").as_deref(), Some(raw));
         assert_eq!(
             file.get(&path).unwrap().view().text().unwrap().as_deref(),
-            Some(shown)
+            Some(raw)
+        );
+        assert!(
+            file.query(format!("cell[text={raw}]").as_str())
+                .unwrap()
+                .any(|node| node.unwrap().path().to_string() == path)
         );
         assert!(file.text().unwrap().lines().any(|line| line == shown));
         assert!(file.view(Mode::Text).unwrap().contains(shown));
@@ -333,7 +338,7 @@ fn typed_dates_and_durations_show_calendar_values_and_keep_stored_seconds() {
 }
 
 #[test]
-fn cell_text_shows_the_stored_result_and_formula_keeps_the_expression() {
+fn formula_selectors_keep_the_expression_and_can_match_the_saved_result() {
     let file = read("formula-events-native.numbers");
     for (address, shown) in [
         ("C2", "6"),
@@ -343,13 +348,29 @@ fn cell_text_shows_the_stored_result_and_formula_keeps_the_expression() {
     ] {
         let path = format!("/sheet[1]/table[1]/{address}");
         let node = file.get(&path).unwrap();
+        assert_eq!(prop(&file, &path, "type").as_deref(), Some("formula"));
+        let expression = prop(&file, &path, "formula").unwrap();
+        assert!(expression.starts_with('='));
         assert_eq!(
             node.view().text().unwrap().as_deref(),
-            Some(shown),
-            "{address}"
+            Some(expression.as_str())
         );
-        assert_eq!(prop(&file, &path, "type").as_deref(), Some("formula"));
-        assert!(prop(&file, &path, "formula").unwrap().starts_with('='));
+        assert_eq!(prop(&file, &path, "cachedValue").as_deref(), Some(shown));
+        assert!(
+            file.view(Mode::Text)
+                .unwrap()
+                .lines()
+                .any(|line| line == shown)
+        );
+    }
+    for (predicate, matches) in [("text=6", false), ("cachedValue=6", true)] {
+        let selector = format!("cell[{predicate}]");
+        assert_eq!(
+            file.query(selector.as_str())
+                .unwrap()
+                .any(|node| node.unwrap().path().to_string() == "/sheet[1]/table[1]/C2"),
+            matches
+        );
     }
 }
 

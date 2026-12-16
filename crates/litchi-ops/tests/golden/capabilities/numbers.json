@@ -347,7 +347,7 @@
           "type": "scalar",
           "add": false,
           "set": true,
-          "get": false
+          "get": true
         },
         "comment": {
           "type": "string",

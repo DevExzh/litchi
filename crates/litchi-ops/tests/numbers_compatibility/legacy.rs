@@ -7,6 +7,34 @@ use litchi_numbers::cell::conditional_highlight::Range;
 use soapberry_zip::crc32;
 use std::{fs, path::Path};
 
+// Preserve the original byte comparison, including every selector and
+// mutation decision. Only the plain-text projection now renders typed
+// dates, durations and saved formula results. Check both representations.
+pub(super) fn observed_text(file: &File) -> litchi_ops::Result<String> {
+    let File::Numbers(numbers) = file else {
+        panic!("expected a Numbers workbook")
+    };
+    let project = |render: fn(&litchi_numbers::table::Cell) -> String| {
+        let mut lines = Vec::new();
+        for sheet in numbers.numbers().unwrap().sheets() {
+            lines.push(sheet.name().to_owned());
+            for table in sheet.tables() {
+                lines.push(table.name().to_owned());
+                lines.extend(table.iter_cells().map(render));
+            }
+        }
+        lines.retain(|line| !line.is_empty());
+        lines.join("\n")
+    };
+    // The standalone generator must also compile against the older API.
+    #[cfg(test)]
+    assert_eq!(
+        file.text()?,
+        project(|cell| cell.display_text().to_string())
+    );
+    Ok(project(|cell| cell.value().as_text()))
+}
+
 fn reopen(directory: Option<&Path>, name: &str, source: &Package) -> Result<Package> {
     let data = bytes(source)?;
     if let Some(root) = directory {
@@ -179,7 +207,7 @@ fn tied_cell(
         crc32(&data),
         table.get(A),
         table.get(B),
-        file.text()?,
+        observed_text(&file)?,
         crc32(table.to_csv().as_bytes())
     )?;
     for key in ["value", "text"] {
@@ -190,7 +218,7 @@ fn tied_cell(
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mutation = file
             .set(selector.as_str(), props! {Key::wire("value")=>"chosen"})
-            .and_then(|p| litchi_ops::open_bytes(p.to_bytes()?)?.text())
+            .and_then(|p| observed_text(&litchi_ops::open_bytes(p.to_bytes()?)?))
             .map_err(|e| e.code());
         writeln!(out, "{selector} {hits:?} {mutation:?}")?;
     }
@@ -232,7 +260,7 @@ fn mixed_cells(out: &mut Vec<u8>) -> Result {
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             let mutation = file
                 .set(selector.as_str(), props! {Key::wire("value")=>"changed"})
-                .and_then(|p| p.text())
+                .and_then(|p| observed_text(&p))
                 .map_err(|e| e.code());
             writeln!(out, "{selector} {hits:?} {mutation:?}")?;
         }
@@ -302,7 +330,7 @@ fn mixed_formula_values(out: &mut Vec<u8>, directory: Option<&Path>) -> Result {
             "{number} {:?} {:?} {:?} {:?} {:?}",
             table.get(A),
             table.to_csv(),
-            file.text()?,
+            observed_text(&file)?,
             sheet.cell(1, 1)?.value(),
             table.formula_cache(B)
         )?;
@@ -324,7 +352,7 @@ fn selector_results(out: &mut Vec<u8>, file: &File, literal: &str) -> Result {
             if matches!(op, "=" | "!=" | "<") {
                 let outcome = file
                     .set(selector.as_str(), props! {Key::wire("value")=>"HIT"})
-                    .and_then(|change| litchi_ops::open_bytes(change.to_bytes()?)?.text())
+                    .and_then(|change| observed_text(&litchi_ops::open_bytes(change.to_bytes()?)?))
                     .map_err(|e| e.code());
                 write!(out, " {outcome:?}")?;
             }

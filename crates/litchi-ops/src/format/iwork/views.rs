@@ -1,6 +1,7 @@
 //! Textual views of an iWork object tree: text, annotated text, outline and
 //! statistics, in the shapes of the ODF object-tree adapter.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -86,15 +87,18 @@ fn depth(item: &Item) -> usize {
 /// Pages body paragraphs also appear in the section text. On a Keynote
 /// slide, placeholders, shapes and notes each own the full text of their
 /// paragraphs and runs. Keep the annotated view addressable at every level.
-fn content_text(format: litchi_core::FileFormat, item: &Item) -> Option<&str> {
+fn content_text<'a>(file: &Iwork, item: &'a Item) -> Option<Cow<'a, str>> {
     use crate::vocab::ElementKind;
     use litchi_core::FileFormat;
 
-    match (format, item.element_kind()) {
+    match (file.format(), item.element_kind()) {
         (FileFormat::Pages, ElementKind::Section)
         | (FileFormat::Keynote, ElementKind::Paragraph | ElementKind::Run) => None,
-        _ => item.text().filter(|text| !text.is_empty()),
+        #[cfg(feature = "numbers")]
+        (FileFormat::Numbers, ElementKind::Cell) => super::numbers::content_text(file, item),
+        _ => item.text().map(Cow::Borrowed),
     }
+    .filter(|text| !text.is_empty())
 }
 
 /// The `mode` view as JSON.
@@ -109,11 +113,11 @@ pub(crate) fn view_json(file: &Iwork, mode: Mode) -> Result<Json> {
             let elements: Vec<TextElement> = items
                 .iter()
                 .filter_map(|(_, item)| {
-                    let text = content_text(file.format(), item)?;
+                    let text = content_text(file, item)?;
                     Some(TextElement {
                         path: path(item),
                         kind: item.type_name(),
-                        text: text.to_owned(),
+                        text: text.into_owned(),
                     })
                 })
                 .collect();
@@ -156,7 +160,7 @@ fn stats(file: &Iwork, items: &[(At, &Item)]) -> StatsJson {
     };
     for (_, item) in items {
         *stats.by_type.entry(item.type_name()).or_default() += 1;
-        if let Some(text) = content_text(file.format(), item) {
+        if let Some(text) = content_text(file, item) {
             stats.words += text.split_whitespace().count();
             stats.total_characters += text.chars().count();
         }
@@ -179,7 +183,7 @@ pub(crate) fn view_to<W: fmt::Write>(file: &Iwork, mode: Mode, out: &mut W) -> R
         Mode::Text => {
             for text in items
                 .iter()
-                .filter_map(|(_, item)| content_text(file.format(), item))
+                .filter_map(|(_, item)| content_text(file, item))
             {
                 writeln!(out, "{text}").map_err(sink)?;
             }

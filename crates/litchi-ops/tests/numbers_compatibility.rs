@@ -223,7 +223,7 @@ fn selectors(out: &mut Vec<u8>) -> Result {
                             "{literal} {selector}"
                         );
                     }
-                    writeln!(out, "{:?}", edited.text()?)?;
+                    writeln!(out, "{:?}", legacy::observed_text(&edited)?)?;
                 }
             }
         }
