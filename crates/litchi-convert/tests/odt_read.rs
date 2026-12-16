@@ -1040,6 +1040,14 @@ fn inline_note_lists_do_not_displace_a_live_body_instance() {
         let (doc, _) = litchi_docx::compose::read(&numbered_xml(DECIMAL, &body)).unwrap();
         assert_eq!(doc.numbering.definitions.len(), 1);
         assert_eq!(doc.numbering.instances.len(), 2 * 128 + 2);
+        let notes = doc.footnotes.iter().chain(&doc.endnotes);
+        for block in doc.body.iter().chain(notes.map(|note| &note.blocks[0])) {
+            let Block::Paragraph(p) = block else {
+                panic!("expected a paragraph")
+            };
+            // Readback should allocate only the text and citation slots.
+            assert_eq!(p.inlines.capacity(), p.inlines.len());
+        }
         let ids = doc
             .body
             .iter()
