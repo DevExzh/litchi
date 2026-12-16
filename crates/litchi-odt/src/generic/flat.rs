@@ -669,11 +669,17 @@ impl FlatDocument {
 
     /// Extract common document metadata from the combined XML document.
     pub fn metadata(&self) -> FamilyResult<Metadata> {
-        Ok(Meta::from_bytes(self.xml.as_bytes(), self.xml_limits)?.try_extract_metadata()?)
+        Ok(self.odf_metadata()?.try_into_core()?)
     }
 
     /// Extract the complete format-specific metadata model.
     pub fn odf_metadata(&self) -> FamilyResult<crate::Metadata> {
+        // The flat owner already validated the entire XML under these
+        // limits. Metadata fields occur only inside office:meta. Element
+        // names cannot contain character references, even with an alias.
+        if !crate::elements::xml::possible_element(self.xml.as_bytes(), [b":meta", b"<meta"]) {
+            return Ok(crate::Metadata::default());
+        }
         Ok(Meta::from_bytes(self.xml.as_bytes(), self.xml_limits)?.odf_metadata()?)
     }
 

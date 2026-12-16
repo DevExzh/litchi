@@ -217,6 +217,34 @@ fn flat_document_accepts_entity_escaped_office_namespace_uri() {
     assert_eq!(document.as_bytes(), xml);
 }
 
+#[test]
+fn flat_metadata_absence_preserves_namespace_and_value_checks() {
+    let read = |meta: &str| {
+        let xml = format!(
+            r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="http://purl.org/dc/elements/1.1/" o:mimetype="application/vnd.oasis.opendocument.text">{meta}<o:body><o:text/></o:body></o:document>"#
+        );
+        FlatDocument::from_bytes(xml.into_bytes()).unwrap()
+    };
+    for (part, title) in [
+        ("", None),
+        ("<d:title>Outside</d:title>", None),
+        ("<d:meta><d:title>Foreign</d:title></d:meta>", None),
+        ("<o:meta ><d:title>Alias</d:title></o:meta >", Some("Alias")),
+        (
+            r#"<meta xmlns="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><d:title>Default</d:title></meta>"#,
+            Some("Default"),
+        ),
+    ] {
+        let document = read(part);
+        assert_eq!(document.odf_metadata().unwrap().title.as_deref(), title);
+        assert_eq!(document.metadata().unwrap().title.as_deref(), title);
+    }
+    let invalid = read(
+        r#"<o:meta xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><m:document-statistic m:page-count="bad"/></o:meta>"#,
+    );
+    assert!(invalid.metadata().is_err());
+}
+
 fn flat_test_context(memory: u64) -> (Budget, ExecutionContext) {
     let budget = Budget::root(
         "flat generic test",
