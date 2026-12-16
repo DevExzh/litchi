@@ -586,6 +586,9 @@ impl Group {
             {
                 Hidden
             },
+            // These results belong to the embedded object or shape, not
+            // to the document's field list or body bookmark offsets.
+            b"object" | b"shprslt" => Hidden,
             b"info" | b"fonttbl" | b"colortbl" | b"stylesheet" | b"pict" | b"listtable"
             | b"listoverridetable" | b"revtbl" => Hidden,
             b"header" | b"headerl" | b"headerr" | b"headerf" | b"footer" | b"footerl"

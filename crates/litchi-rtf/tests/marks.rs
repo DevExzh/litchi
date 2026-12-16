@@ -657,3 +657,28 @@ fn unicode_alternate_ignores_fields_and_bookmarks_in_the_ansi_branch() {
         .replace(r"\fldinst PAGE", r"\fldinst { DATE }");
     assert_eq!(bytes(edit.commit().unwrap().package()), expected);
 }
+
+#[test]
+fn embedded_results_do_not_own_the_following_body_field() {
+    let field = r"{\field{\*\fldinst PAGE}{\fldrslt Two}}";
+    for code in ["PAGE", r"\u80?AGE"] {
+        let embedded = format!(r"{{\field{{\*\fldinst {code}}}{{\fldrslt One}}}}");
+        for wrapper in [
+            r"{\object\objemb{\*\objdata 00}{\result @}}",
+            r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}{\shprslt @}}",
+        ] {
+            let result = wrapper.replace('@', &embedded);
+            let input = format!(r"{{\rtf1\ansi\pard A{result} B{field}C\par}}");
+            let source = Package::parse(&input).unwrap();
+            assert_eq!(source.fields().len(), 1);
+            let mut edit = source.edit();
+            edit.set_field_instruction(0, "DATE").unwrap();
+            let after = edit.commit().unwrap().into_package();
+            assert_eq!(
+                bytes(&after),
+                input.replace(field, r"{\field{\*\fldinst { DATE }}{\fldrslt Two}}")
+            );
+            assert_eq!(after.fields()[0].instruction.trim(), "DATE");
+        }
+    }
+}
