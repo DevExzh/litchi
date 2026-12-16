@@ -2173,7 +2173,8 @@ impl Edit {
         _spelling: Option<&str>,
     ) -> Result<Option<bool>> {
         #[cfg(any(feature = "docx", feature = "xlsx"))]
-        if _spelling.is_some()
+        if (_spelling.is_some_and(|p| p.eq_ignore_ascii_case("/metadata"))
+            || matches!(self.pending, RunState::OoxmlMetadata(..)))
             && !crate::find::requested(_props)
             && let Some(changed) = self.metadata_run(_target, _props, _index)?
         {

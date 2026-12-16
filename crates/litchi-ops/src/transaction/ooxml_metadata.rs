@@ -43,6 +43,19 @@ impl Edit {
             .max_snapshot_bytes()
             .saturating_sub(self.snapshot_bytes);
         let limits = self.limits.with_snapshot_budget(budget);
+        // The first DOCX command admitted and retained the unmodified
+        // main-story patch. Later property writes keep exactly that story,
+        // so use the same property writer without opening another editor.
+        #[cfg(feature = "docx")]
+        if let RunState::OoxmlMetadata(_, step) = &mut self.pending
+            && let File::Docx(doc) = &step.after
+        {
+            let after = File::Docx(doc.set_file_with_limits(target, props.clone(), &limits)?);
+            let changed = super::docx_metadata_changed(&step.after, &after)?;
+            step.after = after;
+            self.operations += 1;
+            return Ok(Some(changed));
+        }
         let current = match &self.pending {
             RunState::OoxmlMetadata(_, step) => &step.after,
             _ => &self.current,

@@ -3436,7 +3436,15 @@ pub(crate) mod coalesce {
             self.base.check_source_for_replay()?;
             let result = self.resolution.cell_plan(target, props, limits);
             self.base.check_source_for_replay()?;
-            result
+            let plan = result?;
+            if self.allow_repeated
+                && plan
+                    .as_ref()
+                    .is_some_and(|p| matches!(p.operation, Action::Font(_)))
+            {
+                return Ok(None);
+            }
+            Ok(plan)
         }
 
         /// The first wire index in the run, used for a final fallback when a
@@ -3514,24 +3522,24 @@ pub(crate) mod coalesce {
         }
 
         fn stage_native(&mut self, plan: &Plan) -> Result<bool> {
-            let Action::Payload(operation) = &plan.operation else {
-                let Action::Font(flag) = plan.operation else {
-                    unreachable!()
-                };
-                let mut worksheet = self
-                    .edit
-                    .sheet(plan.target.sheet)
-                    .map_err(native_error)?
-                    .ok_or_else(|| {
+            let operation = match &plan.operation {
+                Action::Payload(payload) => payload,
+                Action::Font(flag) => {
+                    let mut worksheet = self
+                        .edit
+                        .sheet(plan.target.sheet)
+                        .map_err(native_error)?
+                        .ok_or_else(|| {
                         Error::new(
                             Code::OutOfRange,
                             "the XLSX worksheet position is out of range",
                         )
                         .with_format(FileFormat::Xlsx)
                     })?;
-                return worksheet
-                    .font_coalesced(plan.target.address, &flag.change())
-                    .map_err(native_error);
+                    return worksheet
+                        .font_coalesced(plan.target.address, &flag.change())
+                        .map_err(native_error);
+                },
             };
             // A projected state read can decode a deferred worksheet. Admit
             // the native before-image before that read; the concrete setter
@@ -3792,8 +3800,11 @@ pub(crate) mod coalesce {
                     | Code::Cancelled
                     | Code::LimitExceeded
                     | Code::InternalError
-                    | Code::DocumentProtected
             )
+            // A font assignment can be a no-op on a protected sheet.
+            // Bisect those runs to report the first actual change.
+            || (error.code() == Code::DocumentProtected
+                && matches!(first.plan.operation, Action::Payload(_)))
         {
             return error.with_item(first.index);
         }
