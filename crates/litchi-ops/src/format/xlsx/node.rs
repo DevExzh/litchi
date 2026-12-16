@@ -37,6 +37,7 @@ use litchi_xlsx::style::Format as CellFormat;
 use litchi_xlsx::style::cell_format::{
     Border, Color as StyleColor, Fill, Horizontal, Reading, Script, Side, Underline, Vertical,
 };
+use litchi_xlsx::workbook::settings::{Calculation, theme};
 use litchi_xlsx::workbook::worksheet::TablePart;
 use litchi_xlsx::{self as xlsx, Address, Rect};
 
@@ -1185,7 +1186,34 @@ impl<'f> Node<'f> {
                     xlsx::calculation_properties::Mode::Manual => "manual",
                     xlsx::calculation_properties::Mode::AutomaticExceptTables => "autoExceptTables",
                 });
-                (WORKBOOK_PROPS, Props::Workbook(file, first, mode))
+                let calculation = if requested.is_none_or(|k| {
+                    matches!(
+                        k,
+                        "calc.iterate"
+                            | "calc.iterateCount"
+                            | "calc.iterateDelta"
+                            | "calc.fullPrecision"
+                    )
+                }) {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.calculation_settings()?,
+                        XlsxOwner::Eager(p) => p.calculation_settings()?,
+                    }
+                } else {
+                    Calculation::default()
+                };
+                let colors = if requested.is_none_or(|k| k.starts_with("theme.color.")) {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.theme_colors()?,
+                        XlsxOwner::Eager(p) => p.theme_colors()?,
+                    }
+                } else {
+                    theme::Colors::default()
+                };
+                (
+                    WORKBOOK_PROPS,
+                    Props::Workbook(file, first, mode, calculation, colors),
+                )
             },
             Item::Sheet(sheet) => (
                 SHEET_PROPS,
@@ -1641,7 +1669,13 @@ pub(super) fn raw_value(cell: &xlsx::Cell) -> Value<'_> {
 
 /// The `format` source of an XLSX node: the leaf values a node's keys read.
 pub(crate) enum Props<'a> {
-    Workbook(&'a Xlsx, Option<u32>, Option<&'static str>),
+    Workbook(
+        &'a Xlsx,
+        Option<u32>,
+        Option<&'static str>,
+        Calculation,
+        theme::Colors,
+    ),
     Sheet {
         settings: Box<super::spec::print::Settings>,
         name: &'a str,
@@ -1704,10 +1738,21 @@ impl<'a> Props<'a> {
     /// range, a table's column list, a timestamp).
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Workbook(file, first, mode) => match WORKBOOK_PROPS.get(index)?.name {
-                "firstSheet" => first.map(|n| Value::Int(n.into())),
-                "calc.mode" => mode.map(Value::Token),
-                _ => workbook_value(file, WorkbookKey::at(index)?),
+            Self::Workbook(file, first, mode, calc, ref colors) => {
+                match WORKBOOK_PROPS.get(index)?.name {
+                    "firstSheet" => first.map(|n| Value::Int(n.into())),
+                    "calc.mode" => mode.map(Value::Token),
+                    "calc.iterate" => calc.iterate.map(Value::Bool),
+                    "calc.iterateCount" => calc.count.map(|n| Value::Int(n.into())),
+                    "calc.iterateDelta" => calc.delta.and_then(Value::number),
+                    "calc.fullPrecision" => calc.full_precision.map(Value::Bool),
+                    key if key.starts_with("theme.color.") => {
+                        let name = key.strip_prefix("theme.color.")?;
+                        let i = theme::SLOTS.iter().position(|&k| k == name)?;
+                        colors[i].map(|[r, g, b]| Value::Color(Color::rgb(r, g, b)))
+                    },
+                    _ => workbook_value(file, WorkbookKey::at(index)?),
+                }
             },
             Self::Sheet { ref settings, .. } if index >= 3 => settings.value(index),
             Self::Sheet {

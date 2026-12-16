@@ -70,6 +70,12 @@ properties such as `title` in a separate set in the same transaction.
 | `workbook.date1904` | Boolean. Changes the date system while keeping stored cell numbers, so displayed dates can change. |
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
 | `calc.mode` | `auto`, `manual` or `autoExceptTables` |
+| `calc.iterate` | Boolean. Enables iterative calculation. |
+| `calc.iterateCount` | Maximum iterations from 1 through 32767 |
+| `calc.iterateDelta` | Finite, non-negative convergence threshold |
+| `calc.fullPrecision` | Boolean. Set to false to calculate with displayed precision. |
+| `theme.color.accent1` through `theme.color.accent6` | Opaque RGB colour such as `#1177AA` |
+| `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
 | `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
@@ -77,8 +83,13 @@ properties such as `title` in a separate set in the same transaction.
 Workbook settings require a single direct view when views are present.
 Edits refuse ambiguous markup and shared property parts. For Strict
 workbooks, the application-properties part must already exist to set
-`extended.*` statistics. A batch dump restores these settings after
-creating the sheets.
+`extended.*` statistics. Setting the iteration count or threshold leaves
+`calc.iterate` unchanged.
+
+The eight theme slots must use direct RGB colours without transforms.
+A plain Transitional workbook with no theme dependencies can acquire its
+first theme. A batch dump restores the palette before the sheets and
+applies the workbook settings after creating all tabs.
 
 ## XLSX cell selection
 

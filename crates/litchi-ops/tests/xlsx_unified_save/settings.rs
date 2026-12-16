@@ -267,3 +267,228 @@ fn conditional_or_hidden_owners_are_refused_even_on_equal_assignments() {
         }
     }
 }
+
+const THEME: &str = "xl/theme/theme1.xml";
+const BOOK_LINKS: &str = "xl/_rels/workbook.xml.rels";
+
+fn policy() -> Props<'static> {
+    Props::new()
+        .with(Key::wire("calc.iterate"), true)
+        .with(Key::wire("calc.iterateCount"), 77)
+        .with(Key::wire("calc.iterateDelta"), "0.125")
+        .with(Key::wire("calc.fullPrecision"), false)
+        .with(Key::wire("theme.color.accent1"), "#1177AA")
+        .with(Key::wire("theme.color.accent2"), "#221133")
+        .with(Key::wire("theme.color.accent3"), "#334455")
+        .with(Key::wire("theme.color.accent4"), "#445566")
+        .with(Key::wire("theme.color.accent5"), "#556677")
+        .with(Key::wire("theme.color.accent6"), "#667788")
+        .with(Key::wire("theme.color.hlink"), "#778899")
+        .with(Key::wire("theme.color.folHlink"), "#8899AA")
+}
+
+#[test]
+fn calculation_and_theme_batch_is_exact_and_reversible() {
+    let input = modify(
+        &create(FileFormat::Xlsx).unwrap().to_bytes().unwrap(),
+        |parts| {
+            for member in [BOOK_LINKS, "[Content_Types].xml"] {
+                let xml = parts.get_mut(member).unwrap();
+                xml.insert_str(xml.rfind("</").unwrap(), "<!--preserve-->");
+            }
+        },
+    );
+    for eager in [false, true] {
+        let file = open_bytes_owner(input.clone(), eager);
+        let edit = file
+            .edit(|edit| {
+                edit.set(
+                    "/",
+                    policy()
+                        .with(Key::wire("calc.mode"), "manual")
+                        .with(Key::wire("extended.words"), 38),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = edit.file().to_bytes().unwrap();
+        for name in ["xl/styles.xml", "xl/worksheets/sheet1.xml"] {
+            assert_eq!(member(&input, name), member(&saved, name));
+        }
+        for name in [BOOK_LINKS, "[Content_Types].xml"] {
+            assert!(
+                String::from_utf8(member(&saved, name))
+                    .unwrap()
+                    .contains("<!--preserve-->")
+            );
+        }
+        let again = open_bytes_owner(saved.clone(), eager);
+        let root = again.root().unwrap();
+        let values: std::collections::BTreeMap<_, _> = root
+            .view()
+            .format()
+            .unwrap()
+            .map(|p| (p.key(), p.to_string()))
+            .collect();
+        for (key, value) in policy().iter() {
+            assert_eq!(values[key.as_str()], value.to_string());
+        }
+        assert_eq!(values["calc.mode"], "manual");
+        assert_eq!(values["extended.words"], "38");
+        assert_eq!(again.set("/", policy()).unwrap().to_bytes().unwrap(), saved);
+        let dump = again.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+        let applied = edit.patch().apply(&file).unwrap();
+        assert_eq!(applied.to_bytes().unwrap(), saved);
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(&applied)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input
+        );
+    }
+}
+
+#[test]
+fn invalid_calculation_or_theme_is_atomic() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    for (key, invalid) in [
+        ("calc.iterateCount", "0"),
+        ("calc.iterateCount", "32768"),
+        ("calc.iterateCount", "-1"),
+        ("calc.iterateDelta", "-0.001"),
+        ("calc.iterateDelta", "NaN"),
+        ("calc.iterateDelta", "inf"),
+        ("calc.iterate", "sometimes"),
+        ("calc.fullPrecision", "nope"),
+        ("theme.color.accent1", "accent2"),
+        ("theme.color.accent2", "#12345678"),
+        ("theme.color.hlink", "red+tint40"),
+        ("theme.color.folHlink", "#FFFFFF00"),
+    ] {
+        let error = file
+            .set("/", settings().with(Key::wire(key), invalid))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{key} {invalid}");
+        assert_eq!(error.property_wire(), Some(key));
+    }
+    assert_eq!(
+        file.set("/", policy().with(Key::wire("iterate"), false))
+            .unwrap_err()
+            .code(),
+        Code::InvalidArgument
+    );
+}
+
+#[test]
+fn hidden_or_duplicate_slots_and_shared_parts_block_equal_writes() {
+    let original = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/", policy())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for (part, before, replacement) in [
+        (
+            THEME,
+            "<a:accent1>",
+            "<a:accent1><a:srgbClr val='1177AA'/></a:accent1><a:accent1>",
+        ),
+        (
+            THEME,
+            "</a:theme>",
+            "<a:extLst><a:ext uri='x'><a:accent1/></a:ext></a:extLst></a:theme>",
+        ),
+        (THEME, "<a:accent1>", "<a:accent1><a:srgbClr val='1177AA'/>"),
+        (
+            THEME,
+            "<a:accent1>",
+            "<a:accent1><mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'><mc:Choice Requires='a'><a:srgbClr val='1177AA'/></mc:Choice></mc:AlternateContent>",
+        ),
+        ("xl/workbook.xml", "<calcPr", "<calcPr iterate='1'/><calcPr"),
+        (
+            "xl/workbook.xml",
+            "</workbook>",
+            "<extLst><ext uri='x'><calcPr iterate='0'/></ext></extLst></workbook>",
+        ),
+        (
+            "xl/workbook.xml",
+            "</workbook>",
+            "<extLst><ext uri='x'><other iterate='0'/></ext></extLst></workbook>",
+        ),
+        (
+            BOOK_LINKS,
+            "</Relationships>",
+            r#"<Relationship Id="another" Target="theme/theme1.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"/></Relationships>"#,
+        ),
+    ] {
+        let input = modify(&original, |parts| {
+            let xml = parts.get_mut(part).unwrap();
+            assert!(xml.contains(before));
+            *xml = xml.replacen(before, replacement, 1);
+        });
+        for eager in [false, true] {
+            let file = open_bytes_owner(input.clone(), eager);
+            assert_eq!(
+                file.set("/", policy().with(Key::wire("extended.pages"), 99))
+                    .unwrap_err()
+                    .code(),
+                Code::UnsupportedCapability,
+                "{replacement}"
+            );
+            assert_eq!(file.to_bytes().unwrap(), input);
+        }
+    }
+}
+
+#[test]
+fn dangling_or_discarded_relationship_does_not_acquire_a_new_theme() {
+    for file in [
+        create(FileFormat::Xlsx).unwrap(),
+        create(FileFormat::Xlsx)
+            .unwrap()
+            .set("/", policy())
+            .unwrap(),
+    ] {
+        for extra in [
+            "",
+            r#"<Relationship Id="other" Type="urn:r" Target="../styles.xml"/>"#,
+        ] {
+            let input = modify(&file.to_bytes().unwrap(), |parts| {
+                parts.insert("xl/worksheets/_rels/sheet1.xml.rels".into(),format!(r#"<Relationships xmlns="{PACKAGE_REL}">{extra}<Relationship Id="other" Type="urn:r" Target="../theme/theme1.xml"/></Relationships>"#));
+            });
+            for eager in [false, true] {
+                let file = open_bytes_owner(input.clone(), eager);
+                assert_eq!(
+                    file.set("/", policy()).unwrap_err().code(),
+                    Code::UnsupportedCapability
+                );
+                assert_eq!(file.to_bytes().unwrap(), input);
+            }
+        }
+    }
+}
+
+#[test]
+fn normalized_rgb_equality_keeps_source_lexical_form() {
+    let original = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/", policy())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let input = modify(&original, |parts| {
+        let theme = parts.get_mut(THEME).unwrap();
+        *theme = theme.replace("1177AA", "&#x20;1177aa  ");
+    });
+    let file = open_bytes_owner(input.clone(), false);
+    assert_eq!(file.set("/", policy()).unwrap().to_bytes().unwrap(), input);
+}

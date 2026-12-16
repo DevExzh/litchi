@@ -1281,6 +1281,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 // Workbooks: sheets, cells and row layout.
 
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
+    #[cfg(feature = "xlsx")]
+    let workbook_start = out.items.len();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1329,6 +1331,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
+        let mut theme = Props::new();
         for prop in root.view().format()? {
             let key = prop.key();
             if crate::format::xlsx::WORKBOOK_WRITE_TABLE
@@ -1352,7 +1355,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 Value::Bool(b) => PropValue::Bool(*b),
                 _ => PropValue::Text(Cow::Owned(prop.to_string())),
             };
+            if key.starts_with("theme.color.") {
+                theme.push(crate::Key::wire(key), value);
+                continue;
+            }
             settings.push(crate::Key::wire(key), value);
+        }
+        // Install a first theme before styles and cells can depend on it.
+        if !theme.is_empty() {
+            out.set("/", theme);
+            out.items[workbook_start..].rotate_right(1);
         }
         out.set("/", settings);
     }
