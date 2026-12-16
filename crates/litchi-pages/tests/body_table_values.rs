@@ -84,6 +84,34 @@ fn corpus_body_tables_take_values_or_refuse_typed() -> TestResult {
 }
 
 #[test]
+fn native_formula_result_is_read_alongside_the_expression() -> TestResult {
+    use litchi_pages::table::formula::FormulaCachedValue;
+
+    let package = Package::open(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/iwork/pages/body-table-cells-native.pages"),
+    )?;
+    let read = package.body_table_cells(0)?;
+    let position = At::from_a1("B4")?;
+    assert_eq!(
+        read.table().get(position),
+        Some(&Read::Formula("=SUM(B2:B3)".into()))
+    );
+    assert_eq!(
+        read.table().formula_cache(position),
+        Some(&FormulaCachedValue::number(5.5)?)
+    );
+    let errors = package.body_table_cells(1)?;
+    let position = At::from_a1("A2")?;
+    assert_eq!(
+        errors.table().get(position),
+        Some(&Read::Formula("=(1/0)".into()))
+    );
+    assert_eq!(errors.table().formula_cache(position), None);
+    Ok(())
+}
+
+#[test]
 fn refusals_are_typed() -> TestResult {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/iwork/pages/body-table-cells-native.pages");
@@ -147,10 +175,15 @@ fn body_table_formulas_author_and_clear() -> TestResult {
         read.table().get(At::new(2, 2)),
         Some(&Read::Formula("=(B3+1)".into()))
     );
+    assert_eq!(
+        read.table().formula_cache(At::new(2, 2)),
+        Some(&FormulaCachedValue::number(3.0)?)
+    );
     let mut edit = reopened.edit_body_table_values(BodyTableSelector::index(0))?;
     edit.set(2, 2, Value::Empty)?;
     let cleared = edit.commit()?.into_package();
     let read = cleared.body_table_cells(BodyTableSelector::index(0))?;
+    assert_eq!(read.table().formula_cache(At::new(2, 2)), None);
     assert!(!matches!(
         read.table().get(At::new(2, 2)),
         Some(Read::Formula(_))

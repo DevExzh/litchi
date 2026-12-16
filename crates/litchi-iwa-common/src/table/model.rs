@@ -3,7 +3,7 @@
 //! This module is format-independent: coordinates, values, names, headers,
 //! and bounded views contain no native archive identifiers or producer state.
 
-use super::cell::value::{FormulaCachedValue, Value};
+use super::cell::value::{FiniteF64, FormulaCachedValue, Value};
 use std::borrow::Cow;
 use std::fmt;
 
@@ -153,6 +153,30 @@ pub struct Cell {
     formula_cache: Option<FormulaCachedValue>,
 }
 
+/// An unquoted cell display, borrowing any stored text.
+///
+/// Numbers use their raw scalar spelling. Dates and durations are in seconds.
+/// This projection does not recalculate formulas or apply style formats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CellText<'a> {
+    /// Literal text, including Boolean spellings and the empty string.
+    Text(&'a str),
+    /// Numeric, date or duration scalar.
+    Number(FiniteF64),
+    /// Error message, displayed with an error prefix.
+    Error(&'a str),
+}
+
+impl fmt::Display for CellText<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => formatter.write_str(text),
+            Self::Number(value) => write!(formatter, "{}", value.get()),
+            Self::Error(message) => write!(formatter, "ERROR: {message}"),
+        }
+    }
+}
+
 impl Cell {
     /// Creates a cell record.
     #[must_use]
@@ -215,6 +239,33 @@ impl Cell {
             Value::Date(d) => Cow::Owned(date_text(d.get())),
             Value::Duration(d) => Cow::Owned(duration_text(d.get())),
             value => Cow::Owned(value.as_text()),
+        }
+    }
+
+    /// Return the unquoted display text for this cell. A formula uses its
+    /// saved result, including an empty string, or its expression if absent.
+    #[must_use]
+    pub fn display_value(&self) -> CellText<'_> {
+        use FormulaCachedValue as Cache;
+
+        match &self.value {
+            Value::Empty => CellText::Text(""),
+            Value::Text(text) => CellText::Text(text),
+            Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
+                CellText::Number(*value)
+            },
+            Value::Boolean(value) => CellText::Text(if *value { "true" } else { "false" }),
+            Value::Error(message) => CellText::Error(message),
+            Value::Formula(expression) => match &self.formula_cache {
+                None => CellText::Text(expression),
+                Some(Cache::Text(text)) => CellText::Text(text),
+                Some(Cache::Number(value) | Cache::Date(value) | Cache::Duration(value)) => {
+                    CellText::Number(*value)
+                },
+                Some(Cache::Boolean(value)) => {
+                    CellText::Text(if *value { "true" } else { "false" })
+                },
+            },
         }
     }
 

@@ -534,8 +534,10 @@ fn cells_error(error: litchi_numbers::table::cells::Error) -> crate::Error {
 // --------------------------------------------------------------------- reads
 
 /// The `type` token, typed value and display text of a stored cell value.
-fn cell_value(value: &CellValue) -> (&'static str, Option<Value<'static>>, Option<String>) {
-    match value {
+fn cell_value(
+    cell: &litchi_numbers::table::Cell,
+) -> (&'static str, Option<Value<'static>>, Option<String>) {
+    match cell.value() {
         CellValue::Empty => ("empty", None, None),
         CellValue::Text(text) => (
             "text",
@@ -550,7 +552,7 @@ fn cell_value(value: &CellValue) -> (&'static str, Option<Value<'static>>, Optio
         ),
         CellValue::Date(seconds) => number_value("date", seconds.get()),
         CellValue::Duration(seconds) => number_value("duration", seconds.get()),
-        CellValue::Formula(formula) => ("formula", None, Some(formula.clone())),
+        CellValue::Formula(_) => ("formula", None, Some(cell.display_value().to_string())),
         CellValue::Error(error) => (
             "error",
             Some(Value::Text(error.clone().into())),
@@ -874,7 +876,7 @@ impl Cells {
         path.extend_from_slice(&self.path);
         path.push(PathStep::cell(position.column(), position.row()));
         let mut item = super::tree::Item::detached(spec, path.into_boxed_slice(), slot);
-        let (kind, value, display) = cell_value(cell.value());
+        let (kind, value, display) = cell_value(cell);
         let formula = match cell.value() {
             CellValue::Formula(formula) => text(Some(formula)),
             _ => None,

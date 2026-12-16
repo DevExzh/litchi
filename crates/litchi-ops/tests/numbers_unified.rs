@@ -289,6 +289,27 @@ fn writes_formulas_through_the_formula_parser() {
 }
 
 #[test]
+fn cell_text_shows_the_stored_result_and_formula_keeps_the_expression() {
+    let file = read("formula-events-native.numbers");
+    for (address, shown) in [
+        ("C2", "6"),
+        ("C3", "北京"),
+        ("B4", "Café北京"),
+        ("C4", "48.5"),
+    ] {
+        let path = format!("/sheet[1]/table[1]/{address}");
+        let node = file.get(&path).unwrap();
+        assert_eq!(
+            node.view().text().unwrap().as_deref(),
+            Some(shown),
+            "{address}"
+        );
+        assert_eq!(prop(&file, &path, "type").as_deref(), Some("formula"));
+        assert!(prop(&file, &path, "formula").unwrap().starts_with('='));
+    }
+}
+
+#[test]
 fn writes_cached_formulas_through_the_unified_route() {
     let source = read("formula-budget-native.numbers");
     let source_bytes = source.to_bytes().expect("source bytes");

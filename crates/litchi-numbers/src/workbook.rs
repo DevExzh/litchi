@@ -12,8 +12,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
+use litchi_iwa_common::table::model::CellText;
 use thiserror::Error as ThisError;
 
+#[cfg(test)]
 use crate::cell::Value;
 use crate::limits::{LimitKind, OpenOptions, SemanticLimits};
 use crate::{Sheet, SheetSelector, TableSelector};
@@ -620,7 +622,8 @@ impl Workbook {
     ///
     /// Sheets and tables retain source order; materialized cells retain
     /// row-major order. Non-empty sheet names, table names, and cell display
-    /// values are emitted with one newline between values. Headers, missing
+    /// values are emitted with one newline between values. Formulas use their
+    /// stored results where available, otherwise the expression. Headers, missing
     /// cells, auxiliary drawings, comments, charts, templates, and source
     /// storages are outside this rooted workbook projection.
     ///
@@ -661,9 +664,8 @@ impl Workbook {
                     }
                 }
                 for cell in table.iter_cells() {
-                    let line = match cell.value() {
-                        Value::Empty => continue,
-                        Value::Text(text) | Value::Formula(text) => text.as_str(),
+                    let line = match cell.display_value() {
+                        CellText::Text(text) => text,
                         value => {
                             scratch.clear();
                             append_value_text(value, &mut scratch);
@@ -741,10 +743,7 @@ fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<usize> {
                 charge_plain_text_line(&mut length, &mut lines, table.name().len(), limit)?;
             }
             for cell in table.iter_cells() {
-                if cell.value().is_empty() {
-                    continue;
-                }
-                let value_len = value_text_len(cell.value());
+                let value_len = value_text_len(cell.display_value());
                 if value_len == 0 {
                     continue;
                 }
@@ -767,11 +766,10 @@ fn charge_plain_text_line(
     Ok(())
 }
 
-fn value_text_len(value: &Value) -> usize {
+fn value_text_len(value: CellText<'_>) -> usize {
     match value {
-        Value::Empty => 0,
-        Value::Text(value) | Value::Formula(value) => value.len(),
-        Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
+        CellText::Text(value) => value.len(),
+        CellText::Number(value) => {
             if let Some(integer) = exact_integer(value.get()) {
                 return integer.unsigned_abs().checked_ilog10().unwrap_or(0) as usize
                     + 1
@@ -781,9 +779,7 @@ fn value_text_len(value: &Value) -> usize {
             let _ = write!(&mut counter, "{}", value.get());
             counter.bytes
         },
-        Value::Boolean(true) => 4,
-        Value::Boolean(false) => 5,
-        Value::Error(value) => "ERROR: ".len().saturating_add(value.len()),
+        CellText::Error(value) => "ERROR: ".len().saturating_add(value.len()),
     }
 }
 
@@ -816,9 +812,8 @@ fn append_plain_text(sheets: &[Sheet], output: &mut String) {
                 output.push_str(table.name());
             }
             for cell in table.iter_cells() {
-                match cell.value() {
-                    Value::Empty => continue,
-                    Value::Text(text) | Value::Formula(text) if text.is_empty() => continue,
+                match cell.display_value() {
+                    CellText::Text("") => continue,
                     value => {
                         start_line(output);
                         append_value_text(value, output);
@@ -838,19 +833,17 @@ fn exact_integer(value: f64) -> Option<i64> {
         .then_some(integer)
 }
 
-fn append_value_text(value: &Value, output: &mut String) {
+fn append_value_text(value: CellText<'_>, output: &mut String) {
     match value {
-        Value::Empty => {},
-        Value::Text(value) | Value::Formula(value) => output.push_str(value),
-        Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
+        CellText::Text(value) => output.push_str(value),
+        CellText::Number(value) => {
             if let Some(integer) = exact_integer(value.get()) {
                 let _ = write!(output, "{integer}");
             } else {
                 let _ = write!(output, "{}", value.get());
             }
         },
-        Value::Boolean(value) => output.push_str(if *value { "true" } else { "false" }),
-        Value::Error(value) => {
+        CellText::Error(value) => {
             output.push_str("ERROR: ");
             output.push_str(value);
         },
@@ -1195,11 +1188,13 @@ mod tests {
             f64::MAX,
             f64::MIN_POSITIVE,
         ] {
-            let value = Value::number(number).unwrap();
+            let cell =
+                crate::table::Cell::new(crate::At::new(0, 0), Value::number(number).unwrap());
+            let value = cell.display_value();
             let mut text = String::new();
-            append_value_text(&value, &mut text);
+            append_value_text(value, &mut text);
             assert_eq!(text, number.to_string());
-            assert_eq!(text.len(), value_text_len(&value));
+            assert_eq!(text.len(), value_text_len(value));
         }
     }
 

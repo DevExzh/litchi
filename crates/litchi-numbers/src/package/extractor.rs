@@ -44,8 +44,8 @@ use litchi_iwa_protos::table_info_codec;
 use litchi_iwa_protos::tsce;
 use litchi_iwa_protos::{numbers_formula_codec, numbers_table_cell_storage_codec, tst};
 use litchi_numbers_wire::cell_value::{
-    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource, decode_cell_value,
-    formula_cache,
+    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource,
+    decode_cell_value_with_cache,
 };
 use litchi_numbers_wire::formula_envelope::{
     self as shared_formula_envelope, FormulaEnvelopeLimits,
@@ -3366,8 +3366,9 @@ impl<'a> TableDataExtractor<'a> {
         row_count: usize,
         column_count: usize,
     ) -> Result<ParsedCell> {
-        let decoded = decode_cell_value(data, &crate::cell::wire::limits_for_source(data))
-            .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
+        let (decoded, cache) =
+            decode_cell_value_with_cache(data, &crate::cell::wire::limits_for_source(data))
+                .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
         let comment_identifier = decoded.comment_identifier;
         let mut cached = None;
         let value = match decoded.value {
@@ -3404,12 +3405,7 @@ impl<'a> TableDataExtractor<'a> {
                         "Numbers formula {identifier} at cell ({row}, {column}) is invalid: {error}"
                     ))
                 })?;
-                cached = Self::decode_formula_cache(
-                    formula_cache(data, &crate::cell::wire::limits_for_source(data))
-                        .map_err(|error| map_cell_value_decode_error(error, data, row, column))?,
-                    cell_tables,
-                    projection_budget,
-                )?;
+                cached = Self::decode_formula_cache(cache, cell_tables, projection_budget)?;
                 CellValue::Formula(rendered)
             },
             ValueSource::Error(identifier) => {
@@ -3459,18 +3455,11 @@ impl<'a> TableDataExtractor<'a> {
                 retained_table_text(cell_tables.rich_text, identifier, projection_budget)?
                     .map(FormulaCachedValue::Text)
             },
-            CachedValueSource::Error(identifier) => match identifier {
-                None => Some(FormulaCachedValue::Text("FORMULA".to_owned())),
-                Some(id) => Some(
-                    compact_table_get(cell_tables.formula_errors, id)
-                        .map(|text| FormulaCachedValue::Text(text.to_owned()))
-                        .ok_or_else(|| {
-                            Error::InvalidFormat(format!(
-                                "Numbers formula error table has no entry {id}"
-                            ))
-                        })?,
-                ),
-            },
+            CachedValueSource::Error(identifier) => identifier
+                .and_then(|id| compact_table_get(cell_tables.formula_errors, id))
+                .map(|text| retain_text(text, projection_budget))
+                .transpose()?
+                .map(FormulaCachedValue::Text),
         };
         Ok(cached)
     }
