@@ -1344,3 +1344,48 @@ fn mixed_body_batches_match_individual_edits_and_restore_source() {
         assert_eq!(commit.file().text().unwrap(), reopened.text().unwrap());
     }
 }
+
+#[test]
+fn mixed_body_batches_keep_the_native_snapshot_charge_at_each_boundary() {
+    use crate::{BatchMode, EditOptions, batch, transaction::SemanticLimits};
+    let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p/>{table}<w:p/>{table}<w:sectPr/></w:body></w:document>"#
+    );
+    for commands in [
+        r#"[{"command":"remove","path":"/body/p[1]"},{"command":"remove","path":"/body/p[1]"}]"#,
+        r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"a"}},{"command":"add","parent":"/body","type":"p","props":{"text":"b"}}]"#,
+        r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"x"}},{"command":"set","path":"/body/tbl[2]/tr[1]/tc[1]","props":{"text":"y"}}]"#,
+        r#"[{"command":"set","path":"/metadata","props":{"title":"one"}},{"command":"set","path":"/metadata","props":{"title":"two"}}]"#,
+    ] {
+        let items =
+            batch::from_bytes(commands.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file =
+                crate::open_bytes_with(package(&xml, None), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            let first = file.apply(&items[0]).unwrap();
+            let second = first.file().apply(&items[1]).unwrap();
+            let charge =
+                first.diagnostics().snapshot_bytes() + second.diagnostics().snapshot_bytes();
+            let run = |budget| {
+                let limits = SemanticLimits::builder()
+                    .max_snapshot_bytes(budget)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                file.batch_with_options(
+                    &items,
+                    BatchMode::Atomic,
+                    EditOptions::new().semantic_limits(limits),
+                )
+            };
+            let commit = run(charge).unwrap();
+            assert_eq!(commit.diagnostics().commits(), 2);
+            assert_eq!(commit.diagnostics().snapshot_bytes(), charge);
+            let error = run(charge - 1).unwrap_err();
+            assert_eq!(error.code(), Code::LimitExceeded);
+            assert_eq!(error.item(), Some(1));
+        }
+    }
+}

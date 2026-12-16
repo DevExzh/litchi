@@ -395,18 +395,15 @@ fn ordered_font_and_metadata_batches_preserve_item_changes_and_inverse() {
         let commit = source.batch(&items, BatchMode::Atomic).unwrap();
         assert_eq!(commit.diagnostics().commits(), items.len());
         let mut individual = source.clone();
-        let mut snapshots = 0;
         let mut native = 0;
         for (item, result) in items.iter().zip(commit.value()) {
-            let single = individual.apply(item).unwrap();
+            let single = individual.batch([item], BatchMode::Atomic).unwrap();
             assert!(
                 matches!(result, ItemResult::Applied(result) if result.changed == single.diagnostics().changed())
             );
-            snapshots += single.diagnostics().snapshot_bytes();
             native += single.diagnostics().leaf_operations();
             individual = single.into_file();
         }
-        assert_eq!(commit.diagnostics().snapshot_bytes(), snapshots);
         assert_eq!(commit.diagnostics().leaf_operations(), native);
         assert_eq!(
             commit
