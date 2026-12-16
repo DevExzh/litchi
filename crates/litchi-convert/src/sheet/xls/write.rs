@@ -185,6 +185,21 @@ fn map_location(location: leaf::Location) -> Location {
 }
 
 fn translate_book(mut source: model::Workbook, recorder: &mut Recorder<'_>) -> Result<leaf::Book> {
+    // A missing workbook view defaults to tab zero, even when it is hidden.
+    // Both tab indices in the BIFF8 Window1 record must refer to visible tabs.
+    let visible = |sheet: &model::Sheet| sheet.visibility == model::Visibility::Visible;
+    if let Some(first) = source.sheets.iter().position(visible) {
+        if !source
+            .sheets
+            .get(source.first_visible_sheet)
+            .is_some_and(visible)
+        {
+            source.first_visible_sheet = first;
+        }
+        if !source.sheets.get(source.active_sheet).is_some_and(visible) {
+            source.active_sheet = first;
+        }
+    }
     let mut book = leaf::Book {
         sheets: Vec::with_capacity(source.sheets.len()),
         active_sheet: source.active_sheet,

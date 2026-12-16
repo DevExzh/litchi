@@ -11,6 +11,118 @@ use litchi_sheet::view::{Pane, Split, State};
 
 const FORMATS: [FileFormat; 3] = [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb];
 
+fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
+    let mut package = litchi_opc::OpcPackage::from_bytes(input, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new(path).unwrap();
+    let xml = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+    assert_eq!(xml.matches(from).count(), 1);
+    let updated = xml.replace(from, to);
+    package
+        .replace_part_payloads(vec![(uri, updated.into_bytes())])
+        .unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn xlsx_to_xls_preserves_array_results_and_expressions() {
+    // Numbers exports even a scalar IF as a one-cell array.
+    let original = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsx"
+    );
+    for expr in [
+        "IF(B2&gt;0,B2*C2,0)",
+        "IF(B2&gt;0,B2*C2,0)+0",
+        "INDEX(B2:B3,1)*C2",
+        "CHOOSE(2,B2,C2)*B2",
+        "B2:OFFSET(B2,0,0)*C2",
+    ] {
+        let input = replace_xlsx_xml(
+            original,
+            "/xl/worksheets/sheet1.xml",
+            "<f>B2*C2</f>",
+            &format!(r#"<f t="array" ref="D2">{expr}</f>"#),
+        );
+        let converted = convert(&input, FileFormat::Xls, &Options::new()).unwrap();
+        let source = book(&input, FileFormat::Xlsx);
+        let target = book(&converted.output, FileFormat::Xls);
+        let address = (1, 3);
+        // The first tab is a chart. D2 is on the following worksheet.
+        let expected = &source.sheets[1].cells[&address];
+        assert!(expected.formula.is_some());
+        assert_eq!(&target.sheets[1].cells[&address], expected, "{expr}");
+        let pkg = litchi_xls::Package::from_bytes(&converted.output).unwrap();
+        let reader = pkg.reader_ref().unwrap();
+        let position = reader.sheets()[1].parsed_worksheet_index().unwrap();
+        let sheet = reader.xls_worksheet(position).unwrap();
+        let cell = sheet.get_cell(1, 3).unwrap();
+        let range = cell.array_formula().unwrap().range();
+        assert_eq!(range.first(), range.last());
+    }
+}
+
+#[test]
+fn xlsx_to_xls_keeps_caches_without_an_unencodable_array_anchor() {
+    let input = replace_xlsx_xml(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsx"),
+        "/xl/worksheets/sheet1.xml",
+        "A4:A7*B4:B7",
+        "XFD4:XFD7*B4:B7",
+    );
+    let converted = convert(&input, FileFormat::Xls, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings()
+            .iter()
+            .any(|finding| finding.category == Category::Formulas
+                && finding.reason == Reason::CachedValueOnly
+                && finding.location
+                    == litchi_convert::Location::Cell {
+                        sheet: 0,
+                        row: 3,
+                        column: 2
+                    })
+    );
+    let source = book(&input, FileFormat::Xlsx);
+    let target = book(&converted.output, FileFormat::Xls);
+    for row in 3..=6 {
+        let result = &target.sheets[0].cells[&(row, 2)];
+        assert_eq!(result.value, source.sheets[0].cells[&(row, 2)].value);
+        assert_eq!(result.formula, None);
+    }
+}
+
+#[test]
+fn xlsx_to_xls_uses_visible_tab_indices() {
+    let hidden = include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx");
+    let implicit = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" firstSheet="1""#, "");
+    let defaults = replace_xlsx_xml(&implicit, "/xl/workbook.xml", r#" activeTab="1""#, "");
+    let scrolled = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" state="hidden""#, "");
+    for (input, first_hidden) in [
+        (hidden.as_slice(), true),
+        (implicit.as_slice(), true),
+        (defaults.as_slice(), true),
+        (scrolled.as_slice(), false),
+    ] {
+        let converted = convert(input, FileFormat::Xls, &Options::new()).unwrap();
+        let pkg = litchi_xls::Package::from_bytes(&converted.output).unwrap();
+        let reader = pkg.reader_ref().unwrap();
+        let view = reader.workbook_view().primary_window().unwrap();
+        assert_eq!(view.active_sheet_index(), 1);
+        assert_eq!(view.first_visible_sheet_index(), 1);
+        assert_eq!(
+            reader.sheets()[0].visibility() == litchi_xls::SheetVisibility::Hidden,
+            first_hidden
+        );
+        assert_eq!(
+            reader.sheets()[1].visibility(),
+            litchi_xls::SheetVisibility::Visible
+        );
+    }
+}
+
 fn assert_frozen_at_c2(pane: &Pane) {
     assert_eq!(pane.state, State::Frozen);
     assert_eq!(pane.horizontal.unwrap().get(), 2.0);

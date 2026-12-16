@@ -499,7 +499,12 @@ fn array_index_finds_the_first_containing_range_in_cell_order() {
         let mut rows: Vec<u32> = cells.iter().map(|cell| cell.row).collect();
         rows.sort_unstable();
         rows.dedup();
-        let index = ArrayIndex::new(&cells, &rows);
+        let formulas = cells
+            .iter()
+            .filter(|cell| cell.formula.is_some())
+            .map(|cell| ((cell.row, cell.column), Encoded::default()))
+            .collect();
+        let index = ArrayIndex::new(&cells, &rows, &formulas);
         assert!(index.by_row.is_some());
         for row in 0..75 {
             for column in 0..14 {

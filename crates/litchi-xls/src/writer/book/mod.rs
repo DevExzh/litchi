@@ -816,19 +816,24 @@ struct ArrayIndex {
 impl ArrayIndex {
     /// Indexes the array formula ranges of `cells` against `rows`, the
     /// sorted, deduplicated rows that will be written.
-    fn new(cells: &[impl Borrow<Cell>], rows: &[u32]) -> Self {
+    fn new(
+        cells: &[impl Borrow<Cell>],
+        rows: &[u32],
+        formulas: &HashMap<(u32, u32), Encoded>,
+    ) -> Self {
         let ranges: Vec<Range> = cells
             .iter()
             .filter_map(|cell| {
-                match cell
-                    .borrow()
-                    .formula
-                    .as_deref()
-                    .map(|formula| &formula.kind)
-                {
-                    Some(FormulaKind::Array(range)) => Some(*range),
-                    _ => None,
-                }
+                let cell = cell.borrow();
+                let FormulaKind::Array(range) = &cell.formula.as_deref()?.kind else {
+                    return None;
+                };
+                // A formula outside BIFF8's limits falls back to its cache.
+                // Its members must also keep their cached values, since
+                // there will be no Array record for a PtgExp to point at.
+                formulas
+                    .contains_key(&(cell.row, cell.column))
+                    .then_some(*range)
             })
             .collect();
         if ranges.is_empty() {
@@ -2278,10 +2283,9 @@ impl Writer<'_> {
         rows.extend(sheet.rows.keys().copied().filter(|row| *row <= MAX_ROW));
         rows.sort_unstable();
         rows.dedup();
-        // Array formula ranges, for the PtgExp of their member cells.
-        let arrays = ArrayIndex::new(cells, &rows);
         // The encoded formulas are only read here; borrow them for the sheet.
         let formulas = std::mem::take(&mut self.formulas[sheet_index]);
+        let arrays = ArrayIndex::new(cells, &rows, &formulas);
         let mut row_runs = RowRuns::new(cells);
         let mut cell_position = 0usize;
         for block in rows.chunks(32) {
