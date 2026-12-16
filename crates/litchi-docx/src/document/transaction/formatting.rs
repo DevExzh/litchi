@@ -366,6 +366,7 @@ impl Body {
 pub(crate) struct AppendLayout {
     pub(crate) offset: usize,
     ranges: super::ParagraphIndex<super::Range>,
+    tables: Arc<[super::Range]>,
     namespaces: super::ParagraphIndex<crate::namespace::NamespaceBindings>,
     len: usize,
     elements: usize,
@@ -378,22 +379,20 @@ impl AppendLayout {
         source: &super::Snapshot,
         blocks: &crate::Blocks,
     ) -> Result<Option<Self>> {
-        if !blocks.has_direct_paragraph_layout(source) || !source.paragraph_body {
+        if !blocks.has_direct_paragraph_axis(source) {
             return Ok(None);
         }
         let body = body_of_snapshot(source)?;
         let Some(prefix) = body.prefix else {
             return Ok(None);
         };
-        if source.paragraph_count() == 0
-            || !source.tables.is_empty()
-            || !source.block_controls.is_empty()
-        {
+        if source.paragraph_count() == 0 || !source.block_controls.is_empty() {
             return Ok(None);
         }
         Ok(Some(Self {
             offset: source.body_content_end(),
             ranges: source.paragraphs.clone(),
+            tables: source.tables.clone(),
             namespaces: source.paragraph_namespaces.clone(),
             len: source.xml_bytes().len(),
             elements: source.elements,
@@ -427,9 +426,9 @@ impl AppendLayout {
             },
             paragraphs: self.ranges.clone(),
             paragraph_namespaces: self.namespaces.clone(),
-            tables: Arc::default(),
+            tables: self.tables.clone(),
             block_controls: Arc::default(),
-            paragraph_body: true,
+            paragraph_body: self.tables.is_empty(),
             elements: self.elements,
             content_end: u32::try_from(self.offset).map_err(|_| Error::SemanticPrecondition)?,
             conformance: self.conformance,
@@ -2664,38 +2663,39 @@ fn body_of_snapshot(snapshot: &super::Snapshot) -> Result<Body> {
             },
         });
     }
-    let mut known = Vec::with_capacity(
-        snapshot.paragraphs.len() + snapshot.tables.len() + snapshot.block_controls.len(),
+    // The native axes are already in source order. Merge their heads
+    // and scan only gaps for unknown children, without a second full
+    // child vector or a comparison sort on each structural edit.
+    let mut children = Vec::with_capacity(
+        snapshot.paragraphs.len() + snapshot.tables.len() + snapshot.block_controls.len() + 1,
     );
-    for (index, range) in snapshot.paragraphs.iter().enumerate() {
-        let start = to_usize(range.start)?;
-        known.push(BodyChild {
-            start,
-            end: start + to_usize(range.length)?,
-            kind: ChildKind::Paragraph(index),
-        });
-    }
-    let families: [(&[super::Range], fn(usize) -> ChildKind); 2] = [
-        (&snapshot.tables, ChildKind::Table),
-        (&snapshot.block_controls, ChildKind::ContentControl),
-    ];
-    for (ranges, kind) in families {
-        for (index, range) in ranges.iter().enumerate() {
-            let start = to_usize(range.start)?;
-            known.push(BodyChild {
-                start,
-                end: start + to_usize(range.length)?,
-                kind: kind(index),
-            });
-        }
-    }
-    known.sort_unstable_by_key(|child| child.start);
-    let mut children = Vec::with_capacity(known.len() + 1);
     let mut cursor = content_start;
-    for child in known {
-        gap_children(xml, cursor, child.start, &mut children)?;
-        cursor = child.end;
-        children.push(child);
+    let mut paragraphs = snapshot.paragraphs.iter().enumerate().peekable();
+    let mut tables = snapshot.tables.iter().enumerate().peekable();
+    let mut controls = snapshot.block_controls.iter().enumerate().peekable();
+    loop {
+        let p = paragraphs.peek().map_or(u32::MAX, |(_, range)| range.start);
+        let t = tables.peek().map_or(u32::MAX, |(_, range)| range.start);
+        let c = controls.peek().map_or(u32::MAX, |(_, range)| range.start);
+        let (kind, range) = if p < t && p < c {
+            let (i, range) = paragraphs.next().expect("paragraph head");
+            (ChildKind::Paragraph(i), range)
+        } else if t < c {
+            let (i, range) = tables.next().expect("table head");
+            (ChildKind::Table(i), range)
+        } else if let Some((i, range)) = controls.next() {
+            (ChildKind::ContentControl(i), range)
+        } else {
+            break;
+        };
+        let start = to_usize(range.start)?;
+        gap_children(xml, cursor, start, &mut children)?;
+        cursor = start + to_usize(range.length)?;
+        children.push(BodyChild {
+            start,
+            end: cursor,
+            kind,
+        });
     }
     gap_children(xml, cursor, content_end, &mut children)?;
     let section = section_child.map(|child| {

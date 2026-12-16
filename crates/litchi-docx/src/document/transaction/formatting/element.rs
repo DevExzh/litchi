@@ -929,12 +929,25 @@ impl Edit {
         }
         ensure_utf8(after)?;
         let replacement_text_bytes = self.checked_text_total(after.len())?;
-        let candidate = self.projected_with_xml(replace_range(
+        let xml = replace_range(
             self.projected.xml_bytes(),
             located.start,
             located.end,
             after,
-        )?)?;
+        )?;
+        self.admit_snapshot_xml(xml.len())?;
+        let layout = match path.steps() {
+            [
+                ElementStep::Table(table),
+                ElementStep::Row(_),
+                ElementStep::Cell(_),
+            ] => self.projected.resized_table(*table, &xml)?,
+            _ => None,
+        };
+        let candidate = match layout {
+            Some(layout) => self.projected.with_spliced_layout(xml, layout),
+            None => self.projected.with_rewritten_xml(xml)?,
+        };
         let readback = locate(&candidate, path.steps())?;
         if candidate.xml_bytes().get(readback.start..readback.end) != Some(after.as_slice()) {
             return Err(invalid("element replacement failed exact readback"));

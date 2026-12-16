@@ -1,7 +1,7 @@
-//! Reuse the native paragraph spans for an already indexed, paragraph-only body.
+//! Reuse native spans for an indexed body of direct paragraphs and tables.
 
 use super::{BlockEntry, BlockIndex, BlockKind, Blocks, Element, Index, NamespaceBindings};
-use crate::document::{Operation, Patch, Snapshot};
+use crate::document::{ElementStep, Operation, Patch, Snapshot};
 use litchi_core::Position;
 use litchi_ooxml_common::mce::mentions_namespace;
 use std::sync::{Arc, OnceLock};
@@ -9,25 +9,60 @@ use std::sync::{Arc, OnceLock};
 pub(super) struct ParagraphBody {
     pub(super) ranges:
         crate::document::transaction::ParagraphIndex<crate::document::transaction::Range>,
+    pub(super) tables: Arc<[crate::document::transaction::Range]>,
+    table_positions: OnceLock<Box<[usize]>>,
     pub(super) scope: NamespaceBindings,
     pub(super) section: Option<BlockEntry>,
     pub(super) para_ids: OnceLock<Box<[(u32, u32)]>>,
 }
 
 impl ParagraphBody {
+    // Only an actual navigation of this edit needs child positions.
+    // Merge the sorted native axes once, retaining one number per table.
+    pub(super) fn table_positions(&self) -> &[usize] {
+        if self.tables.is_empty() {
+            return &[];
+        }
+        self.table_positions.get_or_init(|| {
+            let mut paragraphs = self.ranges.iter().peekable();
+            let mut before = 0;
+            self.tables
+                .iter()
+                .enumerate()
+                .map(|(ordinal, table)| {
+                    while paragraphs.next_if(|p| p.start < table.start).is_some() {
+                        before += 1;
+                    }
+                    before + ordinal
+                })
+                .collect()
+        })
+    }
+
     pub(super) fn get(&self, index: usize) -> Option<BlockEntry> {
-        if index == self.ranges.len() {
+        if index == self.ranges.len() + self.tables.len() {
             return self.section.clone();
         }
-        let range = self.ranges.get(index)?;
-        let ordinal = u32::try_from(index).ok()?;
+        let positions = self.table_positions();
+        let tables_before = positions.partition_point(|&at| at < index);
+        let (range, ordinal, element) = if positions.get(tables_before) == Some(&index) {
+            (
+                self.tables.get(tables_before)?,
+                tables_before,
+                Element::Table,
+            )
+        } else {
+            let ordinal = index.checked_sub(tables_before)?;
+            (self.ranges.get(ordinal)?, ordinal, Element::Paragraph)
+        };
+        let ordinal = u32::try_from(ordinal).ok()?;
         Some(BlockEntry {
             start: range.start,
             length: range.length,
             ordinal,
             direct: ordinal,
-            kind: BlockKind::Paragraph,
-            element: Element::Paragraph,
+            kind: element.default_kind(),
+            element,
             wrapped: false,
             namespaces: Arc::clone(&self.scope),
         })
@@ -41,6 +76,14 @@ impl Blocks {
     /// refer to the native paragraph axis after insertion, removal or movement.
     #[must_use]
     pub fn has_direct_paragraph_layout(&self, source: &Snapshot) -> bool {
+        source.paragraph_body && self.has_direct_paragraph_axis(source)
+    }
+
+    /// Whether visible paragraph ordinals agree with the native direct
+    /// paragraph positions, allowing intervening tables. Body child offsets
+    /// (for example a move destination) need not be paragraph positions.
+    #[must_use]
+    pub fn has_direct_paragraph_axis(&self, source: &Snapshot) -> bool {
         if !std::ptr::eq(self.source.as_slice(), source.xml_bytes())
             && self.source.as_slice() != source.xml_bytes()
         {
@@ -69,7 +112,31 @@ impl Blocks {
             Index::Paragraphs(body) => (&body.scope, body.section.as_ref()),
         };
         for operation in patch.operations() {
+            let mut expected = BlockKind::Paragraph;
             let fragment = match operation {
+                Operation::ReplaceElement { path, .. } if patch.operations().len() == 1 => {
+                    let [
+                        ElementStep::Table(table),
+                        ElementStep::Row(_),
+                        ElementStep::Cell(_),
+                    ] = path.steps()
+                    else {
+                        return None;
+                    };
+                    let old = source.tables.get(table.get())?;
+                    let new = target.tables.get(table.get())?;
+                    if old.start != new.start
+                        || source.table_count() != target.table_count()
+                        || source.xml_bytes()[..old.start as usize]
+                            != target.xml_bytes()[..new.start as usize]
+                        || source.xml_bytes()[(old.start + old.length) as usize..]
+                            != target.xml_bytes()[(new.start + new.length) as usize..]
+                    {
+                        return None;
+                    }
+                    expected = BlockKind::Table;
+                    super::range_bytes(target.xml_bytes(), new.start, new.length)
+                },
                 Operation::InsertParagraphFragment { xml, .. } => xml.as_slice(),
                 Operation::RemoveParagraphFragment { .. } => continue,
                 Operation::ReplaceParagraphText { position, .. } => {
@@ -95,7 +162,7 @@ impl Blocks {
             // or local scope goes through the projection and full index.
             if fragment.windows(5).any(|bytes| bytes == b"xmlns")
                 || mentions_namespace(fragment)
-                || !is_ordinary_paragraph(fragment, scope)
+                || !has_kind(fragment, scope, expected)
             {
                 return None;
             }
@@ -114,6 +181,8 @@ impl Blocks {
             source: target.shared_xml().ok()?,
             index: Index::Paragraphs(Arc::new(ParagraphBody {
                 ranges: target.paragraphs.clone(),
+                tables: target.tables.clone(),
+                table_positions: OnceLock::new(),
                 scope: Arc::clone(scope),
                 section,
                 para_ids: OnceLock::new(),
@@ -130,7 +199,7 @@ fn classify_source<'a>(
     index: &'a BlockIndex,
     source: &Snapshot,
 ) -> Option<(&'a NamespaceBindings, Option<&'a BlockEntry>)> {
-    if !source.paragraph_body
+    if (!source.paragraph_body && source.tables.is_empty())
         || !index.positions.is_preserved()
         || mentions_namespace(source.xml_bytes())
         || source.xml_bytes().starts_with(b"\xef\xbb\xbf")
@@ -138,8 +207,8 @@ fn classify_source<'a>(
         return None;
     }
     let scope = &index.entries.first()?.namespaces;
-    let count = source.paragraph_count();
-    let (paragraphs, sections) = index.entries.split_at_checked(count)?;
+    let count = source.paragraph_count() + source.table_count();
+    let (children, sections) = index.entries.split_at_checked(count)?;
     let section = match sections {
         [] => None,
         [section]
@@ -152,17 +221,27 @@ fn classify_source<'a>(
         },
         _ => return None,
     };
-    for (i, entry) in paragraphs.iter().enumerate() {
-        if entry.kind != BlockKind::Paragraph
-            || entry.wrapped
-            || entry.direct as usize != i
-            || &entry.namespaces != scope
-            || source.paragraph_span(Position::new(i)) != Some((entry.start, entry.length))
+    for entry in children {
+        if entry.wrapped
+            || entry.direct != entry.ordinal
+            || (!Arc::ptr_eq(&entry.namespaces, scope) && &entry.namespaces != scope)
         {
             return None;
         }
+        let ordinal = entry.ordinal as usize;
+        let span = match entry.kind {
+            BlockKind::Paragraph => source.paragraph_span(Position::new(ordinal))?,
+            BlockKind::Table => {
+                let range = source.tables.get(ordinal)?;
+                (range.start, range.length)
+            },
+            _ => return None,
+        };
+        if span != (entry.start, entry.length) {
+            return None;
+        }
     }
-    let first = paragraphs.first()?;
+    let first = children.first()?;
     let first = super::range_bytes(source.xml_bytes(), first.start, first.length);
     let mut reader = quick_xml::Reader::from_reader(first);
     let root = match reader.read_event().ok()? {
@@ -179,7 +258,7 @@ fn classify_source<'a>(
 /// Scan just the changed fragment at its actual body depth with the original
 /// namespace bindings. This runs the same XML, depth, attribute, character
 /// and math-only classification checks as the full visible index.
-fn is_ordinary_paragraph(fragment: &[u8], scope: &NamespaceBindings) -> bool {
+fn has_kind(fragment: &[u8], scope: &NamespaceBindings, expected: BlockKind) -> bool {
     let Some((prefix, _)) = scope.iter().find(|(_, value)| {
         matches!(
             value.as_slice(),
@@ -211,6 +290,14 @@ fn is_ordinary_paragraph(fragment: &[u8], scope: &NamespaceBindings) -> bool {
     xml.extend_from_slice(fragment);
     tag(&mut xml, b"</", b"body");
     tag(&mut xml, b"</", b"document");
-    super::scan::index(&xml, 0, scope, super::ContainerRoot::Document, crate::parts::memo::RawPositions::Preserved)
-        .is_ok_and(|index| matches!(&*index.entries, [entry] if !entry.wrapped && entry.kind == BlockKind::Paragraph))
+    super::scan::index(
+        &xml,
+        0,
+        scope,
+        super::ContainerRoot::Document,
+        crate::parts::memo::RawPositions::Preserved,
+    )
+    .is_ok_and(
+        |index| matches!(&*index.entries, [entry] if !entry.wrapped && entry.kind == expected),
+    )
 }

@@ -445,7 +445,7 @@ pub(crate) fn publish(
     original: usize,
     limits: &litchi_opc::SourceLimits,
     validated_original: bool,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, bool)> {
     if validated_original
         && xml.len() > 16 * 1024
         && let Some(body) = plain_body(xml, original)
@@ -454,7 +454,7 @@ pub(crate) fn publish(
         let changed = rewrite(&envelope, count, values, original, limits)?;
         let start =
             content_start(&changed).ok_or_else(|| invalid("invalid edited shared-string root"))?;
-        check_values(&changed, &values[original..])?;
+        let clean = check_values(&changed, &values[original..])?;
         let length = changed.len().saturating_add(body.len());
         crate::raw::check_source_bytes(length, limits)?;
         let mut published = Vec::new();
@@ -471,23 +471,25 @@ pub(crate) fn publish(
             std::borrow::Cow::Owned(_)
         ) {
             check_values(&published, values)?;
+            return Ok((published, false));
         }
-        return Ok(published);
+        // Only this exact plain prefix and independently checked suffix
+        // prove both the decoded values and the simple-item lookup.
+        return Ok((published, clean));
     }
     let published = rewrite(xml, count, values, original, limits)?;
     check_values(&published, values)?;
-    Ok(published)
+    Ok((published, false))
 }
 
-fn check_values(xml: &[u8], expected: &[Text]) -> Result<()> {
-    if super::parse_repairing(xml, &mut crate::leniency::ToleranceReport::default())?.as_ref()
-        != expected
-    {
+fn check_values(xml: &[u8], expected: &[Text]) -> Result<bool> {
+    let mut report = crate::leniency::ToleranceReport::default();
+    if super::parse_repairing(xml, &mut report)?.as_ref() != expected {
         return Err(invalid(
             "shared-string table failed edited value verification",
         ));
     }
-    Ok(())
+    Ok(report.is_clean())
 }
 
 fn content_start(xml: &[u8]) -> Option<usize> {
@@ -702,10 +704,10 @@ mod tests {
         values.push(Text::new(" 雪 & _x0041_ "));
         let limits = litchi_opc::SourceLimits::default();
         assert!(plain_body(input.as_bytes(), 4200).is_some());
-        let expected = publish(input.as_bytes(), 4300, &values, 4200, &limits, false).unwrap();
+        let (expected, _) = publish(input.as_bytes(), 4300, &values, 4200, &limits, false).unwrap();
         assert_eq!(
             publish(input.as_bytes(), 4300, &values, 4200, &limits, true).unwrap(),
-            expected
+            (expected.clone(), true)
         );
         assert_eq!(super::super::parse(&expected).unwrap().as_ref(), values);
         for unknown in ["<extLst/>", "<si><r><t>other</t></r></si>"] {

@@ -3271,8 +3271,10 @@ pub(crate) mod coalesce {
                     return Ok(None);
                 }
                 let assignments = admit_properties_with_limits(props, limits)?;
-                // Formatting changes and empty property sets have their own
-                // native semantics and therefore close this payload-only run.
+                // Finish each font edit in submission order. The style
+                // resolver applies the default XF even to absent cells.
+                // Only its published patch establishes the item's change
+                // bit, native operation count and any stylesheet limit.
                 if assignments.bold.is_some()
                     || assignments.italic.is_some()
                     || assignments.strike.is_some()
