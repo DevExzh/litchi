@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{ControlWord, Error, Group, Source, Splice, Token, escape_with_skip};
+use super::{ControlWord, Error, Group, MarkScope, Source, Splice, Token, escape_with_skip};
 use crate::parser::control_symbol_text;
 
 /// Keep all controls surrounding the name, even when a producer switches
@@ -187,7 +187,12 @@ impl<'a> Markers<'a> {
         let mut groups = source
             .groups
             .iter()
-            .filter(|g| matches!(g.word.as_slice(), b"bkmkstart" | b"bkmkend") && g.visible())
+            .filter(|g| {
+                matches!(g.word.as_slice(), b"bkmkstart" | b"bkmkend")
+                    && (g.visible()
+                        || (g.starred
+                            && matches!(g.scope, MarkScope::Unprojected | MarkScope::FieldResult)))
+            })
             .peekable();
         // An unrecognized selector in a skipped destination cannot
         // invalidate the enclosing story. Require a known encoding only
@@ -225,7 +230,11 @@ impl<'a> Markers<'a> {
         bookmark: usize,
         replacement: Option<&'a str>,
     ) -> Result<(&'a Group, Option<&'a Group>), Error> {
-        let mut starts = self.0.iter().enumerate().filter(|(_, m)| m.start());
+        let mut starts = self
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.start() && m.group.visible());
         let mut selected = None;
         for (i, entry) in package.model().bookmarks().bookmarks().iter().enumerate() {
             let (index, marker) = starts.next().ok_or_else(uncertain)?;
@@ -248,6 +257,17 @@ impl<'a> Markers<'a> {
         for (i, marker) in self.0.iter().enumerate() {
             let matches = marker.name.document == target.name.document
                 || marker.name.formatted == target.name.formatted;
+            let renamed = replacement
+                .is_some_and(|name| name == marker.name.document || name == marker.name.formatted);
+            if !marker.group.visible() {
+                // Never edit these groups. An intervening marker in a
+                // displayed result or a known destination can close the
+                // range in another reader before the native endpoint.
+                if i > at && end.is_none() && (matches || renamed) {
+                    return Err(uncertain());
+                }
+                continue;
+            }
             if marker.start() {
                 if matches {
                     if marker.name != target.name {
@@ -269,14 +289,21 @@ impl<'a> Markers<'a> {
                 *count -= 1;
             } else if i > at {
                 unmatched = true;
-                if replacement.is_some_and(|name| {
-                    name == marker.name.document || name == marker.name.formatted
-                }) {
+                if renamed {
                     return Err(uncertain());
                 }
             }
         }
-        if end.is_none() && unmatched {
+        // Preserve genuine implicit EOF ranges (for example Word form
+        // bookmarks), but never rely on a synthesized end when there is
+        // an unexplained physical end after the start.
+        if end.is_none()
+            && (unmatched
+                || source
+                    .groups
+                    .iter()
+                    .any(|g| g.open > target.group.open && g.word == b"bkmkend" && !g.visible()))
+        {
             return Err(uncertain());
         }
         let mut select = |i: usize| -> Result<&'a Group, Error> {

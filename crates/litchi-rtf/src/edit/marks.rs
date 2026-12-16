@@ -563,19 +563,30 @@ enum MarkScope {
     Body,
     Story,
     Instruction,
+    FieldResult,
+    // Writer can consume bookmark ends in these destinations even though
+    // the native bookmark model never pairs them with body starts.
+    Unprojected,
     Hidden,
 }
 
 impl Group {
     fn child_scope(&self, owner: Option<&Group>, previous: Option<&Token<'_>>) -> MarkScope {
-        use MarkScope::{Body, Hidden, Instruction, Story};
+        use MarkScope::{Body, FieldResult, Hidden, Instruction, Story, Unprojected};
         if self.scope == Hidden {
             return Hidden;
         }
         let in_field = owner.is_some_and(|group| !group.starred && group.word == b"field");
         match self.word.as_slice() {
             b"fldinst" if in_field && self.scope == Body => Instruction,
+            b"fldrslt" if in_field && matches!(self.scope, Body | FieldResult) => FieldResult,
             b"fldrslt" if in_field => Story,
+            b"info" | b"pict" | b"object" | b"generator" | b"fldinst" | b"fldrslt" | b"shppict"
+            | b"shpinst"
+                if self.scope == Body =>
+            {
+                Unprojected
+            },
             b"ud" if owner.is_some_and(|group| group.word == b"upr") => self.scope,
             _ if self.starred => Hidden,
             // The first group of upr is only the ANSI fallback.
@@ -603,7 +614,13 @@ impl Group {
             b"bkmkstart" | b"bkmkend" => {
                 self.starred && matches!(self.scope, MarkScope::Body | MarkScope::Instruction)
             },
-            b"field" => !self.starred && matches!(self.scope, MarkScope::Body | MarkScope::Story),
+            b"field" => {
+                !self.starred
+                    && matches!(
+                        self.scope,
+                        MarkScope::Body | MarkScope::Story | MarkScope::FieldResult
+                    )
+            },
             _ => self.scope != MarkScope::Hidden,
         }
     }

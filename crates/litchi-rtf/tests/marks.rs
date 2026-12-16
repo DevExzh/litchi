@@ -608,7 +608,7 @@ fn field_destinations_are_only_visible_under_their_owner() {
     let field = r"{\field{\*\fldinst PAGE}{\fldrslt Label}}";
     let fake = r"{\field{\*\fldinst \u80?AGE}{\fldrslt Hidden}}";
     for destination in [r"\*\fldinst", r"\*\fldrslt", r"\info", r"\pict"] {
-        let ignored = format!(r"{{{destination}{fake}{{\*\bkmkend \u80?AGE}}}}");
+        let ignored = format!(r"{{{destination}{fake}{{\*\vendor{{\*\bkmkend \u80?AGE}}}}}}");
         let input = format!(
             r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{ignored}B{{\*\bkmkend PAGE}}Y{field}\par}}"
         );
@@ -807,5 +807,47 @@ fn encoding_selectors_in_an_opaque_sibling_do_not_change_bookmark_matching() {
                 r"{{\rtf1\ansi\ansicpg1252\pard A{{\*\bkmkstart Next}}B{vendor}C{{\*\bkmkend Next}}}}"
             )
         );
+    }
+}
+
+#[test]
+fn a_competing_bookmark_endpoint_in_an_imported_destination_is_ambiguous() {
+    for wrapper in [
+        r"{\info{\title @}}",
+        r"{\object\objemb{\*\objdata 00}{\result @}}",
+        r"{\*\shpinst @}",
+        r"{\field{\*\fldinst PAGE}{\fldrslt @}}",
+        r"{\*\fldinst @}",
+        r"{\pict @}",
+    ] {
+        let other = wrapper.replace('@', r"{\*\bkmkend M\u97?rk}");
+        let input =
+            format!(r"{{\rtf1\ansi\pard A{{\*\bkmkstart Mark}}B{other}C{{\*\bkmkend Mark}}D\par}}");
+        let package = Package::parse(&input).unwrap();
+        let mut edit = package.edit();
+        edit.rename_bookmark(0, "Fresh").unwrap();
+        assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{wrapper}");
+        assert_eq!(bytes(&package), input);
+    }
+}
+
+#[test]
+fn an_implicit_form_bookmark_end_cannot_mask_an_unaccounted_marker() {
+    for (suffix, implicit) in [
+        (r"{\*\bkmkstart Other}Y{\*\bkmkend Other}", true),
+        (r"{\*\vendor{\*\bkmkend Name}}", false),
+    ] {
+        let input = format!(r"{{\rtf1\ansi\pard A{{\*\bkmkstart Name}}B{suffix}}}");
+        let package = Package::parse(&input).unwrap();
+        let mut edit = package.edit();
+        edit.rename_bookmark(0, "Fresh").unwrap();
+        if implicit {
+            assert_eq!(
+                bytes(edit.commit().unwrap().package()),
+                input.replace("Name", "Fresh")
+            );
+        } else {
+            assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+        }
     }
 }
