@@ -100,7 +100,7 @@ impl KnownPrefixes {
 /// Retain only slices of the original input, never a caller's read buffer.
 #[derive(Clone)]
 struct OrdinaryAttributes<'a> {
-    source: &'a [u8],
+    source: &'a str,
     entries: [(&'a [u8], usize); 16],
 }
 
@@ -113,7 +113,7 @@ impl std::fmt::Debug for OrdinaryAttributes<'_> {
 impl<'a> OrdinaryAttributes<'a> {
     fn new(source: &'a str) -> Self {
         Self {
-            source: source.strip_prefix('\u{feff}').unwrap_or(source).as_bytes(),
+            source,
             entries: [(&[], 0); 16],
         }
     }
@@ -127,9 +127,10 @@ impl<'a> OrdinaryAttributes<'a> {
     fn remember(&mut self, raw: &[u8], end: u64, empty: bool, count: usize) {
         // The position is after '>' or '/>'. A lexical mismatch (e.g. a
         // different input origin) simply leaves the entry unpopulated.
-        let end = (end as usize).saturating_sub(if empty { 2 } else { 1 });
-        let start = end.saturating_sub(raw.len());
-        if let Some(source) = self.source.get(start..end)
+        if let Ok(position) = super::xml_offsets::XmlOffsets::new(self.source).position(end)
+            && let Some(end) = position.checked_sub(if empty { 2 } else { 1 })
+            && let Some(start) = end.checked_sub(raw.len())
+            && let Some(source) = self.source.get(start..end).map(str::as_bytes)
             && (std::ptr::eq(source, raw) || source == raw)
         {
             self.entries[Self::slot(raw)] = (source, count);
