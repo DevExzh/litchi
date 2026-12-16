@@ -399,6 +399,9 @@ impl TableCell {
 
     /// Get the text content of the cell
     pub fn text(&self) -> Result<String> {
+        if self.element.flattened_cell {
+            return try_owned_string(self.element.text(), "ODT nested cell text");
+        }
         let text = self.element.try_get_text_recursive()?;
         let trimmed = text.trim();
         if trimmed.len() == text.len() {

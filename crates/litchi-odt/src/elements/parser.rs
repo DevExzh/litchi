@@ -133,8 +133,7 @@ impl Parser {
         let mut element_stack: Vec<(String, super::element::Element)> = Vec::new();
         // Depth tracking to avoid parsing nested elements when inside a parent element
         let mut table_depth = 0;
-        let mut nested_cell = false;
-        let mut nested_spaces = 0usize;
+        let mut cell = CellProjection::default();
         let mut list_depth = 0;
         let mut expanded = 0usize;
         let mut document_depth = 0usize;
@@ -203,14 +202,19 @@ impl Parser {
                                         "ODT display labels",
                                     )?;
                                 } else {
-                                    // The cell's flat text joins child elements.
-                                    // Keep adjacent list items on separate lines.
-                                    cell_label = Some(format!("\n{}", label.prefix()));
+                                    cell_label = Some(label.prefix());
                                 }
                             }
                         }
                         if matches!(tag_name.as_str(), "text:p" | "text:h") {
                             block += 1;
+                        }
+                    }
+                    if flatten_nested_tables && table_depth > 0 {
+                        if table_depth == 1 && tag_name == "table:table-cell" {
+                            cell.begin(document_depth);
+                        } else if cell.depth != 0 {
+                            cell.start(&reader, e, &tag_name, cell_label.as_deref())?;
                         }
                     }
                     let stack_len = element_stack.len();
@@ -275,7 +279,6 @@ impl Parser {
                         },
                         "table:table" => {
                             table_depth += 1;
-                            nested_cell = flatten_nested_tables;
                         },
                         "text:list" if list_depth == 0 && table_depth == 0 => {
                             // Start a list outside of tables
@@ -311,51 +314,14 @@ impl Parser {
                                 append_text_control(&reader, &tag_name, e, element)?;
                             }
                         },
-                        // Markdown has one cell for the whole nested table.
-                        // Project its blocks directly into that cell in input
-                        // order. Rows and cells at deeper levels are layout.
-                        _ if nested_cell && table_depth > 1 => {
-                            if matches!(tag_name.as_str(), "text:p" | "text:h") {
-                                let mut element = super::element::Element::try_new(&tag_name)?;
-                                if let Some(prefix) = cell_label {
-                                    element.set_text_owned(prefix);
-                                }
-                                try_push(
-                                    &mut element_stack,
-                                    (tag_name, element),
-                                    "ODT nested table paragraph",
-                                )?;
-                            } else if let Some((tag, element)) = element_stack.last_mut()
-                                && matches!(tag.as_str(), "text:p" | "text:h")
-                            {
-                                // Nested cells used to ignore space controls.
-                                // Keep that fallback for invalid or excessive
-                                // counts and bound expansion over all cells.
-                                if tag_name == "text:s" {
-                                    if let Ok(count) = super::text::text_space_count(&reader, e) {
-                                        let count = count.unwrap_or(1);
-                                        if count <= 1_000_000
-                                            && count <= super::text::MAX_TEXT_BYTES - nested_spaces
-                                        {
-                                            nested_spaces += count;
-                                            element.try_append_spaces(
-                                                count,
-                                                "ODT nested cell spaces",
-                                            )?;
-                                        }
-                                    }
-                                } else {
-                                    append_text_control(&reader, &tag_name, e, element)?;
-                                }
-                            }
-                        },
                         // Handle nested elements within tracked elements
                         _ if !element_stack.is_empty() && table_depth <= 1 && list_depth <= 1 => {
                             let mut element = super::element::Element::try_new(&tag_name)?;
 
                             copy_attributes(&reader, e, &mut element)?;
                             if let Some(prefix) = cell_label {
-                                element.set_text_owned(prefix);
+                                // Ordinary cells still join their child elements.
+                                element.set_text_owned(format!("\n{prefix}"));
                             }
                             try_push(
                                 &mut element_stack,
@@ -387,7 +353,12 @@ impl Parser {
                         let layout = foreign.last() == Some(&true)
                             && text.bytes().all(|byte| byte.is_ascii_whitespace());
                         if !layout {
-                            element.try_append_text(&text, "ODT ordered-element text")?;
+                            if cell.paragraph_depth != 0 {
+                                cell.append(&text)?;
+                            }
+                            if table_depth <= 1 || !flatten_nested_tables {
+                                element.try_append_text(&text, "ODT ordered-element text")?;
+                            }
                         }
                     }
                 },
@@ -398,13 +369,23 @@ impl Parser {
                             .map_err(|error| {
                                 Error::InvalidFormat(format!("invalid ODF element CDATA: {error}"))
                             })?;
-                        element.try_append_text(&text, "ODT ordered-element CDATA")?;
+                        if cell.paragraph_depth != 0 {
+                            cell.append(&text)?;
+                        }
+                        if table_depth <= 1 || !flatten_nested_tables {
+                            element.try_append_text(&text, "ODT ordered-element CDATA")?;
+                        }
                     }
                 },
                 Event::GeneralRef(ref reference) if citation_depth == 0 => {
                     if let Some((_, element)) = element_stack.last_mut() {
                         let text = decode_reference(reference)?;
-                        element.try_append_text(&text, "ODT ordered-element reference")?;
+                        if cell.paragraph_depth != 0 {
+                            cell.append(&text)?;
+                        }
+                        if table_depth <= 1 || !flatten_nested_tables {
+                            element.try_append_text(&text, "ODT ordered-element reference")?;
+                        }
                     }
                 },
                 Event::End(ref e) => {
@@ -426,6 +407,11 @@ impl Parser {
                         e.local_name().as_ref(),
                         e.name().as_ref(),
                     )?;
+
+                    if cell.paragraph_depth != 0 && matches!(tag_name.as_str(), "text:p" | "text:h")
+                    {
+                        cell.paragraph_depth -= 1;
+                    }
 
                     match tag_name.as_str() {
                         "text:list" | "text:numbered-paragraph" if display.is_some() => {
@@ -489,7 +475,6 @@ impl Parser {
                             fill_slot(&mut elements, &mut slots, block)?;
                         },
                         "table:table" if table_depth == 1 => {
-                            nested_cell = false;
                             // Complete a top-level table
                             table_depth -= 1;
                             let (tag, element) = element_stack.pop().ok_or_else(|| {
@@ -536,10 +521,10 @@ impl Parser {
                                             "ODF element parser lost a nested element".to_string(),
                                         )
                                     })?;
-                                if nested_cell && table_depth == 1 && tag_name == "table:table-cell"
+                                if cell.depth == document_depth + 1
+                                    && tag_name == "table:table-cell"
                                 {
-                                    flatten_cell(&mut child_element)?;
-                                    nested_cell = false;
+                                    cell.finish(&mut child_element)?;
                                 }
                                 if let Some((_, parent_element)) = element_stack.last_mut() {
                                     parent_element.try_add_child(
@@ -625,45 +610,104 @@ impl Parser {
     }
 }
 
-// Insert paragraph boundaries on both sides of a nested table, including
-// unnumbered headers and surrounding cell paragraphs. Walk through list
-// items without retaining a nested table tree in the display projection.
-fn flatten_cell(cell: &mut super::element::Element) -> Result<()> {
-    let mut text = String::new();
-    let mut pending = Vec::new();
-    try_push(
-        &mut pending,
-        cell.get_children().iter(),
-        "ODT cell traversal",
-    )?;
-    while let Some(children) = pending.last_mut() {
-        let Some(child) = children.next() else {
-            pending.pop();
-            continue;
-        };
-        if matches!(child.tag_name(), "text:p" | "text:h") {
-            let paragraph = child.try_get_text_recursive()?;
-            text.try_reserve(paragraph.len().saturating_add(1))
-                .map_err(|source| Error::Allocation {
-                    resource: "ODT nested cell text",
-                    source,
-                })?;
-            if !text.is_empty() && !paragraph.starts_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(&paragraph);
-        } else if !child.get_children().is_empty() {
-            try_push(
-                &mut pending,
-                child.get_children().iter(),
-                "ODT cell traversal",
-            )?;
-        }
+// An outer paragraph can precede the first nested table. Keep its inline
+// events in order from the start of the cell, then use this projection only
+// if the cell actually contains a table. Ordinary cells keep their tree.
+#[derive(Default)]
+struct CellProjection {
+    depth: usize,
+    paragraph_depth: usize,
+    seen_paragraph: bool,
+    nested: bool,
+    text: String,
+    // Defer expansion until the cell needs flattening. Offsets are taken
+    // between UTF-8 runs and the expansion limit spans the whole document.
+    spaces: Vec<(usize, usize)>,
+    expanded: usize,
+}
+
+impl CellProjection {
+    fn begin(&mut self, depth: usize) {
+        self.depth = depth;
+        self.nested = false;
+        self.seen_paragraph = false;
+        self.paragraph_depth = 0;
+        self.text.clear();
+        self.spaces.clear();
     }
-    drop(pending);
-    cell.get_children_mut().clear();
-    cell.set_text_owned(text);
-    Ok(())
+
+    fn append(&mut self, value: &str) -> Result<()> {
+        self.text
+            .try_reserve(value.len())
+            .map_err(|source| Error::Allocation {
+                resource: "ODT nested cell text",
+                source,
+            })?;
+        self.text.push_str(value);
+        Ok(())
+    }
+
+    fn start(
+        &mut self,
+        reader: &NsReader<&[u8]>,
+        e: &BytesStart<'_>,
+        tag: &str,
+        label: Option<&str>,
+    ) -> Result<()> {
+        match tag {
+            "table:table" => self.nested = true,
+            "text:p" | "text:h" => {
+                if self.seen_paragraph {
+                    self.append("\n")?;
+                }
+                self.seen_paragraph = true;
+                self.paragraph_depth += 1;
+                if let Some(prefix) = label {
+                    self.append(prefix)?;
+                }
+            },
+            _ if self.paragraph_depth == 0 => {},
+            "text:line-break" => self.append("\n")?,
+            "text:tab" => self.append("\t")?,
+            "text:s" => {
+                if let Ok(count) = super::text::text_space_count(reader, e)
+                    && let count @ 1..=1_000_000 = count.unwrap_or(1)
+                {
+                    try_push(
+                        &mut self.spaces,
+                        (self.text.len(), count),
+                        "ODT nested cell spaces",
+                    )?;
+                }
+            },
+            _ => {},
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, element: &mut super::element::Element) -> Result<()> {
+        self.depth = 0;
+        if !self.nested {
+            return Ok(());
+        }
+        element.get_children_mut().clear();
+        element.flattened_cell = true;
+        if self.spaces.is_empty() {
+            element.set_text_owned(std::mem::take(&mut self.text));
+            return Ok(());
+        }
+        element.set_text_owned(String::new());
+        let mut start = 0;
+        for &(at, count) in &self.spaces {
+            element.try_append_text(&self.text[start..at], "ODT nested cell text")?;
+            if count <= super::text::MAX_TEXT_BYTES - self.expanded {
+                self.expanded += count;
+                element.try_append_spaces(count, "ODT nested cell spaces")?;
+            }
+            start = at;
+        }
+        element.try_append_text(&self.text[start..], "ODT nested cell text")
+    }
 }
 
 fn canonical_element_name(

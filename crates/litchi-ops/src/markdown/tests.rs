@@ -1549,3 +1549,86 @@ fn odt_nested_note_tables_keep_resumed_labels_in_paragraph_order() {
     )));
     assert!(md.contains("| Outer<br>One<br>Two<br>Tail |"), "{md}");
 }
+
+#[cfg(feature = "odt")]
+fn nested_cell_markdown(
+    inner: &str,
+    before: &str,
+    after: &str,
+    depth: usize,
+    note: bool,
+) -> String {
+    let table = |content: &str| {
+        format!(
+            "<table:table><table:table-column/><table:table-row><table:table-cell>{content}</table:table-cell></table:table-row></table:table>"
+        )
+    };
+    let mut nested = inner.to_owned();
+    for _ in 1..depth {
+        nested = table(&nested);
+    }
+    let outer = table(&format!("{before}{nested}{after}"));
+    let body = if note {
+        format!(
+            r#"<text:p>Host<text:note text:id="n" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:p>Lead</text:p>{outer}</text:note-body></text:note></text:p>"#
+        )
+    } else {
+        outer
+    };
+    let xml = format!(
+        r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:body><office:text>{body}</office:text></office:body></office:document>"#
+    );
+    let flat = litchi_odt::flat::Document::from_bytes(xml.as_bytes()).unwrap();
+    let packed = flat.to_package().unwrap().to_bytes().unwrap();
+    let md = crate::open_bytes(xml.into_bytes())
+        .unwrap()
+        .to_markdown()
+        .unwrap();
+    assert_eq!(
+        md,
+        crate::open_bytes(packed).unwrap().to_markdown().unwrap()
+    );
+    md
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cell_keeps_inline_runs_and_controls_on_both_sides() {
+    let before = r#"<text:p>A<text:span>lph</text:span>a<text:s text:c="2"/>A&amp;B<text:line-break/>C<text:tab/>D</text:p>"#;
+    let after = r#"<text:p><text:span>Start</text:span>End<text:s/>X<text:line-break/>Y</text:p>"#;
+    for depth in [2, 3] {
+        for note in [false, true] {
+            let md = nested_cell_markdown("<text:p>Inner</text:p>", before, after, depth, note);
+            assert!(
+                md.contains("| Alpha  A") && md.contains("B<br>C\tD<br>Inner<br>StartEnd X<br>Y |"),
+                "{md}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cell_separates_explicit_breaks_from_paragraph_boundaries() {
+    for depth in [2, 3] {
+        for note in [false, true] {
+            let early = "<text:p><text:line-break/>Beta</text:p>";
+            for (before, expected) in [
+                ("", "| <br>Beta<br>Last |"),
+                ("<text:p>First</text:p>", "| First<br><br>Beta<br>Last |"),
+            ] {
+                let md = nested_cell_markdown(early, before, "<text:p>Last</text:p>", depth, note);
+                assert!(md.contains(expected), "{md}");
+                let empty = nested_cell_markdown(
+                    "<text:p/><text:p>Beta</text:p>",
+                    before,
+                    "<text:p>Last</text:p>",
+                    depth,
+                    note,
+                );
+                assert_eq!(md, empty);
+            }
+        }
+    }
+}
