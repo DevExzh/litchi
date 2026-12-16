@@ -134,16 +134,33 @@ fn scalar_inputs(expression: &litchi_eval::parser::Expr) -> bool {
                 pending.push(left);
                 pending.push(right);
             },
-            Expr::FunctionCall { name, args } if name == "IF" => pending.extend(args),
-            Expr::FunctionCall { name, args } if name == "SUM" => {
-                if !args
-                    .iter()
-                    .all(|arg| matches!(arg, Expr::Reference { .. } | Expr::Range(_)))
-                {
-                    return false;
-                }
+            Expr::FunctionCall { name, args } => match name.as_str() {
+                "IF" | "ATAN2" | "DATE" | "LEN" | "PMT" | "IPMT" | "PPMT" | "NPER" => {
+                    pending.extend(args)
+                },
+                "MIRR" => match args.as_slice() {
+                    [Expr::Range(_), finance, reinvest] => pending.extend([finance, reinvest]),
+                    _ => return false,
+                },
+                // A single reference to text or a blank can have a different
+                // result from the same cell inside a MODE range.
+                "MODE" | "MODE.SNGL"
+                    if args
+                        .iter()
+                        .all(|arg| matches!(arg, Expr::Range(_) | Expr::Literal(_))) => {},
+                // Direct scalar operands are coerced by the aggregate.
+                // A range is safe only here, as a whole argument.
+                "SUM" | "PRODUCT" | "AVERAGE" | "AVERAGEA" | "MIN" | "MINA" | "MAX" | "MAXA"
+                | "STDEV" | "STDEV.S" => {
+                    pending.extend(args.iter().filter(|arg| !matches!(arg, Expr::Range(_))))
+                },
+                "COUNT" | "SUMPRODUCT"
+                    if args
+                        .iter()
+                        .all(|arg| matches!(arg, Expr::Reference { .. } | Expr::Range(_))) => {},
+                _ => return false,
             },
-            Expr::Range(_) | Expr::Name(_) | Expr::FunctionCall { .. } => return false,
+            Expr::Range(_) | Expr::Name(_) => return false,
         }
     }
     true

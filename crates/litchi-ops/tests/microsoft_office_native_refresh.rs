@@ -593,9 +593,9 @@ fn xlsx_array_refresh_checks_operands_before_writing_dependent_results() {
         )
         .replace(
             "<f>B4*C4</f><v>9.5</v>",
-            r#"<f t="array" ref="D4">PRODUCT("5",2)</f><v>10</v>"#,
+            r#"<f t="array" ref="D4">PRODUCT(B2:B3+C2:C3)</f><v>31.875</v>"#,
         )
-        .replace("<f>B5*C5</f><v>24</v>", "<f>D4*2</f><v>20</v>")
+        .replace("<f>B5*C5</f><v>24</v>", "<f>D4*2</f><v>63.75</v>")
     });
     let (_dir, file) = open_derivative(&bytes, "xlsx", SourceMode::Auto);
     let commit = file.refresh(&Options::new().write_cache(true)).unwrap();
@@ -615,8 +615,8 @@ fn xlsx_array_refresh_checks_operands_before_writing_dependent_results() {
     let sheet = std::str::from_utf8(&parts[name]).unwrap();
     assert!(sheet.contains("SUM(B2:B3)</f><v>8</v>"));
     assert!(sheet.contains("IF(B2&gt;0,D2*2,0)</f><v>16</v>"));
-    assert!(sheet.contains(r#"PRODUCT("5",2)</f><v>10</v>"#));
-    assert!(sheet.contains("<f>D4*2</f><v>20</v>"));
+    assert!(sheet.contains(r#"PRODUCT(B2:B3+C2:C3)</f><v>31.875</v>"#));
+    assert!(sheet.contains("<f>D4*2</f><v>63.75</v>"));
 }
 
 #[test]
@@ -645,6 +645,144 @@ fn a_large_excel_range_reaches_the_read_limit_before_materialization() {
             })
         ));
         assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn refresh_preserves_the_date_on_a_time_exported_by_numbers() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    // Numbers exports a date of 1904-01-01 with the clock value.
+    // Excel TIME computes only the fractional part of the serial.
+    let bytes = xml_derivative(&source, name, |xml| {
+        xml.replace(
+            "<f>B2*C2</f><v>3.75</v>",
+            r#"<f t="array" ref="D2">TIME(4,30,0)</f><v>1462.1875</v>"#,
+        )
+        .replace("<f>B3*C3</f><v>12.5</v>", "<f>D2+1</f><v>1463.1875</v>")
+    });
+    let (_dir, file) = open_derivative(&bytes, "xlsx", SourceMode::Auto);
+    let commit = file.refresh(&Options::new().write_cache(true)).unwrap();
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit.file().to_bytes().unwrap(), bytes);
+    for field in &commit.value().fields()[..2] {
+        assert_eq!(field.status(), Status::Unsupported);
+    }
+}
+
+#[test]
+fn single_cell_arrays_from_numbers_keep_scalar_and_range_arguments_distinct() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    for (formulas, results, total) in [
+        (
+            [
+                "ATAN2(1,0)",
+                r#"SUM("7",2)"#,
+                r#"PRODUCT("3",4)"#,
+                "SUMPRODUCT(B2:B3,C2:C3)",
+            ],
+            ["0", "9", "12", "16.25"],
+            "37.25",
+        ),
+        (
+            ["DATE(2026,1,2)", "D2+3", "LEN(B99)", "COUNT(B99)"],
+            ["46024", "46027", "0", "0"],
+            "92051",
+        ),
+    ] {
+        let bytes = xml_derivative(&source, name, |xml| {
+            let mut sheet = xml.to_owned();
+            for (i, original) in [
+                "<f>B2*C2</f><v>3.75</v>",
+                "<f>B3*C3</f><v>12.5</v>",
+                "<f>B4*C4</f><v>9.5</v>",
+                "<f>B5*C5</f><v>24</v>",
+            ]
+            .iter()
+            .enumerate()
+            {
+                sheet = sheet.replace(
+                    original,
+                    &format!(r#"<f t="array" ref="D{}">{}</f>"#, i + 2, formulas[i]),
+                );
+            }
+            sheet
+        });
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let (_dir, file) = open_derivative(&bytes, "xlsx", mode);
+            let opts = Options::new().write_cache(true);
+            let commit = file.refresh(&opts).unwrap();
+            let saved = commit.file().to_bytes().unwrap();
+            let parts = members(&saved);
+            let sheet = std::str::from_utf8(&parts[name]).unwrap();
+            for (i, formula) in formulas.iter().enumerate() {
+                assert!(
+                    sheet.contains(&format!(
+                        r#"<f t="array" ref="D{}">{formula}</f><v>{}</v>"#,
+                        i + 2,
+                        results[i]
+                    )),
+                    "{formula}: {sheet}"
+                );
+            }
+            assert!(sheet.contains(&format!("<f>SUM(D2:D5)</f><v>{total}</v>")));
+            let reopened = litchi_ops::open_bytes(saved).unwrap();
+            assert!(reopened.refresh(&opts).unwrap().patch().is_noop());
+        }
+    }
+}
+
+#[test]
+fn numbers_statistical_and_payment_arrays_can_refresh_individually() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    for (formula, expected) in [
+        ("MODE(2,1,2,1,3)", 2.0),
+        ("MODE(B2:B5)", 1.0),
+        (r#"STDEV("1","2")"#, std::f64::consts::FRAC_1_SQRT_2),
+        (r#"AVERAGEA("1",1,A2,0)"#, 0.5),
+        (r#"MINA("-23",A2,4)"#, -23.0),
+        ("PPMT(1.1,2,2,4)", -2.70967741935484),
+        (r#"PMT("0.01","12","200","-300",TRUE)"#, 5.82661274042987),
+        (r#"NPER("0.01",TRUE,"10",-20)"#, 8.74457123824441),
+        ("MIRR(B2:B5,0.1,0.12)", 0.08739326032124239),
+    ] {
+        let bytes = xml_derivative(&source, name, |xml| {
+            let mut sheet = xml.replace(
+                "<f>B2*C2</f><v>3.75</v>",
+                &format!(r#"<f t="array" ref="D2">{formula}</f>"#),
+            );
+            let series = if formula.starts_with("MIRR") {
+                [-100, 40, 70, 0]
+            } else {
+                [1, 0, 1, 0]
+            };
+            for (i, old) in [3, 5, 2, 4].iter().enumerate() {
+                let row = i + 2;
+                sheet = sheet.replace(
+                    &format!(r#"<c r="B{row}"><v>{old}</v>"#),
+                    &format!(r#"<c r="B{row}"><v>{}</v>"#, series[i]),
+                );
+            }
+            sheet
+        });
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let options = Options::new().write_cache(true);
+        let commit = file.refresh(&options).unwrap();
+        assert_eq!(
+            commit.value().fields()[0].status(),
+            Status::Refreshed,
+            "{formula}"
+        );
+        let reopened = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        let cell = reopened.get("/Sheet1/D2").unwrap();
+        let value = cell.view().text().unwrap().unwrap().parse::<f64>().unwrap();
+        assert!(
+            (value - expected).abs() < 1e-10,
+            "{formula} returned {value}"
+        );
+        assert!(reopened.refresh(&options).unwrap().patch().is_noop());
     }
 }
 
