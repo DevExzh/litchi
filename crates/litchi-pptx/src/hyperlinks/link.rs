@@ -349,9 +349,18 @@ impl ShapeLinks {
     /// reader that decodes the binding would see a different run, property
     /// block or click than this scan, so a written link could repeat or miss
     /// one.
-    pub(crate) fn scan_for_edit(fragment: &[u8], target: Option<(usize, usize)>) -> Result<Self> {
+    ///
+    /// A removal from a shape that names no click anywhere changes nothing
+    /// any reader sees, and is not refused.
+    pub(crate) fn scan_for_edit(
+        fragment: &[u8],
+        target: Option<(usize, usize)>,
+        removal: bool,
+    ) -> Result<Self> {
         let links = Self::scan_with(fragment, true)?;
-        links.refuse_shadowed(target, false)?;
+        if !(removal && !mentions_click(fragment)) {
+            links.refuse_shadowed(target, false)?;
+        }
         Ok(links)
     }
 
@@ -364,6 +373,7 @@ impl ShapeLinks {
         fragment: &[u8],
         paragraph: usize,
         text_run: usize,
+        removal: bool,
     ) -> Result<(Self, usize)> {
         let links = Self::scan_with(fragment, true)?;
         let run = links
@@ -377,7 +387,9 @@ impl ShapeLinks {
             })
             .map(|(index, _)| index)
             .ok_or_else(|| invalid("the run position is past the last text run"))?;
-        links.refuse_shadowed(Some((paragraph, run)), true)?;
+        if !(removal && !mentions_click(fragment)) {
+            links.refuse_shadowed(Some((paragraph, run)), true)?;
+        }
         Ok((links, run))
     }
 
@@ -788,7 +800,7 @@ mod tests {
         };
         let refused = |xml: &str, target| {
             matches!(
-                ShapeLinks::scan_for_edit(xml.as_bytes(), target),
+                ShapeLinks::scan_for_edit(xml.as_bytes(), target, false),
                 Err(Error::Refused(_))
             )
         };
@@ -827,7 +839,7 @@ mod tests {
         const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/mai&#x6e;";
         let refused = |xml: &str, target| {
             matches!(
-                ShapeLinks::scan_for_edit(xml.as_bytes(), target),
+                ShapeLinks::scan_for_edit(xml.as_bytes(), target, false),
                 Err(Error::Refused(_))
             )
         };
@@ -849,7 +861,7 @@ mod tests {
         for landmark in ["extLst", "rtl", "hlinkMouseOver"] {
             let xml = SHAPE.replace(r#"<a:rtl val="0"/>"#, &decoded(landmark));
             assert!(!refused(&xml, Some((0, 0))), "{landmark}");
-            let links = ShapeLinks::scan_for_edit(xml.as_bytes(), Some((0, 0))).unwrap();
+            let links = ShapeLinks::scan_for_edit(xml.as_bytes(), Some((0, 0)), false).unwrap();
             let properties = links.paragraphs[0][0].properties.clone().unwrap();
             let at = properties.insertion().unwrap();
             assert!(xml[at..].starts_with("<g:"), "{landmark}");
@@ -921,17 +933,17 @@ mod tests {
         let links = ShapeLinks::scan_with(xml.as_bytes(), true).unwrap();
         assert_eq!(links.paragraphs.len(), 2);
         assert!(refused(
-            ShapeLinks::scan_for_text_run_edit(xml.as_bytes(), 1, 0).map(drop)
+            ShapeLinks::scan_for_text_run_edit(xml.as_bytes(), 1, 0, false).map(drop)
         ));
         assert!(refused(
-            ShapeLinks::scan_for_edit(xml.as_bytes(), Some((1, 0))).map(drop)
+            ShapeLinks::scan_for_edit(xml.as_bytes(), Some((1, 0)), false).map(drop)
         ));
         // A run the decoding reader finds nowhere competes with nothing.
         let past = SHAPE.replace(
             "<a:bodyPr/>",
             &format!(r#"<a:bodyPr/><g:p xmlns:g="{ENCODED}"><g:endParaRPr/></g:p>"#),
         );
-        assert!(ShapeLinks::scan_for_text_run_edit(past.as_bytes(), 0, 0).is_ok());
+        assert!(ShapeLinks::scan_for_text_run_edit(past.as_bytes(), 0, 0, false).is_ok());
     }
 
     #[test]
@@ -943,9 +955,9 @@ mod tests {
         );
         let started = std::time::Instant::now();
         for target in [(usize::MAX, 0), (usize::MAX, usize::MAX), (0, usize::MAX)] {
-            assert!(ShapeLinks::scan_for_edit(xml.as_bytes(), Some(target)).is_ok());
+            assert!(ShapeLinks::scan_for_edit(xml.as_bytes(), Some(target), false).is_ok());
         }
-        assert!(ShapeLinks::scan_for_text_run_edit(xml.as_bytes(), usize::MAX, 0).is_err());
+        assert!(ShapeLinks::scan_for_text_run_edit(xml.as_bytes(), usize::MAX, 0, false).is_err());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 

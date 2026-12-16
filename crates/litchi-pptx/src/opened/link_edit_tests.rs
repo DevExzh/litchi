@@ -144,3 +144,171 @@ fn link_positions_past_the_text_are_reported_promptly() -> Result<()> {
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     Ok(())
 }
+
+/// The expanded names of the elements and attributes of the first shape's
+/// first run, read where the slide puts them.
+fn run_names(package: &Package) -> Vec<String> {
+    let xml = slide(package);
+    let start = xml.find("<a:r>").unwrap();
+    let end = xml[start..].find("</a:r>").unwrap() + start + "</a:r>".len();
+    let scope = super::expanded::scopes_at(xml.as_bytes(), &[start]).unwrap();
+    super::expanded::names(&xml.as_bytes()[start..end], &scope[0])
+        .unwrap()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn retargeting_keeps_the_namespaces_of_retained_click_content() -> Result<()> {
+    const EXTENSION: &str =
+        r#"<a:extLst><a:ext uri="urn:custom"><r:detail r:value="MARKER26"/></a:ext></a:extLst>"#;
+    for (paragraph, click) in [
+        // The relationship prefix is bound to another namespace above the
+        // click, and the click's extension uses it.
+        (
+            r#"<a:p xmlns:r="urn:ancestor">"#,
+            format!(r#"<a:hlinkClick action="ppaction://noaction" tooltip="old">{EXTENSION}</a:hlinkClick>"#),
+        ),
+        // A declaration of a prefix named like the relationship attribute.
+        (
+            r#"<a:p xmlns:id="urn:ancestor">"#,
+            r#"<a:hlinkClick action="ppaction://noaction" tooltip="old" xmlns:id="urn:vendor"><a:extLst><a:ext uri="urn:custom"><id:detail id:value="MARKER26"/></a:ext></a:extLst></a:hlinkClick>"#.to_owned(),
+        ),
+    ] {
+        let package = deck(&format!(
+            r#"{paragraph}<a:r><a:rPr lang="en-US">{click}</a:rPr><a:t>One</a:t></a:r></a:p>"#
+        ));
+        let before = run_names(&package);
+        let mut edit = package.edit()?;
+        assert!(edit.set_text_run_hyperlink(
+            0usize,
+            0usize,
+            Position::new(0),
+            Position::new(0),
+            Some(&link("https://example.org/new")),
+        )?);
+        let after_package = edit.commit()?.into_package();
+        let after = run_names(&after_package);
+        // Only the written attributes differ: the relationship id is added,
+        // the action goes and the tooltip goes.
+        let kept: Vec<&String> = before
+            .iter()
+            .filter(|name| !name.ends_with("action") && !name.ends_with("tooltip"))
+            .collect();
+        let rewritten: Vec<&String> = after
+            .iter()
+            .filter(|name| !name.contains("relationships}id"))
+            .collect();
+        assert_eq!(kept, rewritten, "{}", slide(&after_package));
+        assert!(
+            after.iter().any(|name| name.contains("relationships}id")),
+            "{after:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_click_bound_through_an_encoded_relationship_declaration_is_retargeted() -> Result<()> {
+    let package = deck(
+        r#"<a:p><a:r><a:rPr lang="en-US"><a:hlinkClick action="ppaction://noaction" tooltip="old" xmlns:r="http://schemas.openxmlformats.org/off&#105;ceDocument/2006/relationships" history="1"></a:hlinkClick></a:rPr><a:t>One</a:t></a:r></a:p>"#,
+    );
+    let mut edit = package.edit()?;
+    assert!(edit.set_text_run_hyperlink(
+        0usize,
+        0usize,
+        Position::new(0),
+        Position::new(0),
+        Some(&link("https://example.org/new")),
+    )?);
+    let after = slide(&edit.commit()?.into_package());
+    let click = &after[after.find("<a:hlinkClick").unwrap()..];
+    let click = &click[..click.find('>').unwrap()];
+    // The click keeps its declaration and writes the id under its prefix.
+    assert!(click.contains(r#"history="1""#), "{click}");
+    assert_eq!(click.matches("xmlns:").count(), 1, "{click}");
+    assert!(click.contains(r#" r:id="rId"#), "{click}");
+    Ok(())
+}
+
+#[test]
+fn a_click_with_an_empty_extension_list_is_removed() -> Result<()> {
+    for list in ["<a:extLst/>", "<a:extLst> </a:extLst>"] {
+        let package = deck(&format!(
+            r#"<a:p><a:r><a:rPr lang="en-US"><a:hlinkClick action="ppaction://noaction" tooltip="old">{list}</a:hlinkClick></a:rPr><a:t>One</a:t></a:r></a:p>"#
+        ));
+        let mut edit = package.edit()?;
+        assert!(edit.set_text_run_hyperlink(
+            0usize,
+            0usize,
+            Position::new(0),
+            Position::new(0),
+            None
+        )?);
+        let after = slide(&edit.commit()?.into_package());
+        assert!(!after.contains("hlinkClick"), "{after}");
+    }
+    Ok(())
+}
+
+#[test]
+fn removing_an_absent_link_is_a_no_op_beside_paragraphs_bound_through_a_reference() -> Result<()> {
+    let package = deck(&format!(
+        r#"<g:p xmlns:g="{ENCODED}"><a:r><a:rPr lang="en-US"/><a:t>Hidden</a:t></a:r></g:p><a:p><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>Two</a:t></a:r></a:p>"#
+    ));
+    let mut edit = package.edit()?;
+    assert!(!edit.set_run_hyperlink(0usize, 0usize, Position::new(0), Position::new(0), None)?);
+    let mut edit = package.edit()?;
+    assert!(!edit.set_text_run_hyperlink(
+        0usize,
+        0usize,
+        Position::new(0),
+        Position::new(0),
+        None
+    )?);
+    // A link the decoding reader would place differently is still refused.
+    let mut edit = package.edit()?;
+    let result = edit.set_run_hyperlink(
+        0usize,
+        0usize,
+        Position::new(0),
+        Position::new(0),
+        Some(&link("https://example.org/new")),
+    );
+    assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+    Ok(())
+}
+
+#[test]
+fn a_new_click_takes_a_drawing_prefix_bound_where_it_goes() -> Result<()> {
+    // The run properties rebind the shape's DrawingML prefix.
+    let package = deck(
+        r#"<a:p><a:r><q:rPr xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:a="urn:else" lang="es-MX"></q:rPr><a:t>One</a:t></a:r></a:p>"#,
+    );
+    for shape in [true, false] {
+        let mut edit = package.edit()?;
+        let link = link("https://example.org/new");
+        if shape {
+            assert!(edit.set_shape_hyperlink(0usize, 0usize, Some(&link))?);
+        } else {
+            assert!(edit.set_text_run_hyperlink(
+                0usize,
+                0usize,
+                Position::new(0),
+                Position::new(0),
+                Some(&link),
+            )?);
+        }
+        let after = edit.commit()?.into_package();
+        let names = run_names(&after);
+        assert!(
+            names
+                .iter()
+                .any(|name| name.contains("drawingml/2006/main}hlinkClick")),
+            "{names:?}"
+        );
+        assert!(!names.iter().any(|name| name.contains("else")), "{names:?}");
+    }
+    Ok(())
+}
