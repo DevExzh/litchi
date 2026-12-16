@@ -167,6 +167,14 @@ const MISSING_TABLE: SheetError = SheetError::refused(
     "a structured reference requires a registered table",
 );
 
+// The scalar engine cannot supply an array operand. Returning a cell error
+// here lets an outer aggregate ignore it or IFERROR turn it into a value.
+const UNSUPPORTED_ARRAY: SheetError = SheetError::refused(
+    RefusalKind::UnsupportedContent,
+    "evaluate",
+    "the array formula requires an operation the scalar evaluator cannot perform",
+);
+
 impl EvalSession {
     /// Record a URL the pass needs.
     #[cfg(feature = "web_functions")]
@@ -300,6 +308,10 @@ pub trait Fetch: Send + Sync {
 pub(crate) trait EngineCtx: Send + Sync {
     fn get_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue>;
 
+    fn is_array_formula(&self) -> bool {
+        false
+    }
+
     /// Returns the current evaluation position (sheet, row, col) if a formula is being
     /// evaluated. This is primarily used by functions such as ROW() or COLUMN() that need
     /// to know the location of the formula cell when no explicit reference is supplied.
@@ -344,6 +356,7 @@ pub struct FormulaEvaluator<'a, W: WorkbookTrait + ?Sized> {
     local_names: HashMap<(String, String), String>,
     tables: HashMap<String, NamedTable>,
     max_depth: usize,
+    array_filter: Option<fn(&parser::Expr) -> bool>,
     #[cfg(feature = "web_functions")]
     fetch: Option<&'a dyn Fetch>,
     /// Transport responses by URL (`None`: the request failed or exceeded
@@ -357,6 +370,7 @@ struct At<'e, 'w, W: WorkbookTrait + ?Sized> {
     evaluator: &'e FormulaEvaluator<'w, W>,
     session: &'e EvalSession,
     position: (String, u32, u32),
+    is_array: bool,
 }
 
 #[derive(Clone)]
@@ -380,6 +394,10 @@ where
 
     fn current_position(&self) -> Option<(String, u32, u32)> {
         Some(self.position.clone())
+    }
+
+    fn is_array_formula(&self) -> bool {
+        self.is_array
     }
 
     fn raw_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
@@ -416,7 +434,11 @@ where
     SheetError: From<W::Error>,
 {
     fn resolve_name(&self, current_sheet: &str, name: &str) -> Result<Option<ResolvedName>> {
-        self.evaluator.resolve_name(current_sheet, name)
+        let resolved = self.evaluator.resolve_name(current_sheet, name)?;
+        if self.is_array && resolved.is_none() {
+            return Err(UNSUPPORTED_ARRAY);
+        }
+        Ok(resolved)
     }
 }
 
@@ -481,6 +503,7 @@ where
             local_names: HashMap::new(),
             tables: HashMap::new(),
             max_depth: usize::MAX,
+            array_filter: None,
             #[cfg(feature = "web_functions")]
             fetch: None,
             #[cfg(feature = "web_functions")]
@@ -494,6 +517,24 @@ where
     #[must_use]
     pub fn with_max_depth(mut self, depth: usize) -> Self {
         self.max_depth = depth;
+        self
+    }
+
+    /// Restrict which parsed array formulas may be computed, including
+    /// dependencies of other formulas. A rejected expression returns an
+    /// unsupported-content error. Stored values and raw formula inspection
+    /// remain available. Changing the filter clears computed results.
+    ///
+    /// A writer can use this to accept a smaller set of calculations when
+    /// updating persistent caches than when displaying a preview.
+    #[must_use]
+    pub fn with_array_formula_filter(mut self, accept: fn(&parser::Expr) -> bool) -> Self {
+        self.eval_state
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cache
+            .clear();
+        self.array_filter = Some(accept);
         self
     }
 
@@ -559,9 +600,9 @@ where
                 // No cached value: evaluate the formula text. Any parsing or
                 // semantic issue is reported as `CellValue::Error` rather
                 // than a hard failure.
-                CellValue::Formula { formula, .. } => {
-                    self.evaluate_formula(session, sheet_name, row, col, &formula)
-                },
+                CellValue::Formula {
+                    formula, is_array, ..
+                } => self.evaluate_formula(session, sheet_name, row, col, &formula, is_array),
                 other => Ok(other),
             });
         let value = match result {
@@ -844,6 +885,10 @@ where
     /// for it, and the cell is evaluated again (values already computed stay
     /// cached). Without the `web_functions` feature, or without a transport,
     /// the future completes on its first poll.
+    ///
+    /// A formula stored as an array can still use ordinary scalar arithmetic.
+    /// If it needs an unsupported array operation, evaluation returns an
+    /// unsupported-content error. This also stops dependent calculations.
     pub async fn evaluate_cell(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
         loop {
             let session = EvalSession::default();
@@ -925,6 +970,7 @@ where
         row: u32,
         col: u32,
         expr: &str,
+        is_array: bool,
     ) -> Result<CellValue> {
         let s = expr.trim();
         if s.is_empty() {
@@ -941,12 +987,20 @@ where
         // and runtime engine. If parsing fails, fall back to returning an
         // Error cell rather than panicking.
         if let Some(expr) = parser::parse_expression(sheet_name, body) {
+            if is_array && self.array_filter.is_some_and(|accept| !accept(&expr)) {
+                return Err(UNSUPPORTED_ARRAY);
+            }
             let at = At {
                 evaluator: self,
                 session,
                 position: (sheet_name.to_owned(), row, col),
+                is_array,
             };
             return engine::evaluate_expression(&at, sheet_name, &expr);
+        }
+
+        if is_array {
+            return Err(UNSUPPORTED_ARRAY);
         }
 
         // Unsupported or unrecognized formula in this MVP implementation.
@@ -1056,6 +1110,82 @@ mod evaluator_tests {
         fn worksheets(&self) -> Self::Worksheets<'_> {
             std::iter::once(Ok(self))
         }
+    }
+
+    #[tokio::test]
+    async fn array_evaluation_refuses_partial_results_but_allows_formula_inspection() {
+        let formula = |text: &str, is_array| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array,
+            array_range: None,
+        };
+        for expression in [
+            "SUM(A2:A3+B2:B3)",
+            "SUM({1,2,3})",
+            "SUM(SEQUENCE(3))",
+            "SUM(VSTACK(2,4))",
+            "IFERROR(UNSUPPORTEDMAP(B2),0)",
+            "B2#",
+        ] {
+            let book = Book {
+                names: vec!["Sheet1".into()],
+                cells: HashMap::from([
+                    ((1, 1), formula(expression, true)),
+                    ((1, 2), formula("A1*2", false)),
+                    ((1, 3), formula("ISFORMULA(A1)", false)),
+                    ((1, 4), formula("FORMULATEXT(A1)", false)),
+                ]),
+            };
+            let evaluator = FormulaEvaluator::new(&book);
+            for column in [1, 2] {
+                assert_eq!(
+                    evaluator.evaluate_cell("Sheet1", 1, column).await,
+                    Err(UNSUPPORTED_ARRAY),
+                    "{expression}"
+                );
+            }
+            assert_eq!(
+                evaluator.evaluate_cell("Sheet1", 1, 3).await,
+                Ok(CellValue::Bool(true))
+            );
+            assert_eq!(
+                evaluator.evaluate_cell("Sheet1", 1, 4).await,
+                Ok(CellValue::String(format!("={expression}")))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn changing_the_array_filter_discards_previously_computed_dependents() {
+        let formula = |text: &str, is_array| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 1), formula("2*3", true)),
+                ((1, 2), formula("A1+1", false)),
+                ((1, 3), formula("ISFORMULA(A1)", false)),
+            ]),
+        };
+        let evaluator = FormulaEvaluator::new(&book);
+        assert_eq!(
+            evaluator.evaluate_cell("Sheet1", 1, 2).await,
+            Ok(CellValue::Float(7.0))
+        );
+        let guarded = evaluator.with_array_formula_filter(|_| false);
+        assert_eq!(
+            guarded.evaluate_cell("Sheet1", 1, 2).await,
+            Err(UNSUPPORTED_ARRAY)
+        );
+        assert_eq!(
+            guarded.evaluate_cell("Sheet1", 1, 3).await,
+            Ok(CellValue::Bool(true))
+        );
     }
 
     #[test]

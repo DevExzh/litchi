@@ -69,11 +69,21 @@ fn stale_caches_are_reported_then_written_once() {
 }
 
 #[test]
-fn unresolved_sum_inputs_keep_their_caches() {
+fn unsupported_array_calculations_and_unresolved_sum_inputs_keep_their_caches() {
     use litchi_ops::calc::{Options as CalcOptions, Origin, Value};
 
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
     for (fixture, location, expected) in [
+        (
+            "libreoffice-core/sc/qa/unit/data/functions/dynamic_array/xlsx/DynamicArrayFixture.xlsx",
+            "CSE Array Spill Cases!A33",
+            36.0,
+        ),
+        (
+            "libreoffice-core/sc/qa/unit/data/xlsx/LambdaAndRelatedFunctions.xlsx",
+            "Function_Map!A17",
+            1.5,
+        ),
         ("ooxml/xlsx/StructuredReferences.xlsx", "Formulas!A1", 209.0),
         #[cfg(feature = "xls")]
         (
