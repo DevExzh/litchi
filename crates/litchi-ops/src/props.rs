@@ -283,9 +283,9 @@ pub enum PropValue<'a> {
     Length(Length),
     /// A colour.
     Color(Color),
-    /// A list of text items (a JSON array of strings, a Python list): the
-    /// metadata `keywords`. A list key also takes text, which the format
-    /// splits at `;` and `,`.
+    /// A list of text items (a JSON array of strings or a Python list).
+    /// Metadata keywords also accept delimited text. A DOC dump can use
+    /// a five-item list to preserve direct run font assignments.
     List(Cow<'a, [String]>),
 }
 

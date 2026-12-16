@@ -198,7 +198,7 @@ impl File {
 #[cfg(feature = "doc")]
 fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    if !out.doc_inherits_font && out.doc_font_indices.is_empty() {
+    if !out.doc_inherited_slots.contains(&true) && out.doc_font_indices.is_empty() {
         return Ok(());
     }
     let refused = || {
@@ -209,27 +209,21 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
         .with_format(FileFormat::Doc)
     };
     let reader = doc.reader()?;
+    let mut defaults = [0_i16; 4];
     if let Some(sheet) = reader.stylesheet() {
-        let defaults = sheet.header();
-        // There is only one fallback font in the blank template. A
-        // separate East Asian, non-ASCII or complex-script default cannot
-        // be represented by the ordinary run font assignment.
+        // [MS-DOC] 2.6.1 and 2.9.272. Each absent slot consults its own
+        // stylesheet default. Older STSHI records can omit ftcBi.
+        let header = sheet.header();
         let complex = sheet
             .stshi_tail()
             .first_chunk::<2>()
-            .map(|bytes| i16::from_le_bytes(*bytes));
-        if defaults.east_asian_font != defaults.ascii_font
-            || defaults.other_font != defaults.ascii_font
-            || complex.is_some_and(|index| index != defaults.ascii_font)
-        {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "DOC replay cannot retain distinct script-specific default fonts",
-                )
-                .with_property_wire("font"),
-            );
-        }
+            .map_or(header.ascii_font, |bytes| i16::from_le_bytes(*bytes));
+        defaults = [
+            header.ascii_font,
+            header.east_asian_font,
+            header.other_font,
+            complex,
+        ];
         // Resolved run and paragraph values are emitted separately. A
         // modified built-in definition also controls future text and can
         // carry settings that have no writable counterpart.
@@ -246,17 +240,24 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
         }
     }
     let fonts = reader.font_table()?.ok_or_else(refused)?;
-    // The run properties already include the style chain. The remaining
-    // fallback is Stshif.ftcAsci ([MS-DOC] 2.9.274), typically slot zero.
-    let inherited = if out.doc_inherits_font {
-        let index = reader
-            .stylesheet()
-            .map_or(0, |sheet| sheet.header().ascii_font);
-        let index = u16::try_from(index).map_err(|_error| refused())?;
-        Some(fonts.get(index).ok_or_else(refused)?)
-    } else {
-        None
-    };
+    // The blank template has a single shared fallback. If the source
+    // needs distinct fallbacks, expose the loss to strict callers.
+    let mut inherited = None;
+    for (needed, index) in out.doc_inherited_slots.into_iter().zip(defaults) {
+        if needed {
+            let index = u16::try_from(index).map_err(|_error| refused())?;
+            let record = fonts.get(index).ok_or_else(refused)?;
+            if *inherited.get_or_insert(record) != record {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "DOC replay cannot retain distinct inherited script fonts",
+                    )
+                    .with_property_wire("font"),
+                );
+            }
+        }
+    }
     // A DOC can have multiple FFNs with the same primary name but
     // different charsets. Only the records referenced by emitted runs
     // belong to the dump. Reject conflicting definitions among those.
@@ -305,7 +306,7 @@ struct Out {
     #[cfg(feature = "doc")]
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
-    doc_inherits_font: bool,
+    doc_inherited_slots: [bool; 4],
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -338,7 +339,7 @@ impl Out {
             #[cfg(feature = "doc")]
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
-            doc_inherits_font: false,
+            doc_inherited_slots: [false; 4],
             items: Vec::new(),
             warnings: Vec::new(),
         }
@@ -818,9 +819,17 @@ fn group_doc_settings(
         };
         if let Some(paragraph) = path.strip_suffix("/r[1]") {
             if single_runs.contains(paragraph) {
+                // Font names can contain the separators used by list
+                // display. Compare the individual slots, including gaps.
                 let signature = props
                     .iter()
-                    .map(|(key, value)| (key.as_str().to_owned(), value.to_string()))
+                    .map(|(key, value)| {
+                        let parts = match value {
+                            PropValue::List(names) => names.to_vec(),
+                            _ => vec![value.to_string()],
+                        };
+                        (key.as_str().to_owned(), parts)
+                    })
                     .collect::<Vec<_>>();
                 let (_, targets) = characters
                     .entry(signature)
@@ -1086,7 +1095,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
 /// run takes the run formatting; a paragraph whose runs differ loses the
 /// formatting of the others, reported.
 fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String]) -> Result<bool> {
-    let mut first: Option<(Props<'static>, Option<u16>)> = None;
+    let mut first: Option<(Props<'static>, [Option<u16>; 5])> = None;
     for child in children(paragraph) {
         let child = child?;
         if child.kind() != ElementKind::Run {
@@ -1096,21 +1105,24 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
         let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
         let props = out.known_styles(&child, props, styles);
         #[cfg(feature = "doc")]
-        let index = child.as_doc().and_then(|node| node.run()).and_then(|run| {
-            let properties = run.properties();
-            if properties.font_index_fe.is_some()
-                || properties.font_index_bidi.is_some()
-                || properties.font_index_other.is_some_and(|other| Some(other) != run.font_index())
-                || properties.symbol.is_some()
-            {
-                out.warnings.push(Error::new(Code::UnsupportedProperty,
-                    format!("DOC replay cannot preserve separate script or symbol font settings at {path}"))
-                    .with_property_wire("font"));
+        let (props, index) = if let Some(node) = child.as_doc() {
+            let mut props = props;
+            let (slots, loss) = node.dump_run_fonts(&mut props)?;
+            if loss {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("DOC replay cannot preserve all font modifiers at {path}"),
+                    )
+                    .with_property_wire("font"),
+                );
             }
-            run.font_index()
-        });
+            (props, slots)
+        } else {
+            (props, [None; 5])
+        };
         #[cfg(not(feature = "doc"))]
-        let index = None;
+        let index = [None; 5];
         match &first {
             None => first = Some((props, index)),
             Some((first, font)) if *first == props && *font == index => {},
@@ -1133,10 +1145,19 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
         return Ok(false);
     }
     #[cfg(feature = "doc")]
-    if let Some(index) = _font_index {
-        out.doc_font_indices.insert(index);
-    } else {
-        out.doc_inherits_font = true;
+    {
+        // Include only records referenced by this assignment. A scalar
+        // carries a single name even on the warned, best-effort path.
+        match props.get(crate::Key::wire("font")) {
+            Some(PropValue::List(_)) => out
+                .doc_font_indices
+                .extend(_font_index.into_iter().flatten()),
+            Some(_) => out.doc_font_indices.extend(_font_index[1]),
+            None => {},
+        }
+        for (needed, slot) in out.doc_inherited_slots.iter_mut().zip(&_font_index[1..]) {
+            *needed |= slot.is_none();
+        }
     }
     if props.is_empty() {
         return Ok(false);

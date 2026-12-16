@@ -653,12 +653,18 @@ impl Appends {
             return Ok(false);
         }
         let staged = props.iter().fold(self.staged_bytes, |sum, (_, value)| {
-            sum.saturating_add(value.as_text().map_or(0, str::len))
+            if let crate::PropValue::List(names) = value {
+                names
+                    .iter()
+                    .fold(sum, |n, name| n.saturating_add(name.len()))
+            } else {
+                sum.saturating_add(value.as_text().map_or(0, str::len))
+            }
         });
         if staged > self.limits.max_staged_bytes() {
             return Ok(false);
         }
-        let Some(run) = super::edit::AppendedRun::plan(position, item, props) else {
+        let Some(run) = super::edit::AppendedRun::plan(position, item, props, self.replay) else {
             return Ok(false);
         };
         self.operations += props.len();

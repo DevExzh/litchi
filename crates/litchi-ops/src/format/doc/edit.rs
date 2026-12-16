@@ -39,16 +39,22 @@ enum Format {
     Size(u16),
     Color(Option<[u8; 3]>),
     Font(String),
+    FontSlots(Box<[String; 5]>),
     /// A character style, by stylesheet index.
     Style(u16),
 }
 
 impl Format {
-    fn font_name(&self) -> Option<&str> {
-        match self {
-            Self::Font(name) => Some(name),
-            _ => None,
-        }
+    fn font_names(&self) -> impl Iterator<Item = &str> {
+        let names: &[String] = match self {
+            Self::Font(name) => std::slice::from_ref(name),
+            Self::FontSlots(names) => names.as_slice(),
+            _ => &[],
+        };
+        names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
     }
 
     /// Whether `run` already reads as this value.
@@ -66,6 +72,9 @@ impl Format {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
             },
             Self::Font(value) => font == Some(value.as_str()),
+            // A resolved name cannot prove that the same direct modifiers
+            // exist. The native edit compares the complete stored fragment.
+            Self::FontSlots(_) => false,
             Self::Style(istd) => {
                 run.properties()
                     .style_index
@@ -102,8 +111,13 @@ impl Format {
             ),
             Self::Size(value) => set_value(CharacterValue::Size(*value)),
             Self::Color(value) => set_value(CharacterValue::Color(*value)),
-            // A replay builds a new paragraph using the native writer's
-            // default font slots. Existing text edits own only the ASCII slot.
+            // Older v2 batches use the builder's three modifiers. A slot
+            // list specifies the complete direct assignment instead.
+            Self::FontSlots(names) => set_value(CharacterValue::FontSlots(
+                names
+                    .each_ref()
+                    .map(|name| (!name.is_empty()).then_some(name.as_str())),
+            )),
             Self::Font(value) if replay => set_value(CharacterValue::DefaultFont(value)),
             Self::Font(value) => set_value(CharacterValue::Font(value)),
             Self::Style(istd) => set_value(CharacterValue::Style(*istd)),
@@ -125,7 +139,7 @@ struct Assignment {
 }
 
 impl Assignment {
-    fn parse(props: &Props<'_>) -> Result<Self> {
+    fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
         let mut assignment = Self::default();
         for (key, value) in props.iter() {
             let name = key.as_str();
@@ -162,6 +176,21 @@ impl Assignment {
             } else if name.eq_ignore_ascii_case("rStyle") {
                 assignment.run_style = Some(style_value(value, "rStyle")?);
             } else if name.eq_ignore_ascii_case("font") {
+                if replay && let PropValue::List(names) = value {
+                    let names: &[String; 5] = names.as_ref().try_into().map_err(|_length| {
+                        invalid("DOC replay requires five font slots", "font")
+                    })?;
+                    if names.iter().all(String::is_empty) {
+                        return Err(invalid(
+                            "DOC replay needs at least one assigned font slot",
+                            "font",
+                        ));
+                    }
+                    assignment
+                        .formats
+                        .push(Format::FontSlots(Box::new(names.clone())));
+                    continue;
+                }
                 let font = value
                     .as_text()
                     .filter(|font| !font.is_empty())
@@ -433,6 +462,64 @@ fn invalid(message: &'static str, key: &'static str) -> Error {
         .with_format(FileFormat::Doc)
 }
 
+impl Node<'_> {
+    /// Replace the single display name by the actual font assignments if
+    /// they differ from the three modifiers implied by a legacy v2 name.
+    pub(crate) fn dump_run_fonts(
+        &self,
+        props: &mut Props<'static>,
+    ) -> Result<([Option<u16>; 5], bool)> {
+        let Some(run) = self.run() else {
+            return Ok(([None; 5], true));
+        };
+        let doc = self.doc.reader()?;
+        let direct = litchi_doc::writer::font_table::direct_font_slots(doc, run);
+        let chp = run.properties();
+        let slots = direct.unwrap_or([
+            None,
+            chp.font_index,
+            chp.font_index_fe,
+            chp.font_index_other,
+            chp.font_index_bidi,
+        ]);
+        let loss = direct.is_none() || chp.symbol.is_some();
+        let [legacy, ascii, east, other, complex] = slots;
+        // A style can supply indexes for scripts whose direct records
+        // are absent. Keep the ordinary best-effort name and report loss
+        // instead of inventing direct assignments for those scripts.
+        if loss
+            || slots == [None; 5]
+            || (legacy == ascii && ascii == other && east.is_none() && complex.is_none())
+        {
+            return Ok((slots, loss));
+        }
+        let mut names = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let name = match slot {
+                Some(index) => doc
+                    .font_name(index)?
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| {
+                        Error::new(
+                            Code::UnsupportedCapability,
+                            "DOC run font slot has no corresponding font record",
+                        )
+                        .with_format(FileFormat::Doc)
+                        .with_property_wire("font")
+                    })?,
+                None => "",
+            };
+            names.push(name.to_owned());
+        }
+        *props = std::mem::take(props)
+            .into_iter()
+            .filter(|(key, _)| key != "font")
+            .collect();
+        props.push(crate::Key::wire("font"), names);
+        Ok((slots, loss))
+    }
+}
+
 /// A single direct assignment to the text of a newly appended paragraph.
 /// Other commands must see the published document before resolving paths.
 pub(super) struct AppendedRun {
@@ -442,7 +529,12 @@ pub(super) struct AppendedRun {
 }
 
 impl AppendedRun {
-    pub(super) fn plan(position: usize, item: usize, props: &Props<'_>) -> Option<Self> {
+    pub(super) fn plan(
+        position: usize,
+        item: usize,
+        props: &Props<'_>,
+        replay: bool,
+    ) -> Option<Self> {
         if props.is_empty()
             || !props.iter().all(|(key, _)| {
                 matches!(
@@ -453,7 +545,7 @@ impl AppendedRun {
         {
             return None;
         }
-        let formats = Assignment::parse(props).ok()?.formats;
+        let formats = Assignment::parse(props, replay).ok()?.formats;
         Some(Self {
             position,
             item,
@@ -462,7 +554,7 @@ impl AppendedRun {
     }
 
     pub(super) fn font_names(&self) -> impl Iterator<Item = &str> {
-        self.formats.iter().filter_map(Format::font_name)
+        self.formats.iter().flat_map(Format::font_names)
     }
 
     pub(super) fn stage(
@@ -903,7 +995,16 @@ impl Doc {
             if let Some(commit) = self.set_mark(&target, &props, limits)? {
                 return Ok(commit);
             }
-            let mut assignment = Assignment::parse(&props)?;
+            if replay {
+                let bytes = props.iter().fold(0usize, |sum, (_, value)| match value {
+                    PropValue::List(values) => values
+                        .iter()
+                        .fold(sum, |n, value| n.saturating_add(value.len())),
+                    _ => sum,
+                });
+                limit(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+            }
+            let mut assignment = Assignment::parse(&props, replay)?;
             if assignment.len() == 0 {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -995,7 +1096,7 @@ impl Doc {
                 let names = assignment
                     .formats
                     .iter()
-                    .filter_map(Format::font_name)
+                    .flat_map(Format::font_names)
                     .collect::<Vec<_>>();
                 operations += usize::from(edit.register_fonts(&names)?);
             }
