@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 use litchi_core::Position;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::relationship_type as rt;
 
 use super::{Edit, invalid};
@@ -111,7 +112,7 @@ fn click_content(click: &[u8]) -> Result<ClickContent> {
         .map_err(|_| invalid("an existing click is too long"))?;
     let mut extra = false;
     let mut opaque = false;
-    for attribute in start.attributes() {
+    for attribute in start.checked_attributes() {
         let attribute = attribute.map_err(|_| invalid("an existing click is malformed"))?;
         let key = attribute.key.as_ref();
         if key == b"xmlns" || key.starts_with(b"xmlns:") || written_attribute(key) {
@@ -194,7 +195,7 @@ fn retarget(click: &[u8], attributes: &str) -> Result<Option<Vec<u8>>> {
     };
     let mut out = b"<".to_vec();
     out.extend_from_slice(start.name().as_ref());
-    for attribute in start.attributes() {
+    for attribute in start.checked_attributes() {
         let attribute = attribute.map_err(|_| invalid("an existing click is malformed"))?;
         let key = attribute.key.as_ref();
         if written_attribute(key) {
