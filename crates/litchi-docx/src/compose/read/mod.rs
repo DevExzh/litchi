@@ -591,13 +591,7 @@ impl<'p> Reader<'p, '_> {
             part,
             revision: None,
         };
-        // Direct paragraphs and tables each produce exactly one block.
-        // Wrappers may add more, but never reserve for unknown elements.
-        let direct = body
-            .elements()
-            .filter(|child| matches!(child.name(), "p" | "tbl"))
-            .count();
-        let mut blocks = Vec::with_capacity(direct);
+        let mut blocks = Vec::with_capacity(Self::direct_blocks(body));
         let mut sections = Vec::new();
         self.body_blocks(body, context, &mut blocks, &mut sections)?;
         let final_section = match body.child("sectPr") {
@@ -664,10 +658,24 @@ impl<'p> Reader<'p, '_> {
             .degraded(Aspect::ContentControls, location, Cause::Flattened)
     }
 
-    /// The blocks of a story container.
+    /// Count immediate paragraph and table blocks.
+    fn direct_blocks(parent: Node<'_>) -> usize {
+        // Paragraphs and tables contribute one block each. Wrappers
+        // may add more, but do not reserve for unknown elements.
+        parent
+            .elements()
+            .filter(|child| matches!(child.name(), "p" | "tbl"))
+            .count()
+    }
+
     fn blocks(&mut self, parent: Node<'_>, context: Context<'_>) -> Result<Vec<Block>> {
-        // Every story, including an empty table cell, gets a paragraph.
-        let mut blocks = Vec::with_capacity(1);
+        // A note often contains a citation paragraph followed by several
+        // list items. Size each note once, retaining the empty-story fallback.
+        let capacity = match context.story {
+            StoryKind::Footnote | StoryKind::Endnote => Self::direct_blocks(parent).max(1),
+            _ => 1,
+        };
+        let mut blocks = Vec::with_capacity(capacity);
         let mut sections = Vec::new();
         self.body_blocks(parent, context, &mut blocks, &mut sections)?;
         if blocks.is_empty() {
