@@ -543,15 +543,18 @@ fn logical_noop(base: &Doc, items: &[Item]) -> Result<bool> {
 }
 
 /// Consecutive text-only appends in an atomic batch. The append position
-/// advances with the native edit. Any dependent path publishes this edit
-/// before it is resolved.
+/// advances with each staged item. Only an assignment to the single run
+/// just added can join this edit. It cannot affect the mark inherited by
+/// later paragraphs. All other dependent paths close the edit.
 pub(crate) struct Appends {
     pub(crate) first: usize,
     base: Doc,
     edit: Edit<'static>,
     limits: SemanticLimits,
     start: usize,
-    count: usize,
+    paragraphs: Vec<String>,
+    runs: Vec<super::edit::AppendedRun>,
+    operations: usize,
     staged_bytes: usize,
 }
 
@@ -562,10 +565,12 @@ impl Appends {
             && (node.kind_name().eq_ignore_ascii_case("p")
                 || node.kind_name().eq_ignore_ascii_case("paragraph"))
             && matches!(node.placement(), None | Some(crate::Placement::End))
-            && node
-                .props()
-                .iter()
-                .all(|(key, value)| key.eq_ignore_ascii_case("text") && value.as_text().is_some())
+            && node.props().iter().all(|(key, value)| {
+                key.eq_ignore_ascii_case("text")
+                    && value.as_text().is_some_and(|text| {
+                        !text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
+                    })
+            })
     }
 
     pub(crate) fn new(base: &Doc, limits: SemanticLimits, first: usize) -> Result<Self> {
@@ -576,7 +581,9 @@ impl Appends {
             edit: base.native_edit(&limits)?,
             limits,
             start: base.body_paragraph_count()?,
-            count: 0,
+            paragraphs: Vec::new(),
+            runs: Vec::new(),
+            operations: 0,
             staged_bytes: 0,
         })
     }
@@ -588,7 +595,10 @@ impl Appends {
         self.base.check_source_for_write()?;
         let text = super::edit::add_text(node.props())?;
         let staged = self.staged_bytes.saturating_add(text.len());
-        if self.count > 0 && staged > self.limits.max_staged_bytes() {
+        if !self.paragraphs.is_empty()
+            && (staged > self.limits.max_staged_bytes()
+                || self.operations >= self.limits.max_operations())
+        {
             return Ok(None);
         }
         limit(
@@ -599,22 +609,75 @@ impl Appends {
         self.base.preflight_snapshot_bytes(
             self.limits.max_snapshot_bytes(),
             staged.saturating_mul(2).saturating_add(
-                (self.count + 1)
+                (self.operations + 1)
                     .saturating_mul(size_of::<litchi_doc::body_text::ChangeRef<'static>>()),
             ),
         )?;
-        let position = self.start + self.count;
-        self.edit.insert_paragraph(Position::new(position), text)?;
+        let position = self.start + self.paragraphs.len();
+        self.paragraphs.push(text.to_owned());
+        self.operations += 1;
         self.staged_bytes = staged;
-        self.count += 1;
         self.base.check_source_for_write()?;
         Ok(Some(super::edit::paragraph_path(position)))
     }
 
-    pub(crate) fn commit(self) -> Result<WriteCommit> {
+    pub(crate) fn join_run(
+        &mut self,
+        spelling: Option<&str>,
+        props: &Props<'_>,
+        item: usize,
+    ) -> Result<bool> {
+        let next = self.start + self.paragraphs.len();
+        let position = next - 1;
+        if self.paragraphs.last().is_none_or(String::is_empty)
+            || self
+                .runs
+                .last()
+                .is_some_and(|last| last.position == position)
+            || spelling != Some(format!("/body/p[{next}]/r[1]").as_str())
+            || self.operations.saturating_add(props.len()) > self.limits.max_operations()
+            || self.limits.max_expanded_targets() == 0
+            || self.base.body_child_count()? != self.start
+        {
+            return Ok(false);
+        }
+        let staged = props.iter().fold(self.staged_bytes, |sum, (_, value)| {
+            sum.saturating_add(value.as_text().map_or(0, str::len))
+        });
+        if staged > self.limits.max_staged_bytes() {
+            return Ok(false);
+        }
+        let Some(run) = super::edit::AppendedRun::plan(position, item, props) else {
+            return Ok(false);
+        };
+        self.operations += props.len();
+        self.staged_bytes = staged;
+        self.runs.push(run);
+        Ok(true)
+    }
+
+    pub(crate) fn commit(mut self) -> Result<(WriteCommit, Vec<(usize, bool)>)> {
         self.base.check_source_for_write()?;
-        let result = self.base.publish(self.edit, self.count, &self.limits);
+        let start = Position::new(self.start);
+        self.edit.insert_paragraphs(start, &self.paragraphs)?;
+        let mut operations = self.paragraphs.len();
+        let mut reported = Vec::with_capacity(self.runs.len());
+        if !self.runs.is_empty() {
+            // Resolve the actual single runs and their inherited formatting
+            // after all appends. Keep one reversible edit on the original.
+            let preview = self.base.publish(self.edit, operations, &self.limits)?;
+            self.edit = self.base.native_edit(&self.limits)?;
+            self.edit.insert_paragraphs(start, &self.paragraphs)?;
+            for run in self.runs {
+                let changed = run
+                    .stage(&preview.after, &mut self.edit)
+                    .map_err(|error| error.with_item(run.item))?;
+                reported.push((run.item, changed != 0));
+                operations += changed;
+            }
+        }
+        let result = self.base.publish(self.edit, operations, &self.limits);
         self.base.check_source_for_write()?;
-        result
+        Ok((result?, reported))
     }
 }

@@ -678,12 +678,11 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         }
     }
     if out.format == FileFormat::Doc
-        && (single_runs.len() > litchi_core::selector::limits::MAX_ALTERNATIVES
-            || out.items[first_item..].iter().any(|item| {
-                item.props
-                    .as_ref()
-                    .is_some_and(|props| props.iter().any(|(key, _)| doc_layout(key.as_str())))
-            }))
+        && out.items[first_item..].iter().any(|item| {
+            item.props
+                .as_ref()
+                .is_some_and(|props| props.iter().any(|(key, _)| doc_layout(key.as_str())))
+        })
     {
         // New binary Word paragraphs inherit the preceding paragraph's
         // formatting. Create them from the blank template before setting

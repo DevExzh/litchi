@@ -412,11 +412,22 @@ impl RunState {
                     .and_then(|commit| wrap_doc(&commit.before.clone(), commit, ())),
             ),
             #[cfg(feature = "doc")]
-            Self::DocAppends(run) => published(
-                Some(run.first),
+            Self::DocAppends(run) => {
+                let first = Some(run.first);
                 run.commit()
-                    .and_then(|commit| wrap_doc(&commit.before.clone(), commit, ())),
-            ),
+                    .and_then(|(commit, reported)| {
+                        let (step, ()) = wrap_doc(&commit.before.clone(), commit, ())?;
+                        Ok(Some(Published {
+                            first,
+                            step,
+                            reported,
+                        }))
+                    })
+                    .map_err(|error| {
+                        let item = error.item().or(first);
+                        (error, item)
+                    })
+            },
             #[cfg(feature = "docx")]
             Self::DocxReorder(run) => published(
                 Some(run.first),
@@ -2131,7 +2142,13 @@ impl Edit {
             return Ok(None);
         }
         #[cfg(feature = "doc")]
-        if matches!(self.pending, RunState::DocAppends(_)) {
+        if let RunState::DocAppends(run) = &mut self.pending {
+            if self.operations < self.limits.max_operations()
+                && run.join_run(_spelling, _props, _index)?
+            {
+                self.operations += 1;
+                return Ok(Some(true));
+            }
             self.flush_pending()?;
         }
         #[cfg(feature = "doc")]

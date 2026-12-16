@@ -404,6 +404,50 @@ fn invalid(message: &'static str, key: &'static str) -> Error {
         .with_format(FileFormat::Doc)
 }
 
+/// A single direct assignment to the text of a newly appended paragraph.
+/// Other commands must see the published document before resolving paths.
+pub(super) struct AppendedRun {
+    pub(super) position: usize,
+    pub(super) item: usize,
+    formats: Vec<Format>,
+}
+
+impl AppendedRun {
+    pub(super) fn plan(position: usize, item: usize, props: &Props<'_>) -> Option<Self> {
+        if props.is_empty()
+            || !props.iter().all(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "bold" | "italic" | "size" | "underline" | "color" | "font"
+                )
+            })
+        {
+            return None;
+        }
+        let formats = Assignment::parse(props).ok()?.formats;
+        Some(Self {
+            position,
+            item,
+            formats,
+        })
+    }
+
+    pub(super) fn stage(&self, doc: &Doc, edit: &mut litchi_doc::Edit<'static>) -> Result<usize> {
+        use crate::IntoTarget;
+        let path = format!("/body/p[{}]/r[1]", self.position + 1);
+        let targets = resolve_targets(doc, &path.as_str().into_target()?, 1, true)?;
+        let target = &targets[0];
+        let mut count = 0;
+        for format in &self.formats {
+            if !target.holds(format) {
+                format.stage(edit, target.leaf())?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+}
+
 /// A direct paragraph `bold` or `italic` assignment a coalesced body run
 /// stages: the leaf property, the requested value, and
 /// whether every run of the resolved paragraph already reads as it (the

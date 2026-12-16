@@ -501,3 +501,77 @@ fn grouped_appends_and_layout_keep_atomic_limits_paths_and_inverse() {
     assert_eq!(err.item(), Some(commands.len() - 1));
     assert_eq!(file.to_bytes().unwrap(), source);
 }
+
+#[test]
+fn large_alternating_layout_uses_one_set_of_insertion_tables() {
+    for layout in [true, false] {
+        let mut builder = Builder::new();
+        for i in 0..if layout { 600 } else { 200 } {
+            builder
+                .add_paragraph_with_format(
+                    &format!("P{i}"),
+                    CharacterFormatting {
+                        bold: (i % 2 == 0).then_some(true),
+                        italic: (i % 2 == 1).then_some(true),
+                        ..Default::default()
+                    },
+                    ParagraphFormatting {
+                        alignment: layout.then_some(1 + i as u8 % 2),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let file = built(builder);
+        if !layout {
+            let dump = file.dump().unwrap();
+            assert_eq!(dump.items().len(), 401);
+        }
+        let _ = replay(&file);
+    }
+}
+
+#[test]
+fn appended_run_changes_are_reported_individually_and_never_reach_the_next_mark() {
+    use litchi_ops::{BatchItem, ItemResult};
+    let base = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut commands = Vec::new();
+    for i in 2..=5 {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/body".into());
+        add.kind = Some("paragraph".into());
+        add.props = Some(Props::new().with(Key::wire("text"), format!("row {i}")));
+        commands.push(add);
+        let mut format = BatchItem::new("set");
+        format.path = Some(format!("/body/p[{i}]/r[1]").into());
+        format.props = Some(Props::new().with(Key::wire("bold"), i % 2 == 0));
+        commands.push(format);
+    }
+    let commit = base.batch(&commands, BatchMode::Atomic).unwrap();
+    let back = reopen(commit.file());
+    for (offset, pair) in commit.value().chunks_exact(2).enumerate() {
+        let ItemResult::Applied(set) = &pair[1] else {
+            panic!("expected run result")
+        };
+        assert_eq!(set.changed, offset % 2 == 0);
+        let path = format!("/body/p[{}]/r[1]", offset + 2);
+        assert_eq!(
+            prop(&back, &path, "bold").as_deref() == Some("true"),
+            offset % 2 == 0
+        );
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        base.to_bytes().unwrap()
+    );
+    commands[5].props = Some(Props::new().with(Key::wire("underline"), "double"));
+    let err = base.batch(&commands, BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert_eq!(err.item(), Some(5));
+}
