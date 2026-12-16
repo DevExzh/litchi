@@ -1799,3 +1799,110 @@ fn nested_odt_cells_resume_endnote_hosts_before_the_note_body() {
         "{md}"
     );
 }
+#[cfg(feature = "odt")]
+fn odt_rows(rows: &str) -> String {
+    odt_table_markdown(&format!(
+        r#"<table:table><table:table-column table:number-columns-repeated="3"/>{rows}</table:table>"#
+    ))
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_repeated_headers_preserve_body_columns() {
+    let row = r#"<table:table-row table:number-rows-repeated="2"><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell><table:table-cell><text:p>C</text:p></table:table-cell></table:table-row>"#;
+    for (value, label) in [("<text:span>North</text:span>", "North"), ("", "")] {
+        let header = format!(
+            r#"<table:table-row><table:table-cell table:number-columns-repeated="2"><text:p>{value}</text:p></table:table-cell><table:table-cell><text:p>Third</text:p></table:table-cell></table:table-row>"#
+        );
+        for wrapper in ["table-header-rows", "table-rows", "table-row-group"] {
+            let md = odt_rows(&format!("<table:{wrapper}>{header}</table:{wrapper}>{row}"));
+            assert_eq!(
+                md,
+                format!(
+                    "| {label} | {label} | Third |\n|----------|----------|----------|\n| A | B | C |\n| A | B | C |\n\n\n"
+                )
+            );
+        }
+    }
+    let short = "<table:table-row><table:table-cell><text:p>First</text:p></table:table-cell></table:table-row>";
+    let md = odt_rows(&format!("{short}{row}"));
+    assert!(md.starts_with("| First |  |  |\n|----------|----------|----------|"));
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_table_repeat_products_cannot_amplify_unboundedly() {
+    for count in ["1000000", "18446744073709551615", "0", "invalid"] {
+        let md = odt_rows(&format!(
+            r#"<table:table-row table:number-rows-repeated="{count}"><table:table-cell table:number-columns-repeated="{count}"><text:p>Single</text:p></table:table-cell></table:table-row>"#
+        ));
+        assert_eq!(md, "| Single |\n|----------|\n\n\n");
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_vertical_and_rectangular_merges_keep_covered_positions() {
+    for (first, covered, span) in [
+        (
+            r#"<table:table-cell table:number-rows-spanned="2"><text:p>N</text:p></table:table-cell><table:table-cell><text:p>Two</text:p></table:table-cell>"#,
+            "<table:covered-table-cell/><table:table-cell><text:p>Next</text:p></table:table-cell>",
+            r#"<th rowspan="2">N</th><th>Two</th>"#,
+        ),
+        (
+            r#"<table:table-cell table:number-rows-spanned="2" table:number-columns-spanned="2"><text:p>N</text:p></table:table-cell><table:covered-table-cell/>"#,
+            r#"<table:covered-table-cell table:number-columns-repeated="2"/>"#,
+            r#"<th colspan="2" rowspan="2">N</th>"#,
+        ),
+    ] {
+        let md = odt_rows(&format!(
+            "<table:table-header-rows><table:table-row>{first}<table:table-cell><text:p>Third</text:p></table:table-cell></table:table-row></table:table-header-rows><table:table-row>{covered}<table:table-cell><text:p>Tail</text:p></table:table-cell></table:table-row>"
+        ));
+        let next = if covered.contains("Next") {
+            "<td>Next</td>"
+        } else {
+            ""
+        };
+        assert_eq!(
+            md,
+            format!("<table><tr>{span}<th>Third</th></tr><tr>{next}<td>Tail</td></tr></table>\n\n")
+        );
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_direct_cells_keep_word_and_paragraph_separators() {
+    for (separator, expected) in [
+        (" ", " "),
+        ("<text:s/>", " "),
+        ("<text:tab/>", "\t"),
+        ("<text:line-break/>", "<br>"),
+        ("</text:p><text:p>", "<br>"),
+        ("<![CDATA[ ]]>", " "),
+        ("<text:span> </text:span>", " "),
+    ] {
+        let xml = format!(
+            "<text:p><text:span>New</text:span>{separator}<text:span>York</text:span></text:p>"
+        );
+        let md = nested_cell_markdown(&xml, "", "", 1, false);
+        assert_eq!(md, format!("| New{expected}York |\n|----------|\n\n\n"));
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_cell_text_protects_both_edges_from_gfm_trimming() {
+    for depth in 1..=3 {
+        for (control, expected) in [
+            (r#"<text:s text:c="2"/>"#, "&#32; First Last &#32;"),
+            ("<text:tab/>", "&#9;First Last&#9;"),
+            ("&#160;", "&#160;First Last&#160;"),
+            ("&#x202f;", "&#8239;First Last&#8239;"),
+        ] {
+            let xml = format!("<text:p>{control}First Last{control}</text:p>");
+            let md = nested_cell_markdown(&xml, "", "", depth, false);
+            assert!(md.starts_with(&format!("| {expected} |")), "{md:?}");
+        }
+    }
+}

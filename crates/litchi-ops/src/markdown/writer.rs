@@ -237,6 +237,8 @@ pub(super) struct MarkdownWriter {
     previous_text_ended_in_cr: bool,
     /// Breaks and intervening horizontal whitespace awaiting the next inline.
     pending_breaks: String,
+    #[cfg(feature = "odt")]
+    odt_repetitions: super::odt_table::Repetitions,
     /// Current formatting state to avoid duplicate markers
     current_bold: bool,
     current_italic: bool,
@@ -378,8 +380,6 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 /// boundary, a note reference or an image.
 enum CellPart {
     Text(String),
-    #[cfg(feature = "odt")]
-    OdtText(String),
     #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
@@ -542,10 +542,6 @@ fn cell_parts(
         }
         return Ok(parts);
     }
-    #[cfg(feature = "odt")]
-    if matches!(cell, crate::view::document::Cell::Odt(_)) {
-        return Ok(vec![CellPart::OdtText(cell.text()?)]);
-    }
     Ok(vec![CellPart::Text(cell.text()?)])
 }
 
@@ -641,6 +637,8 @@ impl MarkdownWriter {
             has_inline_content: false,
             previous_text_ended_in_cr: false,
             pending_breaks: String::new(),
+            #[cfg(feature = "odt")]
+            odt_repetitions: Default::default(),
             current_bold: false,
             current_italic: false,
             current_strikethrough: false,
@@ -2166,6 +2164,18 @@ impl MarkdownWriter {
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
+        #[cfg(feature = "odt")]
+        #[allow(irrefutable_let_patterns, reason = "ODT can be the only word format")]
+        if let Table::Odt(source) = table {
+            super::odt_table::write(
+                &mut self.buffer,
+                source,
+                &self.options,
+                &mut self.odt_repetitions,
+            )?;
+            self.end_block();
+            return Ok(());
+        }
         // Check if table has merged cells
         let has_merged_cells = self.table_has_merged_cells(table)?;
         let cell_data = extract_table_cell_data(
@@ -2280,26 +2290,6 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(text) => self.write_markdown_escaped(text),
-                #[cfg(feature = "odt")]
-                CellPart::OdtText(text) => {
-                    // GFM trims whitespace at the cell boundary. Protect the
-                    // first character of a spacing-only frame anchor so the
-                    // rest of that line stays inside the cell.
-                    use std::fmt::Write as _;
-                    let mut chars = text.chars();
-                    if let Some(first) = chars.next()
-                        && first.is_whitespace()
-                        && first != '\n'
-                        && let Some((line, _)) = chars.as_str().split_once('\n')
-                        && line.chars().all(char::is_whitespace)
-                    {
-                        write!(self.buffer, "&#{};", u32::from(first))
-                            .expect("writing to a string");
-                        self.write_markdown_escaped(chars.as_str());
-                    } else {
-                        self.write_markdown_escaped(text);
-                    }
-                },
                 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::ParagraphBreak => self.buffer.push(' '),
                 #[cfg(any(feature = "doc", feature = "docx"))]
@@ -2343,8 +2333,6 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(part) => Self::escape_html_to_buffer(&mut html, part),
-                #[cfg(feature = "odt")]
-                CellPart::OdtText(part) => Self::escape_html_to_buffer(&mut html, part),
                 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::ParagraphBreak => html.push_str("<br>"),
                 #[cfg(any(feature = "doc", feature = "docx"))]
