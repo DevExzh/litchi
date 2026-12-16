@@ -541,3 +541,80 @@ fn logical_noop(base: &Doc, items: &[Item]) -> Result<bool> {
         .into_values()
         .all(|(enabled, originally_holds)| enabled == originally_holds))
 }
+
+/// Consecutive text-only appends in an atomic batch. The append position
+/// advances with the native edit. Any dependent path publishes this edit
+/// before it is resolved.
+pub(crate) struct Appends {
+    pub(crate) first: usize,
+    base: Doc,
+    edit: Edit<'static>,
+    limits: SemanticLimits,
+    start: usize,
+    count: usize,
+    staged_bytes: usize,
+}
+
+impl Appends {
+    pub(crate) fn accepts(parent: &crate::PathArg<'_>, node: &crate::NewNode<'_>) -> bool {
+        parent.path().is_absolute()
+            && matches!(parent.path().steps(), [body] if body.name() == "body" && body.predicates().is_empty())
+            && (node.kind_name().eq_ignore_ascii_case("p")
+                || node.kind_name().eq_ignore_ascii_case("paragraph"))
+            && matches!(node.placement(), None | Some(crate::Placement::End))
+            && node
+                .props()
+                .iter()
+                .all(|(key, value)| key.eq_ignore_ascii_case("text") && value.as_text().is_some())
+    }
+
+    pub(crate) fn new(base: &Doc, limits: SemanticLimits, first: usize) -> Result<Self> {
+        base.check_source_for_write()?;
+        Ok(Self {
+            first,
+            base: base.clone(),
+            edit: base.native_edit(&limits)?,
+            limits,
+            start: base.body_paragraph_count()?,
+            count: 0,
+            staged_bytes: 0,
+        })
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        node: &crate::NewNode<'_>,
+    ) -> Result<Option<crate::path::Path<'static>>> {
+        self.base.check_source_for_write()?;
+        let text = super::edit::add_text(node.props())?;
+        let staged = self.staged_bytes.saturating_add(text.len());
+        if self.count > 0 && staged > self.limits.max_staged_bytes() {
+            return Ok(None);
+        }
+        limit(
+            LimitKind::StagedBytes,
+            staged,
+            self.limits.max_staged_bytes(),
+        )?;
+        self.base.preflight_snapshot_bytes(
+            self.limits.max_snapshot_bytes(),
+            staged.saturating_mul(2).saturating_add(
+                (self.count + 1)
+                    .saturating_mul(size_of::<litchi_doc::body_text::ChangeRef<'static>>()),
+            ),
+        )?;
+        let position = self.start + self.count;
+        self.edit.insert_paragraph(Position::new(position), text)?;
+        self.staged_bytes = staged;
+        self.count += 1;
+        self.base.check_source_for_write()?;
+        Ok(Some(super::edit::paragraph_path(position)))
+    }
+
+    pub(crate) fn commit(self) -> Result<WriteCommit> {
+        self.base.check_source_for_write()?;
+        let result = self.base.publish(self.edit, self.count, &self.limits);
+        self.base.check_source_for_write()?;
+        result
+    }
+}

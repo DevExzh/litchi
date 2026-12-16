@@ -1087,7 +1087,7 @@ impl Doc {
     }
 }
 
-fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
+pub(super) fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
     let mut text = "";
     for (key, value) in props.iter() {
         if !key.eq_ignore_ascii_case("text") {
@@ -1191,7 +1191,7 @@ fn move_destination(
     Ok(destination)
 }
 
-fn paragraph_path(position: usize) -> Path<'static> {
+pub(super) fn paragraph_path(position: usize) -> Path<'static> {
     Path::from_steps([
         Step::new("body"),
         Step::new("p").with(Predicate::Index(Position::new(position))),

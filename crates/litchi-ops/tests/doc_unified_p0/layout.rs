@@ -429,3 +429,75 @@ fn distinct_indents_and_alternating_character_overrides_replay_together() {
         }
     }
 }
+
+#[test]
+fn grouped_appends_and_layout_keep_atomic_limits_paths_and_inverse() {
+    use litchi_ops::{BatchItem, EditOptions, ItemResult, transaction::SemanticLimits};
+    let file = create(litchi_core::FileFormat::Doc).unwrap();
+    let source = file.to_bytes().unwrap();
+    let mut commands = Vec::new();
+    for i in 2..=12 {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/body".into());
+        add.kind = Some("paragraph".into());
+        add.props = Some(Props::new().with(Key::wire("text"), format!("row {i}")));
+        commands.push(add);
+    }
+    for i in 2..=12 {
+        let mut layout = BatchItem::new("set");
+        layout.path = Some(format!("/body/p[{i}]").into());
+        layout.props = Some(
+            Props::new()
+                .with(Key::wire("indent"), format!("{i}pt"))
+                .with(Key::wire("keepNext"), true),
+        );
+        commands.push(layout);
+    }
+    let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+    assert_eq!(commit.diagnostics().commits(), 2);
+    for i in 2..=12 {
+        let ItemResult::Applied(added) = &commit.value()[i - 2] else {
+            panic!("missing append result")
+        };
+        assert_eq!(
+            added.path.as_ref().unwrap().to_string(),
+            format!("/body/p[{i}]")
+        );
+        assert_eq!(
+            prop(commit.file(), &format!("/body/p[{i}]"), "indent"),
+            Some(format!("{i}pt"))
+        );
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+    for limits in [
+        SemanticLimits::builder().max_operations(10).unwrap(),
+        SemanticLimits::builder().max_snapshot_bytes(1024).unwrap(),
+        SemanticLimits::builder().max_staged_bytes(3).unwrap(),
+    ] {
+        let options = EditOptions::new().semantic_limits(limits.build().unwrap());
+        assert_eq!(
+            file.batch_with_options(&commands, BatchMode::Atomic, options)
+                .unwrap_err()
+                .code(),
+            Code::LimitExceeded
+        );
+        assert_eq!(file.to_bytes().unwrap(), source);
+    }
+    let mut failure = BatchItem::new("set");
+    failure.path = Some("/body/p[6]".into());
+    failure.props = Some(Props::new().with(Key::wire("indent"), "1585pt"));
+    commands.push(failure);
+    let err = file.batch(&commands, BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert_eq!(err.item(), Some(commands.len() - 1));
+    assert_eq!(file.to_bytes().unwrap(), source);
+}

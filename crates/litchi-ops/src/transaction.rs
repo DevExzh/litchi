@@ -339,6 +339,8 @@ enum RunState {
     Idle,
     #[cfg(feature = "doc")]
     Doc(crate::format::doc::write::Run),
+    #[cfg(feature = "doc")]
+    DocAppends(crate::format::doc::write::Appends),
     #[cfg(feature = "docx")]
     DocxFormatting(crate::format::docx::write::coalesce::Run),
     #[cfg(feature = "docx")]
@@ -406,6 +408,12 @@ impl RunState {
             #[cfg(feature = "doc")]
             Self::Doc(run) => published(
                 run.first_index(),
+                run.commit()
+                    .and_then(|commit| wrap_doc(&commit.before.clone(), commit, ())),
+            ),
+            #[cfg(feature = "doc")]
+            Self::DocAppends(run) => published(
+                Some(run.first),
                 run.commit()
                     .and_then(|commit| wrap_doc(&commit.before.clone(), commit, ())),
             ),
@@ -1323,6 +1331,45 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "doc")]
+        if matches!(self.current, File::Doc(_)) {
+            use crate::format::doc::write::Appends;
+
+            self.check()?;
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            if !Appends::accepts(&parent, &node) {
+                return Ok(None);
+            }
+            if self.operations >= self.limits.max_operations() {
+                self.flush_pending()?;
+                return Err(Error::Limit {
+                    kind: LimitKind::Operations,
+                    observed: self.operations.saturating_add(1),
+                    maximum: self.limits.max_operations(),
+                }
+                .into());
+            }
+            if let RunState::DocAppends(run) = &mut self.pending
+                && let Some(path) = run.push(&node)?
+            {
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            self.flush_pending()?;
+            let File::Doc(handle) = &self.current else {
+                return Err(pending());
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            let mut run = Appends::new(handle, self.limits.with_snapshot_budget(budget), _item)?;
+            let path = run.push(&node)?;
+            self.begin(RunState::DocAppends(run));
+            self.operations += 1;
+            return Ok(path);
+        }
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             let parent = self.admit_argument(parent.into_path())?;
@@ -1343,6 +1390,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "doc")]
+        if matches!(self.current, File::Doc(_)) {
+            return true;
+        }
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             return true;
@@ -2078,6 +2129,10 @@ impl Edit {
             // A find resolves its whole scope: it never joins a native run.
             self.flush_pending()?;
             return Ok(None);
+        }
+        #[cfg(feature = "doc")]
+        if matches!(self.pending, RunState::DocAppends(_)) {
+            self.flush_pending()?;
         }
         #[cfg(feature = "doc")]
         if let File::Doc(handle) = self.current.clone() {
