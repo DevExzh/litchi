@@ -169,6 +169,15 @@ fn tokenize(input: &str) -> Option<Vec<Token>> {
                 // Collect an atom until we hit whitespace or an operator/paren.
                 let mut buf = String::new();
                 while let Some(c) = chars.peek().copied() {
+                    // The slash in #N/A or #DIV/0! belongs to the error
+                    // constant. A subsequent slash is still division.
+                    if c == '/'
+                        && (buf.eq_ignore_ascii_case("#N") || buf.eq_ignore_ascii_case("#DIV"))
+                    {
+                        buf.push(c);
+                        chars.next();
+                        continue;
+                    }
                     if c.is_whitespace()
                         || matches!(c, '+' | '-' | '*' | '/' | '(' | ')' | ',' | '<' | '>' | '=')
                     {
@@ -417,6 +426,29 @@ impl<'a> ExprParser<'a> {
 #[cfg(test)]
 mod tests {
     use super::{parse_expression, tokenize};
+
+    #[test]
+    fn error_literals_can_be_divided_or_quoted() {
+        use crate::parser::{BinaryOp, Expr};
+        use litchi_core::sheet::CellValue;
+
+        for code in ["#N/A", "#DIV/0!", "#NAME?", "#REF!", "#VALUE!", "#NUM!"] {
+            let input = format!("{}/2", code.to_ascii_lowercase());
+            let Some(Expr::Binary {
+                op: BinaryOp::Div,
+                left,
+                ..
+            }) = parse_expression("Sheet1", &input)
+            else {
+                panic!("expected division in {input}");
+            };
+            assert!(matches!(*left, Expr::Literal(CellValue::Error(ref text)) if text == code));
+            assert!(matches!(
+                parse_expression("Sheet1", &format!("\"{code}\"")),
+                Some(Expr::Literal(CellValue::String(ref text))) if text == code
+            ));
+        }
+    }
 
     #[test]
     fn subtotal_calls_are_distinct_from_labels_and_names() {

@@ -835,6 +835,20 @@ impl<'f> Grid<'f> {
                 if let Cow::Owned(normalized) = normalize(formula) {
                     *formula = normalized;
                 }
+                // An XLS export can substitute a lone error token for a
+                // newer formula such as LET, but keep its numeric result.
+                // Preserve the original text for the report and treat the
+                // missing expression as unavailable to dependents.
+                #[cfg(feature = "xls")]
+                if matches!(self.file, File::Xls(_))
+                    && formula.starts_with('#')
+                    && let Some(error) = ErrorValue::parse(formula)
+                    && cached
+                        .as_ref()
+                        .is_some_and(|value| *value != Value::Error(error))
+                {
+                    formula.clear();
+                }
                 if self.recalculate && !volatile {
                     *cached_value = None;
                 }

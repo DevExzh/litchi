@@ -560,6 +560,40 @@ fn invalid_logarithms_roots_and_inverse_functions_have_excel_error_values() {
 
 #[test]
 #[cfg(feature = "xls")]
+fn error_constants_in_expressions_are_spreadsheet_values() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("O168", "#N/A"),
+            ("F244", "#NULL!"),
+            ("H348", "#DIV/0!"),
+            ("G756", "3"),
+            ("D820", "TRUE"),
+            ("K968", "#DIV/0!"),
+            ("H972", "#N/A"),
+            ("H1024", "#N/A"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
+fn percentages_are_numeric_formula_operands() {
+    assert_legacy_cache_values(
+        "govdocs1/xls/216485.xls",
+        "PART Qs & Section Scoring",
+        &[
+            ("F12", "100%"),
+            ("F25", "100%"),
+            ("F37", "100%"),
+            ("F66", "100%"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
 fn dollar_uses_the_current_region_of_an_excel_binary_workbook() {
     use litchi_core::sheet::WorkbookTrait;
 
