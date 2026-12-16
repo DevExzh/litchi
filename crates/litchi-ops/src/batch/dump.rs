@@ -25,8 +25,9 @@ use crate::{Code, Error, File, PropValue, Props, Result};
 
 /// A document as OfficeCLI v2 batch items.
 ///
-/// The first item is `{"command":"meta","dumpVersion":2}`: soft line
-/// breaks in run text are `\u{b}` (OfficeCLI's `\v`), and a `\n` in a
+/// The first item declares `"command":"meta"` and `"dumpVersion":2`.
+/// A DOC dump can also include `docFonts` in this item to restore custom
+/// font records on a blank DOC. Soft line breaks in run text are `\u{b}` (OfficeCLI's `\v`), and a `\n` in a
 /// shape's `text` separates paragraphs. Serialized, a dump is the JSON
 /// array [`File::batch`] and `litchi batch` read.
 ///
@@ -180,11 +181,55 @@ impl File {
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
             (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
         }
+        #[cfg(feature = "doc")]
+        if let File::Doc(doc) = match self {
+            File::Signed(signed) => signed.file(),
+            file => file,
+        } {
+            doc_fonts(&mut out, doc)?;
+        }
         Ok(Dump {
             items: out.items,
             warnings: out.warnings,
         })
     }
+}
+
+#[cfg(feature = "doc")]
+fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let used = out
+        .items
+        .iter()
+        .filter_map(|item| item.props.as_ref())
+        .filter_map(|props| props.get(crate::Key::wire("font")))
+        .filter_map(|value| value.as_text())
+        .collect::<std::collections::BTreeSet<_>>();
+    if used.is_empty() {
+        return Ok(());
+    }
+    let refused = || {
+        Error::new(
+            Code::UnsupportedCapability,
+            "the DOC font assignments do not resolve to unique replayable font records",
+        )
+        .with_format(FileFormat::Doc)
+    };
+    let fonts = doc.reader()?.font_table()?.ok_or_else(refused)?;
+    let mut remaining = used.clone();
+    let selected = fonts.iter().filter(|font| {
+        remaining.remove(font.name());
+        used.contains(font.name())
+    });
+    let table = litchi_doc::writer::font_table::replay_font_table(selected).ok_or_else(refused)?;
+    if !remaining.is_empty() {
+        return Err(refused());
+    }
+    doc.check_source()?;
+    if !table.is_empty() {
+        out.items[0].doc_fonts = Some(Cow::Owned(STANDARD.encode(table)));
+    }
+    Ok(())
 }
 
 fn refused(file: &File) -> Error {

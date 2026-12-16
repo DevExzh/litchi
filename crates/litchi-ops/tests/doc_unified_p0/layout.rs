@@ -852,3 +852,95 @@ fn invalid_font_reports_the_assignment_index_in_an_append_batch() {
         }
     }
 }
+
+#[test]
+fn dump_replays_complete_font_records_including_symbol_charsets() {
+    use litchi_doc::{
+        parts::fonts::{FontFamily, FontPitch},
+        writer::font_table::FontDefinition,
+    };
+    let mut writer = Builder::new();
+    for (name, alternate, charset) in [
+        ("Symbol", None, 2),
+        ("Wingdings", Some("Symbol"), 2),
+        ("MS Mincho", Some("ＭＳ 明朝"), 128),
+        ("Times New Roman", Some("Times"), 161),
+    ] {
+        assert!(writer.define_font(FontDefinition {
+            name,
+            alternate,
+            charset,
+            family: FontFamily::Swiss,
+            pitch: FontPitch::Variable,
+            panose: [2, 11, 6, 4, 2, 2, 2, 2, 2, 4]
+        }));
+        writer
+            .add_paragraph_with_format(
+                "ABCXYZabcxyz",
+                CharacterFormatting {
+                    font_name: Some(name.to_owned()),
+                    ..Default::default()
+                },
+                ParagraphFormatting {
+                    alignment: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let source = built(writer);
+    let dump = source.dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let wire = serde_json::to_vec(&dump).unwrap();
+    let items = batch::from_bytes(&wire, &batch::SourceLimits::default()).unwrap();
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let before = blank.to_bytes().unwrap();
+    assert!(items[0].doc_fonts.is_some());
+    for invalid in ["!", "AA==", "AAAAAA=="] {
+        let mut bad = items.clone();
+        bad[0].doc_fonts = Some(invalid.into());
+        let error = blank.batch(&bad, BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.item(), Some(0));
+        assert_eq!(blank.to_bytes().unwrap(), before);
+    }
+    let mut misplaced = items.clone();
+    misplaced.swap(0, 1);
+    let error = blank.batch(&misplaced, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(blank.to_bytes().unwrap(), before);
+    assert_eq!(
+        source.batch(&items, BatchMode::Atomic).unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+    let commit = blank.batch(&items, BatchMode::Atomic).unwrap();
+    let back = reopen(commit.file());
+    assert_eq!(back.dump().unwrap().items(), dump.items());
+    let records = |file: &File| {
+        let p = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let doc = p.document();
+        let table = doc.font_table().unwrap().unwrap();
+        doc.paragraphs()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                table
+                    .get(p.runs().unwrap()[0].font_index().unwrap())
+                    .unwrap()
+                    .clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(records(&source), records(&back));
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
+}

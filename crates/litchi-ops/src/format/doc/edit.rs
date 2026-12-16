@@ -854,6 +854,35 @@ impl Doc {
         })
     }
 
+    pub(crate) fn initialize_fonts(
+        &self,
+        data: &str,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        self.check_source_for_write()?;
+        limit(
+            LimitKind::StagedBytes,
+            data.len(),
+            limits.max_staged_bytes(),
+        )?;
+        if !self.is_replay_template()? {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "DOC font records require a blank DOC replay target",
+            )
+            .with_format(FileFormat::Doc));
+        }
+        let bytes = STANDARD
+            .decode(data)
+            .map_err(|_error| invalid("DOC font records must be base64", "docFonts"))?;
+        let mut edit = self.native_edit(limits)?;
+        edit.initialize_font_table(&bytes)?;
+        let candidate = self.publish(edit, 1, limits)?;
+        self.check_source_for_write()?;
+        Ok(candidate)
+    }
+
     /// Apply `props` to the selected paragraphs or runs in one native edit.
     pub(crate) fn set_with_limits<'p, 'v>(
         &self,

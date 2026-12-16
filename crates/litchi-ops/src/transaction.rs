@@ -774,6 +774,24 @@ impl File {
 }
 
 impl Edit {
+    #[cfg(feature = "doc")]
+    pub(crate) fn initialize_doc_fonts(&mut self, data: &str) -> Result<()> {
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        self.execute(|file| {
+            let File::Doc(handle) = file else {
+                return Err(crate::Error::new(
+                    Code::UnsupportedCapability,
+                    "DOC font records require a blank DOC replay target",
+                ));
+            };
+            wrap_doc(handle, handle.initialize_fonts(data, &limits)?, ())
+        })
+    }
+
     /// Read a required node from the current candidate.
     ///
     /// # Errors
