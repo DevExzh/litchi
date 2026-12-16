@@ -415,7 +415,9 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
         let [kind, literal, xls, xlsb] = fields[..] else {
             panic!("invalid row {line:?}")
         };
-        let value = literal.replace("\\r", "\r").replace("\\t", "\t");
+        // XML parsers normalize a raw CR to LF. Use a character reference
+        // here so the native formats still exercise a literal CR.
+        let value = literal.replace("\\r", "&#13;").replace("\\t", "\t");
         let row = match kind {
             "plain" => format!(
                 r#"<row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row>"#,
@@ -440,6 +442,27 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
         }
     }
     assert_eq!(count, 64);
+}
+
+#[test]
+fn native_strings_follow_xml_line_end_normalization() {
+    let input = |end: &str| {
+        let row = format!(
+            r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Line{end}Break</t></is></c><c r="B1" t="str"><f>A1</f><v>Line{end}Break</v></c></row>"#
+        );
+        workbook("string", "", &row)
+    };
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let native = |end| {
+            convert(&input(end), target, &Options::new())
+                .unwrap()
+                .output
+        };
+        let lf = native("\n");
+        assert_eq!(fingerprint(&native("\r")), fingerprint(&lf));
+        assert_eq!(fingerprint(&native("\r\n")), fingerprint(&lf));
+        assert_ne!(fingerprint(&native("&#13;")), fingerprint(&lf));
+    }
 }
 
 #[test]
