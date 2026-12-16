@@ -666,6 +666,8 @@ fn embedded_results_do_not_own_the_following_body_field() {
         for wrapper in [
             r"{\object\objemb{\*\objdata 00}{\result @}}",
             r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}{\shprslt @}}",
+            r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt @}}}",
+            r"{\object\objemb{\*\objdata 00}{\result {\b @}}}",
         ] {
             let result = wrapper.replace('@', &embedded);
             let input = format!(r"{{\rtf1\ansi\pard A{result} B{field}C\par}}");

@@ -576,6 +576,15 @@ impl Group {
         if self.scope == Hidden {
             return Hidden;
         }
+        if self.scope == Unprojected {
+            // Formatting within an embedded result cannot create a new
+            // document field owner. Nested ignored destinations stay opaque.
+            return if self.starred || self.word == b"shptxt" {
+                Hidden
+            } else {
+                Unprojected
+            };
+        }
         let in_field = owner.is_some_and(|group| !group.starred && group.word == b"field");
         match self.word.as_slice() {
             b"fldinst" if in_field && self.scope == Body => Instruction,
