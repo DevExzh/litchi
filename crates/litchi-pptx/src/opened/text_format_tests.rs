@@ -2470,6 +2470,37 @@ fn replacement_takes_the_first_run_bound_through_a_reference_as_template() -> Re
 }
 
 #[test]
+fn replacement_lines_repeat_a_bookmark_link_of_the_replaced_run() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    for first in [
+        r#"<a:r><a:rPr lang="de-DE" bmk="MARK25"/><a:t>Extra</a:t></a:r>"#.to_string(),
+        format!(
+            r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="de-DE" bmk="MARK25"/><g:t>Extra</g:t></g:r>"#
+        ),
+    ] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p>{first}<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
+        ))?;
+        let target = TextTarget::Paragraph {
+            shape: at(0),
+            paragraph: at(0),
+        };
+        let lines = TextProperties::default()
+            .with_text("One\nTwo")
+            .with_bold(Some(true));
+        let after = stage(&xml, &[TextAssignment::new(target, lines)])?;
+        // The two runs and the break between them.
+        assert_eq!(after.matches(r#"bmk="MARK25""#).count(), 3, "{after}");
+        assert!(
+            after.contains(">One<") && after.contains(">Two<"),
+            "{after}"
+        );
+        assert!(!after.contains("Extra"), "{after}");
+    }
+    Ok(())
+}
+
+#[test]
 fn whole_cell_formatting_reaches_runs_bound_through_a_reference() -> Result<()> {
     const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
     let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();

@@ -344,14 +344,19 @@ pub(super) fn with_decoded_scoped(
 /// Comments and processing instructions between elements are kept by one
 /// part only: the returned ranges of `xml` hold them, for the caller to
 /// remove from the copies it writes for the other parts.
+///
+/// With `bookmarks`, a run properties bookmark name may repeat: lines of
+/// replacement text all link to the bookmark the replaced run linked to,
+/// while the parts of a split run stay one run.
 pub(super) fn repeatable(
     xml: &[u8],
     node: &Node,
     inherited: Option<&NamespaceResolver>,
     prefix: &[u8],
+    bookmarks: bool,
 ) -> Result<Vec<Range<usize>>> {
     let mut once = Vec::new();
-    repeatable_at(xml, node, inherited, prefix, &mut once)?;
+    repeatable_at(xml, node, inherited, prefix, bookmarks, &mut once)?;
     // A parent's gaps are collected before its children's, so nested
     // markup comes later in the list than markup that follows it.
     once.sort_unstable_by_key(|range| range.start);
@@ -388,6 +393,7 @@ fn repeatable_at(
     node: &Node,
     inherited: Option<&NamespaceResolver>,
     prefix: &[u8],
+    bookmarks: bool,
     once: &mut Vec<Range<usize>>,
 ) -> Result<()> {
     let scope = child_scope(xml, node, inherited)?;
@@ -416,7 +422,7 @@ fn repeatable_at(
                 },
             }
         } else {
-            repeatable_attribute(local, key)
+            repeatable_attribute(local, key) || (bookmarks && local == b"rPr" && key == b"bmk")
         };
         if !allowed {
             return Err(unrepeatable());
@@ -464,7 +470,7 @@ fn repeatable_at(
             return Err(unrepeatable());
         }
         if name != b"extLst" {
-            repeatable_at(xml, kid, scope.as_deref(), prefix, once)?;
+            repeatable_at(xml, kid, scope.as_deref(), prefix, bookmarks, once)?;
         }
     }
     Ok(())

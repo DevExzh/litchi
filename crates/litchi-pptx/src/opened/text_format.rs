@@ -2443,7 +2443,7 @@ fn split_run(
     // Every part of a split repeats the run's markup: it must hold nothing
     // that has to occur once. A span covering the whole text writes one run.
     let once = if span.start > 0 || span.end < text.len() {
-        guard::repeatable(run, &node, inherited, node.prefix(run))?
+        guard::repeatable(run, &node, inherited, node.prefix(run), false)?
     } else {
         Vec::new()
     };
@@ -2929,7 +2929,7 @@ fn repeatable_template(
         return Ok(());
     }
     let node = root(template)?;
-    guard::repeatable(template, &node, scope, prefix)
+    guard::repeatable(template, &node, scope, prefix, true)
         .map(drop)
         .map_err(|_| {
             Error::refused(
