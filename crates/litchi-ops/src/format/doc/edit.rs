@@ -494,6 +494,7 @@ pub(super) fn paragraph_toggle(
     node: &Node<'_>,
     key: &str,
     value: &PropValue<'_>,
+    replay: bool,
 ) -> Result<Option<(CharacterProperty, bool, bool)>> {
     let (property, format) = if key.eq_ignore_ascii_case("bold") {
         let enabled = boolean(value, "bold")?;
@@ -508,7 +509,7 @@ pub(super) fn paragraph_toggle(
     let Target::Paragraph { .. } = Target::of(node, false)? else {
         return Ok(None);
     };
-    let holds = Target::of(node, true)?.holds(&format, false);
+    let holds = Target::of(node, true)?.holds(&format, replay);
     Ok(Some((property, enabled, holds)))
 }
 

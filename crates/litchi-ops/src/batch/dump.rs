@@ -745,15 +745,27 @@ fn group_doc_settings(
             targets.push((index, path.trim_start_matches("/body/").to_owned()));
         }
     }
-    // Each standalone selector retains two document snapshots. Beyond
-    // one selector's worth of commits, keep each single-run override next
-    // to its append so they share the same native edit. The template
-    // paragraph already exists and must receive layout before its text.
+    // Both kinds of selector retain snapshots of the entire document.
+    // Keep compact selectors only for small batches. Bound the sum of
+    // paragraph counts across all such edits, including selector chunks.
+    // Otherwise use one append run and one consecutive layout run.
     let character_edits = characters
         .values()
         .map(|(_, targets)| targets.len().div_ceil(MAX_ALTERNATIVES))
         .sum::<usize>();
-    let interleave = character_edits > MAX_ALTERNATIVES;
+    let layout_edits = groups
+        .values()
+        .filter(|(_, targets)| targets.len() > 1)
+        .map(|(_, targets)| {
+            if targets.len() == paragraphs {
+                1
+            } else {
+                targets.len().div_ceil(MAX_ALTERNATIVES)
+            }
+        })
+        .sum::<usize>();
+    let edits = character_edits.saturating_add(layout_edits);
+    let interleave = edits.saturating_mul(paragraphs) > MAX_ALTERNATIVES * MAX_ALTERNATIVES;
     for item in &mut sets {
         if item.command != "set"
             || (interleave
@@ -769,15 +781,6 @@ fn group_doc_settings(
     }
     if interleave {
         characters.clear();
-    }
-    // Many small repeated layouts are cheaper as consecutive direct
-    // assignments, which the paragraph editor also stages together.
-    if groups
-        .values()
-        .filter(|(_, targets)| targets.len() > 1)
-        .count()
-        > MAX_ALTERNATIVES
-    {
         groups.clear();
     }
     for (props, targets) in groups

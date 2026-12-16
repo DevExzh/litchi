@@ -2170,8 +2170,8 @@ impl Edit {
             // edit. Queries and non-text properties close the run before the
             // ordinary setter resolves them against the published candidate.
             let planned = match &self.pending {
-                RunState::Doc(run) => run.plan(_spelling, _target, _props),
-                _ => handle.paragraph_plan(_target, _props),
+                RunState::Doc(run) => run.plan(_spelling, _target, _props, self.doc_replay),
+                _ => handle.paragraph_plan(_target, _props, self.doc_replay),
             };
             if planned.is_err() {
                 self.flush_pending()?;

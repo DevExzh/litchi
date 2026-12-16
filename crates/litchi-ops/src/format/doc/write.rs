@@ -78,6 +78,7 @@ impl Doc {
         &self,
         target: &TargetArg<'_>,
         props: &Props<'_>,
+        replay: bool,
     ) -> Result<Option<Plan>> {
         if target.path().is_none() {
             return Ok(None);
@@ -124,7 +125,7 @@ impl Doc {
         };
         let change = if toggle {
             let Some((property, enabled, holds)) =
-                super::edit::paragraph_toggle(&node, key.as_str(), value)?
+                super::edit::paragraph_toggle(&node, key.as_str(), value, replay)?
             else {
                 return Ok(None);
             };
@@ -214,6 +215,7 @@ impl Run {
         spelling: Option<&str>,
         target: &TargetArg<'_>,
         props: &Props<'_>,
+        replay: bool,
     ) -> Result<Option<Plan>> {
         self.base.check_source_for_write()?;
         let plan = if let (Some(spelling), Some((last, position))) = (spelling, &self.last_target)
@@ -231,10 +233,10 @@ impl Run {
                     change: Change::Text(text.to_owned()),
                 })
             } else {
-                self.base.paragraph_plan(target, props)?
+                self.base.paragraph_plan(target, props, replay)?
             }
         } else {
-            self.base.paragraph_plan(target, props)?
+            self.base.paragraph_plan(target, props, replay)?
         };
         // One kind of change per paragraph per run: a different kind closes
         // the run so the isolated setter sees the published candidate.

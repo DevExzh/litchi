@@ -745,3 +745,78 @@ fn blank_doc_replay_registers_missing_fonts_for_grouped_and_appended_runs() {
         );
     }
 }
+
+#[test]
+fn explicit_false_survives_the_last_selector_chunk() {
+    for n in [64, 65, 66, 129, 193] {
+        for bold in [true, false] {
+            let mut writer = Builder::new();
+            for i in 0..n {
+                writer
+                    .add_paragraph_with_format(
+                        &format!("P{i}"),
+                        CharacterFormatting {
+                            bold: bold.then_some(false),
+                            italic: (!bold).then_some(false),
+                            ..Default::default()
+                        },
+                        ParagraphFormatting {
+                            alignment: Some(1),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            let back = replay(&built(writer));
+            assert_eq!(
+                prop(
+                    &back,
+                    &format!("/body/p[{n}]/r[1]"),
+                    if bold { "bold" } else { "italic" }
+                )
+                .as_deref(),
+                Some("false")
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_layout_and_character_groups_share_one_snapshot_budget() {
+    let mut writer = Builder::new();
+    for i in 1..=900 {
+        let group = i % 64;
+        writer
+            .add_paragraph_with_format(
+                &format!("Body {i} fields"),
+                CharacterFormatting {
+                    bold: Some(true),
+                    color: Some(((10 + group) as u8, 0x44, 0x88)),
+                    font_name: Some("Arial".to_owned()),
+                    ..Default::default()
+                },
+                ParagraphFormatting {
+                    left_indent: Some(20 * (1 + group)),
+                    alignment: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let source = built(writer);
+    let dump = source.dump().unwrap();
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let c = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(c.diagnostics().commits(), 4);
+    assert!(c.diagnostics().snapshot_bytes() < 16 * 1024 * 1024);
+    assert_eq!(reopen(c.file()).dump().unwrap().items(), dump.items());
+    assert_eq!(
+        c.patch()
+            .inverse()
+            .apply(c.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
+}
