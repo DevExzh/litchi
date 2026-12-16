@@ -411,7 +411,7 @@ pub(crate) enum Source<'a> {
 
 /// Scratch space for one node's successive property lookups.
 #[derive(Default)]
-pub(crate) struct PropertyCache<'a> {
+struct PropertyCache<'a> {
     #[cfg(feature = "odt")]
     odt: Option<crate::format::odt::Groups<'a>>,
     #[cfg(not(feature = "odt"))]
@@ -494,11 +494,7 @@ impl<'a> Format<'a> {
         self.get_cached(index, &mut PropertyCache::default())
     }
 
-    pub(crate) fn get_cached(
-        &mut self,
-        index: usize,
-        cache: &mut PropertyCache<'a>,
-    ) -> Option<Value<'a>> {
+    fn get_cached(&mut self, index: usize, cache: &mut PropertyCache<'a>) -> Option<Value<'a>> {
         if index < self.props.len() {
             self.source.get(index, cache)
         } else {

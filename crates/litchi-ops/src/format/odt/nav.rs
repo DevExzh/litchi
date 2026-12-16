@@ -14,7 +14,7 @@ use crate::error::Result;
 use crate::node::spec::FormatSpec;
 use crate::node::{Format, PathStep, Value};
 use crate::path::navigate::{Available, KindSet, Lookup, Navigate, Resolved, Select};
-use crate::query::inspect::Inspect;
+use crate::query::inspect::{Inspect, Properties};
 
 /// The ODT adapter used by path resolution, queries and generic views.
 #[derive(Clone, Copy)]
@@ -374,9 +374,21 @@ impl<'f> Inspect<'f> for Nav<'f> {
     fn prop<'n>(&'n self, node: &'n Node<'f>, index: usize) -> Result<Option<Value<'n>>> {
         match node.kind {
             Kind::Paragraph | Kind::Heading | Kind::Run => {
-                Ok(super::props::styled_property(node, index))
+                Ok(super::StyledProperties::default().get(node, index))
             },
             _ => Ok(self.format(node)?.get(index)),
+        }
+    }
+
+    fn cached_prop<'n>(
+        &'n self,
+        node: &'n Node<'f>,
+        index: usize,
+        properties: &mut Properties<'n>,
+    ) -> Result<Option<Value<'n>>> {
+        match node.kind {
+            Kind::Paragraph | Kind::Heading | Kind::Run => Ok(properties.odt.get(node, index)),
+            _ => properties.get(index, || self.format(node)),
         }
     }
 

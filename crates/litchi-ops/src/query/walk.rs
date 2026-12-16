@@ -33,12 +33,12 @@ use std::sync::Arc;
 
 use litchi_core::selector::{Combinator, Path, Position, Step};
 
-use super::inspect::{HeaderBinding, HeaderKey, Inspect};
+use super::inspect::{HeaderBinding, HeaderKey, Inspect, Properties};
 use super::plan::{
     Chain, ExprNode, FastPlan, Plan, Positional, ScopePlan, Shortcut, Structural, Target,
 };
 use crate::error::{Code, Error, Result};
-use crate::node::{Format, PropertyCache, Value};
+use crate::node::Value;
 use crate::path::PathArg;
 use crate::path::fence::Scope;
 use crate::path::navigate::{ElementKind, KindSet, Lookup, Navigate, Resolved, Select};
@@ -237,8 +237,7 @@ enum Verdict {
 struct Probe<'c> {
     text: Option<Option<Cow<'c, str>>>,
     style: Option<Option<Cow<'c, str>>>,
-    format: Option<Format<'c>>,
-    properties: PropertyCache<'c>,
+    properties: Properties<'c>,
 }
 
 impl<'c> Probe<'c> {
@@ -246,8 +245,7 @@ impl<'c> Probe<'c> {
         Self {
             text: None,
             style: None,
-            format: None,
-            properties: PropertyCache::default(),
+            properties: Properties::default(),
         }
     }
 
@@ -274,14 +272,7 @@ impl<'c> Probe<'c> {
         if N::INDIVIDUAL_PROPERTIES {
             nav.prop(node, index)
         } else {
-            if self.format.is_none() {
-                self.format = Some(nav.format(node)?);
-            }
-            let format = self
-                .format
-                .as_mut()
-                .ok_or_else(|| Error::new(Code::InternalError, "a property read was lost"))?;
-            Ok(format.get_cached(index, &mut self.properties))
+            nav.cached_prop(node, index, &mut self.properties)
         }
     }
 }

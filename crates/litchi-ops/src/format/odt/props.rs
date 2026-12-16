@@ -299,13 +299,21 @@ fn styled_value<'a>(
     }
 }
 
-pub(super) fn styled_property<'a>(node: &Node<'a>, index: usize) -> Option<Value<'a>> {
-    styled_value(
-        node.kind,
-        &mut LeafNodeRef::new(node.leaf()?),
-        index,
-        &mut Groups::default(),
-    )
+/// The compound query already knows the kind and property indexes. Keep
+/// its leaf and requested groups together, without building a Format.
+#[derive(Default)]
+pub(crate) struct StyledProperties<'a> {
+    leaf: Option<LeafNodeRef<'a>>,
+    groups: Groups<'a>,
+}
+
+impl<'a> StyledProperties<'a> {
+    pub(super) fn get(&mut self, node: &Node<'a>, index: usize) -> Option<Value<'a>> {
+        if self.leaf.is_none() {
+            self.leaf = Some(LeafNodeRef::new(node.leaf()?));
+        }
+        styled_value(node.kind, self.leaf.as_mut()?, index, &mut self.groups)
+    }
 }
 
 fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
