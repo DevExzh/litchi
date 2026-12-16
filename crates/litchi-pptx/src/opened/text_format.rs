@@ -663,34 +663,63 @@ fn stage_admitted_text_edits(
     let mut bodies: std::collections::HashMap<usize, ShapeParagraphs> =
         std::collections::HashMap::new();
     let strict = strict_part(xml)?;
-    let mut checked = std::collections::HashSet::new();
+    // Each check is made once per shape, and only when an edit needs it:
+    // formatting a whole shape checks its children, whereas replacing its
+    // text, or any position inside it, also checks positions.
+    let mut children_checked = std::collections::HashSet::new();
+    let mut positions_checked = std::collections::HashSet::new();
     let may_have_references = memchr::memchr(b'&', xml).is_some();
     for edit in edits {
         let shape = original.at(shape_position(edit.target).get())?;
         edit.properties.validate_drawing_target(shape)?;
-        if may_have_references
-            // Local text edits check only their addressed path during lookup.
-            && !matches!(edit.target, TextTarget::Paragraph { .. } | TextTarget::Run { .. } | TextTarget::RunSpan { .. })
-            && edit.properties.has_body_properties()
-            && checked.insert(shape_position(edit.target))
+        // Local text edits check only their addressed path during lookup.
+        if !may_have_references
+            || matches!(
+                edit.target,
+                TextTarget::Paragraph { .. } | TextTarget::Run { .. } | TextTarget::RunSpan { .. }
+            )
+            || !edit.properties.has_body_properties()
         {
-            let range = shape.common().span()?.range(xml.len())?;
-            if matches!(edit.target, TextTarget::Shape { .. }) {
+            continue;
+        }
+        let position = shape_position(edit.target);
+        let formats_whole = edit.properties.text.is_none()
+            && matches!(
+                edit.target,
+                TextTarget::Shape { .. } | TextTarget::Cell { .. }
+            );
+        // Formatting every paragraph and run of a shape or cell selects no
+        // text position: the rewrite reaches each one, however its binding
+        // reads. A cell's row and column are still positions.
+        let selection = match edit.target {
+            TextTarget::Cell { .. } if formats_whole => {
+                crate::namespace::positions::Selection::Cells
+            },
+            _ => crate::namespace::positions::Selection::Text,
+        };
+        let done = match selection {
+            crate::namespace::positions::Selection::Text => positions_checked.contains(&position),
+            _ => positions_checked.contains(&position) || children_checked.contains(&position),
+        };
+        if done && !matches!(edit.target, TextTarget::Shape { .. }) {
+            continue;
+        }
+        let range = shape.common().span()?.range(xml.len())?;
+        if matches!(edit.target, TextTarget::Shape { .. }) {
+            if children_checked.insert(position) {
                 let scope = crate::table::shape::navigation_scope(xml, range.start)?;
                 let fragment = &xml[range.clone()];
                 shape_children(fragment, &root(fragment)?, &scope)?;
-                // Formatting every paragraph and run selects no position:
-                // the rewrite reaches each one, however its binding reads.
-                if edit.properties.text.is_none() {
-                    continue;
-                }
             }
-            crate::namespace::positions::check(
-                xml,
-                range,
-                crate::namespace::positions::Selection::Text,
-                "set_text_properties",
-            )?;
+            if formats_whole || positions_checked.contains(&position) {
+                continue;
+            }
+        }
+        crate::namespace::positions::check(xml, range, selection, "set_text_properties")?;
+        if matches!(selection, crate::namespace::positions::Selection::Text) {
+            positions_checked.insert(position);
+        } else {
+            children_checked.insert(position);
         }
     }
     // Text bodies in which this batch splits runs. Search with formatting

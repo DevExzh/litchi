@@ -945,7 +945,9 @@ pub(super) fn change(
 
 /// Validate the outgoing physical subtree before splicing its replacement.
 /// Unknown data may pass through only verbatim on its original owner. A
-/// namespace declaration is never a disposable formatting attribute.
+/// namespace declaration is kept with any content that passes through; when
+/// the replacement keeps none of the outgoing element, the declaration's
+/// scope goes with it.
 fn replacement(
     xml: &[u8],
     old: &Node,
@@ -964,7 +966,9 @@ fn replacement(
     let scope = child_scope(xml, old, inherited)?;
     for attr in tag(xml, old)?.checked_attributes() {
         let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
-        if allowed_attribute(name, attr.key.as_ref())
+        let declaration = attr.key.as_ref() == b"xmlns" || attr.key.as_ref().starts_with(b"xmlns:");
+        if (declaration && retained.is_none())
+            || allowed_attribute(name, attr.key.as_ref())
             // The schema's compression states of an ordinary picture.
             || (name == b"blip"
                 && attr.key.as_ref() == b"cstate"
