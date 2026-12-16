@@ -1483,19 +1483,27 @@ impl<'a> Scanner<'a> {
                 maximum: self.limits.shapes,
             });
         }
-        // A tree that has reached this many shapes is dense: the shapes so
-        // far give the density of the rest of the part, and the rest bounds
-        // its remaining records, as a shape takes well over
-        // `MIN_SHAPE_BYTES` of markup. Reserving them at once spares the
-        // copies of a doubling record array, which leave the allocator
-        // holding every smaller array, while a sparse tree reserves nothing.
+        // A tree that has reached this many shapes is dense. Its remaining
+        // records are reserved at once, which spares the copies of a
+        // doubling record array that leave the allocator holding every
+        // smaller array, while a sparse tree reserves nothing. The start
+        // tags spelled like this shape's estimate the rest; when other
+        // kinds of shape make up most of the tree, the density of the
+        // shapes so far estimates it instead. A shape takes well over
+        // `MIN_SHAPE_BYTES` of markup, which bounds either estimate.
         const DENSE_SHAPES: usize = 64;
         const MIN_SHAPE_BYTES: usize = 128;
         let reserved = if self.records.len() == DENSE_SHAPES {
-            let remaining = self.xml.len().saturating_sub(start);
-            let observed = remaining.saturating_mul(DENSE_SHAPES) / start.max(1);
-            let rest = (remaining / MIN_SHAPE_BYTES)
-                .min(observed.saturating_add(DENSE_SHAPES))
+            let rest = self.xml.get(start..).unwrap_or_default();
+            let observed = rest.len().saturating_mul(DENSE_SHAPES) / start.max(1);
+            let spelled = spelled_start_tags(rest, element.name().as_ref());
+            let estimate = if spelled.saturating_mul(2) >= observed {
+                spelled
+            } else {
+                observed.saturating_add(DENSE_SHAPES)
+            };
+            let rest = (rest.len() / MIN_SHAPE_BYTES)
+                .min(estimate)
                 .min(self.limits.shapes - self.records.len())
                 .max(1);
             self.records.try_reserve_exact(rest)
@@ -2243,6 +2251,21 @@ fn read_extension_owner(
 
 fn is_xml_whitespace(byte: &u8) -> bool {
     matches!(*byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+/// Counts the start tags in `markup` spelled with `name`: `<` and the name
+/// followed by whitespace, `>` or `/`.
+fn spelled_start_tags(markup: &[u8], name: &[u8]) -> usize {
+    let mut tag = Vec::with_capacity(name.len() + 1);
+    tag.push(b'<');
+    tag.extend_from_slice(name);
+    memchr::memmem::find_iter(markup, &tag)
+        .filter(|&at| {
+            markup
+                .get(at + tag.len())
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/'))
+        })
+        .count()
 }
 
 /// Whether a start tag declares or undeclares a namespace prefix.
