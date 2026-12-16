@@ -2430,3 +2430,28 @@ fn shared_group_storage_charges_every_text_occurrence() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn external_placeholder_is_not_resolved_through_a_matching_local_id() -> TestResult {
+    let data = rewrite_object_message(
+        NATIVE_CELLS,
+        "Index/Slide-2652150.iwa",
+        2_652_150,
+        |message| {
+            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            payload
+                .title_placeholder
+                .as_mut()
+                .unwrap()
+                .deprecated_is_external = Some(true);
+            message.data = payload.encode_to_vec();
+            Ok(())
+        },
+    )?;
+    let package = Package::from_bytes(&data)?;
+    assert!(matches!(
+        package.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}

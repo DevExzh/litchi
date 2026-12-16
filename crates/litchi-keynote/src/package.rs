@@ -1452,6 +1452,20 @@ impl Package {
         let preflight = preflight_slide(payload, self.semantic_wire_limits()?, budget, index)?;
         let wire_limits = self.semantic_wire_limits()?;
         let owner = decode_slide_owner(payload, wire_limits, SemanticPath::Slide { index })?;
+        if [
+            owner.title_placeholder(),
+            owner.body_placeholder(),
+            owner.slide_number_placeholder(),
+            owner.note(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|edge| edge.deprecated_is_external() == Some(true))
+        {
+            return Err(ReadError::InvalidFormat(
+                "external Keynote reference cannot name a local slide object".into(),
+            ));
+        }
         let transition = decode_slide_transition_projection(
             payload,
             wire_limits,
@@ -1662,6 +1676,11 @@ impl Package {
         if let Some(kind) = drawables.placeholder(identifier) {
             return self.drawable_storage(kind, true, text, budget, path);
         }
+        // Role-only placeholders may be shared by repeated slide positions.
+        if let Some(&id) = text.placeholders.get(&identifier) {
+            budget.charge_references(1, path)?;
+            return text.storage(self, id, budget, path).map(Some);
+        }
         let drawable = self.required_object(identifier, "Keynote drawable")?;
         let placeholder = optional_unique_payload(
             &drawable.messages,
@@ -1682,7 +1701,34 @@ impl Package {
                 ));
             },
         };
-        self.drawable_storage(&kind, true, text, budget, path)
+        let id = self.storage_reference(&kind, path)?.ok_or_else(|| {
+            ReadError::InvalidFormat("Keynote placeholder has no required storage".into())
+        })?;
+        budget.charge_references(1, path)?;
+        text.placeholders
+            .try_reserve(1)
+            .map_err(|_| ReadError::Allocation {
+                resource: "Keynote placeholder index",
+                amount: 1,
+            })?;
+        text.placeholders.insert(identifier, id);
+        text.storage(self, id, budget, path).map(Some)
+    }
+
+    fn storage_reference(
+        &self,
+        drawable: &Drawable<'_>,
+        path: SemanticPath,
+    ) -> ReadResult<Option<u64>> {
+        match drawable {
+            Drawable::Placeholder(payload) => {
+                decode_placeholder_storage_reference(payload, self.semantic_wire_limits()?, path)
+            },
+            Drawable::Shape(payload) => {
+                decode_shape_storage_reference(payload, self.semantic_wire_limits()?, path)
+            },
+            _ => Ok(None),
+        }
     }
 
     fn drawable_storage(
@@ -1693,15 +1739,7 @@ impl Package {
         budget: &mut SemanticBudget,
         path: SemanticPath,
     ) -> ReadResult<Option<Storage>> {
-        let storage_reference = match drawable {
-            Drawable::Placeholder(payload) => {
-                decode_placeholder_storage_reference(payload, self.semantic_wire_limits()?, path)?
-            },
-            Drawable::Shape(payload) => {
-                decode_shape_storage_reference(payload, self.semantic_wire_limits()?, path)?
-            },
-            _ => None,
-        };
+        let storage_reference = self.storage_reference(drawable, path)?;
         let Some(reference) = storage_reference else {
             if required {
                 return Err(ReadError::InvalidFormat(
@@ -1931,6 +1969,7 @@ struct MoviePreflight {
 #[derive(Default)]
 struct SlideText {
     tables: std::collections::HashMap<u64, String>,
+    placeholders: std::collections::HashMap<u64, u64>,
     notes: std::collections::HashMap<u64, u64>,
     storages: std::collections::HashMap<u64, Storage>,
 }
@@ -3701,8 +3740,15 @@ fn decode_placeholder_storage_reference(
         wire_limits.max_rewrite_work(),
         recursion_limit,
     );
-    keynote_placeholder_text_codec::decode_placeholder_storage_reference(payload, options)
-        .map_err(|error| map_placeholder_projection_error(error, path))
+    let reference = keynote_placeholder_text_codec::decode_placeholder_text_owner(payload, options)
+        .map_err(|error| map_placeholder_projection_error(error, path))?
+        .owned_storage();
+    if reference.is_some_and(|edge| edge.deprecated_is_external() == Some(true)) {
+        return Err(ReadError::InvalidFormat(
+            "external Keynote placeholder storage".into(),
+        ));
+    }
+    Ok(reference.map(|edge| edge.identifier().get()))
 }
 
 fn map_placeholder_projection_error(
@@ -3756,8 +3802,15 @@ fn decode_note_storage_reference(
         wire_limits.max_rewrite_work(),
         recursion_limit,
     );
-    keynote_speaker_notes_codec::decode_note_storage_reference(payload, options)
-        .map_err(|error| map_speaker_notes_projection_error(error, path))
+    let reference = keynote_speaker_notes_codec::decode_note_owner(payload, options)
+        .map_err(|error| map_speaker_notes_projection_error(error, path))?
+        .contained_storage();
+    if reference.deprecated_is_external() == Some(true) {
+        return Err(ReadError::InvalidFormat(
+            "external Keynote note storage".into(),
+        ));
+    }
+    Ok(reference.identifier().get())
 }
 
 fn map_speaker_notes_projection_error(
