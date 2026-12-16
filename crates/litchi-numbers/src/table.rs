@@ -116,6 +116,14 @@ impl Decimal {
             let padding = i32::from(places) + exponent.min(0);
             digits.extend(std::iter::repeat_n('0', padding as usize));
         }
+        if !number.is_sign_negative()
+            && (!self.style.grouped || digits.find('.').unwrap_or(digits.len()) <= 3)
+        {
+            if self.style.percent {
+                digits.push('%');
+            }
+            return digits;
+        }
         let mut result = String::new();
         if number.is_sign_negative() {
             result.push(if self.style.parentheses { '(' } else { '-' });
@@ -188,6 +196,39 @@ impl Table {
             _ => return None,
         };
         Some(self.1[index].1.render(number))
+    }
+
+    /// Iterate cells in row order with their optional formatted numeric
+    /// display. Each ordered list is traversed once, including sparse tables.
+    pub fn iter_cells_with_formats(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&Cell, Option<String>)> + '_ {
+        let mut formats = self.1.iter().peekable();
+        let mut last = None::<(Decimal, bool, String)>;
+        self.iter_cells().map(move |cell| {
+            let decimal = formats.next_if(|(at, _)| *at == cell.position());
+            let formatted = decimal.and_then(|(_, decimal)| {
+                let value = match cell.value() {
+                    Value::Number(n) => n.get(),
+                    Value::Formula(_) => match cell.formula_cache()? {
+                        FormulaCachedValue::Number(n) => n.get(),
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                let negative = value.is_sign_negative();
+                if let Some((previous, sign, display)) = &last
+                    && previous == decimal
+                    && *sign == negative
+                {
+                    return Some(display.clone());
+                }
+                let display = decimal.render(value);
+                last = Some((*decimal, negative, display.clone()));
+                Some(display)
+            });
+            (cell, formatted)
+        })
     }
 
     /// Consumes the Numbers facade and returns the shared table model.

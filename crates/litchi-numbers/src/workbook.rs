@@ -661,6 +661,7 @@ impl Workbook {
         F: FnMut(&str) -> bool,
     {
         let mut scratch = String::new();
+        let mut last_number = None;
         for sheet in self.state.sheets.iter() {
             if !sheet.name().is_empty() {
                 if !visit(sheet.name()) {
@@ -673,13 +674,20 @@ impl Workbook {
                         return;
                     }
                 }
-                for cell in table.iter_cells() {
+                for (cell, formatted) in table.iter_cells_with_formats() {
                     let line = match cell.value() {
                         Value::Empty => continue,
                         Value::Text(text) | Value::Formula(text) => text.as_str(),
                         value => {
-                            scratch.clear();
-                            append_value_text(value, &mut scratch);
+                            let bits = match value {
+                                Value::Number(n) => Some(n.get().to_bits()),
+                                _ => None,
+                            };
+                            if bits.is_none() || bits != last_number {
+                                scratch.clear();
+                                append_value_text(value, &mut scratch);
+                                last_number = bits;
+                            }
                             scratch.as_str()
                         },
                     };
@@ -687,7 +695,7 @@ impl Workbook {
                         return;
                     }
                     if self.state.include_display
-                        && let Some(extra) = display_line(table, cell)
+                        && let Some(extra) = display_line(cell, formatted)
                         && !visit(&extra)
                     {
                         return;
@@ -749,11 +757,13 @@ fn checked_text_add(current: usize, added: usize, limit: usize) -> Result<usize>
 }
 
 fn display_line<'a>(
-    table: &crate::Table,
     cell: &'a crate::Cell,
+    formatted: Option<String>,
 ) -> Option<std::borrow::Cow<'a, str>> {
-    if let Some(formatted) = table.formatted_number(cell.position()) {
-        return (formatted != cell.value().as_text()).then_some(std::borrow::Cow::Owned(formatted));
+    if let Some(formatted) = formatted {
+        return ((matches!(cell.value(), Value::Number(_)) && formatted.ends_with('%'))
+            || formatted != cell.value().as_text())
+        .then_some(std::borrow::Cow::Owned(formatted));
     }
     if matches!(cell.value(), Value::Date(_) | Value::Duration(_))
         || (matches!(cell.value(), Value::Formula(s) if !s.is_empty())
@@ -769,6 +779,7 @@ fn display_line<'a>(
 
 fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<(usize, bool)> {
     let mut extra = 0usize;
+    let mut last_number = None;
     let mut length = 0usize;
     let mut lines = 0usize;
     for sheet in sheets {
@@ -779,25 +790,36 @@ fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<(usize, bool
             if !table.name().is_empty() {
                 charge_plain_text_line(&mut length, &mut lines, table.name().len(), limit)?;
             }
-            for cell in table.iter_cells() {
+            for (cell, formatted) in table.iter_cells_with_formats() {
                 if cell.value().is_empty() {
                     continue;
                 }
-                let value_len = value_text_len(cell.value());
+                let value_len = match cell.value() {
+                    Value::Number(n) => {
+                        let bits = n.get().to_bits();
+                        if let Some((previous, len)) = last_number
+                            && previous == bits
+                        {
+                            len
+                        } else {
+                            let len = value_text_len(cell.value());
+                            last_number = Some((bits, len));
+                            len
+                        }
+                    },
+                    other => value_text_len(other),
+                };
                 if value_len == 0 {
                     continue;
                 }
                 charge_plain_text_line(&mut length, &mut lines, value_len, limit)?;
-                if let Some(display) = display_line(table, cell) {
+                if let Some(display) = display_line(cell, formatted) {
                     extra = extra.saturating_add(display.len()).saturating_add(1);
                 }
             }
         }
     }
-    Ok(match length.checked_add(extra) {
-        Some(total) if total <= limit => (total, extra != 0),
-        _ => (length, false),
-    })
+    Ok((checked_text_add(length, extra, limit)?, extra != 0))
 }
 
 fn charge_plain_text_line(

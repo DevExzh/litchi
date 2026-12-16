@@ -114,10 +114,9 @@ fn numbers(package: &litchi_numbers::Package, book: &mut Book<'_>) -> Result<()>
                     region.end_column(),
                 )?;
             }
-            for cell in table.iter_cells() {
+            for (cell, formatted) in table.iter_cells_with_formats() {
                 let at = cell.position();
-                let display = table
-                    .formatted_number(at)
+                let display = formatted
                     .map(std::borrow::Cow::Owned)
                     .unwrap_or_else(|| cell.display_text());
                 grid.cell(at.row(), at.column(), display)?;
