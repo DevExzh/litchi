@@ -428,6 +428,23 @@ fn statistics_use_direct_numeric_text_and_logical_values() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn mode_ties_and_blank_arguments_match_the_saved_excel_results() {
+    const BOOK: &str = "ole/xls/FormulaEvalTestData.xls";
+    assert_legacy_cache_values(BOOK, "StatsLibTests", &[("H18", "1")]);
+    assert_legacy_cache_values(
+        BOOK,
+        "EverythingTests",
+        &[
+            ("F968", "0"),
+            ("G968", "#N/A"),
+            ("H968", "#N/A"),
+            ("M968", "#VALUE!"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

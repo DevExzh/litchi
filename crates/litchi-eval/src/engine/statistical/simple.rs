@@ -54,53 +54,40 @@ pub(crate) fn eval_mode_sngl(
         ));
     }
 
-    let mut numbers = Vec::new();
+    // Ties go to the value seen first, even if it reached its final
+    // count later. Count both signs of zero as one value.
+    let mut counts = std::collections::HashMap::new();
+    let mut best = (1_usize, usize::MAX);
+    let mut result = None;
     for arg in args {
+        let mut error = None;
         for_each_value_in_expr(ctx, current_sheet, arg, |val| {
+            if error.is_some() {
+                return Ok(());
+            }
             if let Some(n) = to_number(val) {
-                numbers.push(n);
+                let key = if n == 0.0 { 0 } else { n.to_bits() };
+                let order = counts.len();
+                let (count, first) = counts.entry(key).or_insert((0_usize, order));
+                *count += 1;
+                if *count > 1 && (*count > best.0 || (*count == best.0 && *first < best.1)) {
+                    best = (*count, *first);
+                    result = Some(n);
+                }
+            } else if matches!(val, CellValue::Error(_)) {
+                error = Some(val.clone());
+            } else if matches!(arg, Expr::Reference { .. }) && matches!(val, CellValue::Empty) {
+                error = Some(CellValue::Error("#VALUE!".into()));
             }
             Ok(())
         })?;
-    }
-
-    if numbers.is_empty() {
-        return Ok(CellValue::Error("#N/A".to_string()));
-    }
-
-    // Sort to group duplicates
-    numbers.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-
-    let mut max_count = 0;
-    let mut current_count = 0;
-    let mut current_val = numbers[0];
-    let mut mode_val = None;
-
-    for &n in &numbers {
-        if (n - current_val).abs() < 1e-12 {
-            current_count += 1;
-        } else {
-            if current_count > max_count {
-                max_count = current_count;
-                mode_val = Some(current_val);
-            }
-            current_val = n;
-            current_count = 1;
+        if let Some(error) = error {
+            return Ok(error);
         }
     }
-
-    // Final check
-    if current_count > max_count {
-        max_count = current_count;
-        mode_val = Some(current_val);
-    }
-
-    if max_count <= 1 {
-        // No duplicates found
-        Ok(CellValue::Error("#N/A".to_string()))
-    } else {
-        Ok(CellValue::Float(mode_val.unwrap()))
-    }
+    Ok(result
+        .map(CellValue::Float)
+        .unwrap_or_else(|| CellValue::Error("#N/A".into())))
 }
 
 pub(crate) fn eval_stdev_s(
@@ -1343,21 +1330,28 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_mode_sngl_tie_picks_lowest() {
+    fn mode_ties_prefer_the_first_value_and_distinct_small_numbers_stay_distinct() {
+        use crate::parser::parse_expression;
         let engine = crate::engine::test_helpers::TestEngine::new();
-        let ctx = engine.ctx();
-        // 1 and 2 both appear twice; the lowest-valued mode wins.
-        let args = vec![
-            num_expr(2.0),
-            num_expr(1.0),
-            num_expr(2.0),
-            num_expr(1.0),
-            num_expr(3.0),
-        ];
-        let result = eval_mode_sngl(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Float(v) => assert!((v - 1.0).abs() < 1e-9),
-            _ => panic!("Expected Float"),
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(1));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Int(0));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Int(0));
+        engine.set_cell("Sheet1", 4, 1, CellValue::Int(1));
+        engine.set_cell("Sheet1", 6, 1, CellValue::Error("#REF!".into()));
+        for (formula, expected) in [
+            ("MODE(2,1,2,1,3)", CellValue::Float(2.0)),
+            ("MODE.SNGL(A1:A5)", CellValue::Float(1.0)),
+            ("MODE(2,2,A5)", CellValue::Error("#VALUE!".into())),
+            ("MODE(A1:A6)", CellValue::Error("#REF!".into())),
+            ("MODE(0,0.0000000000001)", CellValue::Error("#N/A".into())),
+            ("MODE(0,-0)", CellValue::Float(0.0)),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
         }
     }
 
