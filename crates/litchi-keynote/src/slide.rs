@@ -46,12 +46,25 @@ impl Transition {
     }
 }
 
+/// Visible body content, excluding the slide title and presenter notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BodyItem<'a> {
+    /// A body placeholder, text box or shape's text.
+    Text(&'a str),
+    /// A table, chart, image, movie or audio control. Table positions are
+    /// zero-based in the order that table drawables occur in this iterator.
+    Drawable(drawable::Kind),
+}
+
 /// An immutable semantic slide snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slide {
     index: usize,
     is_skipped: bool,
-    table_count: usize,
+    // Each entry follows this many rich text storages. Text-only slides
+    // need no additional allocation for their reading order.
+    drawables: Box<[(usize, drawable::Kind)]>,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Box<[String]>,
@@ -150,11 +163,31 @@ impl Slide {
         &self.text_storages
     }
 
-    /// Number of table drawables directly owned by this slide. Their
-    /// contents are read on demand with [`Package::slide_table_cells`](crate::Package::slide_table_cells).
+    /// Body placeholder followed by text and embedded objects in source
+    /// order. Table cells are read on demand with
+    /// [`Package::slide_table_cells`](crate::Package::slide_table_cells).
+    pub fn body_items(&self) -> impl Iterator<Item = BodyItem<'_>> {
+        let mut next_text = 0;
+        let mut drawings = self.drawables.iter().copied().peekable();
+        self.text_content
+            .iter()
+            .map(|text| BodyItem::Text(text))
+            .chain(std::iter::from_fn(move || {
+                if let Some((_, kind)) = drawings.next_if(|(before, _)| *before == next_text) {
+                    return Some(BodyItem::Drawable(kind));
+                }
+                let storage = self.text_storages.get(next_text)?;
+                next_text += 1;
+                Some(BodyItem::Text(storage.text()))
+            }))
+    }
+
+    /// Whether the slide directly owns any table drawables.
     #[must_use]
-    pub const fn table_count(&self) -> usize {
-        self.table_count
+    pub fn has_tables(&self) -> bool {
+        self.drawables
+            .iter()
+            .any(|(_, kind)| *kind == drawable::Kind::Table)
     }
 
     /// Borrow movie and audio drawables in their original source order.
@@ -295,6 +328,7 @@ impl Slide {
             && self.text_content.is_empty()
             && self.notes.is_none()
             && self.text_storages.is_empty()
+            && self.drawables.is_empty()
             && self.movies.is_empty()
             && self.builds.is_empty()
             && self.transition.is_none()
@@ -314,7 +348,7 @@ fn append_value(output: &mut String, first: &mut bool, value: &str) {
 pub struct Builder {
     index: usize,
     is_skipped: bool,
-    table_count: usize,
+    drawables: Vec<(usize, drawable::Kind)>,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Vec<String>,
@@ -341,8 +375,12 @@ impl Builder {
         self.is_skipped = is_skipped;
     }
 
-    pub(crate) fn record_table(&mut self) {
-        self.table_count += 1;
+    pub(crate) fn try_reserve_drawable(&mut self) -> Result<(), TryReserveError> {
+        self.drawables.try_reserve(1)
+    }
+
+    pub(crate) fn record_drawable(&mut self, kind: drawable::Kind) {
+        self.drawables.push((self.text_storages.len(), kind));
     }
 
     /// Set or clear the developer-facing navigator name.
@@ -414,6 +452,11 @@ impl Builder {
 
     /// Append one movie or audio drawable in source order.
     pub fn push_movie(&mut self, movie: media::MovieInfo) {
+        self.record_drawable(if movie.is_audio() {
+            drawable::Kind::Audio
+        } else {
+            drawable::Kind::Movie
+        });
         self.movies.push(movie);
     }
 
@@ -433,7 +476,7 @@ impl Builder {
         Slide {
             index: self.index,
             is_skipped: self.is_skipped,
-            table_count: self.table_count,
+            drawables: self.drawables.into_boxed_slice(),
             name: self.name,
             title: self.title,
             text_content: self.text_content.into_boxed_slice(),

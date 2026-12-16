@@ -1608,6 +1608,22 @@ impl Package {
                 slide: index,
                 index: drawable_index,
             };
+            let embedded = match drawable {
+                Drawable::Table(_) => Some(slide_drawable::Kind::Table),
+                Drawable::Other(kind) => *kind,
+                _ => None,
+            };
+            if matches!(drawable, Drawable::Movie(_)) || embedded.is_some() {
+                builder
+                    .try_reserve_drawable()
+                    .map_err(|_| ReadError::Allocation {
+                        resource: "Keynote slide drawable positions",
+                        amount: 1,
+                    })?;
+            }
+            if let Some(kind) = embedded {
+                builder.record_drawable(kind);
+            }
             match drawable {
                 Drawable::Movie(payload) => {
                     let (movie, references) = decode_movie_info(payload, wire_limits, path)?;
@@ -1615,7 +1631,6 @@ impl Package {
                     builder.push_movie(movie);
                 },
                 Drawable::Table(_) => {
-                    builder.record_table();
                     if let Some(text) = text.table(drawable_identifier) {
                         budget.charge_text(text.len(), path)?;
                         builder.push_text(text.to_owned());

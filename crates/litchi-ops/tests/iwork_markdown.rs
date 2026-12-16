@@ -189,6 +189,40 @@ mod keynote {
     use super::*;
 
     #[test]
+    fn a_text_box_after_a_table_keeps_its_reading_position() {
+        use litchi_keynote::{SlideSelector, slide::drawable::Geometry};
+
+        let File::Keynote(handle) = read("keynote/slide-table-read-native.key") else {
+            panic!("Keynote fixture")
+        };
+        let package = handle.keynote().unwrap();
+        let mut edit = package.edit_slide_drawables();
+        edit.add_text_box(
+            SlideSelector::index(0),
+            Geometry::new(100.0, 900.0, 500.0, 80.0),
+            "After table",
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        edit.commit()
+            .unwrap()
+            .package()
+            .write_to(&mut bytes)
+            .unwrap();
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let mut streamed = Vec::new();
+        file.text_to(&mut streamed, Default::default()).unwrap();
+        let plain = file.text().unwrap();
+        assert_eq!(plain.as_bytes(), streamed);
+        for text in [plain, file.to_markdown().unwrap()] {
+            let (before, after) = text.split_once("13.5").unwrap();
+            assert!(before.contains("2026"), "{text}");
+            assert!(after.contains("After table"), "{text}");
+            assert_eq!(text.matches("After table").count(), 1);
+        }
+    }
+
+    #[test]
     fn title_body_text_boxes_and_tables_appear_once_without_notes() {
         let file = read("keynote/slide-table-read-native.key");
         let markdown = file.to_markdown().unwrap();

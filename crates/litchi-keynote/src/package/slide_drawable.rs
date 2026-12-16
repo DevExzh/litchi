@@ -88,6 +88,17 @@ pub enum Kind {
     Other,
 }
 
+/// The non-text objects identified by a message type alone. Audio and
+/// video share a message type and need the movie payload to distinguish them.
+pub(super) fn embedded_kind(message_type: u32) -> Option<Kind> {
+    match message_type {
+        inventory::IMAGE => Some(Kind::Image),
+        inventory::CHART => Some(Kind::Chart),
+        inventory::TABLE => Some(Kind::Table),
+        _ => None,
+    }
+}
+
 impl Kind {
     /// Whether drawables of this kind own a text storage.
     #[must_use]

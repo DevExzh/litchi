@@ -207,29 +207,34 @@ pub(crate) fn slide_text(
     package: &litchi_keynote::Package,
     slide: &litchi_keynote::Slide,
 ) -> Result<String> {
-    if slide.table_count() == 0 {
+    use litchi_keynote::slide::{BodyItem, drawable::Kind};
+
+    if !slide.has_tables() {
         return Ok(slide.plain_text());
     }
     let mut out = Text::default();
-    for part in slide
+    let mut table_index = 0;
+    for item in slide
         .title()
         .into_iter()
-        .chain(slide.text_content().iter().map(String::as_str))
-        .chain(slide.text_storages().iter().map(|storage| storage.text()))
-        .filter(|part| !part.is_empty())
+        .map(BodyItem::Text)
+        .chain(slide.body_items())
+        .chain(slide.notes().map(BodyItem::Text))
     {
-        out.line()?;
-        out.write_str(part).map_err(limit)?;
-    }
-    for index in 0..slide.table_count() {
-        let cells = package
-            .slide_table_cells(slide.index(), index)
-            .map_err(LeafError::KeynoteTableCells)?;
-        out.table(&cells)?;
-    }
-    if let Some(notes) = slide.notes().filter(|notes| !notes.is_empty()) {
-        out.line()?;
-        out.write_str(notes).map_err(limit)?;
+        match item {
+            BodyItem::Text(part) if !part.is_empty() => {
+                out.line()?;
+                out.write_str(part).map_err(limit)?;
+            },
+            BodyItem::Drawable(Kind::Table) => {
+                let cells = package
+                    .slide_table_cells(slide.index(), table_index)
+                    .map_err(LeafError::KeynoteTableCells)?;
+                out.table(&cells)?;
+                table_index += 1;
+            },
+            _ => {},
+        }
     }
     Ok(out.0)
 }
@@ -237,7 +242,7 @@ pub(crate) fn slide_text(
 #[cfg(feature = "keynote")]
 pub(crate) fn keynote(package: &litchi_keynote::Package) -> Result<String> {
     let show = package.show().map_err(LeafError::Keynote)?;
-    if !show.slides().iter().any(|slide| slide.table_count() != 0) {
+    if !show.slides().iter().any(litchi_keynote::Slide::has_tables) {
         return Ok(package.text().map_err(LeafError::Keynote)?);
     }
     let mut text = Text::default();

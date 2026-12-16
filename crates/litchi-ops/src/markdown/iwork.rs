@@ -134,7 +134,7 @@ fn keynote(
     book: &mut Book<'_>,
     options: &MarkdownOptions,
 ) -> Result<()> {
-    use litchi_keynote::slide::drawable::Kind;
+    use litchi_keynote::slide::{BodyItem, drawable::Kind};
 
     for (index, slide) in package
         .slides()
@@ -155,24 +155,13 @@ fn keynote(
             book.push(format_args!(" {title}"))?;
         }
         book.push("\n\n")?;
-        for text in slide
-            .text_content()
-            .iter()
-            .map(String::as_str)
-            .chain(slide.text_storages().iter().map(|storage| storage.text()))
-        {
-            if !text.trim().is_empty() {
-                book.push(format_args!("{}\n\n", iwork_text(text, options)))?;
-            }
-        }
-
-        let drawings = package
-            .slide_drawable_list(index)
-            .map_err(LeafError::KeynoteDrawables)?;
         let mut ordinal = 0;
-        for drawing in drawings.iter() {
-            match drawing.kind() {
-                Kind::Table => {
+        for item in slide.body_items() {
+            match item {
+                BodyItem::Text(text) if !text.trim().is_empty() => {
+                    book.push(format_args!("{}\n\n", iwork_text(text, options)))?;
+                },
+                BodyItem::Drawable(Kind::Table) => {
                     let cells = package
                         .slide_table_cells(index, ordinal)
                         .map_err(LeafError::KeynoteTableCells)?;
@@ -185,10 +174,10 @@ fn keynote(
                     table(book, &cells, merges, title.is_visible(), options)?;
                     ordinal += 1;
                 },
-                Kind::Chart => book.placeholder("Chart")?,
-                Kind::Image => book.placeholder("Image")?,
-                Kind::Movie => book.placeholder("Movie")?,
-                Kind::Audio => book.placeholder("Audio")?,
+                BodyItem::Drawable(Kind::Chart) => book.placeholder("Chart")?,
+                BodyItem::Drawable(Kind::Image) => book.placeholder("Image")?,
+                BodyItem::Drawable(Kind::Movie) => book.placeholder("Movie")?,
+                BodyItem::Drawable(Kind::Audio) => book.placeholder("Audio")?,
                 _ => {},
             }
         }
