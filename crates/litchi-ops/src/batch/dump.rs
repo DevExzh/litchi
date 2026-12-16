@@ -687,7 +687,6 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         // New binary Word paragraphs inherit the preceding paragraph's
         // formatting. Create them from the blank template before setting
         // any layout, so absent indents and spacing stay absent on replay.
-        out.items[first_item..].sort_by_key(|item| item.command == "set");
         group_doc_settings(out, first_item, paragraphs, &single_runs);
     }
     Ok(())
@@ -702,8 +701,9 @@ fn group_doc_settings(
     paragraphs: usize,
     single_runs: &std::collections::BTreeSet<String>,
 ) {
-    let split = first + out.items[first..].partition_point(|item| item.command != "set");
-    let mut sets = out.items.split_off(split);
+    use litchi_core::selector::limits::MAX_ALTERNATIVES;
+
+    let mut sets = out.items.split_off(first);
     let mut groups = std::collections::BTreeMap::new();
     let mut characters = std::collections::BTreeMap::new();
     for (index, item) in sets.iter().enumerate() {
@@ -744,6 +744,41 @@ fn group_doc_settings(
             });
             targets.push((index, path.trim_start_matches("/body/").to_owned()));
         }
+    }
+    // Each standalone selector retains two document snapshots. Beyond
+    // one selector's worth of commits, keep each single-run override next
+    // to its append so they share the same native edit. The template
+    // paragraph already exists and must receive layout before its text.
+    let character_edits = characters
+        .values()
+        .map(|(_, targets)| targets.len().div_ceil(MAX_ALTERNATIVES))
+        .sum::<usize>();
+    let interleave = character_edits > MAX_ALTERNATIVES;
+    for item in &mut sets {
+        if item.command != "set"
+            || (interleave
+                && item
+                    .path
+                    .as_deref()
+                    .and_then(|path| path.strip_suffix("/r[1]"))
+                    .is_some_and(|path| path != "/body/p[1]" && single_runs.contains(path)))
+        {
+            out.items
+                .push(std::mem::replace(item, BatchItem::new("set")));
+        }
+    }
+    if interleave {
+        characters.clear();
+    }
+    // Many small repeated layouts are cheaper as consecutive direct
+    // assignments, which the paragraph editor also stages together.
+    if groups
+        .values()
+        .filter(|(_, targets)| targets.len() > 1)
+        .count()
+        > MAX_ALTERNATIVES
+    {
+        groups.clear();
     }
     for (props, targets) in groups
         .into_values()
