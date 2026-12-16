@@ -774,9 +774,11 @@ impl<'a> Scanner<'a> {
         }
         *text_usage = self.retained_text;
         // A dense tree reserves records for the markup after its first
-        // shapes; markup that holds no shapes leaves that space unused, and
-        // a retained scene is charged for its capacity.
-        if self.records.capacity() > self.records.len().saturating_mul(2) {
+        // shapes; markup that holds fewer shapes leaves that space unused,
+        // and a retained scene is charged for its capacity, so the records
+        // keep only a small margin over their length.
+        let len = self.records.len();
+        if self.records.capacity() - len > len / 32 + 16 {
             self.records.shrink_to_fit();
         }
         Ok((self.records, self.strings, self.tolerance))

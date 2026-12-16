@@ -200,6 +200,18 @@ fn a_sparse_tree_reserves_no_records_for_its_markup_and_a_dense_one_reserves_onc
         let scene = Scene::read(tree(&trailing), Limits::DEFAULT).unwrap();
         assert_eq!(scene.len(), count);
         let capacity = scene.data.records.capacity();
-        assert!(capacity <= 2 * count, "{count}: {capacity}");
+        assert!(capacity <= count + count / 32 + 16, "{count}: {capacity}");
     }
+    // Shapes larger after the first ones leave part of the reservation
+    // unused: the retained records follow the shapes read.
+    let uneven: String = (0..2000)
+        .map(|i| {
+            let pad = if i < 64 { 100 } else { 230 };
+            shape(&format!("s{i}{}", "x".repeat(pad)))
+        })
+        .collect();
+    let scene = Scene::read(tree(&uneven), Limits::DEFAULT).unwrap();
+    assert_eq!(scene.len(), 2000);
+    let capacity = scene.data.records.capacity();
+    assert!(capacity <= 2000 + 2000 / 32 + 16, "{capacity}");
 }
