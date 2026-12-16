@@ -145,6 +145,7 @@ impl Parser {
         // Depth tracking to avoid parsing nested elements when inside a parent element
         let mut table_depth = 0;
         let mut cell = CellProjection::default();
+        let mut row_wrapper = None;
         let mut list_depth = 0;
         let mut expanded = 0usize;
         let mut document_depth = 0usize;
@@ -225,7 +226,7 @@ impl Parser {
                     }
                     if flatten_nested_tables && table_depth > 0 {
                         if table_depth == 1 && tag_name == "table:table-cell" {
-                            cell.begin(document_depth);
+                            cell.begin(document_depth, row_wrapper.is_some());
                         } else if cell.depth != 0 {
                             cell.start(
                                 &reader,
@@ -333,6 +334,24 @@ impl Parser {
                                 append_text_control(&reader, tag_name, e, element)?;
                             }
                         },
+                        // Display rows belong to the table in source order, including
+                        // rows in nested groups. Validate wrapper attributes as usual
+                        // but leave the table on top of the element stack. A table
+                        // inside a cell is handled by the cell projection instead.
+                        "table:table-header-rows"
+                        | "table:table-rows"
+                        | "table:table-row-group"
+                            if flatten_nested_tables
+                                && table_depth == 1
+                                && super::xml::is_bound(&namespace, TABLE_NAMESPACE)
+                                && element_stack
+                                    .last()
+                                    .is_some_and(|e| e.tag_name() == "table:table") =>
+                        {
+                            let mut wrapper = super::element::Element::try_new(tag_name)?;
+                            copy_attributes(&reader, e, &mut wrapper)?;
+                            row_wrapper.get_or_insert(document_depth);
+                        },
                         // Handle nested elements within tracked elements
                         _ if !element_stack.is_empty() && table_depth <= 1 && list_depth <= 1 => {
                             let mut element = super::element::Element::try_new(tag_name)?;
@@ -409,6 +428,9 @@ impl Parser {
                 },
                 Event::End(ref e) => {
                     frames.end(document_depth);
+                    if row_wrapper == Some(document_depth) {
+                        row_wrapper = None;
+                    }
                     if cell.depth != 0 {
                         cell.end(document_depth);
                     }
@@ -668,9 +690,10 @@ impl CellParagraph {
 }
 
 impl CellProjection {
-    fn begin(&mut self, depth: usize) {
+    fn begin(&mut self, depth: usize, wrapped_row: bool) {
         self.depth = depth;
-        self.flatten = false;
+        // Preserve paragraph and inline order for the projected rows.
+        self.flatten = wrapped_row;
         self.paragraphs.clear();
         self.scopes.clear();
     }

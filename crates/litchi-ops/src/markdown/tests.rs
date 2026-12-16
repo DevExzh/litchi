@@ -1575,6 +1575,11 @@ fn nested_cell_markdown(
     } else {
         outer
     };
+    odt_table_markdown(&body)
+}
+
+#[cfg(feature = "odt")]
+fn odt_table_markdown(body: &str) -> String {
     let xml = format!(
         r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
         <office:styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
@@ -1591,6 +1596,53 @@ fn nested_cell_markdown(
         crate::open_bytes(packed).unwrap().to_markdown().unwrap()
     );
     md
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_row_wrappers_keep_list_headers_notes_and_continuations() {
+    let note = r#"<text:note text:id="n" text:note-class="endnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Head</text:p><text:list text:style-name="L"><text:list-item><text:p>Alpha</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list></text:note-body></text:note>"#;
+    let first = format!(
+        r#"<table:table-row><table:table-cell><text:list text:style-name="L" xml:id="start"><text:list-header><text:p>Left{note}Right</text:p></text:list-header><text:list-item text:start-value="5"><text:p>First</text:p></text:list-item><text:list-item><text:p>Next</text:p></text:list-item></text:list></table:table-cell></table:table-row>"#
+    );
+    let last = r#"<table:table-row><table:table-cell><text:list text:style-name="L" text:continue-list="start"><text:list-item><text:p>After</text:p></text:list-item><text:list-item><text:p>Last</text:p></text:list-item></text:list></table:table-cell></table:table-row>"#;
+    let table =
+        |rows: &str| format!("<table:table><table:table-column/>{rows}{last}</table:table>");
+    let direct = odt_table_markdown(&table(&first));
+    assert_eq!(
+        direct,
+        "| LeftRight<br>Head<br>1\\. Alpha<br>2\\. Beta<br>5\\. First<br>6\\. Next |\n|----------|\n| 7\\. After<br>8\\. Last |\n\n\n"
+    );
+    for wrapper in ["table-header-rows", "table-rows", "table-row-group"] {
+        let rows = format!(
+            r#"<t:{wrapper} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0">{first}</t:{wrapper}>"#
+        );
+        assert_eq!(odt_table_markdown(&table(&rows)), direct);
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_grouped_rows_keep_nested_tables_in_their_own_cells() {
+    let data = r#"<table:table><table:table-column/><table:table-column/>
+        <table:table-header-rows><table:table-row>
+        <table:table-cell><text:p>First</text:p></table:table-cell>
+        <table:table-cell><text:p>Second</text:p></table:table-cell>
+        </table:table-row></table:table-header-rows>
+        <table:table-row-group><table:table-row-group><table:table-rows>
+        <table:table-row><table:table-cell><text:p>A<text:span>lph</text:span>a</text:p>
+        <table:table><table:table-column/><table:table-header-rows>
+        <table:table-row><table:table-cell><text:p>Inner</text:p></table:table-cell></table:table-row>
+        </table:table-header-rows></table:table><text:p>Tail</text:p></table:table-cell>
+        <table:table-cell><text:p><text:span>Text</text:span>Right</text:p></table:table-cell>
+        </table:table-row></table:table-rows></table:table-row-group></table:table-row-group>
+        <table:table-row><table:table-cell><text:p>Last</text:p></table:table-cell>
+        <table:table-cell><text:p>End</text:p></table:table-cell></table:table-row>
+        </table:table>"#;
+    assert_eq!(
+        odt_table_markdown(data),
+        "| First | Second |\n|----------|----------|\n| Alpha<br>Inner<br>Tail | TextRight |\n| Last | End |\n\n\n"
+    );
 }
 
 #[cfg(feature = "odt")]
