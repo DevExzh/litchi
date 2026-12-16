@@ -13,6 +13,7 @@ use litchi_core::{Error, Result};
 use litchi_odf_common::core::private::neutralize_prologue_doctype_bytes;
 use litchi_odf_common::leniency::ContentDefect;
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits, XmlStreamLimits};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 impl Document {
@@ -252,6 +253,26 @@ impl Document {
         get_file(self, path).map(Some)
     }
 
+    /// Read the original bytes of a package member, borrowing retained XML
+    /// when available. Missing members return `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the member exists but cannot be read.
+    pub fn member_bytes(&self, path: &str) -> Result<Option<Cow<'_, [u8]>>> {
+        let xml = match path {
+            // Opening can neutralize a document type declaration in the
+            // parsed content. Keep the original bytes for tolerant reads.
+            "content.xml" if self.tolerance_report().is_clean() => {
+                Some(self.state.content.xml_content())
+            },
+            "styles.xml" => self.state.styles.as_ref().map(Styles::xml_content),
+            "meta.xml" => self.state.meta.as_ref().map(Meta::xml_content),
+            _ => return self.member_data(path).map(|part| part.map(Cow::Owned)),
+        };
+        Ok(xml.map(|text| Cow::Borrowed(text.as_bytes())))
+    }
+
     // Ordinary paragraph edits should use `Document::edit()` and commit an
     // immutable transaction. `MutableDocument` remains the compatibility
     // surface for structural families that have not migrated yet.
@@ -474,6 +495,35 @@ mod tests {
 
     const VALID_BODY: &str =
         r#"<office:body><office:text><text:p>hello</text:p></office:text></office:body>"#;
+    #[test]
+    fn retained_members_match_the_archive_even_after_content_repair() {
+        use std::borrow::Cow;
+
+        let xml = content(VALID_BODY);
+        let styles = styles_document("");
+        let bytes = odt_package(&xml, Some(&styles), None);
+        let doc = crate::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        for name in ["content.xml", "styles.xml"] {
+            let part = doc.member_bytes(name).unwrap().unwrap();
+            assert!(matches!(part, Cow::Borrowed(_)));
+            assert_eq!(part.as_ref(), doc.get_file(name).unwrap());
+        }
+        assert!(doc.member_bytes("meta.xml").unwrap().is_none());
+        let original = xml.replacen("?>", "?><!DOCTYPE office:document-content>", 1);
+        let bytes = odt_package(&original, None, None);
+        let doc = crate::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        assert!(!doc.tolerance_report().is_clean());
+        let content = doc.member_bytes("content.xml").unwrap().unwrap();
+        assert_eq!(content.as_ref(), original.as_bytes());
+        assert_ne!(content.as_ref(), doc.transaction_content_xml().as_bytes());
+    }
+
     const STYLE_A: &str = r#"<style:style style:name="A" style:family="paragraph"></style:style>"#;
     // A duplicate style attribute: the styles parse fails with
     // "invalid ODT style attribute: …".

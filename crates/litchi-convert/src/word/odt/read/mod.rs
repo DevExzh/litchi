@@ -141,7 +141,7 @@ pub(in crate::word) fn read_model(
         let package =
             litchi_odt::Package::from_bytes_with_options(bytes, options).map_err(read_error)?;
         let source = package.document().map_err(read_error)?;
-        let part = |name| source.member_data(name).map_err(read_error);
+        let part = |name| source.member_bytes(name).map_err(read_error);
         for (member, category) in [
             (
                 "META-INF/documentsignatures.xml",
