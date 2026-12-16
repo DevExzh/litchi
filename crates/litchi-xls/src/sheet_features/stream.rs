@@ -323,7 +323,12 @@ impl Globals {
     /// Only the required ISSTInf prefix indexes strings. Excel 97 can leave
     /// unused entries after it and arbitrary bytes in the reserved words.
     /// Validate the two coordinates together before relocating any pointer.
-    pub(super) fn ext_sst_buckets(&self, bytes: &[u8], ext: Raw) -> Result<std::ops::Range<usize>> {
+    pub(super) fn ext_sst_buckets(
+        &self,
+        bytes: &[u8],
+        ext: Raw,
+        allow_null: bool,
+    ) -> Result<std::ops::Range<usize>> {
         let invalid = || {
             Error::refused(
                 RefusalKind::UnsupportedContent,
@@ -349,6 +354,12 @@ impl Globals {
             // [MS-XLS] 2.5.167: ib - cbOffset identifies the record header.
             let ib = u32_at(bucket, 0) as usize;
             let offset = usize::from(u16_at(bucket, 4));
+            // Some workbooks contain zero placeholders. They cannot be
+            // used as an index for appearance edits, but have no pointer
+            // to relocate when an unrelated edit moves the string table.
+            if allow_null && ib == 0 && offset == 0 {
+                continue;
+            }
             let start = ib.checked_sub(offset).ok_or_else(invalid)?;
             let i = group[..len]
                 .binary_search_by_key(&start, |r| r.start)
@@ -554,7 +565,7 @@ pub(super) fn splice(
             .is_some_and(|i| moved(globals.records[i].start))
         && let Some(index) = globals.first(EXT_SST)
     {
-        let prefix = globals.ext_sst_buckets(stream, globals.records[index])?;
+        let prefix = globals.ext_sst_buckets(stream, globals.records[index], true)?;
         for field in prefix.step_by(8) {
             let value = u32_at(stream, field) as usize;
             if moved(value) {

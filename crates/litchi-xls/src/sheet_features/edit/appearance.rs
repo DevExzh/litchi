@@ -564,7 +564,7 @@ impl Styles {
             return Err(unsupported("ambiguous global record ownership"));
         }
         if let Some(ext) = unique(&globals.records, EXT_SST)? {
-            globals.ext_sst_buckets(bytes, ext)?;
+            globals.ext_sst_buckets(bytes, ext, false)?;
         }
         Ok(Self {
             formatting,
