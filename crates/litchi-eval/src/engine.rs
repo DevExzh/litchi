@@ -196,8 +196,8 @@ pub(crate) fn evaluate_expression(
             Some(ResolvedName::Cell { sheet, row, col }) => {
                 ctx.get_cell_value(sheet.as_str(), row, col)?
             },
-            Some(ResolvedName::Range(_)) if ctx.is_array_formula() => {
-                return Err(crate::UNSUPPORTED_ARRAY);
+            Some(ResolvedName::Range(_)) if ctx.requires_scalar() => {
+                return Err(crate::UNSUPPORTED_FORMULA);
             },
             Some(ResolvedName::Range(_range)) => CellValue::Error(format!(
                 "Named range '{}' cannot be used as a scalar expression",
@@ -207,7 +207,7 @@ pub(crate) fn evaluate_expression(
         },
         // Range-aware functions consume their arguments directly. A range
         // here is a scalar operand, as in the addition in SUM(A1:A2+B1:B2).
-        Expr::Range(_) if ctx.is_array_formula() => return Err(crate::UNSUPPORTED_ARRAY),
+        Expr::Range(_) if ctx.requires_scalar() => return Err(crate::UNSUPPORTED_FORMULA),
         Expr::Range(_) => {
             // A bare range used as a scalar expression is not supported in this
             // MVP engine. Ranges are currently only meaningful as arguments to

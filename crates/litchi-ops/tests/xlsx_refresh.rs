@@ -114,6 +114,43 @@ fn unsupported_array_calculations_and_unresolved_sum_inputs_keep_their_caches() 
 }
 
 #[test]
+fn unresolved_names_and_unavailable_functions_cannot_supply_cache_values() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    for (fixture, location, expected) in [
+        ("ooxml/xlsx/named-ranges-global.xlsx", "Sheet1!C1", "10"),
+        #[cfg(feature = "xlsb")]
+        (
+            "libreoffice-core/sc/qa/unit/data/xlsb/tdf94627.xlsb",
+            "Sheet1!A4",
+            "2",
+        ),
+        ("biff8/workbook-builtins.xlsx", "Data!F1", "2"),
+        (
+            "ooxml/xlsx/external-link-path-startup.xlsx",
+            "Invoice_sample!B1",
+            "#NAME?",
+        ),
+    ] {
+        let file = litchi_ops::open(data.join(fixture)).unwrap();
+        let written = file.refresh(&Options::new().write_cache(true)).unwrap();
+        let field = written
+            .value()
+            .fields()
+            .iter()
+            .find(|field| field.location() == Some(location))
+            .unwrap();
+        assert_eq!(field.status(), Status::Unsupported, "{location}");
+        let reopened = litchi_ops::open_bytes(written.file().to_bytes().unwrap()).unwrap();
+        let cell = reopened.get(location).unwrap();
+        assert_eq!(
+            cell.view().text().unwrap().as_deref(),
+            Some(expected),
+            "{location}"
+        );
+    }
+}
+
+#[test]
 #[cfg(feature = "xls")]
 fn legacy_if_preserves_an_error_in_the_condition() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

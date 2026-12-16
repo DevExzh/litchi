@@ -187,8 +187,8 @@ pub(crate) fn eval_sequence(
     }
 
     let _step = step; // Avoid unused warning for now
-    if ctx.is_array_formula() && (rows != 1 || cols != 1) {
-        return Err(crate::UNSUPPORTED_ARRAY);
+    if ctx.requires_scalar() && (rows != 1 || cols != 1) {
+        return Err(crate::UNSUPPORTED_FORMULA);
     }
     // Since CellValue doesn't support arrays yet, return the first value (start)
     Ok(CellValue::Float(start))

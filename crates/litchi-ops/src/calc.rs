@@ -792,7 +792,9 @@ impl<'f> Grid<'f> {
     }
 
     fn evaluator(&self) -> FormulaEvaluator<'_, Self> {
-        FormulaEvaluator::new(self).with_max_depth(self.max_depth)
+        FormulaEvaluator::new(self)
+            .with_max_depth(self.max_depth)
+            .with_scalar_results()
     }
 
     /// Load (once) and return a worksheet.
