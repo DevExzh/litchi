@@ -253,7 +253,7 @@ impl<'p> Reader<'p, '_> {
         Some(part.blob())
     }
 
-    fn part_tree(&mut self, name: &str) -> Option<Node> {
+    fn part_tree(&self, name: &str) -> Option<dom::Tree<'p>> {
         self.part_bytes(name).and_then(dom::parse)
     }
 
@@ -284,9 +284,10 @@ impl<'p> Reader<'p, '_> {
     }
 
     fn read_styles(&mut self, part: &str) {
-        let Some(root) = self.part_tree(part) else {
+        let Some(tree) = self.part_tree(part) else {
             return;
         };
+        let root = tree.root();
         if let Some(defaults) = root.child("docDefaults") {
             let run = defaults
                 .child("rPrDefault")
@@ -299,7 +300,7 @@ impl<'p> Reader<'p, '_> {
                 paragraph: props::paragraph(paragraph, &self.ids),
             };
         }
-        let styles: Vec<&Node> = root.children_named("style").collect();
+        let styles: Vec<Node<'_>> = root.children_named("style").collect();
         for style in &styles {
             let Some(id) = style.attr("styleId") else {
                 continue;
@@ -387,9 +388,10 @@ impl<'p> Reader<'p, '_> {
     }
 
     fn read_numbering(&mut self, part: &str) {
-        let Some(root) = self.part_tree(part) else {
+        let Some(tree) = self.part_tree(part) else {
             return;
         };
+        let root = tree.root();
         let mut abstracts: HashMap<String, usize> = HashMap::new();
         for definition in root.children_named("abstractNum") {
             let Some(id) = definition.attr("abstractNumId") else {
@@ -481,11 +483,12 @@ impl<'p> Reader<'p, '_> {
     }
 
     fn read_settings(&mut self, part: &str) {
-        let Some(root) = self.part_tree(part) else {
+        let Some(tree) = self.part_tree(part) else {
             return;
         };
+        let root = tree.root();
         let mut settings = Settings {
-            even_and_odd_headers: props::toggle(&root, "evenAndOddHeaders").unwrap_or(false),
+            even_and_odd_headers: props::toggle(root, "evenAndOddHeaders").unwrap_or(false),
             default_tab_stop: root
                 .child_val("defaultTabStop")
                 .and_then(|value| value.parse().ok()),
@@ -507,9 +510,10 @@ impl<'p> Reader<'p, '_> {
     }
 
     fn read_notes(&mut self, part: &str, kind: NoteKind) -> Result<()> {
-        let Some(root) = self.part_tree(part) else {
+        let Some(tree) = self.part_tree(part) else {
             return Ok(());
         };
+        let root = tree.root();
         let (element, story) = match kind {
             NoteKind::Footnote => ("footnote", StoryKind::Footnote),
             NoteKind::Endnote => ("endnote", StoryKind::Endnote),
@@ -545,9 +549,10 @@ impl<'p> Reader<'p, '_> {
     }
 
     fn read_comments(&mut self, part: &str) -> Result<()> {
-        let Some(root) = self.part_tree(part) else {
+        let Some(tree) = self.part_tree(part) else {
             return Ok(());
         };
+        let root = tree.root();
         for comment in root.children_named("comment") {
             let Some(id) = comment.attr("id").and_then(|id| id.parse::<i64>().ok()) else {
                 continue;
@@ -570,12 +575,13 @@ impl<'p> Reader<'p, '_> {
     }
 
     fn read_body(&mut self, part: &str) -> Result<()> {
-        let Some(root) = self.part_tree(part) else {
+        let Some(tree) = self.part_tree(part) else {
             self.recorder
                 .dropped(Aspect::Text, Place::Document, Cause::Unreadable)?;
             self.model.sections.push(default_section(0));
             return Ok(());
         };
+        let root = tree.root();
         let Some(body) = root.child("body") else {
             self.model.sections.push(default_section(0));
             return Ok(());
@@ -585,7 +591,13 @@ impl<'p> Reader<'p, '_> {
             part,
             revision: None,
         };
-        let mut blocks = Vec::new();
+        // Direct paragraphs and tables each produce exactly one block.
+        // Wrappers may add more, but never reserve for unknown elements.
+        let direct = body
+            .elements()
+            .filter(|child| matches!(child.name(), "p" | "tbl"))
+            .count();
+        let mut blocks = Vec::with_capacity(direct);
         let mut sections = Vec::new();
         self.body_blocks(body, context, &mut blocks, &mut sections)?;
         let final_section = match body.child("sectPr") {
@@ -602,13 +614,13 @@ impl<'p> Reader<'p, '_> {
     /// paragraph-level section break.
     fn body_blocks(
         &mut self,
-        parent: &Node,
+        parent: Node<'_>,
         context: Context<'_>,
         blocks: &mut Vec<Block>,
         sections: &mut Vec<Section>,
     ) -> Result<()> {
         for node in parent.elements() {
-            match node.name.as_ref() {
+            match node.name() {
                 "p" => {
                     let paragraph = self.paragraph(node, context)?;
                     blocks.push(Block::Paragraph(paragraph));
@@ -653,8 +665,9 @@ impl<'p> Reader<'p, '_> {
     }
 
     /// The blocks of a story container.
-    fn blocks(&mut self, parent: &Node, context: Context<'_>) -> Result<Vec<Block>> {
-        let mut blocks = Vec::new();
+    fn blocks(&mut self, parent: Node<'_>, context: Context<'_>) -> Result<Vec<Block>> {
+        // Every story, including an empty table cell, gets a paragraph.
+        let mut blocks = Vec::with_capacity(1);
         let mut sections = Vec::new();
         self.body_blocks(parent, context, &mut blocks, &mut sections)?;
         if blocks.is_empty() {
@@ -663,11 +676,11 @@ impl<'p> Reader<'p, '_> {
         Ok(blocks)
     }
 
-    fn section(&mut self, node: &Node, part: &str, end: usize, index: usize) -> Result<Section> {
+    fn section(&mut self, node: Node<'_>, part: &str, end: usize, index: usize) -> Result<Section> {
         let mut headers = HeaderFooterSet::default();
         let mut footers = HeaderFooterSet::default();
         for reference in node.elements() {
-            let (header, story) = match reference.name.as_ref() {
+            let (header, story) = match reference.name() {
                 "headerReference" => (true, StoryKind::Header),
                 "footerReference" => (false, StoryKind::Footer),
                 _ => continue,
@@ -678,15 +691,16 @@ impl<'p> Reader<'p, '_> {
             else {
                 continue;
             };
-            let Some(root) = self.part_tree(&target) else {
+            let Some(tree) = self.part_tree(&target) else {
                 continue;
             };
+            let root = tree.root();
             let context = Context {
                 story,
                 part: &target,
                 revision: None,
             };
-            let blocks = self.blocks(&root, context)?;
+            let blocks = self.blocks(root, context)?;
             let set = if header { &mut headers } else { &mut footers };
             match reference.attr("type").unwrap_or("default") {
                 "first" => set.first = Some(blocks),
@@ -702,7 +716,7 @@ impl<'p> Reader<'p, '_> {
         })
     }
 
-    fn table(&mut self, node: &Node, context: Context<'_>) -> Result<Table> {
+    fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
         let grid = node
             .child("tblGrid")
@@ -712,10 +726,12 @@ impl<'p> Reader<'p, '_> {
                     .collect()
             })
             .unwrap_or_default();
-        let mut rows = Vec::new();
-        for row in row_nodes(node) {
-            let mut cells = Vec::new();
-            for cell in cell_nodes(row) {
+        let row_nodes = row_nodes(node);
+        let mut rows = Vec::with_capacity(row_nodes.len());
+        for row in row_nodes {
+            let cell_nodes = cell_nodes(row);
+            let mut cells = Vec::with_capacity(cell_nodes.len());
+            for cell in cell_nodes {
                 cells.push(Cell {
                     props: props::cell(cell.child("tcPr")),
                     blocks: self.blocks(cell, context)?,
@@ -729,12 +745,18 @@ impl<'p> Reader<'p, '_> {
         Ok(Table { props, grid, rows })
     }
 
-    fn paragraph(&mut self, node: &Node, context: Context<'_>) -> Result<Paragraph> {
+    fn paragraph(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Paragraph> {
         let location = self.location(context.story);
         let properties = node.child("pPr");
         let props = props::paragraph(properties, &self.ids);
         let mark = props::run(properties.and_then(|ppr| ppr.child("rPr")), &self.ids);
-        let mut inlines = Vec::new();
+        // A run with nonempty text always contributes at least one inline.
+        // Avoid four large inline slots for each one-run paragraph.
+        let texts = node
+            .children_named("r")
+            .filter(|run| run.child("t").is_some_and(Node::has_text))
+            .count();
+        let mut inlines = Vec::with_capacity(texts);
         self.inlines(node, context, location, &mut inlines)?;
         Ok(Paragraph {
             props,
@@ -746,13 +768,13 @@ impl<'p> Reader<'p, '_> {
     /// The inline content of a paragraph or inline container.
     fn inlines(
         &mut self,
-        parent: &Node,
+        parent: Node<'_>,
         context: Context<'_>,
         location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         for node in parent.elements() {
-            match node.name.as_ref() {
+            match node.name() {
                 "r" => self.run(node, context, location, inlines)?,
                 "hyperlink" => {
                     let code = match (
@@ -778,7 +800,7 @@ impl<'p> Reader<'p, '_> {
                     self.field(code, node, context, location, inlines)?;
                 },
                 "ins" | "moveTo" | "del" | "moveFrom" => {
-                    let kind = if matches!(node.name.as_ref(), "ins" | "moveTo") {
+                    let kind = if matches!(node.name(), "ins" | "moveTo") {
                         RevisionKind::Inserted
                     } else {
                         RevisionKind::Deleted
@@ -788,7 +810,7 @@ impl<'p> Reader<'p, '_> {
                         author: node.attr("author").unwrap_or_default().to_owned(),
                         date: node.attr("date").and_then(parse_date),
                     };
-                    if node.name.starts_with("move") {
+                    if node.name().starts_with("move") {
                         self.loss_once(
                             Aspect::TrackedChanges,
                             location,
@@ -838,7 +860,7 @@ impl<'p> Reader<'p, '_> {
                         .and_then(|id| id.parse::<i64>().ok())
                         .and_then(|id| self.comments.get(&id))
                     {
-                        inlines.push(if node.name == "commentRangeStart" {
+                        inlines.push(if node.name() == "commentRangeStart" {
                             Inline::CommentStart { index }
                         } else {
                             Inline::CommentEnd { index }
@@ -858,7 +880,7 @@ impl<'p> Reader<'p, '_> {
     fn field(
         &mut self,
         code: String,
-        node: &Node,
+        node: Node<'_>,
         context: Context<'_>,
         location: Place,
         inlines: &mut Vec<Inline>,
@@ -879,7 +901,7 @@ impl<'p> Reader<'p, '_> {
     }
 
     /// Office Math is lowered to the neutral LaTeX equation representation.
-    fn math(&mut self, node: &Node, location: Place, inlines: &mut Vec<Inline>) -> Result<()> {
+    fn math(&mut self, node: Node<'_>, location: Place, inlines: &mut Vec<Inline>) -> Result<()> {
         #[cfg(feature = "equation")]
         {
             let source = node.find("oMath").unwrap_or(node).xml_fragment();
@@ -906,7 +928,7 @@ impl<'p> Reader<'p, '_> {
 
     fn run(
         &mut self,
-        node: &Node,
+        node: Node<'_>,
         context: Context<'_>,
         location: Place,
         inlines: &mut Vec<Inline>,
@@ -918,7 +940,7 @@ impl<'p> Reader<'p, '_> {
 
     fn run_content(
         &mut self,
-        node: &Node,
+        node: Node<'_>,
         mut props: RunProps,
         context: Context<'_>,
         location: Place,
@@ -929,7 +951,7 @@ impl<'p> Reader<'p, '_> {
         // earlier siblings that share the same formatting.
         let mut content = node
             .elements()
-            .filter(|child| child.name != "rPr")
+            .filter(|child| child.name() != "rPr")
             .peekable();
         while let Some(child) = content.next() {
             let props = if content.peek().is_some() {
@@ -937,7 +959,7 @@ impl<'p> Reader<'p, '_> {
             } else {
                 std::mem::take(&mut props)
             };
-            match child.name.as_ref() {
+            match child.name() {
                 "t" | "delText" => {
                     let text = child.text();
                     if !text.is_empty() {
@@ -982,7 +1004,7 @@ impl<'p> Reader<'p, '_> {
                     }
                 },
                 "footnoteReference" | "endnoteReference" => {
-                    let footnote = child.name == "footnoteReference";
+                    let footnote = child.name() == "footnoteReference";
                     let id = child.attr("id").and_then(|id| id.parse::<i64>().ok());
                     let map = if footnote {
                         &self.footnotes
@@ -1062,15 +1084,15 @@ impl<'p> Reader<'p, '_> {
 
     fn drawing(
         &mut self,
-        node: &Node,
+        node: Node<'_>,
         props: &RunProps,
         context: Context<'_>,
         location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         for frame in node.elements() {
-            let anchored = frame.name == "anchor";
-            if !anchored && frame.name != "inline" {
+            let anchored = frame.name() == "anchor";
+            if !anchored && frame.name() != "inline" {
                 continue;
             }
             let extent = frame.child("extent");
@@ -1146,13 +1168,13 @@ impl<'p> Reader<'p, '_> {
     /// A VML picture (`w:pict`, `w:object`): its image data, or a finding.
     fn legacy_picture(
         &mut self,
-        node: &Node,
+        node: Node<'_>,
         props: &RunProps,
         context: Context<'_>,
         location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
-        if node.name == "object" {
+        if node.name() == "object" {
             self.recorder
                 .degraded(Aspect::EmbeddedObjects, location, Cause::ReplacedByPicture)?;
         }
@@ -1219,7 +1241,7 @@ fn vml_size(style: &str) -> (i64, i64) {
     (width, height)
 }
 
-fn anchor(frame: &Node) -> Floating {
+fn anchor(frame: Node<'_>) -> Floating {
     let offset = |name: &str| {
         frame
             .child(name)
@@ -1269,9 +1291,9 @@ fn anchor(frame: &Node) -> Floating {
     }
 }
 
-fn collect_math_text(node: &Node, out: &mut String) {
+fn collect_math_text(node: Node<'_>, out: &mut String) {
     for child in node.elements() {
-        if child.name == "t" {
+        if child.name() == "t" {
             out.push_str(&child.text());
         } else {
             collect_math_text(child, out);
@@ -1280,10 +1302,10 @@ fn collect_math_text(node: &Node, out: &mut String) {
 }
 
 /// The rows of a table, looking through row-level wrappers.
-fn row_nodes(table: &Node) -> Vec<&Node> {
+fn row_nodes(table: Node<'_>) -> Vec<Node<'_>> {
     let mut rows = Vec::new();
     for node in table.elements() {
-        match node.name.as_ref() {
+        match node.name() {
             "tr" => rows.push(node),
             "sdt" => {
                 if let Some(content) = node.child("sdtContent") {
@@ -1298,10 +1320,10 @@ fn row_nodes(table: &Node) -> Vec<&Node> {
 }
 
 /// The cells of a row, looking through cell-level wrappers.
-fn cell_nodes(row: &Node) -> Vec<&Node> {
+fn cell_nodes(row: Node<'_>) -> Vec<Node<'_>> {
     let mut cells = Vec::new();
     for node in row.elements() {
-        match node.name.as_ref() {
+        match node.name() {
             "tc" => cells.push(node),
             "sdt" => {
                 if let Some(content) = node.child("sdtContent") {

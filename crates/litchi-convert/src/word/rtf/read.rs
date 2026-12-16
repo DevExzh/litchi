@@ -957,7 +957,13 @@ pub(super) fn lower(
     let mut revision = None;
     let mut sections = Vec::new();
     let mut current_section = Some(0);
-    for para in raw.paragraphs_with_content() {
+    // The RTF iterator yields all body paragraphs before the tables.
+    // Tables already have positioned events. Stop before cloning any of
+    // them, and release each paragraph's formatted runs after lowering it.
+    for element in raw.iter_elements().take(raw.paragraph_count()) {
+        let litchi_rtf::DocumentElement::Paragraph(para) = element else {
+            break;
+        };
         let mut paragraph = Paragraph {
             props: styles
                 .paragraph(&para.properties)

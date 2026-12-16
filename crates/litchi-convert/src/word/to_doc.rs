@@ -33,10 +33,10 @@ use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
 use crate::shared::image;
 use crate::word::bridge;
 use crate::word::model::{
-    Alignment, Block, Border, BorderStyle, BreakKind, Document, Highlight, HorizontalFrom, Inline,
-    LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionProps, SectionStart,
-    SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader, Table, Underline,
-    VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
+    Alignment, Block, Border, BorderStyle, BreakKind, Defaults, Document, Highlight,
+    HorizontalFrom, Inline, LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps,
+    SectionProps, SectionStart, SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader,
+    Table, Underline, VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
 };
 
 fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
@@ -86,6 +86,11 @@ fn prepare(
         recorder,
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
+        default_paragraph: model
+            .styles
+            .iter()
+            .position(|style| style.kind == StyleKind::Paragraph && style.is_default),
+        last_paragraph: None,
         cp: 0,
         bookmark_starts: Vec::new(),
         pictures: vec![None; model.images.len()],
@@ -344,6 +349,10 @@ struct Writer<'m, 'r, 'o> {
     builder: litchi_doc::Builder,
     /// The DOC style index of each model style.
     style_slots: Vec<Option<u16>>,
+    default_paragraph: Option<usize>,
+    // The same base applies to every run in a paragraph, and often to the
+    // next paragraph too. Retain just one resolved chain per document.
+    last_paragraph: Option<(usize, Defaults)>,
     /// The main-story character position of the next character.
     cp: u32,
     /// Open bookmarks: (id, name, start).
@@ -500,34 +509,39 @@ impl Writer<'_, '_, '_> {
         chain
     }
 
-    /// The effective paragraph formatting of `props`.
-    fn effective_paragraph(&self, props: &ParaProps) -> ParaProps {
-        let mut effective = self.model.defaults.paragraph.clone();
-        let style = props
-            .style
-            .or_else(|| self.default_style(StyleKind::Paragraph));
-        for index in self.chain(style) {
-            overlay_paragraph(&mut effective, &self.model.styles[index].paragraph);
+    fn paragraph_defaults(&mut self, style: Option<usize>) -> &Defaults {
+        let Some(index) = style.or(self.default_paragraph) else {
+            return &self.model.defaults;
+        };
+        if self
+            .last_paragraph
+            .as_ref()
+            .is_none_or(|(last, _)| *last != index)
+        {
+            let mut defaults = self.model.defaults.clone();
+            for base in self.chain(Some(index)) {
+                let style = &self.model.styles[base];
+                overlay_paragraph(&mut defaults.paragraph, &style.paragraph);
+                overlay_run(&mut defaults.run, &style.run);
+            }
+            self.last_paragraph = Some((index, defaults));
         }
+        &self
+            .last_paragraph
+            .as_ref()
+            .expect("resolved paragraph style")
+            .1
+    }
+
+    fn effective_paragraph(&mut self, props: &ParaProps) -> ParaProps {
+        let mut effective = self.paragraph_defaults(props.style).paragraph.clone();
         overlay_paragraph(&mut effective, props);
-        effective.style = style;
+        effective.style = props.style.or(self.default_paragraph);
         effective
     }
 
-    fn default_style(&self, kind: StyleKind) -> Option<usize> {
-        self.model
-            .styles
-            .iter()
-            .position(|style| style.kind == kind && style.is_default)
-    }
-
-    /// The effective run formatting of `props` in a paragraph of style
-    /// `paragraph_style`.
-    fn effective_run(&self, paragraph_style: Option<usize>, props: &RunProps) -> RunProps {
-        let mut effective = self.model.defaults.run.clone();
-        for index in self.chain(paragraph_style) {
-            overlay_run(&mut effective, &self.model.styles[index].run);
-        }
+    fn effective_run(&mut self, paragraph_style: Option<usize>, props: &RunProps) -> RunProps {
+        let mut effective = self.paragraph_defaults(paragraph_style).run.clone();
         for index in self.chain(props.style) {
             overlay_run(&mut effective, &self.model.styles[index].run);
         }
@@ -800,21 +814,22 @@ impl Writer<'_, '_, '_> {
             .cp
             .saturating_add(paragraph_output_length(paragraph).max(1));
         let mut reference_ordinal = 0u32;
+        let last_content = paragraph.inlines.iter().rposition(|rest| {
+            matches!(
+                rest,
+                Inline::Text { .. }
+                    | Inline::Tab(_)
+                    | Inline::Picture(_)
+                    | Inline::Equation { .. }
+                    | Inline::TextBox { .. }
+            )
+        });
         for (position, inline, keep) in projected_fields(paragraph) {
             if !keep {
                 self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
                 continue;
             }
-            let at_end = paragraph.inlines[position + 1..].iter().all(|rest| {
-                !matches!(
-                    rest,
-                    Inline::Text { .. }
-                        | Inline::Tab(_)
-                        | Inline::Picture(_)
-                        | Inline::Equation { .. }
-                        | Inline::TextBox { .. }
-                )
-            });
+            let at_end = last_content.is_none_or(|last| position >= last);
             let (text, run, special) = match inline {
                 Inline::Text { text, props } => (text.clone(), props, false),
                 Inline::Tab(props) => ("\t".to_owned(), props, false),
@@ -2081,7 +2096,6 @@ impl Writer<'_, '_, '_> {
         direct: &RunProps,
         location: Location,
     ) -> Result<CharacterFormatting> {
-        let paragraph_style = paragraph_style.or_else(|| self.default_style(StyleKind::Paragraph));
         let props = self.effective_run(paragraph_style, direct);
         if props.revision.is_some() {
             self.loss_once(Category::TrackedChanges, location, Reason::NotYetSupported)?;
@@ -2135,10 +2149,10 @@ impl Writer<'_, '_, '_> {
             all_caps: props.caps,
             hidden: props.hidden,
             font_size: props.size,
-            font_name: props.fonts.ascii.clone(),
-            other_font: props.fonts.high_ansi.clone(),
-            east_asian_font: props.fonts.east_asia.clone(),
-            complex_script_font: props.fonts.complex_script.clone(),
+            font_name: props.fonts.ascii,
+            other_font: props.fonts.high_ansi,
+            east_asian_font: props.fonts.east_asia,
+            complex_script_font: props.fonts.complex_script,
             color: props
                 .color
                 .flatten()
