@@ -586,3 +586,56 @@ fn target_changes_cannot_hide_a_retained_screen_tip() {
     }
     assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
 }
+
+#[test]
+fn field_result_breaks_block_only_the_affected_section() {
+    for code in ["PAGE", "DATE", r#"HYPERLINK "https://example.org/""#] {
+        for result in [
+            r"Before\sect After",
+            r"Before{\b\sect} After",
+            r"{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}",
+        ] {
+            for tail in [r"\pard Last\par", r"\sect\sectd\cols4\pard Last\par"] {
+                let input = format!(
+                    r"{{\rtf1\ansi\sectd\cols2\pard A{{\field{{\*\fldinst {code}}}{{\fldrslt {result}}}}}{tail}}}"
+                );
+                let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+                for (key, value) in [("columns.separator", "true"), ("columns", "3")] {
+                    let err = file
+                        .set(SECTION, Props::new().with(Key::wire(key), value))
+                        .unwrap_err();
+                    assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+                }
+                if tail.starts_with(r"\sect") {
+                    let edited = file
+                        .set("/section[2]", Props::new().with(Key::wire("columns"), 5))
+                        .unwrap();
+                    assert_eq!(
+                        edited.to_bytes().unwrap(),
+                        input.replace(r"\cols4", r"\cols5").as_bytes()
+                    );
+                }
+                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+            }
+        }
+    }
+}
+
+#[test]
+fn opaque_and_shape_story_breaks_do_not_split_the_body() {
+    for story in [
+        r"{\*\vendor{\field{\*\fldinst PAGE}{\fldrslt 2\sect 3}}}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt X\sect Y}}}",
+        r"{\field{\*\fldinst PAGE}{\fldrslt Label{\*\vendor\sect}}}",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A{story}Z\par}}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let after = file
+            .set(SECTION, Props::new().with(Key::wire("columns"), 3))
+            .unwrap();
+        assert_eq!(
+            after.to_bytes().unwrap(),
+            input.replace(r"\cols2", r"\cols3").as_bytes()
+        );
+    }
+}

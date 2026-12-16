@@ -1129,9 +1129,43 @@ struct SectionControl<'s> {
     grouped: bool,
 }
 
+/// Fields have one visible substory. A break in the displayed result
+/// can affect the reader's layout even without a native body break.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SectionScope {
+    Body,
+    Field,
+    Result,
+    Separate,
+}
+
+impl SectionScope {
+    fn child(self, after: &[u8]) -> Self {
+        let after = after.trim_ascii_start();
+        match self {
+            Self::Separate => Self::Separate,
+            Self::Field => {
+                let word = after.strip_prefix(br"\*").unwrap_or(after);
+                if control_name(word) == b"fldrslt" {
+                    Self::Result
+                } else {
+                    Self::Separate
+                }
+            },
+            Self::Body | Self::Result => match control_name(after) {
+                b"field" => Self::Field,
+                b"shprslt" | b"dptxbxtext" => Self::Separate,
+                _ if super::producer_paragraphs::opens_destination(after) => Self::Separate,
+                _ => self,
+            },
+        }
+    }
+}
+
 #[derive(Default)]
 struct SectionSource<'s> {
     breaks: Vec<Range<usize>>,
+    result_breaks: Vec<usize>,
     controls: Vec<SectionControl<'s>>,
 }
 
@@ -1142,17 +1176,20 @@ impl<'s> SectionSource<'s> {
         let mut out = Self::default();
         for (token, span) in source.tokens.iter().zip(&source.spans) {
             match token {
-                Token::OpenBrace => destinations.push(
-                    destinations.last().copied().unwrap_or(false)
-                        || super::producer_paragraphs::opens_destination(
-                            bytes.get(span.end..).unwrap_or_default(),
-                        ),
-                ),
+                Token::OpenBrace => {
+                    let parent = destinations.last().copied().unwrap_or(SectionScope::Body);
+                    destinations.push(parent.child(bytes.get(span.end..).unwrap_or_default()));
+                },
                 Token::CloseBrace => {
                     destinations.pop();
                 },
+                Token::Control(ControlWord::Section)
+                    if destinations.last() == Some(&SectionScope::Result) =>
+                {
+                    out.result_breaks.push(span.start);
+                },
                 Token::Control(word)
-                    if !destinations.last().copied().unwrap_or(false)
+                    if destinations.last() == Some(&SectionScope::Body)
                         && !source.fallbacks.skips(span.start) =>
                 {
                     if matches!(word, ControlWord::Section) {
@@ -1424,6 +1461,20 @@ fn section_region<'a, 's>(
     };
     let next = previous.map_or(0, |i| i + 1);
     let end = breaks.get(next).map_or(usize::MAX, |span| span.start);
+    // Keep the parser's physical break ordinals intact. Its field reader
+    // does not project result breaks, so isolation across one cannot be
+    // proven by comparing the projected section count and properties.
+    let result_break = layout
+        .result_breaks
+        .iter()
+        .copied()
+        .find(|&at| at >= start)
+        .unwrap_or(usize::MAX);
+    if result_break < end {
+        return Err(Error::unsupported_source(
+            "a visible RTF field result can split this section",
+        ));
+    }
     let first = layout
         .controls
         .partition_point(|item| item.span.start < start);
@@ -1434,7 +1485,10 @@ fn section_region<'a, 's>(
     // controls and skipped destinations do not prevent a later root reset
     // from taking effect. Never look through a second physical break.
     if let Some(boundary) = breaks.get(next) {
-        let following_end = breaks.get(next + 1).map_or(usize::MAX, |span| span.start);
+        let following_end = breaks
+            .get(next + 1)
+            .map_or(usize::MAX, |span| span.start)
+            .min(result_break);
         let following = layout.controls.get(last..).unwrap_or_default();
         let following = following
             .split_at(following.partition_point(|item| item.span.start < following_end))
