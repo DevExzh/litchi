@@ -54,6 +54,17 @@ pub fn parse_expression(current_sheet: &str, input: &str) -> Option<Expr> {
     Some(expr)
 }
 
+/// Recognize a call even within another expression, without treating a
+/// quoted string, a worksheet name or a longer identifier as a call.
+pub(crate) fn calls_subtotal(input: &str) -> bool {
+    input.as_bytes().windows(8).any(|part| part.eq_ignore_ascii_case(b"SUBTOTAL"))
+        && tokenize(input).is_some_and(|tokens| {
+            tokens.windows(2).any(|pair| {
+                matches!(pair, [Token::Atom(name), Token::LParen] if name.eq_ignore_ascii_case("SUBTOTAL"))
+            })
+        })
+}
+
 fn tokenize(input: &str) -> Option<Vec<Token>> {
     let mut tokens = Vec::new();
     let mut chars = input.chars().peekable();
@@ -406,6 +417,15 @@ impl<'a> ExprParser<'a> {
 #[cfg(test)]
 mod tests {
     use super::{parse_expression, tokenize};
+
+    #[test]
+    fn subtotal_calls_are_distinct_from_labels_and_names() {
+        assert!(super::calls_subtotal("=1+subtotal(9,A1:A3)"));
+        assert!(super::calls_subtotal("IF(B4,SUBTOTAL(2,A1:A3),0)"));
+        assert!(!super::calls_subtotal(r#"LEN("SUBTOTAL(9,A1)")"#));
+        assert!(!super::calls_subtotal("MY_SUBTOTAL(9,A1)"));
+        assert!(!super::calls_subtotal("'SUBTOTAL(9)'!A1"));
+    }
 
     #[test]
     fn parses_function_with_range_arguments() {

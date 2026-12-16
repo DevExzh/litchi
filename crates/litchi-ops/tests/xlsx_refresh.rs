@@ -114,6 +114,26 @@ fn unsupported_array_calculations_and_unresolved_sum_inputs_keep_their_caches() 
 }
 
 #[test]
+fn refresh_avoids_double_counting_nested_subtotals() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/subtotal-above.xlsx");
+    let file = litchi_ops::open(path).unwrap();
+    let written = file.refresh(&Options::new().write_cache(true)).unwrap();
+    assert!(written.patch().is_noop());
+    for (path, expected) in [("Not below!B2", "105"), ("Not below!C2", "119")] {
+        let field = written
+            .value()
+            .fields()
+            .iter()
+            .find(|field| field.location() == Some(path))
+            .unwrap();
+        assert_eq!(field.status(), Status::Unchanged);
+        let node = written.file().get(path).unwrap();
+        assert_eq!(node.view().text().unwrap().as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn unresolved_names_and_unavailable_functions_cannot_supply_cache_values() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
     for (fixture, location, expected) in [
