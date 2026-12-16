@@ -5,17 +5,20 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use litchi_core::text_output::{DEFAULT_MAX_TEXT_OUTPUT_BYTES, DEFAULT_MAX_TEXT_OUTPUT_CELLS};
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 use litchi_markdown::ToMarkdown;
 use litchi_markdown::{MarkdownOptions, TableStyle};
 
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 use crate::WorkbookView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 use crate::view::workbook::Inner;
 use crate::{Code, Error, Result};
 
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(feature = "numbers")]
+mod numbers;
+
+#[cfg(workbook_view)]
 impl ToMarkdown for WorkbookView<'_> {
     type Error = Error;
 
@@ -23,7 +26,8 @@ impl ToMarkdown for WorkbookView<'_> {
     /// trimmed range supplies the table header, and hidden rows and columns
     /// are included. Merges select HTML; of overlapping merges the first in
     /// row and column order is kept. Hidden tabs carry a marker. Excel
-    /// formulas use their stored results.
+    /// formulas use their stored results. Numbers uses one section per
+    /// worksheet, showing saved results or the formula when there is none.
     ///
     /// # Errors
     ///
@@ -50,7 +54,9 @@ impl ToMarkdown for WorkbookView<'_> {
                         #[cfg(feature = "ods")]
                         Inner::Ods(file) => file.metadata()?,
                         #[cfg(feature = "numbers")]
-                        Inner::Numbers { .. } => None,
+                        Inner::Numbers { package, .. } => {
+                            package.workbook_ref().metadata().cloned()
+                        },
                     };
                     if let Some(metadata) = metadata {
                         book.out
@@ -69,8 +75,8 @@ impl ToMarkdown for WorkbookView<'_> {
                 #[cfg(feature = "ods")]
                 Inner::Ods(file) => file.finish(|| file.write_markdown(&mut book))?,
                 #[cfg(feature = "numbers")]
-                Inner::Numbers { .. } => {
-                    return Err(super::unsupported_format(Some(self.format())));
+                Inner::Numbers { package, catalog } => {
+                    numbers::render(package, catalog, &mut book)?
                 },
             }
             Ok(book.out.text)
@@ -168,7 +174,7 @@ pub(crate) struct Book<'a> {
 }
 
 impl Book<'_> {
-    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+    #[cfg(workbook_view)]
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
         self.out
@@ -191,7 +197,7 @@ impl Book<'_> {
         }
     }
 
-    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+    #[cfg(workbook_view)]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)
     }

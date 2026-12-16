@@ -25,22 +25,13 @@ mod rtf;
 #[cfg(any(
     feature = "doc",
     feature = "docx",
-    feature = "odt",
     feature = "rtf",
-    feature = "xls",
-    feature = "xlsx",
-    feature = "xlsb",
-    feature = "ods",
-    feature = "pages"
+    feature = "odt",
+    feature = "pages",
+    workbook_view
 ))]
 mod table;
-#[cfg(any(
-    feature = "xls",
-    feature = "xlsx",
-    feature = "xlsb",
-    feature = "ods",
-    feature = "pages"
-))]
+#[cfg(any(feature = "pages", workbook_view))]
 pub(crate) mod workbook;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod writer;
@@ -70,21 +61,7 @@ impl ToMarkdown for File {
     /// [`Code::DocumentProtected`] for a [`File::Locked`], and otherwise the
     /// errors the [crate documentation](crate#markdown) lists.
     #[cfg_attr(
-        not(any(
-            feature = "doc",
-            feature = "docx",
-            feature = "rtf",
-            feature = "odt",
-            feature = "ppt",
-            feature = "pptx",
-            feature = "odp",
-            feature = "pages",
-            feature = "keynote",
-            feature = "xls",
-            feature = "xlsx",
-            feature = "xlsb",
-            feature = "ods"
-        )),
+        not(any(document_view, presentation_view, workbook_view)),
         allow(
             clippy::only_used_in_recursion,
             reason = "only a signed file forwards options in a build without a Markdown projection"
@@ -115,6 +92,8 @@ impl ToMarkdown for File {
             #[cfg(feature = "keynote")]
             Self::Keynote(handle) => iwork::convert(handle, options)
                 .map_err(|error| in_format(error, FileFormat::Keynote)),
+            #[cfg(feature = "numbers")]
+            Self::Numbers(_) => self.workbook()?.to_markdown_with_options(options),
             #[cfg(feature = "xls")]
             Self::Xls(file) => crate::WorkbookView::xls(file).to_markdown_with_options(options),
             #[cfg(feature = "xlsx")]
@@ -285,21 +264,7 @@ fn allocation(resource: &'static str, source: std::collections::TryReserveError)
     all(feature = "docx", not(feature = "equation")),
     all(
         not(feature = "yaml"),
-        any(
-            feature = "doc",
-            feature = "docx",
-            feature = "rtf",
-            feature = "odt",
-            feature = "ppt",
-            feature = "pptx",
-            feature = "odp",
-            feature = "pages",
-            feature = "keynote",
-            feature = "xls",
-            feature = "xlsx",
-            feature = "xlsb",
-            feature = "ods"
-        )
+        any(document_view, presentation_view, workbook_view)
     )
 ))]
 fn feature_required(what: &str, feature: &'static str) -> Error {
@@ -313,45 +278,14 @@ fn feature_required(what: &str, feature: &'static str) -> Error {
 /// The refusal of front matter in a build without `yaml`.
 #[cfg(all(
     not(feature = "yaml"),
-    any(
-        feature = "doc",
-        feature = "docx",
-        feature = "rtf",
-        feature = "odt",
-        feature = "ppt",
-        feature = "pptx",
-        feature = "odp",
-        feature = "pages",
-        feature = "keynote",
-        feature = "xls",
-        feature = "xlsx",
-        feature = "xlsb",
-        feature = "ods"
-    )
+    any(document_view, presentation_view, workbook_view)
 ))]
 fn yaml_required() -> Error {
     feature_required("Markdown front matter", "yaml")
 }
 
 /// The YAML front matter of `metadata`, or nothing when it has no data.
-#[cfg(all(
-    feature = "yaml",
-    any(
-        feature = "doc",
-        feature = "docx",
-        feature = "rtf",
-        feature = "odt",
-        feature = "ppt",
-        feature = "pptx",
-        feature = "odp",
-        feature = "pages",
-        feature = "keynote",
-        feature = "xls",
-        feature = "xlsx",
-        feature = "xlsb",
-        feature = "ods"
-    )
-))]
+#[cfg(all(feature = "yaml", any(document_view, presentation_view, workbook_view)))]
 fn yaml_front_matter(metadata: &litchi_core::Metadata) -> Result<String> {
     if !metadata.has_data() {
         return Ok(String::new());
@@ -372,21 +306,7 @@ fn odt_error(error: litchi_core::Error) -> Error {
 }
 
 /// Name `format` on an error that does not name one yet.
-#[cfg(any(
-    feature = "doc",
-    feature = "docx",
-    feature = "rtf",
-    feature = "odt",
-    feature = "ppt",
-    feature = "pptx",
-    feature = "odp",
-    feature = "pages",
-    feature = "keynote",
-    feature = "xls",
-    feature = "xlsx",
-    feature = "xlsb",
-    feature = "ods"
-))]
+#[cfg(any(document_view, presentation_view, workbook_view))]
 fn in_format(error: Error, format: FileFormat) -> Error {
     if error.format().is_some() {
         error

@@ -145,6 +145,12 @@ pub enum LeafError {
     /// canonical chart path.
     #[cfg(feature = "numbers")]
     NumbersDrawables(litchi_numbers::sheet::drawable::Error),
+    /// The text of a Numbers shape or text box could not be read.
+    #[cfg(feature = "numbers")]
+    NumbersDrawableText(litchi_numbers::sheet::drawable::plain_text::Error),
+    /// A Numbers table's title settings could not be read.
+    #[cfg(feature = "numbers")]
+    NumbersTableTitle(litchi_numbers::table::title::Error),
     /// Saving a Numbers package directory failed.
     #[cfg(feature = "numbers")]
     NumbersSave(litchi_numbers::SaveError),
@@ -239,6 +245,10 @@ impl fmt::Display for LeafError {
             #[cfg(feature = "numbers")]
             Self::NumbersDrawables(error) => error.fmt(formatter),
             #[cfg(feature = "numbers")]
+            Self::NumbersDrawableText(error) => error.fmt(formatter),
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableTitle(error) => error.fmt(formatter),
+            #[cfg(feature = "numbers")]
             Self::NumbersSave(error) => error.fmt(formatter),
         }
     }
@@ -332,6 +342,10 @@ impl std::error::Error for LeafError {
             Self::NumbersChartFont(error) => Some(error),
             #[cfg(feature = "numbers")]
             Self::NumbersDrawables(error) => Some(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersDrawableText(error) => Some(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableTitle(error) => Some(error),
             #[cfg(feature = "numbers")]
             Self::NumbersSave(error) => Some(error),
         }
@@ -462,6 +476,26 @@ impl LeafError {
             Self::NumbersChartFont(error) => numbers_chart_font_code(error),
             #[cfg(feature = "numbers")]
             Self::NumbersDrawables(error) => numbers_drawables_code(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersDrawableText(error) => {
+                use litchi_numbers::sheet::drawable::plain_text::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableTitle(error) => {
+                use litchi_numbers::table::title::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource { .. } => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
             #[cfg(feature = "keynote")]
             Self::KeynoteSave(error) => match error {
                 litchi_keynote::SaveError::Bundle(_) => Code::InvalidInput,
