@@ -757,6 +757,10 @@ fn shape_plan(
                 super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32)
                     .with_body(Arc::clone(&body));
             text_node(file, shape, body, step)
+        } else if let Some(cell) = cached_cell(file, path, scene_cache) {
+            // The ordinary plan indexed this table's cells: address the
+            // cell in the cached scene rather than navigate to it again.
+            Some(cell)
         } else {
             // A text or story step reads the slide scene the ordinary plan
             // cached.
@@ -838,6 +842,44 @@ fn text_node<'f>(
         },
     };
     Some(super::super::Node::new(file, item))
+}
+
+/// The cell a whole-cell story path names, built from the scene and the
+/// cell index the ordinary plan cached; `None` when either is missing.
+fn cached_cell<'f>(
+    file: &'f Pptx,
+    path: &crate::path::PathArg<'_>,
+    scene_cache: &Option<(usize, CachedScene)>,
+) -> Option<super::super::Node<'f>> {
+    use super::super::node::{Item, TableItem, TreeItem};
+    let story = story_path(path.path())?;
+    let (table, row, column) = story.cell?;
+    if story.paragraph.is_some() {
+        return None;
+    }
+    let (slide, cached) = scene_cache.as_ref()?;
+    if *slide != story.slide {
+        return None;
+    }
+    let frame = *cached.tables.get(table)?;
+    if !cached.cells.get(&frame)?.index.has_cell(row, column) {
+        return None;
+    }
+    let handle = cached.scene.as_ref()?.shape(Position::new(frame)).ok()??;
+    let table = TreeItem::new(
+        u32::try_from(*slide).ok()?,
+        Kind::Table,
+        handle,
+        u32::try_from(table).ok()?,
+    );
+    Some(super::super::Node::new(
+        file,
+        Item::Cell(TableItem {
+            table,
+            row: u32::try_from(row).ok()?,
+            column: u32::try_from(column).ok()?,
+        }),
+    ))
 }
 
 /// The native plan of an assignment that is not a reported value.

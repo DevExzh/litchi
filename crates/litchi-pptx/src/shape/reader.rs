@@ -622,13 +622,13 @@ impl<'a> Scanner<'a> {
     }
 
     fn scan(mut self, text_usage: &mut usize) -> Result<(Vec<Record>, String, ToleranceReport)> {
-        // Each shape has one non-visual drawing properties element
-        // (`cNvPr`), so their count bounds the records closely. Reserving it
-        // at once spares a dense tree the copies of a doubling record array,
-        // which leave the allocator holding every smaller array.
-        let estimate = memchr::memmem::find_iter(self.xml, b"cNvPr")
-            .count()
-            .min(self.limits.shapes);
+        // A shape takes well over this many bytes of markup, so the part's
+        // length bounds its records without a pass over the bytes. Reserving
+        // them at once spares a dense tree the copies of a doubling record
+        // array, which leave the allocator holding every smaller array; the
+        // unused tail of the reservation is never touched.
+        const MIN_SHAPE_BYTES: usize = 128;
+        let estimate = (self.xml.len() / MIN_SHAPE_BYTES).min(self.limits.shapes);
         self.records
             .try_reserve_exact(estimate)
             .map_err(|source| Error::Allocation {

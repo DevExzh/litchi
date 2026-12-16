@@ -1306,6 +1306,32 @@ impl<'f> Node<'f> {
     /// does not decode the text body; a read error of an input
     /// the key does not use is not reported here, but by `format`.
     pub(super) fn prop_member(&self, index: usize) -> Result<Option<Value<'_>>> {
+        if let Item::Cell(cell) = &self.item
+            && let Some(key) = CellKey::at(index)
+            && !matches!(
+                key,
+                CellKey::Baseline
+                    | CellKey::Wrap
+                    | CellKey::Direction
+                    | CellKey::LineSpacing
+                    | CellKey::SpaceBefore
+                    | CellKey::SpaceAfter
+                    | CellKey::Colspan
+                    | CellKey::Rowspan
+                    | CellKey::Hmerge
+                    | CellKey::Vmerge
+            )
+        {
+            // The cell's own properties answer this key: its merge flags and
+            // text body need not be read.
+            let table = cell.table.handle.table()?;
+            let properties = table
+                .cell(cell.row as usize, cell.column as usize)?
+                .map(|cell| cell.properties())
+                .transpose()?
+                .unwrap_or_default();
+            return Ok(text::cell_value(&properties, key));
+        }
         let Item::Tree(tree) = &self.item else {
             return Ok(self.format_member()?.get(index));
         };
@@ -1551,6 +1577,8 @@ impl<'f> Node<'f> {
                 None => (RUN_PROPS, PropKind::Empty),
             },
             Item::Cell(cell) => {
+                #[cfg(test)]
+                body_reads::note();
                 let table = cell.table.handle.table()?;
                 let selected = table.cell(cell.row as usize, cell.column as usize)?;
                 let merge = selected
@@ -2852,8 +2880,8 @@ const _: () = {
     assert_send_sync::<Node<'static>>();
 };
 
-/// Counts the text bodies items parse on the current thread, so a test can
-/// tell a reused body from a second parse.
+/// Counts the text bodies items parse on the current thread, a cell's
+/// included, so a test can tell a reused body from a second parse.
 #[cfg(test)]
 pub(super) mod body_reads {
     use std::cell::Cell;
