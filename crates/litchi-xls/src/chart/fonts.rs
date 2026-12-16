@@ -148,7 +148,8 @@ fn visit_runs(data: &[u8], mut length: Option<u16>, visit: &mut impl FnMut(u16))
         }
         previous = Some(start);
         // [MS-XLS] 2.5.132 leaves the terminal run's font undefined.
-        if i + 1 != count || length != Some(start) {
+        // An empty label can render placeholder text using the run at zero.
+        if start == 0 || i + 1 != count || length != Some(start) {
             visit(u16_at(entry, 2)?);
         }
     }

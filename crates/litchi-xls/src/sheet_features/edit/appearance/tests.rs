@@ -676,3 +676,17 @@ fn empty_merge_list_is_inert_only_when_complete() {
         }
     }
 }
+
+#[test]
+fn empty_chart_label_keeps_the_placeholder_font_reserved() {
+    let mut edit = chart_with(&[
+        stream::record(0x1025, &[0; 32]).unwrap(),
+        stream::record(0x1033, &[]).unwrap(),
+        stream::record(0x104f, &[0; 20]).unwrap(),
+        stream::record(0x1050, &[1, 0, 0, 0, 5, 0]).unwrap(),
+        stream::record(0x1051, &[0, 1, 0, 0, 0, 0, 0, 0]).unwrap(),
+        stream::record(0x100d, &[0, 0, 0, 0]).unwrap(),
+        stream::record(0x1034, &[]).unwrap(),
+    ]);
+    refused_unchanged(&mut edit);
+}
