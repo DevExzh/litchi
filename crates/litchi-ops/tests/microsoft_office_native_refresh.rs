@@ -620,6 +620,35 @@ fn xlsx_array_refresh_checks_operands_before_writing_dependent_results() {
 }
 
 #[test]
+fn a_large_excel_range_reaches_the_read_limit_before_materialization() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    let bytes = xml_derivative(&source, name, |xml| {
+        xml.replace(
+            "<f>B2*C2</f><v>3.75</v>",
+            "<f>SUMPRODUCT(F1:XFD1048576)</f><v>0</v>",
+        )
+    });
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let (_dir, file) = open_derivative(&bytes, "xlsx", mode);
+        let opts = Options::new()
+            .write_cache(true)
+            .calc(litchi_ops::calc::Options::new().max_cells(128));
+        let error = file.refresh(&opts).unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert!(matches!(
+            error.leaf(),
+            litchi_ops::error::Source::Calc(litchi_ops::calc::Error::Limit {
+                kind: litchi_ops::calc::LimitKind::Cells,
+                observed: 129,
+                maximum: 128
+            })
+        ));
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
 fn xlsx_text_formula_caches_protect_literal_escapes_and_carriage_returns() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");

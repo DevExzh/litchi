@@ -360,31 +360,7 @@ pub(crate) fn flatten_range_expr(
     expr: &Expr,
 ) -> Result<FlatRange> {
     match expr {
-        Expr::Range(range) => {
-            let (sr, er) = if range.start_row <= range.end_row {
-                (range.start_row, range.end_row)
-            } else {
-                (range.end_row, range.start_row)
-            };
-            let (sc, ec) = if range.start_col <= range.end_col {
-                (range.start_col, range.end_col)
-            } else {
-                (range.end_col, range.start_col)
-            };
-
-            let rows = (er - sr + 1) as usize;
-            let cols = (ec - sc + 1) as usize;
-            let mut values = Vec::with_capacity(rows * cols);
-
-            for row in sr..=er {
-                for col in sc..=ec {
-                    let v = ctx.get_cell_value(range.sheet.as_str(), row, col)?;
-                    values.push(v);
-                }
-            }
-
-            Ok(FlatRange { values, rows, cols })
-        },
+        Expr::Range(range) => flatten_reference(ctx, range),
         Expr::Name(name) => match ctx.resolve_name(current_sheet, name.as_str())? {
             Some(ResolvedName::Cell { sheet, row, col }) => {
                 let v = ctx.get_cell_value(sheet.as_str(), row, col)?;
@@ -394,31 +370,7 @@ pub(crate) fn flatten_range_expr(
                     cols: 1,
                 })
             },
-            Some(ResolvedName::Range(range)) => {
-                let (sr, er) = if range.start_row <= range.end_row {
-                    (range.start_row, range.end_row)
-                } else {
-                    (range.end_row, range.start_row)
-                };
-                let (sc, ec) = if range.start_col <= range.end_col {
-                    (range.start_col, range.end_col)
-                } else {
-                    (range.end_col, range.start_col)
-                };
-
-                let rows = (er - sr + 1) as usize;
-                let cols = (ec - sc + 1) as usize;
-                let mut values = Vec::with_capacity(rows * cols);
-
-                for row in sr..=er {
-                    for col in sc..=ec {
-                        let v = ctx.get_cell_value(range.sheet.as_str(), row, col)?;
-                        values.push(v);
-                    }
-                }
-
-                Ok(FlatRange { values, rows, cols })
-            },
+            Some(ResolvedName::Range(range)) => flatten_reference(ctx, &range),
             None => {
                 let v = CellValue::Error(format!("Unknown name: {}", name));
                 Ok(FlatRange {
@@ -437,4 +389,24 @@ pub(crate) fn flatten_range_expr(
             })
         },
     }
+}
+
+fn flatten_reference(ctx: EvalCtx<'_>, range: &crate::parser::RangeRef) -> Result<FlatRange> {
+    let sr = range.start_row.min(range.end_row);
+    let er = range.start_row.max(range.end_row);
+    let sc = range.start_col.min(range.end_col);
+    let ec = range.start_col.max(range.end_col);
+    let rows = (er - sr) as usize;
+    let cols = (ec - sc) as usize;
+    let rows = rows.checked_add(1).ok_or(crate::UNSUPPORTED_FORMULA)?;
+    let cols = cols.checked_add(1).ok_or(crate::UNSUPPORTED_FORMULA)?;
+    // The workbook enforces its read budget as we visit cells. A reference
+    // can span the entire sheet even when that budget is only a few cells.
+    let mut values = Vec::with_capacity(rows.saturating_mul(cols).min(4096));
+    for row in sr..=er {
+        for col in sc..=ec {
+            values.push(ctx.get_cell_value(&range.sheet, row, col)?);
+        }
+    }
+    Ok(FlatRange { values, rows, cols })
 }
