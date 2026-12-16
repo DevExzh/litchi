@@ -1600,13 +1600,20 @@ fn attribute_escape(character: char) -> Option<&'static [u8]> {
     }
 }
 
-/// Check whether a direct property value fits in one XML attribute both
-/// as written and after markup compatibility processing.
+/// Check whether a direct property value fits in one XML attribute when
+/// replayed on the default DOCX template.
 ///
 /// # Errors
 /// Returns [`crate::Error::BlockReadLimit`] if the escaped UTF-8 value
 /// exceeds the block reader's per-attribute byte limit.
 pub fn validate_attribute_size(value: &str) -> crate::Result<()> {
+    validate_block_attribute(
+        value,
+        Some(crate::template::default_document_xml().as_bytes()),
+    )
+}
+
+fn validate_block_attribute(value: &str, destination: Option<&[u8]>) -> crate::Result<()> {
     use crate::document::MAX_BLOCK_ATTRIBUTE_BYTES;
     // The longest escape is &quot;, six bytes for one byte of input.
     if value.len() <= MAX_BLOCK_ATTRIBUTE_BYTES / 6 {
@@ -1626,7 +1633,13 @@ pub fn validate_attribute_size(value: &str) -> crate::Result<()> {
             _ => bytes,
         });
     }
-    let actual = written.max(projected);
+    let actual = if projected > written
+        && destination.is_some_and(litchi_ooxml_common::mce::mentions_namespace)
+    {
+        projected
+    } else {
+        written
+    };
     if actual > MAX_BLOCK_ATTRIBUTE_BYTES {
         return Err(Error::BlockReadLimit {
             resource: "attribute bytes",
@@ -1639,8 +1652,7 @@ pub fn validate_attribute_size(value: &str) -> crate::Result<()> {
 
 /// Escape an attribute value so that it reads back, after attribute-value
 /// normalization, as exactly `value`.
-fn escape_attribute(output: &mut Vec<u8>, value: &str) -> crate::Result<()> {
-    validate_attribute_size(value)?;
+fn escape_attribute(output: &mut Vec<u8>, value: &str) {
     for character in value.chars() {
         if let Some(escape) = attribute_escape(character) {
             output.extend_from_slice(escape);
@@ -1649,7 +1661,6 @@ fn escape_attribute(output: &mut Vec<u8>, value: &str) -> crate::Result<()> {
             output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
         }
     }
-    Ok(())
 }
 
 fn write_attribute(
@@ -1668,7 +1679,7 @@ fn write_attribute(
     output.push(b' ');
     qualified(output, prefix, local.as_bytes())?;
     output.extend_from_slice(b"=\"");
-    escape_attribute(output, value)?;
+    escape_attribute(output, value);
     output.push(b'"');
     Ok(())
 }
@@ -2151,7 +2162,7 @@ fn rewrite_tag(
         if let Want::Value(wanted) = &plan.want {
             output.extend_from_slice(&tag[attribute.start..attribute.name_end]);
             output.extend_from_slice(b"=\"");
-            escape_attribute(&mut output, wanted)?;
+            escape_attribute(&mut output, wanted);
             output.push(b'"');
         }
     }

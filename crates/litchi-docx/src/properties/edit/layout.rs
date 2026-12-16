@@ -432,6 +432,9 @@ impl TablePropertyUpdate {
                         ));
                     }
                     if slot != requested {
+                        // Check the physical attribute here. The transaction
+                        // checks the projection of the finished document.
+                        super::validate_block_attribute(text, None)?;
                         changes.push(Change {
                             local,
                             plan: Some(single_value(Kind::Exact, text.clone())),

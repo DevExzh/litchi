@@ -453,7 +453,10 @@ impl AppendLayout {
             )
             .map_err(spliced(position))?,
         );
-        if litchi_ooxml_common::mce::mentions_namespace(&xml)
+        // A deferred append has no complete document to project. Route
+        // unusually large attributes through the checked insertion path.
+        if super::may_expand_block_attribute(&xml)?
+            || litchi_ooxml_common::mce::mentions_namespace(&xml)
             || super::contains_namespace_declaration_marker(&xml)
         {
             return Ok(None);
@@ -661,6 +664,7 @@ impl ParagraphTail {
             let Operation::InsertParagraphFragment { position, xml, .. } = operation else {
                 return Err(Error::SemanticPrecondition);
             };
+            next.check_block_attributes(xml)?;
             let inserted = next
                 .paragraph(*position)
                 .ok_or(Error::SemanticPrecondition)?;
@@ -1786,6 +1790,7 @@ impl Edit {
             }],
             SplicePolicy::BoundedGrowth,
         )?;
+        candidate.check_block_attributes(replacement)?;
         let readback = candidate.paragraph(position);
         if candidate.paragraph_count() != self.projected.paragraph_count()
             || readback.as_ref().map(crate::Paragraph::xml_bytes) != Some(replacement)
@@ -1907,6 +1912,7 @@ impl Edit {
             xml,
             element,
         )?;
+        candidate.check_block_attributes(xml)?;
         let inserted = candidate.paragraph(position);
         if let Some(paragraph) = &inserted {
             paragraph.direct_properties()?;

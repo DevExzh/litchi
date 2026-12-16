@@ -1163,6 +1163,28 @@ pub struct Snapshot {
     publication: Option<xml_minifier::audit::VerifiedSource>,
 }
 
+/// At most six bytes (`&quot;`) can be emitted per input byte. Ordinary
+/// edits, including long runs of text, need no extra block index.
+fn may_expand_block_attribute(fragment: &[u8]) -> Result<bool> {
+    const THRESHOLD: usize = super::MAX_BLOCK_ATTRIBUTE_BYTES / 6;
+    if fragment.len() <= THRESHOLD {
+        return Ok(false);
+    }
+    let mut reader = Reader::from_reader(fragment);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|_| crate::Error::Xml("invalid block fragment".into()))?
+        {
+            Event::Start(tag) | Event::Empty(tag) if tag.attributes_raw().len() > THRESHOLD => {
+                return Ok(true);
+            },
+            Event::Eof => return Ok(false),
+            _ => {},
+        }
+    }
+}
+
 impl Snapshot {
     /// Parse and retain one bounded `WordprocessingML` main document.
     ///
@@ -1246,6 +1268,27 @@ impl Snapshot {
         let mut snapshot = Self::from_shared_xml(Arc::clone(&xml))?;
         snapshot.xml = XmlStorage::OwnedWithIdentity { xml, identity };
         Ok(snapshot)
+    }
+
+    /// A large changed fragment can exceed the block reader's attribute
+    /// limit even when the transaction's XML budget admits it. Check the
+    /// actual visible document before staging. This accounts for the exact
+    /// serializer, namespace bindings and any selected compatibility branch.
+    fn check_block_attributes(&self, fragment: &[u8]) -> Result<()> {
+        let xml = self.xml_bytes();
+        // Even a short replacement can introduce the compatibility URI
+        // and cause a previously literal document to be projected.
+        if xml.len() > super::MAX_BLOCK_ATTRIBUTE_BYTES / 6
+            && (may_expand_block_attribute(fragment)?
+                || litchi_ooxml_common::mce::mentions_namespace(fragment))
+        {
+            let visible = crate::parts::memo::VisiblePayload::project(xml)?;
+            crate::parts::document_part::body_block_index(
+                visible.projected().map_or(xml, |v| v.as_slice()),
+                visible.positions(),
+            )?;
+        }
+        Ok(())
     }
 
     fn with_rewritten_xml(&self, xml: Vec<u8>) -> Result<Self> {

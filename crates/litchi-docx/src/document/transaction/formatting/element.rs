@@ -318,6 +318,9 @@ pub const MAX_NEW_TABLE_DIMENSION: usize = 4096;
 const DEFAULT_TABLE_WIDTH: u32 = 9360;
 
 impl NewTable {
+    /// Maximum UTF-8 byte length of a style identifier on a new table.
+    pub const MAX_STYLE_BYTES: usize = 253;
+
     /// A table of empty cells.
     ///
     /// # Errors
@@ -935,6 +938,7 @@ impl Edit {
             located.end,
             after,
         )?)?;
+        candidate.check_block_attributes(after)?;
         let readback = locate(&candidate, path.steps())?;
         if candidate.xml_bytes().get(readback.start..readback.end) != Some(after.as_slice()) {
             return Err(invalid("element replacement failed exact readback"));
@@ -975,6 +979,7 @@ impl Edit {
             offset,
             xml,
         )?)?;
+        candidate.check_block_attributes(xml)?;
         let (after, _) = container_children(&candidate, container)?;
         let inserted = after
             .children
@@ -2534,7 +2539,7 @@ impl Edit {
         open(&mut xml, prefix, "tblPr");
         xml.push(b'>');
         if let Some(style) = &table.style {
-            if style.is_empty() || style.len() > 253 {
+            if style.is_empty() || style.len() > NewTable::MAX_STYLE_BYTES {
                 return Err(refusal(Refusal::InvalidPropertyValue));
             }
             open(&mut xml, prefix, "tblStyle");

@@ -78,15 +78,8 @@ impl LayoutKey {
                     update.column_band_size = Some(count);
                 }
             },
-            Self::Caption | Self::Description => {
-                let text = string()?;
-                direct::validate_attribute_size(text)?;
-                if self == Self::Caption {
-                    update.caption = Some(text.to_owned());
-                } else {
-                    update.description = Some(text.to_owned());
-                }
-            },
+            Self::Caption => update.caption = Some(string()?.to_owned()),
+            Self::Description => update.description = Some(string()?.to_owned()),
             Self::TextDirection => {
                 update.text_direction =
                     Some(direct::TextDirection::from_xml(token()?).ok_or_else(bad)?);
