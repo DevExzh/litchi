@@ -2118,6 +2118,7 @@ pub(super) struct TableDataExtractor<'a> {
     messages: litchi_iwa_core::archive::MessageIndex<'a>,
     formats: ReadCache<DecimalFormats>,
     previous_decimals: RefCell<crate::table::DecimalCells>,
+    pending_digits: RefCell<Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>>,
     format_segments: Segments<Option<crate::table::DecimalStyle>>,
     string_segments: Segments<String>,
     formula_segments: Segments<FormulaArchiveBytes>,
@@ -2183,6 +2184,7 @@ impl<'a> TableDataExtractor<'a> {
             messages: Default::default(),
             formats: ReadCache::default(),
             previous_decimals: Default::default(),
+            pending_digits: Default::default(),
             format_segments: Default::default(),
             string_segments: Default::default(),
             formula_segments: Default::default(),
@@ -2653,7 +2655,7 @@ impl<'a> TableDataExtractor<'a> {
                     .map(|reference| reference.identifier())
                     .filter(|id| *id != 0);
                 if formats.is_some() {
-                    table.decimal_keys = Some(Vec::new());
+                    table.decimal_keys = Some(extractor.pending_digits.take());
                 }
                 extractor.parse_projected_tiles(
                     data_store.tiles(),
@@ -2677,7 +2679,7 @@ impl<'a> TableDataExtractor<'a> {
     fn decimal_formats(
         &self,
         id: u64,
-        keys: Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>,
+        mut keys: Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>,
     ) -> Result<crate::table::DecimalCells> {
         let formats = self.format_list(id)?;
         let mut decimals = Vec::new();
@@ -2685,7 +2687,7 @@ impl<'a> TableDataExtractor<'a> {
             .try_reserve_exact(keys.len())
             .map_err(|_| allocation_error("Numbers cell formats", keys.len()))?;
         let mut previous = None;
-        for (at, digits) in keys {
+        for (at, digits) in keys.drain(..) {
             let style = match previous {
                 Some((key, value)) if key == digits.key => value,
                 _ => {
@@ -2705,6 +2707,7 @@ impl<'a> TableDataExtractor<'a> {
                 ));
             }
         }
+        self.pending_digits.replace(keys);
         // Adjacent tables can project the same cells from shared lists.
         // Compare the exact digits, coordinates and styles after charging
         // each cell. This keeps only one extra immutable slice per read.

@@ -50,7 +50,7 @@ struct Span<T> {
 
 /// An ordered list of immutable entries. A single-segment root holds just
 /// a shared pointer to its original segment. Interleaved keys use spans.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Entries<T>(Layout<T>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +58,14 @@ enum Layout<T> {
     Flat(Block<T>),
     Spans(Arc<[Span<T>]>),
 }
+
+// Lists compare by cell value regardless of their physical segment layout.
+impl<T: PartialEq> PartialEq for Entries<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+impl<T: Eq> Eq for Entries<T> {}
 
 impl<T> Default for Entries<T> {
     fn default() -> Self {
@@ -296,7 +304,9 @@ mod tests {
             }
             .finish(vec![], 3)
         };
-        assert_eq!(merge().unwrap().get(2), Some(&2));
+        let merged = merge().unwrap();
+        assert_eq!(merged.get(2), Some(&2));
+        assert_eq!(merged, Entries::from(vec![(1, 1), (2, 2), (3, 3)]));
         assert!(matches!(merge(), Err(CoordinatorIssue::EntryLimit { .. })));
     }
 }
