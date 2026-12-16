@@ -502,3 +502,80 @@ fn legend_exception_leaves_the_following_font_visible_to_the_scanner() {
         ]));
     }
 }
+
+#[test]
+fn only_a_proven_terminal_chart_run_can_release_its_font_slot() {
+    let bytes = include_bytes!("../../../../../../test-data/ole/xls/WithFormattedGraphTitle.xls");
+    let package = crate::Package::from_bytes(bytes).unwrap();
+    for (run, linked, allowed) in [
+        (0, false, false),
+        (1, false, false),
+        (2, true, false),
+        (2, false, true),
+    ] {
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.ensure_ready().unwrap();
+        let (g, sheet) = edit.sheet(0).unwrap();
+        let next = logical_font_index(table(&g, FONT).unwrap().len()).unwrap();
+        let chart = sheet
+            .records
+            .iter()
+            .skip(1)
+            .find(|r| r.kind == stream::BOF)
+            .unwrap();
+        let inner = stream::substream(&edit.stream, chart.start).unwrap();
+        let runs = inner.iter().position(|r| r.kind == 0x1050).unwrap();
+        assert_eq!(u16_at(inner[runs].payload(&edit.stream), 10), 15);
+        let field = inner[runs].start + 8 + 4 * run;
+        edit.stream[field..field + 2].copy_from_slice(&next.to_le_bytes());
+        if linked {
+            let source = inner[runs + 1];
+            assert_eq!(source.kind, 0x1051);
+            edit.stream[source.start + 5] = 2;
+        }
+        if !allowed {
+            refused_unchanged(&mut edit);
+            continue;
+        }
+        let original = chart.bytes(&edit.stream).to_vec();
+        edit.set_cell_appearance(&[target()], &change()).unwrap();
+        let (_, sheet) = edit.sheet(0).unwrap();
+        let after = sheet
+            .records
+            .iter()
+            .skip(1)
+            .find(|r| r.kind == stream::BOF)
+            .unwrap();
+        assert_eq!(after.bytes(&edit.stream), original);
+        assert_eq!(
+            table(&globals(&edit.stream).unwrap(), FONT).unwrap().len(),
+            usize::from(next)
+        );
+    }
+}
+
+#[test]
+fn terminal_runs_use_utf16_units_and_require_an_unambiguous_label() {
+    let chart = |start: u8, duplicate: bool| {
+        let text = stream::record(0x100d, &[0, 0, 3, 1, b'A', 0, 0x3d, 0xd8, 0x00, 0xde]).unwrap();
+        let mut label = vec![
+            stream::record(0x1025, &[0; 32]).unwrap(),
+            stream::record(0x1033, &[]).unwrap(),
+            stream::record(0x104f, &[0; 20]).unwrap(),
+            stream::record(0x1050, &[2, 0, 0, 0, 1, 0, start, 0, 5, 0]).unwrap(),
+            stream::record(0x1051, &[0, 1, 0, 0, 0, 0, 0, 0]).unwrap(),
+            text.clone(),
+        ];
+        if duplicate {
+            label.push(text);
+        }
+        label.push(stream::record(0x1034, &[]).unwrap());
+        chart_with(&label)
+    };
+    chart(3, false)
+        .set_cell_appearance(&[target()], &change())
+        .unwrap();
+    refused_unchanged(&mut chart(2, false));
+    refused_unchanged(&mut chart(3, true));
+    refused_unchanged(&mut chart(4, false));
+}

@@ -3,10 +3,11 @@
 
 use super::Limits;
 use super::frt::wrapper::{FRT_WRAPPER_RECORD_TYPE, Wrapper};
-use super::package::{is_chart_bof, ranges_with};
+use super::package::{Range, is_chart_bof, ranges_with};
 use super::wire::*;
 use crate::Result;
 
+const POS: u16 = 0x104f;
 const LEGEND_EXCEPTION: u16 = 0x1043;
 const AL_RUNS: u16 = 0x1050;
 const FBI2: u16 = 0x1068;
@@ -31,12 +32,12 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
 
     let mut depth = 0usize;
     let mut chart = false;
-    let mut iter = body.iter().peekable();
-    while let Some(record) = iter.next() {
+    let mut iter = body.iter().enumerate().peekable();
+    while let Some((i, record)) = iter.next() {
         let payload = &input[record.body_start..record.body_end];
         match record.kind {
             CHART => {
-                if chart || depth != 0 || iter.peek().is_none_or(|r| r.kind != BEGIN) {
+                if chart || depth != 0 || iter.peek().is_none_or(|(_, r)| r.kind != BEGIN) {
                     return invalid(CHART, "ambiguous chart group");
                 }
                 exact(payload, 16, CHART)?;
@@ -57,9 +58,13 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
                 exact(payload, 10, record.kind)?;
             },
             crate::comments::TXO_TYPE => {
-                let parts = std::iter::from_fn(|| iter.next_if(|r| r.kind == CONTINUE))
-                    .map(|r| &input[r.body_start..r.body_end]);
+                let parts = std::iter::from_fn(|| iter.next_if(|(_, r)| r.kind == CONTINUE))
+                    .map(|(_, r)| &input[r.body_start..r.body_end]);
                 crate::comments::visit_txo_fonts(payload, parts, &mut visit)?;
+            },
+            AL_RUNS => {
+                let length = literal_label_length(input, &body[..i], &body[i + 1..]);
+                visit_runs(payload, length, &mut visit)?;
             },
             FRT_WRAPPER_RECORD_TYPE => {
                 let wrapper = Wrapper::parse(payload)?;
@@ -78,6 +83,78 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
     Ok(())
 }
 
+/// Only a literal ATTACHEDLABEL supplies an authoritative length. A
+/// SeriesText cache beside a linked or automatic label can be stale.
+fn literal_label_length(input: &[u8], before: &[Range], after: &[Range]) -> Option<u16> {
+    let payload = |r: &Range| &input[r.body_start..r.body_end];
+    let prefix = match before {
+        [rest @ .., font] if font.kind == FONT_X => rest,
+        _ => before,
+    };
+    let [.., label, begin, pos] = prefix else {
+        return None;
+    };
+    let [source, text, tail @ ..] = after else {
+        return None;
+    };
+    // Exclude fAutoText and fDeleted, and require a direct text source
+    // with no tokens or number format override.
+    if label.kind != TEXT
+        || payload(label).len() != 32
+        || payload(label)[24] & 0x50 != 0
+        || begin.kind != BEGIN
+        || pos.kind != POS
+        || payload(pos).len() != 20
+        || source.kind != BRAI
+        || payload(source) != [0, 1, 0, 0, 0, 0, 0, 0]
+        || text.kind != SERIES_TEXT
+    {
+        return None;
+    }
+    // Stop at this label's End, allowing a nested Frame but no competing
+    // source, label, rich text override or wrapped text.
+    let mut depth = 0usize;
+    for r in tail {
+        match r.kind {
+            TEXT
+            | AL_RUNS
+            | BRAI
+            | SERIES_TEXT
+            | FRT_WRAPPER_RECORD_TYPE
+            | crate::chart_property_stream::RICH_TEXT_STREAM_RECORD_TYPE => return None,
+            BEGIN => depth += 1,
+            END if depth == 0 => {
+                // The SeriesText parser validates the string on the main
+                // walk. Its cch counts UTF-16 units, just like FormatRun.ich.
+                return payload(text).get(2).copied().map(u16::from);
+            },
+            END => depth -= 1,
+            _ => {},
+        }
+    }
+    None
+}
+
+fn visit_runs(data: &[u8], mut length: Option<u16>, visit: &mut impl FnMut(u16)) -> Result<()> {
+    let count = usize::from(u16_at(data, 0)?);
+    exact(data, 2 + count * 4, AL_RUNS)?;
+    let mut previous = None;
+    for (i, entry) in data[2..].chunks_exact(4).enumerate() {
+        let start = u16_at(entry, 0)?;
+        if previous.is_some_and(|n| n >= start) {
+            // The entries are framed but their order is ambiguous. Keep
+            // every reference reserved, as for a label of unknown length.
+            length = None;
+        }
+        previous = Some(start);
+        // [MS-XLS] 2.5.132 leaves the terminal run's font undefined.
+        if i + 1 != count || length != Some(start) {
+            visit(u16_at(entry, 2)?);
+        }
+    }
+    Ok(())
+}
+
 fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<()> {
     match kind {
         // LegendException contains the entry index and flags. Its optional
@@ -88,20 +165,15 @@ fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<(
             visit(u16_at(data, 0)?);
         },
         crate::fbi::FBI_RECORD_TYPE | FBI2 => visit(crate::Fbi::parse(data)?.font_index()),
-        // AlRuns contains FormatRun entries. FrtFontList contains FontInfo
-        // entries. Both carry the FontIndex in the second word of each entry.
-        AL_RUNS | FRT_FONT_LIST => {
-            let offset = if kind == AL_RUNS {
-                2
-            } else {
-                if u16_at(data, 0)? != FRT_FONT_LIST || u16_at(data, 2)? & 3 != 0 {
-                    return invalid(kind, "invalid chart font list header");
-                }
-                8
-            };
-            let count = usize::from(u16_at(data, offset - 2)?);
-            exact(data, offset + count * 4, kind)?;
-            for entry in data[offset..].chunks_exact(4) {
+        // A wrapped run array has no proven literal owner.
+        AL_RUNS => visit_runs(data, None, visit)?,
+        FRT_FONT_LIST => {
+            if u16_at(data, 0)? != FRT_FONT_LIST || u16_at(data, 2)? & 3 != 0 {
+                return invalid(kind, "invalid chart font list header");
+            }
+            let count = usize::from(u16_at(data, 6)?);
+            exact(data, 8 + count * 4, kind)?;
+            for entry in data[8..].chunks_exact(4) {
                 visit(u16_at(entry, 2)?);
             }
         },
@@ -133,7 +205,7 @@ fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<(
         CRT_LINE | AXIS | TICK | VALUE_RANGE | CAT_SER_RANGE | AXIS_LINE | CRT_LINK => {},
         DEFAULT_TEXT | TEXT | OBJECT_LINK | FRAME | PLOT_AREA | DROP_BAR => {},
         crate::chart_3d::CHART_3D_RECORD_TYPE | AXIS_PARENT | SHT_PROPS | SER_TO_CRT => {},
-        AXES_USED | SERIES_PARENT | SERIES_FORMAT | 0x104b | 0x104e | 0x104f => {},
+        AXES_USED | SERIES_PARENT | SERIES_FORMAT | 0x104b | 0x104e | POS => {},
         BRAI | 0x105b | 0x1062 | BAR_SHAPE | PLOT_GROWTH | 0x1066 => {},
         0x0200 | BLANK | NUMBER | SI_INDEX => {},
         _ => return invalid(kind, "unrecognized chart record"),
