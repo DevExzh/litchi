@@ -93,6 +93,14 @@ impl TextTable {
                                 })
                         })
                     {
+                        // Claim these continuations now. Otherwise a vertical
+                        // and a horizontal span can share the same empty cell.
+                        for (i, row) in self.rows[r..r + height].iter_mut().enumerate() {
+                            for covered in &mut row[c + usize::from(i == 0)..c + width] {
+                                covered.row_span = 1;
+                                covered.column_span = 1;
+                            }
+                        }
                         continue;
                     }
                 }
@@ -165,7 +173,7 @@ impl Collector {
                 && level == depth
                 && table.range.end == end
                 && table.line_breaks.end == breaks
-                && !table.range.is_empty()
+                && table.rows.iter().any(|row| !row.is_empty())
                 && table
                     .rows
                     .len()

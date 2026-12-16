@@ -1205,6 +1205,48 @@ fn powerpoint_table_at_slide_start_keeps_header_and_merged_cells() {
 
 #[cfg(feature = "pptx")]
 #[test]
+fn blank_powerpoint_table_before_text_keeps_its_grid_and_one_slide_heading() {
+    use litchi_opc::{OpcPackage, PackURI};
+
+    let source = std::fs::read(test_data(
+        "microsoft-office/powerpoint/powerpoint-text-table.pptx",
+    ))
+    .unwrap();
+    let mut opc = OpcPackage::from_bytes(&source, Default::default()).unwrap();
+    let uri = PackURI::new("/ppt/slides/slide3.xml").unwrap();
+    let xml = std::str::from_utf8(opc.get_part(&uri).unwrap().blob()).unwrap();
+    // Move the intact text shape after the table and clear all twelve cells.
+    let first = xml.find("<p:sp>").unwrap();
+    let frame = xml.find("<p:graphicFrame>").unwrap();
+    let end = xml.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len();
+    let mut empty = xml[frame..end].to_owned();
+    for value in [
+        "Item", "Quantity", "Total", "Apples", "3", "3.75", "Pears", "5", "12.50", "Tea", "2",
+        "9.50",
+    ] {
+        empty = empty.replace(&format!("<a:t>{value}</a:t>"), "<a:t/>");
+    }
+    let edited = [&xml[..first], &empty, &xml[first..frame], &xml[end..]].concat();
+    opc.replace_part_payloads(vec![(uri, edited.into_bytes())])
+        .unwrap();
+    let mut bytes = Vec::new();
+    opc.write_to(&mut bytes).unwrap();
+    let file = crate::open_bytes(bytes).unwrap();
+    let markdown = file
+        .to_markdown_with_options(
+            &MarkdownOptions::new().with_table_style(litchi_markdown::TableStyle::MinimalHtml),
+        )
+        .unwrap();
+    assert_eq!(markdown.matches("# Slide 3").count(), 1);
+    let row = "<tr><td></td><td></td><td></td></tr>";
+    let expected = format!(
+        "# Slide 3\n\n<table><tr><th></th><th></th><th></th></tr>{row}{row}{row}</table>\n\nNative table: quantities and totals"
+    );
+    assert!(markdown.contains(&expected), "{markdown}");
+}
+
+#[cfg(feature = "pptx")]
+#[test]
 fn native_powerpoint_language_and_font_runs_remain_inline() {
     for (name, expected) in [
         (

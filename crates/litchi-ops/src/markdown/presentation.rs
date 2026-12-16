@@ -158,7 +158,12 @@ fn write_pptx_slide(
     let mut first_break = 0;
     let mut prose = String::new();
     let soft = options.line_break_style == LineBreakStyle::Soft;
-    for table in tables.iter().map(Some).chain(std::iter::once(None)) {
+    for (index, table) in tables
+        .iter()
+        .map(Some)
+        .chain(std::iter::once(None))
+        .enumerate()
+    {
         let end = table.map_or(slide.text.len(), |t| t.range.start);
         let last_break = table.map_or(slide.line_breaks.len(), |t| t.line_breaks.start);
         let text = marked_text(
@@ -168,7 +173,8 @@ fn write_pptx_slide(
             soft,
         );
         prose.clear();
-        let body = if start == 0 {
+        // A leading table of blank cells occupies no bytes in the slide text.
+        let body = if index == 0 {
             let (first, body) = split_title_and_body(&text);
             write_slide_heading(&mut prose, number, first, options);
             prose.push_str("\n\n");

@@ -335,6 +335,23 @@ fn table_cells_share_text_and_break_offsets_on_both_routes() {
 }
 
 #[test]
+fn overlapping_spans_do_not_claim_the_same_continuation_cell_twice() {
+    let bytes = package_bytes(&[slide_xml(
+        r#"<a:tbl><a:tr>
+            <a:tc/><a:tc rowSpan="2"><a:t>Top</a:t></a:tc>
+        </a:tr><a:tr>
+            <a:tc gridSpan="2"><a:t>Left</a:t></a:tc><a:tc vMerge="1" hMerge="1"/>
+        </a:tr></a:tbl>"#,
+    )]);
+    let source = SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    let (slide, tables) = source.slide(0).unwrap().text_with_tables().unwrap();
+    assert_eq!(slide.text, "Top\nLeft");
+    let rows = &tables[0].rows;
+    assert_eq!(rows[0][1].row_span, 2);
+    assert_eq!(rows[1][0].column_span, 1);
+}
+
+#[test]
 fn tables_do_not_cover_text_with_invalid_spans_or_foreign_markup() {
     let bytes = package_bytes(&[slide_xml(
         r#"<p:tbl><p:tr><p:tc><a:t>foreign</a:t></p:tc></p:tr></p:tbl>
