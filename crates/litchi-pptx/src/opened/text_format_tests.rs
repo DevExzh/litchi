@@ -2470,6 +2470,40 @@ fn replacement_takes_the_first_run_bound_through_a_reference_as_template() -> Re
 }
 
 #[test]
+fn whole_shape_replacement_declares_a_paragraph_namespace_once_and_stays_durable() -> Result<()> {
+    use std::sync::Arc;
+    let xml = with_paragraphs(
+        r#"<a:p xmlns:f="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><f:rPr lang="fr-CA"><f:ea typeface="KEEP20"/></f:rPr><a:t>One</a:t></a:r><a:endParaRPr lang="en-US"/></a:p>"#,
+    )?;
+    let mut package = deck()?;
+    let part = package.edit()?.slides()?[0].part_name().clone();
+    Arc::make_mut(&mut package.opc)
+        .get_part_mut(&part)?
+        .set_blob(xml.into_bytes());
+    let source = crate::source::Package::from_read_at(Arc::new(litchi_core::OwnedSource::new(
+        package.to_bytes()?,
+    )))?;
+    let mut edit = source.edit()?;
+    let replace = TextProperties::default().with_text("Second");
+    edit.set_text_properties(
+        Position::new(0),
+        &[TextAssignment::new(
+            TextTarget::Shape { shape: at(0) },
+            replace,
+        )],
+    )?;
+    let (after, patch) = edit.commit()?.into_parts();
+    patch.to_bytes()?;
+    let slide = String::from_utf8(slide_xml(&Package::from_bytes(&after.to_bytes()?)?)?).unwrap();
+    assert_eq!(slide.matches("xmlns:f=").count(), 1, "{slide}");
+    assert!(
+        slide.contains(r#"<f:rPr lang="fr-CA"><f:ea typeface="KEEP20"/></f:rPr><a:t>Second</a:t>"#),
+        "{slide}"
+    );
+    Ok(())
+}
+
+#[test]
 fn replacement_lines_repeat_a_bookmark_link_of_the_replaced_run() -> Result<()> {
     const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
     for first in [

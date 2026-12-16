@@ -3799,6 +3799,12 @@ fn rewrite_body_text(
             }
         }
     }
+    // New paragraphs take the prefix of a paragraph lexical navigation sees:
+    // one bound only through a reference would hide them from such readers.
+    let template = lexical
+        .iter()
+        .find(|kid| kid.local(body) == b"p")
+        .or_else(|| child(body, &kids, b"bodyPr"));
     let (ppr, rpr, end) = match paragraphs.first() {
         Some(first) => {
             let paragraph = &body[first.span.clone()];
@@ -3813,32 +3819,36 @@ fn rewrite_body_text(
                 paragraph_children(paragraph, &local)?
             };
             // The templates move out of their paragraph, which may declare
-            // the namespace they are bound through.
+            // the namespace they are bound through. New paragraphs repeat
+            // the declarations of the sibling template, so templates taken
+            // from that paragraph need none of their own.
             let tag = &paragraph[local.span.start..local.open_end];
+            let moved = template.is_none_or(|template| template.span != first.span);
+            let inherit = |fragment: Vec<u8>| -> Result<Vec<u8>> {
+                if moved && !fragment.is_empty() {
+                    inherit_declarations(tag, fragment)
+                } else {
+                    Ok(fragment)
+                }
+            };
             let ppr = match child(paragraph, &first_kids, b"pPr") {
-                Some(ppr) => inherit_declarations(tag, paragraph[ppr.span.clone()].to_vec())?,
+                Some(ppr) => inherit(paragraph[ppr.span.clone()].to_vec())?,
                 None => Vec::new(),
             };
-            let rpr = first_run_properties(paragraph, &first_kids, inner_scope.as_deref(), plain)?;
-            let rpr = if rpr.is_empty() {
-                rpr
-            } else {
-                inherit_declarations(tag, rpr)?
-            };
+            let rpr = inherit(first_run_properties(
+                paragraph,
+                &first_kids,
+                inner_scope.as_deref(),
+                plain,
+            )?)?;
             let end = match child(paragraph, &first_kids, b"endParaRPr") {
-                Some(end) => inherit_declarations(tag, paragraph[end.span.clone()].to_vec())?,
+                Some(end) => inherit(paragraph[end.span.clone()].to_vec())?,
                 None => Vec::new(),
             };
             (ppr, rpr, end)
         },
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
-    // New paragraphs take the prefix of a paragraph lexical navigation sees:
-    // one bound only through a reference would hide them from such readers.
-    let template = lexical
-        .iter()
-        .find(|kid| kid.local(body) == b"p")
-        .or_else(|| child(body, &kids, b"bodyPr"));
     let sibling = DrawingSibling::new(body, template, properties.strict);
     let prefix = sibling.prefix;
     let p = qualified(prefix, "p");
