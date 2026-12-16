@@ -734,3 +734,46 @@ fn authored_tips_terminate_the_instruction_even_with_producer_padding() {
         }
     }
 }
+
+#[test]
+fn only_the_unicode_alternate_can_split_a_visible_field_result() {
+    for (alternate, blocked) in [
+        (r"{\upr{A}{\*\ud B\sect C}}", true),
+        (r"{\upr{A}{\*\ud B{\b\sect }C}}", true),
+        (r"{\upr{A}{\*\ud {\upr{B}{\*\ud C\sect D}}}}", true),
+        (r"{\upr{A\sect C}{\*\ud B}}", false),
+        (r"{\*\vendor{\upr{A}{\*\ud B\sect C}}}", false),
+    ] {
+        for nested in [false, true] {
+            let content = if nested {
+                format!(r"{{\field{{\*\fldinst DATE}}{{\fldrslt {alternate}}}}}")
+            } else {
+                alternate.to_owned()
+            };
+            let input = format!(
+                r"{{\rtf1\ansi\sectd\cols2\pard A{{\field{{\*\fldinst PAGE}}{{\fldrslt X{content}Y}}}}B\par}}"
+            );
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            let change = file.set(
+                SECTION,
+                Props::new().with(Key::wire("columns.separator"), true),
+            );
+            if blocked {
+                assert_eq!(
+                    change.unwrap_err().code(),
+                    litchi_ops::Code::UnsupportedCapability
+                );
+                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+            } else {
+                let bytes = change.unwrap().to_bytes().unwrap();
+                assert!(std::str::from_utf8(&bytes).unwrap().contains(alternate));
+                check(
+                    &open_bytes(bytes).unwrap(),
+                    SECTION,
+                    "columns.separator",
+                    "true",
+                );
+            }
+        }
+    }
+}

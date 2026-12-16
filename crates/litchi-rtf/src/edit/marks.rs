@@ -1224,23 +1224,44 @@ impl<'s> SectionSource<'s> {
         let bytes = source.bytes();
         let mut destinations = Vec::new();
         let mut out = Self::default();
-        for (token, span) in source.tokens.iter().zip(&source.spans) {
+        for (index, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
+            let (parent, alternate) = destinations
+                .last()
+                .copied()
+                .unwrap_or((SectionScope::Body, false));
             match token {
                 Token::OpenBrace => {
-                    let parent = destinations.last().copied().unwrap_or(SectionScope::Body);
-                    destinations.push(parent.child(bytes.get(span.end..).unwrap_or_default()));
+                    let after = bytes.get(span.end..).unwrap_or_default().trim_ascii_start();
+                    // In an upr representation the first group is the ANSI
+                    // fallback. The starred ud group resumes the enclosing
+                    // story, even when that story is a nested field result.
+                    let scope = if alternate {
+                        let fallback = matches!(
+                            source.tokens.get(index.wrapping_sub(1)),
+                            Some(Token::Control(ControlWord::UnicodeAlternate))
+                        );
+                        if !fallback
+                            && after
+                                .strip_prefix(br"\*")
+                                .is_some_and(|word| control_name(word.trim_ascii_start()) == b"ud")
+                        {
+                            parent
+                        } else {
+                            SectionScope::Separate
+                        }
+                    } else {
+                        parent.child(after)
+                    };
+                    destinations.push((scope, control_name(after) == b"upr"));
                 },
                 Token::CloseBrace => {
                     destinations.pop();
                 },
-                Token::Control(ControlWord::Section)
-                    if destinations.last() == Some(&SectionScope::Result) =>
-                {
+                Token::Control(ControlWord::Section) if parent == SectionScope::Result => {
                     out.result_breaks.push(span.start);
                 },
                 Token::Control(word)
-                    if destinations.last() == Some(&SectionScope::Body)
-                        && !source.fallbacks.skips(span.start) =>
+                    if parent == SectionScope::Body && !source.fallbacks.skips(span.start) =>
                 {
                     if matches!(word, ControlWord::Section) {
                         out.breaks.push(span.clone());
