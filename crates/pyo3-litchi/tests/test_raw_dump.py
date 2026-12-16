@@ -36,7 +36,9 @@ class DumpTests(unittest.TestCase):
         self.assertEqual(items[0], meta)
         result = blank.batch(items)
         self.assertEqual(L.open_bytes(result.file.to_bytes()).dump(strict=True), items)
-        self.assertEqual(result.patch.inverse().apply(result.file).to_bytes(), blank.to_bytes())
+        patch = result.patch
+        assert patch is not None
+        self.assertEqual(patch.inverse().apply(result.file).to_bytes(), blank.to_bytes())
 
     def test_doc_font_metadata_matches_the_batch_type_and_replays(self) -> None:
         items = L.open(fixture("govdocs1/doc/102760.doc")).dump()
