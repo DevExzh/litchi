@@ -151,6 +151,35 @@ pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
     Ok(records)
 }
 
+/// Validate a chart tab's extent independently of its worksheet neighbors.
+/// Its cached series data must never participate in worksheet cell lookup.
+pub(super) fn chart_sheet_end(stream: &[u8], start: usize) -> Result<usize> {
+    let mut valid = true;
+    let mut end = start;
+    visit_substream(stream, start, |record| match record.kind {
+        BOF => {
+            let header = record.payload(stream);
+            valid &= record.start == start
+                && header.len() == 16
+                && u16_at(header, 0) == 0x0600
+                && u16_at(header, 2) == 0x0020;
+        },
+        EOF => {
+            valid &= record.payload(stream).is_empty();
+            end = record.end;
+        },
+        _ => {},
+    })?;
+    if !valid {
+        return Err(Error::refused(
+            RefusalKind::UnsupportedContent,
+            "edit sheet features",
+            "invalid BIFF8 chart sheet boundaries",
+        ));
+    }
+    Ok(end)
+}
+
 /// The drawing projection only examines a block starting at MSODRAWING.
 /// Validate the complete framing without retaining the cell table. Leave
 /// missing Dimensions and any drawing to the normal worksheet parser.

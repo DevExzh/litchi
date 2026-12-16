@@ -1,4 +1,4 @@
-//! Font references in an embedded chart. Worksheet editing keeps the chart
+//! Font references in chart sheets and embedded charts. Worksheet editing keeps the chart
 //! bytes intact, but adding a global font can change what those bytes mean.
 
 use super::Limits;
@@ -16,7 +16,7 @@ const FRT_FONT_LIST: u16 = 0x085a;
 pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()> {
     let records = ranges_with(input, Limits::default().max_records_per_chart)?;
     let [first, body @ .., last] = records.as_slice() else {
-        return invalid(BOF, "incomplete embedded chart");
+        return invalid(BOF, "incomplete chart substream");
     };
     let header = &input[first.body_start..first.body_end];
     if first.kind != BOF
@@ -50,6 +50,10 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
                 depth = depth
                     .checked_sub(1)
                     .ok_or_else(|| invalid_error(END, "unmatched chart End"))?;
+            },
+            // Only the selection flag is used in a chart's short Window2.
+            crate::view::WINDOW2_RECORD_TYPE if depth == 0 => {
+                exact(payload, 10, record.kind)?;
             },
             crate::comments::TXO_TYPE => {
                 let parts = std::iter::from_fn(|| iter.next_if(|r| r.kind == CONTINUE))
@@ -128,7 +132,7 @@ fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<(
         AXES_USED | SERIES_PARENT | SERIES_FORMAT | 0x104b | 0x104e | 0x104f => {},
         BRAI | 0x105b | 0x1062 | BAR_SHAPE | PLOT_GROWTH | 0x1066 => {},
         0x0200 | BLANK | NUMBER | SI_INDEX => {},
-        _ => return invalid(kind, "unrecognized embedded chart record"),
+        _ => return invalid(kind, "unrecognized chart record"),
     }
     Ok(())
 }

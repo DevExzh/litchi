@@ -401,3 +401,79 @@ fn ambiguous_chart_records_refuse_font_growth_but_allow_reuse() {
         edit.set_cell_appearance(&[target()], &reuse).unwrap();
     }
 }
+
+fn with_chart_tabs() -> Edit {
+    let bytes =
+        include_bytes!("../../../../../../test-data/poi/test-data/spreadsheet/44010-TwoCharts.xls");
+    let package = crate::Package::from_bytes(bytes).unwrap();
+    let mut edit = package.edit_sheet_features().unwrap();
+    edit.ensure_ready().unwrap();
+    edit
+}
+
+#[test]
+fn chart_tabs_move_intact_and_never_supply_cell_targets() {
+    let mut edit = with_chart_tabs();
+    let before = edit.stream.clone();
+    let g = globals(&before).unwrap();
+    let c3 = Reference::new(2, 2).unwrap();
+    for sheet in [1, 2] {
+        assert!(matches!(
+            edit.set_cell_appearance(&[(0, c3), (sheet, target().1)], &change()),
+            Err(Error::Refused(_))
+        ));
+        assert_eq!(edit.stream, before);
+    }
+    edit.set_cell_appearance(&[(0, c3)], &change()).unwrap();
+    let commit = edit.commit().unwrap();
+    let after = commit.package().workbook_stream().unwrap();
+    let updated = globals(&after).unwrap();
+    let delta = after.len() - before.len();
+    assert!(delta > 0);
+    for sheet in [1, 2] {
+        let start = g.bounds[sheet].position;
+        let end = stream::chart_sheet_end(&before, start).unwrap();
+        assert_eq!(updated.bounds[sheet].position, start + delta);
+        assert_eq!(before[start..end], after[start + delta..end + delta]);
+    }
+}
+
+#[test]
+fn chart_sheet_fonts_and_boundaries_are_checked_before_publication() {
+    let c3 = (0, Reference::new(2, 2).unwrap());
+    for defect in ["font", "bof", "overlap", "window"] {
+        let mut edit = with_chart_tabs();
+        let g = globals(&edit.stream).unwrap();
+        let start = g.bounds[2].position;
+        let records = stream::substream(&edit.stream, start).unwrap();
+        let field = |kind| records.iter().find(|r| r.kind == kind).unwrap().start + 4;
+        match defect {
+            "font" => {
+                let id = logical_font_index(table(&g, FONT).unwrap().len()).unwrap();
+                let pos = field(0x1026);
+                edit.stream[pos..pos + 2].copy_from_slice(&id.to_le_bytes());
+            },
+            "bof" => edit.stream[start + 6] = 0x10,
+            "overlap" => {
+                let pos = g.bounds[2].record.start + 4;
+                edit.stream[pos..pos + 4]
+                    .copy_from_slice(&(g.bounds[1].position as u32).to_le_bytes());
+            },
+            _ => {
+                let pos = field(stream::WINDOW2);
+                edit.stream[pos - 2..pos].copy_from_slice(&9u16.to_le_bytes());
+                edit.stream.remove(pos + 9);
+            },
+        }
+        let before = edit.stream.clone();
+        assert!(
+            matches!(
+                edit.set_cell_appearance(&[c3], &change()),
+                Err(Error::Refused(_))
+            ),
+            "{defect}"
+        );
+        assert_eq!(edit.stream, before);
+        assert_eq!(edit.operations, 0);
+    }
+}

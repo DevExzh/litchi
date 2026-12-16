@@ -183,6 +183,20 @@ fn resolve(
         if bound.position < end || !names.insert(crate::sheet_name::key(&tab.name)) {
             return Err(unsupported("ambiguous worksheet catalog"));
         }
+        let targeted = wanted
+            .range((sheet, 0, 0)..=(sheet, u16::MAX, u16::MAX))
+            .next()
+            .is_some();
+        if bound.kind == 2 {
+            if targeted {
+                return Err(unsupported("a chart sheet has no editable worksheet cells"));
+            }
+            end = stream::chart_sheet_end(bytes, bound.position)?;
+            if let Some(refs) = references.as_deref_mut() {
+                refs.chart(&bytes[bound.position..end]);
+            }
+            continue;
+        }
         let start = globals.worksheet(sheet)?;
         let layout = Sheet::parse(bytes, start)?;
         let records = &layout.records;
@@ -199,11 +213,7 @@ fn resolve(
             ));
         }
         end = records[layout.eof()].end;
-        if wanted
-            .range((sheet, 0, 0)..=(sheet, u16::MAX, u16::MAX))
-            .next()
-            .is_some()
-        {
+        if targeted {
             check_merges(bytes, records, sheet, &wanted)?;
         }
         for (i, r) in records.iter().enumerate() {
@@ -373,16 +383,18 @@ struct FontReferences {
 }
 
 impl FontReferences {
+    fn chart(&mut self, bytes: &[u8]) {
+        self.opaque |= crate::chart::visit_fonts(bytes, |id| {
+            self.used.insert(id);
+        })
+        .is_err();
+    }
+
     fn worksheet_record(&mut self, bytes: &[u8], records: &[Raw], index: usize) {
         let record = records[index];
         let payload = record.payload(bytes);
         match record.kind {
-            stream::BOF if index != 0 => {
-                self.opaque |= crate::chart::visit_fonts(record.bytes(bytes), |id| {
-                    self.used.insert(id);
-                })
-                .is_err();
-            },
+            stream::BOF if index != 0 => self.chart(record.bytes(bytes)),
             crate::phonetic_info::PHONETIC_INFO_RECORD_TYPE => {
                 // PhoneticInfo starts with the font index in Phs.
                 self.opaque |= payload.len() < 2;
