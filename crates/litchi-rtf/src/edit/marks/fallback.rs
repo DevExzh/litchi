@@ -173,7 +173,7 @@ impl super::Source<'_> {
         }
         if skip > 32 {
             return Err(Error::unsupported_source(
-                "Unicode fallback count is too large to author an RTF hyperlink",
+                "Unicode fallback count is too large to author RTF text",
             ));
         }
         Ok(skip)

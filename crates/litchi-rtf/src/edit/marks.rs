@@ -16,6 +16,7 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
+mod bookmark;
 mod fallback;
 mod hyperlink;
 mod inline;
@@ -1065,24 +1066,6 @@ fn bookmark_groups<'a>(
     Ok((start, end))
 }
 
-/// The splice that replaces a destination group's text after its control
-/// word with `text`.
-fn rename(source: &Source<'_>, group: &Group, text: &str) -> Splice {
-    let content_start = group.word_span.end;
-    let content_end = group.range.end.saturating_sub(1);
-    let separator = if source.bytes().get(content_start.wrapping_sub(1)) == Some(&b' ')
-        || source.bytes().get(content_start) == Some(&b' ')
-    {
-        ""
-    } else {
-        " "
-    };
-    Splice {
-        range: content_start..content_end,
-        bytes: format!("{separator}{}", escape(text)),
-    }
-}
-
 /// The source range of each body paragraph.
 fn paragraph_ranges(package: &Package, input: &str) -> Result<Vec<Range<usize>>, Error> {
     let cut = super::producer_paragraphs::paragraph_ranges(package, input)?;
@@ -1674,10 +1657,10 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
             },
             Mark::BookmarkName { bookmark, name } => {
                 let (start, end) = bookmark_groups(&source, package, *bookmark)?;
-                splices.push(rename(&source, start, name));
+                bookmark::rename(&source, start, name, &mut splices)?;
                 if let Some(end) = end {
                     paired_names.push(name.as_str());
-                    splices.push(rename(&source, end, name));
+                    bookmark::rename(&source, end, name, &mut splices)?;
                 }
             },
             Mark::RemoveBookmark { bookmark } => {
@@ -1874,18 +1857,12 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         }
     }
     // Bookmarks: renamed, removed and inserted as staged.
-    let mut expected: Vec<(String, usize, &str)> = source
+    let mut expected: Vec<_> = source
         .model()
         .bookmarks()
         .bookmarks()
         .iter()
-        .map(|bookmark| {
-            (
-                bookmark.name.to_string(),
-                bookmark.position,
-                bookmark.content.as_ref(),
-            )
-        })
+        .map(|bookmark| (bookmark.name.as_ref(), bookmark))
         .collect();
     let mut removed: Vec<usize> = Vec::new();
     let mut inserted: Vec<&str> = Vec::new();
@@ -1893,7 +1870,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         match mark {
             Mark::BookmarkName { bookmark, name } => {
                 if let Some(entry) = expected.get_mut(*bookmark) {
-                    entry.0.clone_from(name);
+                    entry.0 = name.as_str();
                 }
             },
             Mark::RemoveBookmark { bookmark } => removed.push(*bookmark),
@@ -1901,13 +1878,21 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             _ => {},
         }
     }
-    let kept: Vec<(String, usize, &str)> = expected
+    let kept = expected
         .into_iter()
         .enumerate()
         .filter(|(index, _)| !removed.contains(index))
-        .map(|(_, entry)| entry)
-        .collect();
-    let observed: Vec<(String, usize, &str)> = candidate
+        .map(|(_, (name, bookmark))| {
+            (
+                name,
+                bookmark.position,
+                bookmark.content.as_ref(),
+                bookmark.is_public,
+                bookmark.first_column,
+                bookmark.last_column,
+            )
+        });
+    let observed = candidate
         .model()
         .bookmarks()
         .bookmarks()
@@ -1915,13 +1900,15 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         .filter(|bookmark| !inserted.contains(&bookmark.name.as_ref()))
         .map(|bookmark| {
             (
-                bookmark.name.to_string(),
+                bookmark.name.as_ref(),
                 bookmark.position,
                 bookmark.content.as_ref(),
+                bookmark.is_public,
+                bookmark.first_column,
+                bookmark.last_column,
             )
-        })
-        .collect();
-    if kept != observed {
+        });
+    if !kept.eq(observed) {
         return refuse("the RTF bookmarks do not read back as staged");
     }
     for name in inserted {

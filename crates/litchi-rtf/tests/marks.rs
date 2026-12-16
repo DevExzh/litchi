@@ -682,3 +682,39 @@ fn embedded_results_do_not_own_the_following_body_field() {
         }
     }
 }
+
+#[test]
+fn renaming_unicode_bookmarks_preserves_public_and_column_controls() {
+    for (flags, public, first, last) in [
+        (r"\bkmkpub", true, None, None),
+        (r"\bkmkcolf0\bkmkcoll1", false, Some(0), Some(1)),
+        (r"\bkmkpub\bkmkcolf1\bkmkcoll2", true, Some(1), Some(2)),
+    ] {
+        for (prefix, spelling) in [
+            ("", r"\u77?ark"),
+            (r"\uc0", r"\u77 ark"),
+            (r"\uc2", r"\u77??ark"),
+        ] {
+            let input = format!(
+                r"{{\rtf1\ansi\pard X{{\*\bkmkstart{flags}{prefix} {spelling}}}ABC{{\*\bkmkend{prefix} {spelling}}}Y\par}}"
+            );
+            let source = Package::parse(&input).unwrap();
+            let mut edit = source.edit();
+            edit.rename_bookmark(0, "Next").unwrap();
+            let result = edit.commit().unwrap();
+            let output = bytes(result.package());
+            assert_eq!(output, input.replace(spelling, "Next"));
+            let reopened = Package::parse(&output).unwrap();
+            let bookmark = reopened.raw().bookmarks().get("Next").unwrap();
+            assert_eq!(
+                (
+                    bookmark.is_public,
+                    bookmark.first_column,
+                    bookmark.last_column
+                ),
+                (public, first, last)
+            );
+            assert_eq!(bookmark.content, "ABC");
+        }
+    }
+}
