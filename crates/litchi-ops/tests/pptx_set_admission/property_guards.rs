@@ -866,4 +866,19 @@ fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
             assert_eq!(reported(&saved, path, "link"), "https://example.org/test");
         }
     }
+    // Replacement text with the link selects the same run.
+    let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    for file in owners(&bytes) {
+        let edited = file
+            .set(
+                path,
+                Props::from_wire([("link", "https://example.org/test"), ("text", "New")]),
+            )
+            .unwrap();
+        let xml = slide_xml(&edited.to_bytes().unwrap());
+        assert!(xml.contains("<a:t>Field</a:t>"), "{xml}");
+        assert!(!xml.contains("Learning PPTX"), "{xml}");
+        assert!(xml.contains("<a:t>New</a:t>"), "{xml}");
+        assert!(xml.contains("<a:t>R3</a:t>"), "{xml}");
+    }
 }

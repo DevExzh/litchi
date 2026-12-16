@@ -214,6 +214,7 @@ pub struct TextProperties<'a> {
     // Set during staging on run text in a body whose runs the same batch
     // splits: the replacement must not discard markup a split would refuse.
     keep_markup: bool,
+    kind_position: bool,
     text: Option<&'a str>,
     bold: Option<Option<bool>>,
     italic: Option<Option<bool>>,
@@ -255,6 +256,17 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub const fn with_plain_run_markup(mut self) -> Self {
         self.keep_markup = true;
+        self
+    }
+    /// Read a run or run-span target's position as chosen among the
+    /// paragraph's children of the target's own kind: a text run among text
+    /// runs, a line break among line breaks. A field or a run of another
+    /// kind whose namespace binding only decodes to DrawingML then shifts
+    /// nothing the position selects. The position itself still counts every
+    /// run-like child.
+    #[must_use]
+    pub const fn with_kind_position(mut self) -> Self {
+        self.kind_position = true;
         self
     }
     /// Set or remove `a:rPr@b` on every addressed run.
@@ -2747,13 +2759,16 @@ fn rewrite_scoped_paragraph(
         // An invisible run before the target would shift its ordinal. The
         // visible children are an ordered subsequence of the physical ones.
         let mut visible = kids.iter().peekable();
+        let kind = target.local(paragraph);
         for kid in physical
             .iter()
             .take_while(|kid| kid.span.start <= target.span.start)
         {
             if visible.peek().is_some_and(|seen| seen.span == kid.span) {
                 visible.next();
-            } else if is_run(kid.local(paragraph)) {
+            } else if is_run(kid.local(paragraph))
+                && (!properties.kind_position || kid.local(paragraph) == kind)
+            {
                 return Err(ambiguous_text_target(properties));
             }
         }

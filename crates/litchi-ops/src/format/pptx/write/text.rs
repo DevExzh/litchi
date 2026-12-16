@@ -288,7 +288,9 @@ impl TextValues {
     }
 
     pub(in crate::format::pptx) fn properties(&self) -> TextProperties<'_> {
+        // `run[N]` and `linebreak[N]` count their own kind of run alone.
         let mut properties = TextProperties::default()
+            .with_kind_position()
             .with_character_format(self.character())
             .with_text_frame(self.frame)
             .with_drawing_format(self.drawing)

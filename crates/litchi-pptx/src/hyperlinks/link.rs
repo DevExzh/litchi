@@ -387,9 +387,8 @@ impl ShapeLinks {
             (None, Decoded::Run { text, .. }) => text,
             (None, Decoded::Within(p, r)) => text_run(p, r),
             (Some(_), Decoded::NonVisual) => false,
-            (Some((paragraph, _)), Decoded::Paragraph(at) | Decoded::ParagraphText(at)) => {
-                at <= paragraph
-            },
+            // Hidden paragraphs are checked below, as a whole.
+            (Some(_), Decoded::Paragraph(_) | Decoded::ParagraphText(_)) => false,
             (
                 Some((paragraph, run)),
                 Decoded::Run {
@@ -400,6 +399,9 @@ impl ShapeLinks {
             ) => p == paragraph && at <= run && (text || !text_only),
             (Some(target), Decoded::Within(p, r)) => target == (p, r),
         });
+        let shadowed = shadowed
+            || target
+                .is_some_and(|(paragraph, run)| self.paragraph_competes(paragraph, run, text_only));
         if shadowed {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -408,6 +410,61 @@ impl ShapeLinks {
             ));
         }
         Ok(())
+    }
+
+    /// Whether a reader that also sees the hidden paragraphs finds another
+    /// run at the target's address: the paragraph at the target's index in
+    /// its list is a hidden one holding a text run, or a listed earlier one
+    /// with a run at the target's position.
+    fn paragraph_competes(&self, paragraph: usize, run: usize, text_only: bool) -> bool {
+        // Hidden paragraphs, by the number of listed ones before them, and
+        // whether each holds a text run.
+        let mut hidden: Vec<(usize, bool)> = Vec::new();
+        for mark in &self.decoded {
+            match *mark {
+                Decoded::Paragraph(at) => hidden.push((at, false)),
+                Decoded::ParagraphText(at) => {
+                    if let Some(last) = hidden.iter_mut().rev().find(|(seen, _)| *seen == at) {
+                        last.1 = true;
+                    }
+                },
+                _ => {},
+            }
+        }
+        if !hidden.iter().any(|(at, _)| *at <= paragraph) {
+            return false;
+        }
+        let runs = |index: usize| self.paragraphs.get(index).map_or(&[][..], Vec::as_slice);
+        // The target's position among what the address counts.
+        let position = if text_only {
+            runs(paragraph)[..run.min(runs(paragraph).len())]
+                .iter()
+                .filter(|slot| slot.text)
+                .count()
+        } else {
+            run
+        };
+        // Walk the merged list to the target's index.
+        let mut index = 0;
+        let mut pending = hidden.iter().peekable();
+        for listed in 0..=paragraph {
+            while let Some((_, text)) = pending.next_if(|(at, _)| *at == listed) {
+                if index == paragraph {
+                    return *text;
+                }
+                index += 1;
+            }
+            if index == paragraph {
+                return listed != paragraph
+                    && if text_only {
+                        runs(listed).iter().filter(|slot| slot.text).count() > position
+                    } else {
+                        runs(listed).len() > position
+                    };
+            }
+            index += 1;
+        }
+        false
     }
 
     fn scan_with(fragment: &[u8], edit: bool) -> Result<Self> {
@@ -812,7 +869,16 @@ mod tests {
             &format!(r#"<a:bodyPr/><g:p xmlns:g="{ENCODED}"><g:endParaRPr lang="en-US"/></g:p>"#),
         );
         assert!(!refused(&empty, None));
-        assert!(refused(&empty, Some((0, 0))));
+        // A reader that sees the empty paragraph finds no run at the first
+        // paragraph's address, but finds the first listed paragraph's runs
+        // at the second's.
+        assert!(!refused(&empty, Some((0, 0))));
+        let two = empty.replace(
+            "</a:p></p:txBody>",
+            "</a:p><a:p><a:r><a:t>c</a:t></a:r></a:p></p:txBody>",
+        );
+        assert!(!refused(&two, Some((0, 0))));
+        assert!(refused(&two, Some((1, 0))));
         for run in [
             "<a:r><a:t>x</a:t></a:r>".to_owned(),
             format!(r#"<g:r xmlns:g="{ENCODED}"><g:t>x</g:t></g:r>"#),
