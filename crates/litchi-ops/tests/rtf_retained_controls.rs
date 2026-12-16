@@ -1136,3 +1136,27 @@ fn tip_padding_moves_without_changing_the_effective_skip_count() {
         );
     }
 }
+
+#[test]
+fn appended_tip_has_a_visible_separator_after_a_terminal_skip_control() {
+    for address in [r#""old""#, "old"] {
+        for suffix in [r"\uc2", r"\uc0\uc2", r"\uc3 \uc2"] {
+            let code = format!("HYPERLINK {address}{suffix}");
+            let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            let updated = file
+                .set(LINK, Props::new().with(Key::wire("tooltip"), "Café"))
+                .unwrap();
+            let bytes = updated.to_bytes().unwrap();
+            assert_eq!(
+                bytes,
+                input
+                    .replace(&code, &format!(r#"{code}  \\o "Caf\u233??""#))
+                    .as_bytes()
+            );
+            let opened = open_bytes(bytes).unwrap();
+            check(&opened, LINK, "url", "old");
+            check(&opened, LINK, "tooltip", "Café");
+        }
+    }
+}

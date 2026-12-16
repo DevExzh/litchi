@@ -283,7 +283,16 @@ pub(super) fn splices(
                 }
                 (arg.value.clone(), String::new())
             } else {
-                (range.end..range.end, format!(" {} ", operand.switch()))
+                // A final undelimited skip count consumes one space.
+                // The instruction still needs a separator before the switch.
+                let gap = if raw.ends_with(|c: char| c.is_ascii_digit())
+                    && words.trailer(last)?.0.is_empty()
+                {
+                    "  "
+                } else {
+                    " "
+                };
+                (range.end..range.end, format!("{gap}{} ", operand.switch()))
             }
         } else if let Some(arg) = arg {
             (arg.value.clone(), String::new())

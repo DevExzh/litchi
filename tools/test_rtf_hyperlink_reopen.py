@@ -47,6 +47,9 @@ def exported_link(path):
 
 
 def cases():
+    for address in (URL, f'"{URL}"'):
+        for controls in (r"\uc2", r"\uc0\uc3", r"\uc2 \uc1"):
+            yield address + controls, "tooltip", "Café", True
     for tail in (r"\uc2", r"\uc2 ", r"\uc0\uc3", r" \uc2", r" \uc2\uc1  "):
         for operand in ('"Old"', "Old"):
             yield f'"{URL}"' + r' \\o ' + operand + tail, "tooltip", "Café", True
