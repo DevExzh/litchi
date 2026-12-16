@@ -118,6 +118,19 @@ pub enum Kind {
     Unknown(Text),
 }
 
+impl Kind {
+    /// A cache-only edit cannot update a spill range or a what-if table.
+    /// Numbers also writes scalar formulas as arrays with a one-cell ref.
+    pub(crate) fn has_single_result_at(&self, address: crate::Address) -> bool {
+        match self {
+            Self::Scalar => true,
+            Self::Array { range: Some(range) } => crate::Rect::from_a1(range.as_str())
+                .is_ok_and(|rect| rect == crate::Rect::single(address)),
+            Self::Array { range: None } | Self::DataTable { .. } | Self::Unknown(_) => false,
+        }
+    }
+}
+
 /// One formula result cache with explicit provenance and freshness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cache {
@@ -185,6 +198,27 @@ impl fmt::Display for Formula {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_cell_cache_edits_require_an_exact_owner() {
+        let at = crate::Address::from_a1("D2").unwrap();
+        let array = |range: &str| Kind::Array {
+            range: Some(range.into()),
+        };
+        for range in ["D2", "D2:D2"] {
+            assert!(array(range).has_single_result_at(at));
+        }
+        for range in ["", "D3", "D2:D3", "B2:D2", "D2:E2", "D2:", "D2:D2:D2"] {
+            assert!(!array(range).has_single_result_at(at));
+        }
+        assert!(!Kind::Array { range: None }.has_single_result_at(at));
+        assert!(
+            !Kind::DataTable {
+                range: Some("D2".into())
+            }
+            .has_single_result_at(at)
+        );
+    }
 
     #[test]
     fn explicit_formula_construction_is_checked() {

@@ -84,7 +84,7 @@ pub(crate) fn refresh(
                     Err(error) if cache_target_is_unsupported(&error) => {
                         fields.push(formula_report(&names, formula, false).with_status(
                             Status::Unsupported,
-                            "the cell's formula is not a scalar formula",
+                            "the formula has no independently writable cell result",
                         ));
                         continue;
                     },
@@ -122,7 +122,7 @@ fn cache_target_is_unsupported(error: &xlsx::Error) -> bool {
     matches!(
         error,
         xlsx::Error::Invalid(message)
-            if message == "a formula cache needs a stored scalar formula"
+            if message == "a formula cache needs a stored single-cell formula"
     )
 }
 

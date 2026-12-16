@@ -1134,8 +1134,9 @@ fn decode_spreadsheet_text_with(value: &str, lossy: bool) -> Result<(String, boo
     Ok((decoded, replaced))
 }
 
-/// Encode XML-illegal control characters and protect literal `_xHHHH_`
-/// sequences from `SpreadsheetML`'s second decoding layer.
+/// Encode XML-illegal controls and carriage returns (which XML otherwise
+/// normalizes to LF). Protect literal `_xHHHH_` sequences from
+/// `SpreadsheetML`'s second decoding layer.
 pub(crate) fn encode_spreadsheet_text(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for (at, character) in value.char_indices() {
@@ -1148,7 +1149,7 @@ pub(crate) fn encode_spreadsheet_text(value: &str) -> String {
             encoded.push_str("_x005F_");
             continue;
         }
-        if matches!(character, '\u{9}' | '\u{A}' | '\u{D}') || character >= '\u{20}' {
+        if matches!(character, '\u{9}' | '\u{A}') || character >= '\u{20}' {
             encoded.push(character);
             continue;
         }
@@ -1613,9 +1614,9 @@ mod tests {
 
     #[test]
     fn text_encoding_round_trips_controls_and_literal_escape_syntax() {
-        let original = "literal _x0041_\u{1} and 😀";
+        let original = "literal _x0041_\u{1} and 😀\r\n";
         let encoded = encode_spreadsheet_text(original);
-        assert_eq!(encoded, "literal _x005F_x0041__x0001_ and 😀");
+        assert_eq!(encoded, "literal _x005F_x0041__x0001_ and 😀_x000D_\n");
         assert_eq!(
             decode_spreadsheet_text(&encoded).expect("decode encoded text"),
             original
