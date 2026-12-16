@@ -120,7 +120,9 @@ For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
 exceeded, publication returns the typed `limit_exceeded` error.
 
-The `litchi-convert` crate’s `ods` feature enables Excel to ODS export.
+With both `conversion` and `ods`, `File::convert_to(FileFormat::Ods)` and
+`File::export` can export XLS, XLSX and XLSB workbooks to ODS. The
+`litchi-convert` crate also provides this exporter through its `ods` feature.
 With `OnLoss::Fail`, the exporter accepts a narrow XLSX subset whose printed
 cells fit on a single page. The occupied grid must stay within A1:C16.
 Cells must have explicit addresses and short, plain decimal values. Supported

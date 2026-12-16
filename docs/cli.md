@@ -49,6 +49,11 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 
 Run `litchi <command> --help` for every option of a command.
 
+Use `litchi convert budget.xlsx budget.ods --json` to export an Excel workbook
+to ODS and inspect the fidelity findings. XLS and XLSB sources also work.
+Add `--fail-on-loss` to leave the destination untouched if conversion would
+drop or approximate content.
+
 Use `litchi convert original.xls editable.xls --upgrade-biff8` for an Excel
 4.0 worksheet or Excel 5.0/95 workbook. The destination must be new. The
 command lists the fidelity findings and counts of translated constructs.

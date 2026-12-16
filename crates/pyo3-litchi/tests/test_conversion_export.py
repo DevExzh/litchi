@@ -13,6 +13,17 @@ from _support import fixture
 
 
 class ConversionExportTests(unittest.TestCase):
+    def test_excel_export_to_ods_keeps_formulas_and_reports_losses(self) -> None:
+        source = L.open(fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx"))
+        converted = source.convert_to("ods")
+        self.assertIs(converted.target, L.FileFormat.Ods)
+        self.assertTrue(converted.report.findings)
+        reopened = L.open_bytes(converted.output)
+        self.assertEqual(reopened.get("/sheet[2]/A1")["text"], "Item")
+        self.assertEqual(reopened.get("/sheet[2]/D2")["format"]["formula"], "of:=[.B2]*[.C2]")
+        with self.assertRaises(L.LitchiError):
+            source.convert_to(L.FileFormat.Ods, on_loss=L.OnLoss.Fail)
+
     def test_rtf_and_odt_conversion_preserves_unicode(self) -> None:
         source = L.open_bytes(br"{\rtf1\ansi from RTF \u937?}")
         odt = source.convert_to(L.FileFormat.Odt)

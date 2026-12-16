@@ -49,7 +49,7 @@ to the unified API and shared OpenDocument support; open it through
 
 | Feature | What it adds |
 |---|---|
-| `conversion` | DOC/DOCX/ODT/RTF, XLS/XLSX/XLSB and PPT/PPTX conversion through typed family APIs. |
+| `conversion` | DOC/DOCX/ODT/RTF, XLS/XLSX/XLSB and PPT/PPTX conversion through typed family APIs. Add `ods` for Excel to ODS export. |
 | `sign` | Digital signature support. No format implies it. |
 | `encryption` | Opening password-encrypted files (`Locked::unlock`) and re-encrypting OOXML packages on save. |
 | `vba-inspection` | Read-only inspection of VBA projects in DOCX, PPT, PPTX, XLSX and XLSB files. Macros are never run. |

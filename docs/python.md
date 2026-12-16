@@ -342,6 +342,9 @@ with open("presentation.pptx", "rb") as f:
 - Word sources can target DOC, DOCX, ODT and RTF. For example,
   `open("draft.odt").convert_to("rtf").output` contains the RTF bytes.
   The target accepts a `FileFormat` member or text understood by `FileFormat.parse`.
+- Export XLS, XLSX or XLSB workbooks to ODS with
+  `open("budget.xlsx").convert_to("ods")`. Check `report.findings` on the
+  result before using its `output` bytes.
 - Pass `upgrade_biff8=True` to `File.convert_to(FileFormat.Xls, ...)` or
   `File.export("editable.xls", ...)` to upgrade an Excel 4.0 worksheet or Excel
   5.0/95 workbook. The export requires a new path. Inspect `report.findings`
