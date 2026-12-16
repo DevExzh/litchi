@@ -38,24 +38,64 @@ pub(super) fn datetime_to_excel_serial(dt: NaiveDateTime, date1904: bool) -> f64
 pub(super) fn serial_to_excel_date(serial: f64, date1904: bool) -> Option<NaiveDate> {
     let base = date_epoch(date1904);
     let days = serial.floor() as i64;
-    base.checked_add_signed(Duration::days(days))
+    base.checked_add_signed(Duration::try_days(days)?)
+}
+
+/// The 1900 workbook calendar inserts a fictitious leap day. Serial
+/// arithmetic and weekdays count that day. Calendar labels before it
+/// are one day ahead of the continuous timeline used for differences.
+pub(super) fn calendar_serial(date: NaiveDate, date1904: bool) -> f64 {
+    let serial = date_to_excel_serial(date, date1904);
+    if !date1904 && serial <= 60.0 {
+        serial - 1.0
+    } else {
+        serial
+    }
+}
+
+fn valid_serial(serial: f64, date1904: bool) -> bool {
+    // The last representable date is 31 December 9999.
+    let end = if date1904 { 2_957_004.0 } else { 2_958_466.0 };
+    (0.0..end).contains(&serial)
+}
+
+pub(super) fn calendar_parts(serial: f64, date1904: bool) -> Option<(i64, i64, i64)> {
+    if !valid_serial(serial, date1904) {
+        return None;
+    }
+    let mut day = serial.floor();
+    if !date1904 {
+        if day == 0.0 {
+            return Some((1900, 1, 0));
+        }
+        if day == 60.0 {
+            return Some((1900, 2, 29));
+        }
+        if day < 60.0 {
+            day += 1.0;
+        }
+    }
+    let date = serial_to_excel_date(day, date1904)?;
+    Some((date.year().into(), date.month().into(), date.day().into()))
 }
 
 pub(super) fn make_date_serial(year: f64, month: f64, day: f64, date1904: bool) -> Option<f64> {
-    let y = year.trunc() as i32;
-    let m = month.trunc() as i32;
-    let d = day.trunc() as i64;
+    let mut year = year.trunc() as i32;
+    if !(0..=9999).contains(&year) {
+        return None;
+    }
+    if year < 1900 {
+        year += 1900;
+    }
 
-    // Excel-style month normalization: months can be outside 1..=12.
-    let mut ym = (y, m - 1); // month 0-based
-    ym.0 += ym.1.div_euclid(12);
-    ym.1 = ym.1.rem_euclid(12);
-    let norm_year = ym.0;
-    let norm_month = (ym.1 + 1) as u32;
-
-    let first_of_month = NaiveDate::from_ymd_opt(norm_year, norm_month, 1)?;
-    let target = first_of_month.checked_add_signed(Duration::days(d - 1))?;
-    Some(date_to_excel_serial(target, date1904))
+    // Normalize months first. Add the day in serial space so the extra
+    // day in February 1900 participates in both overflow and underflow.
+    let month = (month.trunc() as i32).checked_sub(1)?;
+    year = year.checked_add(month.div_euclid(12))?;
+    let month = (month.rem_euclid(12) + 1) as u32;
+    let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+    let serial = calendar_serial(first, date1904) + day.trunc() - 1.0;
+    valid_serial(serial, date1904).then_some(serial)
 }
 
 pub(super) fn parse_date_string(s: &str) -> Option<NaiveDate> {
@@ -166,7 +206,7 @@ pub(super) fn last_day_of_month(date: NaiveDate) -> Option<NaiveDate> {
 
 pub(super) fn add_months(date: NaiveDate, months: i32) -> Option<NaiveDate> {
     let mut year = date.year();
-    let mut month_index = date.month0() as i32 + months; // 0-based
+    let mut month_index = (date.month0() as i32).checked_add(months)?;
 
     year += month_index.div_euclid(12);
     month_index = month_index.rem_euclid(12);
@@ -272,7 +312,12 @@ pub(super) fn workday_core(
     }
 
     let step = if days > 0 { 1 } else { -1 };
-    let mut remaining = days.abs();
+    // Even with no weekends an offset larger than the full workbook
+    // calendar can never yield a date. Reject it before walking the range.
+    let mut remaining = days.unsigned_abs();
+    if remaining > 2_958_465 {
+        return None;
+    }
     let mut date = start;
 
     while remaining > 0 {

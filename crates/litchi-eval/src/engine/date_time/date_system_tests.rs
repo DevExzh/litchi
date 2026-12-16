@@ -69,3 +69,63 @@ fn holiday_ranges_use_the_same_epoch_as_workday_endpoints() {
         }
     }
 }
+
+#[test]
+fn calendar_components_include_the_extra_day_only_in_the_1900_system() {
+    let engine = TestEngine::new();
+    for (formula, expected) in [
+        ("DATE(0,1,1)", 1.0),
+        ("DATE(1900,1,32)", 32.0),
+        ("DATE(1900,2,29)", 60.0),
+        ("DATE(1900,3,0)", 60.0),
+        ("DATE(1900,1,22222)", 22222.0),
+        ("DATE(1900,13,1)", 367.0),
+        ("DATE(1901,0,31)", 366.0),
+        ("DATEVALUE(\"1900-02-28\")", 59.0),
+        ("DATE(9999,12,31)", 2_958_465.0),
+        ("DAY(0.75)", 0.0),
+        ("YEAR(1)", 1900.0),
+        ("MONTH(60)", 2.0),
+        ("DAY(60.75)", 29.0),
+        ("DAY(61)", 1.0),
+        ("WEEKDAY(1)", 1.0),
+        ("DAYS(61,59)", 2.0),
+    ] {
+        assert_eq!(value(&engine, formula), expected, "{formula}");
+    }
+    let mac = TestEngine::new().with_date_system(true);
+    for (formula, expected) in [
+        ("DATE(1904,1,1)", 0.0),
+        ("DATE(1904,2,29)", 59.0),
+        ("DATE(9999,12,31)", 2_957_003.0),
+        ("YEAR(0)", 1904.0),
+        ("DAY(0)", 1.0),
+        ("DAY(60)", 1.0),
+        ("MONTH(60)", 3.0),
+    ] {
+        assert_eq!(value(&mac, formula), expected, "{formula}");
+    }
+}
+
+#[test]
+fn invalid_calendar_arguments_do_not_overflow_date_arithmetic() {
+    let engine = TestEngine::new();
+    for formula in [
+        "DATE(2000,1,100000000000000000)",
+        "DATE(2000,-2147483648,1)",
+        "DATE(9999,12,32)",
+        "DAY(100000000000000000)",
+        "MONTH(-10)",
+        "YEAR(-10)",
+    ] {
+        let expr = parse_expression("Sheet1", formula).unwrap();
+        let computed = evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
+        assert_eq!(computed, CellValue::Error("#NUM!".into()), "{formula}");
+    }
+    for formula in [
+        "IFERROR(EDATE(300,2147483647),0)",
+        "IFERROR(WORKDAY(300,-10000000000000000000),0)",
+    ] {
+        assert_eq!(value(&engine, formula), 0.0, "{formula}");
+    }
+}

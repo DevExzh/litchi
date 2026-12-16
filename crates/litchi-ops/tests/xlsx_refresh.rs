@@ -275,6 +275,51 @@ fn legacy_logical_and_text_functions_preserve_excel_errors() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn calendar_refresh_respects_early_excel_serial_dates() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    for (fixture, cells) in [
+        (
+            "poi/test-data/spreadsheet/48968.xls",
+            &[
+                ("Sheet1!A16", "2"),
+                ("Sheet1!A24", "1900"),
+                ("Sheet1!A25", "1"),
+                ("Sheet1!A26", "0"),
+            ][..],
+        ),
+        (
+            "ole/xls/FormulaEvalTestData.xls",
+            &[
+                ("EverythingTests!D328", "1"),
+                ("EverythingTests!H328", "60"),
+                ("EverythingTests!J328", "398"),
+                ("EverythingTests!G348", "#NUM!"),
+            ][..],
+        ),
+    ] {
+        let file = litchi_ops::open(data.join(fixture)).unwrap();
+        let written = file.refresh(&Options::new().write_cache(true)).unwrap();
+        let reopened = litchi_ops::open_bytes(written.file().to_bytes().unwrap()).unwrap();
+        for &(location, expected) in cells {
+            let field = written
+                .value()
+                .fields()
+                .iter()
+                .find(|field| field.location() == Some(location))
+                .unwrap();
+            assert_eq!(field.status(), Status::Unchanged, "{location}");
+            let node = reopened.get(location).unwrap();
+            assert_eq!(
+                node.view().text().unwrap().as_deref(),
+                Some(expected),
+                "{location}"
+            );
+        }
+    }
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {
