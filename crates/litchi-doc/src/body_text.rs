@@ -2681,6 +2681,28 @@ impl Edit {
         Ok(fragment)
     }
 
+    pub(crate) fn initialize_font_table(&mut self, bytes: &[u8]) -> Result<()> {
+        let invalid = || Error::Refused(Refusal::InvalidProperty);
+        if bytes.is_empty()
+            || bytes.len() > crate::parts::fonts::MAX_TABLE_BYTES
+            || self.auxiliary_changed
+            || !self.changes.is_empty()
+        {
+            return Err(invalid());
+        }
+        let fonts = crate::parts::fonts::FontTable::parse(bytes).map_err(|_error| invalid())?;
+        if crate::writer::font_table::replay_font_table(fonts.iter()).as_deref() != Some(bytes) {
+            return Err(invalid());
+        }
+        self.ensure_operation_capacity()?;
+        self.editor
+            .publish_font_table(bytes)
+            .map_err(Error::Invalid)?;
+        self.auxiliary_operations += 1;
+        self.auxiliary_changed = true;
+        Ok(())
+    }
+
     pub(crate) fn register_fonts(&mut self, names: &[&str], current: &mut usize) -> Result<bool> {
         use crate::parts::fonts::{FIB_INDEX, FontFamily, FontPitch, FontTable, MAX_FONTS};
         use crate::writer::font_table::FontDefinition;
@@ -2711,8 +2733,8 @@ impl Edit {
             let record = FontDefinition {
                 name,
                 alternate: None,
-                family: FontFamily::Unspecified,
-                pitch: FontPitch::Default,
+                family: FontFamily::Roman,
+                pitch: FontPitch::Variable,
                 charset: 0,
                 panose: [0; 10],
             }

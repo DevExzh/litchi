@@ -157,3 +157,88 @@ fn build_ffn(name: &str) -> Vec<u8> {
     ffn.extend_from_slice(&name_bytes);
     ffn
 }
+
+/// Encode the font table needed when replaying named fonts on a blank DOC.
+///
+/// The standard entry stays at index zero. Records that ordinary name
+/// registration can reconstruct are omitted. An empty result means the
+/// replay needs no extra font data. Returns `None` for ambiguous names,
+/// unrepresentable records or a table exceeding Word's font limit.
+#[must_use]
+pub fn replay_font_table<'a>(
+    fonts: impl IntoIterator<Item = &'a crate::parts::fonts::Font>,
+) -> Option<Vec<u8>> {
+    use crate::parts::fonts::MAX_FONTS;
+    let mut selected = std::collections::BTreeMap::new();
+    for font in fonts {
+        if let Some(other) = selected.insert(font.name(), font)
+            && other != font
+        {
+            return None;
+        }
+    }
+    const DEFAULT: &str = "Times New Roman";
+    let mut table = generate_minimal_font_table();
+    let mut count = 1_usize;
+    let mut custom = false;
+    // Stable name order makes the metadata independent of the source
+    // document's font indexes and the order of the replay commands.
+    let first = selected.remove(DEFAULT);
+    for font in first.into_iter().chain(selected.into_values()) {
+        let mut record = FontDefinition {
+            name: font.name(),
+            alternate: font.alternate_name(),
+            charset: font.charset(),
+            family: font.family(),
+            pitch: font.pitch(),
+            panose: font.panose(),
+        }
+        .encode()?;
+        record[1] = font.ffid();
+        record[2..4].copy_from_slice(&font.weight().to_le_bytes());
+        record[16..40].copy_from_slice(&font.signature());
+        if record == build_ffn(font.name()) {
+            continue;
+        }
+        if font.name() == DEFAULT {
+            table.truncate(4);
+        } else {
+            count += 1;
+            if count > MAX_FONTS {
+                return None;
+            }
+        }
+        table.extend(record);
+        custom = true;
+    }
+    if !custom {
+        return Some(Vec::new());
+    }
+    table[..2].copy_from_slice(&u16::try_from(count).ok()?.to_le_bytes());
+    Some(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parts::fonts::FontTable;
+
+    #[test]
+    fn replay_keeps_record_flags_weight_and_signature_and_rejects_ambiguity() {
+        let mut bytes = generate_minimal_font_table();
+        let mut record = build_ffn("Custom");
+        record[1] = 0x21;
+        record[2..4].copy_from_slice(&700_i16.to_le_bytes());
+        record[4] = 2;
+        record[16..40].fill(0x45);
+        bytes.extend_from_slice(&record);
+        bytes[0] = 2;
+        let table = FontTable::parse(&bytes).unwrap();
+        assert_eq!(replay_font_table(table.iter()), Some(bytes.clone()));
+        record[4] = 0;
+        bytes.extend_from_slice(&record);
+        bytes[0] = 3;
+        let ambiguous = FontTable::parse(&bytes).unwrap();
+        assert!(replay_font_table(ambiguous.iter()).is_none());
+    }
+}

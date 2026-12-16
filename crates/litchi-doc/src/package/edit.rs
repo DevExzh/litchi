@@ -702,6 +702,32 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Initialize a newly created blank DOC with the font records from
+    /// [`crate::writer::font_table::replay_font_table`]. This must precede
+    /// text or formatting changes since it can change the default font.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a nonblank source, a noncanonical table or an edit limit.
+    pub fn initialize_font_table(&mut self, bytes: &[u8]) -> Result<()> {
+        let invalid = || {
+            Error::Body(body_text::Error::Refused(
+                body_text::Refusal::InvalidProperty,
+            ))
+        };
+        let mut builder = crate::Builder::new();
+        builder.add_paragraph("").map_err(|_error| invalid())?;
+        let blank = builder.build().map_err(|_error| invalid())?;
+        if self.package.source_len() != blank.source_len()
+            || self.source_bytes()? != blank.to_bytes()?
+        {
+            return Err(invalid());
+        }
+        self.inner_mut()?
+            .initialize_font_table(bytes)
+            .map_err(Error::from)
+    }
+
     /// Append missing font names to the document's font table for later
     /// [`body_text::CharacterValue::Font`] assignments. Keeps existing font
     /// indexes and records intact. Returns whether the table grew.
