@@ -740,16 +740,20 @@ impl ProjectionBudget {
         &mut self,
         report: numbers_table_cell_storage_codec::DecodeReport,
     ) -> Result<()> {
+        self.charge_payload(report.fields(), report.work_bytes())
+    }
+
+    fn charge_payload(&mut self, fields: usize, work: usize) -> Result<()> {
         let mut next = *self;
         next.payload_fields = projection_charge(
             next.payload_fields,
-            report.fields(),
+            fields,
             crate::MAX_REFERENCES,
             SemanticLimitKind::Objects,
         )?;
         next.payload_work = projection_charge(
             next.payload_work,
-            report.work_bytes(),
+            work,
             MAX_PAYLOAD_WORK,
             SemanticLimitKind::FormulaWork,
         )?;
@@ -1139,6 +1143,46 @@ where
     Ok((candidate, report))
 }
 
+// Distinct roots can have the exact same wire value. Capture just the
+// root's charges, before any segment is visited. The source-wide segment
+// cache already owns the charges for those physical objects.
+#[derive(Clone, Copy)]
+struct FormatRootCost {
+    fields: usize,
+    work: usize,
+    references: usize,
+    text: usize,
+}
+
+impl FormatRootCost {
+    fn start(budget: &ProjectionBudget) -> Self {
+        Self {
+            fields: budget.payload_fields,
+            work: budget.payload_work,
+            references: budget.references,
+            text: budget.staging_text_bytes,
+        }
+    }
+
+    fn finish(&mut self, budget: &ProjectionBudget) {
+        self.fields = budget.payload_fields - self.fields;
+        self.work = budget.payload_work - self.work;
+        self.references = budget.references - self.references;
+        self.text = budget.staging_text_bytes - self.text;
+    }
+
+    fn charge(self, budget: &mut ProjectionBudget) -> Result<()> {
+        let mut next = *budget;
+        next.charge_payload(self.fields, self.work)?;
+        next.charge_references(self.references)?;
+        next.charge_staging_text(self.text)?;
+        *budget = next;
+        Ok(())
+    }
+}
+
+type FormatRoots<'a> = HashMap<(u32, &'a [u8]), (u64, FormatRootCost)>;
+
 struct TableDataListDecoder<'a, T, C> {
     verified: Option<&'a mut HashMap<(u64, usize), i32>>,
     position: usize,
@@ -1147,6 +1191,7 @@ struct TableDataListDecoder<'a, T, C> {
     expected_type: i32,
     list_type: tst::table_data_list::ListType,
     root_object_id: u64,
+    root_cost: Option<FormatRootCost>,
     value: PhantomData<fn() -> T>,
 }
 
@@ -1219,6 +1264,9 @@ where
             self.budget.charge_table_list_decode_report(report)?;
         } else {
             self.budget.charge_decode_work(report)?;
+        }
+        if !segment && let Some(cost) = &mut self.root_cost {
+            cost.finish(self.budget);
         }
         if !segment && let Some(map) = &mut self.verified {
             map.try_reserve(1)
@@ -2117,6 +2165,7 @@ pub(super) struct TableDataExtractor<'a> {
     format_budget: RefCell<ProjectionBudget>,
     messages: litchi_iwa_core::archive::MessageIndex<'a>,
     formats: RefCell<HashMap<u64, DecimalFormats>>,
+    format_roots: RefCell<FormatRoots<'a>>,
     previous_decimals: RefCell<[Option<crate::table::DecimalCells>; 16]>,
     pending_digits: RefCell<Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>>,
     format_segments: Segments<Option<crate::table::DecimalStyle>>,
@@ -2183,6 +2232,7 @@ impl<'a> TableDataExtractor<'a> {
             format_budget: RefCell::new(ProjectionBudget::new(limits)),
             messages: Default::default(),
             formats: RefCell::default(),
+            format_roots: RefCell::default(),
             previous_decimals: Default::default(),
             pending_digits: Default::default(),
             format_segments: Default::default(),
@@ -2734,6 +2784,32 @@ impl<'a> TableDataExtractor<'a> {
         // reference-counted allocation per root would only wrap the handle.
         if let Some(formats) = self.formats.borrow().get(&id) {
             return Ok(formats.clone());
+        }
+        let root = self
+            .object_index
+            .resolve_ref_id(self.bundle, id)?
+            .and_then(|object| {
+                // Comparing a complete, single-message root also proves role,
+                // local values, ordered segment references and key collisions.
+                // Multi-message objects require independent candidate selection.
+                match object.messages {
+                    [message] if message.data.len() <= 256 => {
+                        Some((message.type_, message.data.as_slice()))
+                    },
+                    _ => None,
+                }
+            });
+        let alias = root.and_then(|key| self.format_roots.borrow().get(&key).copied());
+        if let Some((other, cost)) = alias {
+            let mut formats = self.formats.borrow_mut();
+            if let Some(result) = formats.get(&other).cloned() {
+                cost.charge(&mut self.format_budget.borrow_mut())?;
+                formats
+                    .try_reserve(1)
+                    .map_err(|_| allocation_error("Numbers format lists", 1))?;
+                formats.insert(id, result.clone());
+                return Ok(result);
+            }
         }
         use litchi_iwa_protos::numbers_table_cell_number_format_codec as codec;
         let mut last = Vec::<u8>::new();
@@ -3371,6 +3447,10 @@ impl<'a> TableDataExtractor<'a> {
         let expected = list_type as i32;
         let mut verified = self.verified_roots.borrow_mut();
         let mut decoder = TableDataListDecoder {
+            root_cost: (list_type == tst::table_data_list::ListType::Format
+                && resolved.messages.len() == 1
+                && resolved.messages[0].data.len() <= 256)
+                .then(|| FormatRootCost::start(budget)),
             position: 0,
             verified: (resolved.messages.len() > 1).then_some(&mut *verified),
             converter,
@@ -3408,6 +3488,18 @@ impl<'a> TableDataExtractor<'a> {
             shared_table_data_list::ListReadPolicy::default(),
             &mut cache.borrow_mut(),
         )?;
+        if let Some(cost) = decoder.root_cost {
+            let message = &resolved.messages[0];
+            let mut roots = self.format_roots.borrow_mut();
+            // Keep the content index small even in a document with a
+            // distinct root per table. Identity caching remains authoritative.
+            if roots.len() < 32 {
+                roots
+                    .try_reserve(1)
+                    .map_err(|_| allocation_error("Numbers shared formats", 1))?;
+                roots.insert((message.type_, message.data.as_slice()), (object_id, cost));
+            }
+        }
         Ok(values)
     }
 
@@ -7853,6 +7945,71 @@ mod tests {
                     .iter()
                     .all(|t| t.formatted_number(crate::At::new(0, 0)).as_deref() == Some("29.00%"))
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn identical_format_roots_pay_their_own_cost_without_recharging_segments() -> super::Result<()>
+    {
+        use tst::table_data_list::ListType::Format;
+        let entry = |key| tst::table_data_list::ListEntry {
+            key,
+            refcount: 1,
+            format: Some(litchi_iwa_protos::tsk::FormatStructArchive {
+                format_type: Some(258),
+                decimal_places: Some(2),
+                negative_style: Some(0),
+                show_thousands_separator: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let root = list_message(Format, vec![entry(3)], vec![9, 10]);
+        let mut objects = (1..=4)
+            .map(|id| archive_object(id, vec![root.clone()]))
+            .collect::<super::Result<Vec<_>>>()?;
+        objects.push(archive_object(
+            5,
+            vec![list_message(Format, vec![entry(2)], vec![9, 10])],
+        )?);
+        for key in 1..=2 {
+            objects.push(archive_object(
+                8 + u64::from(key),
+                vec![segment_message(Format, 1, 2, vec![entry(key)])],
+            )?);
+        }
+        for native in [false, true] {
+            with_list_extractor(objects.clone(), native, |reader| {
+                let first = reader.format_list(1)?;
+                assert_eq!(first.len(), 3);
+                let before = *reader.format_budget.borrow();
+                assert_eq!(reader.format_list(2)?, first);
+                let cached = *reader.format_budget.borrow();
+                assert_eq!(cached.references - before.references, 2);
+                assert!(cached.payload_work > before.payload_work);
+                assert_eq!(reader.format_roots.borrow().len(), 1);
+                assert!(reader.format_list(5).is_err());
+                reader.format_roots.borrow_mut().clear();
+                let start = *reader.format_budget.borrow();
+                assert_eq!(reader.format_list(3)?, first);
+                let decoded = *reader.format_budget.borrow();
+                assert_eq!(
+                    decoded.payload_work - start.payload_work,
+                    cached.payload_work - before.payload_work
+                );
+                assert_eq!(
+                    decoded.payload_fields - start.payload_fields,
+                    cached.payload_fields - before.payload_fields
+                );
+                reader.format_budget.borrow_mut().max_references = decoded.references;
+                assert!(matches!(
+                    reader.format_list(4),
+                    Err(Error::SemanticLimit { .. })
+                ));
+                assert!(!reader.formats.borrow().contains_key(&4));
+                Ok(())
+            })?;
         }
         Ok(())
     }
