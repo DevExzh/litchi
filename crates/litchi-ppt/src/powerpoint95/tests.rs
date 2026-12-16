@@ -631,9 +631,9 @@ fn a_character_split_across_styles_inherits_the_completing_run() {
         let encoded = page.encode(letter).unwrap();
         for (layout, width, font) in [(Layout::Windows, 16, 4), (Layout::Ppt95, 44, 20)] {
             let mut decoder = super::Decoder::new(page, crate::PowerPoint95Defect::MalformedText);
-            decoder.font(0, b"Arial");
-            decoder.font(1, b"Times New Roman");
-            decoder.font(2, b"Wingdings");
+            decoder.font(0, b"Arial", None);
+            decoder.font(1, b"Times New Roman", None);
+            decoder.font(2, b"Wingdings", None);
             let mut table = Vec::new();
             for (length, face) in [(2_u32, 0), (2, 1), (1, 2), (1, 1), (2, 0)] {
                 let mut entry = vec![0; width];
@@ -655,5 +655,75 @@ fn a_character_split_across_styles_inherits_the_completing_run() {
             assert_eq!(&text[streamed[3].range()], format!("{letter}C"));
             assert_eq!(streamed[3].font_index(), 0);
         }
+    }
+}
+
+#[test]
+fn a_pending_byte_stays_with_its_code_page_and_text_box() {
+    use super::runs::{Layout, RichText};
+    for (layout, width, font) in [(Layout::Windows, 16, 4), (Layout::Ppt95, 44, 20)] {
+        let mut decoder = super::Decoder::new(
+            litchi_codepage::Mbcs::WINDOWS_1252,
+            crate::PowerPoint95Defect::MalformedText,
+        );
+        decoder.font(0, b"MS Gothic", Some(0x80));
+        decoder.font(1, b"SimSun", Some(0x86));
+        decoder.font(2, b"Wingdings", Some(0x80));
+        decoder.font(3, b"MS Mincho", Some(0x80));
+        let mut read = |bytes: &[u8], faces: &[u8]| {
+            let mut table = vec![0; faces.len() * width];
+            for (entry, &face) in table.chunks_exact_mut(width).zip(faces) {
+                entry[0] = 1;
+                entry[font] = face;
+            }
+            RichText::read(&mut decoder, bytes, &table, layout).unwrap()
+        };
+        // 82 60 is a valid Shift JIS character even though 60 is ASCII.
+        // Only the first pair of faces may complete it together.
+        let ordinary = read(b"\x82\x60\x82\x60\x82", &[0, 3, 0, 1, 1]);
+        let glyph = read(b"\x60\x82H\x60\x82", &[1, 0, 2, 0, 0]);
+        let next = read(b"\x60", &[0]);
+        let report = decoder.seal(None);
+        assert_eq!(ordinary.runs.text(&ordinary.text), "Ａ�\x60�");
+        assert_eq!(glyph.runs.text(&glyph.text), "\x60�☟\x60�");
+        assert_eq!(next.runs.text(&next.text), "\x60");
+        assert_eq!(
+            report
+                .defects()
+                .iter()
+                .map(|d| d.context)
+                .collect::<Vec<_>>(),
+            [932, 936, 932, 932]
+        );
+    }
+}
+
+#[test]
+fn windows_script_charsets_select_ordinary_run_bytes() {
+    use super::runs::{Layout, RichText};
+    for (charset, byte, expected) in [
+        (0xa1, 0xd9, "Ω"),
+        (0xa2, 0xd0, "Ğ"),
+        (0xa3, 0xf5, "ơ"),
+        (0xb1, 0xe0, "א"),
+        (0xb2, 0xda, "ع"),
+        (0xba, 0xde, "Ž"),
+        (0xde, 0xa1, "ก"),
+        (0, 0xe9, "é"),
+        (1, 0xe9, "é"),
+        (2, 0xe9, "é"),
+        (0xff, 0xe9, "é"),
+        (0x7f, 0xe9, "é"),
+    ] {
+        let mut decoder = super::Decoder::new(
+            litchi_codepage::Mbcs::WINDOWS_1252,
+            crate::PowerPoint95Defect::MalformedText,
+        );
+        decoder.font(0, b"Arial", Some(charset));
+        let mut table = [0; 44];
+        table[0] = 1;
+        let rich = RichText::read(&mut decoder, &[byte], &table, Layout::Ppt95).unwrap();
+        assert!(decoder.seal(None).is_clean());
+        assert_eq!(rich.runs.text(&rich.text), expected, "{charset:#x}");
     }
 }

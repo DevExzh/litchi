@@ -991,13 +991,45 @@ fn count_root_storages(shared: &SharedOleFile) -> usize {
     count
 }
 
+/// A Windows LOGFONT charset applies to the bytes of each run using this
+/// face. Macintosh entries supply a name only.
+#[derive(Default)]
+struct Font {
+    name: Option<Arc<str>>,
+    charset: Option<u8>,
+    glyphs: Option<fn(u8) -> char>,
+}
+
+impl Font {
+    fn code_page(&self, document: litchi_codepage::Mbcs) -> litchi_codepage::Mbcs {
+        // Only explicit script charsets select a page. ANSI, DEFAULT,
+        // SYMBOL, OEM and unknown values retain the document encoding.
+        let id = match self.charset {
+            Some(0x80) => 932,
+            Some(0x81) => 949,
+            Some(0x86) => 936,
+            Some(0x88) => 950,
+            Some(0xa1) => 1253,
+            Some(0xa2) => 1254,
+            Some(0xa3) => 1258,
+            Some(0xb1) => 1255,
+            Some(0xb2) => 1256,
+            Some(0xba) => 1257,
+            Some(0xcc) => 1251,
+            Some(0xde) => 874,
+            Some(0xee) => 1250,
+            _ => return document,
+        };
+        litchi_codepage::Mbcs::new(id).unwrap_or(document)
+    }
+}
+
 /// The text decoder of one read: the code page, and the repairs the read
 /// records.
 pub(crate) struct Decoder {
     code_page: litchi_codepage::Mbcs,
     malformed: Defect,
-    fonts: Vec<Option<Arc<str>>>,
-    maps: Vec<Option<fn(u8) -> char>>,
+    fonts: Vec<Font>,
     pool: runs::Pool,
     compact: Vec<runs::Packed>,
     text: String,
@@ -1011,7 +1043,6 @@ impl Decoder {
             code_page,
             malformed: malformed.into(),
             fonts: Vec::new(),
-            maps: Vec::new(),
             pool: Arc::default(),
             compact: Vec::new(),
             text: String::new(),
@@ -1020,27 +1051,24 @@ impl Decoder {
         }
     }
 
-    fn glyphs(&self, index: u16) -> Option<fn(u8) -> char> {
-        self.maps.get(usize::from(index)).copied().flatten()
-    }
-
-    pub(crate) fn font(&mut self, index: u16, bytes: &[u8]) {
-        let name = bytes.split(|b| *b == 0).next().unwrap_or_default();
-        if !name.is_empty() {
-            let index = usize::from(index);
-            let name: Arc<str> = Arc::from(self.decode(name).as_ref());
-            if self.fonts.len() <= index {
-                self.fonts.resize(index + 1, None);
-                self.maps.resize(index + 1, None);
-            }
-            // PowerPoint 95 stores the Symbol face in the document code
-            // page. Its dingbat faces and the older release use glyph codes.
-            self.maps[index] = match (&self.malformed, name.as_ref()) {
-                (Defect::PowerPoint95(_), "Symbol") => None,
-                _ => crate::powerpoint40::symbols::glyphs(&name),
-            };
-            self.fonts[index] = Some(name);
+    pub(crate) fn font(&mut self, index: u16, bytes: &[u8], charset: Option<u8>) {
+        let bytes = bytes.split(|b| *b == 0).next().unwrap_or_default();
+        let name = (!bytes.is_empty()).then(|| Arc::<str>::from(self.decode(bytes).as_ref()));
+        // PowerPoint 95 stores the Symbol face in the document code
+        // page. Its dingbat faces and the older release use glyph codes.
+        let glyphs = match (&self.malformed, name.as_deref()) {
+            (Defect::PowerPoint95(_), Some("Symbol")) | (_, None) => None,
+            (_, Some(face)) => crate::powerpoint40::symbols::glyphs(face),
+        };
+        let index = usize::from(index);
+        if self.fonts.len() <= index {
+            self.fonts.resize_with(index + 1, Font::default);
         }
+        self.fonts[index] = Font {
+            name,
+            charset,
+            glyphs,
+        };
     }
 
     /// Decode `bytes`, a malformed sequence as U+FFFD, recorded.
@@ -1098,7 +1126,8 @@ fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
                         && let Some(name) = data.get(28..60)
                         && let Ok(index) = u16::try_from(item.reference)
                     {
-                        text.font(index, name);
+                        // lfCharSet precedes the four precision and family fields.
+                        text.font(index, name, Some(data[23]));
                     }
                 }
             } else if collection.record_type == records::PICTURE_COLLECTION {

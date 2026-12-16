@@ -510,17 +510,17 @@ fn read_fonts(objects: &mut Objects<'_>, id: u32, decoder: &mut Decoder) -> Resu
         if order.u16(entry, 0) == Some(0) {
             continue;
         }
-        let name = match order {
-            Order::Little => &entry[20..52],
+        let (name, charset) = match order {
+            Order::Little => (&entry[20..52], Some(entry[15])),
             Order::Big => {
                 let font =
                     objects.get(order.u32(entry, 2).ok_or_else(invalid)?, "font collection")?;
                 let string = objects.get(order.u32(font, 0).ok_or_else(invalid)?, "font")?;
                 let (&length, rest) = string.split_first().ok_or_else(invalid)?;
-                rest.get(..usize::from(length)).ok_or_else(invalid)?
+                (rest.get(..usize::from(length)).ok_or_else(invalid)?, None)
             },
         };
-        decoder.font(index, name);
+        decoder.font(index, name, charset);
     }
     Ok(())
 }

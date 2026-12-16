@@ -569,8 +569,8 @@ fn symbol_fonts_use_glyph_positions_in_both_byte_orders() {
             },
             crate::PowerPoint40Defect::MalformedText,
         );
-        decoder.font(0, b"Symbol");
-        decoder.font(1, b"Zapf Dingbats");
+        decoder.font(0, b"Symbol", None);
+        decoder.font(1, b"Zapf Dingbats", None);
         let writer = Writer(order);
         let mut runs = Vec::new();
         for (length, face) in [(3, 0), (1, 1)] {

@@ -121,7 +121,7 @@ pub(super) type Pool = Arc<std::sync::OnceLock<Tables>>;
 /// larger than their text, so only compact entries survive the initial read.
 pub(super) struct Tables {
     stream: Option<litchi_cfb::ContiguousStream>,
-    fonts: Vec<Option<Arc<str>>>,
+    fonts: Vec<super::Font>,
     compact: Vec<Packed>,
     text: String,
 }
@@ -194,8 +194,7 @@ impl Runs {
                 font: tables
                     .fonts
                     .get(usize::from(packed.font))
-                    .cloned()
-                    .flatten(),
+                    .and_then(|font| font.name.clone()),
                 points: packed.size,
                 flags: packed.flags,
             })
@@ -243,12 +242,14 @@ impl RichText {
             .and_then(|n| u32::try_from(n).ok());
         let mut native = offset.is_some();
         let compact_start = decoder.compact.len();
-        // Keep the borrowed fast path for single-byte pages and ASCII.
-        // The two readers admit only ANSI or Macintosh Roman for text.
-        let page = decoder.code_page;
-        let join = count > 1 && matches!(page.id(), 932 | 936 | 949 | 950) && !bytes.is_ascii();
+        let document = decoder.code_page;
+        let fallback = super::Font::default();
+        let fonts = &decoder.fonts;
+        let font = |index: u16| fonts.get(usize::from(index)).unwrap_or(&fallback);
+        // A text box owns its decoder. A new box must never consume an
+        // incomplete character from the preceding box.
+        let mut active = document;
         let mut joined = None;
-        let maps = &decoder.maps;
         let mut remaining = bytes;
         let mut breaks = 0;
         for (index, entry) in table.chunks_exact(width).enumerate() {
@@ -257,7 +258,8 @@ impl RichText {
             let (part, rest) = remaining.split_at(packed.length as usize);
             remaining = rest;
             let before = text.len();
-            if let Some(map) = decoder.glyphs(packed.font) {
+            let face = font(packed.font);
+            if let Some(map) = face.glyphs {
                 joined = None;
                 text.try_reserve(part.len().saturating_mul(4))
                     .map_err(|_| Error::AllocationFailed("symbol text"))?;
@@ -268,6 +270,16 @@ impl RichText {
                     }
                 }
             } else {
+                let page = face.code_page(document);
+                if page != active {
+                    joined = None;
+                    active = page;
+                }
+                // Leading ASCII chunks have no pending bytes. Once a stream
+                // starts, even an ASCII byte may complete a character.
+                let join = count > 1
+                    && matches!(page.id(), 932 | 936 | 949 | 950)
+                    && (joined.is_some() || !part.is_ascii());
                 let (decoded, malformed) = if join {
                     // Stream one contiguous group of ordinary runs. The codec
                     // buffers incomplete characters, so the output length at
@@ -277,7 +289,10 @@ impl RichText {
                         let entries = table[index * width..].chunks_exact(width);
                         page.recover_chunks(entries.map_while(move |entry| {
                             let run = layout.unpack(entry);
-                            if maps.get(usize::from(run.font)).is_some_and(Option::is_some) {
+                            let face = font(run.font);
+                            // End the stream here so the codec flushes a
+                            // pending lead byte under its original page.
+                            if face.glyphs.is_some() || face.code_page(document) != page {
                                 return None;
                             }
                             let (bytes, rest) = source.split_at(run.length as usize);
