@@ -445,6 +445,21 @@ fn mode_ties_and_blank_arguments_match_the_saved_excel_results() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn legacy_concatenate_intersects_ranges_at_the_formula_position() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("F272", "1.1-2FALSE"),
+            ("I272", "ric1.1-2FALSE"),
+            ("J272", "#VALUE!"),
+            ("K272", "#VALUE!"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

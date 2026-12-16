@@ -7,8 +7,9 @@ mod substring;
 mod unicode;
 
 pub(crate) use basic::{
-    eval_asc, eval_concat, eval_exact, eval_jis, eval_len, eval_lenb, eval_lower, eval_numbervalue,
-    eval_phonetic, eval_proper, eval_rept, eval_substitute, eval_textjoin, eval_trim, eval_upper,
+    eval_asc, eval_concat, eval_concatenate, eval_exact, eval_jis, eval_len, eval_lenb, eval_lower,
+    eval_numbervalue, eval_phonetic, eval_proper, eval_rept, eval_substitute, eval_textjoin,
+    eval_trim, eval_upper,
 };
 pub(crate) use formatting::{eval_dollar, eval_fixed, eval_text, eval_usdollar, eval_yen};
 pub(crate) use modern::{

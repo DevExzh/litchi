@@ -1,7 +1,7 @@
 use crate::engine::{
     EvalCtx, evaluate_expression, for_each_value_in_expr, is_blank, to_bool, to_text,
 };
-use crate::parser::Expr;
+use crate::parser::{Expr, RangeRef};
 use litchi_core::sheet::{CellValue, Result};
 
 use super::helpers::{to_non_negative_int, to_positive_int};
@@ -162,12 +162,67 @@ pub(crate) fn eval_concat(
 ) -> Result<CellValue> {
     let mut out = String::new();
     for arg in args {
+        let mut error = None;
         for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            out.push_str(&to_text(v));
+            if error.is_none() {
+                if matches!(v, CellValue::Error(_)) {
+                    error = Some(v.clone());
+                } else {
+                    out.push_str(&to_text(v));
+                }
+            }
             Ok(())
         })?;
+        if let Some(error) = error {
+            return Ok(error);
+        }
     }
     Ok(CellValue::String(out))
+}
+
+/// The legacy scalar function takes the cell at the intersection with the
+/// formula row or column. CONCAT reads the entire range.
+pub(crate) fn eval_concatenate(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+) -> Result<CellValue> {
+    let mut out = String::new();
+    for arg in args {
+        let value = match arg {
+            Expr::Range(range) => intersect(ctx, range)?,
+            Expr::Name(name) => match ctx.resolve_name(current_sheet, name)? {
+                Some(crate::engine::ResolvedName::Range(range)) => intersect(ctx, &range)?,
+                Some(crate::engine::ResolvedName::Cell { sheet, row, col }) => {
+                    ctx.get_cell_value(&sheet, row, col)?
+                },
+                None => return Ok(CellValue::Error("#NAME?".into())),
+            },
+            _ => evaluate_expression(ctx, current_sheet, arg)?,
+        };
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(value);
+        }
+        out.push_str(&to_text(&value));
+    }
+    Ok(CellValue::String(out))
+}
+
+fn intersect(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<CellValue> {
+    let row = range.start_row;
+    let col = range.start_col;
+    if row == range.end_row && col == range.end_col {
+        return ctx.get_cell_value(&range.sheet, row, col);
+    }
+    if let Some((_, r, c)) = ctx.current_position() {
+        if row == range.end_row && (col.min(range.end_col)..=col.max(range.end_col)).contains(&c) {
+            return ctx.get_cell_value(&range.sheet, row, c);
+        }
+        if col == range.end_col && (row.min(range.end_row)..=row.max(range.end_row)).contains(&r) {
+            return ctx.get_cell_value(&range.sheet, r, col);
+        }
+    }
+    Ok(CellValue::Error("#VALUE!".into()))
 }
 
 pub(crate) fn eval_textjoin(
@@ -673,6 +728,33 @@ mod tests {
         match result {
             CellValue::Error(e) => assert!(e.contains("must not be empty")),
             _ => panic!("Expected Error"),
+        }
+    }
+
+    #[test]
+    fn concatenate_intersects_row_and_column_ranges_but_concat_joins_them() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.set_current_position("Sheet1", 2, 2);
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(1));
+        engine.set_cell("Sheet1", 1, 2, CellValue::Int(2));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Int(3));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Error("#N/A".into()));
+        for (formula, expected) in [
+            ("CONCATENATE(A1:B1,A1:A2)", CellValue::String("23".into())),
+            ("CONCATENATE(A1:A1)", CellValue::String("1".into())),
+            ("CONCATENATE(A1:B2)", CellValue::Error("#VALUE!".into())),
+            ("CONCATENATE(C1:D1)", CellValue::Error("#VALUE!".into())),
+            ("CONCATENATE(A1,A3)", CellValue::Error("#N/A".into())),
+            ("CONCAT(A1:B1,A1:A2)", CellValue::String("1213".into())),
+            ("CONCAT(A1:A3)", CellValue::Error("#N/A".into())),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
         }
     }
 
