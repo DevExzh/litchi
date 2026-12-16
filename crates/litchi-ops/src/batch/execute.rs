@@ -363,6 +363,11 @@ impl File {
                 })?;
                 let item = item.into();
                 let verb = Verb::for_file(self, &item);
+                if index != 0 && verb == Verb::Meta && item.doc_fonts.is_some() {
+                    edit.flush_pending()?;
+                    return Err(invalid("DOC font records must be in the first batch item")
+                        .with_item(index));
+                }
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
@@ -486,7 +491,16 @@ impl File {
                 match apply_item(edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))
                 {
-                    Ok(applied) => results.push(ItemResult::Applied(applied)),
+                    Ok(applied) => {
+                        #[cfg(feature = "doc")]
+                        if index == 0
+                            && verb == Verb::Meta
+                            && let File::Doc(doc) = self
+                        {
+                            edit.doc_replay = doc.is_replay_template()?;
+                        }
+                        results.push(ItemResult::Applied(applied));
+                    },
                     // Metadata changes interpretation of the whole payload. It
                     // is never safe to skip a bad declaration and continue
                     // replay.
@@ -586,6 +600,9 @@ impl Verb {
 pub enum BatchOp<'a> {
     /// A dump version 2 declaration: no edit.
     DumpVersion,
+    /// A v2 DOC replay declaration with a base64-encoded font table.
+    #[cfg(feature = "doc")]
+    DocFonts(&'a str),
     /// Import inline CSV at a Numbers table or cell with default inference.
     #[cfg(feature = "numbers")]
     Import {
@@ -634,6 +651,8 @@ impl fmt::Debug for BatchOp<'_> {
         // Paths and values are authored input; name only the operation.
         let name = match self {
             Self::DumpVersion => "DumpVersion",
+            #[cfg(feature = "doc")]
+            Self::DocFonts(_) => "DocFonts",
             #[cfg(feature = "numbers")]
             Self::Import { .. } => "Import",
             Self::Set { .. } => "Set",
@@ -664,6 +683,8 @@ impl Edit {
     pub fn apply(&mut self, op: BatchOp<'_>) -> Result<Option<Path<'static>>> {
         match op {
             BatchOp::DumpVersion => {},
+            #[cfg(feature = "doc")]
+            BatchOp::DocFonts(data) => self.initialize_doc_fonts(data)?,
             #[cfg(feature = "numbers")]
             BatchOp::Import { path, text } => self.import_numbers_csv(path, text)?,
             BatchOp::Set { target, props } => self.set_command(target, props.as_ref())?,
@@ -793,11 +814,18 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
     item.validate()?;
     match verb {
         Verb::Meta => {
+            #[cfg(feature = "doc")]
+            fields(item, &["dumpVersion", "docFonts"])?;
+            #[cfg(not(feature = "doc"))]
             fields(item, &["dumpVersion"])?;
             if item.dump_version != Some(2) {
                 return Err(pending(
                     "batch dump versions other than explicit v2 are not integrated",
                 ));
+            }
+            #[cfg(feature = "doc")]
+            if let Some(fonts) = &item.doc_fonts {
+                return Ok(BatchOp::DocFonts(fonts));
             }
             Ok(BatchOp::DumpVersion)
         },
@@ -987,6 +1015,7 @@ fn fields(item: &BatchItem<'_>, allowed: &[&str]) -> Result<()> {
         "selector" => item.selector.is_some(),
         "text" => item.text.is_some(),
         "dumpVersion" => item.dump_version.is_some(),
+        "docFonts" => item.doc_fonts.is_some(),
     }
     Ok(())
 }

@@ -550,6 +550,8 @@ pub struct BatchItem<'a> {
     pub text: Option<Cow<'a, str>>,
     /// Dump newline-semantics version; retained without implicit text rewriting.
     pub dump_version: Option<i32>,
+    /// Base64-encoded Word font records for the leading DOC replay declaration.
+    pub doc_fonts: Option<Cow<'a, str>>,
 }
 
 impl<'a> BatchItem<'a> {
@@ -601,6 +603,7 @@ impl<'a> BatchItem<'a> {
             selector: self.selector.map(|value| Cow::Owned(value.into_owned())),
             text: self.text.map(|value| Cow::Owned(value.into_owned())),
             dump_version: self.dump_version,
+            doc_fonts: self.doc_fonts.map(|value| Cow::Owned(value.into_owned())),
         }
     }
 }
@@ -680,6 +683,9 @@ impl Serialize for BatchItem<'_> {
         if let Some(value) = &self.dump_version {
             map.serialize_entry("dumpVersion", value)?;
         }
+        if let Some(value) = &self.doc_fonts {
+            map.serialize_entry("docFonts", value)?;
+        }
         map.end()
     }
 }
@@ -747,6 +753,7 @@ impl<'de> Visitor<'de> for ItemVisitor {
                 17 => item.selector = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 18 => item.text = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 19 => item.dump_version = map.next_value()?,
+                20 => item.doc_fonts = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 _ => return Err(de::Error::custom("unregistered batch item field")),
             }
         }
@@ -782,6 +789,7 @@ fn field_index(key: &str) -> Option<usize> {
         "selector",
         "text",
         "dumpVersion",
+        "docFonts",
     ];
     FIELDS
         .iter()
