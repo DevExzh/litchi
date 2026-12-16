@@ -72,7 +72,7 @@ fn uncertain() -> Error {
 #[derive(Clone, Copy, Default)]
 struct MarkerState {
     page: crate::parser::SourceTextEncoding,
-    font: u16,
+    font: Option<u16>,
     default_font: u16,
     in_table: bool,
     field_in_table: Option<bool>,
@@ -81,51 +81,58 @@ struct MarkerState {
 impl MarkerState {
     fn apply(mut self, word: &ControlWord<'_>) -> Option<Self> {
         match word {
-            ControlWord::FontNumber(n) => self.font = u16::try_from(*n).ok()?,
+            ControlWord::FontNumber(n) => self.font = Some(u16::try_from(*n).ok()?),
             ControlWord::DefaultFont(Some(n)) => {
                 self.default_font = u16::try_from(*n).ok()?;
-                self.font = self.default_font;
+                self.font = Some(self.default_font);
             },
-            ControlWord::Plain => self.font = self.default_font,
+            ControlWord::Plain => self.font = Some(self.default_font),
             ControlWord::InTable => self.in_table = true,
             ControlWord::Pard => self.in_table = false,
             // The field reader takes its owner from the enclosing story
             // before scanning any formatting inside the instruction.
             ControlWord::Field => self.field_in_table = Some(self.in_table),
-            _ => self.page = self.page.with_control(word).ok()?,
+            ControlWord::Ansi
+            | ControlWord::AnsiCodePage(_)
+            | ControlWord::Mac
+            | ControlWord::Pc
+            | ControlWord::Pca => {
+                self.page = self.page.with_control(word).ok()?;
+                self.font = None;
+            },
+            _ => {},
         }
         Some(self)
     }
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct Name {
-    // Bookmark metadata in the native model uses the document code page.
-    // A consumer using the selected font can see a different spelling.
     document: String,
     formatted: String,
-    // If a token ends inside a multibyte sequence, both strings are
-    // reliable only up to the first high byte of that token.
-    partial: bool,
+    partial_document: bool,
+    partial_formatted: bool,
 }
 
 impl Name {
-    fn matches(&self, name: &str) -> bool {
-        if !self.partial {
-            return self.document == name || self.formatted == name;
-        }
-        // Every supported byte-stream code page is ASCII compatible.
-        // The unresolved high byte cannot be the next ASCII character.
-        [&self.document, &self.formatted].iter().any(|prefix| {
-            name.strip_prefix(prefix.as_str())
-                .and_then(|tail| tail.as_bytes().first())
-                .is_some_and(|byte| !byte.is_ascii())
-        })
+    fn partial(&self) -> bool {
+        self.partial_document || self.partial_formatted
     }
 
-    fn append(&mut self, text: &str) {
-        self.document.push_str(text);
-        self.formatted.push_str(text);
+    fn matches(&self, name: &str) -> bool {
+        let possible = |known: &str, partial: bool| {
+            if partial {
+                // A split multibyte character can only complete a non-ASCII
+                // character at this position. Keep the uncertainty local.
+                name.strip_prefix(known)
+                    .and_then(|tail| tail.as_bytes().first())
+                    .is_some_and(|byte| !byte.is_ascii())
+            } else {
+                known == name
+            }
+        };
+        possible(&self.document, self.partial_document)
+            || possible(&self.formatted, self.partial_formatted)
     }
 
     fn decode(
@@ -134,9 +141,31 @@ impl Name {
         group: &Group,
         encoding: MarkerState,
     ) -> Result<Self, Error> {
-        let font = package.model().font_table().get(encoding.font);
-        let mut name = Self::default();
+        let (document, partial_document) = Self::spelling(source, package, group, encoding, false)?;
+        let (formatted, partial_formatted) =
+            Self::spelling(source, package, group, encoding, true)?;
+        Ok(Self {
+            document,
+            formatted,
+            partial_document,
+            partial_formatted,
+        })
+    }
+
+    /// The bookmark reader uses its entry code page for the whole name.
+    /// Writer also applies font and page changes inside the marker, and
+    /// ignores text in nested ignorable destinations.
+    fn spelling(
+        source: &Source<'_>,
+        package: &super::Package,
+        group: &Group,
+        mut state: MarkerState,
+        formatted: bool,
+    ) -> Result<(String, bool), Error> {
+        let mut name = String::new();
         let mut units = Vec::new();
+        let mut stack = Vec::new();
+        let mut hidden = 0_usize;
         for (token, span) in source
             .tokens
             .iter()
@@ -144,6 +173,32 @@ impl Name {
             .take(group.close)
             .skip(group.open + 1)
         {
+            if formatted {
+                match token {
+                    Token::OpenBrace => {
+                        stack.push(state);
+                        if hidden != 0
+                            || source
+                                .bytes()
+                                .get(span.end..)
+                                .is_some_and(|tail| tail.trim_ascii_start().starts_with(br"\*"))
+                        {
+                            hidden += 1;
+                        }
+                    },
+                    Token::CloseBrace => {
+                        state = stack.pop().ok_or_else(uncertain)?;
+                        hidden = hidden.saturating_sub(1);
+                    },
+                    Token::Control(word) if hidden == 0 && !source.fallbacks.skips(span.start) => {
+                        state = state.apply(word).ok_or_else(uncertain)?;
+                    },
+                    _ => {},
+                }
+                if hidden != 0 {
+                    continue;
+                }
+            }
             let (text, encoded) = match token {
                 Token::Control(ControlWord::Unicode(unit)) => {
                     units.push(*unit as u16);
@@ -157,37 +212,34 @@ impl Name {
                 continue;
             }
             if !units.is_empty() {
-                name.append(&String::from_utf16_lossy(&units));
+                name.push_str(&String::from_utf16_lossy(&units));
                 units.clear();
             }
             if !encoded || text.is_ascii() {
-                name.append(text);
+                name.push_str(text);
             } else {
-                // The lexer coalesces adjacent hex escapes. Decode the whole
-                // token so a double-byte character is never split into bytes.
-                let decode = |font| encoding.page.decode_source_run(text, font);
-                match (decode(None), decode(font)) {
-                    (Ok(document), Ok(formatted)) => {
-                        name.document.push_str(&document);
-                        name.formatted.push_str(&formatted);
-                    },
-                    (Err(crate::Error::MalformedDocument(_)), _)
-                    | (_, Err(crate::Error::MalformedDocument(_))) => {
+                let font = state
+                    .font
+                    .filter(|_| formatted)
+                    .and_then(|id| package.model().font_table().get(id));
+                match state.page.decode_source_run(text, font) {
+                    Ok(decoded) => name.push_str(&decoded),
+                    Err(crate::Error::MalformedDocument(_)) => {
                         // Formatting or an empty group can separate DBCS
-                        // bytes. Do not join through unexamined destinations.
+                        // bytes. Retain the known prefix and prove the whole
+                        // untouched destination survives byte-for-byte.
                         let ascii = text.bytes().take_while(u8::is_ascii).count();
-                        name.append(text.split_at(ascii).0);
-                        name.partial = true;
-                        break;
+                        name.push_str(text.split_at(ascii).0);
+                        return Ok((name, true));
                     },
-                    (Err(error), _) | (_, Err(error)) => return Err(error.into()),
+                    Err(error) => return Err(error.into()),
                 }
             }
         }
         if !units.is_empty() {
-            name.append(&String::from_utf16_lossy(&units));
+            name.push_str(&String::from_utf16_lossy(&units));
         }
-        Ok(name)
+        Ok((name, false))
     }
 }
 
@@ -243,8 +295,8 @@ impl<'a> Markers<'a> {
                 let name = Name::decode(source, package, group, state)?;
                 // Empty destinations have no event. A table field's marker
                 // can be visible to another reader without a body ordinal.
-                if name.partial || !name.document.is_empty() {
-                    let undecoded = if name.partial {
+                if name.partial_document || !name.document.is_empty() {
+                    let undecoded = if name.partial() {
                         Some(
                             source
                                 .input
@@ -291,7 +343,7 @@ impl<'a> Markers<'a> {
         let mut selected = None;
         for (i, entry) in package.model().bookmarks().bookmarks().iter().enumerate() {
             let (index, marker) = starts.next().ok_or_else(uncertain)?;
-            if marker.name.partial {
+            if marker.name.partial() {
                 if i == bookmark || !entry.name.starts_with(&marker.name.document) {
                     return Err(uncertain());
                 }
@@ -312,7 +364,7 @@ impl<'a> Markers<'a> {
         let mut unmatched = false;
         let mut other = std::collections::BTreeMap::<&str, usize>::new();
         for (i, marker) in self.0.iter().enumerate() {
-            if marker.name.partial {
+            if marker.name.partial() {
                 if marker.name.matches(&target.name.document)
                     || marker.name.matches(&target.name.formatted)
                     || replacement.is_some_and(|name| marker.name.matches(name))
@@ -423,7 +475,7 @@ impl<'a> Markers<'a> {
         });
         let observed = actual.0.iter().filter(|marker| {
             !marks.iter().any(|mark| {
-                matches!(mark, super::Mark::InsertBookmark { name, .. } if !marker.name.partial && name == &marker.name.document)
+                matches!(mark, super::Mark::InsertBookmark { name, .. } if !marker.name.partial() && name == &marker.name.document)
             })
         }).map(|marker| {
             (

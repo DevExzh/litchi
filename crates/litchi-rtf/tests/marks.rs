@@ -985,3 +985,32 @@ fn an_unresolved_dbcs_name_must_not_alias_an_edited_endpoint() {
         assert_eq!(bytes(&package), input);
     }
 }
+
+#[test]
+fn bookmark_collisions_include_encoding_changes_inside_the_destination() {
+    for spelling in [
+        r"\f3 X\'c0",
+        r"X\f3 \'c0",
+        r"X{\f3 \'c0}",
+        r"X\ansicpg1251 \'c0",
+        r"X{\ansicpg1251 \'c0}",
+        r"\f3 X{\*\future keep}\'c0",
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\ansicpg1252{{\fonttbl{{\f0\fnil\fcharset0 Arial;}}{{\f3\fnil\fcharset204 Other;}}}}\pard A{{\*\bkmkstart Target}}B{{\*\bkmkend Target}}C{{\*\bkmkstart {spelling}}}Other{{\*\bkmkend {spelling}}}D\par}}"
+        );
+        let source = Package::parse(&input).unwrap();
+        let mut edit = source.edit();
+        edit.rename_bookmark(0, "XА").unwrap();
+        assert!(
+            matches!(edit.commit(), Err(Error::Refused(_))),
+            "{spelling}"
+        );
+        let mut edit = source.edit();
+        edit.rename_bookmark(0, "Independent").unwrap();
+        assert_eq!(
+            bytes(edit.commit().unwrap().package()),
+            input.replace("Target", "Independent")
+        );
+    }
+}
