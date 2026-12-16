@@ -179,18 +179,35 @@ impl ComponentCatalog {
             return Ok(SourceCatalog::from_bytes(bytes, limits)?.into_components());
         }
         archive.directory_index_report()?;
+        // The verified directory bounds both collections. Reserve their
+        // slots before decompression, while no expanded payloads are live.
+        let count = archive
+            .physical_entries()
+            .filter(|entry| !entry.is_directory())
+            .count();
+        let component_count = archive
+            .physical_entries()
+            .filter(|entry| !entry.is_directory() && is_iwa_name(entry.name()))
+            .count();
         let mut seen = std::collections::HashSet::new();
+        seen.try_reserve(count)
+            .map_err(|_| crate::Error::Allocation {
+                resource: "package entry names",
+                amount: count,
+            })?;
         let mut components = Vec::new();
+        components
+            .try_reserve_exact(component_count)
+            .map_err(|_| crate::Error::Allocation {
+                resource: "IWA components",
+                amount: component_count,
+            })?;
         let mut total = 0;
         for entry in archive
             .physical_entries()
             .filter(|entry| !entry.is_directory())
         {
             let name = entry.name();
-            seen.try_reserve(1).map_err(|_| crate::Error::Allocation {
-                resource: "package entry names",
-                amount: 1,
-            })?;
             if !seen.insert(name) {
                 return Err(crate::Error::InvalidBundle(format!(
                     "duplicate package entry is ambiguous: {name}"
@@ -210,12 +227,6 @@ impl ComponentCatalog {
                 .unwrap_or_else(|| entry.compressed_data(bytes));
             if let Some((component, expanded)) = parse_component(name, data, limits)? {
                 total = limits.charge_iwa_total_bytes(total, expanded)?;
-                components
-                    .try_reserve(1)
-                    .map_err(|_| crate::Error::Allocation {
-                        resource: "IWA components",
-                        amount: 1,
-                    })?;
                 components.push(component);
             }
         }
@@ -1759,6 +1770,34 @@ mod tests {
                 .all(|(a, b)| a.name() == b.name() && a.archive() == b.archive())
         );
         assert_eq!(verified.iter().count(), component_projection.len());
+        Ok(())
+    }
+
+    #[test]
+    fn verified_components_keep_only_iwa_payloads_in_mixed_directories() -> Result<()> {
+        let mut writer =
+            StreamingArchiveWriter::new(soapberry_zip::office::StreamingArchiveLimits::default());
+        writer.write_stored("preview.jpg", b"preview")?;
+        writer.write_stored("Index/OperationStorage.iwa", b"bvxn")?;
+        for i in 1..=64 {
+            let bytes = iwa_bytes(i, 6000)?;
+            let name = format!("Index/Table-{i}.iwa");
+            if i % 2 == 0 {
+                writer.write_stored(&name, &bytes)?;
+            } else {
+                writer.write_deflated(&name, &bytes)?;
+            }
+        }
+        let bytes = writer.finish_to_bytes()?;
+        let verified = ComponentCatalog::from_verified_bytes(&bytes, Default::default())?;
+        assert_eq!(verified.iter().count(), 64);
+        for component in verified.iter() {
+            let identifier = component.archive().objects[0]
+                .archive_info
+                .identifier
+                .unwrap();
+            assert_eq!(component.name(), format!("Index/Table-{identifier}.iwa"));
+        }
         Ok(())
     }
 
