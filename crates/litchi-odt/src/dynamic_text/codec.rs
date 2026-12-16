@@ -69,6 +69,7 @@ pub(crate) fn scan(xml: &str, wanted_paragraph: Option<usize>) -> Result<Scan> {
             "content.xml exceeds {MAX_CONTENT_XML_BYTES} bytes"
         )));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -80,9 +81,7 @@ pub(crate) fn scan(xml: &str, wanted_paragraph: Option<usize>) -> Result<Scan> {
     let mut output = Scan::default();
 
     loop {
-        let event_start = usize::try_from(reader.buffer_position()).map_err(|_error| {
-            Error::InvalidFormat("content.xml byte offset exceeds platform limits".to_string())
-        })?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid content.xml: {error}")))?;
@@ -137,11 +136,7 @@ pub(crate) fn scan(xml: &str, wanted_paragraph: Option<usize>) -> Result<Scan> {
             },
             Event::Empty(ref element) => {
                 let local = element.local_name();
-                let event_end = usize::try_from(reader.buffer_position()).map_err(|_error| {
-                    Error::InvalidFormat(
-                        "content.xml byte offset exceeds platform limits".to_string(),
-                    )
-                })?;
+                let event_end = offsets.position(reader.buffer_position())?;
                 if text_namespace && local.as_ref() == b"p" {
                     if paragraph_count >= MAX_PARAGRAPHS {
                         return Err(Error::InvalidFormat("too many ODF paragraphs".to_string()));
@@ -200,11 +195,7 @@ pub(crate) fn scan(xml: &str, wanted_paragraph: Option<usize>) -> Result<Scan> {
                     let (start, _, _) = active_fields.pop().ok_or_else(|| {
                         Error::InvalidFormat("missing completed dynamic text field".to_string())
                     })?;
-                    let end = usize::try_from(reader.buffer_position()).map_err(|_error| {
-                        Error::InvalidFormat(
-                            "content.xml byte offset exceeds platform limits".to_string(),
-                        )
-                    })?;
+                    let end = offsets.position(reader.buffer_position())?;
                     output.fields.push(Span { start, end });
                 }
                 if active_database_fields
@@ -214,11 +205,7 @@ pub(crate) fn scan(xml: &str, wanted_paragraph: Option<usize>) -> Result<Scan> {
                     let (start, _) = active_database_fields.pop().ok_or_else(|| {
                         Error::InvalidFormat("missing completed database text field".to_string())
                     })?;
-                    let end = usize::try_from(reader.buffer_position()).map_err(|_error| {
-                        Error::InvalidFormat(
-                            "content.xml byte offset exceeds platform limits".to_string(),
-                        )
-                    })?;
+                    let end = offsets.position(reader.buffer_position())?;
                     output.database_fields.push(Span { start, end });
                 }
                 depth = depth.checked_sub(1).ok_or_else(|| {

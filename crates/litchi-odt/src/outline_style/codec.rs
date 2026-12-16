@@ -641,6 +641,7 @@ fn without_range(bytes: &[u8], range: Range<usize>) -> Result<Vec<u8>> {
 }
 
 fn scan_outline_spans(xml: &str, name: &str) -> Result<(XmlSpan, Option<XmlSpan>)> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_reader(xml.as_bytes());
     let mut version = XmlVersion::Implicit1_0;
     let mut stack: Vec<(NamespaceKind, Vec<u8>)> = Vec::new();
@@ -654,7 +655,7 @@ fn scan_outline_spans(xml: &str, name: &str) -> Result<(XmlSpan, Option<XmlSpan>
                     .map_err(|error| invalid_error(format!("unsupported XML version: {error}")))?;
             },
             Ok(Event::Start(start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 let current = resolve_element(&reader, start.name());
                 let parent = stack.last().cloned();
@@ -696,7 +697,7 @@ fn scan_outline_spans(xml: &str, name: &str) -> Result<(XmlSpan, Option<XmlSpan>
                 }
             },
             Ok(Event::Empty(start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 let current = resolve_element(&reader, start.name());
                 if current.0 == NamespaceKind::Office && current.1 == b"styles" {
@@ -714,7 +715,7 @@ fn scan_outline_spans(xml: &str, name: &str) -> Result<(XmlSpan, Option<XmlSpan>
                 }
             },
             Ok(Event::End(_)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = event_start(xml, end)?;
                 let depth = stack.len();
                 if styles.as_ref().is_some_and(|span| span.depth == depth) {

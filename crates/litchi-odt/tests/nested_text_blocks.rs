@@ -245,3 +245,21 @@ fn packaged_documents_reach_shape_paragraphs_too() {
     assert_eq!(document.paragraph_count().unwrap(), 2);
     assert_eq!(document.text().unwrap(), "\nText Inside The Rectangle");
 }
+
+#[test]
+fn nested_frames_exclude_drawing_metadata_and_image_payloads() {
+    let flat =
+        litchi_odt::flat::Document::open("../../test-data/odf/odt/frame-content.fodt").unwrap();
+    let expected = "Host tail\nBefore after\nNested caption\nNext line\nWest\nEast\nEnd of frame";
+    assert_eq!(flat.text().unwrap(), expected);
+    let doc = flat.to_package().unwrap().document().unwrap();
+    assert_eq!(doc.text().unwrap(), expected);
+    let mut sink = Vec::new();
+    doc.write_text_to(&mut sink, Default::default()).unwrap();
+    assert_eq!(sink, expected.as_bytes());
+
+    let caption =
+        litchi_odt::flat::Document::open("../../test-data/odf/odt/nested-frame-paragraphs.fodt")
+            .unwrap();
+    assert_eq!(caption.text().unwrap(), "bar\n\nIllustration 1: foo");
+}

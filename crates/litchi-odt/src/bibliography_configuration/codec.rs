@@ -412,6 +412,7 @@ fn locate_bibliography_configuration_with_xml_limits(
         return invalid("bibliography configuration XML exceeds 64 MiB");
     }
     parse_bibliography_configuration_with_xml_limits(xml, xml_limits)?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits_with_policy(xml_limits)?)?;
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -432,7 +433,7 @@ fn locate_bibliography_configuration_with_xml_limits(
         let namespace = namespace_uri(&resolved)?;
         match event {
             Event::Start(ref element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = decode(element.local_name().as_ref(), "element name")?;
                 reject_spoofed_name(namespace.as_deref(), &local)?;
@@ -454,7 +455,7 @@ fn locate_bibliography_configuration_with_xml_limits(
                 stack.push(Frame { namespace, local });
             },
             Event::Empty(ref element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = decode(element.local_name().as_ref(), "element name")?;
                 reject_spoofed_name(namespace.as_deref(), &local)?;
@@ -480,7 +481,7 @@ fn locate_bibliography_configuration_with_xml_limits(
                 }
             },
             Event::End(_) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let depth = stack.len();
                 if open_target.is_some_and(|(target_depth, _)| target_depth == depth) {

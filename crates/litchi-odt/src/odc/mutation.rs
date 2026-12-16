@@ -289,6 +289,7 @@ fn scan_plot(xml: &str) -> Result<PlotScan> {
     if xml.len() > MAX_CONTENT {
         return invalid("chart content exceeds 16 MiB mutation limit");
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
@@ -301,12 +302,12 @@ fn scan_plot(xml: &str) -> Result<PlotScan> {
     let mut axis_tail = None;
     let mut series_tail = None;
     loop {
-        let start = position(&reader)?;
+        let start = offsets.position(reader.buffer_position())?;
         let (resolved, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(xml_error)?;
         let chart_ns = matches!(resolved, ResolveResult::Bound(Namespace(uri)) if uri == CHART_NS);
-        let end = position(&reader)?;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 let local = element.local_name();
@@ -661,10 +662,6 @@ fn splice(xml: &str, start: usize, end: usize, value: &str) -> Result<String> {
         return invalid("invalid chart mutation span");
     }
     Ok(format!("{}{}{}", &xml[..start], value, &xml[end..]))
-}
-fn position(reader: &NsReader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position())
-        .map_err(|_error| make_error("chart XML position overflow"))
 }
 fn bounds(kind: &str, index: usize, len: usize) -> Error {
     make_error(format!(

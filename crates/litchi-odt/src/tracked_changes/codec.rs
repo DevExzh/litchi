@@ -298,9 +298,10 @@ pub(super) fn scan_mutable_tracked_xml(xml: &str) -> Result<XmlSites> {
     if xml.len() > 256 * 1024 * 1024 {
         return invalid("mutable tracked-change XML exceeds 256 MiB");
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
-    let mut previous_end = 0usize;
+    let mut previous_end = offsets.start();
     let mut depth = 0usize;
     let mut office_text_depth = None;
     let mut office_text_open_end = None;
@@ -322,7 +323,7 @@ pub(super) fn scan_mutable_tracked_xml(xml: &str) -> Result<XmlSites> {
         let office_element = is_bound(&namespace, OFFICE_NAMESPACE);
         let table_element = is_bound(&namespace, TABLE_NAMESPACE);
         drop(namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         let span = previous_end..event_end;
         match event {
             Event::Start(ref element) => {

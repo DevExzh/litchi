@@ -546,18 +546,19 @@ pub(crate) fn replace_page_layout_region_properties(
 }
 
 fn replace_in_wrapper(wrapper: &str, property: &str) -> Result<String> {
+    let offsets = crate::core::private::XmlOffsets::new(wrapper);
     let mut reader = NsReader::from_reader(wrapper.as_bytes());
     let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut start: Option<usize> = None;
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|e| bad(format!("invalid header/footer wrapper: {e}")))?;
         let style_element = matches!(namespace, ResolveResult::Bound(n) if n.as_ref() == STYLE);
         let event = event.into_owned();
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(e) => {
                 depth += 1;

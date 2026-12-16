@@ -669,13 +669,15 @@ fn decode_package_uri(uri: &str) -> Result<String> {
 }
 
 fn extract_elements(xml: &str, local: &str, id: Option<&str>) -> Result<Vec<String>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = Reader::from_str(xml);
     reader.config_mut().check_end_names = true;
     let mut found = Vec::new();
     let inherited_default_ds = xml.contains(&format!("<Signature xmlns=\"{DS}\""));
     loop {
-        let start = usize::try_from(reader.buffer_position())
-            .map_err(|error| format_error(format!("signature XML position is invalid: {error}")))?;
+        let start = offsets
+            .position(reader.buffer_position())
+            .map_err(|e| format_error(e.to_string()))?;
         match reader.read_event().map_err(|error| {
             format_error(format!(
                 "invalid signature XML while selecting signed nodes: {error}"
@@ -719,10 +721,13 @@ fn extract_elements(xml: &str, local: &str, id: Option<&str>) -> Result<Vec<Stri
                             | Event::Decl(_) => {},
                         }
                     }
-                    let end = usize::try_from(reader.buffer_position()).map_err(|error| {
-                        format_error(format!("signature XML position is invalid: {error}"))
-                    })?;
-                    let mut fragment = xml[start..end].to_string();
+                    let end = offsets
+                        .position(reader.buffer_position())
+                        .map_err(|e| format_error(e.to_string()))?;
+                    let mut fragment = xml
+                        .get(start..end)
+                        .ok_or_else(|| format_error("invalid signature XML range"))?
+                        .to_string();
                     inject_known_namespaces(&mut fragment, inherited_default_ds);
                     found.push(fragment);
                 }

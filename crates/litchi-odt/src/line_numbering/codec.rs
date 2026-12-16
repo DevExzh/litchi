@@ -194,6 +194,7 @@ fn event_start(xml: &str, end: usize) -> Result<usize> {
 fn locate_configuration(xml: &str) -> Result<(Option<XmlSpan>, StylesSite)> {
     parse(xml)?;
 
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut stack: Vec<(NamespaceKind, Vec<u8>)> = Vec::new();
@@ -207,7 +208,7 @@ fn locate_configuration(xml: &str) -> Result<(Option<XmlSpan>, StylesSite)> {
         let namespace = namespace_kind(&resolved);
         match event {
             Event::Start(ref element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = element.local_name().as_ref().to_vec();
                 let depth = stack.len() + 1;
@@ -220,7 +221,7 @@ fn locate_configuration(xml: &str) -> Result<(Option<XmlSpan>, StylesSite)> {
                 stack.push((namespace, local));
             },
             Event::Empty(ref element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let local = element.local_name().as_ref().to_vec();
                 if namespace == NamespaceKind::Text
@@ -244,7 +245,7 @@ fn locate_configuration(xml: &str) -> Result<(Option<XmlSpan>, StylesSite)> {
                 }
             },
             Event::End(_) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 let depth = stack.len();
                 if open_target.is_some_and(|(target_depth, _)| target_depth == depth) {

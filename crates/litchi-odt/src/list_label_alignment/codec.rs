@@ -322,6 +322,7 @@ fn event_start(xml: &str, end: usize) -> Result<usize> {
 /// Replace one existing alignment element, preserving every unrelated byte.
 pub(crate) fn set_xml(xml: &str, item: &Style) -> Result<String> {
     item.validate()?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_reader(xml.as_bytes());
     let mut version = XmlVersion::Implicit1_0;
     let mut stack: Vec<(Namespace, Vec<u8>)> = Vec::new();
@@ -336,7 +337,7 @@ pub(crate) fn set_xml(xml: &str, item: &Style) -> Result<String> {
                     .map_err(|error| bad(format!("unsupported XML version: {error}")))?;
             },
             Ok(Event::Start(element_start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let current = element(&reader, element_start.name());
                 let parent = stack.last();
                 let direct_list = parent.is_some_and(|parent| {
@@ -385,7 +386,7 @@ pub(crate) fn set_xml(xml: &str, item: &Style) -> Result<String> {
                 }
             },
             Ok(Event::Empty(element_empty)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let current = element(&reader, element_empty.name());
                 let depth = stack.len() + 1;
                 if level.is_some_and(|(level_depth, enabled)| enabled && depth == level_depth + 2)
@@ -399,7 +400,7 @@ pub(crate) fn set_xml(xml: &str, item: &Style) -> Result<String> {
                 }
             },
             Ok(Event::End(_)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let depth = stack.len();
                 if let Some((start, 0, target_depth)) = found
                     && depth == target_depth

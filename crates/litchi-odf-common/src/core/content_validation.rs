@@ -295,14 +295,15 @@ impl ContentDocumentValidator {
 /// prologue that does not tokenize is left alone for the part's validator to
 /// reject with its own error.
 fn prologue_doctype_span(xml: &[u8]) -> Option<(usize, usize)> {
+    let offsets = super::xml_offsets::XmlOffsets::from_bytes(xml);
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut buffer = Vec::new();
     loop {
-        let before = usize::try_from(reader.buffer_position()).ok()?;
+        let before = offsets.position(reader.buffer_position()).ok()?;
         let event = reader.read_event_into(&mut buffer).ok()?;
         match event {
             Event::DocType(_) => {
-                let after = usize::try_from(reader.buffer_position()).ok()?;
+                let after = offsets.position(reader.buffer_position()).ok()?;
                 let span = xml.get(before..after)?;
                 // Defensive: only a complete `<!...>` declaration is replaced.
                 return (span.starts_with(b"<!") && span.ends_with(b">"))
@@ -384,6 +385,22 @@ mod doctype_tests {
         let mut bytes = original.clone().into_bytes();
         assert!(neutralize_prologue_doctype_bytes(&mut bytes));
         assert_eq!(bytes, xml.into_bytes());
+    }
+
+    #[test]
+    fn a_marked_doctype_is_neutralized_without_moving_the_root() {
+        let declaration = "<!DOCTYPE r [<!ENTITY x 'é🙂'>]>";
+        for start in ["\u{feff}", "\u{feff}<?xml version='1.0'?><!--中-->"] {
+            let mut xml = format!("{start}{declaration}<r>&x;</r>");
+            let mut bytes = xml.as_bytes().to_vec();
+            assert!(neutralize_prologue_doctype(&mut xml));
+            assert!(neutralize_prologue_doctype_bytes(&mut bytes));
+            assert_eq!(bytes, xml.as_bytes());
+            assert_eq!(
+                xml,
+                format!("{start}{}<r>&x;</r>", " ".repeat(declaration.len()))
+            );
+        }
     }
 
     #[test]

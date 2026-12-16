@@ -272,6 +272,7 @@ pub fn parse_graphic_style_properties(xml: &str) -> Result<Styles> {
     if xml.len() > MAX_XML {
         return Err(bad("styles XML is too large"));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_reader(xml.as_bytes());
     reader.config_mut().trim_text(false);
     let mut version = XmlVersion::Implicit1_0;
@@ -290,7 +291,7 @@ pub fn parse_graphic_style_properties(xml: &str) -> Result<Styles> {
                 if stack.len() >= MAX_DEPTH {
                     return Err(bad("styles XML is too deep"));
                 }
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let current = element(&reader, start.name());
                 let parent = stack.last();
@@ -353,7 +354,7 @@ pub fn parse_graphic_style_properties(xml: &str) -> Result<Styles> {
                 }
             },
             Ok(Event::Empty(start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let current = element(&reader, start.name());
                 let parent = stack.last();
@@ -428,7 +429,7 @@ pub fn parse_graphic_style_properties(xml: &str) -> Result<Styles> {
                 }
             },
             Ok(Event::End(_)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let depth = stack.len();
                 if let Some(value) = active.as_mut() {
                     if value
@@ -510,6 +511,7 @@ pub fn set_graphic_style_properties_xml(xml: &str, requested: &Style) -> Result<
     if xml.len() > MAX_XML {
         return Err(bad("styles XML is too large"));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_reader(xml.as_bytes());
     let mut version = XmlVersion::Implicit1_0;
     let mut stack: Vec<(ElementNs, Vec<u8>)> = Vec::new();
@@ -519,7 +521,7 @@ pub fn set_graphic_style_properties_xml(xml: &str, requested: &Style) -> Result<
     loop {
         match reader.read_event() {
             Ok(Event::Start(start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let current = element(&reader, start.name());
                 let parent = stack.last();
@@ -570,7 +572,7 @@ pub fn set_graphic_style_properties_xml(xml: &str, requested: &Style) -> Result<
                 }
             },
             Ok(Event::Empty(start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let current = element(&reader, start.name());
                 let parent = stack.last();
@@ -615,7 +617,7 @@ pub fn set_graphic_style_properties_xml(xml: &str, requested: &Style) -> Result<
                 }
             },
             Ok(Event::End(_)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let depth = stack.len();
                 if let Some(spans) = active.as_mut() {

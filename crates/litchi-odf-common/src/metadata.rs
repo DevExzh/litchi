@@ -633,11 +633,8 @@ fn plan(
     source: &[u8],
     fields: &BTreeMap<Field, Option<Vec<String>>>,
 ) -> Result<Vec<(Range<usize>, String)>, Error> {
-    let full = std::str::from_utf8(source).map_err(|_| invalid("ODF meta.xml is not UTF-8"))?;
-    // The reader skips a byte-order mark: plan in the text after it, then
-    // shift the ranges back onto the part's bytes.
-    let text = full.strip_prefix('\u{feff}').unwrap_or(full);
-    let base = full.len() - text.len();
+    let text = std::str::from_utf8(source).map_err(|_| invalid("ODF meta.xml is not UTF-8"))?;
+    let offsets = crate::core::private::XmlOffsets::new(text);
     let mut reader = NsReader::from_str(text);
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
@@ -647,7 +644,9 @@ fn plan(
     let mut open_child: Option<(Vec<u8>, Vec<u8>, usize)> = None;
     let mut prefixes: [Option<String>; 2] = [None, None];
     loop {
-        let start = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let start = offsets
+            .position(reader.buffer_position())
+            .map_err(|_| invalid("invalid meta.xml offset"))?;
         let (resolved, event) = reader
             .read_resolved_event()
             .map_err(|_| invalid("ODF meta.xml is malformed"))?;
@@ -655,7 +654,9 @@ fn plan(
             ResolveResult::Bound(Namespace(uri)) => uri.to_vec(),
             _ => Vec::new(),
         };
-        let end = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let end = offsets
+            .position(reader.buffer_position())
+            .map_err(|_| invalid("invalid meta.xml offset"))?;
         match event {
             Event::Start(ref tag) | Event::Empty(ref tag) => {
                 let empty = matches!(event, Event::Empty(_));
@@ -760,9 +761,6 @@ fn plan(
     }
     splices.retain(|(range, bytes)| text.get(range.clone()) != Some(bytes.as_str()));
     splices.sort_by_key(|(range, _)| (range.start, range.end));
-    for (range, _) in &mut splices {
-        *range = range.start + base..range.end + base;
-    }
     Ok(splices)
 }
 
