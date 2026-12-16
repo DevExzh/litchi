@@ -155,7 +155,7 @@ impl Document {
                 use litchi::pages::body::Attachment;
                 let attachments = iwork::pages(file)?
                     .body_attachments()
-                    .map_err(|error| Failure::new(litchi::Code::CorruptFile, error.to_string()))?;
+                    .map_err(iwork::pages_failure)?;
                 Ok(attachments
                     .iter()
                     .filter_map(|(_, item)| match item {
