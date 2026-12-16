@@ -165,10 +165,7 @@ mod pages {
         };
         let mut bytes = Vec::new();
         if let Some(kind) = object {
-            let anchor = TextPosition::from_utf16_index(
-                (offset + usize::from(with_table)).try_into().unwrap(),
-            )
-            .unwrap();
+            let anchor = TextPosition::from_utf16_index(offset + usize::from(with_table)).unwrap();
             let point = Point { x: 20., y: 40. };
             let size = Size {
                 width: 90.,
