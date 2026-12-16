@@ -24,6 +24,14 @@ fn preserve_wire(value: &str) -> Result<Box<str>> {
     Ok(value.into())
 }
 
+/// Text readers still validate the whole deck with the slide parser, but
+/// only need the visible text after each page closes. Transition references
+/// can be resolved later without holding on to the shapes.
+struct PageOutput<'a> {
+    manual_break: char,
+    texts: Option<&'a mut Vec<String>>,
+}
+
 impl Parser {
     pub(super) fn parse_animation_node<R: BufRead>(
         reader: &mut NsReader<R>,
@@ -748,11 +756,13 @@ impl Parser {
         }
     }
 
-    pub(super) fn decode_text(text: &quick_xml::events::BytesText<'_>) -> Result<String> {
+    pub(super) fn decode_text<'a>(
+        text: &'a quick_xml::events::BytesText<'_>,
+    ) -> Result<std::borrow::Cow<'a, str>> {
         let decoded = text
             .xml_content(XmlVersion::Explicit1_0)
             .map_err(|error| Error::InvalidFormat(format!("invalid presentation text: {error}")))?;
-        Ok(decoded.into_owned())
+        Ok(decoded)
     }
 
     pub(super) fn decode_reference(reference: &BytesRef<'_>) -> Result<String> {
@@ -778,14 +788,13 @@ impl Parser {
 
     pub(super) fn parse_transition_style_definitions(xml: &str) -> Result<TransitionStyles> {
         let mut reader = NsReader::from_str(xml);
-        let mut buf = Vec::new();
         let mut result = TransitionStyles::default();
         let mut current: Option<(Option<String>, bool, TransitionStyleDefinition)> = None;
         let mut in_properties = false;
 
         loop {
             let (namespace, event) = reader
-                .read_resolved_event_into(&mut buf)
+                .read_resolved_event()
                 .map_err(|error| Error::InvalidFormat(format!("XML parsing error: {error}")))?;
             match event {
                 Event::Start(ref element)
@@ -886,7 +895,6 @@ impl Parser {
                 | Event::DocType(_)
                 | Event::GeneralRef(_) => {},
             }
-            buf.clear();
         }
         Ok(result)
     }
@@ -910,7 +918,7 @@ impl Parser {
         xml_content: &str,
         styles_xml: Option<&str>,
     ) -> Result<(Vec<Slide>, ToleranceReport)> {
-        Self::parse_slides_with_report_from_reader(xml_content.as_bytes(), styles_xml, '\n')
+        Self::parse_slides_with_report_from_reader(xml_content.as_bytes(), styles_xml, '\n', None)
     }
 
     /// [`Self::parse_slides_with_report`] over a bounded caller-owned reader.
@@ -918,6 +926,7 @@ impl Parser {
         reader: R,
         styles_xml: Option<&str>,
         manual_break: char,
+        texts: Option<&mut Vec<String>>,
     ) -> Result<(Vec<Slide>, ToleranceReport)> {
         let mut tolerance = ToleranceReport::default();
         let slides = Self::parse_pages_with_styles::<false, R>(
@@ -926,7 +935,10 @@ impl Parser {
             0,
             false,
             ShapeContainerScope::DrawPages,
-            manual_break,
+            PageOutput {
+                manual_break,
+                texts,
+            },
             &mut tolerance,
         )?;
         Ok((slides, tolerance))
@@ -936,9 +948,14 @@ impl Parser {
         content: &str,
         styles: Option<&str>,
     ) -> Result<Vec<String>> {
-        let (slides, _) =
-            Self::parse_slides_with_report_from_reader(content.as_bytes(), styles, '\x0b')?;
-        Ok(slides.iter().map(Slide::all_text).collect())
+        let mut texts = Vec::new();
+        Self::parse_slides_with_report_from_reader(
+            content.as_bytes(),
+            styles,
+            '\x0b',
+            Some(&mut texts),
+        )?;
+        Ok(texts)
     }
 
     /// Parse one slide while retaining full-document validation semantics.
@@ -989,7 +1006,10 @@ impl Parser {
             index,
             false,
             ShapeContainerScope::DrawPages,
-            '\n',
+            PageOutput {
+                manual_break: '\n',
+                texts: None,
+            },
             tolerance,
         )?;
         Ok(slides.pop())
@@ -1007,7 +1027,10 @@ impl Parser {
             0,
             true,
             ShapeContainerScope::DrawPages,
-            '\n',
+            PageOutput {
+                manual_break: '\n',
+                texts: None,
+            },
             &mut ToleranceReport::default(),
         )
     }
@@ -1025,7 +1048,10 @@ impl Parser {
             0,
             true,
             ShapeContainerScope::SpreadsheetTables,
-            '\n',
+            PageOutput {
+                manual_break: '\n',
+                texts: None,
+            },
             &mut ToleranceReport::default(),
         )?;
         Ok(tables.into_iter().map(|table| table.shapes).collect())
@@ -1043,15 +1069,19 @@ impl Parser {
         matches!(error, Error::InvalidFormat(message) if message.starts_with("XML parsing error: "))
     }
 
-    pub(super) fn parse_pages_with_styles<const SELECT_ONE: bool, R: BufRead>(
+    fn parse_pages_with_styles<const SELECT_ONE: bool, R: BufRead>(
         reader: R,
         styles_xml: Option<&str>,
         selected_index: usize,
         retain_text_shapes: bool,
         container_scope: ShapeContainerScope,
-        manual_break: char,
+        output: PageOutput<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<Vec<Slide>> {
+        let PageOutput {
+            manual_break,
+            mut texts,
+        } = output;
         let sheet_scope = container_scope == ShapeContainerScope::SpreadsheetTables;
         // Historical pass order: the styles.xml transition-definitions scan
         // completes (or fails) before anything content.xml parsing surfaces.
@@ -1063,6 +1093,13 @@ impl Parser {
         let mut reader = NsReader::from_reader(reader);
         let mut buf = Vec::new();
         let mut slides = Vec::new();
+        let mut push_slide = |slide: Slide| {
+            if let Some(texts) = &mut texts {
+                texts.push(slide.all_text());
+            } else {
+                slides.push(slide);
+            }
+        };
         // Deferred drawing-page transition lookups, one entry per pushed
         // slide, resolved once the fused pass has collected every definition.
         let mut pending_transitions: Vec<Option<String>> = Vec::new();
@@ -1136,7 +1173,7 @@ impl Parser {
                         Element::Page if !sheet_scope => {
                             if in_slide {
                                 if !SELECT_ONE || slide_index == selected_index {
-                                    slides.push(Slide {
+                                    push_slide(Slide {
                                         title: current_slide_title.take(),
                                         text: std::mem::take(&mut current_slide_text),
                                         index: slide_index,
@@ -1625,7 +1662,7 @@ impl Parser {
                             let style_name =
                                 Self::get_attr(&*reader, element, DRAW_NAMESPACE, b"style-name")?;
                             if !SELECT_ONE || slide_index == selected_index {
-                                slides.push(Slide {
+                                push_slide(Slide {
                                     title: None,
                                     text: String::new(),
                                     index: slide_index,
@@ -1849,7 +1886,7 @@ impl Parser {
                                 && spreadsheet_depth
                                     .is_some_and(|depth| element_depth == depth) =>
                         {
-                            slides.push(Slide {
+                            push_slide(Slide {
                                 title: None,
                                 text: String::new(),
                                 index: slide_index,
@@ -2030,7 +2067,7 @@ impl Parser {
                                     ));
                                 }
                                 if !SELECT_ONE || slide_index == selected_index {
-                                    slides.push(Slide {
+                                    push_slide(Slide {
                                         title: current_slide_title.take(),
                                         text: std::mem::take(&mut current_slide_text),
                                         index: slide_index,
@@ -2082,7 +2119,7 @@ impl Parser {
                                 && sheet_table_depth
                                     .is_some_and(|depth| element_depth + 1 == depth) =>
                         {
-                            slides.push(Slide {
+                            push_slide(Slide {
                                 title: None,
                                 text: std::mem::take(&mut current_slide_text),
                                 index: slide_index,

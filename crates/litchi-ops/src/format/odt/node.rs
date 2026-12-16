@@ -68,6 +68,7 @@ impl Address {
         }
     }
 
+    #[inline]
     pub(crate) fn with(&self, step: Step) -> Self {
         match self {
             Self::Inline { len, steps } if usize::from(*len) < INLINE_STEPS => {
@@ -78,13 +79,17 @@ impl Address {
                     steps,
                 }
             },
-            _ => {
-                let mut all = Vec::with_capacity(self.steps().len() + 1);
-                all.extend_from_slice(self.steps());
-                all.push(step);
-                Self::Heap(all.into())
-            },
+            _ => self.extended(step),
         }
+    }
+
+    // Keep the allocation path out of the per-child inline address copy.
+    #[cold]
+    fn extended(&self, step: Step) -> Self {
+        let mut all = Vec::with_capacity(self.steps().len() + 1);
+        all.extend_from_slice(self.steps());
+        all.push(step);
+        Self::Heap(all.into())
     }
 }
 
@@ -349,6 +354,13 @@ impl<'f> Project<'f> for Node<'f> {
             return Ok(style.display_name().map(Preview::Text));
         }
         Ok(Node::text(self)?.map(Preview::Prefix))
+    }
+
+    fn preview_with_text<'n>(&'n self, text: Option<&'n str>) -> Result<Option<Preview<'n>>> {
+        if matches!(self.target, Target::Style(_)) {
+            return self.preview();
+        }
+        Ok(text.map(|s| Preview::Prefix(Cow::Borrowed(s))))
     }
 
     fn style(&self) -> Result<Option<Cow<'_, str>>> {

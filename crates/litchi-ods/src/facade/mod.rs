@@ -188,18 +188,9 @@ impl Workbook {
         let (settings, outputs) =
             crate::open_parse::OpenParse::run(package.content_xml(), xml_limits)?.finish()?;
         let definitions = outputs.definitions;
-        let mut sheets = outputs.sheets;
+        let sheets = outputs.sheets;
         let mut tolerance = package.tolerance_report().clone();
         tolerance.append(&outputs.tolerance);
-        // `OpenParse` owns the fused worksheet pass, while table title and
-        // description are deliberately applied in the small metadata pass
-        // shared with the source-backed facade.  Keep this post-pass here so
-        // ordinary and source-backed opens expose the same Sheet metadata.
-        crate::worksheet::codec::apply_table_metadata(
-            package.content_xml(),
-            &mut sheets,
-            xml_limits,
-        )?;
         let metadata = package.metadata_snapshot()?;
         Ok(Self {
             inner: Arc::new(State {

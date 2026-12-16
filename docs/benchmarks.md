@@ -97,6 +97,29 @@ RTF. PPT converts to PPTX. Use the Criterion filter
 cargo bench -p litchi --features conversion,markdown --bench large_ole
 ```
 
+Compare packaged and flat OpenDocument reads at 1,000 and 10,000 numeric
+cells, text boxes or paragraphs. The generator creates ten cells per row and
+twenty text boxes per slide. The suite measures a fresh open alone or followed
+by text extraction, Markdown, metadata, a full query or an unchanged save.
+The `query_json` case serializes all matched node views into a JSON array.
+Additional ODS and FODS inputs end prematurely or contain a misplaced body
+after 120,000 cells.
+
+On styled ODT and FODT paragraphs, `filter_align`, `filter_bold` and
+`filter_text` visit every match on an already opened document.
+`filter_align_bold` combines paragraph and character formatting, while
+`filter_bold_italic` checks two character properties. Each filter matches
+half the paragraphs. The corresponding `_cold` cases include opening the file.
+The `first` case reads the first visible formatting entry of every paragraph.
+The `all` case exhausts each paragraph’s public format iterator.
+Use a Criterion filter such as `-- large/fodt/filter_align_bold`,
+`-- large/odt/all` or
+`-- large/ods/truncated` to select a workload.
+
+```sh
+cargo bench -p litchi --features ods,odp,odt,markdown --bench large_odf
+```
+
 Run the multi-sheet XLSX sweep at 10,000, 100,000 and 1,000,000 numeric cells.
 The suite generates compressed packages during setup. It measures open, reading
 every cell, cold and warm single edits, edits at different rows, 100 chained
