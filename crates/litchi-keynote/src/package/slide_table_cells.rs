@@ -31,6 +31,7 @@ use litchi_numbers_wire::formula_render::{
     FormulaCategoryId, FormulaEventRenderBudget, FormulaTablePrefix, ReferenceResolver,
 };
 use litchi_numbers_wire::table_cells::{self as wire_cells, CellValueSink, TableCellReadBudget};
+use litchi_numbers_wire::table_data_list;
 use litchi_numbers_wire::table_sidecars::{
     self as sidecars, CellSidecarResolver, SidecarAllocation, SidecarIssue, SidecarKind,
     SidecarReadBudget, SidecarReference, SidecarTables,
@@ -38,8 +39,8 @@ use litchi_numbers_wire::table_sidecars::{
 use std::mem::size_of;
 use thiserror::Error as ThisError;
 
-use super::Package;
 use super::slide_table_core as core;
+use super::{Package, STORAGE_MESSAGE_TYPE};
 use crate::{SlideSelector, slide::table::TableSelector};
 
 /// One source-backed model/DataStore selection owned by a focused Keynote
@@ -211,27 +212,6 @@ fn table_storage<'a>(
         tiles: routes.values,
         limits,
     })
-}
-
-/// Resolve one selected object to borrowed native messages.
-///
-/// The object index is authoritative and the identity check was completed for
-/// every selected tile during admission, so this hot path performs only the
-/// logarithmic lookup and exact object check. No object or message is cloned.
-pub(crate) fn resolve_messages<'source>(
-    package: &'source Package,
-    object_id: u64,
-    budget: &mut core::Budget,
-) -> core::Result<Option<NativeMessages<'source>>> {
-    if object_id == 0 {
-        return Err(core::Error::InvalidSource);
-    }
-    let location = core::locate_object(package, object_id)?;
-    let object = core::object_at(package, &location)?;
-    budget.payload_messages(object.messages.len())?;
-    Ok(Some(NativeMessages {
-        messages: object.messages.as_slice(),
-    }))
 }
 
 #[derive(Default)]
@@ -444,6 +424,7 @@ const ANNOTATION_AUTHOR_MESSAGE_KIND: u32 = 212;
 struct ReadBudget<'package> {
     package: &'package Package,
     budget: core::Budget,
+    selected_messages: HashMap<(u64, u32), &'package [RawMessage]>,
     materialized_cells: usize,
     output_bytes: usize,
 }
@@ -453,9 +434,56 @@ impl<'package> ReadBudget<'package> {
         Ok(Self {
             package,
             budget: core::Budget::new(package).map_err(map_core_error)?,
+            selected_messages: HashMap::new(),
             materialized_cells: 0,
             output_bytes: 0,
         })
+    }
+
+    // Repeated cells can name one rich-text value, comment or author.
+    // Index the selected message of multi-message objects once by role.
+    // The source payload and all per-cell budget checks remain unchanged.
+    fn messages(&mut self, id: u64, kind: u32) -> Result<NativeMessages<'package>, Error> {
+        let object = self
+            .package
+            .object(id)
+            .filter(|_| id != 0)
+            .ok_or(Error::InvalidSource)?;
+        let all = object.messages.as_slice();
+        self.budget
+            .payload_messages(all.len())
+            .map_err(map_core_error)?;
+        if all.len() <= 1 {
+            return Ok(NativeMessages { messages: all });
+        }
+        if let Some(&messages) = self.selected_messages.get(&(id, kind)) {
+            return Ok(NativeMessages { messages });
+        }
+        let mut matching = all.iter().filter(|m| {
+            m.type_ == kind
+                || match kind {
+                    table_data_list::TABLE_DATA_LIST_MESSAGE_KIND => {
+                        m.type_ == table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND
+                    },
+                    STORAGE_MESSAGE_TYPE => m.type_ == RICH_TEXT_STORAGE_MESSAGE_KINDS[1],
+                    _ => false,
+                }
+        });
+        let messages = match matching.next() {
+            None => &[][..],
+            Some(message) if matching.next().is_none() => std::slice::from_ref(message),
+            // Preserve the specific duplicate error from the shared reader.
+            Some(_) => return Ok(NativeMessages { messages: all }),
+        };
+        self.budget.allocations(1).map_err(map_core_error)?;
+        self.budget
+            .retained(size_of::<((u64, u32), &[RawMessage])>())
+            .map_err(map_core_error)?;
+        self.selected_messages
+            .try_reserve(1)
+            .map_err(|_| Error::Allocation { amount: 1 })?;
+        self.selected_messages.insert((id, kind), messages);
+        Ok(NativeMessages { messages })
     }
 
     fn limits(&self) -> Result<WireLimits, Error> {
@@ -1226,7 +1254,6 @@ fn read_formula_categories(
 }
 
 fn read_sidecars(
-    package: &Package,
     data_store: storage::DataStoreSnapshot<'_>,
     budget: &mut ReadBudget<'_>,
 ) -> Result<SidecarTables, Error> {
@@ -1239,7 +1266,7 @@ fn read_sidecars(
         ),
     ];
     for (kind, identifier) in required {
-        let list = read_one_sidecar(package, kind, identifier, budget)?;
+        let list = read_one_sidecar(kind, identifier, budget)?;
         tables
             .insert(list)
             .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
@@ -1252,7 +1279,7 @@ fn read_sidecars(
         let Some(reference) = reference else {
             continue;
         };
-        let list = read_one_sidecar(package, kind, reference.identifier(), budget)?;
+        let list = read_one_sidecar(kind, reference.identifier(), budget)?;
         tables
             .insert(list)
             .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
@@ -1261,26 +1288,22 @@ fn read_sidecars(
 }
 
 fn read_one_sidecar(
-    package: &Package,
     kind: SidecarKind,
     identifier: u64,
     budget: &mut ReadBudget<'_>,
 ) -> Result<sidecars::SidecarList, Error> {
-    let Some(root) =
-        resolve_messages(package, identifier, &mut budget.budget).map_err(map_core_error)?
-    else {
-        return Err(SidecarReadBudget::map_issue(
-            budget,
-            SidecarIssue::MissingPayload { kind },
-        ));
-    };
+    let root = budget.messages(identifier, table_data_list::TABLE_DATA_LIST_MESSAGE_KIND)?;
     sidecars::read_sidecar_list(
         kind,
         identifier,
         root,
         |segment_id, sidecar_budget| {
-            resolve_messages(package, segment_id, &mut sidecar_budget.budget)
-                .map_err(map_core_error)
+            sidecar_budget
+                .messages(
+                    segment_id,
+                    table_data_list::TABLE_DATA_LIST_SEGMENT_MESSAGE_KIND,
+                )
+                .map(Some)
         },
         budget,
     )
@@ -1404,13 +1427,7 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
         reference: SidecarReference,
         kind: u32,
     ) -> Result<&'package [u8], Error> {
-        let messages = resolve_messages(
-            self.budget.package,
-            reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
+        let messages = self.budget.messages(reference.identifier(), kind)?;
         Self::canonical_message(messages, kind)
     }
 
@@ -1473,13 +1490,10 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
     }
 
     fn read_reply(&mut self, reference: SidecarReference) -> Result<CommentReply, Error> {
-        let messages = resolve_messages(
-            self.budget.package,
+        let messages = self.budget.messages(
             reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
+            sidecars::COMMENT_STORAGE_MESSAGE_KIND,
+        )?;
         let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
         let (text, timestamp, author_reference, replies, _storage_uuid) = storage.into_parts();
         if !replies.is_empty() {
@@ -1507,13 +1521,9 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
         )?;
         let storage_reference =
             SidecarReference::new(storage_identifier).ok_or(Error::InvalidSource)?;
-        let messages = resolve_messages(
-            self.budget.package,
-            storage_reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
+        let messages = self
+            .budget
+            .messages(storage_reference.identifier(), STORAGE_MESSAGE_TYPE)?;
         let storage_payload =
             Self::canonical_message_kinds(messages, &RICH_TEXT_STORAGE_MESSAGE_KINDS)?;
         self.budget
@@ -1560,13 +1570,10 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
     }
 
     fn comment(&mut self, reference: SidecarReference) -> Result<Comment, Self::Error> {
-        let messages = resolve_messages(
-            self.budget.package,
+        let messages = self.budget.messages(
             reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
+            sidecars::COMMENT_STORAGE_MESSAGE_KIND,
+        )?;
         let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
         let (text, timestamp, author_reference, reply_references, _storage_uuid) =
             storage.into_parts();
@@ -1707,7 +1714,7 @@ impl Package {
         budget: &mut ReadBudget<'_>,
         formula_names: &mut Option<FormulaNameResolver>,
     ) -> Result<TableRead, Error> {
-        let sidecars = read_sidecars(self, selected.data_store(), budget)?;
+        let sidecars = read_sidecars(selected.data_store(), budget)?;
         if formula_names.is_none()
             && sidecars
                 .list(SidecarKind::Formulas)
@@ -1724,8 +1731,9 @@ impl Package {
             KeynoteCellSink::new(table_name, dimensions, &sidecars, formula_names.as_ref());
         selected.read_into(
             |object_id, cell_budget| {
-                resolve_messages(cell_budget.package, object_id, &mut cell_budget.budget)
-                    .map_err(map_core_error)
+                cell_budget
+                    .messages(object_id, wire_cells::TILE_MESSAGE_KIND)
+                    .map(Some)
             },
             budget,
             &mut sink,
@@ -2246,7 +2254,6 @@ mod tests {
         )
         .expect("selected native table");
         let formulas = read_one_sidecar(
-            &package,
             SidecarKind::Formulas,
             selected.data_store().formula_table().identifier(),
             &mut budget,

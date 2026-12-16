@@ -198,9 +198,18 @@ pub(super) fn read_slide(
         return Err(StructureError::Unexpected("duplicate owned drawable").into());
     }
     let mut text_bytes = 0_usize;
-    let mut items = Vec::with_capacity(owned.len());
+    let mut items: Vec<Item> = Vec::with_capacity(owned.len());
+    let mut first_use = std::collections::HashMap::<u64, usize>::new();
     for identifier in owned {
-        let item = read_item(source, identifier, wire)?;
+        let mut item = read_item(source, identifier, wire)?;
+        if let Some(storage) = item.storage {
+            item.text = if let Some(&position) = first_use.get(&storage) {
+                items[position].text.clone()
+            } else {
+                first_use.insert(storage, items.len());
+                Some(storage_text(source, storage, wire)?)
+            };
+        }
         text_bytes = text_bytes.saturating_add(item.text.as_ref().map_or(0, String::len));
         if text_bytes > limits.max_text_bytes {
             return Err(ReadFailure::TextBytes {
@@ -264,9 +273,6 @@ fn read_item(
         },
         None => None,
     };
-    let text = storage
-        .map(|storage| storage_text(source, storage, wire))
-        .transpose()?;
     let kind = classify(message_type, payload, shape.as_deref(), wire)?;
     let name = match &shape {
         Some(shape) => user_defined_name(shape, wire)?,
@@ -279,7 +285,7 @@ fn read_item(
         message_type,
         geometry,
         storage,
-        text,
+        text: None,
         name,
         locked,
     })
