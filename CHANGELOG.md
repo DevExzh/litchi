@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - DOCX tables support width, indent, cell spacing, row and column band sizes, caption and description edits. Cells support text direction edits.
-  Table dimensions preserve exact units. DOCX dumps warn when a caption or description would exceed the XML attribute limit on replay.
+  Table edits correct rounded measurements and accept trailing zeros in percentages. Dumps warn and skip captions or descriptions that exceed the XML attribute limit on replay.
 - Binary Word (DOC) supports alignment, indents, spacing, keep options and page breaks before ordinary body paragraphs with one text piece and a private formatting run.
   DOC dumps carry custom and inherited fonts in the optional `docFonts` field. Dumps reject missing font records. Replay preserves inherited script fonts and accepts per-script font assignments alongside paragraph styles and character formatting. Atomic replay batches paragraph inserts with their formatting and reports invalid fonts at the originating command. JSON batches reject fractional twips. Style overrides respect the requested underline, and paragraph and character edits keep the document size current for later edits.
 - PowerPoint 4.0 and 95 readers expose master text, placeholders and basic character formatting. They read symbol fonts and multilingual text, preserve multibyte characters across compatible runs and reject malformed runs. Windows font character sets take precedence over the document code page when they specify a script. Markdown includes speaker notes, PPTX preserves font runs and uses less memory for small exports, and ODP carries slide and notes text.
