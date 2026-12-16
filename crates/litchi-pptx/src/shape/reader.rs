@@ -773,6 +773,12 @@ impl<'a> Scanner<'a> {
             ));
         }
         *text_usage = self.retained_text;
+        // A dense tree reserves records for the markup after its first
+        // shapes; markup that holds no shapes leaves that space unused, and
+        // a retained scene is charged for its capacity.
+        if self.records.capacity() > self.records.len().saturating_mul(2) {
+            self.records.shrink_to_fit();
+        }
         Ok((self.records, self.strings, self.tolerance))
     }
 
@@ -1475,15 +1481,19 @@ impl<'a> Scanner<'a> {
                 maximum: self.limits.shapes,
             });
         }
-        // A tree that has reached this many shapes is dense: the rest of the
-        // part bounds its remaining records, as a shape takes well over
+        // A tree that has reached this many shapes is dense: the shapes so
+        // far give the density of the rest of the part, and the rest bounds
+        // its remaining records, as a shape takes well over
         // `MIN_SHAPE_BYTES` of markup. Reserving them at once spares the
         // copies of a doubling record array, which leave the allocator
         // holding every smaller array, while a sparse tree reserves nothing.
         const DENSE_SHAPES: usize = 64;
         const MIN_SHAPE_BYTES: usize = 128;
         let reserved = if self.records.len() == DENSE_SHAPES {
-            let rest = (self.xml.len().saturating_sub(start) / MIN_SHAPE_BYTES)
+            let remaining = self.xml.len().saturating_sub(start);
+            let observed = remaining.saturating_mul(DENSE_SHAPES) / start.max(1);
+            let rest = (remaining / MIN_SHAPE_BYTES)
+                .min(observed.saturating_add(DENSE_SHAPES))
                 .min(self.limits.shapes - self.records.len())
                 .max(1);
             self.records.try_reserve_exact(rest)

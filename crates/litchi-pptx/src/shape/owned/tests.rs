@@ -192,4 +192,14 @@ fn a_sparse_tree_reserves_no_records_for_its_markup_and_a_dense_one_reserves_onc
     assert_eq!(dense.len(), 500);
     let capacity = dense.data.records.capacity();
     assert!((500..=1000).contains(&capacity), "{capacity}");
+    // Markup after the shapes that holds none leaves no reserved records in
+    // the scene, so its retained size, which caching charges, stays small.
+    for count in [64, 65, 200] {
+        let shapes: String = (0..count).map(|i| shape(&format!("s{i}"))).collect();
+        let trailing = format!("{shapes}<!--{}-->", "c".repeat(8 * 1024 * 1024));
+        let scene = Scene::read(tree(&trailing), Limits::DEFAULT).unwrap();
+        assert_eq!(scene.len(), count);
+        let capacity = scene.data.records.capacity();
+        assert!(capacity <= 2 * count, "{count}: {capacity}");
+    }
 }
