@@ -547,7 +547,12 @@ impl<'a> Reader<'a, '_, '_> {
             .next()
             .copied();
         let instances = &mut self.doc.numbering.instances;
-        let last = self.last_instance.get(&definition).copied();
+        // A note can interrupt a numbered body paragraph without displacing
+        // its native instance. Only another list in the same story can do so.
+        let note = self.target == FileFormat::Docx
+            && matches!(self.story, Story::Footnote | Story::Endnote);
+        let last_instances = &mut self.last_instance[usize::from(note)];
+        let last = last_instances.get(&definition).copied();
         // Writer can join two w:num records with one abstractNum. Never
         // resume a displaced instance without seeding its current counters.
         let instance = if let Some(id) = current
@@ -560,8 +565,6 @@ impl<'a> Reader<'a, '_, '_> {
         {
             id
         } else {
-            let note = self.target == FileFormat::Docx
-                && matches!(self.story, Story::Footnote | Story::Endnote);
             let mut start_overrides = Vec::new();
             for (i, l) in levels.iter().take(at + 1).enumerate() {
                 let v = state.counters.value(i + 1).unwrap_or(l.start);
@@ -582,8 +585,7 @@ impl<'a> Reader<'a, '_, '_> {
                 start_overrides,
             });
             let id = instances.len() - 1;
-            self.budget
-                .insert(&mut self.last_instance, definition, id)?;
+            self.budget.insert(last_instances, definition, id)?;
             id
         };
         state.instances[at] = Some(instance);

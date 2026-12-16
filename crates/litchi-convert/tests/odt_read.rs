@@ -1025,3 +1025,33 @@ fn an_anonymous_note_cannot_reset_a_body_list_that_resumed_its_identity() {
         }
     }
 }
+
+#[test]
+fn inline_note_lists_do_not_displace_a_live_body_instance() {
+    use litchi_docx::compose::Block;
+    let items = r#"<text:p>Heading</text:p><text:list text:style-name="L"><text:list-item><text:p>Alpha</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list>"#;
+    for kind in ["footnote", "endnote"] {
+        let mut body = numbered_note(kind, 0, items);
+        for i in 1..=128 {
+            let note = numbered_note(kind, i, items);
+            body.push_str(&format!(r#"<text:list text:style-name="L" text:continue-numbering="true"><text:list-item>{note}</text:list-item><text:list-item><text:p>Tail</text:p></text:list-item></text:list>"#));
+        }
+        body.push_str(r#"<text:list text:style-name="L" text:continue-numbering="true"><text:list-item><text:p>Last</text:p></text:list-item></text:list>"#);
+        let (doc, _) = litchi_docx::compose::read(&numbered_xml(DECIMAL, &body)).unwrap();
+        assert_eq!(doc.numbering.definitions.len(), 1);
+        assert_eq!(doc.numbering.instances.len(), 2 * 128 + 2);
+        let ids = doc
+            .body
+            .iter()
+            .filter_map(|block| match block {
+                Block::Paragraph(p) => p.props.numbering?.instance,
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ids.len(), 2 * 128 + 1);
+        for (i, pair) in ids.chunks_exact(2).enumerate() {
+            assert_eq!(pair[0], pair[1]);
+            assert_ne!(pair[1], ids[i * 2 + 2]);
+        }
+    }
+}
