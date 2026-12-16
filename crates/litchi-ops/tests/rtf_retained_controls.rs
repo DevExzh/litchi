@@ -1186,3 +1186,55 @@ fn physical_line_breaks_do_not_separate_an_appended_tip_from_its_address() {
         }
     }
 }
+
+#[test]
+fn displayed_object_and_metadata_breaks_require_isolation() {
+    let object = r"{\object\objemb{\*\objdata 00}{\result A\sect B}}";
+    for (wrapper, blocked) in [
+        ("@", true),
+        (r"{\field{\*\fldinst DATE}{\fldrslt @}}", true),
+        (r"{\upr{ANSI}{\*\ud @}}", true),
+        (r"{\upr{A{\*\ud @}}{\*\ud B}}", true),
+        (r"{\info{\*\company A\sect B}}", true),
+        (r"{\info{\*\title A\sect B}}", true),
+        (r"{\upr{@}{\*\ud safe}}", false),
+        (r"{\*\vendor @}", false),
+        (
+            r"{\object\objemb{\*\objdata 00}{\result A{\*\vendor\sect}B}}",
+            false,
+        ),
+    ] {
+        let story = wrapper.replace('@', object);
+        let input = format!(
+            r"{{\rtf1\ansi\sectd\cols2\pard A{story} Last\par\sect\sectd\cols4\pard Control\par}}"
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let result = file.set(
+            SECTION,
+            Props::new().with(Key::wire("columns.separator"), true),
+        );
+        if blocked {
+            assert_eq!(
+                result.unwrap_err().code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{story}"
+            );
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        } else {
+            let after = result.unwrap();
+            check(&after, SECTION, "columns.separator", "true");
+            assert!(
+                std::str::from_utf8(&after.to_bytes().unwrap())
+                    .unwrap()
+                    .contains(&story)
+            );
+        }
+        let next = file
+            .set("/section[2]", Props::new().with(Key::wire("columns"), 5))
+            .unwrap();
+        assert_eq!(
+            next.to_bytes().unwrap(),
+            input.replace(r"\cols4", r"\cols5").as_bytes()
+        );
+    }
+}

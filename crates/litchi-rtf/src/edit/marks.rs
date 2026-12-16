@@ -1155,6 +1155,7 @@ struct SectionControl<'s> {
 enum SectionScope {
     Body,
     Field,
+    Object,
     Displayed,
     // Not a source of section properties or body ordinals. Writer can
     // nevertheless honor a bare section break in an ANSI fallback.
@@ -1163,38 +1164,76 @@ enum SectionScope {
 }
 
 impl SectionScope {
-    fn child(self, after: &[u8]) -> Self {
-        let after = after.trim_ascii_start();
-        match self {
-            Self::Separate => Self::Separate,
-            Self::Field => {
-                let word = after.strip_prefix(br"\*").unwrap_or(after);
-                if control_name(word) == b"fldrslt" {
-                    Self::Displayed
-                } else {
-                    Self::Separate
-                }
-            },
-            // A ud nested in an ANSI fallback resumes displayed content,
-            // including fields and alternates below it.
-            Self::Fallback
-                if after
-                    .strip_prefix(br"\*")
-                    .is_some_and(|word| control_name(word.trim_ascii_start()) == b"ud") =>
+    fn child(self, group: &Group) -> Self {
+        use SectionScope::{Body, Displayed, Fallback, Field, Object, Separate};
+        let word = group.word.as_slice();
+        if self == Separate || group.skipped_on_import() {
+            return Separate;
+        }
+        if matches!(
+            word,
+            b"header"
+                | b"headerl"
+                | b"headerr"
+                | b"headerf"
+                | b"footer"
+                | b"footerl"
+                | b"footerr"
+                | b"footerf"
+                | b"footnote"
+                | b"annotation"
+                | b"shp"
+                | b"shpgrp"
+                | b"shptxt"
+                | b"dptxbxtext"
+        ) {
+            return Separate;
+        }
+        if self == Fallback {
+            // A ud inside the ANSI representation can reactivate a
+            // displayed story. Ordinary embedded objects there are skipped.
+            return match word {
+                b"ud" if group.starred => Displayed,
+                b"upr" | b"field" | b"object" => Separate,
+                _ => Fallback,
+            };
+        }
+        match (self, word) {
+            (Object, b"result") | (Field, b"fldrslt") => Displayed,
+            (_, b"field") => Field,
+            (_, b"object") => Object,
+            // Writer can also honor breaks in known destinations such
+            // as info and its starred children. Never count these as
+            // native ordinals or use them as section definitions.
+            (Body, _)
+                if group.starred
+                    || matches!(
+                        word,
+                        b"info"
+                            | b"pict"
+                            | b"fonttbl"
+                            | b"colortbl"
+                            | b"stylesheet"
+                            | b"revtbl"
+                            | b"listtable"
+                            | b"listoverridetable"
+                            | b"fldinst"
+                            | b"fldrslt"
+                            | b"shppict"
+                            | b"nonshppict"
+                            | b"txe"
+                            | b"xe"
+                            | b"tc"
+                            | b"bkmkstart"
+                            | b"bkmkend"
+                            | b"do"
+                            | b"result"
+                            | b"filetbl"
+                    ) =>
             {
-                Self::Displayed
+                Displayed
             },
-            Self::Fallback => match control_name(after) {
-                b"upr" | b"shprslt" | b"dptxbxtext" => Self::Separate,
-                _ if super::producer_paragraphs::opens_destination(after) => Self::Separate,
-                _ => Self::Fallback,
-            },
-            Self::Body | Self::Displayed => match control_name(after) {
-                b"field" => Self::Field,
-                b"shprslt" | b"dptxbxtext" => Self::Separate,
-                _ if super::producer_paragraphs::opens_destination(after) => Self::Separate,
-                _ => self,
-            },
+            _ => self,
         }
     }
 }
@@ -1210,6 +1249,7 @@ impl<'s> SectionSource<'s> {
     fn collect(source: &Source<'s>) -> Self {
         let bytes = source.bytes();
         let mut destinations = Vec::new();
+        let mut groups = source.groups.iter();
         let mut out = Self::default();
         for (index, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
             let (parent, alternate) = destinations
@@ -1218,38 +1258,29 @@ impl<'s> SectionSource<'s> {
                 .unwrap_or((SectionScope::Body, false));
             match token {
                 Token::OpenBrace => {
-                    let after = bytes.get(span.end..).unwrap_or_default().trim_ascii_start();
-                    // In an upr representation the first group is the ANSI
-                    // fallback. The starred ud group resumes the enclosing
-                    // story, even when that story is a nested field result.
-                    let unicode = after
-                        .strip_prefix(br"\*")
-                        .is_some_and(|word| control_name(word.trim_ascii_start()) == b"ud");
+                    // Source records exactly one group per opening brace.
+                    let Some(group) = groups.next() else { break };
+                    let unicode = group.starred && group.word == b"ud";
                     let fallback = matches!(
                         source.tokens.get(index.wrapping_sub(1)),
                         Some(Token::Control(ControlWord::UnicodeAlternate))
                     );
-                    let scope = if alternate
-                        && fallback
-                        && matches!(parent, SectionScope::Body | SectionScope::Displayed)
-                    {
-                        SectionScope::Fallback.child(after)
-                    } else if alternate && (fallback || !unicode) {
+                    let scope = if alternate && fallback && parent != SectionScope::Separate {
+                        SectionScope::Fallback.child(group)
+                    } else if alternate && !unicode {
                         SectionScope::Separate
-                    } else if unicode && (alternate || parent == SectionScope::Displayed) {
-                        // Writer also displays a standalone ud group inside
-                        // a result even if the producer omitted its upr.
+                    } else if alternate && unicode {
                         parent
                     } else {
-                        parent.child(after)
+                        parent.child(group)
                     };
-                    destinations.push((scope, control_name(after) == b"upr"));
+                    destinations.push((scope, group.word == b"upr"));
                 },
                 Token::CloseBrace => {
                     destinations.pop();
                 },
                 Token::Control(ControlWord::Section)
-                    if matches!(parent, SectionScope::Displayed | SectionScope::Fallback) =>
+                    if !matches!(parent, SectionScope::Separate | SectionScope::Body) =>
                 {
                     out.unprojected_breaks.push(span.start);
                 },
@@ -1555,7 +1586,7 @@ fn section_region<'a, 's>(
         .unwrap_or(usize::MAX);
     if unprojected_break < end {
         return Err(Error::unsupported_source(
-            "an RTF field result or alternate can split this section",
+            "a displayed RTF destination can split this section",
         ));
     }
     let first = layout
