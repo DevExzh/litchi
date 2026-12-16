@@ -550,8 +550,16 @@ fn cell_value(
             Some(Value::Bool(*value)),
             Some(if *value { "TRUE" } else { "FALSE" }.to_owned()),
         ),
-        CellValue::Date(seconds) => number_value("date", seconds.get()),
-        CellValue::Duration(seconds) => number_value("duration", seconds.get()),
+        CellValue::Date(seconds) => (
+            "date",
+            Value::number(seconds.get()),
+            Some(cell.display_value().to_string()),
+        ),
+        CellValue::Duration(seconds) => (
+            "duration",
+            Value::number(seconds.get()),
+            Some(cell.display_value().to_string()),
+        ),
         CellValue::Formula(_) => ("formula", None, Some(cell.display_value().to_string())),
         CellValue::Error(error) => (
             "error",

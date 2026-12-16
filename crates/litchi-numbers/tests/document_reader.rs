@@ -88,7 +88,7 @@ fn empty_cached_text_suppresses_the_expression_but_a_missing_cache_keeps_it() ->
     let mut sheet = SheetBuilder::new("Summary", 0);
     assert!(sheet.push_table(table.finish()?).is_ok());
     let book = Workbook::from_sheets(vec![sheet.finish()])?;
-    let expected = "Summary\nResults\nfalse\n120\n90\n=A2";
+    let expected = "Summary\nResults\nfalse\n2001-01-01 00:02:00\n1m 30s\n=A2";
     assert_eq!(book.plain_text()?, expected);
     assert_eq!(book.text_len(), expected.len());
     Ok(())
@@ -753,7 +753,8 @@ fn zip_input_limit_is_exact_across_path_borrowed_and_shared_sources() -> TestRes
 #[test]
 fn semantic_text_is_deterministic_and_excludes_empty_values_and_headers() -> TestResult {
     let document = semantic_document()?;
-    let expected = "Summary\nTypes\nalpha\n=SUM(A1,2)\n42.5\ntrue\n12.25\n-3.5\nERROR: bad";
+    let expected =
+        "Summary\nTypes\nalpha\n=SUM(A1,2)\n42.5\ntrue\n2001-01-01 00:00:12.250\n-3.5s\nERROR: bad";
     let text = document.plain_text()?;
     assert_eq!(text, expected);
     assert_eq!(document.text_len(), expected.len());

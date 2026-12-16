@@ -155,14 +155,18 @@ pub struct Cell {
 
 /// An unquoted cell display, borrowing any stored text.
 ///
-/// Numbers use their raw scalar spelling. Dates and durations are in seconds.
-/// This projection does not recalculate formulas or apply style formats.
+/// Dates use calendar components and durations use hours, minutes and
+/// seconds. This projection does not recalculate formulas or apply styles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CellText<'a> {
     /// Literal text, including Boolean spellings and the empty string.
     Text(&'a str),
-    /// Numeric, date or duration scalar.
+    /// Numeric scalar.
     Number(FiniteF64),
+    /// An Apple reference date, stored in seconds since 2001-01-01.
+    Date(FiniteF64),
+    /// Elapsed seconds, independent of any time zone.
+    Duration(FiniteF64),
     /// Error message, displayed with an error prefix.
     Error(&'a str),
 }
@@ -172,9 +176,50 @@ impl fmt::Display for CellText<'_> {
         match self {
             Self::Text(text) => formatter.write_str(text),
             Self::Number(value) => write!(formatter, "{}", value.get()),
+            Self::Date(value) => {
+                let Some(date) = calendar_date(value.get()) else {
+                    return write!(formatter, "{}s", value.get());
+                };
+                if date.time() == chrono::NaiveTime::MIN {
+                    write!(formatter, "{}", date.date())
+                } else {
+                    write!(formatter, "{date}")
+                }
+            },
+            Self::Duration(value) => write_duration(formatter, value.get()),
             Self::Error(message) => write!(formatter, "ERROR: {message}"),
         }
     }
+}
+
+fn calendar_date(seconds: f64) -> Option<chrono::NaiveDateTime> {
+    use super::cell::value::APPLE_EPOCH_UNIX_OFFSET_SECONDS;
+
+    // Add the offset to whole seconds only. Adding it to the float first
+    // loses precision near the reference date, including for negative dates.
+    let whole = (seconds as i64).checked_add(APPLE_EPOCH_UNIX_OFFSET_SECONDS as i64)?;
+    let nanos = (seconds.fract() * 1e9).round() as i64;
+    chrono::DateTime::from_timestamp(whole, 0)?
+        .naive_utc()
+        .checked_add_signed(chrono::TimeDelta::nanoseconds(nanos))
+}
+
+fn write_duration(out: &mut fmt::Formatter<'_>, seconds: f64) -> fmt::Result {
+    let Ok(elapsed) = std::time::Duration::try_from_secs_f64(seconds.abs()) else {
+        return write!(out, "{seconds}s");
+    };
+    if seconds.is_sign_negative() && !elapsed.is_zero() {
+        out.write_str("-")?;
+    }
+    let whole = elapsed.as_secs();
+    if whole >= 3600 {
+        write!(out, "{}h ", whole / 3600)?;
+    }
+    if whole >= 60 {
+        write!(out, "{}m ", whole / 60 % 60)?;
+    }
+    let nanos = (whole % 60) * 1_000_000_000 + u64::from(elapsed.subsec_nanos());
+    write!(out, "{}s", nanos as f64 / 1e9)
 }
 
 impl Cell {
@@ -251,17 +296,17 @@ impl Cell {
         match &self.value {
             Value::Empty => CellText::Text(""),
             Value::Text(text) => CellText::Text(text),
-            Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
-                CellText::Number(*value)
-            },
+            Value::Number(value) => CellText::Number(*value),
+            Value::Date(value) => CellText::Date(*value),
+            Value::Duration(value) => CellText::Duration(*value),
             Value::Boolean(value) => CellText::Text(if *value { "true" } else { "false" }),
             Value::Error(message) => CellText::Error(message),
             Value::Formula(expression) => match &self.formula_cache {
                 None => CellText::Text(expression),
                 Some(Cache::Text(text)) => CellText::Text(text),
-                Some(Cache::Number(value) | Cache::Date(value) | Cache::Duration(value)) => {
-                    CellText::Number(*value)
-                },
+                Some(Cache::Number(value)) => CellText::Number(*value),
+                Some(Cache::Date(value)) => CellText::Date(*value),
+                Some(Cache::Duration(value)) => CellText::Duration(*value),
                 Some(Cache::Boolean(value)) => {
                     CellText::Text(if *value { "true" } else { "false" })
                 },
@@ -1270,6 +1315,32 @@ mod tests {
             "=A2"
         );
         assert_eq!(date_text(f64::MAX), f64::MAX.to_string());
+    }
+
+    #[test]
+    fn date_and_duration_text_preserve_signs_and_subseconds() {
+        for (seconds, expected) in [
+            (0.0, "2001-01-01"),
+            (-86_400.0, "2000-12-31"),
+            (-0.25, "2000-12-31 23:59:59.750"),
+            (0.000_000_001, "2001-01-01 00:00:00.000000001"),
+        ] {
+            let cell = Cell::new(At::new(0, 0), Value::date(seconds).unwrap());
+            assert_eq!(cell.display_value().to_string(), expected);
+        }
+        for (seconds, expected) in [
+            (0.0, "0s"),
+            (-62.5, "-1m 2.5s"),
+            (3_661.1, "1h 1m 1.1s"),
+            (90_000.0, "25h 0m 0s"),
+        ] {
+            let cell = Cell::new(At::new(0, 0), Value::duration(seconds).unwrap());
+            assert_eq!(cell.display_value().to_string(), expected);
+        }
+        for value in [Value::date(f64::MAX), Value::duration(f64::MAX)] {
+            let cell = Cell::new(At::new(0, 0), value.unwrap());
+            assert_eq!(cell.display_value().to_string(), format!("{}s", f64::MAX));
+        }
     }
 
     #[test]

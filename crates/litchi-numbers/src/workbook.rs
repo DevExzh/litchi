@@ -769,17 +769,19 @@ fn charge_plain_text_line(
 fn value_text_len(value: CellText<'_>) -> usize {
     match value {
         CellText::Text(value) => value.len(),
-        CellText::Number(value) => {
-            if let Some(integer) = exact_integer(value.get()) {
+        CellText::Error(value) => "ERROR: ".len().saturating_add(value.len()),
+        display => {
+            if let CellText::Number(number) = display
+                && let Some(integer) = exact_integer(number.get())
+            {
                 return integer.unsigned_abs().checked_ilog10().unwrap_or(0) as usize
                     + 1
                     + usize::from(integer < 0);
             }
             let mut counter = CountingWriter::default();
-            let _ = write!(&mut counter, "{}", value.get());
+            let _ = write!(&mut counter, "{display}");
             counter.bytes
         },
-        CellText::Error(value) => "ERROR: ".len().saturating_add(value.len()),
     }
 }
 
@@ -843,9 +845,8 @@ fn append_value_text(value: CellText<'_>, output: &mut String) {
                 let _ = write!(output, "{}", value.get());
             }
         },
-        CellText::Error(value) => {
-            output.push_str("ERROR: ");
-            output.push_str(value);
+        CellText::Date(_) | CellText::Duration(_) | CellText::Error(_) => {
+            let _ = write!(output, "{value}");
         },
     }
 }

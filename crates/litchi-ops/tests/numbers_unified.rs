@@ -289,6 +289,50 @@ fn writes_formulas_through_the_formula_parser() {
 }
 
 #[test]
+fn typed_dates_and_durations_show_calendar_values_and_keep_stored_seconds() {
+    for (name, address, kind, raw, shown) in [
+        (
+            "chart-arrangement-native.numbers",
+            "B1",
+            "date",
+            "796694400",
+            "2026-04-01",
+        ),
+        (
+            "custom-datetime-native.numbers",
+            "B2",
+            "date",
+            "725900645",
+            "2024-01-02 15:04:05",
+        ),
+        (
+            "duration-native.numbers",
+            "B2",
+            "duration",
+            "5025",
+            "1h 23m 45s",
+        ),
+    ] {
+        let file = read(name);
+        let path = format!("/sheet[1]/table[1]/{address}");
+        assert_eq!(prop(&file, &path, "type").as_deref(), Some(kind));
+        assert_eq!(prop(&file, &path, "value").as_deref(), Some(raw));
+        assert_eq!(
+            file.get(&path).unwrap().view().text().unwrap().as_deref(),
+            Some(shown)
+        );
+        assert!(file.text().unwrap().lines().any(|line| line == shown));
+        assert!(file.view(Mode::Text).unwrap().contains(shown));
+        #[cfg(feature = "markdown")]
+        {
+            use litchi_ops::markdown::ToMarkdown;
+            let markdown = file.to_markdown().unwrap();
+            assert!(markdown.contains(&shown.replace('-', "\\-")), "{markdown}");
+        }
+    }
+}
+
+#[test]
 fn cell_text_shows_the_stored_result_and_formula_keeps_the_expression() {
     let file = read("formula-events-native.numbers");
     for (address, shown) in [
