@@ -44,8 +44,8 @@ use litchi_iwa_protos::table_info_codec;
 use litchi_iwa_protos::tsce;
 use litchi_iwa_protos::{numbers_formula_codec, numbers_table_cell_storage_codec, tst};
 use litchi_numbers_wire::cell_value::{
-    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource, decode_cell_with_decimal,
-    formula_cache,
+    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource, decode_cell_value,
+    decode_cell_with_decimal, formula_cache,
 };
 use litchi_numbers_wire::formula_envelope::{
     self as shared_formula_envelope, FormulaEnvelopeLimits,
@@ -3665,8 +3665,8 @@ impl<'a> TableDataExtractor<'a> {
                 projection_budget,
                 row_index,
                 column_index,
-                row_count,
-                column_count,
+                (row_count, column_count),
+                table.decimal_keys.is_some(),
             )?;
             if let Some(keys) = &mut table.decimal_keys
                 && (matches!(parsed.value, CellValue::Number(_))
@@ -3712,12 +3712,16 @@ impl<'a> TableDataExtractor<'a> {
         projection_budget: &mut ProjectionBudget,
         row: usize,
         column: usize,
-        row_count: usize,
-        column_count: usize,
+        (row_count, column_count): (usize, usize),
+        include_format: bool,
     ) -> Result<ParsedCell> {
-        let (decoded, decimal) =
-            decode_cell_with_decimal(data, &crate::cell::wire::limits_for_source(data))
-                .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
+        let limits = crate::cell::wire::limits_for_source(data);
+        let (decoded, decimal) = if include_format {
+            decode_cell_with_decimal(data, &limits)
+        } else {
+            decode_cell_value(data, &limits).map(|value| (value, None))
+        }
+        .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
         let comment_identifier = decoded.comment_identifier;
         let mut cached = None;
         let value = match decoded.value {
@@ -8835,8 +8839,8 @@ mod tests {
             &mut budget,
             2,
             3,
-            10,
-            10,
+            (10, 10),
+            false,
         )
         .unwrap_or_else(|error| panic!("type-nine cell did not extract: {error}"));
         let CellValue::Number(value) = parsed.value else {
