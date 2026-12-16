@@ -15,10 +15,18 @@ import unittest
 from _support import L, fixture
 from _typecheck import violations
 from litchi_py import AddedPart, ErrorCode, FileFormat, PartInfo, PartType, RawAction, RawSetResult, ViewMode
-from litchi_py.types import Validation
+from litchi_py.types import MetaItem, Validation
 
 
 class DumpTests(unittest.TestCase):
+    def test_doc_font_metadata_matches_the_batch_type_and_replays(self) -> None:
+        items = L.open(fixture("govdocs1/doc/102760.doc")).dump()
+        meta = items[0]
+        self.assertEqual(violations(meta, MetaItem), [])
+        self.assertIn("docFonts", meta)
+        replay = L.create(FileFormat.Doc).batch(items).file
+        self.assertEqual(L.open_bytes(replay.to_bytes()).dump(), items)
+
     def test_dump_replays_onto_create(self) -> None:
         file = L.open(fixture("ooxml/docx/table_footnotes.docx"))
         items = file.dump()

@@ -1022,6 +1022,7 @@ class MetaItem(TypedDict):
 
     command: Literal["meta"]
     dumpVersion: int
+    docFonts: NotRequired[str]
 
 
 @final
