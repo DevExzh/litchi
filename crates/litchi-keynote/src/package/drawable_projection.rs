@@ -65,7 +65,13 @@ impl<'a> Drawables<'a> {
         budget: &mut SemanticBudget,
     ) -> ReadResult<Self> {
         let mut graph = Self::default();
-        let mut seen = HashSet::new();
+        // Native identifiers are sparse. Address the visited flags by the
+        // already validated object index, never by the serialized ID.
+        let count = package.state.object_index.len();
+        let mut seen = Vec::new();
+        seen.try_reserve_exact(count)
+            .map_err(|_| allocation(count))?;
+        seen.resize(count, false);
         let limits = package.semantic_wire_limits()?;
         for (index, record) in records.iter().enumerate() {
             let id = record.slide_identifier;
@@ -151,7 +157,7 @@ impl<'a> Drawables<'a> {
     fn read_group(
         &mut self,
         package: &'a Package,
-        seen: &mut HashSet<u64>,
+        seen: &mut [bool],
         root: u64,
         children: Vec<u64>,
         budget: &mut SemanticBudget,
@@ -232,15 +238,15 @@ impl<'a> Drawables<'a> {
 // fail before a second message scan, even across different groups.
 fn claim<'a>(
     package: &'a Package,
-    seen: &mut HashSet<u64>,
+    seen: &mut [bool],
     parent: u64,
     id: u64,
 ) -> ReadResult<&'a ArchiveObject> {
-    seen.try_reserve(1).map_err(|_| allocation(1))?;
-    if parent == id || !seen.insert(id) {
+    let (index, _, object) = package.indexed_object(id).ok_or_else(invalid)?;
+    if parent == id || std::mem::replace(&mut seen[index], true) {
         return Err(invalid());
     }
-    package.required_object(id, "Keynote drawable")
+    Ok(object)
 }
 
 fn metadata(object: &ArchiveObject, kind: u32) -> ReadResult<&MessageInfo> {
@@ -271,15 +277,19 @@ fn references(
     let mut ids = Vec::new();
     ids.try_reserve_exact(count)
         .map_err(|_| allocation(count))?;
+    // Owned/group edges are checked by claim before following the target.
+    // Z-order is a second list and has its own uniqueness requirement.
     let mut unique = HashSet::new();
-    unique.try_reserve(count).map_err(|_| allocation(count))?;
+    if number == 42 {
+        unique.try_reserve(count).map_err(|_| allocation(count))?;
+    }
     for field in view.fields().filter(|field| field.number() == number) {
         if field.wire_type() != 2 {
             return Err(invalid());
         }
         let id = local_reference(field.payload(), limits)
             .map_err(|e| map_wire_preflight_error(e, "Keynote drawable reference", path))?;
-        if !unique.insert(id) {
+        if number == 42 && !unique.insert(id) {
             return Err(invalid());
         }
         ids.push(id);

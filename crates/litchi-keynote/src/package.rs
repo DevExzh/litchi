@@ -1788,18 +1788,24 @@ impl Package {
     }
 
     fn object_with_component(&self, identifier: u64) -> Option<(&str, &ArchiveObject)> {
-        let locator = self
+        self.indexed_object(identifier)
+            .map(|(_, name, object)| (name, object))
+    }
+
+    fn indexed_object(&self, identifier: u64) -> Option<(usize, &str, &ArchiveObject)> {
+        let index = self
             .state
             .object_index
             .binary_search_by_key(&identifier, |locator| locator.identifier)
-            .ok()
-            .map(|index| self.state.object_index[index])?;
+            .ok()?;
+        let locator = self.state.object_index[index];
         let component = self
             .state
             .source
             .components()
             .get_index(locator.component)?;
         Some((
+            index,
             component.name(),
             component.archive().objects.get(locator.object)?,
         ))
