@@ -42,19 +42,62 @@ impl std::fmt::Debug for PartRef<'_> {
     }
 }
 
-/// A leaf node with a `Debug` that omits authored content.
-#[derive(Clone, Copy)]
-pub(crate) struct LeafNodeRef<'a>(LeafNode<'a>);
+/// Per-node state shared by successive format reads. An absent automatic
+/// style is a lookup result too. Keep the two groups independent so short
+/// predicates and partial iteration only decode what they reach.
+pub(crate) struct LeafNodeRef<'a> {
+    node: LeafNode<'a>,
+    style: Option<Option<Style<'a>>>,
+}
 
-// A complete format map needs both groups. Keep them on the serializer's
-// stack for this one node, never on a query candidate or a Format iterator.
-struct LocalStyle<'a> {
-    text: TextProperties<'a>,
-    paragraph: ParagraphProperties<'a>,
+/// Decoded groups live on the stack while testing one candidate, skipping
+/// absent properties in a step, or serializing a map. The public iterator
+/// only retains the much smaller resolved style between steps.
+#[derive(Default)]
+pub(crate) struct Groups<'a> {
+    paragraph: Option<ParagraphProperties<'a>>,
+    text: Option<TextProperties<'a>>,
+}
+
+impl<'a> LeafNodeRef<'a> {
+    fn new(node: LeafNode<'a>) -> Self {
+        Self { node, style: None }
+    }
+
+    fn automatic(&mut self) -> Option<Style<'a>> {
+        *self.style.get_or_insert_with(|| {
+            #[cfg(test)]
+            LOOKUPS.set(LOOKUPS.get() + 1);
+            self.node.automatic_style()
+        })
+    }
+
+    fn common_name(&mut self) -> Option<Cow<'a, str>> {
+        // A named style is itself the common name. Keep the original
+        // decoded name for this read when the automatic lookup misses.
+        if let Some(style) = self.style {
+            return match style {
+                Some(style) => style.parent_name(),
+                None => self.node.style_name(),
+            };
+        }
+        #[cfg(test)]
+        LOOKUPS.set(LOOKUPS.get() + 1);
+        let name = self.node.style_name();
+        let style = name
+            .as_deref()
+            .and_then(|name| self.node.body().automatic_style(name));
+        self.style = Some(style);
+        match style {
+            Some(style) => style.parent_name(),
+            None => name,
+        }
+    }
 }
 
 #[cfg(test)]
 thread_local! {
+    static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static STYLE_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
@@ -74,12 +117,6 @@ fn read_text(style: Style<'_>) -> TextProperties<'_> {
         counts.set((paragraphs, text + 1));
     });
     style.text_properties()
-}
-
-#[derive(Clone, Copy)]
-enum Read<'s, 'a> {
-    Single,
-    All(Option<&'s LocalStyle<'a>>),
 }
 
 impl std::fmt::Debug for LeafNodeRef<'_> {
@@ -102,7 +139,7 @@ impl<'a> Props<'a> {
     pub(super) fn of(node: &Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
-                Some(leaf) => Self::Body(node.kind, LeafNodeRef(leaf)),
+                Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
             },
             Target::Style(style) => Self::Style(StyleRef(style)),
@@ -119,31 +156,12 @@ impl<'a> Props<'a> {
     }
 
     /// The value at `index` of the kind's property table.
-    pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
-        self.read(index, Read::Single)
-    }
-
-    /// Resolve a style once when serializing the complete property table.
-    pub(crate) fn all_values(&self) -> impl Fn(usize) -> Option<Value<'a>> + '_ {
-        let local = match self {
-            Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
-                leaf.0.automatic_style().map(|style| LocalStyle {
-                    text: read_text(style),
-                    paragraph: if *kind == Kind::Run {
-                        ParagraphProperties::default()
-                    } else {
-                        read_paragraph(style)
-                    },
-                })
-            },
-            _ => None,
-        };
-        move |index| self.read(index, Read::All(local.as_ref()))
-    }
-
-    fn read(&self, index: usize, read: Read<'_, 'a>) -> Option<Value<'a>> {
+    pub(crate) fn get(&mut self, index: usize, groups: &mut Groups<'a>) -> Option<Value<'a>> {
         match self {
-            Self::Body(kind, leaf) => body_value(*kind, leaf.0, index, read),
+            Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
+                styled_value(*kind, leaf, index, groups)
+            },
+            Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
@@ -239,29 +257,27 @@ fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<
 // three tables. Runs also expose script position and capitalization.
 fn styled_value<'a>(
     kind: Kind,
-    leaf: LeafNode<'a>,
+    leaf: &mut LeafNodeRef<'a>,
     index: usize,
-    read: Read<'_, 'a>,
+    groups: &mut Groups<'a>,
 ) -> Option<Value<'a>> {
     let slot = match (kind, index) {
-        (_, 0) => return leaf.text().ok().map(Value::Text),
-        (_, 1) => return text(leaf.common_style_name()),
-        (Kind::Heading, 20) => return int(leaf.attribute(Attribute::OutlineLevel)),
+        (_, 0) => return leaf.node.text().ok().map(Value::Text),
+        (_, 1) => return text(leaf.common_name()),
+        (Kind::Heading, 20) => return int(leaf.node.attribute(Attribute::OutlineLevel)),
         (Kind::Run, 2..=13) => index - 2,
         (Kind::Paragraph | Kind::Heading, 12..=19) => index - 12,
         (Kind::Paragraph | Kind::Heading, 2..=11) => {
-            let paragraph = match read {
-                Read::Single => &read_paragraph(leaf.automatic_style()?),
-                Read::All(style) => &style?.paragraph,
-            };
+            let style = leaf.automatic()?;
+            let paragraph = groups
+                .paragraph
+                .get_or_insert_with(|| read_paragraph(style));
             return paragraph_value(paragraph, index);
         },
         _ => return None,
     };
-    let properties = match read {
-        Read::Single => &read_text(leaf.automatic_style()?),
-        Read::All(style) => &style?.text,
-    };
+    let style = leaf.automatic()?;
+    let properties = groups.text.get_or_insert_with(|| read_text(style));
     match slot {
         8 => properties.superscript().map(Value::Bool),
         9 => properties.subscript().map(Value::Bool),
@@ -272,17 +288,16 @@ fn styled_value<'a>(
 }
 
 pub(super) fn styled_property<'a>(node: &Node<'a>, index: usize) -> Option<Value<'a>> {
-    styled_value(node.kind, node.leaf()?, index, Read::Single)
+    styled_value(
+        node.kind,
+        &mut LeafNodeRef::new(node.leaf()?),
+        index,
+        &mut Groups::default(),
+    )
 }
 
-fn body_value<'a>(
-    kind: Kind,
-    leaf: LeafNode<'a>,
-    index: usize,
-    read: Read<'_, 'a>,
-) -> Option<Value<'a>> {
+fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
     match kind {
-        Kind::Paragraph | Kind::Heading | Kind::Run => styled_value(kind, leaf, index, read),
         Kind::Hyperlink => match index {
             0 => leaf.text().ok().map(Value::Text),
             1 => text(leaf.attribute(Attribute::Href)),

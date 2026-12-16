@@ -349,6 +349,8 @@ impl<'f> Nav<'f> {
     }
 }
 
+// Keep the default style fallback. Paragraphs and headings already
+// expose the view's common style through their declared style property.
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
@@ -363,10 +365,6 @@ impl<'f> Inspect<'f> for Nav<'f> {
 
     fn text<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
         node.text()
-    }
-
-    fn style<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
-        crate::node::Project::style(node)
     }
 
     fn format<'n>(&'n self, node: &'n Node<'f>) -> Result<Format<'n>> {

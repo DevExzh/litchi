@@ -38,7 +38,7 @@ use super::plan::{
     Chain, ExprNode, FastPlan, Plan, Positional, ScopePlan, Shortcut, Structural, Target,
 };
 use crate::error::{Code, Error, Result};
-use crate::node::{Format, Value};
+use crate::node::{Format, PropertyCache, Value};
 use crate::path::PathArg;
 use crate::path::fence::Scope;
 use crate::path::navigate::{ElementKind, KindSet, Lookup, Navigate, Resolved, Select};
@@ -238,14 +238,16 @@ struct Probe<'c> {
     text: Option<Option<Cow<'c, str>>>,
     style: Option<Option<Cow<'c, str>>>,
     format: Option<Format<'c>>,
+    properties: PropertyCache<'c>,
 }
 
 impl<'c> Probe<'c> {
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
             text: None,
             style: None,
             format: None,
+            properties: PropertyCache::default(),
         }
     }
 
@@ -263,15 +265,6 @@ impl<'c> Probe<'c> {
         Ok(self.style.as_ref().and_then(|style| style.as_deref()))
     }
 
-    fn format<'f, N: Inspect<'f>>(&mut self, nav: &'c N, node: &'c N::Node) -> Result<&Format<'c>> {
-        if self.format.is_none() {
-            self.format = Some(nav.format(node)?);
-        }
-        self.format
-            .as_ref()
-            .ok_or_else(|| Error::new(Code::InternalError, "a property read was lost"))
-    }
-
     fn property<'f, N: Inspect<'f>>(
         &mut self,
         nav: &'c N,
@@ -281,7 +274,14 @@ impl<'c> Probe<'c> {
         if N::INDIVIDUAL_PROPERTIES {
             nav.prop(node, index)
         } else {
-            Ok(self.format(nav, node)?.get(index))
+            if self.format.is_none() {
+                self.format = Some(nav.format(node)?);
+            }
+            let format = self
+                .format
+                .as_mut()
+                .ok_or_else(|| Error::new(Code::InternalError, "a property read was lost"))?;
+            Ok(format.get_cached(index, &mut self.properties))
         }
     }
 }
@@ -1491,7 +1491,7 @@ where
                 let value = if cond.direct || N::INDIVIDUAL_PROPERTIES {
                     nav.prop(candidate.node, usize::from(index))?
                 } else {
-                    probe.format(nav, candidate.node)?.get(usize::from(index))
+                    probe.property(nav, candidate.node, usize::from(index))?
                 };
                 test.eval(literal, value.as_ref().map(Value::as_scalar))
             },

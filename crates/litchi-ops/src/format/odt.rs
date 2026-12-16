@@ -19,7 +19,7 @@ pub(crate) mod write;
 
 pub(crate) use nav::Nav;
 pub use node::Node;
-pub(crate) use props::Props;
+pub(crate) use props::{Groups, Props};
 pub use spec::Kind;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS};
 
