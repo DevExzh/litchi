@@ -1621,13 +1621,10 @@ fn header_and_footer_queries_propagate_aggregate_text_limits() {
     );
     let file = litchi_ops::open_bytes_with(edited.to_bytes().unwrap(), &options).unwrap();
     for query in ["header", "footer", "section > header", "*"] {
-        assert_eq!(
-            file.query(query)
-                .err()
-                .expect("header projection exceeds the limit")
-                .code(),
-            Code::LimitExceeded
-        );
+        let Err(error) = file.query(query) else {
+            panic!("query {query} must report the header projection limit");
+        };
+        assert_eq!(error.code(), Code::LimitExceeded);
     }
     assert_eq!(
         file.get("/section[1]/header[1]").err().unwrap().code(),
