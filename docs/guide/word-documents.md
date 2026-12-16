@@ -136,8 +136,17 @@ into a newly created blank DOC. Replay registers missing font names in
 the document's font table. For custom font attributes or a nonstandard
 default text font, the first item includes `docFonts`, a base64-encoded
 Word font table. Keep this field even when no run names a font. Text
-can inherit a symbol font from the document. Replay validates the records
-before applying them and does not embed font files.
+can inherit a symbol font from the document. Even with an explicit ASCII
+font, a run can inherit its East Asian, other or complex-script font.
+Replay validates the records before applying them and does not embed
+font files.
+
+Keep the dump's `font` values intact. A single name retains the original
+version 2 behavior. For partial assignments a DOC dump can use five
+strings in this order — legacy default, ASCII, East Asian, other and
+complex-script. An empty string leaves the corresponding modifier unset.
+For example, `["", "Courier New", "", "", ""]` changes only the ASCII
+font. This list form is specific to replay on the blank DOC template.
 
 The dump carries resolved character and paragraph settings where writable.
 Check its warnings for omitted style definitions, read-only formatting or
