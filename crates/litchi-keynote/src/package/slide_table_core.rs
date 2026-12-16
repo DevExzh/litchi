@@ -1568,6 +1568,7 @@ fn select_table_after_inventory(
         budget,
     )?;
 
+    let owned: HashSet<_> = owned.into_iter().collect();
     let mut candidates = Vec::new();
     budget.allocations(z_order.len())?;
     candidates
@@ -1588,17 +1589,33 @@ fn select_table_after_inventory(
             if has_role_alias {
                 return Err(Error::UnsupportedDependency);
             }
+            if usage == SlideMetadata::EditTarget {
+                // Text extraction can ignore opaque extensions in a local
+                // reference. The mutation proof still requires the ordinary
+                // wire reader to understand adjacent storage references.
+                for shape in info_object
+                    .messages
+                    .iter()
+                    .filter(|m| m.type_ == super::SHAPE_INFO_MESSAGE_TYPE)
+                {
+                    budget.work(shape.data.len())?;
+                    let view = WireView::parse(&shape.data, limits).map_err(|_| Error::Wire)?;
+                    for field in view.fields().filter(|f| f.number() == 4) {
+                        super::validate_reference_payload(
+                            field.payload(),
+                            limits,
+                            "Keynote shape storage",
+                        )
+                        .map_err(|_| Error::InvalidSource)?;
+                    }
+                }
+            }
             continue;
         }
         if info_count != 1 || has_role_alias {
             return Err(Error::UnsupportedDependency);
         }
-        if owned
-            .iter()
-            .filter(|id| **id == table_info_identifier)
-            .count()
-            != 1
-        {
+        if !owned.contains(&table_info_identifier) {
             return Err(Error::InvalidSource);
         }
         let (info_message_index, info_payload) =

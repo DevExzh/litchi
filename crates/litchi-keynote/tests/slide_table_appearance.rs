@@ -2455,3 +2455,34 @@ fn external_placeholder_is_not_resolved_through_a_matching_local_id() -> TestRes
     ));
     Ok(())
 }
+
+#[test]
+fn reading_opaque_storage_extensions_does_not_widen_table_edits() -> TestResult {
+    use litchi_iwa_common::{WireLimits, wire::WireView};
+    let source = rewrite_object_message(
+        NATIVE_CELLS,
+        "Index/Slide-2652150.iwa",
+        2_652_163,
+        |message| {
+            let limits = WireLimits::default();
+            let view = WireView::parse(&message.data, limits)?;
+            let mut bytes = Vec::new();
+            for field in view.fields() {
+                if field.number() == 4 {
+                    let mut reference = field.payload().to_vec();
+                    reference.extend_from_slice(&[0x2b, 0x08, 9, 0x2c]);
+                    append_length_delimited_field(&mut bytes, 4, &reference, limits)?;
+                } else {
+                    bytes.extend_from_slice(field.raw());
+                }
+            }
+            message.data = bytes;
+            Ok(())
+        },
+    )?;
+    let package = Package::from_bytes(&source)?;
+    assert_eq!(package.text()?, Package::from_bytes(NATIVE_CELLS)?.text()?);
+    assert!(package.edit_slide_table_name(0usize, 0usize).is_err());
+    assert_eq!(exact_bytes(&package)?, source);
+    Ok(())
+}
