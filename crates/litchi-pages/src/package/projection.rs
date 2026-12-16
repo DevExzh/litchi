@@ -91,15 +91,6 @@ impl Package {
         Ok(&self.text_projection()?.attachments)
     }
 
-    pub(super) fn has_footnote_markers(&self) -> bool {
-        self.sections().iter().any(|section| {
-            section
-                .text_storages()
-                .iter()
-                .any(|storage| storage.text().contains('\u{e}'))
-        })
-    }
-
     // Publish the components together. No accessor can cache a partial
     // projection or spend an independent allowance on a shared section name.
     pub(super) fn text_projection(&self) -> PackageResult<&TextProjection> {
@@ -119,7 +110,7 @@ impl Package {
             )?;
         }
         let attachments = self.read_attachments(&mut text)?;
-        let notes = if self.has_footnote_markers() {
+        let notes = if self.state.body_tables.footnotes {
             super::project_body_footnotes_with_budget(
                 self.state.source.components(),
                 limits,
@@ -142,11 +133,7 @@ impl Package {
         &self,
         retained: &mut RetainedTextBudget,
     ) -> PackageResult<Vec<(usize, Attachment)>> {
-        if !self.sections().iter().any(|s| {
-            s.text_storages()
-                .iter()
-                .any(|t| t.text().contains('\u{fffc}'))
-        }) {
+        if !self.state.body_tables.attachments {
             return Ok(Vec::new());
         }
         let mut budget = graph::Budget::new(self).map_err(graph_error)?;

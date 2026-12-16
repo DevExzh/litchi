@@ -507,6 +507,7 @@ struct State {
     metadata: Metadata,
     object_count: usize,
     semantic_limits: crate::SemanticLimits,
+    body_tables: BodyReferenceTables,
     projection: std::sync::OnceLock<projection::TextProjection>,
 }
 
@@ -541,8 +542,17 @@ struct NativeFootnoteReference {
     identifier: NonZeroU64,
 }
 
+// The presence of a native table requires anchor validation, even when
+// a damaged story no longer contains any of the corresponding markers.
+#[derive(Debug, Clone, Copy, Default)]
+struct BodyReferenceTables {
+    attachments: bool,
+    footnotes: bool,
+}
+
 #[derive(Debug)]
 struct BodyPreflight {
+    tables: BodyReferenceTables,
     section_references: Vec<NativeSectionReference>,
     fragment_count: usize,
     text_bytes: usize,
@@ -814,7 +824,7 @@ impl Package {
         let object_count = validate_components(components)?;
         let root_references = root_references_with_limits(components, limits)?;
         let text_limit = effective_text_limit(limits).min(semantic.max_text_bytes());
-        let document = decode_document(
+        let (document, body_tables) = decode_document(
             components,
             root_references,
             semantic.max_sections(),
@@ -833,6 +843,7 @@ impl Package {
                 metadata,
                 object_count,
                 semantic_limits: semantic,
+                body_tables,
                 projection: std::sync::OnceLock::new(),
             }),
         })
@@ -1003,12 +1014,10 @@ impl Package {
     /// note text or the aggregate footnote text/custom-marker collection
     /// exceeds the package text budget.
     pub fn body_footnotes(&self) -> PackageResult<Vec<Footnote>> {
-        if self.has_footnote_markers() {
-            return Ok(self.text_projection()?.notes.to_vec());
+        if !self.state.body_tables.footnotes {
+            return Ok(Vec::new());
         }
-        // A focused read must still detect a dangling footnote table when
-        // the body contains no markers.
-        self.read_body_footnotes()
+        Ok(self.text_projection()?.notes.to_vec())
     }
 
     // Editors validate their selected note graph independently of unrelated
@@ -1616,22 +1625,23 @@ fn decode_document(
     max_sections: usize,
     max_text_bytes: usize,
     limits: Limits,
-) -> PackageResult<Document> {
+) -> PackageResult<(Document, BodyReferenceTables)> {
     if let Some(identifier) = root_references.body {
         let object = find_object(components, identifier.get()).ok_or_else(|| {
             PackageError::InvalidFormat(format!(
                 "Pages body storage object {identifier} is missing"
             ))
         })?;
-        let (storage, table_references) = decode_body_storage(
+        let (storage, preflight) = decode_body_storage_with_wire_error(
             &object.messages,
             identifier,
             max_sections,
             max_text_bytes,
             limits,
-        )?;
+        )
+        .map_err(map_body_storage_decode_error)?;
         let section_references = native_section_references(
-            table_references,
+            preflight.section_references,
             root_references.initial_section,
             max_sections,
         )?;
@@ -1641,13 +1651,14 @@ fn decode_document(
                 limit: max_sections,
             }));
         }
-        return project_native_body(
+        let document = project_native_body(
             components,
             storage,
             section_references,
             max_text_bytes,
             identifier,
-        );
+        )?;
+        return Ok((document, preflight.tables));
     }
 
     if root_references.initial_section.is_some() {
@@ -1665,7 +1676,9 @@ fn decode_document(
             .transpose()?
     };
     let root = body.map_or_else(Root::empty, Root::with_body);
-    Document::from_root_with_max_text_bytes(root, max_text_bytes).map_err(PackageError::Semantic)
+    let document = Document::from_root_with_max_text_bytes(root, max_text_bytes)
+        .map_err(PackageError::Semantic)?;
+    Ok((document, BodyReferenceTables::default()))
 }
 
 fn find_object(
@@ -1685,6 +1698,7 @@ fn decode_body_storage(
     limits: Limits,
 ) -> PackageResult<(Storage, Vec<NativeSectionReference>)> {
     decode_body_storage_with_wire_error(messages, identifier, max_sections, max_text_bytes, limits)
+        .map(|(storage, preflight)| (storage, preflight.section_references))
         .map_err(map_body_storage_decode_error)
 }
 
@@ -1694,7 +1708,7 @@ fn decode_body_storage_with_wire_error(
     max_sections: usize,
     max_text_bytes: usize,
     limits: Limits,
-) -> Result<(Storage, Vec<NativeSectionReference>), BodyStorageDecodeError> {
+) -> Result<(Storage, BodyPreflight), BodyStorageDecodeError> {
     let payload = unique_text_payload(messages, identifier)?;
     let wire_limits = storage_rewrite_limits(limits).map_err(|limit_error| match limit_error {
         StorageWireLimitsError::Physical(physical_error) => PackageError::Archive(physical_error),
@@ -1736,7 +1750,7 @@ fn decode_body_storage_with_wire_error(
             )),
         ));
     }
-    Ok((storage, preflight.section_references))
+    Ok((storage, preflight))
 }
 
 fn body_wire_projection_without_unknown_groups<'source>(
@@ -2461,6 +2475,7 @@ fn preflight_body_wire(
     let view = parse_wire(payload, &context)?;
     let mut fragment_count = 0usize;
     let mut text_bytes = 0usize;
+    let mut tables = BodyReferenceTables::default();
     for field in view.fields() {
         match field.number() {
             3 => {
@@ -2496,6 +2511,8 @@ fn preflight_body_wire(
                     }));
                 }
             },
+            TABLE_ATTACHMENT_FIELD => tables.attachments = true,
+            FOOTNOTE_TABLE_FIELD => tables.footnotes = true,
             17 => validate_wire_field(field, 2, &context)?,
             _ => {},
         }
@@ -2504,6 +2521,7 @@ fn preflight_body_wire(
     let optional_table_field = unique_wire_field(&view, 17, 2, false, &context)?;
     let Some(wire_table_field) = optional_table_field else {
         return Ok(BodyPreflight {
+            tables,
             section_references: Vec::new(),
             fragment_count,
             text_bytes,
@@ -2538,6 +2556,7 @@ fn preflight_body_wire(
         section_references.push(reference);
     }
     Ok(BodyPreflight {
+        tables,
         section_references,
         fragment_count,
         text_bytes,
@@ -3704,6 +3723,10 @@ mod tests {
     }
 
     fn footnotes_with_storage(first_storage: u64) -> PackageResult<Vec<u8>> {
+        footnotes_in_story(first_storage, "A😀\u{e}B\u{e}C")
+    }
+
+    fn footnotes_in_story(first_storage: u64, body_text: &str) -> PackageResult<Vec<u8>> {
         let body_identifier = 42;
         let root = tp::DocumentArchive {
             body_storage: Some(Reference {
@@ -3712,7 +3735,6 @@ mod tests {
             }),
             ..tp::DocumentArchive::default()
         };
-        let body_text = "A😀\u{e}B\u{e}C";
         let body = tswp::StorageArchive {
             kind: Some(tswp::storage_archive::KindType::Body as i32),
             text: vec![body_text.to_owned()],
@@ -4292,9 +4314,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn section_box_and_header_share_one_budget_in_any_access_order()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn section_with_box(story: &str) -> PackageResult<Vec<u8>> {
         use tswp::storage_archive::KindType;
         let reference = |identifier| Reference {
             identifier,
@@ -4316,7 +4336,7 @@ mod tests {
         };
         let body = tswp::StorageArchive {
             kind: Some(KindType::Body as i32),
-            text: vec!["Story text\u{fffc}".into()],
+            text: vec![story.into()],
             table_attachment: Some(ObjectAttributeTable {
                 entries: vec![ObjectAttribute {
                     character_index: 10,
@@ -4354,7 +4374,7 @@ mod tests {
             }
             .encode_to_vec()
         };
-        let source = archive_package_bytes(
+        archive_package_bytes(
             vec![
                 object(1, 10_000, document.encode_to_vec(), &[42, 43]),
                 object(42, 2_001, body.encode_to_vec(), &[76]),
@@ -4372,7 +4392,44 @@ mod tests {
                 object(101, 2_001, storage(KindType::Header, "f".repeat(64)), &[]),
             ],
             false,
-        )?;
+        )
+    }
+
+    #[test]
+    fn text_rejects_footnote_entries_without_matching_utf16_markers() -> PackageResult<()> {
+        // The footnotes are anchored at code units 3 and 5. In the second
+        // story, code unit 3 is inside the surrogate pair.
+        for story in ["A😀xBxC", "AB😀\u{e}\u{e}C"] {
+            let package = Package::from_bytes(&footnotes_in_story(101, story)?)?;
+            assert!(matches!(
+                package.text(),
+                Err(PackageError::InvalidFormat(_))
+            ));
+            assert!(package.body_footnotes().is_err());
+            assert!(package.state.projection.get().is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn text_rejects_attachment_entries_without_matching_utf16_markers() -> PackageResult<()> {
+        // The attachment points at code unit 10, even if no marker remains.
+        for story in ["Story textx", "Story tex😀\u{fffc}"] {
+            let package = Package::from_bytes(&section_with_box(story)?)?;
+            assert!(matches!(
+                package.text(),
+                Err(PackageError::InvalidFormat(_))
+            ));
+            assert!(package.body_attachments().is_err());
+            assert!(package.state.projection.get().is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn section_box_and_header_share_one_budget_in_any_access_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = section_with_box("Story text\u{fffc}")?;
         let total = 12_000 + 13 + 12_000 + 128;
         for limit in [12_144, total - 1] {
             let short = with_text_limit(&source, limit)?;

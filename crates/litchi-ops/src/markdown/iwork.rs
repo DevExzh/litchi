@@ -71,16 +71,7 @@ fn pages(
     let regions = package.header_footer_regions().map_err(error)?;
     let mut regions = regions.iter().peekable();
     let mut utf16 = 0;
-    let notes = if package.sections().iter().any(|section| {
-        section
-            .text_storages()
-            .iter()
-            .any(|t| t.text().contains('\u{e}'))
-    }) {
-        package.body_footnotes().map_err(error)?
-    } else {
-        Vec::new()
-    };
+    let notes = package.body_footnotes().map_err(error)?;
     let mut next_note = 0;
     for (index, section) in package.sections().iter().enumerate() {
         let mut footers = Vec::new();
