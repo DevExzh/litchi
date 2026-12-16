@@ -1623,6 +1623,26 @@ fn odt_row_wrappers_keep_list_headers_notes_and_continuations() {
 
 #[cfg(feature = "odt")]
 #[test]
+fn odt_header_and_direct_rows_keep_text_after_inline_runs_in_order() {
+    for suffix in ["Right", "<![CDATA[Right]]>", "&#82;ight"] {
+        let row = format!(
+            "<table:table-row><table:table-cell><text:p><text:span>Text</text:span>{suffix}</text:p></table:table-cell></table:table-row>"
+        );
+        for rows in [
+            row.clone(),
+            format!("<table:table-header-rows>{row}</table:table-header-rows>"),
+        ] {
+            let table = format!("<table:table><table:table-column/>{rows}</table:table>");
+            assert_eq!(
+                odt_table_markdown(&table),
+                "| TextRight |\n|----------|\n\n\n"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
 fn odt_grouped_rows_keep_nested_tables_in_their_own_cells() {
     let data = r#"<table:table><table:table-column/><table:table-column/>
         <table:table-header-rows><table:table-row>

@@ -395,9 +395,7 @@ impl Parser {
                         let layout = foreign.last() == Some(&true)
                             && text.bytes().all(|byte| byte.is_ascii_whitespace());
                         if !layout {
-                            if let Some(paragraph) = cell.current() {
-                                paragraph.append(&text)?;
-                            }
+                            cell.append(element, &text)?;
                             if table_depth <= 1 || !flatten_nested_tables {
                                 element.try_append_text(&text, "ODT ordered-element text")?;
                             }
@@ -411,9 +409,7 @@ impl Parser {
                             .map_err(|error| {
                                 Error::InvalidFormat(format!("invalid ODF element CDATA: {error}"))
                             })?;
-                        if let Some(paragraph) = cell.current() {
-                            paragraph.append(&text)?;
-                        }
+                        cell.append(element, &text)?;
                         if table_depth <= 1 || !flatten_nested_tables {
                             element.try_append_text(&text, "ODT ordered-element CDATA")?;
                         }
@@ -422,9 +418,7 @@ impl Parser {
                 Event::GeneralRef(ref reference) if citation_depth == 0 => {
                     if let Some(element) = element_stack.last_mut() {
                         let text = decode_reference(reference)?;
-                        if let Some(paragraph) = cell.current() {
-                            paragraph.append(&text)?;
-                        }
+                        cell.append(element, &text)?;
                         if table_depth <= 1 || !flatten_nested_tables {
                             element.try_append_text(&text, "ODT ordered-element reference")?;
                         }
@@ -705,6 +699,18 @@ impl CellProjection {
     fn current(&mut self) -> Option<&mut CellParagraph> {
         let i = self.scopes.last()?.1?;
         self.paragraphs.get_mut(i)
+    }
+
+    fn append(&mut self, parent: &super::element::Element, text: &str) -> Result<()> {
+        if let Some(paragraph) = self.current() {
+            paragraph.append(text)?;
+            // The element tree stores a parent's text before all its children.
+            // A suffix after an inline run needs the ordered paragraph instead.
+            if !parent.get_children().is_empty() && !text.trim().is_empty() {
+                self.flatten = true;
+            }
+        }
+        Ok(())
     }
 
     fn suspend(&mut self, depth: usize, frame: bool) -> Result<()> {
