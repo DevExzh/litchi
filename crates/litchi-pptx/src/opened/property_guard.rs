@@ -61,6 +61,24 @@ pub(super) fn decoded_member(
     })
 }
 
+/// Whether `resolved` names DrawingML once the character references in its
+/// URI are decoded.
+fn decodes_to_dml(
+    resolved: &quick_xml::name::ResolveResult<'_>,
+    decoder: quick_xml::encoding::Decoder,
+) -> Result<bool> {
+    let quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(uri)) = resolved else {
+        return Ok(false);
+    };
+    if memchr::memchr(b'&', uri).is_none() {
+        return Ok(false);
+    }
+    let decoded = litchi_opc::xml_namespace::decoded_uri(uri, decoder)?;
+    Ok(super::super::geometry::is_dml(
+        &quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(decoded.as_bytes())),
+    ))
+}
+
 fn ambiguous() -> Error {
     unsupported_property("the property has competing or non-navigable XML owners")
 }
@@ -143,6 +161,8 @@ pub(super) enum Consumed<'a> {
     All,
     /// Only the children with these local names.
     Only(&'a [&'a [u8]]),
+    /// Only the children whose local names match.
+    Matching(&'a dyn Fn(&[u8]) -> bool),
 }
 
 /// All subsequent property reads and splices use these exact physical nodes.
@@ -177,6 +197,7 @@ pub(super) fn filter_consumed(
                 || matches!((owner, name), (b"tblGrid", b"gridCol") | (b"tbl", b"tr"))
         },
         Consumed::Only(names) => names.contains(&name),
+        Consumed::Matching(matches) => matches(name),
     };
     match consumed {
         Consumed::All => unique(xml, parent, kids, ns)?,
@@ -188,6 +209,14 @@ pub(super) fn filter_consumed(
                     .nth(1)
                     .is_some()
                 {
+                    return Err(ambiguous());
+                }
+            }
+        },
+        Consumed::Matching(matches) => {
+            for (at, kid) in kids.iter().enumerate() {
+                let name = kid.local(xml);
+                if matches(name) && kids[at + 1..].iter().any(|other| other.local(xml) == name) {
                     return Err(ambiguous());
                 }
             }
@@ -208,7 +237,7 @@ pub(super) fn filter_consumed(
                 // its binding decodes to the edited namespace: no visible
                 // namesake competes with it. A namesake in another
                 // namespace is foreign content and stays as it is.
-                Consumed::Only(_) => {
+                Consumed::Only(_) | Consumed::Matching(_) => {
                     let decoded = match scope.as_deref() {
                         Some(scope) => decoded_member(xml, kid, scope, ns)?,
                         None => false,
@@ -224,8 +253,8 @@ pub(super) fn filter_consumed(
 }
 
 /// `kept`, the children an edit resolved, together with the physical
-/// children named in `names` whose binding reads as another namespace but
-/// decodes to `ns`, in document order. A reader that decodes the binding
+/// children named in `names` (any child for `None`) whose binding reads as
+/// another namespace but decodes to `ns`, in document order. A reader that decodes the binding
 /// sees them as members, so an edit to every paragraph or run includes them;
 /// a child in a genuinely foreign namespace stays out.
 pub(super) fn with_decoded(
@@ -235,8 +264,9 @@ pub(super) fn with_decoded(
     kept: Vec<Node>,
     inherited: Option<&NamespaceResolver>,
     ns: Namespace,
-    names: &[&[u8]],
+    names: Option<&[&[u8]]>,
 ) -> Result<Vec<Node>> {
+    let named = |name: &[u8]| names.is_none_or(|names| names.contains(&name));
     let Some(scope) = child_scope(xml, parent, inherited)? else {
         return Ok(kept);
     };
@@ -247,7 +277,7 @@ pub(super) fn with_decoded(
     for kid in physical {
         if seen.peek().is_some_and(|kept| kept.span == kid.span) {
             seen.next();
-        } else if names.contains(&kid.local(xml)) {
+        } else if named(kid.local(xml)) {
             missing = true;
             break;
         }
@@ -260,7 +290,7 @@ pub(super) fn with_decoded(
     for kid in physical {
         if visible.peek().is_some_and(|seen| seen.span == kid.span) {
             result.extend(visible.next());
-        } else if names.contains(&kid.local(xml))
+        } else if named(kid.local(xml))
             && !member(xml, kid, &scope, ns)?
             && decoded_member(xml, kid, &scope, ns)?
         {
@@ -790,16 +820,26 @@ pub(super) fn change(
                     .iter()
                     .position(|byte| *byte == b':')
                     .map_or(qname, |colon| &qname[colon + 1..]);
-                let visible = inherited.is_none_or(|scope| {
-                    let (resolved, _) = scope.resolve_element(QName(qname));
-                    super::super::geometry::is_dml(&resolved)
-                });
+                let visible = match inherited {
+                    Some(scope) => {
+                        let (resolved, _) = scope.resolve_element(QName(qname));
+                        super::super::geometry::is_dml(&resolved)
+                            || decodes_to_dml(&resolved, Reader::from_reader(xml).decoder())?
+                    },
+                    None => true,
+                };
                 (local, visible)
             },
             None => {
                 let value = root(new)?;
                 let visible = match inherited {
-                    Some(scope) => member(new, &value, scope, Drawing)?,
+                    // A generated child takes its owner's prefix: an owner
+                    // admitted through a decoded binding reads the child
+                    // through the same binding.
+                    Some(scope) => {
+                        member(new, &value, scope, Drawing)?
+                            || decoded_member(new, &value, scope, Drawing)?
+                    },
                     None => true,
                 };
                 (value.local(new), visible)

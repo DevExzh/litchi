@@ -2291,3 +2291,101 @@ fn a_split_keeps_a_leading_byte_order_mark_as_text() -> Result<()> {
     assert!(after.contains("<a:t>ing</a:t>"), "{after}");
     Ok(())
 }
+
+#[test]
+fn new_run_properties_are_ordered_among_children_bound_through_a_reference() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let edit = |properties| [TextAssignment::new(run(0, 0), properties)];
+    for landmark in ["extLst", "rtl", "hlinkMouseOver"] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p><a:r><a:rPr lang="en-US"><g:{landmark} xmlns:g="{ENCODED}"/></a:rPr><a:t>alpha</a:t></a:r></a:p>"#
+        ))?;
+        for properties in [
+            TextProperties::default().with_character_format(super::CharacterFormat {
+                east_asian: Some(Some("Face")),
+                ..super::CharacterFormat::default()
+            }),
+            TextProperties::default().with_latin(Some("Face")),
+        ] {
+            let after = stage(&xml, &edit(properties))?;
+            let inserted = after.find(r#"typeface="Face""#).expect("inserted font");
+            let landmark_at = after.find(&format!("<g:{landmark}")).unwrap();
+            assert!(inserted < landmark_at, "{after}");
+        }
+    }
+    // A slot held by a lexical child and a decoded one stays ambiguous.
+    let xml = with_paragraphs(&format!(
+        r#"<a:p><a:r><a:rPr lang="en-US"><a:ea typeface="Old"/><g:ea xmlns:g="{ENCODED}" typeface="Old"/></a:rPr><a:t>alpha</a:t></a:r></a:p>"#
+    ))?;
+    let east_asian = TextProperties::default().with_character_format(super::CharacterFormat {
+        east_asian: Some(Some("Face")),
+        ..super::CharacterFormat::default()
+    });
+    assert!(stage(&xml, &edit(east_asian)).is_err());
+    Ok(())
+}
+
+#[test]
+fn generated_formatting_reads_through_its_decoded_owner() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let color = TextProperties::default().with_color(Some(Rgb([0x22, 0x88, 0xAA])));
+    // A run bound through a reference takes generated children in its own
+    // prefix, and so does a property block bound through one.
+    for xml in [
+        format!(
+            r#"<a:p><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR"/><g:t>beta</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p>"#
+        ),
+        format!(
+            r#"<a:p><a:r><q:rPr xmlns:q="{ENCODED}" lang="de-DE"><q:ea typeface="Old"/></q:rPr><a:t>alpha</a:t></a:r></a:p>"#
+        ),
+    ] {
+        let xml = with_paragraphs(&xml)?;
+        let after = stage(&xml, &[TextAssignment::new(shape_target(), color)])?;
+        // Every property block, lexical or decoded, carries the colour.
+        let blocks = after.matches("rPr ").count();
+        assert_eq!(after.matches(r#"val="2288AA""#).count(), blocks, "{after}");
+    }
+    Ok(())
+}
+
+#[test]
+fn paragraph_text_and_formatting_read_their_slots_through_a_reference() -> Result<()> {
+    const ENCODED: &str = "http://sche&#109;as.openxmlformats.org/drawingml/2006/main";
+    let paragraph = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    let edit = TextProperties::default()
+        .with_text("Edited")
+        .with_bold(Some(true));
+    for (xml, expected) in [
+        (
+            format!(
+                r#"<a:p><a:r><a:rPr lang="en-US"/><g:t xmlns:g="{ENCODED}">alpha</g:t></a:r></a:p>"#
+            ),
+            r#"<a:rPr lang="en-US" b="1"/><a:t>Edited</a:t>"#.to_owned(),
+        ),
+        (
+            format!(
+                r#"<a:p><a:r><g:rPr xmlns:g="{ENCODED}" lang="en-US"/><a:t>alpha</a:t></a:r></a:p>"#
+            ),
+            format!(r#"<g:rPr xmlns:g="{ENCODED}" lang="en-US" b="1"/><a:t>Edited</a:t>"#),
+        ),
+        (
+            format!(
+                r#"<a:p><g:pPr xmlns:g="{ENCODED}" algn="ctr"/><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p>"#
+            ),
+            format!(
+                r#"<g:pPr xmlns:g="{ENCODED}" algn="ctr"/><a:r><a:rPr lang="en-US" b="1"/><a:t>Edited</a:t>"#
+            ),
+        ),
+    ] {
+        let after = stage(
+            &with_paragraphs(&xml)?,
+            &[TextAssignment::new(paragraph, edit)],
+        )?;
+        assert!(after.contains(&expected), "{after}");
+        assert!(!after.contains("alpha"), "{after}");
+    }
+    Ok(())
+}

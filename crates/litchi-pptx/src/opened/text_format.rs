@@ -1834,19 +1834,38 @@ fn rewrite_scoped_properties(
     inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(element)?;
+    let physical = children(element, &node)?;
     // Attributes alone read no child: an unrelated child stays as it is,
     // whatever its namespace.
+    // The edit reads the slots it changes; a child in another slot, in any
+    // namespace, stays as it is.
+    let changed_slot = |name: &[u8]| {
+        let kid_rank = rank(name);
+        child_changes.iter().any(|change| change.rank == kid_rank)
+    };
+    let kids = guard::filter_consumed(
+        element,
+        &node,
+        &physical,
+        inherited,
+        guard::Namespace::Drawing,
+        guard::Consumed::Matching(&changed_slot),
+    )?;
+    // A child whose binding decodes to DrawingML holds its place in the
+    // schema order for a reader that decodes it: an inserted child is
+    // ordered among those too.
     let kids = if child_changes.is_empty() {
-        guard::filter_consumed(
+        kids
+    } else {
+        guard::with_decoded(
             element,
             &node,
-            &children(element, &node)?,
+            &physical,
+            kids,
             inherited,
             guard::Namespace::Drawing,
-            guard::Consumed::Only(&[]),
+            None,
         )?
-    } else {
-        drawing_children(element, &node, inherited)?
     };
     let owned_scope = child_scope(element, &node, inherited)?;
     let scope = owned_scope.as_deref();
@@ -2039,13 +2058,28 @@ fn rewrite_scoped_rpr(
         || extra.east_asian.is_some()
         || extra.complex_script.is_some()
     {
-        let node = root(element)?;
-        let kids = drawing_children(element, &node, scope)?;
-        for (name, face) in [
+        let faces = [
             ("latin", properties.latin),
             ("ea", extra.east_asian),
             ("cs", extra.complex_script),
-        ] {
+        ];
+        // The edit reads the typeface slots it sets; a typeface bound
+        // through a reference is the one in its slot.
+        let changed = |name: &[u8]| {
+            faces
+                .iter()
+                .any(|(face, value)| face.as_bytes() == name && value.or(properties.font).is_some())
+        };
+        let node = root(element)?;
+        let kids = guard::filter_consumed(
+            element,
+            &node,
+            &children(element, &node)?,
+            scope,
+            guard::Namespace::Drawing,
+            guard::Consumed::Matching(&changed),
+        )?;
+        for (name, face) in faces {
             if let Some(value) = face.or(properties.font) {
                 let bytes = value
                     .map(|face| {
@@ -2559,7 +2593,16 @@ fn first_run_properties(
         // Unformatted text copies the run's own properties as they are.
         named_template(paragraph, &children(paragraph, run)?, b"rPr")?
     } else {
-        let run_kids = drawing_children(paragraph, run, scope)?;
+        // The template is the run's property block alone: its text element
+        // is replaced, so a text element in any namespace does not compete.
+        let run_kids = guard::filter_consumed(
+            paragraph,
+            run,
+            &children(paragraph, run)?,
+            scope,
+            guard::Namespace::Drawing,
+            guard::Consumed::Only(&[b"rPr"]),
+        )?;
         child(paragraph, &run_kids, b"rPr").cloned()
     };
     let Some(rpr) = rpr else {
@@ -2619,13 +2662,21 @@ fn rewrite_scoped_paragraph(
             guard::Consumed::Only(&[b"endParaRPr"]),
         )?
     } else {
+        // Paragraph formatting reads every property slot. Replacement text
+        // reads the paragraph properties only to place new runs after them,
+        // and its template inside the first run: a property block or text
+        // element bound through a reference is the one there.
         guard::filter_consumed(
             paragraph,
             &node,
             &physical,
             inherited,
             guard::Namespace::Drawing,
-            guard::Consumed::All,
+            if properties.has_paragraph_properties() {
+                guard::Consumed::All
+            } else {
+                guard::Consumed::Only(&[b"pPr"])
+            },
         )?
     };
     // Formatting every run of the paragraph includes the runs whose binding
@@ -2638,7 +2689,7 @@ fn rewrite_scoped_paragraph(
             kids,
             inherited,
             guard::Namespace::Drawing,
-            &[b"r", b"br", b"fld"],
+            Some(&[b"r", b"br", b"fld"]),
         )?
     } else {
         kids
@@ -2848,7 +2899,7 @@ fn rewrite_body(
             kids,
             inherited,
             guard::Namespace::Drawing,
-            &[b"p"],
+            Some(&[b"p"]),
         )?;
     }
     let scope = child_scope(body, &node, inherited)?;

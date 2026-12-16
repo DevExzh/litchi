@@ -750,13 +750,16 @@ fn attribute_formatting_and_text_write_a_unique_encoded_owner() {
                 );
             }
         }
-        // A typeface edit reads that slot and still refuses.
-        refused(
-            &bytes,
-            SHAPE,
-            Props::from_wire([("font.ea", "NewFace")]),
-            Code::UnsupportedProperty,
-        );
+        // A typeface edit reads that slot: the one typeface there is
+        // replaced, never repeated.
+        for file in owners(&bytes) {
+            let edited = file
+                .set(SHAPE, Props::from_wire([("font.ea", "NewFace")]))
+                .unwrap();
+            let xml = slide_xml(&edited.to_bytes().unwrap());
+            assert!(!xml.contains("KEEP"), "{xml}");
+            assert_eq!(xml.matches(r#"ea typeface="NewFace""#).count(), 1, "{xml}");
+        }
     }
     // The only text element of a run is its text, whatever its binding.
     let bytes = variant(
