@@ -54,6 +54,8 @@ def cases():
         for tip in ("", r' \\o "Old"', r" \\o Old"):
             yield f'"{URL}"{tip}{padding}', "tooltip", "New tip", True
     yield f'"{URL}"' + r' \\o "Old"' + "\t", "tooltip", "New tip", True
+    for pad in ("\t", "\t ", " \t \r\n "):
+        yield f'"{URL}"' + r' \\o "Old"' + pad, "tooltip", "", True
     for switch in "OTL":
         yield f'"{URL}" \\\\{switch} "{URL}"', "tooltip", "Private tip", False
     yield f'"{URL}"', "tooltip", "New tip", True
@@ -103,7 +105,10 @@ class HyperlinkReopen(unittest.TestCase):
 
                     expected = native(before)
                     if writable:
-                        expected[key] = value
+                        if value:
+                            expected[key] = value
+                        else:
+                            expected.pop(key, None)
                     self.assertEqual(native(after), expected)
                 pairs.append((before, after, key, value, writable, URL))
 
@@ -133,5 +138,5 @@ class HyperlinkReopen(unittest.TestCase):
                     if "\t" not in before.read_text().rstrip() or writable:
                         self.assertEqual(expected["url"], address)
                     if writable:
-                        expected[key] = value
+                        expected[key] = value or None
                     self.assertEqual(exported_link(after.with_suffix(".docx")), expected)

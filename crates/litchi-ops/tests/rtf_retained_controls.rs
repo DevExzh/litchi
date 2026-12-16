@@ -838,3 +838,25 @@ fn leading_unicode_skip_controls_do_not_need_separator_spaces() {
         }
     }
 }
+
+#[test]
+fn clearing_padded_screen_tips_does_not_move_a_tab_next_to_the_address() {
+    for padding in ["\t", "\t ", " \t \r\n "] {
+        let input = source(1252, "").replace(
+            r#"HYPERLINK "old""#,
+            &format!(r#"HYPERLINK "old" \\o "Old"{padding}"#),
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let edited = file
+            .set(LINK, Props::new().with(Key::wire("tooltip"), ""))
+            .unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        assert_eq!(
+            bytes,
+            input
+                .replace(&format!(r#"\\o "Old"{padding}"#), "")
+                .as_bytes()
+        );
+        check(&open_bytes(bytes).unwrap(), LINK, "url", "old");
+    }
+}

@@ -166,12 +166,24 @@ pub(super) fn splices(
             value,
         });
     }
+    let padded_with_tab = raw.contains('\t');
+    if padded_with_tab && before_tip.is_none() {
+        return Err(Error::unsupported_source(
+            "a tab after the RTF address makes the hyperlink target ambiguous",
+        ));
+    }
     for (operand, replacement) in edits {
         let arg = args.iter().find(|arg| arg.operand == *operand);
         if replacement.is_empty() {
             if let Some(arg) = arg {
                 out.push(Splice {
-                    range: arg.start..arg.value.end,
+                    // Clearing a padded tip must not leave a literal tab
+                    // next to the address or another switch.
+                    range: arg.start..if padded_with_tab && *operand == Operand::Tip {
+                        range.end
+                    } else {
+                        arg.value.end
+                    },
                     bytes: String::new(),
                 });
             }
@@ -190,11 +202,6 @@ pub(super) fn splices(
                 let padding = padding.replace('\t', " ");
                 (arg.start..range.end, format!("{padding}{switch}"))
             } else {
-                if padding.contains('\t') {
-                    return Err(Error::unsupported_source(
-                        "a tab after the RTF address makes the hyperlink target ambiguous",
-                    ));
-                }
                 (range.end..range.end, format!(" {} ", operand.switch()))
             }
         } else if let Some(arg) = arg {
