@@ -34,7 +34,7 @@ use super::{
 use crate::{SlideSelector, slide::table::TableSelector};
 
 const SLIDE_MESSAGE_TYPE: u32 = 5;
-const TABLE_INFO_MESSAGE_TYPE: u32 = 6_000;
+pub(super) const TABLE_INFO_MESSAGE_TYPE: u32 = 6_000;
 const TABLE_MODEL_MESSAGE_TYPE: u32 = 6_001;
 const HEADER_BUCKET_MESSAGE_TYPE: u32 = 6_006;
 const TILE_MESSAGE_TYPE: u32 = 6_002;

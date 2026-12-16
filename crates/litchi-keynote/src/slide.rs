@@ -51,6 +51,7 @@ impl Transition {
 pub struct Slide {
     index: usize,
     is_skipped: bool,
+    table_count: usize,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Box<[String]>,
@@ -147,6 +148,13 @@ impl Slide {
     #[must_use]
     pub fn text_storages(&self) -> &[Storage] {
         &self.text_storages
+    }
+
+    /// Number of table drawables directly owned by this slide. Their
+    /// contents are read on demand with [`Package::slide_table_cells`](crate::Package::slide_table_cells).
+    #[must_use]
+    pub const fn table_count(&self) -> usize {
+        self.table_count
     }
 
     /// Borrow movie and audio drawables in their original source order.
@@ -306,6 +314,7 @@ fn append_value(output: &mut String, first: &mut bool, value: &str) {
 pub struct Builder {
     index: usize,
     is_skipped: bool,
+    table_count: usize,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Vec<String>,
@@ -330,6 +339,10 @@ impl Builder {
     /// Set whether the detached slide is skipped during presentation playback.
     pub fn set_skipped(&mut self, is_skipped: bool) {
         self.is_skipped = is_skipped;
+    }
+
+    pub(crate) fn record_table(&mut self) {
+        self.table_count += 1;
     }
 
     /// Set or clear the developer-facing navigator name.
@@ -420,6 +433,7 @@ impl Builder {
         Slide {
             index: self.index,
             is_skipped: self.is_skipped,
+            table_count: self.table_count,
             name: self.name,
             title: self.title,
             text_content: self.text_content.into_boxed_slice(),

@@ -66,6 +66,8 @@ mod error;
 mod nav;
 mod node;
 mod part;
+#[cfg(any(feature = "pages", feature = "keynote"))]
+pub(crate) mod plain;
 mod tree;
 pub(crate) mod views;
 pub(crate) mod write;
@@ -642,7 +644,8 @@ impl Iwork {
         }
     }
 
-    /// The file's plain text, as the leaf renders it.
+    /// The file's plain text, including populated cells of body and slide
+    /// tables. Each cell uses its saved result when one is available.
     ///
     /// # Errors
     ///
@@ -651,16 +654,16 @@ impl Iwork {
         let format = self.format();
         match self.owner() {
             #[cfg(feature = "pages")]
-            Owner::Pages(package) => package.text().map_err(LeafError::Pages),
+            Owner::Pages(package) => plain::pages(package),
             #[cfg(feature = "keynote")]
-            Owner::Keynote(package) => package.text().map_err(LeafError::Keynote),
+            Owner::Keynote(package) => plain::keynote(package),
             #[cfg(feature = "numbers")]
             Owner::Numbers(package) => package
                 .workbook_ref()
                 .plain_text()
-                .map_err(LeafError::NumbersText),
+                .map_err(|error| Error::from(LeafError::NumbersText(error))),
         }
-        .map_err(|error| leaf_error(error, format))
+        .map_err(|error| error.with_format(format))
     }
 
     /// The document properties the leaf reads from the package metadata.

@@ -75,30 +75,15 @@ fn pages(
 ) -> Result<()> {
     use litchi_pages::table::catalog::Object;
 
-    let tables = package
-        .body_tables()
-        .map_err(LeafError::PagesTableCatalog)?;
-    if tables.anchors().is_empty() {
-        for (index, section) in package.sections().iter().enumerate() {
-            let value = package
-                .section_text(index)
-                .map(Cow::Borrowed)
-                .unwrap_or_else(|_| Cow::Owned(section.plain_text()));
-            paragraphs(&value, book, options)?;
-        }
-        return Ok(());
-    }
+    use crate::format::iwork::plain::{Anchors, section_body};
 
-    let storage = package.body_storage().map_err(LeafError::Pages)?;
-    let body = storage.text();
-    let mut anchors = tables.anchors().iter().peekable();
-    let mut start = 0;
-    let mut position = 0;
-    for (offset, character) in body.char_indices() {
-        if let Some(&&(at, object)) = anchors.peek()
-            && at.get() == position
-        {
-            paragraphs(&body[start..offset], book, options)?;
+    let mut anchors = Anchors::new(package)?;
+    for section in package.sections() {
+        anchors.visit(&section_body(section), |text, object| {
+            paragraphs(text, book, options)?;
+            let Some(object) = object else {
+                return Ok(());
+            };
             match object {
                 Object::Table(index) => {
                     let index = index.get();
@@ -119,12 +104,10 @@ fn pages(
                 Object::Shape => book.placeholder("Shape")?,
                 _ => book.placeholder("Object")?,
             }
-            anchors.next();
-            start = offset + character.len_utf8();
-        }
-        position += character.len_utf16();
+            Ok(())
+        })?;
     }
-    paragraphs(&body[start..], book, options)
+    anchors.finish()
 }
 
 #[cfg(feature = "pages")]

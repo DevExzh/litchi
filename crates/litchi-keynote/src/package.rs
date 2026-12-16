@@ -1615,6 +1615,7 @@ impl Package {
                     builder.push_movie(movie);
                 },
                 Drawable::Table(_) => {
+                    builder.record_table();
                     if let Some(text) = text.table(drawable_identifier) {
                         budget.charge_text(text.len(), path)?;
                         builder.push_text(text.to_owned());

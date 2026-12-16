@@ -320,7 +320,11 @@ impl<'a> PresentationView<'a> {
         if let Inner::Keynote { package, .. } = self.0 {
             let mut writer = SequentialTextWriter::new(output, options);
             for slide in keynote_slides(package).map_err(|error| writer.document_error(error))? {
-                writer.write_object(TextObjectKind::Slide, &slide.plain_text())?;
+                let text =
+                    crate::format::iwork::plain::slide_text(package, slide).map_err(|error| {
+                        writer.document_error(error.with_format(FileFormat::Keynote))
+                    })?;
+                writer.write_object(TextObjectKind::Slide, &text)?;
             }
             return Ok(writer.finish());
         }

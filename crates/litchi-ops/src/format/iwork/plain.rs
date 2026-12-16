@@ -1,0 +1,255 @@
+//! Plain-text content from native storage and sparse table cells. Leaf
+//! storage offsets remain usable for editing even when a table is expanded.
+
+use std::fmt::{self, Write};
+
+use litchi_core::text_output::DEFAULT_MAX_TEXT_OUTPUT_BYTES;
+#[cfg(feature = "keynote")]
+use litchi_keynote::slide::table::cells::TableRead;
+#[cfg(feature = "pages")]
+use litchi_pages::table::catalog::{Catalog, Object};
+#[cfg(all(feature = "pages", not(feature = "keynote")))]
+use litchi_pages::table::read::TableRead;
+
+use super::LeafError;
+use crate::{Code, Error, Result};
+
+fn limit(_: fmt::Error) -> Error {
+    Error::new(
+        Code::LimitExceeded,
+        "iWork text exceeds the output byte limit",
+    )
+}
+
+#[derive(Default)]
+struct Text(String);
+
+impl Write for Text {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if self.0.len().saturating_add(text.len()) > DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize {
+            return Err(fmt::Error);
+        }
+        self.0.push_str(text);
+        Ok(())
+    }
+}
+
+impl Text {
+    fn line(&mut self) -> Result<()> {
+        if !self.0.is_empty() && !self.0.ends_with('\n') {
+            self.write_char('\n').map_err(limit)?;
+        }
+        Ok(())
+    }
+
+    /// Retain row boundaries without expanding a sparse table to a rectangle.
+    fn table(&mut self, read: &TableRead) -> Result<()> {
+        let mut previous = None;
+        for cell in read.iter_cells() {
+            if cell.value().is_empty() {
+                continue;
+            }
+            let row = cell.position().row();
+            let before = self.0.len();
+            if previous == Some(row) {
+                self.write_char('\t').map_err(limit)?;
+            } else {
+                self.line()?;
+            }
+            let start = self.0.len();
+            write!(self, "{}", cell.display_text()).map_err(limit)?;
+            if self.0.len() == start {
+                self.0.truncate(before);
+            } else {
+                previous = Some(row);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The native attachment catalog uses absolute UTF-16 offsets, including one
+/// code unit for each section break. Unattached object markers are not tables.
+#[cfg(feature = "pages")]
+pub(crate) struct Anchors {
+    catalog: Catalog,
+    next: usize,
+    offset: usize,
+}
+
+#[cfg(feature = "pages")]
+impl Anchors {
+    pub(crate) fn new(package: &litchi_pages::Package) -> Result<Self> {
+        let catalog = package
+            .body_tables()
+            .map_err(LeafError::PagesTableCatalog)?;
+        Ok(Self {
+            catalog,
+            next: 0,
+            offset: 0,
+        })
+    }
+
+    pub(crate) fn visit(
+        &mut self,
+        body: &str,
+        mut emit: impl FnMut(&str, Option<Object>) -> Result<()>,
+    ) -> Result<()> {
+        let mut start = 0;
+        let anchors = self.catalog.anchors();
+        if self.next < anchors.len() {
+            for (byte, character) in body.char_indices() {
+                let Some(&(at, object)) = anchors.get(self.next) else {
+                    break;
+                };
+                if at.get() == self.offset {
+                    if character != '\u{fffc}' {
+                        return Err(Error::new(
+                            Code::CorruptFile,
+                            "invalid Pages attachment position",
+                        ));
+                    }
+                    emit(&body[start..byte], Some(object))?;
+                    self.next += 1;
+                    start = byte + character.len_utf8();
+                }
+                self.offset += character.len_utf16();
+            }
+            self.offset += 1;
+        }
+        emit(&body[start..], None)
+    }
+
+    pub(crate) fn finish(self) -> Result<()> {
+        if self.next != self.catalog.anchors().len() {
+            return Err(Error::new(
+                Code::CorruptFile,
+                "missing Pages attachment position",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "pages")]
+fn has_attachments(package: &litchi_pages::Package) -> bool {
+    package
+        .sections()
+        .iter()
+        .any(|s| s.body_text().is_some_and(|t| t.contains('\u{fffc}')))
+}
+
+#[cfg(feature = "pages")]
+pub(crate) fn section_body(section: &litchi_pages::Section) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    section
+        .body_text()
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(section.plain_text()))
+}
+
+#[cfg(feature = "pages")]
+pub(crate) fn page_sections(
+    package: &litchi_pages::Package,
+) -> Result<impl Iterator<Item = Result<String>> + '_> {
+    let sections = package.sections();
+    let mut objects = has_attachments(package)
+        .then(|| Anchors::new(package))
+        .transpose()?;
+    Ok(sections.iter().enumerate().map(move |(i, section)| {
+        let Some(anchors) = &mut objects else {
+            return Ok(section.plain_text());
+        };
+        let mut out = Text::default();
+        let mut after_table = false;
+        anchors.visit(&section_body(section), |text, object| {
+            if after_table && !text.is_empty() && !text.starts_with('\n') {
+                out.line()?;
+            }
+            out.write_str(text).map_err(limit)?;
+            after_table = false;
+            if let Some(Object::Table(position)) = object {
+                let cells = package
+                    .body_table_cells(position.get())
+                    .map_err(LeafError::PagesTableCells)?;
+                let before = out.0.len();
+                out.table(&cells)?;
+                after_table = out.0.len() != before;
+            }
+            Ok(())
+        })?;
+        if i + 1 == sections.len()
+            && let Some(anchors) = objects.take()
+        {
+            anchors.finish()?;
+        }
+        Ok(out.0)
+    }))
+}
+
+#[cfg(feature = "pages")]
+pub(crate) fn pages(package: &litchi_pages::Package) -> Result<String> {
+    if !has_attachments(package) {
+        return Ok(package.text().map_err(LeafError::Pages)?);
+    }
+    let mut text = Text::default();
+    for (index, section) in page_sections(package)?.enumerate() {
+        if index > 0 {
+            text.write_char('\n').map_err(limit)?;
+        }
+        text.write_str(&section?).map_err(limit)?;
+    }
+    Ok(text.0)
+}
+
+#[cfg(feature = "keynote")]
+pub(crate) fn slide_text(
+    package: &litchi_keynote::Package,
+    slide: &litchi_keynote::Slide,
+) -> Result<String> {
+    if slide.table_count() == 0 {
+        return Ok(slide.plain_text());
+    }
+    let mut out = Text::default();
+    for part in slide
+        .title()
+        .into_iter()
+        .chain(slide.text_content().iter().map(String::as_str))
+        .chain(slide.text_storages().iter().map(|storage| storage.text()))
+        .filter(|part| !part.is_empty())
+    {
+        out.line()?;
+        out.write_str(part).map_err(limit)?;
+    }
+    for index in 0..slide.table_count() {
+        let cells = package
+            .slide_table_cells(slide.index(), index)
+            .map_err(LeafError::KeynoteTableCells)?;
+        out.table(&cells)?;
+    }
+    if let Some(notes) = slide.notes().filter(|notes| !notes.is_empty()) {
+        out.line()?;
+        out.write_str(notes).map_err(limit)?;
+    }
+    Ok(out.0)
+}
+
+#[cfg(feature = "keynote")]
+pub(crate) fn keynote(package: &litchi_keynote::Package) -> Result<String> {
+    let show = package.show().map_err(LeafError::Keynote)?;
+    if !show.slides().iter().any(|slide| slide.table_count() != 0) {
+        return Ok(package.text().map_err(LeafError::Keynote)?);
+    }
+    let mut text = Text::default();
+    if let Some(title) = show.title() {
+        text.write_str(title).map_err(limit)?;
+    }
+    for slide in show.slides() {
+        let content = slide_text(package, slide)?;
+        if !content.is_empty() {
+            text.line()?;
+            text.write_str(&content).map_err(limit)?;
+        }
+    }
+    Ok(text.0)
+}

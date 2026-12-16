@@ -50,6 +50,26 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 #[cfg(any(feature = "pages", feature = "keynote"))]
+fn assert_single_object_text(file: &File, rows: &str) {
+    use litchi_core::{TextOutputError, TextOutputOptions};
+    let text = file.text().unwrap();
+    assert!(text.contains(rows), "{text}");
+    assert!(!text.contains('\u{fffc}'));
+    let mut bytes = Vec::new();
+    let options = TextOutputOptions::new(" ¶ ", " | ", text.len() as u64, 1);
+    let report = file.text_to(&mut bytes, options).unwrap();
+    assert_eq!(report.objects_written(), 1);
+    assert_eq!(bytes, text.as_bytes());
+    bytes.clear();
+    let too_short = TextOutputOptions::new("", "", text.len() as u64 - 1, 1);
+    assert!(matches!(
+        file.text_to(&mut bytes, too_short),
+        Err(TextOutputError::Limit { .. })
+    ));
+    assert!(bytes.is_empty());
+}
+
+#[cfg(any(feature = "pages", feature = "keynote"))]
 fn assert_text_once(file: &File, expected: &[&str]) {
     use litchi_ops::view::Mode;
     let text = file.view(Mode::Text).unwrap();
@@ -98,6 +118,10 @@ mod pages {
     #[test]
     fn saved_result_and_expression_are_both_available() {
         let file = read("pages/body-table-cells-native.pages");
+        assert_single_object_text(
+            &file,
+            "Alpha\t12.5\ttrue\t北京\nBeta\t-7\tfalse\tCafé\nTotal\t5.5\nTail\t0\n2026-09-09\t1h 30m",
+        );
         let path = "/body/tbl[1]/tr[4]/tc[2]";
         assert_eq!(text(&file, path).as_deref(), Some("5.5"));
         assert_eq!(prop(&file, path, "text").as_deref(), Some("5.5"));
@@ -214,6 +238,7 @@ mod keynote {
     #[test]
     fn saved_result_and_expression_are_both_available() {
         let file = read("keynote/slide-table-read-native.key");
+        assert_single_object_text(&file, "Buffa discovery\nCafé 北京\t12.5\ttrue\t13.5");
         let path = "/slide[1]/table[1]/tr[2]/tc[4]";
         assert_eq!(text(&file, path).as_deref(), Some("13.5"));
         assert_eq!(prop(&file, path, "text").as_deref(), Some("13.5"));
@@ -227,6 +252,22 @@ mod keynote {
             "keynote/table-discovery.key",
             "/slide[1]/table[1]/tr[1]/tc[1]",
             "North, \"East\"\nWest",
+        );
+    }
+
+    #[test]
+    fn streaming_separates_slides_without_repeating_text_or_removing_notes() {
+        let file = read("keynote/multi-slide.key");
+        let mut output = Vec::new();
+        let options = litchi_core::TextOutputOptions::default().with_slide_separator(" | ");
+        let report = file.text_to(&mut output, options).unwrap();
+        assert_eq!(report.objects_written(), 5);
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Welcome everyone. | Agenda\nFirst topic"));
+        assert_eq!(
+            text.matches("Buffa lazy-view migration verification")
+                .count(),
+            1
         );
     }
 
