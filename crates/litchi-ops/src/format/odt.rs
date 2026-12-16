@@ -19,7 +19,7 @@ pub(crate) mod write;
 
 pub(crate) use nav::Nav;
 pub use node::Node;
-pub(crate) use props::Props;
+pub(crate) use props::{Groups, Props, StyledProperties};
 pub use spec::Kind;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS};
 
@@ -566,6 +566,20 @@ impl Odt {
                 (Some(left), Some(right)) => left.as_bytes() == right.as_bytes(),
                 _ => false,
             }
+    }
+
+    /// The exact slice published by an in-memory owner in a single write.
+    /// Source-backed conversions retain the writer's source checks.
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_bytes(&self) -> Option<&[u8]> {
+        if let Some(flat) = self.flat() {
+            return Some(flat.as_bytes());
+        }
+        match self.owner() {
+            OdtOwner::Eager(_) => self.0.package.get().map(litchi_odt::Package::as_bytes),
+            #[cfg(any(unix, windows))]
+            OdtOwner::Source(_) => None,
+        }
     }
 
     /// Publish the document's package bytes into `sink`.

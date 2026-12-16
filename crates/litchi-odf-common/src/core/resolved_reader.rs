@@ -137,6 +137,27 @@ impl<'a> OrdinaryAttributes<'a> {
     }
 }
 
+/// Check short, declaration-free lists without heap storage for duplicate
+/// detection. A duplicate, a binding, a malformed list or a longer tag is
+/// replayed by the full parser, including its original error and budget order.
+fn ordinary_attribute_count(element: &BytesStart<'_>) -> Option<usize> {
+    let mut keys = [&[][..]; 8];
+    let mut count = 0;
+    for raw in element.attributes().with_checks(false) {
+        let attribute = raw.ok()?;
+        if count == keys.len() || attribute.key.as_namespace_binding().is_some() {
+            return None;
+        }
+        let key = attribute.key.into_inner();
+        if keys[..count].contains(&key) {
+            return None;
+        }
+        keys[count] = key;
+        count += 1;
+    }
+    Some(count)
+}
+
 /// Where document validation stands in the XML document.
 ///
 /// ```text
@@ -364,6 +385,11 @@ impl<'a> ResolvedReader<'a> {
     /// malformed attribute and let its enclosing validator preserve that
     /// scanner's historical error precedence.
     pub const fn set_attribute_error_checks(&mut self, enabled: bool) {
+        if enabled && !self.check_attribute_errors {
+            // Lenient scans can admit duplicate keys. Never replay those
+            // counts in a mode that requires qualified-name checks.
+            self.ordinary.entries = [(&[], 0); 16];
+        }
         self.check_attribute_errors = enabled;
     }
 
@@ -485,6 +511,17 @@ impl<'a> ResolvedReader<'a> {
         let (previous, count) = self.ordinary.entries[OrdinaryAttributes::slot(raw)];
         if previous == raw && count <= self.limits.max_attributes().saturating_sub(self.attributes)
         {
+            self.attributes += count;
+            self.depth = attempted_depth;
+            return Ok(());
+        }
+        if self.check_attribute_errors
+            && !self.document.enabled
+            && let Some(count) = ordinary_attribute_count(element)
+            && count <= self.limits.max_attributes().saturating_sub(self.attributes)
+        {
+            self.ordinary
+                .remember(raw, self.reader.buffer_position(), empty, count);
             self.attributes += count;
             self.depth = attempted_depth;
             return Ok(());
@@ -1290,6 +1327,30 @@ mod cache_tests {
             reader.read_resolved_event().unwrap();
             reader.set_attribute_error_checks(true);
             assert!(reader.read_resolved_event().is_err());
+        }
+    }
+
+    #[test]
+    fn ordinary_lists_preserve_duplicate_and_budget_precedence() {
+        for count in [1, 7, 8, 9, 20] {
+            let attrs = (0..count).map(|i| format!(" a{i}='v'")).collect::<String>();
+            let xml = format!("<r{attrs} a0='x'/>");
+            let mut reader =
+                ResolvedReader::from_xml(&xml, XmlStreamLimits::default_value()).unwrap();
+            let error = reader.read_event().unwrap_err();
+            assert!(error.to_string().contains("attribute parsing error"));
+            assert_eq!(reader.attribute_count(), count);
+            if count > 1 {
+                let limits = XmlStreamLimits::new(1024, 4, 10, count - 1, 1024).unwrap();
+                let mut reader = ResolvedReader::from_xml(&xml, limits).unwrap();
+                assert!(matches!(
+                    reader.read_event(),
+                    Err(Error::Limit {
+                        kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                        ..
+                    })
+                ));
+            }
         }
     }
 

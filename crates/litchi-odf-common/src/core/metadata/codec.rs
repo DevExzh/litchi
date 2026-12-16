@@ -146,14 +146,13 @@ impl Metadata {
     pub fn from_xml(xml_content: &str, limits: XmlStreamLimits) -> Result<Self> {
         let mut reader = ResolvedReader::from_xml(xml_content, limits)
             .map_err(|error| map_resolved_reader_error(error, "XML parsing error in metadata"))?;
-        let mut buf = Vec::new();
         let mut metadata = Metadata::default();
         let mut depth = 0usize;
         let mut meta_depth = None;
 
         loop {
             let (resolved_namespace, event) = reader
-                .read_resolved_event_into(&mut buf)
+                .read_resolved_event()
                 .map_err(metadata_reader_error)?;
             let namespace = known_namespace(&resolved_namespace);
             match event {
@@ -234,7 +233,6 @@ impl Metadata {
                 | Event::DocType(_)
                 | Event::GeneralRef(_) => {},
             }
-            buf.clear();
         }
 
         Ok(metadata)
@@ -697,7 +695,6 @@ pub fn patch_meta_xml(
     admit_patch_values(patch, maximum)?;
     let mut reader = ResolvedReader::from_xml(source, limits)
         .map_err(|error| map_resolved_reader_error(error, "XML parsing error in metadata"))?;
-    let mut buffer = Vec::new();
     let mut writer = Writer::new(BoundedMetadataWriter::new(source.len(), maximum)?);
     let mut edits = patch.clone();
     let mut consumed = [false; PATCH_FIELD_COUNT];
@@ -708,7 +705,7 @@ pub fn patch_meta_xml(
 
     loop {
         let (resolved_namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(metadata_reader_error)?;
         let namespace = known_namespace(&resolved_namespace);
         match event {
@@ -816,7 +813,6 @@ pub fn patch_meta_xml(
             | Event::DocType(_)
             | Event::GeneralRef(_)) => write_event(&mut writer, other_event)?,
         }
-        buffer.clear();
     }
 
     if !patched {
@@ -881,11 +877,10 @@ fn write_event<W: Write>(writer: &mut Writer<W>, event: Event<'_>) -> Result<()>
 /// Skip events through the end tag of the element whose start tag was just
 /// consumed, returning that end tag.
 fn skip_element_body(reader: &mut ResolvedReader<'_>) -> Result<BytesEnd<'static>> {
-    let mut buffer = Vec::new();
     let mut depth = 1usize;
     loop {
         let (_, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(metadata_reader_error)?;
         match event {
             Event::Start(_) => depth = checked_depth_add(depth)?,
@@ -909,7 +904,6 @@ fn skip_element_body(reader: &mut ResolvedReader<'_>) -> Result<BytesEnd<'static
             | Event::DocType(_)
             | Event::GeneralRef(_) => {},
         }
-        buffer.clear();
     }
 }
 
@@ -922,11 +916,10 @@ fn element_name(element: &BytesStart<'_>) -> Result<String> {
 }
 
 fn extract_text_content(reader: &mut ResolvedReader<'_>) -> Result<String> {
-    let mut buffer = Vec::new();
     let mut content = String::new();
     loop {
         let (_, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(metadata_reader_error)?;
         match event {
             Event::Text(text) => {
@@ -992,7 +985,6 @@ fn extract_text_content(reader: &mut ResolvedReader<'_>) -> Result<String> {
                 ));
             },
         }
-        buffer.clear();
     }
 }
 

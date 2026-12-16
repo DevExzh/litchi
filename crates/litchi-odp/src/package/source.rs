@@ -781,6 +781,7 @@ impl SourceBackedPresentation {
     fn parse_slides_from_source(
         &self,
         manual_break: char,
+        mut texts: Option<&mut Vec<String>>,
     ) -> Result<(Vec<Slide>, litchi_odf_common::leniency::ToleranceReport)> {
         self.check_source()?;
         // The optional styles part was validated during open.  Reuse its
@@ -790,7 +791,12 @@ impl SourceBackedPresentation {
         let result = match self
             .package
             .with_verified_member_reader("content.xml", |reader| {
-                Parser::parse_slides_with_report_from_reader(reader, styles_xml, manual_break)
+                Parser::parse_slides_with_report_from_reader(
+                    reader,
+                    styles_xml,
+                    manual_break,
+                    texts.as_deref_mut(),
+                )
             }) {
             Ok(result) => Ok(result),
             Err(SourceMemberReaderError::Core { error, .. })
@@ -801,6 +807,7 @@ impl SourceBackedPresentation {
                     content_xml.as_bytes(),
                     styles_xml,
                     manual_break,
+                    texts,
                 )
             },
             Err(error) => Err(source_reader_error(error)),
@@ -961,7 +968,7 @@ impl SourceBackedPresentation {
             // Content repairs are found by the slide
             // scan; a scan that fails outright reports its error through
             // `slides()`, and the report then lists the package repairs only.
-            if let Ok((_slides, content)) = self.parse_slides_from_source('\n') {
+            if let Ok((_slides, content)) = self.parse_slides_from_source('\n', None) {
                 merged.append(&content);
             }
             merged
@@ -1038,11 +1045,15 @@ impl SourceBackedPresentation {
     }
 
     fn slides_uncached(&self) -> Result<Vec<Slide>> {
-        self.scan_slides('\n')
+        self.scan_slides('\n', None)
     }
 
-    fn scan_slides(&self, manual_break: char) -> Result<Vec<Slide>> {
-        let (slides, content) = self.parse_slides_from_source(manual_break)?;
+    fn scan_slides(
+        &self,
+        manual_break: char,
+        texts: Option<&mut Vec<String>>,
+    ) -> Result<Vec<Slide>> {
+        let (slides, content) = self.parse_slides_from_source(manual_break, texts)?;
         if self.tolerance.get().is_none() {
             let mut merged = self.open_tolerance.clone();
             merged.append(&content);
@@ -1060,11 +1071,9 @@ impl SourceBackedPresentation {
         if self.deferred.is_some() {
             return self.effective()?.slide_texts_with_line_breaks();
         }
-        Ok(self
-            .scan_slides('\x0b')?
-            .iter()
-            .map(Slide::all_text)
-            .collect())
+        let mut texts = Vec::new();
+        self.scan_slides('\x0b', Some(&mut texts))?;
+        Ok(texts)
     }
 
     /// Parse one slide while retaining the parser's complete-document
@@ -1217,14 +1226,9 @@ impl SourceBackedPresentation {
     fn text_uncached(&self) -> Result<String> {
         // Keep the text selector's established threshold and freshness shape
         // independent of the broader slide projection cache.
-        let slides = self.slides_uncached()?;
         let mut all_text = Vec::new();
-        for slide in slides {
-            let text = slide.all_text();
-            if !text.is_empty() {
-                all_text.push(text);
-            }
-        }
+        self.scan_slides('\n', Some(&mut all_text))?;
+        all_text.retain(|text| !text.is_empty());
         self.check_source()?;
         Ok(all_text.join("\n\n"))
     }

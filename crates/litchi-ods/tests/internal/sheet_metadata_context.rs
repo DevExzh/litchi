@@ -46,6 +46,57 @@ fn options() -> Options {
         .expect("valid inert consolidation")
 }
 
+// The retained-size contract includes pointer-sized fields and vector slots.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn physical_cell_memory_charges_preserve_both_reservations() {
+    for (cells, threshold) in [
+        (1, 4_750_u64),
+        (10, 14_965),
+        (100, 117_115),
+        (1000, 1_138_615),
+    ] {
+        let source = SOURCE.replace("<table:table-cell/>", &"<table:table-cell/>".repeat(cells));
+        // After the last cell slot the scanner charges the row's usize
+        // index, then the snapshot retains its source.
+        let row_index = threshold - source.len() as u64;
+        let slot = row_index - size_of::<usize>() as u64;
+        // The separate vector slot is charged the inline record's 336
+        // bytes, even though the optional range is now stored indirectly.
+        let catalog = slot - 336;
+        for (maximum, observed) in [
+            (catalog - 1, catalog),
+            (catalog, slot),
+            (slot - 1, slot),
+            (row_index - 1, row_index),
+            (threshold - 1, threshold),
+            (threshold, threshold),
+        ] {
+            let budget = Budget::root(
+                "metadata cells",
+                Limits::new(maximum, 1_000_000, 1_000_000, 1_000_000, 256, 1_000_000),
+            );
+            let (_cancel, ctx) = context(budget.clone());
+            let result =
+                Snapshot::parse_with_context(&source, sheet_metadata::Limits::default(), &ctx);
+            if maximum == threshold {
+                let snapshot = result.expect("exact memory budget admits every cell");
+                assert_eq!(budget.used(Resource::Memory), threshold);
+                drop(snapshot);
+            } else {
+                let Error::ResourceLimit(limit) = result.expect_err("insufficient budget") else {
+                    panic!("expected a memory refusal");
+                };
+                assert_eq!(limit.resource, Resource::Memory);
+                assert_eq!(limit.observed, observed);
+                assert_eq!(limit.limit, maximum);
+                assert_eq!(&*limit.scope, "metadata cells");
+            }
+            assert_eq!(budget.used(Resource::Memory), 0);
+        }
+    }
+}
+
 #[test]
 fn equal_limits_and_usage_do_not_authorize_an_unrelated_budget() {
     let source_budget = budget();
