@@ -181,9 +181,24 @@ fn valid_replay_font(font: &crate::parts::fonts::Font) -> bool {
 pub fn replay_font_table<'a>(
     fonts: impl IntoIterator<Item = &'a crate::parts::fonts::Font>,
 ) -> Option<Vec<u8>> {
+    replay_font_table_with_default(None, fonts)
+}
+
+/// Encode replay records for a blank DOC, placing the inherited text font
+/// at index zero. The blank stylesheet references that index for text
+/// without a more specific font. With no inherited font, the ordinary
+/// blank document default applies.
+///
+/// Returns `None` if a referenced record cannot be written, or the same
+/// font name would have to refer to different records.
+#[must_use]
+pub fn replay_font_table_with_default<'a>(
+    inherited: Option<&'a crate::parts::fonts::Font>,
+    fonts: impl IntoIterator<Item = &'a crate::parts::fonts::Font>,
+) -> Option<Vec<u8>> {
     use crate::parts::fonts::MAX_FONTS;
     let mut selected = std::collections::BTreeMap::new();
-    for font in fonts {
+    for font in inherited.into_iter().chain(fonts) {
         if !valid_replay_font(font) {
             return None;
         }
@@ -193,13 +208,14 @@ pub fn replay_font_table<'a>(
             return None;
         }
     }
-    const DEFAULT: &str = "Times New Roman";
+    const STANDARD: &str = "Times New Roman";
+    let default_name = inherited.map_or(STANDARD, crate::parts::fonts::Font::name);
     let mut table = generate_minimal_font_table();
     let mut count = 1_usize;
     let mut custom = false;
     // Stable name order makes the metadata independent of the source
     // document's font indexes and the order of the replay commands.
-    let first = selected.remove(DEFAULT);
+    let first = selected.remove(default_name);
     for font in first.into_iter().chain(selected.into_values()) {
         let mut record = FontDefinition {
             name: font.name(),
@@ -213,12 +229,15 @@ pub fn replay_font_table<'a>(
         record[1] = font.ffid();
         record[2..4].copy_from_slice(&font.weight().to_le_bytes());
         record[16..40].copy_from_slice(&font.signature());
-        if record == build_ffn(font.name()) {
-            continue;
-        }
-        if font.name() == DEFAULT {
+        if font.name() == default_name {
+            if record == table[4..] {
+                continue;
+            }
             table.truncate(4);
         } else {
+            if record == build_ffn(font.name()) {
+                continue;
+            }
             count += 1;
             if count > MAX_FONTS {
                 return None;

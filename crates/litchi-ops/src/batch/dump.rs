@@ -198,7 +198,7 @@ impl File {
 #[cfg(feature = "doc")]
 fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    if out.doc_font_indices.is_empty() {
+    if !out.doc_inherits_font && out.doc_font_indices.is_empty() {
         return Ok(());
     }
     let refused = || {
@@ -208,7 +208,19 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
         )
         .with_format(FileFormat::Doc)
     };
-    let fonts = doc.reader()?.font_table()?.ok_or_else(refused)?;
+    let reader = doc.reader()?;
+    let fonts = reader.font_table()?.ok_or_else(refused)?;
+    // The run properties already include the style chain. The remaining
+    // fallback is Stshif.ftcAsci ([MS-DOC] 2.9.274), typically slot zero.
+    let inherited = if out.doc_inherits_font {
+        let index = reader
+            .stylesheet()
+            .map_or(0, |sheet| sheet.header().ascii_font);
+        let index = u16::try_from(index).map_err(|_error| refused())?;
+        Some(fonts.get(index).ok_or_else(refused)?)
+    } else {
+        None
+    };
     // A DOC can have multiple FFNs with the same primary name but
     // different charsets. Only the records referenced by emitted runs
     // belong to the dump. Reject conflicting definitions among those.
@@ -217,7 +229,8 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
         .iter()
         .map(|&index| fonts.get(index).ok_or_else(refused))
         .collect::<Result<Vec<_>>>()?;
-    let table = litchi_doc::writer::font_table::replay_font_table(selected).ok_or_else(refused)?;
+    let table = litchi_doc::writer::font_table::replay_font_table_with_default(inherited, selected)
+        .ok_or_else(refused)?;
     doc.check_source()?;
     if !table.is_empty() {
         out.items[0].doc_fonts = Some(Cow::Owned(STANDARD.encode(table)));
@@ -255,6 +268,8 @@ struct Out {
     writable: Vec<(ElementKind, Option<Writable>)>,
     #[cfg(feature = "doc")]
     doc_font_indices: std::collections::BTreeSet<u16>,
+    #[cfg(feature = "doc")]
+    doc_inherits_font: bool,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -286,6 +301,8 @@ impl Out {
             writable: Vec::new(),
             #[cfg(feature = "doc")]
             doc_font_indices: std::collections::BTreeSet::new(),
+            #[cfg(feature = "doc")]
+            doc_inherits_font: false,
             items: Vec::new(),
             warnings: Vec::new(),
         }
@@ -1031,9 +1048,8 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
         }
         let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
         #[cfg(feature = "doc")]
-        let index = props
-            .get(crate::Key::wire("font"))
-            .and_then(|_| child.as_doc())
+        let index = child
+            .as_doc()
             .and_then(|node| node.run())
             .and_then(|run| run.font_index());
         #[cfg(not(feature = "doc"))]
@@ -1052,7 +1068,7 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
         }
     }
     // An empty paragraph is added without a run to format.
-    let Some((props, _font_index)) = first.filter(|(props, _)| !props.is_empty()) else {
+    let Some((props, _font_index)) = first else {
         return Ok(false);
     };
     let content = text(paragraph)?;
@@ -1062,6 +1078,11 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
     #[cfg(feature = "doc")]
     if let Some(index) = _font_index {
         out.doc_font_indices.insert(index);
+    } else {
+        out.doc_inherits_font = true;
+    }
+    if props.is_empty() {
+        return Ok(false);
     }
     // DOC replay inserts the whole text as one run, including ordinary
     // tabs. Group the override on that reconstructed run even if the source

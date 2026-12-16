@@ -989,3 +989,133 @@ fn invalid_font_attributes_are_refused_at_the_declaration_without_publication() 
         assert_eq!(blank.to_bytes().unwrap(), before);
     }
 }
+
+/// Give the generated stylesheet and font table a nonstandard default.
+/// The writer ordinarily reserves the first slot for Times New Roman.
+fn default_font_document(name: &str, index: u16, mixed: bool) -> File {
+    use litchi_cfb::{OleFile, OleWriter};
+    use litchi_doc::writer::font_table::FontTableBuilder;
+    let mut builder = Builder::new();
+    for i in 0..4 {
+        builder
+            .add_paragraph_with_format(
+                &format!("ABCXYZ{i}"),
+                CharacterFormatting {
+                    font_name: match (mixed, i) {
+                        (true, 1) => Some("Times New Roman".to_owned()),
+                        (true, 3) => Some("Arial".to_owned()),
+                        _ => None,
+                    },
+                    ..Default::default()
+                },
+                ParagraphFormatting::default(),
+            )
+            .unwrap();
+    }
+    let bytes = built(builder).to_bytes().unwrap();
+    let mut ole = OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default()).unwrap();
+    let mut word = ole.open_stream(&["WordDocument"]).unwrap();
+    let table_name = if word[11] & 2 == 0 {
+        "0Table"
+    } else {
+        "1Table"
+    };
+    let mut table = ole.open_stream(&[table_name]).unwrap();
+    let mut records = FontTableBuilder::new();
+    records.get_or_add("Arial");
+    records.get_or_add(name);
+    let data = records.generate();
+    let first = 5 + usize::from(data[4]);
+    let second = first + 1 + usize::from(data[first]);
+    let mut symbol = data[second..].to_vec();
+    symbol[4] = 2;
+    let mut fonts = data[..4].to_vec();
+    if index == 0 {
+        fonts.extend(symbol);
+        fonts.extend_from_slice(&data[first..second]);
+        fonts.extend_from_slice(&data[4..first]);
+    } else {
+        fonts.extend_from_slice(&data[4..second]);
+        fonts.extend(symbol);
+    }
+    let stsh = usize::try_from(u32::from_le_bytes(word[162..166].try_into().unwrap())).unwrap();
+    for slot in [14, 16, 18] {
+        table[stsh + slot..stsh + slot + 2].copy_from_slice(&index.to_le_bytes());
+    }
+    word[274..278].copy_from_slice(&(table.len() as u32).to_le_bytes());
+    word[278..282].copy_from_slice(&(fonts.len() as u32).to_le_bytes());
+    table.extend(fonts);
+    let mut writer = OleWriter::new();
+    for path in ole.list_streams() {
+        let path = path.iter().map(String::as_str).collect::<Vec<_>>();
+        let original = ole.open_stream(&path).unwrap();
+        let contents = if path == ["WordDocument"] {
+            &word
+        } else if path == [table_name] {
+            &table
+        } else {
+            &original
+        };
+        writer.create_stream(&path, contents).unwrap();
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    open_bytes(output.into_inner()).unwrap()
+}
+
+#[test]
+fn strict_replay_keeps_the_effective_symbol_font_of_inherited_and_mixed_runs() {
+    for name in ["Symbol", "Wingdings"] {
+        for (index, mixed) in [(0, false), (0, true), (2, true)] {
+            let source = default_font_document(name, index, mixed);
+            let dump = source.dump().unwrap();
+            assert!(dump.warnings().is_empty());
+            assert!(dump.items()[0].doc_fonts.is_some());
+            let wire = serde_json::to_vec(&dump).unwrap();
+            let items = batch::from_bytes(&wire, &batch::SourceLimits::default()).unwrap();
+            let blank = create(litchi_core::FileFormat::Doc).unwrap();
+            let commit = blank.batch(&items, BatchMode::Atomic).unwrap();
+            let back = reopen(commit.file());
+            let effective = |file: &File| {
+                let package = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+                let doc = package.document();
+                let default = u16::try_from(doc.stylesheet().unwrap().header().ascii_font).unwrap();
+                let fonts = doc.font_table().unwrap().unwrap();
+                doc.paragraphs()
+                    .unwrap()
+                    .iter()
+                    .map(|p| {
+                        let index = p.runs().unwrap()[0].font_index().unwrap_or(default);
+                        fonts.get(index).unwrap().clone()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let original = effective(&source);
+            assert_eq!(original[0].name(), name);
+            assert_eq!(original[0].charset(), 2);
+            assert_eq!(original, effective(&back));
+            let again = back.dump().unwrap();
+            assert!(again.warnings().is_empty());
+            assert_eq!(dump.items(), again.items());
+            assert_eq!(
+                blank.to_bytes().unwrap(),
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_inherited_font_index_is_not_silently_assigned_to_the_blank_font() {
+    let source = default_font_document("Symbol", 42, false);
+    assert_eq!(
+        source.dump().unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+}

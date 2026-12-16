@@ -2691,7 +2691,11 @@ impl Edit {
             return Err(invalid());
         }
         let fonts = crate::parts::fonts::FontTable::parse(bytes).map_err(|_error| invalid())?;
-        if crate::writer::font_table::replay_font_table(fonts.iter()).as_deref() != Some(bytes) {
+        let canonical = crate::writer::font_table::replay_font_table_with_default(
+            fonts.get(0),
+            fonts.iter().skip(1),
+        );
+        if canonical.as_deref() != Some(bytes) {
             return Err(invalid());
         }
         self.ensure_operation_capacity()?;
