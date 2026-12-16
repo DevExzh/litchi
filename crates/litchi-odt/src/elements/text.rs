@@ -4,8 +4,10 @@
 //! headings, and other text content elements.
 
 mod codec;
+mod labels;
 mod model;
 mod validation;
+mod values;
 
 use super::element::{Element, ElementBase, try_owned_string, try_prefixed_name};
 use litchi_core::{Error, Result, SequentialTextWriter, TextObjectKind, TextOutputError};
@@ -19,7 +21,11 @@ use quick_xml::reader::{NsReader, Reader};
 use std::{collections::VecDeque, io::Write};
 
 pub use codec::Elements;
+pub(crate) use labels::Numbering;
+pub use labels::{ListContinuation, ListCounters, ListLabel, ListStyles};
 pub use model::{Block, Kind, LinkActuate, LinkShow};
+pub use values::ValueStyles;
+pub(crate) use values::display_source;
 
 /// Compatibility facade for the historic text-element collection name.
 pub type TextElements = Elements;
@@ -32,7 +38,7 @@ const XLINK_NAMESPACE: &[u8] = b"http://www.w3.org/1999/xlink";
 const XML_NAMESPACE: &[u8] = b"http://www.w3.org/XML/1998/namespace";
 const MAX_TEXT_BLOCKS: usize = 1_000_000;
 const MAX_TEXT_DEPTH: usize = 4_096;
-const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum actual capacity retained by the one-buffer sink reuse slot.
 const MAX_SINK_TEXT_REUSE_CAPACITY: usize = 4_096;
 const MAX_SPACE_COUNT: usize = 1_000_000;
@@ -1937,11 +1943,52 @@ fn push_text_block_kind(kinds: &mut Vec<Kind>, kind: Kind) -> Result<()> {
     Ok(())
 }
 
+/// Text outside a text box's own blocks belongs to its drawing (layout
+/// whitespace, descriptions or embedded image data), never to the anchor.
+/// A nested paragraph re-enables text collection until that block closes.
+#[derive(Default)]
+pub(crate) struct FrameText {
+    scopes: Vec<(usize, Option<usize>)>,
+}
+
+impl FrameText {
+    pub(crate) fn enter(&mut self, tag: &BytesStart<'_>, depth: usize, blocks: usize) {
+        if tag.local_name().as_ref() == b"text-box" {
+            if let Some((parent, hidden)) = self.scopes.last_mut()
+                && *parent + 1 == depth
+            {
+                *hidden = Some(blocks);
+            } else {
+                self.scopes.push((depth, Some(blocks)));
+            }
+        } else {
+            let nested = self
+                .scopes
+                .last()
+                .is_some_and(|(_, hidden)| hidden.is_some());
+            self.scopes.push((depth, nested.then_some(blocks)));
+        }
+    }
+
+    pub(crate) fn end(&mut self, depth: usize) {
+        if self.scopes.last().is_some_and(|&(d, _)| d == depth) {
+            self.scopes.pop();
+        }
+    }
+
+    pub(crate) fn hidden(&self, blocks: usize) -> bool {
+        self.scopes
+            .last()
+            .is_some_and(|&(_, host)| host == Some(blocks))
+    }
+}
+
 fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result<Vec<TextBlock>> {
     let mut reader = NsReader::from_str(xml_content);
     let mut buffer = Vec::new();
     let mut blocks: Vec<Option<TextBlock>> = Vec::new();
     let mut active: Vec<ActiveTextBlock> = Vec::new();
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     // Depth of the note-citation/ruby-text subtree whose content is suppressed.
@@ -1965,6 +2012,15 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                     )));
                 }
 
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && crate::elements::xml::is_bound(
+                        &namespace,
+                        crate::elements::xml::DRAW_NAMESPACE,
+                    )
+                {
+                    frames.enter(element, document_depth, active.len());
+                }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
                     buffer.clear();
@@ -2024,6 +2080,8 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                     append_text_control(&reader, text_namespace, element, &mut current.text)?;
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded = value
@@ -2053,6 +2111,7 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 })?;
@@ -2126,12 +2185,34 @@ fn may_declare_namespace(element: &BytesStart<'_>) -> bool {
 /// expose the driving reader's decoder, so
 /// [`validate_text_block_attributes`] and [`text_space_count`] behave
 /// byte-identically under either.
-trait TextAttributeResolver {
+pub(crate) trait TextAttributeResolver {
     /// Resolve an attribute qualified name exactly like
     /// `NamespaceResolver::resolve_attribute`.
     fn resolve_attribute<'n>(&self, name: QName<'n>) -> Result<(ResolveResult<'_>, LocalName<'n>)>;
     /// The driving reader's decoder, for attribute value normalization.
     fn decoder(&self) -> Decoder;
+}
+
+// Read only attributes relevant to the display. Extensions and unsupported
+// formats must not prevent access to the underlying paragraph.
+fn attr(
+    r: &impl TextAttributeResolver,
+    e: &BytesStart<'_>,
+    ns: &[u8],
+    key: &[u8],
+) -> Option<String> {
+    for a in e.attributes().with_checks(false).flatten() {
+        if a.key.local_name().as_ref() != key {
+            continue;
+        }
+        if super::xml::is_bound(&r.resolve_attribute(a.key).ok()?.0, ns) {
+            let v = a
+                .decoded_and_normalized_value(XmlVersion::Implicit1_0, r.decoder())
+                .ok()?;
+            return (v.len() <= crate::list_style::MAX_VALUE).then(|| v.into_owned());
+        }
+    }
+    None
 }
 
 impl TextAttributeResolver for NsReader<&[u8]> {
@@ -2257,6 +2338,11 @@ impl TextNamespaceMemo {
     }
 }
 
+#[cfg(test)]
+fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
+    displayed_text_blocks(xml_content, Numbering::default(), None)
+}
+
 /// Parse every `text:p` and `text:h`, retaining only the collected text.
 ///
 /// Behaves exactly like the test oracle `parse_text_blocks_owned` followed by
@@ -2273,7 +2359,11 @@ impl TextNamespaceMemo {
 /// `try_set_text`); the `from_element` tag check that disappears is
 /// unreachable, since the tag derives from the same `b"p" | b"h"` match that
 /// started the block.
-pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
+fn displayed_text_blocks(
+    xml_content: &str,
+    mut numbering: Numbering<'_>,
+    mut labels: Option<&mut Vec<ListLabel>>,
+) -> Result<Vec<String>> {
     // Plain reader + hand-rolled binding maintenance: the tracker
     // replicates the push/pop `NsReader` performs inside its read (the
     // `BindingTracker` byte-exactness contract), and the borrowing read
@@ -2285,6 +2375,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
     let mut pending_pop = false;
     let mut blocks: Vec<Option<String>> = Vec::new();
     let mut active: Vec<ActiveTextBlockText> = Vec::new();
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     // Depth of the note-citation/ruby-text subtree whose content is suppressed.
@@ -2378,6 +2469,22 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                     )));
                 }
 
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && tracker
+                        .resolve_element(element.name())
+                        .is_ok_and(|(ns, _)| {
+                            crate::elements::xml::is_bound(
+                                &ns,
+                                crate::elements::xml::DRAW_NAMESPACE,
+                            )
+                        })
+                {
+                    if element.local_name().as_ref() == b"text-box" {
+                        numbering.enter_story(document_depth);
+                    }
+                    frames.enter(element, document_depth, active.len());
+                }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
                     continue;
@@ -2392,6 +2499,16 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                 // against the block that encloses it. Every other element counts
                 // against the innermost open block so that block still closes on
                 // the right end tag.
+                let label = if text_namespace && skipped_depth == 0 {
+                    numbering.start(
+                        &tracked_attributes(&tracker, decoder),
+                        element,
+                        document_depth,
+                        blocks.len(),
+                    )
+                } else {
+                    None
+                };
                 let starts_block = skipped_depth == 0 && is_text_block(text_namespace, element);
                 if !starts_block && let Some(current) = active.last_mut() {
                     current.depth += 1;
@@ -2412,7 +2529,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                     let slot = reserve_text_block_text(&mut blocks)?;
                     active.push(ActiveTextBlockText {
                         depth: 1,
-                        text: String::new(),
+                        text: label_prefix(label, &mut labels)?,
                         slot,
                     });
                 } else if skipped_depth > 0 {
@@ -2442,7 +2559,18 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                         &tracked_attributes(&tracker, decoder),
                         element,
                     )?;
-                    store_text_block_text(String::new(), slot, &mut blocks, &mut total_text_bytes)?;
+                    let label = numbering.start(
+                        &tracked_attributes(&tracker, decoder),
+                        element,
+                        document_depth + 1,
+                        slot,
+                    );
+                    store_text_block_text(
+                        label_prefix(label, &mut labels)?,
+                        slot,
+                        &mut blocks,
+                        &mut total_text_bytes,
+                    )?;
                 } else if let Some(current) = active.last_mut() {
                     append_text_control(
                         &tracked_attributes(&tracker, decoder),
@@ -2452,6 +2580,8 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                     )?;
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded = value
@@ -2481,6 +2611,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 // The deferred pop of this scope executes at the top of the
                 // next iteration; record now whether it will remove bindings.
                 // An unbalanced stack is malformed input the reader rejects
@@ -2489,6 +2620,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                 if declared_stack.pop().unwrap_or(true) {
                     pop_removed_bindings = true;
                 }
+                numbering.end(document_depth);
                 document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 })?;
@@ -2544,6 +2676,19 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
 /// nested document from obtaining one full text ceiling per active string.
 struct SinkTextBudget {
     decoded_bytes: usize,
+}
+
+fn label_prefix(
+    label: Option<ListLabel>,
+    labels: &mut Option<&mut Vec<ListLabel>>,
+) -> Result<String> {
+    let Some(label) = label else {
+        return Ok(String::new());
+    };
+    if let Some(output) = labels {
+        try_push(output, label.clone(), "ODT list labels")?;
+    }
+    Ok(label.prefix())
 }
 
 impl SinkTextBudget {
@@ -2792,6 +2937,7 @@ fn append_sink_reference(
 /// attribute, control, and structural-limit rules as the established parser.
 pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
     xml_content: &str,
+    mut numbering: Numbering<'_>,
     writer: &mut SequentialTextWriter<'options, 'output, W>,
 ) -> std::result::Result<(), TextOutputError<Error>> {
     macro_rules! parse {
@@ -2808,6 +2954,7 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
     let mut pending_pop = false;
     let mut active: Vec<ActiveTextBlockText> = Vec::new();
     let mut pending = PendingSinkBlocks::new();
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     let mut skipped_depth = 0usize;
@@ -2875,6 +3022,22 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                         "ODF text nesting exceeds {MAX_TEXT_DEPTH} levels"
                     ))));
                 }
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && tracker
+                        .resolve_element(element.name())
+                        .is_ok_and(|(ns, _)| {
+                            crate::elements::xml::is_bound(
+                                &ns,
+                                crate::elements::xml::DRAW_NAMESPACE,
+                            )
+                        })
+                {
+                    if element.local_name().as_ref() == b"text-box" {
+                        numbering.enter_story(document_depth);
+                    }
+                    frames.enter(element, document_depth, active.len());
+                }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
                     continue;
@@ -2884,6 +3047,16 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                     continue;
                 }
 
+                let label = if text_namespace && skipped_depth == 0 {
+                    numbering.start(
+                        &tracked_attributes(&tracker, decoder),
+                        element,
+                        document_depth,
+                        pending.block_count,
+                    )
+                } else {
+                    None
+                };
                 let starts_block = skipped_depth == 0 && is_text_block(text_namespace, element);
                 if !starts_block && let Some(current) = active.last_mut() {
                     current.depth += 1;
@@ -2898,9 +3071,16 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                         element,
                     ));
                     let slot = parse!(pending.reserve());
+                    let text = if let Some(label) = label {
+                        let prefix = label.prefix();
+                        parse!(budget.charge(prefix.len()));
+                        prefix
+                    } else {
+                        pending.take_reusable()
+                    };
                     active.push(ActiveTextBlockText {
                         depth: 1,
-                        text: pending.take_reusable(),
+                        text,
                         slot,
                     });
                 } else if skipped_depth > 0 {
@@ -2928,7 +3108,17 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                         &tracked_attributes(&tracker, decoder),
                         element,
                     ));
-                    pending.complete(slot, String::new(), writer)?;
+                    let text = numbering
+                        .start(
+                            &tracked_attributes(&tracker, decoder),
+                            element,
+                            document_depth + 1,
+                            slot,
+                        )
+                        .map(ListLabel::prefix)
+                        .unwrap_or_default();
+                    parse!(budget.charge(text.len()));
+                    pending.complete(slot, text, writer)?;
                 } else if let Some(current) = active.last_mut() {
                     parse!(append_sink_text_control(
                         &tracked_attributes(&tracker, decoder),
@@ -2939,6 +3129,8 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                     ));
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded_len =
@@ -2983,10 +3175,12 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 pending_pop = true;
                 if declared_stack.pop().unwrap_or(true) {
                     pop_removed_bindings = true;
                 }
+                numbering.end(document_depth);
                 document_depth = parse!(document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 }));
@@ -3033,6 +3227,7 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
     let mut buffer = Vec::new();
     let mut active: Vec<ActiveSelectedTextBlock> = Vec::new();
     let mut block_count = 0usize;
+    let mut frames = FrameText::default();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
     let mut skipped_depth = 0usize;
@@ -3055,6 +3250,15 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                     )));
                 }
 
+                if !text_namespace
+                    && matches!(element.local_name().as_ref(), b"frame" | b"text-box")
+                    && crate::elements::xml::is_bound(
+                        &namespace,
+                        crate::elements::xml::DRAW_NAMESPACE,
+                    )
+                {
+                    frames.enter(element, document_depth, active.len());
+                }
                 if tracked_changes_depth > 0 {
                     tracked_changes_depth += 1;
                     buffer.clear();
@@ -3119,6 +3323,8 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                     )?;
                 }
             },
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                if frames.hidden(active.len()) => {},
             Event::Text(ref value) if tracked_changes_depth == 0 && skipped_depth == 0 => {
                 if let Some(current) = active.last_mut() {
                     let decoded = value
@@ -3148,6 +3354,7 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                 }
             },
             Event::End(_) => {
+                frames.end(document_depth);
                 document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("ODF text element stack underflow".to_string())
                 })?;
@@ -3370,8 +3577,12 @@ fn validate_text_block_attributes<R: TextAttributeResolver + ?Sized>(
     resolver: &R,
     source: &BytesStart<'_>,
 ) -> Result<()> {
+    if source.attributes_raw().trim_ascii().is_empty() {
+        return Ok(());
+    }
     let mut discarded_names = Vec::new();
-    for attribute in source.attributes() {
+    let mut attributes = source.attributes().peekable();
+    while let Some(attribute) = attributes.next() {
         let attribute = attribute.map_err(|error| {
             Error::InvalidFormat(format!("invalid ODF text attribute: {error}"))
         })?;
@@ -3379,6 +3590,20 @@ fn validate_text_block_attributes<R: TextAttributeResolver + ?Sized>(
             continue;
         }
         let (namespace, local_name) = resolver.resolve_attribute(attribute.key)?;
+        // A lone attribute cannot collide after namespace prefix
+        // normalization. Check the binding and value without allocating
+        // a canonical name solely for the duplicate check.
+        if discarded_names.is_empty()
+            && attributes.peek().is_none()
+            && !matches!(namespace, ResolveResult::Unknown(_))
+        {
+            let _value = attribute
+                .decoded_and_normalized_value(XmlVersion::Implicit1_0, resolver.decoder())
+                .map_err(|error| {
+                    Error::InvalidFormat(format!("invalid ODF text attribute value: {error}"))
+                })?;
+            return Ok(());
+        }
         let local_name = std::str::from_utf8(local_name.as_ref()).map_err(|_error| {
             Error::InvalidFormat("non-UTF-8 ODF text attribute name".to_string())
         })?;
@@ -3492,7 +3717,7 @@ fn append_text_control<R: TextAttributeResolver + ?Sized>(
     Ok(())
 }
 
-fn text_space_count<R: TextAttributeResolver + ?Sized>(
+pub(super) fn text_space_count<R: TextAttributeResolver + ?Sized>(
     resolver: &R,
     element: &BytesStart<'_>,
 ) -> Result<Option<usize>> {

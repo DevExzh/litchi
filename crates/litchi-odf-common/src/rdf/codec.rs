@@ -31,6 +31,7 @@ pub(super) fn parse(path: &str, xml: &str) -> Result<GraphParse> {
     if xml.len() > MAX_XML {
         return invalid("RDF/XML part exceeds size limit");
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
@@ -44,14 +45,14 @@ pub(super) fn parse(path: &str, xml: &str) -> Result<GraphParse> {
     let mut spans = Vec::new();
     let mut skip_depth = None;
     loop {
-        let start = position(&reader)?;
+        let start = offsets.position(reader.buffer_position())?;
         let (resolved, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| {
                 Error::InvalidFormat(format!("invalid RDF/XML in '{path}': {error}"))
             })?;
         let ns = resolved_namespace(&resolved);
-        let end = position(&reader)?;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if root_depth.is_none() {
@@ -482,11 +483,6 @@ fn resolved_namespace(resolution: &ResolveResult<'_>) -> Option<Vec<u8>> {
         ResolveResult::Bound(Namespace(namespace)) => Some(namespace.to_vec()),
         ResolveResult::Unbound | ResolveResult::Unknown(_) => None,
     }
-}
-
-fn position(reader: &NsReader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position())
-        .map_err(|error| Error::InvalidFormat(format!("RDF XML position overflow: {error}")))
 }
 
 fn attr(out: &mut String, name: &str, value: &str) -> Result<()> {

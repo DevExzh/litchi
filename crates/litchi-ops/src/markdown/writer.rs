@@ -2,9 +2,7 @@
 //! `view::document` elements, reporting the typed
 //! [`Error`](crate::Error).
 //!
-//! The rendering is unchanged: every input the facade's writer accepted
-//! produces the same bytes. Refusals are typed as the
-//! [module documentation](super) describes.
+//! See the [module documentation](super) for typed refusals.
 
 use litchi_core::Metadata;
 use litchi_markdown::{MarkdownOptions, TableStyle, escape};
@@ -63,7 +61,7 @@ enum ListType {
     /// Unordered list (bulleted)
     Unordered,
     /// A label CommonMark has no list marker for, written as literal text
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "odt"))]
     Label,
 }
 
@@ -76,7 +74,7 @@ enum ParagraphBlock {
 }
 
 impl ListItemInfo {
-    #[cfg(any(feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     pub(crate) fn bullet(level: usize) -> Self {
         Self {
             list_type: ListType::Unordered,
@@ -89,7 +87,7 @@ impl ListItemInfo {
         }
     }
 
-    #[cfg(any(feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     pub(crate) fn ordered(level: usize, marker: String) -> Self {
         Self {
             list_type: ListType::Ordered,
@@ -104,6 +102,52 @@ impl ListItemInfo {
 }
 
 impl ListItemInfo {
+    #[cfg(feature = "odt")]
+    pub(crate) fn odt(
+        label: litchi_odt::elements::text::ListLabel,
+        heading: bool,
+        levels: &mut Vec<(usize, Option<u32>)>,
+        indent: usize,
+    ) -> Self {
+        let level = label.level.saturating_sub(1);
+        let prior = levels.get(level).and_then(|(_, value)| *value);
+        levels.truncate(level);
+        let marker = label.plain_marker().trim_end();
+        // A restart must stay inside its parent item, even when written
+        // literally. Use the nearest native parent's text column.
+        let spaces = levels.last().map_or(0, |(column, _)| *column);
+        let literal = || {
+            let mut item = Self::labeled(format!("{marker} "));
+            item.indent = Some(spaces);
+            item
+        };
+        // CommonMark parsers can exhaust their block nesting limit after
+        // nine lists and their nine open items.
+        if !heading && levels.len() == level && level < 9 {
+            let (mut item, width, value) = if label.bullet {
+                (Self::bullet(level), 2, None)
+            } else if let Some(n) = marker.strip_suffix(['.', ')'])
+                && (1..=9).contains(&n.len())
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(value) = n.parse::<u32>()
+                && prior.is_none_or(|previous| value == previous + 1)
+            {
+                (
+                    Self::ordered(level, marker.to_owned()),
+                    marker.len() + 1,
+                    Some(value),
+                )
+            } else {
+                // A literal paragraph splits a list at an explicit restart.
+                return literal();
+            };
+            item.indent = Some(spaces);
+            levels.push((spaces.saturating_add(indent.max(width)), value));
+            return item;
+        }
+        literal()
+    }
+
     /// The item with its marker `spaces` columns in from the margin.
     #[cfg(feature = "doc")]
     pub(crate) fn indented(mut self, spaces: usize) -> Self {
@@ -122,7 +166,7 @@ impl ListItemInfo {
 
     /// A list item whose label is written as literal text in front of the
     /// paragraph, without list indentation.
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "odt"))]
     pub(crate) fn labeled(label: String) -> Self {
         Self {
             list_type: ListType::Label,
@@ -193,6 +237,8 @@ pub(super) struct MarkdownWriter {
     previous_text_ended_in_cr: bool,
     /// Breaks and intervening horizontal whitespace awaiting the next inline.
     pending_breaks: String,
+    #[cfg(feature = "odt")]
+    odt_repetitions: super::odt_table::Repetitions,
     /// Current formatting state to avoid duplicate markers
     current_bold: bool,
     current_italic: bool,
@@ -591,6 +637,8 @@ impl MarkdownWriter {
             has_inline_content: false,
             previous_text_ended_in_cr: false,
             pending_breaks: String::new(),
+            #[cfg(feature = "odt")]
+            odt_repetitions: Default::default(),
             current_bold: false,
             current_italic: false,
             current_strikethrough: false,
@@ -937,8 +985,14 @@ impl MarkdownWriter {
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
-        #[cfg(feature = "doc")]
+        #[cfg(any(feature = "doc", feature = "odt"))]
         if list_info.list_type == ListType::Label {
+            if let Some(spaces) = list_info.indent {
+                self.buffer
+                    .try_reserve(spaces)
+                    .map_err(|source| super::allocation("Markdown list output", source))?;
+                self.buffer.extend(std::iter::repeat_n(' ', spaces));
+            }
             self.buffer.push_str(&escape::text(&list_info.marker));
             return Ok(());
         }
@@ -960,7 +1014,7 @@ impl MarkdownWriter {
             {
                 list_info.marker.clone()
             },
-            #[cfg(feature = "doc")]
+            #[cfg(any(feature = "doc", feature = "odt"))]
             ListType::Label => String::new(),
             ListType::Ordered => format!(
                 "{}.",
@@ -1093,6 +1147,14 @@ impl MarkdownWriter {
             self.buffer
                 .extend(std::iter::repeat_n('#', usize::from(level)));
             self.buffer.push(' ');
+        }
+
+        #[cfg(feature = "odt")]
+        if let (Paragraph::Odt(_), Some(list)) = (para, resolved_list) {
+            self.write_list_prefix(list)?;
+            self.write_literal(&displayed_paragraph_text(para)?);
+            self.end_block();
+            return Ok(());
         }
 
         #[cfg(feature = "odt")]
@@ -2102,6 +2164,18 @@ impl MarkdownWriter {
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
+        #[cfg(feature = "odt")]
+        #[allow(irrefutable_let_patterns, reason = "ODT can be the only word format")]
+        if let Table::Odt(source) = table {
+            super::odt_table::write(
+                &mut self.buffer,
+                source,
+                &self.options,
+                &mut self.odt_repetitions,
+            )?;
+            self.end_block();
+            return Ok(());
+        }
         // Check if table has merged cells
         let has_merged_cells = self.table_has_merged_cells(table)?;
         let cell_data = extract_table_cell_data(

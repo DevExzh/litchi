@@ -88,11 +88,6 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }
 
-fn byte_offset(offset: u64, context: &str) -> Result<usize> {
-    usize::try_from(offset)
-        .map_err(|error| invalid(format!("{context} byte offset is out of range: {error}")))
-}
-
 fn append_attribute(output: &mut String, name: &str, value: &str) {
     output.push(' ');
     output.push_str(name);
@@ -485,15 +480,16 @@ fn find_element(
     local_name: &[u8],
     limits: XmlStreamLimits,
 ) -> OdfResult<Option<ElementLocation>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, limits)?;
     let mut buffer = Vec::new();
     let mut active: Option<(usize, usize, usize, String)> = None;
     loop {
-        let event_start = byte_offset(reader.buffer_position(), "styles XML")?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (resolved_namespace, parsed_event) = reader.read_resolved_event_into(&mut buffer)?;
         let matches = bound_to(&resolved_namespace, namespace);
         let event = parsed_event.into_owned();
-        let event_end = byte_offset(reader.buffer_position(), "styles XML")?;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element)
                 if active.is_none() && matches && element.local_name().as_ref() == local_name =>
@@ -571,15 +567,16 @@ pub(crate) fn find_master_page(
     expected_name: &str,
     limits: XmlStreamLimits,
 ) -> OdfResult<Option<MasterLocation>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, limits)?;
     let mut buffer = Vec::new();
     let mut active: Option<(usize, usize, usize, String)> = None;
     loop {
-        let event_start = byte_offset(reader.buffer_position(), "styles XML")?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, parsed_event) = reader.read_resolved_event_into(&mut buffer)?;
         let style_element = bound_to(&namespace, STYLE_NAMESPACE);
         let event = parsed_event.into_owned();
-        let event_end = byte_offset(reader.buffer_position(), "styles XML")?;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element)
                 if active.is_none()

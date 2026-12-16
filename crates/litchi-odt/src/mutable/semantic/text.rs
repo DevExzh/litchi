@@ -24,6 +24,7 @@ fn append_line_break_xml(xml: &str, paragraph_index: usize) -> Result<String> {
         return invalid("content.xml is too large for an inline text edit");
     }
 
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -34,13 +35,13 @@ fn append_line_break_xml(xml: &str, paragraph_index: usize) -> Result<String> {
     let mut edit = None::<(usize, usize, String)>;
 
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| bad(format!("invalid content.xml: {error}")))?;
         let text_namespace = crate::elements::xml::is_bound(&namespace, TEXT_NAMESPACE);
         drop(namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
 
         match event {
             Event::Start(ref element) => {

@@ -216,6 +216,7 @@ fn validated_scan(xml: &str) -> Result<Scan> {
 }
 
 fn scan_locations(xml: &str) -> Result<Scan> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -229,7 +230,7 @@ fn scan_locations(xml: &str) -> Result<Scan> {
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid note mutation XML: {error}")))?;
         let text_element = is_bound(&namespace, TEXT_NAMESPACE);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref element) => {
                 depth = depth.checked_add(1).ok_or_else(|| {

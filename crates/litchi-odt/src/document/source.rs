@@ -402,6 +402,14 @@ impl SourceBackedDocument {
         Ok(value)
     }
 
+    /// Generated list and outline labels in body block order. Paragraph text
+    /// remains editable independently of these computed markers.
+    pub fn list_labels(&self) -> Result<Vec<crate::elements::text::ListLabel>> {
+        let result = TextElements::labels(self.content_xml()?, self.styles_xml()?);
+        self.check_source()?;
+        result
+    }
+
     /// Extract all document text while retaining paragraph separators.
     pub fn text(&self) -> Result<String> {
         if let Some(cache) = self.text_cache.get() {
@@ -440,7 +448,10 @@ impl SourceBackedDocument {
 
     fn text_uncached(&self) -> Result<String> {
         self.check_source()?;
-        let result = TextElements::extract_text(self.content.xml_content());
+        let result = TextElements::extract_with_styles(
+            self.content.xml_content(),
+            self.styles.as_ref().map(Styles::xml_content),
+        );
         prefer_current(self.source.as_ref(), self.source_version, result)
     }
 
@@ -500,9 +511,11 @@ impl SourceBackedDocument {
     {
         let mut writer = litchi_core::SequentialTextWriter::new(output, options);
         let parse_result = match self.check_source() {
-            Ok(()) => {
-                TextElements::write_text_to_with_writer(self.content.xml_content(), &mut writer)
-            },
+            Ok(()) => TextElements::write_text_to_with_writer(
+                self.content.xml_content(),
+                self.styles.as_ref().map(Styles::xml_content),
+                &mut writer,
+            ),
             Err(error) => Err(writer.document_error(error)),
         };
 

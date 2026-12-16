@@ -3457,6 +3457,7 @@ fn metadata_first_tag_span(
     raw: &str,
     memory: &mut MetadataMemory<'_>,
 ) -> Result<(usize, bool, HashSet<String>)> {
+    let offsets = crate::core::private::XmlOffsets::new(raw);
     let mut reader = Reader::from_str(raw);
     reader.config_mut().trim_text(false);
     let mut seen = 0usize;
@@ -3473,14 +3474,14 @@ fn metadata_first_tag_span(
         match event {
             Event::Start(source) => {
                 return Ok((
-                    reader.buffer_position() as usize,
+                    offsets.position(reader.buffer_position())?,
                     false,
                     metadata_present_namespace_names(&source, memory)?,
                 ));
             },
             Event::Empty(source) => {
                 return Ok((
-                    reader.buffer_position() as usize,
+                    offsets.position(reader.buffer_position())?,
                     true,
                     metadata_present_namespace_names(&source, memory)?,
                 ));
@@ -3542,6 +3543,7 @@ fn scan_spans_with_budget_and_xml_limits<'a>(
     }
     let mut memory = MetadataMemory::new(budget);
     reserve_namespace_resolver_memory(xml, &mut memory)?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits_with_policy(xml_limits)?)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -3550,7 +3552,7 @@ fn scan_spans_with_budget_and_xml_limits<'a>(
     let mut output = Vec::new();
     let mut seen = 0usize;
     loop {
-        let event_position = reader.buffer_position() as usize;
+        let event_position = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| crate::core::map_resolved_reader_error(error, "invalid ODF XML"))?;
@@ -3560,7 +3562,7 @@ fn scan_spans_with_budget_and_xml_limits<'a>(
             },
             _ => String::new(),
         };
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref source) => {
                 let local = utf8_with_memory(

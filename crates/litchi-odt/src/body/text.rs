@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
-use quick_xml::Reader;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 
 use super::xml::{Ns, Prefixes, unescape};
 use super::{Kind, Node};
@@ -74,6 +74,11 @@ fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Res
         pending_break: false,
         last_space: true,
     };
+    // This is an interior fragment. The first U+FEFF is text even though
+    // quick-xml consumes its bytes as a signature.
+    if crate::core::private::XmlOffsets::new(content).start() != 0 {
+        state.push(out, "\u{feff}");
+    }
     loop {
         let event = reader
             .read_event()
@@ -130,15 +135,7 @@ fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Res
                 }
             },
             Some((Ns::Text, b"s")) => {
-                let count = super::xml::attributes(tag_text(&reader, content))
-                    .find_map(|(name, value)| {
-                        prefixes
-                            .is(name.as_bytes(), Ns::Text, "c")
-                            .then(|| value.parse::<usize>().ok())
-                            .flatten()
-                    })
-                    .unwrap_or(1)
-                    .min(MAX_TEXT_BYTES);
+                let count = space_count(prefixes, &tag, reader.decoder());
                 state.push(out, &" ".repeat(count));
                 check_len(out)?;
             },
@@ -180,6 +177,24 @@ impl Walk {
     }
 }
 
+pub(super) fn space_count(
+    prefixes: &Prefixes,
+    tag: &BytesStart<'_>,
+    decoder: quick_xml::encoding::Decoder,
+) -> usize {
+    tag.attributes()
+        .flatten()
+        .find(|a| prefixes.is(a.key.as_ref(), Ns::Text, "c"))
+        .and_then(|attr| {
+            attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
+                .ok()?
+                .parse::<usize>()
+                .ok()
+        })
+        .unwrap_or(1)
+        .min(MAX_TEXT_BYTES)
+}
+
 fn check_len(out: &str) -> Result<()> {
     if out.len() > MAX_TEXT_BYTES {
         return Err(Error::InvalidFormat(format!(
@@ -187,13 +202,6 @@ fn check_len(out: &str) -> Result<()> {
         )));
     }
     Ok(())
-}
-
-/// The markup of the event the reader just returned.
-fn tag_text<'c>(reader: &Reader<&[u8]>, content: &'c str) -> &'c str {
-    let end = usize::try_from(reader.buffer_position()).unwrap_or(content.len());
-    let start = content[..end].rfind('<').unwrap_or(0);
-    &content[start..end]
 }
 
 /// ODF white-space processing: every run of white space becomes one space,

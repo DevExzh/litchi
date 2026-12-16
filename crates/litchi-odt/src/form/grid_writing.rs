@@ -482,9 +482,10 @@ fn scan(xml: &str) -> Result<Scan> {
     if xml.len() > MAX_XML {
         return invalid("grid form XML exceeds 64 MiB");
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
-    let mut previous = 0usize;
+    let mut previous = offsets.start();
     let mut stack = Vec::<Open>::new();
     let mut form_stack = Vec::<usize>::new();
     let mut forms = Vec::<FormLocation>::new();
@@ -499,7 +500,7 @@ fn scan(xml: &str) -> Result<Scan> {
             ResolveResult::Bound(uri) => Some(String::from_utf8_lossy(uri.as_ref()).into_owned()),
             _ => None,
         };
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref element) => {
                 if stack.len() >= 128 {
@@ -716,9 +717,10 @@ const COLUMN_ATTRS: &[(&str, &str)] = &[
 
 fn parse_grid_fragment(raw: &str) -> Result<GridControl> {
     let xml = bind_fragment(raw.to_string());
+    let offsets = crate::core::private::XmlOffsets::new(&xml);
     let mut reader = NsReader::from_str(&xml);
     let mut buffer = Vec::new();
-    let mut previous = 0usize;
+    let mut previous = offsets.start();
     let mut depth = 0usize;
     let mut grid = None;
     let mut column = None::<GridColumn>;
@@ -735,7 +737,7 @@ fn parse_grid_fragment(raw: &str) -> Result<GridControl> {
             ResolveResult::Bound(uri) => Some(String::from_utf8_lossy(uri.as_ref()).into_owned()),
             _ => None,
         };
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref element) => {
                 let local = element.local_name().as_ref().to_vec();
