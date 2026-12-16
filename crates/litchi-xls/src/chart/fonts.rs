@@ -7,6 +7,7 @@ use super::package::{is_chart_bof, ranges_with};
 use super::wire::*;
 use crate::Result;
 
+const LEGEND_EXCEPTION: u16 = 0x1043;
 const AL_RUNS: u16 = 0x1050;
 const FBI2: u16 = 0x1068;
 const FRT_FONT_LIST: u16 = 0x085a;
@@ -79,6 +80,9 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
 
 fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<()> {
     match kind {
+        // LegendException contains the entry index and flags. Its optional
+        // formatting follows in separate records, including any FontX.
+        LEGEND_EXCEPTION => exact(data, 4, kind)?,
         FONT_X => {
             exact(data, 2, kind)?;
             visit(u16_at(data, 0)?);

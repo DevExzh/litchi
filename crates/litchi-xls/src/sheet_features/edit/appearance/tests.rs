@@ -477,3 +477,28 @@ fn chart_sheet_fonts_and_boundaries_are_checked_before_publication() {
         assert_eq!(edit.operations, 0);
     }
 }
+
+#[test]
+fn legend_exception_leaves_the_following_font_visible_to_the_scanner() {
+    let legend = |font| {
+        chart_with(&[
+            stream::record(0x1043, &[0, 0, 2, 0]).unwrap(),
+            stream::record(0x1033, &[]).unwrap(),
+            stream::record(0x1025, &[0; 32]).unwrap(),
+            stream::record(0x1033, &[]).unwrap(),
+            stream::record(0x104f, &[0; 20]).unwrap(),
+            stream::record(0x1026, &[font, 0]).unwrap(),
+            stream::record(0x1051, &[0; 8]).unwrap(),
+            stream::record(0x1034, &[]).unwrap(),
+            stream::record(0x1034, &[]).unwrap(),
+        ])
+    };
+    let mut safe = legend(1);
+    safe.set_cell_appearance(&[target()], &change()).unwrap();
+    refused_unchanged(&mut legend(5));
+    for length in [3, 5] {
+        refused_unchanged(&mut chart_with(&[
+            stream::record(0x1043, &vec![0; length]).unwrap()
+        ]));
+    }
+}
