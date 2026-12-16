@@ -91,9 +91,16 @@ slots use direct RGB colours without transforms. Changing a slot changes
 the colour displayed everywhere it is referenced, including in cell styles,
 charts, drawings and `&K` header and footer codes. The references stay intact.
 
-A new XLSX workbook has no theme. A batch dump warns when it skips a
-palette and omits calculation settings that already have their default
-values. It restores the workbook settings after creating all tabs.
+A new XLSX workbook has no theme, so a batch dump warns when it skips a
+palette. The dump omits default iteration and precision values. It schedules
+calculation settings before cell edits to keep replay snapshots small and
+restores `firstSheet` after creating all tabs.
+
+Check `dump.warnings()` before replay. At the default 10,000-item limit,
+the dump can combine calculation settings with a later workbook command.
+If there is no room for them, it omits even non-default calculation settings
+and issues a warning. Replay can then succeed with different calculation
+settings.
 
 ## XLSX cell selection
 
