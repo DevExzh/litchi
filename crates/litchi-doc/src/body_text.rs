@@ -2681,7 +2681,7 @@ impl Edit {
         Ok(fragment)
     }
 
-    pub(crate) fn register_fonts(&mut self, names: &[&str]) -> Result<bool> {
+    pub(crate) fn register_fonts(&mut self, names: &[&str], current: &mut usize) -> Result<bool> {
         use crate::parts::fonts::{FIB_INDEX, FontFamily, FontPitch, FontTable, MAX_FONTS};
         use crate::writer::font_table::FontDefinition;
 
@@ -2700,7 +2700,8 @@ impl Edit {
             .collect::<BTreeSet<_>>();
         let mut table = Vec::new();
         let mut count = fonts.len();
-        for &name in names {
+        for (index, &name) in names.iter().enumerate() {
+            *current = index;
             if !known.insert(name) {
                 continue;
             }

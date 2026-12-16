@@ -680,12 +680,18 @@ impl Appends {
             self.edit = self.base.native_edit(&self.limits)?;
             self.edit.insert_paragraphs(start, &self.paragraphs)?;
             if self.replay {
-                let names = self
+                let (names, items): (Vec<_>, Vec<_>) = self
                     .runs
                     .iter()
-                    .flat_map(super::edit::AppendedRun::font_names)
-                    .collect::<Vec<_>>();
-                operations += usize::from(self.edit.register_fonts(&names)?);
+                    .flat_map(|run| run.font_names().map(|name| (name, run.item)))
+                    .unzip();
+                if !names.is_empty() {
+                    let changed = self
+                        .edit
+                        .register_fonts_indexed(&names)
+                        .map_err(|(index, error)| Error::from(error).with_item(items[index]))?;
+                    operations += usize::from(changed);
+                }
             }
             for run in self.runs {
                 let changed = run

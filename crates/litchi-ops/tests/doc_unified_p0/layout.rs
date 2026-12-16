@@ -820,3 +820,35 @@ fn repeated_layout_and_character_groups_share_one_snapshot_budget() {
         blank.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn invalid_font_reports_the_assignment_index_in_an_append_batch() {
+    use litchi_ops::BatchItem;
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let before = blank.to_bytes().unwrap();
+    for n in [1, 2, 4, 9, 16] {
+        for bad in ["x".repeat(108), "bad\0suffix".to_owned(), "📝".repeat(54)] {
+            let mut meta = BatchItem::new("meta");
+            meta.dump_version = Some(2);
+            let mut commands = vec![meta];
+            for i in 1..=n {
+                let mut add = BatchItem::new("add");
+                add.kind = Some("paragraph".into());
+                add.parent = Some("/body".into());
+                add.props = Some(Props::new().with(Key::wire("text"), "sample"));
+                commands.push(add);
+                let mut set = BatchItem::new("set");
+                set.path = Some(format!("/body/p[{}]/r[1]", i + 1).into());
+                set.props = Some(Props::new().with(
+                    Key::wire("font"),
+                    if i == n { bad.as_str() } else { "Arial" },
+                ));
+                commands.push(set);
+            }
+            let err = blank.batch(&commands, BatchMode::Atomic).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.item(), Some(2 * n));
+            assert_eq!(blank.to_bytes().unwrap(), before);
+        }
+    }
+}

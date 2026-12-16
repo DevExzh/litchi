@@ -714,7 +714,25 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     /// Refuses an absent or malformed table, a name that cannot fit a Word
     /// font record, or an edit exceeding the font count or transaction limit.
     pub fn register_fonts(&mut self, names: &[&str]) -> Result<bool> {
-        self.inner_mut()?.register_fonts(names).map_err(Error::from)
+        self.register_fonts_indexed(names)
+            .map_err(|(_index, error)| error)
+    }
+
+    /// Like [`Self::register_fonts`], reporting the zero-based position of
+    /// the failing name so a batch can identify the original assignment.
+    ///
+    /// # Errors
+    ///
+    /// Returns the registration error and the current index. Errors before
+    /// the first name is inspected use index zero.
+    pub fn register_fonts_indexed(
+        &mut self,
+        names: &[&str],
+    ) -> std::result::Result<bool, (usize, Error)> {
+        let mut index = 0;
+        self.inner_mut()
+            .and_then(|edit| edit.register_fonts(names, &mut index).map_err(Error::from))
+            .map_err(|error| (index, error))
     }
 
     /// Set one valued direct character property (size, color or font).
