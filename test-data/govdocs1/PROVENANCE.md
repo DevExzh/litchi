@@ -197,3 +197,14 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/doc.zip`, member `828/828223.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+The PowerPoint presentations in this group are unmodified GovDocs1 files.
+
+| File | Format | Upstream path |
+| --- | --- | --- |
+| `ppt/405073.ppt` | PowerPoint 95 with a title master | `by_type/ppt-part2.zip`, member `405/405073.ppt` |
+| `ppt/435894.ppt` | PowerPoint 4.0 with multiple font sizes | `by_type/ppt-part2.zip`, member `435/435894.ppt` |
+| `ppt/758901.ppt` | Dual-format PowerPoint 95 and 97 | `by_type/ppt-part4.zip`, member `758/758901.ppt` |
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.

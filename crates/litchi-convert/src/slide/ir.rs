@@ -66,7 +66,7 @@ fn read(
                         input, open,
                     ) {
                         Ok(presentation) => {
-                            powerpoint95::read(&presentation, recorder).map(Into::into)
+                            powerpoint95::read(&presentation, target, recorder).map(Into::into)
                         },
                         Err(litchi_ppt::Error::InvalidFormat(_)) => Err(Error::read(source, error)),
                         Err(failure) => Err(Error::read(source, failure)),

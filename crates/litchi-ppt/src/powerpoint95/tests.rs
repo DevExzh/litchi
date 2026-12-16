@@ -35,12 +35,24 @@ fn text_shape(placement: Option<u8>, bounds: [i32; 4], text: &[u8]) -> Vec<u8> {
     }
     children.push(atom(3009, &anchor));
     children.push(atom(3005, &[0; 56]));
+    let mut character_run = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+    let mut style = [0; 24];
+    style[4] = 24;
+    style[8] = 3;
+    character_run.extend(atom(4066, &style));
+    let run_table = |reference, kind, payload| {
+        let mut data = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        data.extend(atom(kind, &vec![0; payload]));
+        container(2028, reference, &[record(2030, 0, reference, &data)])
+    };
     let runs = container(
         4064,
         0,
         &[
             record(2030, 0, 53, text),
-            container(2028, 47, &[atom(2030, &[0; 44])]),
+            container(2028, 47, &[record(2030, 0, 47, &character_run)]),
+            run_table(48, 4067, 52),
+            run_table(49, 4065, 4),
             atom(4013, &[]),
         ],
     );
@@ -257,7 +269,7 @@ fn a_powerpoint_97_presentation_is_not_read_here() {
 }
 
 #[test]
-fn a_dual_format_file_is_left_to_the_native_reader() {
+fn a_dual_storage_without_a_document_falls_back_to_the_root() {
     let document = document_stream(&[], 0);
     let mut writer = litchi_cfb::OleWriter::new();
     writer.create_storage(&["PP97_DUALSTORAGE"]).unwrap();
@@ -270,8 +282,12 @@ fn a_dual_format_file_is_left_to_the_native_reader() {
     }
     let mut output = std::io::Cursor::new(Vec::new());
     writer.write_to(&mut output).unwrap();
-    let error = Presentation::from_bytes(&output.into_inner()).unwrap_err();
-    assert!(matches!(error, Error::InvalidFormat(_)), "{error}");
+    let bytes = output.into_inner();
+    let deck = Presentation::from_bytes(&bytes).unwrap();
+    assert_eq!(deck.version().major(), 7);
+    assert_eq!(deck.embedded_object_count(), 0);
+    assert_eq!(deck.to_bytes().unwrap(), bytes);
+    assert!(Presentation::is_powerpoint95(deck.shared_ole_file()));
 }
 
 #[test]
@@ -419,4 +435,295 @@ fn a_header_naming_version_4_is_not_powerpoint_40() {
     assert_eq!(version.major(), 4);
     assert!(!version.is_powerpoint40());
     assert_eq!(version.name(), "PowerPoint 95 or earlier");
+}
+
+#[test]
+fn runs_cover_the_normalized_utf8_text_and_refuse_bad_lengths() {
+    let shape = text_shape(None, [0, 0, 1, 1], b"A\x96B\r");
+    let mut document = document_stream(&[slide(&[shape], None)], 1);
+    let source = Presentation::from_bytes(&presentation_file(&document)).unwrap();
+    let shape = &source.slides()[0].texts()[0];
+    let run = &shape.runs()[0];
+    assert_eq!(&shape.text()[run.range()], "A–B");
+    assert_eq!(run.font_size(), Some(24));
+    assert!(run.bold() && run.italic() && !run.underline());
+    let at = document
+        .windows(4)
+        .position(|b| b == 4066_u32.to_le_bytes())
+        .unwrap();
+    for length in [0_u32, 3, 5, u32::MAX] {
+        document[at - 4..at].copy_from_slice(&length.to_le_bytes());
+        assert!(matches!(
+            Presentation::from_bytes(&presentation_file(&document)),
+            Err(Error::Corrupted(_))
+        ));
+    }
+}
+
+#[test]
+fn record_bytes_and_breaks_respect_the_caller_limits() {
+    let bytes = presentation_file(&document_stream(
+        &[slide(
+            &[text_shape(None, [0, 0, 1, 1], &[b'\x0b'; 512])],
+            None,
+        )],
+        1,
+    ));
+    for (limits, expected) in [
+        (
+            SourceLimits::builder().max_record_bytes(96).unwrap(),
+            SourceLimitKind::RecordBytes,
+        ),
+        (
+            SourceLimits::builder().max_events(128).unwrap(),
+            SourceLimitKind::Events,
+        ),
+    ] {
+        let error = Presentation::from_bytes_with_options(
+            &bytes,
+            OpenOptions::new().source_limits(limits.build().unwrap()),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::Limit {kind, ..} if kind == expected),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn corrupt_native_copy_does_not_expose_stale_95_text() {
+    let shape = text_shape(None, [0, 0, 1, 1], b"Previous version");
+    let root = document_stream(&[slide(&[shape], None)], 1);
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer.create_storage(&["PP97_DUALSTORAGE"]).unwrap();
+    writer
+        .create_stream(&["PP97_DUALSTORAGE", "PowerPoint Document"], &[0; 8])
+        .unwrap();
+    writer
+        .create_stream(&["PowerPoint Document"], &root)
+        .unwrap();
+    writer.create_stream(&["Header"], &header_stream()).unwrap();
+    writer
+        .create_stream(&["PersistentStorage Directory"], &[0; 62])
+        .unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    let bytes = output.into_inner();
+    assert!(matches!(
+        Presentation::from_bytes(&bytes),
+        Err(Error::InvalidFormat(_))
+    ));
+    assert!(crate::Package::from_bytes(&bytes).is_err());
+}
+
+#[test]
+fn missing_and_duplicate_page_drawings_are_corrupt() {
+    let drawing = container(3000, 20, &[]);
+    for parts in [Vec::new(), vec![drawing.clone(), drawing]] {
+        let slide = container(1006, 16, &parts);
+        let input = presentation_file(&document_stream(&[slide], 1));
+        assert!(matches!(
+            Presentation::from_bytes(&input),
+            Err(Error::Corrupted(_))
+        ));
+    }
+}
+
+#[test]
+fn recognized_text_bodies_require_containers_and_runs() {
+    for kind in [4002, 4068] {
+        for bad in [
+            atom(kind, &[0; 16]),
+            container(kind, 0, &[]),
+            container(kind, 0, &[container(4064, 0, &[])]),
+        ] {
+            let shape = container(3008, 19, &[container(4001, 30, &[bad])]);
+            let bytes = presentation_file(&document_stream(&[slide(&[shape], None)], 1));
+            assert!(matches!(
+                Presentation::from_bytes(&bytes),
+                Err(Error::Corrupted(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn each_run_table_has_a_typed_header_and_exact_coverage() {
+    let shape = text_shape(None, [0, 0, 1, 1], b"hello");
+    let original = document_stream(&[slide(&[shape], None)], 1);
+    for kind in [4065_u32, 4066, 4067] {
+        let start = original
+            .windows(4)
+            .position(|b| b == kind.to_le_bytes())
+            .unwrap()
+            - 4;
+        for (field, value) in [(0, 0_u32), (0, 4), (0, u32::MAX), (4, 0), (8, 1), (12, 1)] {
+            let mut bytes = original.clone();
+            bytes[start + field..start + field + 4].copy_from_slice(&value.to_le_bytes());
+            assert!(
+                matches!(
+                    Presentation::from_bytes(&presentation_file(&bytes)),
+                    Err(Error::Corrupted(_))
+                ),
+                "{kind} {field}"
+            );
+        }
+    }
+}
+
+#[test]
+fn text_metadata_and_master_reads_leave_run_slices_unallocated() {
+    for name in ["405073.ppt", "435894.ppt", "922301.ppt"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/ppt")
+            .join(name);
+        let bytes = std::fs::read(&path).unwrap();
+        let eager = Presentation::from_bytes(&bytes).unwrap();
+        let positional = Presentation::open(path).unwrap();
+        assert_eq!(eager.text(), positional.text());
+        assert_eq!(eager.metadata().title, positional.metadata().title);
+        for deck in [&eager, &positional] {
+            for shape in deck
+                .slides()
+                .iter()
+                .flat_map(|s| s.texts().iter().chain(s.notes()))
+                .chain(deck.masters().iter().flat_map(|m| m.texts()))
+            {
+                assert!(!shape.runs.is_expanded());
+                let streamed = shape.character_runs().collect::<Vec<_>>();
+                assert!(!shape.runs.is_expanded());
+                assert_eq!(shape.runs(), streamed);
+                if !streamed.is_empty() {
+                    assert!(shape.runs.is_expanded());
+                }
+            }
+        }
+        assert_eq!(eager.slides(), positional.slides());
+    }
+}
+
+#[test]
+fn split_headers_run_tables_and_multibyte_text_match_a_contiguous_document() {
+    let first = text_shape(Some(12), [0, 0, 100, 100], b"Title \x96 agenda");
+    let second = text_shape(None, [10, 30, 90, 90], b"Caf\xe9\rSecond\x0bline");
+    let stream = document_stream(&[slide(&[first], Some(&[second]))], 1);
+    let expected = Presentation::from_bytes(&presentation_file(&stream)).unwrap();
+    for width in [7, 13, 31, 128, 512] {
+        let mut walk =
+            super::Walk::fragmented(stream.chunks(width).collect(), SourceLimits::default());
+        let mut decoder = super::Decoder::new(
+            litchi_codepage::Ansi::WINDOWS_1252.mbcs(),
+            crate::PowerPoint95Defect::MalformedText,
+        );
+        let deck = super::read_deck(&mut walk, &mut decoder).unwrap();
+        decoder.seal(None);
+        assert_eq!(deck.slides, expected.slides());
+    }
+}
+
+#[test]
+fn a_character_split_across_styles_inherits_the_completing_run() {
+    use super::runs::{Layout, RichText};
+
+    for (id, letter) in [(932, "あ"), (936, "册"), (949, "한"), (950, "漢")] {
+        let page = litchi_codepage::Mbcs::new(id).unwrap();
+        let encoded = page.encode(letter).unwrap();
+        for (layout, width, font) in [(Layout::Windows, 16, 4), (Layout::Ppt95, 44, 20)] {
+            let mut decoder = super::Decoder::new(page, crate::PowerPoint95Defect::MalformedText);
+            decoder.font(0, b"Arial", None);
+            decoder.font(1, b"Times New Roman", None);
+            decoder.font(2, b"Wingdings", None);
+            let mut table = Vec::new();
+            for (length, face) in [(2_u32, 0), (2, 1), (1, 2), (1, 1), (2, 0)] {
+                let mut entry = vec![0; width];
+                entry[..4].copy_from_slice(&length.to_le_bytes());
+                entry[font] = face;
+                table.extend(entry);
+            }
+            let bytes = [b"A".as_slice(), &encoded, b"BH", &encoded, b"C"].concat();
+            let rich = RichText::read(&mut decoder, &bytes, &table, layout).unwrap();
+            assert!(decoder.seal(None).is_clean());
+            let text = rich.runs.text(&rich.text);
+            assert_eq!(text, format!("A{letter}B☟{letter}C"));
+            let streamed = rich.runs.iter(text.len()).collect::<Vec<_>>();
+            assert_eq!(rich.runs.get(text.len()), streamed);
+            // The fourth run holds only a lead byte and produces no text.
+            assert_eq!(streamed.len(), 4);
+            assert_eq!(&text[streamed[1].range()], format!("{letter}B"));
+            assert_eq!(streamed[1].font_index(), 1);
+            assert_eq!(&text[streamed[3].range()], format!("{letter}C"));
+            assert_eq!(streamed[3].font_index(), 0);
+        }
+    }
+}
+
+#[test]
+fn a_pending_byte_stays_with_its_code_page_and_text_box() {
+    use super::runs::{Layout, RichText};
+    for (layout, width, font) in [(Layout::Windows, 16, 4), (Layout::Ppt95, 44, 20)] {
+        let mut decoder = super::Decoder::new(
+            litchi_codepage::Mbcs::WINDOWS_1252,
+            crate::PowerPoint95Defect::MalformedText,
+        );
+        decoder.font(0, b"MS Gothic", Some(0x80));
+        decoder.font(1, b"SimSun", Some(0x86));
+        decoder.font(2, b"Wingdings", Some(0x80));
+        decoder.font(3, b"MS Mincho", Some(0x80));
+        let mut read = |bytes: &[u8], faces: &[u8]| {
+            let mut table = vec![0; faces.len() * width];
+            for (entry, &face) in table.chunks_exact_mut(width).zip(faces) {
+                entry[0] = 1;
+                entry[font] = face;
+            }
+            RichText::read(&mut decoder, bytes, &table, layout).unwrap()
+        };
+        // 82 60 is a valid Shift JIS character even though 60 is ASCII.
+        // Only the first pair of faces may complete it together.
+        let ordinary = read(b"\x82\x60\x82\x60\x82", &[0, 3, 0, 1, 1]);
+        let glyph = read(b"\x60\x82H\x60\x82", &[1, 0, 2, 0, 0]);
+        let next = read(b"\x60", &[0]);
+        let report = decoder.seal(None);
+        assert_eq!(ordinary.runs.text(&ordinary.text), "Ａ�\x60�");
+        assert_eq!(glyph.runs.text(&glyph.text), "\x60�☟\x60�");
+        assert_eq!(next.runs.text(&next.text), "\x60");
+        assert_eq!(
+            report
+                .defects()
+                .iter()
+                .map(|d| d.context)
+                .collect::<Vec<_>>(),
+            [932, 936, 932, 932]
+        );
+    }
+}
+
+#[test]
+fn windows_script_charsets_select_ordinary_run_bytes() {
+    use super::runs::{Layout, RichText};
+    for (charset, byte, expected) in [
+        (0xa1, 0xd9, "Ω"),
+        (0xa2, 0xd0, "Ğ"),
+        (0xa3, 0xf5, "ơ"),
+        (0xb1, 0xe0, "א"),
+        (0xb2, 0xda, "ع"),
+        (0xba, 0xde, "Ž"),
+        (0xde, 0xa1, "ก"),
+        (0, 0xe9, "é"),
+        (1, 0xe9, "é"),
+        (2, 0xe9, "é"),
+        (0xff, 0xe9, "é"),
+        (0x7f, 0xe9, "é"),
+    ] {
+        let mut decoder = super::Decoder::new(
+            litchi_codepage::Mbcs::WINDOWS_1252,
+            crate::PowerPoint95Defect::MalformedText,
+        );
+        decoder.font(0, b"Arial", Some(charset));
+        let mut table = [0; 44];
+        table[0] = 1;
+        let rich = RichText::read(&mut decoder, &[byte], &table, Layout::Ppt95).unwrap();
+        assert!(decoder.seal(None).is_clean());
+        assert_eq!(rich.runs.text(&rich.text), expected, "{charset:#x}");
+    }
 }
