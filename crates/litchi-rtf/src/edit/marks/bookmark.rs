@@ -70,13 +70,15 @@ fn uncertain() -> Error {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Encoding {
+struct MarkerState {
     page: crate::parser::SourceTextEncoding,
     font: u16,
     default_font: u16,
+    in_table: bool,
+    field_in_table: Option<bool>,
 }
 
-impl Encoding {
+impl MarkerState {
     fn apply(mut self, word: &ControlWord<'_>) -> Option<Self> {
         match word {
             ControlWord::FontNumber(n) => self.font = u16::try_from(*n).ok()?,
@@ -85,6 +87,11 @@ impl Encoding {
                 self.font = self.default_font;
             },
             ControlWord::Plain => self.font = self.default_font,
+            ControlWord::InTable => self.in_table = true,
+            ControlWord::Pard => self.in_table = false,
+            // The field reader takes its owner from the enclosing story
+            // before scanning any formatting inside the instruction.
+            ControlWord::Field => self.field_in_table = Some(self.in_table),
             _ => self.page = self.page.with_control(word).ok()?,
         }
         Some(self)
@@ -109,7 +116,7 @@ impl Name {
         source: &Source<'_>,
         package: &super::Package,
         group: &Group,
-        encoding: Encoding,
+        encoding: MarkerState,
     ) -> Result<Self, Error> {
         let font = package.model().font_table().get(encoding.font);
         let mut name = Self::default();
@@ -197,18 +204,26 @@ impl<'a> Markers<'a> {
         // An unrecognized selector in a skipped destination cannot
         // invalidate the enclosing story. Require a known encoding only
         // at the point where a visible name is decoded.
-        let mut encoding = Some(Encoding::default());
+        let mut encoding = Some(MarkerState::default());
         let mut stack = Vec::new();
         let mut markers = Vec::new();
         for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
             let Some(&group) = groups.peek() else { break };
             if i == group.open {
-                let name = Name::decode(source, package, group, encoding.ok_or_else(uncertain)?)?;
-                markers.push(Marker {
-                    group,
-                    name,
-                    replacement: Replacement::Original,
-                });
+                let state = encoding.ok_or_else(uncertain)?;
+                let in_cell =
+                    group.scope == MarkScope::Instruction && state.field_in_table == Some(true);
+                if !in_cell {
+                    let name = Name::decode(source, package, group, state)?;
+                    // Empty bookmark destinations have no event or ordinal.
+                    if !name.document.is_empty() {
+                        markers.push(Marker {
+                            group,
+                            name,
+                            replacement: Replacement::Original,
+                        });
+                    }
+                }
                 groups.next();
             }
             match token {

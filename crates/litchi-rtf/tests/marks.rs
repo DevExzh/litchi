@@ -853,3 +853,37 @@ fn an_implicit_form_bookmark_end_cannot_mask_an_unaccounted_marker() {
         }
     }
 }
+
+#[test]
+fn table_field_instruction_and_empty_markers_do_not_shift_body_bookmarks() {
+    let marker = r"{\*\bkmkstart A}AB{\*\bkmkend A}";
+    for inside in [
+        r"{\*\bkmkstart Inside}",
+        r"{\*\bkmkstart Inside}{\*\bkmkend Inside}",
+        r"{\b {\*\bkmkstart Inside}{\*\bkmkend Inside}}",
+    ] {
+        let table = format!(
+            r"\trowd\cellx2000\pard\intbl X{{\field{{\*\fldinst {inside}FORMTEXT}}{{\fldrslt Label}}}}\cell\row\pard "
+        );
+        for before in [true, false] {
+            let (prefix, suffix) = if before {
+                (table.as_str(), "")
+            } else {
+                ("", table.as_str())
+            };
+            let input = format!(
+                r"{{\rtf1\ansi\pard {prefix}A{{\*\bkmkstart }}{{\*\bkmkstart{{}}}}{marker}{{\*\bkmkend }}\par{suffix}Z\par}}"
+            );
+            let source = Package::parse(&input).unwrap();
+            assert_eq!(source.raw().bookmarks().bookmarks().len(), 1);
+            let mut edit = source.edit();
+            edit.rename_bookmark(0, "Next").unwrap();
+            let after = edit.commit().unwrap().into_package();
+            assert_eq!(
+                bytes(&after),
+                input.replace(marker, r"{\*\bkmkstart Next}AB{\*\bkmkend Next}")
+            );
+            assert_eq!(after.raw().bookmarks().get("Next").unwrap().content, "AB");
+        }
+    }
+}
