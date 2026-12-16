@@ -104,8 +104,23 @@ impl Xml {
         self.out.push_str(markup);
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.out.is_empty()
+    /// Write a property container directly into the part. An empty
+    /// container must disappear even when nested inside another one.
+    pub(super) fn optional(
+        &mut self,
+        name: &str,
+        write: impl FnOnce(&mut Self) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let start = self.out.len();
+        self.open(name, &[]);
+        let content = self.out.len();
+        let result = write(self);
+        if self.out.len() == content || result.is_err() {
+            self.out.truncate(start);
+        } else {
+            self.close(name);
+        }
+        result
     }
 
     pub(super) fn into_string(self) -> String {
@@ -144,3 +159,22 @@ pub(super) const STORY_NAMESPACES: &[(&str, &str)] = &[
         "http://schemas.openxmlformats.org/officeDocument/2006/math",
     ),
 ];
+
+#[test]
+fn empty_nested_properties_leave_no_markup() {
+    let mut xml = Xml::fragment();
+    xml.raw("before");
+    xml.optional("w:pPr", |p| p.optional("w:rPr", |_| Ok(())))
+        .unwrap();
+    xml.optional("w:pPr", |p| {
+        p.optional("w:rPr", |r| {
+            r.toggle("w:b", Some(true));
+            Ok(())
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        xml.into_string(),
+        "before<w:pPr><w:rPr><w:b/></w:rPr></w:pPr>"
+    );
+}

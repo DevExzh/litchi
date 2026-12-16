@@ -33,7 +33,9 @@ fn namespace_capture_budget_charges_new_storage_before_capture_and_reuses_at_lim
         maximum: exact,
         ..NamespaceCapture::default()
     };
-    let first = cache.capture(&resolver).unwrap();
+    let inherited = resolver_bindings(&resolver).unwrap();
+    let first = cache.capture_reusing(&resolver, Some(&inherited)).unwrap();
+    assert!(Arc::ptr_eq(&inherited, &first));
     let second = cache.capture(&resolver).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(cache.used, exact);
@@ -41,7 +43,7 @@ fn namespace_capture_budget_charges_new_storage_before_capture_and_reuses_at_lim
         maximum: exact - 1,
         ..NamespaceCapture::default()
     };
-    assert!(short.capture(&resolver).is_err());
+    assert!(short.capture_reusing(&resolver, Some(&inherited)).is_err());
     assert_eq!(short.used, 0);
     assert!(short.last.is_none());
     resolver
