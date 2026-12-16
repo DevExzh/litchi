@@ -240,7 +240,7 @@ impl Package {
     /// Rejects malformed body attachments, ambiguous owners, invalid merge
     /// formulas and resource limits across the complete set of tables.
     pub fn inline_table_merges(&self) -> Result<Vec<Vec<Region>>, Error> {
-        let attachments = self.body_attachments().map_err(|_| Error::InvalidSource)?;
+        let attachments = self.body_attachments().map_err(map_package_error)?;
         let positions = attachments
             .iter()
             .filter_map(|(at, item)| {
@@ -252,11 +252,19 @@ impl Package {
         }
         let mut budget =
             table_lock::WireBudget::new(self.state.source.limits()).map_err(map_lock_error)?;
+        budget.for_tables(positions.len());
         let targets =
             table_lock::inline_tables(self, &mut budget, &positions).map_err(map_lock_error)?;
         targets
             .iter()
-            .map(|target| read_regions(self, target, &mut budget))
+            .map(|target| {
+                read_model_regions(
+                    target.message,
+                    target.table_rows,
+                    target.table_columns,
+                    &mut budget,
+                )
+            })
             .collect()
     }
 }
@@ -268,6 +276,15 @@ fn read_regions(
 ) -> Result<Vec<Region>, Error> {
     table_lock::validate_body_table_target(package, target, budget).map_err(map_lock_error)?;
     let message = model_message(package, target)?;
+    read_model_regions(message, target.table_rows, target.table_columns, budget)
+}
+
+fn read_model_regions(
+    message: &RawMessage,
+    rows: u32,
+    columns: u32,
+    budget: &mut table_lock::WireBudget,
+) -> Result<Vec<Region>, Error> {
     let limits = read_limits(budget)?;
     let read = table_merges::read_table_merges(&message.data, limits).map_err(map_merge_error)?;
 
@@ -283,7 +300,7 @@ fn read_regions(
         .map_err(map_lock_error)?;
 
     for region in &read.regions {
-        if region.end_row() >= target.table_rows || region.end_column() >= target.table_columns {
+        if region.end_row() >= rows || region.end_column() >= columns {
             return Err(Error::InvalidSource);
         }
     }
@@ -373,7 +390,21 @@ fn map_merge_error(error: table_merges::MergeReadError) -> Error {
 }
 
 fn map_package_error(error: super::PackageError) -> Error {
-    map_lock_error(table_lock::map_package_error(error))
+    match error {
+        super::PackageError::Limit {
+            observed, maximum, ..
+        } => Error::Limit {
+            kind: LimitKind::PayloadBytes,
+            observed,
+            maximum,
+        },
+        super::PackageError::PayloadLimit { observed, limit } => Error::Limit {
+            kind: LimitKind::PayloadBytes,
+            observed: observed as u64,
+            maximum: limit as u64,
+        },
+        other => map_lock_error(table_lock::map_package_error(other)),
+    }
 }
 
 fn map_common_error(error: litchi_iwa_common::Error) -> Error {

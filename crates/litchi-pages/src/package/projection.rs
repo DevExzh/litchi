@@ -203,7 +203,17 @@ impl Package {
             retained.charge(text.len(), 0)?;
             attachments.push((at, Attachment::TextBox(text)));
         }
+        // The classification pass is complete. Do not keep its graph
+        // and identity index alive while projecting the table cells.
+        drop(body);
+        drop(index);
+        drop(seen);
         if !tables.is_empty() {
+            attachments
+                .try_reserve_exact(tables.len())
+                .map_err(|_| PackageError::Allocation {
+                    amount: tables.len(),
+                })?;
             let reads = table_cells::inline_tables(self, &tables).map_err(|error| match error {
                 table_cells::Error::Limit {
                     observed, maximum, ..

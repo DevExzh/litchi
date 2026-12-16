@@ -182,6 +182,7 @@ impl<'source> SelectedBodyTableStorage<'source> {
     pub(crate) fn read_into<Budget, Sink, Resolve>(
         &self,
         resolve_tile: Resolve,
+        cache: Option<&mut wire_cells::TileCache<'source>>,
         budget: &mut Budget,
         sink: &mut Sink,
     ) -> Result<wire_cells::TableCellReadReport, Budget::Error>
@@ -191,13 +192,14 @@ impl<'source> SelectedBodyTableStorage<'source> {
         Resolve: FnMut(u64, &mut Budget) -> Result<Option<NativeMessages<'source>>, Budget::Error>,
     {
         let tile_references = self.tiles.iter().copied();
-        wire_cells::read_table_cells(
+        wire_cells::read_table_cells_cached(
             self.dimensions(),
             &self.limits,
             tile_references,
             resolve_tile,
             budget,
             sink,
+            cache,
         )
     }
 }
@@ -367,6 +369,10 @@ impl TableCellReadBudget for PagesCellReadBudget {
         self.wire
             .charge_payload_work(amount)
             .map_err(map_lock_error)
+    }
+
+    fn charge_tile_cache(&mut self, bytes: usize) -> Result<(), Self::Error> {
+        self.wire.charge_payload_work(bytes).map_err(map_lock_error)
     }
 
     fn map_issue(&mut self, issue: wire_cells::TableCellIssue) -> Self::Error {
@@ -821,11 +827,17 @@ impl FormulaNameResolver {
         // and no synthetic sheet name is valid for the Pages profile.
         let targets = table_lock::body_table_catalog_with_budget(package, budget.wire_mut())
             .map_err(map_lock_error)?;
-        Self::from_targets(&targets, index, budget)
+        Self::from_targets(
+            targets
+                .iter()
+                .map(|t| (t.drawable_identifier.get(), t.table_name.as_ref())),
+            index,
+            budget,
+        )
     }
 
-    fn from_targets(
-        targets: &[table_lock::BodyTableTarget],
+    fn from_targets<'a>(
+        targets: impl ExactSizeIterator<Item = (u64, &'a str)>,
         index: &ObjectIndex<'_>,
         budget: &mut PagesCellReadBudget,
     ) -> Result<Self, Error> {
@@ -854,13 +866,12 @@ impl FormulaNameResolver {
             .map_err(|_| Error::Allocation {
                 amount: target_count,
             })?;
-        for target in targets {
-            let table_info = target.drawable_identifier.get();
+        for (table_info, name) in targets {
             let index = table_names.len();
             if table_indices.insert(table_info, index).is_some() {
                 return Err(Error::InvalidSource);
             }
-            table_names.push(target.table_name.clone());
+            table_names.push(Box::<str>::from(name));
         }
 
         let mut owners = HashMap::new();
@@ -2013,6 +2024,7 @@ impl Package {
             &index,
             &mut budget,
             formula_names.as_ref(),
+            None,
         )
     }
 }
@@ -2032,9 +2044,22 @@ pub(super) fn inline_tables(
     let mut budget = PagesCellReadBudget::new(wire);
     let mut names = None;
     let mut result = Vec::new();
+    result
+        .try_reserve_exact(targets.len())
+        .map_err(|_| Error::Allocation {
+            amount: targets.len(),
+        })?;
     let mut cells = 0usize;
+    let mut cache = (targets.len() > 1).then(wire_cells::TileCache::default);
     for target in &targets {
-        let selected = table_storage(package, target, budget.wire_mut())?;
+        let selected = storage_from_model(
+            package,
+            target.message,
+            &target.table_name,
+            target.table_rows,
+            target.table_columns,
+            budget.wire_mut(),
+        )?;
         let sidecars = read_sidecars(&index, selected.data_store(), &mut budget)?;
         if names.is_none()
             && sidecars
@@ -2042,13 +2067,22 @@ pub(super) fn inline_tables(
                 .is_some_and(|list| !list.is_empty())
         {
             names = Some(FormulaNameResolver::from_targets(
-                &targets,
+                targets
+                    .iter()
+                    .map(|t| (t.drawable_identifier.get(), t.table_name.as_ref())),
                 &index,
                 &mut budget,
             )?);
         }
         budget.materialized_cells = 0;
-        let read = read_table(&selected, &sidecars, &index, &mut budget, names.as_ref())?;
+        let read = read_table(
+            &selected,
+            &sidecars,
+            &index,
+            &mut budget,
+            names.as_ref(),
+            cache.as_mut(),
+        )?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
         result.push((target.anchor_character_index, read));
@@ -2056,12 +2090,13 @@ pub(super) fn inline_tables(
     Ok(result)
 }
 
-fn read_table(
-    selected: &SelectedBodyTableStorage<'_>,
+fn read_table<'source>(
+    selected: &SelectedBodyTableStorage<'source>,
     sidecars: &SidecarTables,
-    index: &ObjectIndex<'_>,
+    index: &ObjectIndex<'source>,
     budget: &mut PagesCellReadBudget,
     formula_names: Option<&FormulaNameResolver>,
+    cache: Option<&mut wire_cells::TileCache<'source>>,
 ) -> Result<TableRead, Error> {
     let dimensions = Dimensions::new(
         selected.model().number_of_rows(),
@@ -2071,6 +2106,7 @@ fn read_table(
     let mut sink = PagesCellSink::new(table_name, dimensions, sidecars, index, formula_names);
     selected.read_into(
         |object_id, _budget| index.resolve(object_id, &[wire_cells::TILE_MESSAGE_KIND]),
+        cache,
         budget,
         &mut sink,
     )?;
@@ -2114,10 +2150,28 @@ fn table_storage<'a>(
     target: &table_lock::BodyTableTarget,
     budget: &mut table_lock::WireBudget,
 ) -> Result<SelectedBodyTableStorage<'a>, Error> {
+    let message = model_message(package, target)?;
+    storage_from_model(
+        package,
+        message,
+        &target.table_name,
+        target.table_rows,
+        target.table_columns,
+        budget,
+    )
+}
+
+fn storage_from_model<'a>(
+    package: &Package,
+    model_message: &'a RawMessage,
+    name: &str,
+    rows: u32,
+    columns: u32,
+    budget: &mut table_lock::WireBudget,
+) -> Result<SelectedBodyTableStorage<'a>, Error> {
     let limits = package
         .numbers_wire_limits()
         .map_err(|_| Error::InvalidSource)?;
-    let model_message = model_message(package, target)?;
     let source = model_message.data.as_slice();
     let options = storage_options(budget, source)?;
     let mut routes = TileRoutes::default();
@@ -2127,9 +2181,9 @@ fn table_storage<'a>(
     let (projection, report) = decoded;
     charge_storage_report(budget, report)?;
     let model = projection.model();
-    if model.number_of_rows() != target.table_rows
-        || model.number_of_columns() != target.table_columns
-        || model.table_name() != target.table_name.as_ref()
+    if model.number_of_rows() != rows
+        || model.number_of_columns() != columns
+        || model.table_name() != name
     {
         return Err(Error::InvalidSource);
     }

@@ -397,3 +397,175 @@ fn merge_creating_an_owner_is_byte_deterministic() -> TestResult {
     assert_eq!(merge()?, merge()?);
     Ok(())
 }
+
+#[test]
+fn inline_merge_reads_preserve_attachment_text_limits() -> TestResult {
+    use litchi_pages::{OpenOptions, SemanticLimits};
+    for (fixture, needed) in [
+        ("body-table-cells-native.pages", 153),
+        ("body-table-cross-reference-native.pages", 219),
+        ("body-table-merges-native.pages", 153),
+        ("body-table-read-native.pages", 203),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/iwork/pages")
+            .join(fixture);
+        let bytes = std::fs::read(path)?;
+        for limit in [needed - 1, needed] {
+            let options = OpenOptions::new()
+                .semantic_limits(SemanticLimits::builder().max_text_bytes(limit)?.build()?);
+            let package = Package::from_bytes_with_options(&bytes, options)?;
+            if limit == needed {
+                assert!(!package.inline_table_merges()?.is_empty());
+            } else {
+                assert!(
+                    matches!(package.inline_table_merges(),Err(BodyTableMergesError::Limit{observed,maximum,..}) if observed==needed as u64 && maximum==limit as u64),
+                    "{fixture}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Replicate the second table's owners, keeping its native sidecars and tile shared.
+fn shared_body_tables(owners: u32) -> TestResult<Vec<u8>> {
+    use litchi_iwa_common::{
+        WireLimits,
+        wire::{WireView, append_length_delimited_field},
+    };
+    use litchi_iwa_core::ArchiveObject;
+    use litchi_iwa_protos::{tsp, tswp};
+    const DOC: &str = "Index/Document.iwa";
+    const ENGINE: &str = "Index/CalculationEngine-1732611.iwa";
+    const BODY: u64 = 1_732_536;
+    const ATTACHMENT: u64 = 1_734_667;
+    const INFO: u64 = 1_734_600;
+    const MODEL: u64 = 1_734_603;
+
+    fn replace(object: &mut ArchiveObject, fields: &[(u32, Vec<u8>)]) -> TestResult {
+        let mut data = Vec::new();
+        let message = &object.messages[0];
+        for f in WireView::parse(&message.data, WireLimits::default())?.fields() {
+            if let Some((_, value)) = fields.iter().find(|(key, _)| *key == f.number()) {
+                append_length_delimited_field(&mut data, f.number(), value, WireLimits::default())?;
+            } else {
+                data.extend_from_slice(f.raw());
+            }
+        }
+        object.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: message.type_,
+                data,
+            },
+            Default::default(),
+        )?;
+        Ok(())
+    }
+    fn point(object: &mut ArchiveObject, field: u32, old: u64, new: u64) -> TestResult {
+        let reference = tsp::Reference {
+            identifier: new,
+            ..Default::default()
+        };
+        replace(object, &[(field, reference.encode_to_vec())])?;
+        let info = &mut object.archive_info.message_infos[0];
+        for id in info.object_references.iter_mut().chain(
+            info.field_infos
+                .iter_mut()
+                .flat_map(|f| &mut f.object_references),
+        ) {
+            if *id == old {
+                *id = new;
+            }
+        }
+        Ok(())
+    }
+    let catalog = Catalog::from_bytes(
+        include_bytes!("../../../test-data/iwork/pages/body-table-cells-native.pages"),
+        Default::default(),
+    )?;
+    let parse = |name: &str| -> TestResult<Archive> {
+        let bytes = catalog.iter().find(|e| e.name() == name).unwrap().data();
+        Ok(Archive::parse(
+            SnappyStream::decompress(bytes, Default::default())?.as_bytes(),
+            Default::default(),
+        )?)
+    };
+    let mut doc = parse(DOC)?;
+    let mut engine = parse(ENGINE)?;
+    let mut body =
+        tswp::StorageArchive::decode(doc.object(BODY).unwrap().messages[0].data.as_slice())?;
+    let text = &mut body.text[0];
+    let attachments = body.table_attachment.as_mut().unwrap();
+    for n in 1..owners {
+        let id = 1_810_000 + u64::from(n);
+        let mut anchor = doc.object(ATTACHMENT).unwrap().clone();
+        let mut info = engine.object(INFO).unwrap().clone();
+        let mut model = engine.object(MODEL).unwrap().clone();
+        anchor.archive_info.identifier = Some(id);
+        info.archive_info.identifier = Some(id + 10_000);
+        model.archive_info.identifier = Some(id + 20_000);
+        point(&mut anchor, 1, INFO, id + 10_000)?;
+        point(&mut info, 2, MODEL, id + 20_000)?;
+        replace(
+            &mut model,
+            &[
+                (1, format!("11223344-5566-7788-99AA-{n:012X}").into_bytes()),
+                (8, format!("T{n}").into_bytes()),
+            ],
+        )?;
+        text.push_str("\n\u{fffc}");
+        attachments
+            .entries
+            .push(tswp::object_attribute_table::ObjectAttribute {
+                character_index: 47 + 2 * n,
+                object: Some(tsp::Reference {
+                    identifier: id,
+                    ..Default::default()
+                }),
+            });
+        doc.object_mut(BODY).unwrap().archive_info.message_infos[0]
+            .object_references
+            .push(id);
+        doc.objects.push(anchor);
+        engine.objects.extend([info, model]);
+    }
+    replace(
+        doc.object_mut(BODY).unwrap(),
+        &[
+            (3, text.as_bytes().to_vec()),
+            (9, attachments.encode_to_vec()),
+        ],
+    )?;
+    let encode = |a: Archive| -> TestResult<Vec<u8>> {
+        Ok(SnappyStream::compress(&a.to_bytes(Default::default())?, Default::default())?.to_vec())
+    };
+    Ok(catalog.reassemble_to_bytes(
+        &[
+            EntryEdit::new(DOC, &encode(doc)?),
+            EntryEdit::new(ENGINE, &encode(engine)?),
+        ],
+        Limits::default(),
+    )?)
+}
+
+#[test]
+fn inline_merges_and_cells_admit_the_same_table_batch() -> TestResult {
+    for count in [64, 256, 1024] {
+        let bytes = shared_body_tables(count)?;
+        let package = Package::from_bytes(&bytes)?;
+        let merges = package.inline_table_merges()?;
+        assert_eq!(merges.len(), count as usize + 1);
+        assert_eq!(package.body_attachments()?.len(), merges.len());
+        let Some((_, litchi_pages::body::Attachment::Table(last))) =
+            package.body_attachments()?.last()
+        else {
+            panic!("missing final table")
+        };
+        assert_eq!(last.name(), format!("T{}", count - 1));
+        assert_eq!(last.cell_count(), 3);
+        assert_eq!(package.text()?.matches("=(1/0)").count(), count as usize);
+    }
+    Ok(())
+}

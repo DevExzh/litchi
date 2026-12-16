@@ -693,6 +693,7 @@ fn native_body_table_targets_with_budget_mode(
         allow_empty,
         Some(package),
         None,
+        |target, _| target,
     )
 }
 
@@ -707,18 +708,36 @@ pub(crate) fn body_table_targets_from_components_with_budget(
     budget: &mut WireBudget,
 ) -> Result<Vec<BodyTableTarget>, Error> {
     native_body_table_targets_from_components_with_budget_mode(
-        components, limits, budget, false, None, None,
+        components,
+        limits,
+        budget,
+        false,
+        None,
+        None,
+        |target, _| target,
     )
+}
+
+/// The ownership walk validates the full native target. A read then
+/// needs just the selected model and its semantic position, not the
+/// physical addresses used to rewrite all of its owners.
+pub(super) struct InlineModel<'source> {
+    pub(super) message: &'source RawMessage,
+    pub(super) anchor_character_index: usize,
+    pub(super) table_name: Box<str>,
+    pub(super) table_rows: u32,
+    pub(super) table_columns: u32,
+    pub(super) drawable_identifier: NonZeroU64,
 }
 
 /// The mixed-content read knows which attachment positions own tables.
 /// Still validate all attachment declarations and marker positions before
 /// selecting any table. Editing retains its stricter table-only contract.
-pub(super) fn inline_tables(
-    package: &Package,
+pub(super) fn inline_tables<'a>(
+    package: &'a Package,
     budget: &mut WireBudget,
     positions: &std::collections::HashSet<usize>,
-) -> Result<Vec<BodyTableTarget>, Error> {
+) -> Result<Vec<InlineModel<'a>>, Error> {
     let source = physical_source(package)?;
     budget.charge_source_catalog(source)?;
     let targets = native_body_table_targets_from_components_with_budget_mode(
@@ -728,6 +747,14 @@ pub(super) fn inline_tables(
         true,
         Some(package),
         Some(positions),
+        |target, message| InlineModel {
+            message,
+            anchor_character_index: target.anchor_character_index,
+            table_name: target.table_name,
+            table_rows: target.table_rows,
+            table_columns: target.table_columns,
+            drawable_identifier: target.drawable_identifier,
+        },
     )?;
     if targets.len() != positions.len() {
         return Err(Error::InvalidSource);
@@ -735,14 +762,15 @@ pub(super) fn inline_tables(
     Ok(targets)
 }
 
-fn native_body_table_targets_from_components_with_budget_mode(
-    components: &ComponentCatalog,
+fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
+    components: &'a ComponentCatalog,
     limits: Limits,
     budget: &mut WireBudget,
     allow_empty: bool,
     package: Option<&Package>,
     positions: Option<&std::collections::HashSet<usize>>,
-) -> Result<Vec<BodyTableTarget>, Error> {
+    project: impl Fn(BodyTableTarget, &'a RawMessage) -> T,
+) -> Result<Vec<T>, Error> {
     let object_index = index_objects(components, budget)?;
     let root_component_index = components
         .iter()
@@ -961,8 +989,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         let Some(attachment_location) = object_index.get(&entry.identifier.get()).copied() else {
             return Err(Error::InvalidSource);
         };
-        budget.charge_payload_work(seen_attachments.len())?;
-        budget.charge_payload_work(seen_drawables.len().saturating_add(seen_models.len()))?;
+        budget.charge_payload_work(3)?;
         if seen_attachments.contains(&entry.identifier)
             || seen_drawables.contains(&entry.identifier)
             || seen_models.contains(&entry.identifier)
@@ -985,8 +1012,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         let Some(drawable_location) = object_index.get(&drawable_identifier.get()).copied() else {
             return Err(Error::InvalidSource);
         };
-        budget.charge_payload_work(seen_drawables.len())?;
-        budget.charge_payload_work(seen_attachments.len().saturating_add(seen_models.len()))?;
+        budget.charge_payload_work(3)?;
         if seen_drawables.contains(&drawable_identifier)
             || seen_attachments.contains(&drawable_identifier)
             || seen_models.contains(&drawable_identifier)
@@ -1025,8 +1051,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         ) {
             return Err(Error::InvalidSource);
         }
-        budget.charge_payload_work(seen_models.len())?;
-        budget.charge_payload_work(seen_attachments.len().saturating_add(seen_drawables.len()))?;
+        budget.charge_payload_work(3)?;
         if seen_models.contains(&model_identifier)
             || seen_attachments.contains(&model_identifier)
             || seen_drawables.contains(&model_identifier)
@@ -1084,7 +1109,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         } else {
             validate_selected_ownership_in_components(components, &target, budget)?;
         }
-        targets.push(target);
+        targets.push(project(target, model_message));
     }
     if targets.is_empty() {
         return if allow_empty {
