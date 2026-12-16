@@ -1172,6 +1172,72 @@ fn default_archive_info_bounds_are_safe(message_infos: &[MessageInfo]) -> bool {
     outside == 0
 }
 
+// A flat ArchiveInfo often contains only an identifier and an array of
+// type/length pairs, optionally with a single packed object reference. The
+// caller has already charged the complete wire tree. Decode this exact
+// canonical layout straight into the retained records, avoiding a second
+// array of message metadata. Any other layout uses the full codec, including
+// its source-provenance handling for unknown and noncanonical fields.
+fn flat_header(source: &[u8], count: usize) -> Option<ArchiveInfo> {
+    fn varint(input: &mut &[u8]) -> Option<u64> {
+        let (value, size) = litchi_iwa_common::decode_varint_from_bytes(input).ok()?;
+        if size != u64_varint_length(value) {
+            return None;
+        }
+        *input = &input[size..];
+        Some(value)
+    }
+
+    let mut input = source.strip_prefix(&[0x08])?;
+    let identifier = varint(&mut input)?;
+    if count == 0 || !input.starts_with(&[0x12]) {
+        return None;
+    }
+    let mut messages = Vec::new();
+    for index in 0..count {
+        // Only short entries can match this layout. A one-byte length
+        // prefix is canonical and bounds the slice before any field read.
+        let (length, rest) = input.strip_prefix(&[0x12])?.split_first()?;
+        if *length >= 128 {
+            return None;
+        }
+        let (entry, remaining) = rest.split_at_checked(usize::from(*length))?;
+        input = remaining;
+        let mut body = entry.strip_prefix(&[0x08])?;
+        let type_ = u32::try_from(varint(&mut body)?).ok()?;
+        body = body.strip_prefix(&[0x18])?;
+        let length = u32::try_from(varint(&mut body)?).ok()?;
+        let mut references = Vec::new();
+        if !body.is_empty() {
+            let (width, mut packed) = body.strip_prefix(&[0x2a])?.split_first()?;
+            if usize::from(*width) != packed.len() {
+                return None;
+            }
+            let id = varint(&mut packed)?;
+            if !packed.is_empty() {
+                return None;
+            }
+            references.try_reserve_exact(1).ok()?;
+            references.push(id);
+        }
+        if index == 0 {
+            messages.try_reserve_exact(count).ok()?;
+        }
+        messages.push(MessageInfo {
+            type_,
+            length,
+            versions: SmallVec::new(),
+            object_references: references,
+            ..MessageInfo::conventional(type_, length)
+        });
+    }
+    input.is_empty().then_some(ArchiveInfo {
+        identifier: Some(identifier),
+        message_infos: messages,
+        should_merge: None,
+    })
+}
+
 /// Metadata for one payload in an archive object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageInfo {
@@ -4422,12 +4488,18 @@ impl Archive {
             })?;
             let header_admission =
                 preflight_header_with_admission(header, HeaderKind::ArchiveInfo, limits)?;
-            let (archive_info, archive_info_admission) =
-                ArchiveInfo::decode_with_preflight_and_admission(
-                    header,
-                    limits,
-                    header_admission.preflight,
-                )?;
+            let (archive_info, archive_info_admission, flat) =
+                if let Some(info) = flat_header(header, header_admission.message_infos) {
+                    let admission = check_archive_info_constructor(&info, limits)?;
+                    (info, admission, true)
+                } else {
+                    let (info, admission) = ArchiveInfo::decode_with_preflight_and_admission(
+                        header,
+                        limits,
+                        header_admission.preflight,
+                    )?;
+                    (info, admission, false)
+                };
             if let Some(identifiers) = discarded_identifiers.as_mut() {
                 let identifier = archive_info.identifier.ok_or_else(|| {
                     Error::invalid_archive(object_start, "object is missing its archive identifier")
@@ -4444,7 +4516,7 @@ impl Archive {
             }
             let selected = selected_identifier
                 .is_none_or(|identifier| archive_info.identifier == Some(identifier));
-            let source_provenance = if selected {
+            let source_provenance = if selected && !flat {
                 // Most headers are already canonical. Compare against the
                 // admitted fields in place, without building another codec
                 // object graph or allocating a serialization for each one.
@@ -11162,6 +11234,67 @@ mod tests {
         assert!(matches!(error, Error::InvalidArchive { .. }));
         assert!(strict.0.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn flat_headers_match_the_full_codec_and_keep_ingress_limits() -> Result<()> {
+        let limits = Limits::default();
+        let mut object = ArchiveObject::new(
+            u64::MAX,
+            vec![
+                RawMessage {
+                    type_: 2011,
+                    data: vec![3, 4],
+                },
+                RawMessage {
+                    type_: u32::MAX,
+                    data: Vec::new(),
+                },
+            ],
+            limits,
+        )?;
+        for info in &mut object.archive_info.message_infos {
+            info.versions.clear();
+        }
+        for reference in [0, 127, 128, u64::MAX] {
+            object.archive_info.message_infos[0].object_references = vec![reference];
+            let header = encode_archive_info(&object.archive_info, limits)?;
+            let full = ArchiveInfo::decode(&header, limits)?;
+            assert_eq!(super::flat_header(&header, 2), Some(full));
+            let mut extended = header;
+            extended.extend_from_slice(&[0x20, 1]);
+            assert!(super::flat_header(&extended, 2).is_none());
+        }
+        let bytes = Archive {
+            objects: vec![object],
+        }
+        .to_bytes(limits)?;
+        let parsed = Archive::parse(&bytes, limits)?;
+        assert_eq!(parsed.to_bytes(limits)?, bytes);
+        assert!(parsed.objects[0].source_header().is_none());
+        for strict in [
+            limits.with_message_bytes(1)?,
+            limits.with_messages_per_object(1)?,
+            limits.with_header_fields(2)?,
+            limits.with_metadata_items(1)?,
+            limits.with_header_memory_bytes(1)?,
+        ] {
+            assert!(Archive::parse(&bytes, strict).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flat_headers_defer_noncanonical_or_unrecognized_bytes_to_the_full_codec() {
+        for header in [
+            &[8, 0x81, 0, 18, 4, 8, 1, 24, 0][..],
+            &[8, 1, 18, 5, 8, 1, 24, 0x80, 0],
+            &[8, 1, 18, 4, 24, 0, 8, 1],
+            &[8, 1, 18, 6, 8, 1, 24, 0, 42, 0],
+            &[8, 1, 18, 7, 8, 1, 24, 0, 42, 1, 0x80],
+        ] {
+            assert!(super::flat_header(header, 1).is_none());
+        }
     }
 
     #[test]
