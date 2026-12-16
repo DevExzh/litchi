@@ -24,9 +24,30 @@ pub(super) struct Ids {
 }
 
 /// An on/off property: present without `w:val`, or with a true value.
-pub(super) fn toggle(node: &Node, name: &str) -> Option<bool> {
-    let element = node.child(name)?;
-    Some(!matches!(element.attr("val"), Some("0" | "false" | "off")))
+pub(super) fn toggle(node: Node<'_>, name: &str) -> Option<bool> {
+    node.child(name).map(enabled)
+}
+
+fn enabled(element: Node<'_>) -> bool {
+    !matches!(element.attr("val"), Some("0" | "false" | "off"))
+}
+
+// Match each direct child once. Choose the first occurrence before
+// decoding it, even if that occurrence has no usable value.
+macro_rules! properties {
+    ($parent:expr; $($key:literal => $slot:ident),+ $(,)?) => {
+        $(let mut $slot = None;)+
+        for child in $parent.elements() {
+            match child.name() {
+                $($key => { $slot.get_or_insert(child); },)+
+                _ => {},
+            }
+        }
+    };
+}
+
+fn val(element: Node<'_>) -> Option<&str> {
+    element.attr("val")
 }
 
 fn number<T: std::str::FromStr>(value: Option<&str>) -> Option<T> {
@@ -41,7 +62,7 @@ fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
 }
 
 /// A border element.
-pub(super) fn border(node: Option<&Node>) -> Option<Border> {
+pub(super) fn border(node: Option<Node<'_>>) -> Option<Border> {
     let node = node?;
     let style = vocab::parse_border(node.attr("val")?)?;
     if style == crate::compose::model::BorderStyle::None {
@@ -57,7 +78,7 @@ pub(super) fn border(node: Option<&Node>) -> Option<Border> {
 }
 
 /// A `w:shd` element.
-pub(super) fn shading(node: Option<&Node>) -> Option<Shading> {
+pub(super) fn shading(node: Option<Node<'_>>) -> Option<Shading> {
     let node = node?;
     Some(Shading {
         color: color(node.attr("color")).flatten(),
@@ -70,60 +91,95 @@ pub(super) fn shading(node: Option<&Node>) -> Option<Shading> {
 }
 
 /// A `w:rPr`.
-pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
+pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
     let Some(node) = node else {
         return RunProps::default();
     };
+    properties!(node;
+        "b" => bold,
+        "bCs" => bold_cs,
+        "i" => italic,
+        "iCs" => italic_cs,
+        "caps" => caps,
+        "smallCaps" => small_caps,
+        "strike" => strike,
+        "dstrike" => double_strike,
+        "outline" => outline,
+        "shadow" => shadow,
+        "emboss" => emboss,
+        "imprint" => imprint,
+        "noProof" => no_proof,
+        "vanish" => hidden,
+        "specVanish" => special_vanish,
+        "rtl" => right_to_left,
+        "cs" => complex_script,
+        "rStyle" => style,
+        "color" => foreground,
+        "spacing" => spacing,
+        "w" => scale,
+        "kern" => kerning,
+        "position" => position,
+        "sz" => size,
+        "szCs" => size_cs,
+        "highlight" => highlight,
+        "bdr" => line_border,
+        "shd" => fill,
+        "u" => underline,
+        "em" => emphasis,
+        "vertAlign" => vertical,
+        "rFonts" => fonts,
+        "lang" => language,
+    );
     let mut props = RunProps {
-        style: node
-            .child_val("rStyle")
+        style: style
+            .and_then(val)
             .and_then(|id| ids.styles.get(id).copied()),
-        bold: toggle(node, "b"),
-        bold_cs: toggle(node, "bCs"),
-        italic: toggle(node, "i"),
-        italic_cs: toggle(node, "iCs"),
-        caps: toggle(node, "caps"),
-        small_caps: toggle(node, "smallCaps"),
-        strike: toggle(node, "strike"),
-        double_strike: toggle(node, "dstrike"),
-        outline: toggle(node, "outline"),
-        shadow: toggle(node, "shadow"),
-        emboss: toggle(node, "emboss"),
-        imprint: toggle(node, "imprint"),
-        no_proof: toggle(node, "noProof"),
-        hidden: toggle(node, "vanish"),
-        special_vanish: toggle(node, "specVanish"),
-        right_to_left: toggle(node, "rtl"),
-        complex_script: toggle(node, "cs"),
-        color: color(node.child_val("color")),
-        spacing: number(node.child_val("spacing")),
-        scale: number(node.child_val("w")),
-        kerning: number(node.child_val("kern")),
-        position: number(node.child_val("position")),
-        size: number(node.child_val("sz")),
-        size_cs: number(node.child_val("szCs")),
-        highlight: node.child_val("highlight").and_then(vocab::parse_highlight),
-        border: border(node.child("bdr")),
-        shading: shading(node.child("shd")),
+        bold: bold.map(enabled),
+        bold_cs: bold_cs.map(enabled),
+        italic: italic.map(enabled),
+        italic_cs: italic_cs.map(enabled),
+        caps: caps.map(enabled),
+        small_caps: small_caps.map(enabled),
+        strike: strike.map(enabled),
+        double_strike: double_strike.map(enabled),
+        outline: outline.map(enabled),
+        shadow: shadow.map(enabled),
+        emboss: emboss.map(enabled),
+        imprint: imprint.map(enabled),
+        no_proof: no_proof.map(enabled),
+        hidden: hidden.map(enabled),
+        special_vanish: special_vanish.map(enabled),
+        right_to_left: right_to_left.map(enabled),
+        complex_script: complex_script.map(enabled),
+        color: color(foreground.and_then(val)),
+        spacing: number(spacing.and_then(val)),
+        scale: number(scale.and_then(val)),
+        kerning: number(kerning.and_then(val)),
+        position: number(position.and_then(val)),
+        size: number(size.and_then(val)),
+        size_cs: number(size_cs.and_then(val)),
+        highlight: highlight.and_then(val).and_then(vocab::parse_highlight),
+        border: border(line_border),
+        shading: shading(fill),
         ..RunProps::default()
     };
-    if let Some(underline) = node.child("u") {
+    if let Some(underline) = underline {
         props.underline = underline.attr("val").and_then(vocab::parse_underline);
         props.underline_color = color(underline.attr("color")).flatten();
     }
-    props.emphasis = node.child_val("em").map(|value| match value {
+    props.emphasis = emphasis.and_then(val).map(|value| match value {
         "dot" => crate::compose::model::Emphasis::Dot,
         "comma" => crate::compose::model::Emphasis::Comma,
         "circle" => crate::compose::model::Emphasis::Circle,
         "underDot" => crate::compose::model::Emphasis::UnderDot,
         _ => crate::compose::model::Emphasis::None,
     });
-    props.vertical = node.child_val("vertAlign").map(|value| match value {
+    props.vertical = vertical.and_then(val).map(|value| match value {
         "superscript" => VerticalAlign::Superscript,
         "subscript" => VerticalAlign::Subscript,
         _ => VerticalAlign::Baseline,
     });
-    if let Some(fonts) = node.child("rFonts") {
+    if let Some(fonts) = fonts {
         props.fonts.ascii = fonts.attr("ascii").map(str::to_owned);
         props.fonts.high_ansi = fonts.attr("hAnsi").map(str::to_owned);
         props.fonts.east_asia = fonts.attr("eastAsia").map(str::to_owned);
@@ -134,7 +190,7 @@ pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
             _ => FontHint::Default,
         });
     }
-    if let Some(language) = node.child("lang") {
+    if let Some(language) = language {
         props.language.latin = language.attr("val").and_then(lang::language_id);
         props.language.east_asia = language.attr("eastAsia").and_then(lang::language_id);
         props.language.bidi = language.attr("bidi").and_then(lang::language_id);
@@ -143,35 +199,61 @@ pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
 }
 
 /// A `w:pPr`.
-pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
+pub(super) fn paragraph(node: Option<Node<'_>>, ids: &Ids) -> ParaProps {
     let Some(node) = node else {
         return ParaProps::default();
     };
+    properties!(node;
+        "keepNext" => keep_next,
+        "keepLines" => keep_lines,
+        "pageBreakBefore" => page_break_before,
+        "widowControl" => widow_control,
+        "suppressLineNumbers" => suppress_line_numbers,
+        "suppressAutoHyphens" => suppress_auto_hyphens,
+        "kinsoku" => kinsoku,
+        "wordWrap" => word_wrap,
+        "overflowPunct" => overflow_punctuation,
+        "topLinePunct" => top_line_punctuation,
+        "autoSpaceDE" => auto_space_east_asian_latin,
+        "autoSpaceDN" => auto_space_east_asian_numbers,
+        "bidi" => bidi,
+        "contextualSpacing" => contextual_spacing,
+        "mirrorIndents" => mirror_indents,
+        "pStyle" => style,
+        "jc" => alignment,
+        "outlineLvl" => level,
+        "shd" => fill,
+        "numPr" => numbering,
+        "pBdr" => borders,
+        "tabs" => tabs,
+        "spacing" => spacing,
+        "ind" => indent,
+    );
     let mut props = ParaProps {
-        style: node
-            .child_val("pStyle")
+        style: style
+            .and_then(val)
             .and_then(|id| ids.styles.get(id).copied()),
-        keep_next: toggle(node, "keepNext"),
-        keep_lines: toggle(node, "keepLines"),
-        page_break_before: toggle(node, "pageBreakBefore"),
-        widow_control: toggle(node, "widowControl"),
-        suppress_line_numbers: toggle(node, "suppressLineNumbers"),
-        suppress_auto_hyphens: toggle(node, "suppressAutoHyphens"),
-        kinsoku: toggle(node, "kinsoku"),
-        word_wrap: toggle(node, "wordWrap"),
-        overflow_punctuation: toggle(node, "overflowPunct"),
-        top_line_punctuation: toggle(node, "topLinePunct"),
-        auto_space_east_asian_latin: toggle(node, "autoSpaceDE"),
-        auto_space_east_asian_numbers: toggle(node, "autoSpaceDN"),
-        bidi: toggle(node, "bidi"),
-        contextual_spacing: toggle(node, "contextualSpacing"),
-        mirror_indents: toggle(node, "mirrorIndents"),
-        alignment: node.child_val("jc").and_then(vocab::parse_alignment),
-        outline_level: number::<u8>(node.child_val("outlineLvl")).filter(|level| *level < 9),
-        shading: shading(node.child("shd")),
+        keep_next: keep_next.map(enabled),
+        keep_lines: keep_lines.map(enabled),
+        page_break_before: page_break_before.map(enabled),
+        widow_control: widow_control.map(enabled),
+        suppress_line_numbers: suppress_line_numbers.map(enabled),
+        suppress_auto_hyphens: suppress_auto_hyphens.map(enabled),
+        kinsoku: kinsoku.map(enabled),
+        word_wrap: word_wrap.map(enabled),
+        overflow_punctuation: overflow_punctuation.map(enabled),
+        top_line_punctuation: top_line_punctuation.map(enabled),
+        auto_space_east_asian_latin: auto_space_east_asian_latin.map(enabled),
+        auto_space_east_asian_numbers: auto_space_east_asian_numbers.map(enabled),
+        bidi: bidi.map(enabled),
+        contextual_spacing: contextual_spacing.map(enabled),
+        mirror_indents: mirror_indents.map(enabled),
+        alignment: alignment.and_then(val).and_then(vocab::parse_alignment),
+        outline_level: number::<u8>(level.and_then(val)).filter(|level| *level < 9),
+        shading: shading(fill),
         ..ParaProps::default()
     };
-    if let Some(numbering) = node.child("numPr") {
+    if let Some(numbering) = numbering {
         let level = number(numbering.child_val("ilvl")).unwrap_or(0u8).min(8);
         let id: Option<u32> = number(numbering.child_val("numId"));
         props.numbering = match id {
@@ -186,7 +268,7 @@ pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
             None => None,
         };
     }
-    if let Some(borders) = node.child("pBdr") {
+    if let Some(borders) = borders {
         props.borders = ParagraphBorders {
             top: border(borders.child("top")),
             left: border(borders.child("left").or_else(|| borders.child("start"))),
@@ -196,7 +278,7 @@ pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
             bar: border(borders.child("bar")),
         };
     }
-    if let Some(tabs) = node.child("tabs") {
+    if let Some(tabs) = tabs {
         for tab in tabs.children_named("tab") {
             let Some(position) = number(tab.attr("pos")) else {
                 continue;
@@ -224,7 +306,7 @@ pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
             });
         }
     }
-    if let Some(spacing) = node.child("spacing") {
+    if let Some(spacing) = spacing {
         props.space_before = number(spacing.attr("before"));
         props.space_after = number(spacing.attr("after"));
         props.space_before_lines = number(spacing.attr("beforeLines"));
@@ -244,7 +326,7 @@ pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
             });
         }
     }
-    if let Some(indent) = node.child("ind") {
+    if let Some(indent) = indent {
         props.indent_left = number(indent.attr("left").or_else(|| indent.attr("start")));
         props.indent_right = number(indent.attr("right").or_else(|| indent.attr("end")));
         props.indent_left_chars = number(
@@ -271,7 +353,7 @@ pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
     props
 }
 
-fn width(node: Option<&Node>) -> Option<Width> {
+fn width(node: Option<Node<'_>>) -> Option<Width> {
     let node = node?;
     let value: i32 = number(node.attr("w")).unwrap_or(0);
     Some(match node.attr("type").unwrap_or("dxa") {
@@ -281,14 +363,14 @@ fn width(node: Option<&Node>) -> Option<Width> {
     })
 }
 
-fn twips_width(node: Option<&Node>) -> Option<i32> {
+fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
     match width(node)? {
         Width::Twips(value) => Some(value),
         Width::Auto | Width::Percent(_) => None,
     }
 }
 
-fn table_borders(node: Option<&Node>) -> TableBorders {
+fn table_borders(node: Option<Node<'_>>) -> TableBorders {
     let Some(node) = node else {
         return TableBorders::default();
     };
@@ -302,7 +384,7 @@ fn table_borders(node: Option<&Node>) -> TableBorders {
     }
 }
 
-fn margins(node: Option<&Node>) -> CellMargins {
+fn margins(node: Option<Node<'_>>) -> CellMargins {
     let Some(node) = node else {
         return CellMargins::default();
     };
@@ -315,7 +397,7 @@ fn margins(node: Option<&Node>) -> CellMargins {
 }
 
 /// A `w:tblPr`.
-pub(super) fn table(node: Option<&Node>, ids: &Ids) -> TableProps {
+pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
     let Some(node) = node else {
         return TableProps::default();
     };
@@ -343,7 +425,7 @@ pub(super) fn table(node: Option<&Node>, ids: &Ids) -> TableProps {
 }
 
 /// A `w:trPr`.
-pub(super) fn row(node: Option<&Node>) -> RowProps {
+pub(super) fn row(node: Option<Node<'_>>) -> RowProps {
     let Some(node) = node else {
         return RowProps::default();
     };
@@ -361,7 +443,7 @@ pub(super) fn row(node: Option<&Node>) -> RowProps {
 }
 
 /// A `w:tcPr`.
-pub(super) fn cell(node: Option<&Node>) -> CellProps {
+pub(super) fn cell(node: Option<Node<'_>>) -> CellProps {
     let Some(node) = node else {
         return CellProps {
             grid_span: 1,
@@ -404,7 +486,7 @@ fn text_direction(value: &str) -> Option<CellTextDirection> {
 
 /// A `w:sectPr`, without its header and footer references.
 pub(super) fn section(
-    node: &Node,
+    node: Node<'_>,
     index: usize,
     recorder: &mut Recorder,
 ) -> crate::Result<SectionProps> {
@@ -505,4 +587,20 @@ pub(super) fn section(
         _ => DocumentGrid::None,
     };
     Ok(props)
+}
+
+#[test]
+fn repeated_properties_keep_the_first_even_if_its_value_is_missing() {
+    let ids = Ids {
+        styles: HashMap::new(),
+        lists: HashMap::new(),
+    };
+    let tree = super::dom::parse(br#"<root><rPr><b val="0"/><b/><sz/><sz val="12"/><rFonts ascii="a"/><rFonts ascii="b"/></rPr><pPr><jc/><jc val="left"/><keepNext/><keepNext val="0"/></pPr></root>"#).unwrap();
+    let run = run(tree.root().child("rPr"), &ids);
+    assert_eq!(run.bold, Some(false));
+    assert_eq!(run.size, None);
+    assert_eq!(run.fonts.ascii.as_deref(), Some("a"));
+    let paragraph = paragraph(tree.root().child("pPr"), &ids);
+    assert_eq!(paragraph.alignment, None);
+    assert_eq!(paragraph.keep_next, Some(true));
 }

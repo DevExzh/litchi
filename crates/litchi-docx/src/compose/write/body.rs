@@ -76,11 +76,9 @@ impl StoryWriter<'_, '_, '_> {
         section: Option<&str>,
     ) -> Result<()> {
         xml.open("w:p", &[]);
-        let default_style = self.writer.model.styles.iter().position(|style| {
-            style.kind == crate::compose::model::StyleKind::Paragraph && style.is_default
-        });
         let mut paragraph_props = std::borrow::Cow::Borrowed(&paragraph.props);
-        if paragraph.props.style.is_some() && paragraph.props.style == default_style {
+        if paragraph.props.style.is_some() && paragraph.props.style == self.writer.default_paragraph
+        {
             paragraph_props.to_mut().style = None;
         }
         let mark_id = paragraph

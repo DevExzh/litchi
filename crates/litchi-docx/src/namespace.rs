@@ -85,7 +85,18 @@ impl NamespaceCapture {
     }
 
     pub(crate) fn capture(&mut self, resolver: &NamespaceResolver) -> Result<NamespaceBindings> {
-        if let Some(last) = &self.last {
+        self.capture_reusing(resolver, None)
+    }
+
+    /// A run scan may reuse the paragraph's storage for the first scope.
+    /// Charge exactly as for an independent capture, including the first one.
+    pub(crate) fn capture_reusing(
+        &mut self,
+        resolver: &NamespaceResolver,
+        inherited: Option<&NamespaceBindings>,
+    ) -> Result<NamespaceBindings> {
+        let mut reuse = None;
+        if let Some(last) = self.last.as_ref().or(inherited) {
             let mut saved = last.iter();
             let equal = resolver.bindings().all(|(prefix, Namespace(namespace))| {
                 saved.next().is_some_and(|(old_prefix, old_namespace)| {
@@ -97,7 +108,10 @@ impl NamespaceCapture {
                 })
             }) && saved.next().is_none();
             if equal {
-                return Ok(Arc::clone(last));
+                if self.last.is_some() {
+                    return Ok(Arc::clone(last));
+                }
+                reuse = Some(last);
             }
         }
         let (count, bytes) = namespace_requirements(resolver)?;
@@ -112,7 +126,10 @@ impl NamespaceCapture {
                 self.maximum
             )));
         }
-        let captured = snapshot_namespace_bindings(resolver, count)?;
+        let captured = match reuse {
+            Some(scope) => Arc::clone(scope),
+            None => snapshot_namespace_bindings(resolver, count)?,
+        };
         self.used = required;
         self.last = Some(Arc::clone(&captured));
         Ok(captured)

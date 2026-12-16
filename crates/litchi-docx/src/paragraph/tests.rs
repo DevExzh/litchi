@@ -1085,6 +1085,39 @@ fn nested_wrappers_reuse_the_paragraph_scope_until_a_prefix_is_rebound() {
 }
 
 #[test]
+fn hyperlink_runs_reuse_only_an_unchanged_paragraph_scope() {
+    const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let relationships = litchi_opc::rel::Relationships::new("/word/document.xml".to_owned());
+    for (attribute, shared) in [("", true), (" xmlns:q='urn:foreign'", false)] {
+        let root = format!("<w:document xmlns:w='{WORD}' xmlns:q='{WORD}'><w:body>");
+        let body = format!(
+            "<w:p><w:hyperlink w:anchor='a'{attribute}><w:r><q:t>one</q:t></w:r><w:r/></w:hyperlink></w:p>"
+        );
+        let xml = format!("{root}{body}</w:body></w:document>");
+        let paragraph = Paragraph::from_arc_range_with_context(
+            std::sync::Arc::new(xml.into_bytes()),
+            u32::try_from(root.len()).unwrap(),
+            u32::try_from(body.len()).unwrap(),
+            std::sync::Arc::from([
+                (Some(b"w".to_vec()), WORD.as_bytes().to_vec()),
+                (Some(b"q".to_vec()), WORD.as_bytes().to_vec()),
+            ]),
+        );
+        model::NAMESPACE_OWNER_SCANS.with(|count| count.set(0));
+        let inlines = paragraph
+            .inlines_with_relationships(&relationships)
+            .unwrap();
+        let [Inline::Hyperlink(link)] = &inlines[..] else {
+            panic!("expected a hyperlink")
+        };
+        let runs = link.runs();
+        assert_eq!(runs[0].text().unwrap(), if shared { "one" } else { "" });
+        assert!(runs[1].contents().unwrap().is_empty());
+        model::NAMESPACE_OWNER_SCANS.with(|count| assert_eq!(count.get() == 0, shared));
+    }
+}
+
+#[test]
 fn dense_run_text_reads_do_not_rescan_the_owner() {
     let xml = format!(
         "<w:p xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{}</w:p>",
