@@ -248,10 +248,12 @@ pub(super) fn splices(
             // Writer requires the closing quote to end the instruction.
             // Keep padding before the switch, never inside its operand.
             let padding = source.input.get(last..range.end).ok_or_else(unsupported)?;
-            if !padding.trim_ascii().is_empty() {
-                return Err(unsupported());
-            }
             if let Some(arg) = arg {
+                // Moving an encoding control across an existing tip could
+                // change its skip count. Appending a new tip after one is safe.
+                if !padding.trim_ascii().is_empty() {
+                    return Err(unsupported());
+                }
                 let switch = source
                     .input
                     .get(arg.start..arg.value.start)

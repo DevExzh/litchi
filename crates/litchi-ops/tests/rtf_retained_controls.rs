@@ -996,3 +996,26 @@ fn controls_can_touch_the_word_before_an_operand_separator() {
         check(&reopened, LINK, "tooltip", "Café");
     }
 }
+
+#[test]
+fn a_cleared_tip_can_be_set_again_after_retained_skip_controls() {
+    for code in [
+        r#"HYPERLINK "old" \\o \uc2 "Old""#,
+        r#"HYPERLINK "old" \uc0\uc2 \\o "Old""#,
+    ] {
+        let input = source(1252, "").replace(r#"HYPERLINK "old""#, code);
+        let file = open_bytes(input.into_bytes()).unwrap();
+        let cleared = file
+            .set(LINK, Props::new().with(Key::wire("tooltip"), ""))
+            .unwrap();
+        let reopened = open_bytes(cleared.to_bytes().unwrap()).unwrap();
+        let updated = reopened
+            .set(LINK, Props::new().with(Key::wire("tooltip"), "Été"))
+            .unwrap();
+        let bytes = updated.to_bytes().unwrap();
+        let output = std::str::from_utf8(&bytes).unwrap();
+        assert!(output.contains(r"\uc2 "));
+        assert!(output.contains(r"\u201??t\u233??"));
+        check(&open_bytes(bytes).unwrap(), LINK, "tooltip", "Été");
+    }
+}
