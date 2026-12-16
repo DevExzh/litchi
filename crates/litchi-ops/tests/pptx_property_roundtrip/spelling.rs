@@ -500,7 +500,25 @@ fn crop_and_run_properties_require_visible_owners() {
                 )
             });
             refuses_invisible_owner(&bytes, PICTURE, "cropLeft", "11");
-            refuses_invisible_owner(&bytes, SHAPE, "font.ea", "Face");
+            for file in owners(&bytes) {
+                let changed = file
+                    .set(SHAPE, props! {Key::wire("font.ea")=>"Face"})
+                    .unwrap();
+                let xml = slide_xml(&changed);
+                let run = xml
+                    .split_once("<a:r>")
+                    .unwrap()
+                    .1
+                    .split_once("</a:r>")
+                    .unwrap()
+                    .0;
+                // The property block is DrawingML through its decoded binding,
+                // so the typeface joins it in the same namespace.
+                let owner = format!(
+                    r#"<{prefix}rPr{local} lang="en-US" b="1"><{prefix}ea typeface="Face"/></{prefix}rPr>"#
+                );
+                assert_eq!(run, format!("{owner}<a:t>Learning PPTX</a:t>"));
+            }
             for file in owners(&literal_bindings(&bytes)) {
                 let formatted = file
                     .set(SHAPE, props! {Key::wire("bold")=>"false"})
