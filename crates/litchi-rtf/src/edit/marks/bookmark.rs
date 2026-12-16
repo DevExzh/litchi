@@ -438,10 +438,10 @@ impl<'a> Markers<'a> {
         }
         let at = selected.ok_or_else(uncertain)?;
         let target = self.0.get(at).ok_or_else(uncertain)?;
-        let mut open = Vec::new();
+        let mut open = None;
         let mut end = None;
         let mut unmatched = false;
-        let mut other = std::collections::BTreeMap::<&str, usize>::new();
+        let mut other = std::collections::BTreeMap::<&str, Vec<usize>>::new();
         for (i, marker) in self.0.iter().enumerate() {
             if marker.name.partial() {
                 if marker.name.matches(&target.name.document)
@@ -474,20 +474,26 @@ impl<'a> Markers<'a> {
                     if marker.name != target.name {
                         return Err(uncertain());
                     }
-                    open.push(i);
+                    // Different readers assign overlapping starts to ends
+                    // differently. A stack order alone cannot prove a pair.
+                    if open.replace(i).is_some() {
+                        return Err(uncertain());
+                    }
                 } else {
-                    *other.entry(&marker.name.document).or_default() += 1;
+                    other.entry(&marker.name.document).or_default().push(i);
                 }
             } else if matches {
-                let first = open.pop().ok_or_else(uncertain)?;
+                let first = open.take().ok_or_else(uncertain)?;
                 if first == at {
                     end = Some(i);
                 }
-            } else if let Some(count) = other
+            } else if let Some(first) = other
                 .get_mut(marker.name.document.as_str())
-                .filter(|n| **n != 0)
+                .and_then(Vec::pop)
             {
-                *count -= 1;
+                if first < at && i > at && replacement.is_some() {
+                    return Err(uncertain());
+                }
             } else if i > at {
                 unmatched = true;
                 if renamed {
@@ -495,9 +501,15 @@ impl<'a> Markers<'a> {
                 }
             }
         }
-        // Preserve genuine implicit EOF ranges (for example Word form
-        // bookmarks), but never rely on a synthesized end when there is
-        // an unexplained physical end after the start.
+        // Writer drops a synthesized EOF range. When starts and ends
+        // interleave, it can also attach a distinct name to the wrong
+        // range. Require the selected name to have its own explicit pair.
+        if replacement.is_some() {
+            let close = end.ok_or_else(uncertain)?;
+            if self.0.iter().take(close).skip(at + 1).any(|m| m.projected) {
+                return Err(uncertain());
+            }
+        }
         if end.is_none()
             && (unmatched
                 || source

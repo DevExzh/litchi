@@ -834,23 +834,18 @@ fn a_competing_bookmark_endpoint_in_an_imported_destination_is_ambiguous() {
 }
 
 #[test]
-fn an_implicit_form_bookmark_end_cannot_mask_an_unaccounted_marker() {
-    for (suffix, implicit) in [
-        (r"{\*\bkmkstart Other}Y{\*\bkmkend Other}", true),
-        (r"{\*\vendor{\*\bkmkend Name}}", false),
+fn an_implicit_end_cannot_prove_that_a_rename_survives_reopen() {
+    for suffix in [
+        "",
+        r"{\*\bkmkstart Other}Y{\*\bkmkend Other}",
+        r"{\*\vendor{\*\bkmkend Name}}",
     ] {
         let input = format!(r"{{\rtf1\ansi\pard A{{\*\bkmkstart Name}}B{suffix}}}");
         let package = Package::parse(&input).unwrap();
         let mut edit = package.edit();
         edit.rename_bookmark(0, "Fresh").unwrap();
-        if implicit {
-            assert_eq!(
-                bytes(edit.commit().unwrap().package()),
-                input.replace("Name", "Fresh")
-            );
-        } else {
-            assert!(matches!(edit.commit(), Err(Error::Refused(_))));
-        }
+        assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+        assert_eq!(bytes(&package), input);
     }
 }
 
@@ -1135,5 +1130,32 @@ fn known_starred_metadata_reserves_bookmark_names_without_body_ordinals() {
             bytes(edit.commit().unwrap().package()),
             input.replace(r"T\u97?rget", "Available")
         );
+    }
+}
+
+#[test]
+fn only_independently_paired_bookmarks_can_be_renamed() {
+    for name in ["Out", r"O\u117?t", "Inner"] {
+        let first = r"{\*\bkmkstart O\u117?t}";
+        let last = r"{\*\bkmkend Out}";
+        let other = format!(r"{{\*\bkmkstart {name}}}two{{\*\bkmkend {name}}}");
+        let nested = format!(r"{{\rtf1\ansi\pard Start {first}one{other}three{last} End\par}}");
+        let separate = format!(r"{{\rtf1\ansi\pard Start {first}one{last} and {other} End\par}}");
+        for i in [0, 1] {
+            let package = Package::parse(&nested).unwrap();
+            let mut edit = package.edit();
+            edit.rename_bookmark(i, "Next").unwrap();
+            assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{nested}");
+            assert_eq!(bytes(&package), nested);
+            let package = Package::parse(&separate).unwrap();
+            let mut edit = package.edit();
+            edit.rename_bookmark(i, "Next").unwrap();
+            let result = edit.commit().unwrap();
+            let reopened = Package::parse(&bytes(result.package())).unwrap();
+            assert_eq!(
+                reopened.raw().bookmarks().get("Next").unwrap().content,
+                if i == 0 { "one" } else { "two" }
+            );
+        }
     }
 }
