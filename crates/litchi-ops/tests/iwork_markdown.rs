@@ -132,10 +132,10 @@ mod pages {
         assert!(!markdown.contains('\u{fffc}'));
     }
 
-    #[test]
-    fn an_inline_table_splits_the_paragraph_at_the_utf16_offset() {
-        use litchi_pages::Position;
+    fn inline_objects(with_table: bool, object: Option<&str>) -> File {
+        use litchi_pages::drawable::{Point, Size};
         use litchi_pages::table::{creation::NewTable, values::Value};
+        use litchi_pages::{Position, TextPosition};
 
         let File::Pages(handle) = read("pages/body-table-catalog-native.pages")
             .set(
@@ -147,22 +147,111 @@ mod pages {
             panic!("Pages fixture")
         };
         let package = handle.pages().unwrap();
-        let created = package
-            .edit_body_table_creation()
-            .insert(
-                Position::new("Plan 🎯".encode_utf16().count()),
-                NewTable::new(2, 2).with_cell(0, 0, Value::Text("Quarter".into())),
-            )
-            .unwrap()
-            .commit()
-            .unwrap();
+        let offset = "Plan 🎯".encode_utf16().count();
+        let created;
+        let package = if with_table {
+            created = package
+                .edit_body_table_creation()
+                .insert(
+                    Position::new(offset),
+                    NewTable::new(2, 2).with_cell(0, 0, Value::Text("Quarter".into())),
+                )
+                .unwrap()
+                .commit()
+                .unwrap();
+            created.package()
+        } else {
+            package
+        };
         let mut bytes = Vec::new();
-        created.package().write_to(&mut bytes).unwrap();
-        let file = litchi_ops::open_bytes(bytes).unwrap();
+        if let Some(kind) = object {
+            let anchor = TextPosition::from_utf16_index(
+                (offset + usize::from(with_table)).try_into().unwrap(),
+            )
+            .unwrap();
+            let point = Point { x: 20., y: 40. };
+            let size = Size {
+                width: 90.,
+                height: 50.,
+            };
+            let mut edit = package.edit_body_media();
+            match kind {
+                "image" => {
+                    let image = include_bytes!(
+                        "../../../test-data/iwork/keynote/media-replacement-assets/poster.png"
+                    );
+                    edit.add_image(
+                        anchor,
+                        "poster.png",
+                        image,
+                        litchi_pages::image::Options::new(point, size).unwrap(),
+                    )
+                    .unwrap();
+                },
+                "box" => {
+                    edit.add_text_box(anchor, "Status *A*", point, size)
+                        .unwrap();
+                },
+                _ => panic!("unexpected object"),
+            }
+            edit.commit()
+                .unwrap()
+                .package()
+                .write_to(&mut bytes)
+                .unwrap();
+        } else {
+            package.write_to(&mut bytes).unwrap();
+        }
+        litchi_ops::open_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn an_inline_table_splits_the_paragraph_at_the_utf16_offset() {
+        let file = inline_objects(true, None);
         let markdown = file.to_markdown().unwrap();
         let (before, after) = markdown.split_once("| Quarter |").unwrap();
         assert!(before.starts_with("Plan 🎯\n\n"), "{markdown}");
         assert!(after.contains("\n\nNorth\n\n"), "{markdown}");
+    }
+
+    #[test]
+    fn images_keep_words_separate_and_text_boxes_keep_their_place() {
+        use litchi_core::{TextOutputError, TextOutputOptions};
+
+        for (with_table, kind, expected) in [
+            (false, "image", "Plan 🎯 North"),
+            (true, "image", "Plan 🎯\nQuarter\nNorth"),
+            (false, "box", "Plan 🎯\nStatus *A*\nNorth"),
+            (true, "box", "Plan 🎯\nQuarter\nStatus *A*\nNorth"),
+        ] {
+            let file = inline_objects(with_table, Some(kind));
+            let text = file.text().unwrap();
+            assert_eq!(text.trim_end(), expected);
+            let mut buf = Vec::new();
+            file.text_to(&mut buf, TextOutputOptions::default())
+                .unwrap();
+            assert_eq!(buf, text.as_bytes());
+            let too_short = TextOutputOptions::new("", "", text.len() as u64 - 1, 1);
+            buf.clear();
+            assert!(matches!(
+                file.text_to(&mut buf, too_short),
+                Err(TextOutputError::Limit { .. })
+            ));
+            assert!(buf.is_empty());
+            let markdown = file.to_markdown().unwrap();
+            let token = if kind == "image" {
+                "![Image]"
+            } else {
+                r"Status \*A\*"
+            };
+            let (before, after) = markdown
+                .split_once(token)
+                .unwrap_or_else(|| panic!("{markdown}"));
+            assert_eq!(before.contains("| Quarter |"), with_table);
+            assert!(after.starts_with("\n\nNorth\n\n"), "{markdown}");
+            assert!(!after.contains(token));
+            assert!(!markdown.contains("![Shape]"));
+        }
     }
 
     #[test]

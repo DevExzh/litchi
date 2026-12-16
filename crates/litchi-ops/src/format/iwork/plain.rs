@@ -68,11 +68,19 @@ impl Text {
     }
 }
 
+#[cfg(feature = "pages")]
+pub(crate) enum BodyItem<'a> {
+    Text(&'a str),
+    ShapeText(&'a str),
+    Object(Object),
+}
+
 /// The native attachment catalog uses absolute UTF-16 offsets, including one
 /// code unit for each section break. Unattached object markers are not tables.
 #[cfg(feature = "pages")]
 pub(crate) struct Anchors<'a> {
     catalog: BodyTables<'a>,
+    shapes: Vec<(litchi_pages::Position, String)>,
     next: usize,
     offset: usize,
 }
@@ -84,6 +92,7 @@ impl<'a> Anchors<'a> {
             .body_table_reader()
             .map_err(LeafError::PagesTableCells)?;
         Ok(Self {
+            shapes: catalog.shape_texts().map_err(LeafError::PagesShapeText)?,
             catalog,
             next: 0,
             offset: 0,
@@ -93,7 +102,7 @@ impl<'a> Anchors<'a> {
     pub(crate) fn visit(
         &mut self,
         body: &str,
-        mut emit: impl FnMut(&str, Option<Object>, &BodyTables<'_>) -> Result<()>,
+        mut emit: impl FnMut(BodyItem<'_>, &BodyTables<'_>) -> Result<()>,
     ) -> Result<()> {
         let mut start = 0;
         let anchors = self.catalog.anchors();
@@ -109,7 +118,17 @@ impl<'a> Anchors<'a> {
                             "invalid Pages attachment position",
                         ));
                     }
-                    emit(&body[start..byte], Some(object), &self.catalog)?;
+                    if start < byte {
+                        emit(BodyItem::Text(&body[start..byte]), &self.catalog)?;
+                    }
+                    let item = if object == Object::Shape
+                        && let Ok(index) = self.shapes.binary_search_by_key(&at, |(pos, _)| *pos)
+                    {
+                        BodyItem::ShapeText(&self.shapes[index].1)
+                    } else {
+                        BodyItem::Object(object)
+                    };
+                    emit(item, &self.catalog)?;
                     self.next += 1;
                     start = byte + character.len_utf8();
                 }
@@ -117,7 +136,10 @@ impl<'a> Anchors<'a> {
             }
             self.offset += 1;
         }
-        emit(&body[start..], None, &self.catalog)
+        if start < body.len() {
+            emit(BodyItem::Text(&body[start..]), &self.catalog)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn finish(self) -> Result<()> {
@@ -161,22 +183,40 @@ pub(crate) fn page_sections(
             return Ok(section.plain_text());
         };
         let mut out = Text::default();
-        let mut after_table = false;
-        anchors.visit(&section_body(section), |text, object, tables| {
-            if after_table && !text.is_empty() && !text.starts_with('\n') {
-                out.line()?;
-            }
-            out.write_str(text).map_err(limit)?;
-            after_table = false;
-            if let Some(Object::Table(position)) = object {
-                let cells = tables
-                    .table(position)
-                    .ok_or_else(|| Error::new(Code::CorruptFile, "missing Pages body table"))?
-                    .cells()
-                    .map_err(LeafError::PagesTableCells)?;
-                let before = out.0.len();
-                out.table(&cells)?;
-                after_table = out.0.len() != before;
+        // A run of adjacent attachments can have no body text between
+        // them. Keep a block boundary pending across an invisible object.
+        let mut after_block = false;
+        anchors.visit(&section_body(section), |item, tables| {
+            match item {
+                BodyItem::Text(text) => {
+                    if after_block {
+                        if !text.starts_with('\n') {
+                            out.line()?;
+                        }
+                    } else if text.starts_with(char::is_alphanumeric)
+                        && out.0.ends_with(|c: char| !c.is_whitespace())
+                    {
+                        out.write_char(' ').map_err(limit)?;
+                    }
+                    out.write_str(text).map_err(limit)?;
+                    after_block = false;
+                },
+                BodyItem::Object(Object::Table(position)) => {
+                    let cells = tables
+                        .table(position)
+                        .ok_or_else(|| Error::new(Code::CorruptFile, "missing Pages body table"))?
+                        .cells()
+                        .map_err(LeafError::PagesTableCells)?;
+                    let before = out.0.len();
+                    out.table(&cells)?;
+                    after_block |= out.0.len() != before;
+                },
+                BodyItem::ShapeText(text) => {
+                    out.line()?;
+                    out.write_str(text).map_err(limit)?;
+                    after_block = true;
+                },
+                BodyItem::Object(_) => {},
             }
             Ok(())
         })?;

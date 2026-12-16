@@ -79,6 +79,9 @@ pub enum LeafError {
     /// The cells of a Pages body table could not be read.
     #[cfg(feature = "pages")]
     PagesTableCells(litchi_pages::table::cells::Error),
+    /// The text of a Pages shape or text box could not be read.
+    #[cfg(feature = "pages")]
+    PagesShapeText(litchi_pages::drawable::text::Error),
     /// The title settings of a Pages body table could not be read.
     #[cfg(feature = "pages")]
     PagesTableTitle(litchi_pages::table::title::Error),
@@ -218,6 +221,8 @@ impl fmt::Display for LeafError {
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => error.fmt(formatter),
             #[cfg(feature = "pages")]
+            Self::PagesShapeText(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
             Self::PagesTableTitle(error) => error.fmt(formatter),
             #[cfg(feature = "pages")]
             Self::PagesTableMerges(error) => error.fmt(formatter),
@@ -325,6 +330,8 @@ impl std::error::Error for LeafError {
             Self::PagesTableCatalog(error) => Some(error),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesShapeText(error) => Some(error),
             #[cfg(feature = "pages")]
             Self::PagesTableTitle(error) => Some(error),
             #[cfg(feature = "pages")]
@@ -466,6 +473,16 @@ impl LeafError {
             Self::PagesTableCatalog(error) => pages_table_catalog_code(error),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => pages_table_cells_code(error),
+            #[cfg(feature = "pages")]
+            Self::PagesShapeText(error) => {
+                use litchi_pages::drawable::text::Error as E;
+                match error {
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::Allocation { .. } => Code::InternalError,
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    _ => Code::CorruptFile,
+                }
+            },
             #[cfg(feature = "pages")]
             Self::PagesTableTitle(error) => {
                 use litchi_pages::table::title::Error as E;

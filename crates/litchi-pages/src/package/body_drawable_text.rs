@@ -457,6 +457,80 @@ impl Package {
     }
 }
 
+/// Read all shape storages with a single indexed walk. The table reader has
+/// already proved the drawable parents and the UTF-16 positions.
+pub(super) fn shape_texts(
+    package: &Package,
+    positions: impl Iterator<Item = Position>,
+) -> Result<Vec<(Position, String)>, Error> {
+    let mut budget = Budget::new(package)?;
+    let index = ObjectIndex::new(package, &mut budget)?;
+    let body = graph::resolve_body(&index, &mut budget)?;
+    let mut anchors = body.anchors.iter();
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    let maximum = super::effective_text_limit(package.state.source.limits());
+    let mut bytes = 0usize;
+    for position in positions {
+        let anchor = anchors
+            .find(|a| usize::try_from(a.character_index).ok() == Some(position.get()))
+            .ok_or(Error::InvalidSource)?;
+        let drawable = index.get(anchor.drawable)?;
+        let (shape_index, shape) =
+            graph::unique_optional_message(drawable.object, graph::SHAPE_INFO_MESSAGE_TYPE)?
+                .ok_or(Error::InvalidSource)?;
+        let Some(storage) = graph::shape_storage(&shape.data, None, &mut budget)? else {
+            continue;
+        };
+        let info = &drawable.object.archive_info.message_infos[shape_index];
+        budget.work(info.object_references.len())?;
+        budget.work(info.data_references.len())?;
+        if !info.object_references.contains(&storage.get())
+            || info.data_references.contains(&storage.get())
+        {
+            return Err(Error::InvalidSource);
+        }
+        let amount = seen.len().saturating_add(1);
+        seen.try_reserve(1)
+            .map_err(|_| Error::Allocation { amount })?;
+        if storage == body.root.body
+            || storage.get() == graph::ROOT_OBJECT_IDENTIFIER
+            || storage == anchor.drawable
+            || storage == anchor.attachment
+            || !seen.insert(storage)
+        {
+            return Err(Error::InvalidSource);
+        }
+        let located = index.get(storage)?;
+        let (storage_message, message) = storage_message(located.object)?;
+        graph::validate_message_metadata(located.object, storage_message)?;
+        budget.work(message.data.len())?;
+        let text = read_storage(package, message)?;
+        bytes = bytes.saturating_add(text.len());
+        if bytes > maximum {
+            return Err(Error::Limit {
+                kind: LimitKind::TextBytes,
+                observed: bytes as u64,
+                maximum: maximum as u64,
+            });
+        }
+        if !text.is_empty() {
+            result
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount })?;
+            result.push((position, text));
+        }
+    }
+    Ok(result)
+}
+
+fn read_storage(package: &Package, message: &litchi_iwa_core::RawMessage) -> Result<String, Error> {
+    let limits = text_limits(package, message.data.len())?;
+    let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
+        .map_err(|_| Error::InvalidSource)?;
+    Ok(text.into_text())
+}
+
 fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc<str>), Error> {
     if !matches!(
         selector,
@@ -479,9 +553,7 @@ fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc
     let located = index.get(storage)?;
     let (storage_message, message) = storage_message(located.object)?;
     graph::validate_message_metadata(located.object, storage_message)?;
-    let limits = text_limits(package, message.data.len())?;
-    let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
-        .map_err(|_| Error::InvalidSource)?;
+    let text = read_storage(package, message)?;
     let target = Target {
         selector,
         drawable: selected.anchor.drawable,
@@ -490,7 +562,7 @@ fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc
         storage_type: message.type_,
         storage_component: index.component_name(located.component_index)?,
     };
-    Ok((target, Arc::from(text.text())))
+    Ok((target, Arc::from(text)))
 }
 
 pub(super) fn storage_message(

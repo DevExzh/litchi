@@ -427,6 +427,48 @@ fn body_reader_matches_independent_table_selection() -> TestResult {
 }
 
 #[test]
+fn body_reader_pairs_shape_storage_with_its_own_anchor() -> TestResult {
+    use litchi_pages::drawable::{DrawableSelector, Point, Size, properties::Preset};
+    use litchi_pages::{Position, TextPosition};
+
+    let package = Package::from_bytes(NATIVE_MULTI)?;
+    let point = Point { x: 30., y: 40. };
+    let size = Size {
+        width: 100.,
+        height: 60.,
+    };
+    let start = TextPosition::from_utf16_index(0)?;
+    let mut edit = package.edit_body_media();
+    edit.add_text_box(start, "Status 🎯", point, size)?;
+    let boxed = edit.commit()?;
+    let mut edit = boxed.package().edit_body_media();
+    edit.add_shape(start, "First", point, size, Preset::Rectangle)?;
+    let created = edit.commit()?;
+    let bytes = exact_bytes(created.package())?;
+    let reopened = Package::from_bytes(&bytes)?;
+    let reader = reopened.body_table_reader()?;
+    assert_eq!(
+        reader.shape_texts()?,
+        [
+            (
+                Position::new(0),
+                reopened.body_drawable_text(DrawableSelector::shape(0))?
+            ),
+            (
+                Position::new(1),
+                reopened.body_drawable_text(DrawableSelector::text_box(0))?
+            ),
+        ]
+    );
+    assert_eq!(
+        reader.table(0).ok_or("missing table")?.cells()?,
+        package.body_table_cells(0)?
+    );
+    assert_eq!(exact_bytes(&reopened)?, bytes);
+    Ok(())
+}
+
+#[test]
 fn object_positions_distinguish_tables_from_images_charts_and_media() -> TestResult {
     use litchi_pages::{Position, table::catalog::Object};
 

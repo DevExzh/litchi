@@ -2031,6 +2031,24 @@ impl BodyTables<'_> {
         &self.anchors
     }
 
+    /// Nonempty text owned by shapes and text boxes in this body, paired
+    /// with the corresponding UTF-16 offsets from [Self::anchors].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid storage ownership or exhausted read limits.
+    pub fn shape_texts(&self) -> Result<Vec<(Position, String)>, crate::drawable::text::Error> {
+        let mut shapes = self
+            .anchors
+            .iter()
+            .filter_map(|&(position, object)| (object == Object::Shape).then_some(position))
+            .peekable();
+        if shapes.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        super::body_drawable_text::shape_texts(self.package, shapes)
+    }
+
     /// Select the zero-based table occurrence carried by [a table anchor](Object::Table).
     pub fn table(&self, position: impl Into<Position>) -> Option<BodyTable<'_>> {
         self.targets

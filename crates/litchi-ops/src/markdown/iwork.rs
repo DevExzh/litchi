@@ -75,17 +75,16 @@ fn pages(
 ) -> Result<()> {
     use litchi_pages::table::catalog::Object;
 
-    use crate::format::iwork::plain::{Anchors, section_body};
+    use crate::format::iwork::plain::{Anchors, BodyItem, section_body};
 
     let mut anchors = Anchors::new(package)?;
     for section in package.sections() {
-        anchors.visit(&section_body(section), |text, object, tables| {
-            paragraphs(text, book, options)?;
-            let Some(object) = object else {
-                return Ok(());
-            };
-            match object {
-                Object::Table(index) => {
+        anchors.visit(&section_body(section), |item, tables| {
+            match item {
+                BodyItem::Text(text) | BodyItem::ShapeText(text) => {
+                    paragraphs(text, book, options)?
+                },
+                BodyItem::Object(Object::Table(index)) => {
                     let selected = tables.table(index).ok_or_else(|| {
                         crate::Error::new(crate::Code::CorruptFile, "missing Pages body table")
                     })?;
@@ -94,10 +93,10 @@ fn pages(
                     let title = selected.title().map_err(LeafError::PagesTableTitle)?;
                     table(book, &cells, merges, title.is_visible(), options)?;
                 },
-                Object::Image => book.placeholder("Image")?,
-                Object::Chart => book.placeholder("Chart")?,
-                Object::Media => book.placeholder("Media")?,
-                Object::Shape => book.placeholder("Shape")?,
+                BodyItem::Object(Object::Image) => book.placeholder("Image")?,
+                BodyItem::Object(Object::Chart) => book.placeholder("Chart")?,
+                BodyItem::Object(Object::Media) => book.placeholder("Media")?,
+                BodyItem::Object(Object::Shape) => book.placeholder("Shape")?,
                 _ => book.placeholder("Object")?,
             }
             Ok(())

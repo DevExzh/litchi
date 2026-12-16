@@ -1251,13 +1251,13 @@ pub(crate) fn select_drawable<'a>(
                 }
             },
             DrawableSelector::Shape(_) => {
-                let Some(owned) = shape_storage(payload, false, budget)? else {
+                let Some(owned) = shape_storage(payload, Some(false), budget)? else {
                     continue;
                 };
                 storage = Some(owned);
             },
             DrawableSelector::TextBox(_) => {
-                let Some(owned) = shape_storage(payload, true, budget)? else {
+                let Some(owned) = shape_storage(payload, Some(true), budget)? else {
                     continue;
                 };
                 storage = Some(owned);
@@ -1349,21 +1349,33 @@ fn drawable_payload<'a>(
 /// slots) or of a body text box (`text_box == true`: the text-box flag, an
 /// owned storage and a deprecated slot that is absent or names the same
 /// storage, the host editor's text-box ownership proof). `None` for a shape
-/// of the other role or without the explicit flag.
-fn shape_storage(
+/// of the other role or without the explicit flag. A reader accepting both
+/// roles can also encounter a decorative shape without any storage.
+pub(super) fn shape_storage(
     payload: &[u8],
-    text_box: bool,
+    expected_text_box: Option<bool>,
     budget: &mut Budget,
 ) -> GraphResult<Option<NonZeroU64>> {
     let view = budget.parse(payload, 1)?;
     let flag = unique_field(&view, SHAPE_INFO_IS_TEXT_BOX_FIELD, 0)?
         .map(|field| canonical_varint(field.payload()))
         .transpose()?;
-    if flag != Some(u64::from(text_box)) {
+    let Some(flag @ (0 | 1)) = flag else {
+        return Ok(None);
+    };
+    let text_box = flag == 1;
+    if expected_text_box.is_some_and(|expected| expected != text_box) {
         return Ok(None);
     }
-    let owned =
-        unique_field(&view, SHAPE_INFO_OWNED_STORAGE_FIELD, 2)?.ok_or(GraphError::InvalidSource)?;
+    let Some(owned) = unique_field(&view, SHAPE_INFO_OWNED_STORAGE_FIELD, 2)? else {
+        if expected_text_box.is_none()
+            && !text_box
+            && unique_field(&view, SHAPE_INFO_DEPRECATED_STORAGE_FIELD, 2)?.is_none()
+        {
+            return Ok(None);
+        }
+        return Err(GraphError::InvalidSource);
+    };
     let owned = parse_reference(owned.payload(), budget)?;
     match unique_field(&view, SHAPE_INFO_DEPRECATED_STORAGE_FIELD, 2)? {
         Some(deprecated) => {
