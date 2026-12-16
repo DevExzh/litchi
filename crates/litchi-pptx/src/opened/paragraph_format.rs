@@ -41,6 +41,23 @@ pub struct ParagraphFormat {
     pub space_after: Option<Option<u32>>,
     /// Bullet character, numbering scheme or explicit suppression.
     pub list: Option<Option<ListStyle>>,
+    /// Whether a numbering scheme keeps a paragraph's existing scheme of the
+    /// same kind, which differs from it only in punctuation, such as
+    /// `arabicParenR` for `arabicPeriod`.
+    pub keep_numbering_punctuation: bool,
+}
+
+/// The kind of a numbering scheme that differs from others of its kind only
+/// in punctuation.
+fn numbering_kind(token: &str) -> Option<&'static str> {
+    Some(match token {
+        "arabicPeriod" | "arabicParenR" | "arabicParenBoth" | "arabicPlain" => "arabic",
+        "romanLcPeriod" | "romanLcParenR" | "romanLcParenBoth" => "romanLc",
+        "romanUcPeriod" | "romanUcParenR" | "romanUcParenBoth" => "romanUc",
+        "alphaLcPeriod" | "alphaLcParenR" | "alphaLcParenBoth" => "alphaLc",
+        "alphaUcPeriod" | "alphaUcParenR" | "alphaUcParenBoth" => "alphaUc",
+        _ => return None,
+    })
 }
 
 impl ParagraphFormat {
@@ -173,7 +190,12 @@ pub(super) fn rewrite(
                 attr(b"buChar", b"char")?.as_deref() == Some(ch.encode_utf8(&mut [0; 4]))
             },
             Some(ListStyle::Numbered(scheme)) => {
-                attr(b"buAutoNum", b"type")?.as_deref() == Some(scheme.token())
+                let current = attr(b"buAutoNum", b"type")?;
+                current.as_deref() == Some(scheme.token())
+                    || (format.keep_numbering_punctuation
+                        && numbering_kind(scheme.token()).is_some()
+                        && current.as_deref().and_then(numbering_kind)
+                            == numbering_kind(scheme.token()))
             },
             _ => false,
         };

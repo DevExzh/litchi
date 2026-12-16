@@ -949,6 +949,55 @@ fn declarations_outside_the_text_keep_a_reported_list_unchanged() {
 }
 
 #[test]
+fn reapplying_a_reported_numbering_kind_keeps_its_punctuation() {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2&#48;06/main";
+    const RUN: &str =
+        r#"<a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
+    let numbered = r#"<a:p><a:pPr><a:buAutoNum type="arabicParenR" startAt="7"/></a:pPr><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
+    // The paragraph bound through a reference reports no list, so the value
+    // is written to it; the numbered paragraph keeps its punctuation.
+    for later in [
+        format!(
+            r#"<g:p xmlns:g="{ENCODED}"><a:r><a:rPr lang="en-US"/><a:t>Three</a:t></a:r></g:p>"#
+        ),
+        format!(r#"<g:p xmlns:g="{ENCODED}"></g:p>"#),
+    ] {
+        let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
+            (name == "ppt/slides/slide1.xml").then(|| {
+                assert!(xml.contains(RUN));
+                xml.replacen(RUN, numbered, 1).replacen(
+                    "</a:p></p:txBody>",
+                    &format!("</a:p>{later}</p:txBody>"),
+                    1,
+                )
+            })
+        });
+        for file in owners(&bytes) {
+            assert_eq!(reported(&file, SHAPE, "list"), "numbered");
+            let edited = file
+                .set(SHAPE, Props::from_wire([("list", "numbered")]))
+                .unwrap();
+            let saved = edited.to_bytes().unwrap();
+            let mut xml = String::new();
+            Read::read_to_string(
+                &mut zip::ZipArchive::new(Cursor::new(saved.as_slice()))
+                    .unwrap()
+                    .by_name("ppt/slides/slide1.xml")
+                    .unwrap(),
+                &mut xml,
+            )
+            .unwrap();
+            assert!(
+                xml.contains(r#"<a:buAutoNum type="arabicParenR" startAt="7"/>"#),
+                "{xml}"
+            );
+            let saved = litchi_ops::open_bytes(saved).unwrap();
+            assert_eq!(reported(&saved, SHAPE, "list"), "numbered");
+        }
+    }
+}
+
+#[test]
 fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
     const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n";
     let field = format!(

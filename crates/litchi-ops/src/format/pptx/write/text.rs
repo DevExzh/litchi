@@ -684,6 +684,20 @@ impl TextValues {
                     None => None,
                     _ => unreachable!("registry value type"),
                 });
+                // A numbering kind, as getters report it, is already met by
+                // any punctuation of that kind.
+                self.paragraph.keep_numbering_punctuation = matches!(
+                    value,
+                    Some(Scalar::Text(
+                        "numbered"
+                            | "alpha"
+                            | "alphaLc"
+                            | "alphaUc"
+                            | "roman"
+                            | "romanLc"
+                            | "romanUc"
+                    ))
+                );
             },
             TextSetter::BodyAnchor => {
                 self.frame.anchor = Some(match value {
