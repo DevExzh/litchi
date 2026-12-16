@@ -1200,6 +1200,14 @@ fn displayed_object_and_metadata_breaks_require_isolation() {
         (r"{\upr{@}{\*\ud safe}}", false),
         (r"{\*\vendor @}", false),
         (
+            r"{\object\objemb{\*\objdata 00{\sect}}{\result Text}}",
+            false,
+        ),
+        (
+            r"{\object\objemb{\*\objdata \bin5 \sect}{\result Text}}",
+            false,
+        ),
+        (
             r"{\object\objemb{\*\objdata 00}{\result A{\*\vendor\sect}B}}",
             false,
         ),
