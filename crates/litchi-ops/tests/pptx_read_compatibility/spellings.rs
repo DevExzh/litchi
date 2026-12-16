@@ -66,21 +66,12 @@ fn local_property_namespaces_keep_cell_padding_readable() {
         };
         let bytes = deck("ma&#x69;n");
         // The historical projection reports margins by local name. Matching
-        // that value is a no-op, but the block needs a lexical DrawingML
-        // binding before an edit can select it.
+        // that value is a no-op. The cell's one property block is the
+        // margin's owner however its binding reads: a new value changes it
+        // in place and keeps its declaration.
         unchanged_display(&bytes, path, "padding.left", "2pt");
-        for file in owners(&bytes) {
-            let err = file
-                .set(
-                    path,
-                    litchi_ops::props! {litchi_ops::Key::wire("padding.left")=>"4pt"},
-                )
-                .unwrap_err();
-            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
-            assert!(file.to_bytes().unwrap() == bytes);
-        }
         let literal = deck("main");
-        for file in owners(&literal) {
+        for file in owners(&bytes).chain(owners(&literal)) {
             let changed = file
                 .set(
                     path,
@@ -90,6 +81,18 @@ fn local_property_namespaces_keep_cell_padding_readable() {
             assert_eq!(
                 display(&changed, path, "padding.left").as_deref(),
                 Some("4pt")
+            );
+            let saved = changed.to_bytes().unwrap();
+            let mut zip = zip::ZipArchive::new(Cursor::new(saved)).unwrap();
+            let mut xml = String::new();
+            zip.by_name(SLIDE)
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
+            assert_eq!(xml.matches(r#"marL="50800""#).count(), 1, "{xml}");
+            assert!(
+                xml.contains(&format!("<{prefix}tcPr {declaration}=")),
+                "{xml}"
             );
         }
     }
