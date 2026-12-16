@@ -202,17 +202,32 @@ pub(crate) struct ShapeLinks {
     decoded: Vec<Decoded>,
 }
 
-/// Where an element bound only through a character reference sits.
+/// Where an element bound only through a character reference sits, when a
+/// reader that decodes the binding would place or read a link differently.
+/// Decoded elements elsewhere, such as an extension list of the geometry or
+/// of the body properties, place no link and are not recorded; neither is
+/// a decoded child that a new click precedes (`a:rtl`, `a:extLst`, a
+/// mouse-over or hover action), whose position this scan records.
 #[derive(Debug, Clone, Copy)]
 enum Decoded {
-    /// Outside the text runs: it can shadow the shape's own click.
-    Shape,
-    /// A paragraph at this index, which shifts every later paragraph.
+    /// The shape's non-visual properties or a click in them: it can shadow
+    /// the shape's own click.
+    NonVisual,
+    /// The text body: every paragraph in it is hidden from this scan.
+    Body,
+    /// A paragraph at this index, which shifts every later paragraph and
+    /// hides its runs.
     Paragraph(usize),
     /// A run at (paragraph, run), which shifts the later runs of its
-    /// paragraph.
-    Run(usize, usize),
-    /// Inside the listed run at (paragraph, run).
+    /// paragraph; `text` when it is a text run, whose properties a
+    /// shape-wide link would write.
+    Run {
+        paragraph: usize,
+        run: usize,
+        text: bool,
+    },
+    /// A property block or click inside the listed run at (paragraph, run),
+    /// competing with the one the edit writes.
     Within(usize, usize),
 }
 
@@ -320,10 +335,29 @@ impl ShapeLinks {
     /// one.
     pub(crate) fn scan_for_edit(fragment: &[u8], target: Option<(usize, usize)>) -> Result<Self> {
         let links = Self::scan_with(fragment, true)?;
+        let text_run = |paragraph: usize, run: usize| {
+            links
+                .paragraphs
+                .get(paragraph)
+                .and_then(|runs| runs.get(run))
+                .is_some_and(|run| run.text)
+        };
         let shadowed = links.decoded.iter().any(|mark| match (target, *mark) {
-            (None, _) | (_, Decoded::Shape) => true,
+            (_, Decoded::Body) => true,
+            (None, Decoded::NonVisual | Decoded::Paragraph(_)) => true,
+            // A shape-wide link writes every text run, wherever it sits.
+            (None, Decoded::Run { text, .. }) => text,
+            (None, Decoded::Within(p, r)) => text_run(p, r),
+            (Some(_), Decoded::NonVisual) => false,
             (Some((paragraph, _)), Decoded::Paragraph(at)) => at <= paragraph,
-            (Some((paragraph, run)), Decoded::Run(p, at)) => p == paragraph && at <= run,
+            (
+                Some((paragraph, run)),
+                Decoded::Run {
+                    paragraph: p,
+                    run: at,
+                    ..
+                },
+            ) => p == paragraph && at <= run,
             (Some(target), Decoded::Within(p, r)) => target == (p, r),
         });
         if shadowed {
@@ -372,19 +406,34 @@ impl ShapeLinks {
                         let depth = stack.len();
                         let paragraphs = out.paragraphs.len();
                         let runs = out.paragraphs.last().map_or(0, Vec::len);
-                        out.decoded.push(if in_body && depth == 2 && local == b"p" {
-                            Decoded::Paragraph(paragraphs)
-                        } else if in_body && depth == 3 && is_run_name(&local) {
-                            Decoded::Run(paragraphs.saturating_sub(1), runs)
-                        } else if in_body && depth >= 4 && listed_run {
-                            Decoded::Within(paragraphs.saturating_sub(1), runs.saturating_sub(1))
-                        } else if in_body && depth >= 4 {
-                            // Inside a run this scan does not list, which
-                            // already marks its position.
-                            Decoded::Run(paragraphs.saturating_sub(1), runs)
-                        } else {
-                            Decoded::Shape
-                        });
+                        let parent = stack
+                            .last()
+                            .map(|(name, _, _, slot)| (name.as_slice(), *slot));
+                        let mark = match (depth, local.as_slice(), parent) {
+                            (1, b"nvSpPr", _) => Some(Decoded::NonVisual),
+                            (1, b"txBody", _) => Some(Decoded::Body),
+                            (2, b"cNvPr", _) => Some(Decoded::NonVisual),
+                            (3, b"hlinkClick", Some((_, Some(Slot::NonVisual)))) => {
+                                Some(Decoded::NonVisual)
+                            },
+                            (2, b"p", _) if in_body => Some(Decoded::Paragraph(paragraphs)),
+                            (3, name, Some((b"p", _))) if in_body && is_run_name(name) => {
+                                Some(Decoded::Run {
+                                    paragraph: paragraphs.saturating_sub(1),
+                                    run: runs,
+                                    text: name == b"r",
+                                })
+                            },
+                            (4, b"rPr", _) if in_body && listed_run => Some(Decoded::Within(
+                                paragraphs.saturating_sub(1),
+                                runs.saturating_sub(1),
+                            )),
+                            (5, b"hlinkClick", Some((_, Some(Slot::Properties(p, r))))) => {
+                                Some(Decoded::Within(p, r))
+                            },
+                            _ => None,
+                        };
+                        out.decoded.extend(mark);
                     }
                     let prefix = element
                         .name()
@@ -645,6 +694,63 @@ mod tests {
         );
         assert!(!refused(&foreign, Some((0, 0))));
         assert!(ShapeLinks::scan(properties.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn an_edit_admits_decoded_elements_that_place_no_competing_link() {
+        const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/mai&#x6e;";
+        let refused = |xml: &str, target| {
+            matches!(
+                ShapeLinks::scan_for_edit(xml.as_bytes(), target),
+                Err(Error::Refused(_))
+            )
+        };
+        let decoded = |local: &str| format!(r#"<g:{local} xmlns:g="{ENCODED}"/>"#);
+        // The geometry's and the body properties' extension lists hold no
+        // link, and a run's ordering landmarks follow the click it gets.
+        let geometry = SHAPE.replace(
+            "<p:spPr/>",
+            &format!("<p:spPr>{}</p:spPr>", decoded("extLst")),
+        );
+        let body = SHAPE.replace(
+            "<a:bodyPr/>",
+            &format!("<a:bodyPr>{}</a:bodyPr>", decoded("extLst")),
+        );
+        for xml in [&geometry, &body] {
+            assert!(!refused(xml, Some((0, 0))));
+            assert!(!refused(xml, None));
+        }
+        for landmark in ["extLst", "rtl", "hlinkMouseOver"] {
+            let xml = SHAPE.replace(r#"<a:rtl val="0"/>"#, &decoded(landmark));
+            assert!(!refused(&xml, Some((0, 0))), "{landmark}");
+            let links = ShapeLinks::scan_for_edit(xml.as_bytes(), Some((0, 0))).unwrap();
+            let properties = links.paragraphs[0][0].properties.clone().unwrap();
+            let at = properties.insertion().unwrap();
+            assert!(xml[at..].starts_with("<g:"), "{landmark}");
+        }
+        // A decoded click in the run's properties competes with the new one.
+        let click = SHAPE.replace(r#"<a:rtl val="0"/>"#, &decoded("hlinkClick"));
+        assert!(refused(&click, Some((0, 0))));
+        assert!(refused(&click, None));
+        // A click in the non-visual properties belongs to the shape: a run's
+        // link is placed as before.
+        let shape_click = SHAPE.replace(
+            r#"<a:hlinkClick r:id="rId4" tooltip="Go"/>"#,
+            &decoded("hlinkClick"),
+        );
+        assert!(!refused(&shape_click, Some((0, 0))));
+        assert!(refused(&shape_click, None));
+        // A shape-wide link writes text runs only: a decoded line break does
+        // not hide one, while it still shifts a later run.
+        let line_break = SHAPE.replace("<a:br/>", &decoded("br"));
+        assert!(!refused(&line_break, None));
+        assert!(refused(&line_break, Some((0, 1))));
+        assert!(!refused(&line_break, Some((0, 0))));
+        let text = SHAPE.replace(
+            "<a:br/>",
+            &format!(r#"<g:r xmlns:g="{ENCODED}"><g:t>x</g:t></g:r>"#),
+        );
+        assert!(refused(&text, None));
     }
 
     #[test]
