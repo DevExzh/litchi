@@ -1493,3 +1493,55 @@ fn odt_deep_list_headings_remain_exportable_and_restarts_survive_commonmark() {
         "{result}"
     );
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_nested_note_tables_keep_resumed_labels_in_paragraph_order() {
+    let table = |cell: &str| {
+        format!(
+            "<table:table><table:table-column/><table:table-row><table:table-cell>{cell}</table:table-cell></table:table-row></table:table>"
+        )
+    };
+    let markdown = |body: &str| {
+        let xml = format!(
+            r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles><text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
+        <office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        crate::open_bytes(xml.into_bytes())
+            .unwrap()
+            .to_markdown()
+            .unwrap()
+    };
+    let before = r#"<text:list xml:id="first" text:style-name="L"><text:list-item text:start-value="6"><text:p>Six</text:p></text:list-item></text:list>"#;
+    for attr in [
+        r#"text:continue-list="first""#,
+        r#"text:continue-numbering="true""#,
+    ] {
+        let inner = format!(
+            r#"<text:list text:style-name="L" {attr}><text:list-header><text:p>Heading</text:p></text:list-header><text:list-item><text:p>A<text:span>lph</text:span>a</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list>"#
+        );
+        for nested in [table(&inner), table(&table(&inner))] {
+            let outer = table(&format!(
+                "<text:p>Outer</text:p>{nested}<text:p>Tail</text:p>"
+            ));
+            let body = format!(
+                r#"<text:p>Host<text:note text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:p>Lead</text:p>{before}{outer}</text:note-body></text:note></text:p>"#
+            );
+            let md = markdown(&body);
+            assert!(
+                md.contains(r#"| Outer<br>Heading<br>7\. Alpha<br>8\. Beta<br>Tail |"#),
+                "{md}"
+            );
+        }
+    }
+    assert_eq!(
+        markdown(&table(&table("<text:p>Inner</text:p>"))),
+        "| Inner |\n|----------|\n\n\n"
+    );
+    let nested = table("<text:p>One</text:p><text:p>Two</text:p>");
+    let md = markdown(&table(&format!(
+        "<text:p>Outer</text:p>{nested}<text:p>Tail</text:p>"
+    )));
+    assert!(md.contains("| Outer<br>One<br>Two<br>Tail |"), "{md}");
+}

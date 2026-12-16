@@ -74,9 +74,9 @@ impl<'a> TextContent<'a> {
             || find(content.as_bytes(), b"text-box").is_some()
         {
             let mut numbering = Numbering::new(&content, self.styles.as_deref());
-            Parser::ordered(&content, Some((&mut numbering, &mut labels)))?
+            Parser::ordered(&content, Some((&mut numbering, &mut labels)), true)?
         } else {
-            Parser::parse_elements_in_order(&content)?
+            Parser::ordered(&content, None, true)?
         };
         let mut labels = labels.into_iter().peekable();
         Ok(elements
