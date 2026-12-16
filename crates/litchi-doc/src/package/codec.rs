@@ -1102,6 +1102,9 @@ fn clone_bounded_source(bytes: &[u8], source_limits: SourceLimits) -> Result<Vec
     Ok(owned)
 }
 
+// Keep the 64 KiB copy buffer off the caller's stack when a conditional
+// export is skipped. Only write_to and save need this frame.
+#[inline(never)]
 fn stream_source(source: &dyn ReadAt, writer: &mut impl Write) -> Result<()> {
     let length = source.len()?;
     let mut offset = 0_u64;

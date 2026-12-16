@@ -196,60 +196,60 @@
             "thaiDistribute"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
           "unit": "twip",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
           "unit": "twip",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rightIndent": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "firstLineIndent": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "keepNext": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "keepLines": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "pageBreakBefore": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bold": {

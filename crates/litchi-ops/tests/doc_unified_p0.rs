@@ -632,3 +632,419 @@ fn corpus_reads_agree_between_paragraphs_and_runs() {
         "too few paragraphs compared: {paragraphs}"
     );
 }
+
+fn layout_doc(index: usize, formatting: ParagraphFormatting) -> File {
+    let mut writer = litchi_doc::Builder::new();
+    writer.add_paragraph("first").unwrap();
+    writer
+        .add_paragraph_runs(
+            vec![(
+                format!("second {index} {}", "文📝".repeat(index)),
+                CharacterFormatting::default(),
+            )],
+            formatting,
+        )
+        .unwrap();
+    writer.add_paragraph("last").unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut output).unwrap();
+    open_bytes(output.into_inner()).unwrap()
+}
+
+#[test]
+fn direct_paragraph_layout_survives_reopen_and_is_idempotent() {
+    use litchi_ops::Key;
+    let path = "/body/p[2]";
+    for i in 1..=24 {
+        let flag = i % 2 == 0;
+        let file = layout_doc(
+            i,
+            ParagraphFormatting {
+                keep_with_next: Some(!flag),
+                keep: Some(!flag),
+                page_break_before: Some(!flag),
+                left_indent: Some(500),
+                space_after: Some(700),
+                ..Default::default()
+            },
+        );
+        let align = [
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute",
+        ][(i - 1) % 9];
+        for (key, value) in [
+            ("align", align.to_owned()),
+            ("spaceBefore", format!("{i}pt")),
+            ("spaceAfter", format!("{i}.5pt")),
+            ("indent", format!("{i}pt")),
+            ("rightIndent", format!("{i}.25pt")),
+            ("firstLineIndent", format!("-{i}pt")),
+            ("keepNext", flag.to_string()),
+            ("keepLines", flag.to_string()),
+            ("pageBreakBefore", flag.to_string()),
+        ] {
+            let props = litchi_ops::Props::new().with(Key::wire(key), value.clone());
+            let edited = reopen(&file.set(path, props.clone()).unwrap());
+            assert_eq!(
+                prop(&edited, path, key).as_deref(),
+                Some(value.as_str()),
+                "{i} {key}"
+            );
+            for neighbour in ["/body/p[1]", "/body/p[3]"] {
+                assert_eq!(prop(&edited, neighbour, key), prop(&file, neighbour, key));
+            }
+            assert_eq!(body_texts(&edited), body_texts(&file));
+            assert_eq!(
+                edited.set(path, props).unwrap().to_bytes().unwrap(),
+                edited.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn paragraph_layout_replays_without_leaking_into_later_paragraphs() {
+    use litchi_ops::{BatchMode, Key, create};
+    let file = layout_doc(2, ParagraphFormatting::default());
+    let before = file.to_bytes().unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.set("/body/p[1]", props! {Key::wire("align") => "center"})?;
+            tx.set(
+                "/body/p[1]",
+                props! {
+                    Key::wire("text") => "longer first paragraph",
+                    Key::wire("align") => "right",
+                    Key::wire("spaceBefore") => "12pt",
+                    Key::wire("spaceAfter") => "6pt",
+                    Key::wire("indent") => "36pt",
+                    Key::wire("rightIndent") => "18pt",
+                    Key::wire("firstLineIndent") => "-9pt",
+                    Key::wire("keepNext") => true,
+                    Key::wire("keepLines") => true,
+                    Key::wire("pageBreakBefore") => true,
+                },
+            )?;
+            tx.set("/body/p[2]", props! {Key::wire("keepNext") => true})?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let edited = reopen(commit.file());
+    assert_eq!(text(&edited, "/body/p[1]"), "longer first paragraph");
+    // Replacing the text placed it in a separate piece from its mark.
+    assert_eq!(
+        edited
+            .set("/body/p[1]", props! {Key::wire("align") => "center"})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "align").as_deref(),
+        Some("right")
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    let dump = edited.dump().unwrap();
+    let rebuilt = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let reopened = reopen(&rebuilt);
+    assert_eq!(body_texts(&reopened), body_texts(&edited));
+    assert_eq!(prop(&reopened, "/body/p[2]", "indent"), None);
+    assert_eq!(
+        prop(&reopened, "/body/p[1]", "firstLineIndent").as_deref(),
+        Some("-9pt")
+    );
+    assert_eq!(
+        prop(&reopened, "/body/p[2]", "keepNext").as_deref(),
+        Some("true")
+    );
+    assert_eq!(reopened.dump().unwrap().items(), dump.items());
+}
+
+#[test]
+fn paragraph_layout_refuses_invalid_and_ambiguous_assignments_atomically() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    let file = layout_doc(
+        1,
+        ParagraphFormatting {
+            left_indent_chars: Some(100),
+            space_before_auto: Some(true),
+            ..Default::default()
+        },
+    );
+    let original = file.to_bytes().unwrap();
+    for (key, bad) in [
+        ("align", "outside"),
+        ("indent", "-1585pt"),
+        ("firstLineIndent", "1585pt"),
+        ("rightIndent", "1emu"),
+        ("spaceBefore", "-1pt"),
+        ("spaceAfter", "31681"),
+        ("spaceAfter", "1584.01pt"),
+        ("spaceBefore", "0.01pt"),
+        ("spaceAfter", "1.5"),
+        ("keepNext", "maybe"),
+        ("keepLines", "maybe"),
+        ("pageBreakBefore", "maybe"),
+    ] {
+        let error = file
+            .set("/body/p[1]", props! {Key::wire(key) => bad})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{key}");
+    }
+    let props = Props::new()
+        .with(Key::wire("align"), "center")
+        .with(Key::wire("indent"), "5pt");
+    for target in ["/body/p[1]/r[1]", "/body/p[2]", "/body > p"] {
+        let err = file.set(target, props.clone()).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability, "{target}");
+    }
+    let mut first = BatchItem::new("set");
+    first.path = Some("/body/p[1]".into());
+    first.props = Some(props);
+    let mut second = BatchItem::new("set");
+    second.path = Some("/body/p[2]".into());
+    second.props = Some(Props::new().with(Key::wire("spaceBefore"), "6pt"));
+    assert!(file.batch(&[first, second], BatchMode::Atomic).is_err());
+    assert_eq!(file.to_bytes().unwrap(), original);
+    let edited = reopen(
+        &file
+            .set("/body > p", props! {Key::wire("keepLines") => true})
+            .unwrap(),
+    );
+    for i in 1..=3 {
+        assert_eq!(
+            prop(&edited, &format!("/body/p[{i}]"), "keepLines").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn layout_cannot_end_a_paragraph_at_an_internal_piece_boundary() {
+    use litchi_ops::Key;
+    let bytes = include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let path = "/body/p[6]";
+    assert!(text(&file, path).contains("big"));
+    let error = file
+        .set(path, props! {Key::wire("keepLines") => true})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn tracked_character_formatting_blocks_only_intersecting_layout() {
+    use litchi_doc::writer::FormattingRevision;
+    use litchi_ops::Key;
+    let mut writer = litchi_doc::Builder::new();
+    writer.add_paragraph("Start").unwrap();
+    writer
+        .add_paragraph_with_format(
+            "Content",
+            CharacterFormatting {
+                bold: Some(true),
+                formatting_revision: Some(FormattingRevision::new("Alice")),
+                preserved_properties_for_revision: Some(Box::new(CharacterFormatting {
+                    bold: Some(false),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    writer.add_paragraph("Last").unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut bytes).unwrap();
+    let source = bytes.into_inner();
+    let file = open_bytes(source.clone()).unwrap();
+    for path in ["/body/p[2]", "/body > p"] {
+        let error = file
+            .set(path, props! {Key::wire("align")=>"center"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+    assert_eq!(file.to_bytes().unwrap(), source);
+    let edited = reopen(
+        &file
+            .set("/body/p[1]", props! {Key::wire("align")=>"right"})
+            .unwrap(),
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "align").as_deref(),
+        Some("right")
+    );
+}
+
+#[test]
+fn plain_doc_dump_uses_the_original_text_commands_and_fits_a_default_batch() {
+    use litchi_ops::{BatchMode, Key};
+    let mut writer = litchi_doc::Builder::new();
+    for index in 0..200 {
+        writer.add_paragraph(&format!("Paragraph{index}")).unwrap();
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut bytes).unwrap();
+    let file = open_bytes(bytes.into_inner()).unwrap();
+    let dump = file.dump().unwrap();
+    let items = dump.items();
+    assert_eq!(items.len(), 201);
+    assert_eq!(items[0].command.as_str(), "meta");
+    assert_eq!(items[1].path.as_deref(), Some("/body/p[1]"));
+    for (index, item) in items[1..].iter().enumerate() {
+        assert_eq!(
+            item.command.as_str(),
+            if index == 0 { "set" } else { "add" }
+        );
+        let props = item.props.as_ref().unwrap();
+        assert_eq!(props.len(), 1);
+        assert_eq!(
+            props.get(Key::wire("text")).unwrap().to_string(),
+            format!("Paragraph{index}")
+        );
+    }
+    let replay = litchi_ops::create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(items, BatchMode::Atomic)
+        .unwrap();
+    let rebuilt = reopen(replay.file());
+    assert_eq!(body_texts(&rebuilt), body_texts(&file));
+    assert_eq!(rebuilt.dump().unwrap().items(), items);
+}
+
+#[test]
+fn layout_and_style_refuse_an_overriding_paragraph_style_atomically() {
+    use litchi_doc::{StyleKind, writer::StyleDefinition};
+    use litchi_ops::Key;
+    let mut writer = litchi_doc::Builder::new();
+    let style = writer
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Decorated")
+                .with_base_style(0)
+                .with_property_sets(vec![vec![5, 36, 1], vec![]]),
+        )
+        .unwrap();
+    writer.add_paragraph("First").unwrap();
+    writer
+        .add_paragraph_with_format(
+            "Content",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                style_index: Some(style),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut bytes).unwrap();
+    let source = bytes.into_inner();
+    let file = open_bytes(source.clone()).unwrap();
+    let path = "/body/p[2]";
+    assert_eq!(prop(&file, path, "styleName").as_deref(), Some("Decorated"));
+    for alias in ["style", "styleName", "styleId"] {
+        let error = file
+            .set(
+                path,
+                props! {Key::wire(alias) => "Normal", Key::wire("align") => "center"},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+    let error = file
+        .set(
+            "/body/p[1]",
+            props! {
+                Key::wire("style") => "Normal",
+                Key::wire("styleId") => "Decorated",
+                Key::wire("align") => "center"
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(file.to_bytes().unwrap(), source);
+    let edited = reopen(
+        &file
+            .set(
+                "/body/p[1]",
+                props! { Key::wire("style")=>"Decorated",
+                Key::wire("align")=>"center", Key::wire("keepLines")=>false },
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "styleName").as_deref(),
+        Some("Decorated")
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "align").as_deref(),
+        Some("center")
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[1]", "keepLines").as_deref(),
+        Some("false")
+    );
+}
+
+#[test]
+fn doc_layout_requires_exact_twips_before_unit_rounding() {
+    use litchi_ops::Key;
+    let file = layout_doc(0, ParagraphFormatting::default());
+    for (key, value) in [
+        ("spaceAfter", "1584.00001pt"),
+        ("indent", "-1584.00001pt"),
+        ("rightIndent", "0.00001pt"),
+        ("spaceBefore", "0.00001pt"),
+        ("firstLineIndent", "1584.00001pt"),
+        ("spaceBefore", "12.00001pt"),
+        ("indent", "1e-2"),
+        ("indent", "-0.000000000000000001in"),
+        ("spaceAfter", "1584.0000000000000000000001pt"),
+        ("spaceBefore", "4.0000000000000000000001"),
+    ] {
+        assert_eq!(
+            file.set("/body/p[1]", props! {Key::wire(key)=>value})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue,
+            "{key} {value}"
+        );
+    }
+    for (key, value, expected) in [
+        ("spaceAfter", "1584.00000pt", "1584pt"),
+        ("indent", "-2.54cm", "-72pt"),
+        ("rightIndent", "1e-1in", "7.2pt"),
+        ("spaceBefore", "4e1", "2pt"),
+        ("firstLineIndent", "-635emu", "-0.05pt"),
+    ] {
+        let edited = reopen(
+            &file
+                .set("/body/p[1]", props! {Key::wire(key)=>value})
+                .unwrap(),
+        );
+        assert_eq!(prop(&edited, "/body/p[1]", key).as_deref(), Some(expected));
+    }
+}
+
+#[path = "doc_unified_p0/layout.rs"]
+mod layout;
