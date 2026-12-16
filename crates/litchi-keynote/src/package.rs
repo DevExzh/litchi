@@ -1699,6 +1699,7 @@ impl Package {
             Drawable::Shape(payload) => {
                 decode_shape_storage_reference(payload, self.semantic_wire_limits()?, path)?
             },
+            Drawable::GroupedShape(storage) => *storage,
             _ => None,
         };
         let Some(reference) = storage_reference else {
@@ -1709,7 +1710,9 @@ impl Package {
             }
             return Ok(None);
         };
-        budget.charge_references(1, path)?;
+        if !matches!(drawable, Drawable::GroupedShape(_)) {
+            budget.charge_references(1, path)?;
+        }
         let storage = self.required_object(reference, "Keynote drawable storage")?;
         self.required_text_storage(storage, budget, path).map(Some)
     }
@@ -3602,14 +3605,9 @@ fn decode_shape_storage_reference(
             },
             4 => {
                 storage_reference = Some(
-                    validate_reference_payload(
-                        field.payload(),
-                        wire_limits,
-                        "Keynote shape owned storage",
-                    )
-                    .map_err(|error| {
-                        map_wire_preflight_error(error, "Keynote drawable shape", path)
-                    })?,
+                    drawable_projection::local_reference(field.payload(), wire_limits).map_err(
+                        |error| map_wire_preflight_error(error, "Keynote drawable shape", path),
+                    )?,
                 );
             },
             _ => {},

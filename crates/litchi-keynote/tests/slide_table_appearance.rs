@@ -2249,3 +2249,71 @@ fn removing_all_slide_ownership_metadata_does_not_hide_table_edges() -> TestResu
     ));
     Ok(())
 }
+
+#[test]
+fn grouped_text_requires_consistent_local_storage_and_parent_edges() -> TestResult {
+    let source = nested_table_fixture()?;
+    let member = "Index/Slide-2652150.iwa";
+    for mode in [
+        "local",
+        "parent",
+        "external",
+        "stale",
+        "empty",
+        "aggregate",
+        "duplicate",
+        "parent field",
+    ] {
+        let bytes = replace_member_archive(&source, member, |archive| {
+            let child = archive.object_mut(5_100_004).unwrap();
+            let mut shape = tswp::ShapeInfoArchive::decode(child.messages[0].data.as_slice())?;
+            let parent = if mode == "parent" {
+                5_000_001
+            } else {
+                5_000_002
+            };
+            shape.super_.super_.parent = Some(reference(parent));
+            shape.owned_storage.as_mut().unwrap().deprecated_is_external = Some(mode == "external");
+            child.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: SHAPE_INFO_MESSAGE_TYPE,
+                    data: shape.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            let info = &mut child.archive_info.message_infos[0];
+            if mode == "aggregate" {
+                info.object_references = vec![5_100_003];
+            }
+            let ids: &[u64] = match mode {
+                "stale" => &[5_100_003],
+                "empty" => &[],
+                _ => &[5_100_005],
+            };
+            info.field_infos.push(field_reference(vec![4], ids));
+            if mode == "duplicate" {
+                info.field_infos.push(field_reference(vec![4], ids));
+            }
+            if mode == "parent field" {
+                info.field_infos
+                    .push(field_reference(vec![1, 1, 2], &[5_000_001]));
+            }
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&bytes)?;
+        if mode == "local" {
+            assert!(package.text()?.contains("Inside"));
+        } else {
+            assert!(
+                matches!(
+                    package.text(),
+                    Err(litchi_keynote::ReadError::InvalidFormat(_))
+                ),
+                "{mode}"
+            );
+            assert!(package.slides().is_err(), "{mode}");
+        }
+    }
+    Ok(())
+}

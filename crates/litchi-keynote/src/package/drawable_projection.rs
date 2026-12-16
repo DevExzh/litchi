@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
-    wire::{RawWireFields, RawWireLimits, WireView},
+    wire::{RawWireFields, RawWireLimits, WireDescent, WireView, preflight_wire_tree},
 };
 use litchi_iwa_core::{ArchiveObject, FieldType, MessageInfo};
 
@@ -22,6 +22,7 @@ pub(super) enum Drawable<'a> {
     Movie(&'a [u8]),
     Placeholder(&'a [u8]),
     Shape(&'a [u8]),
+    GroupedShape(Option<u64>),
     Other,
 }
 
@@ -99,7 +100,7 @@ impl<'a> Drawables<'a> {
                     return Err(invalid());
                 }
                 let object = package.required_object(child, "Keynote drawable")?;
-                let kind = classify(object, parent, limits, budget, path)?;
+                let kind = classify(object, parent, parent != id, limits, budget, path)?;
                 if parent == id {
                     let in_order = ordered.remove(&child);
                     if !in_order && matches!(kind, Drawable::Table | Drawable::Group(_)) {
@@ -272,6 +273,7 @@ fn validate_aggregate(
 fn classify<'a>(
     object: &'a ArchiveObject,
     parent: u64,
+    grouped: bool,
     limits: WireLimits,
     budget: &mut SemanticBudget,
     path: SemanticPath,
@@ -281,6 +283,10 @@ fn classify<'a>(
         let data = message.data.as_slice();
         let next = match message.type_ {
             PLACEHOLDER_MESSAGE_TYPE => Drawable::Placeholder(data),
+            SHAPE_INFO_MESSAGE_TYPE if grouped => {
+                let info = metadata(object, SHAPE_INFO_MESSAGE_TYPE)?;
+                Drawable::GroupedShape(grouped_shape(data, info, parent, limits, budget, path)?)
+            },
             SHAPE_INFO_MESSAGE_TYPE => Drawable::Shape(data),
             MOVIE_MESSAGE_TYPE => Drawable::Movie(data),
             TABLE => {
@@ -328,6 +334,105 @@ fn classify<'a>(
         kind = next;
     }
     Ok(kind)
+}
+
+// Validate each shape's own edges before sharing any resolved storage.
+// The parent is a back-reference, so it need not be a child in the
+// aggregate. A field-local declaration, when present, must still match.
+fn grouped_shape(
+    data: &[u8],
+    info: &MessageInfo,
+    parent: u64,
+    limits: WireLimits,
+    budget: &mut SemanticBudget,
+    path: SemanticPath,
+) -> ReadResult<Option<u64>> {
+    let mut shape = false;
+    let mut drawable = false;
+    let mut owner = None;
+    let mut legacy = None;
+    let mut storage = None;
+    preflight_wire_tree(data, limits, |visit| {
+        let field = visit.field();
+        let invalid_edge =
+            || litchi_iwa_common::Error::InvalidFormat("invalid Keynote shape reference".into());
+        let selected = match (visit.path(), field.number()) {
+            ([], 1) if !shape => {
+                shape = true;
+                return Ok(WireDescent::Descend);
+            },
+            ([1], 1) if !drawable => {
+                drawable = true;
+                return Ok(WireDescent::Descend);
+            },
+            ([], 1) | ([1], 1) => return Err(invalid_edge()),
+            ([1, 1], 2) => &mut owner,
+            ([], 2) => &mut legacy,
+            ([], 4) => &mut storage,
+            _ => return Ok(WireDescent::Skip),
+        };
+        if selected.is_some() || field.wire_type() != 2 {
+            return Err(invalid_edge());
+        }
+        field.validate_canonical_framing()?;
+        *selected = Some(local_reference(field.payload(), limits)?);
+        Ok(WireDescent::Skip)
+    })
+    .map_err(|e| map_wire_preflight_error(e, "Keynote grouped shape", path))?;
+    if !drawable
+        || owner.is_some_and(|id| id != parent)
+        || matches!((legacy, storage), (Some(a), Some(b)) if a != b)
+    {
+        return Err(invalid());
+    }
+    budget.charge_references(
+        usize::from(owner.is_some())
+            + usize::from(legacy.is_some())
+            + usize::from(storage.is_some()),
+        path,
+    )?;
+    let mut declared = [false; 3];
+    for field in &info.field_infos {
+        let (index, target) = match field.path.as_slice() {
+            [1, 1, 2] => (0, owner),
+            [2] => (1, legacy),
+            [4] => (2, storage),
+            _ => continue,
+        };
+        budget.charge_references(
+            field
+                .object_references
+                .len()
+                .saturating_add(field.data_references.len()),
+            path,
+        )?;
+        if declared[index]
+            || field
+                .r#type
+                .is_some_and(|t| t != FieldType::ObjectReference)
+            || !field.data_references.is_empty()
+            || field.object_references.as_slice() != [target.ok_or_else(invalid)?]
+        {
+            return Err(invalid());
+        }
+        declared[index] = true;
+    }
+    let selected = storage.or(legacy);
+    if let Some(target) = selected
+        && (!info.object_references.is_empty() || declared[1] || declared[2])
+    {
+        budget.charge_references(info.object_references.len(), path)?;
+        if info
+            .object_references
+            .iter()
+            .filter(|&&id| id == target)
+            .count()
+            != 1
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(selected)
 }
 
 // A local TSP.Reference may retain an old type tag, an explicit false
