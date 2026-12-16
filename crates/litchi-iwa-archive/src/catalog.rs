@@ -155,6 +155,73 @@ impl ComponentCatalog {
         }
     }
 
+    /// Verify the physical package and retain only its decoded components.
+    ///
+    /// A read-only table projection has no need for a second copy of the
+    /// ZIP or its raw preservation records. Even non-IWA members still
+    /// undergo the same payload verification as a source catalog.
+    ///
+    /// # Errors
+    ///
+    /// Invalid ZIP or IWA records, ambiguous names, encrypted contents and
+    /// exhausted input or expansion budgets are rejected.
+    pub fn from_verified_bytes(bytes: &[u8], limits: Limits) -> Result<Self> {
+        let limits = limits.validate()?;
+        let archive = ZipArchive::new_with_limits(bytes, limits)?;
+        if is_encrypted(&archive) {
+            return Err(crate::Error::Encrypted);
+        }
+        if crate::zip::nested_index_name(&archive)?.is_some()
+            || !archive.file_names().any(is_iwa_name)
+        {
+            // A legacy nested index needs the package's normalization rules.
+            drop(archive);
+            return Ok(SourceCatalog::from_bytes(bytes, limits)?.into_components());
+        }
+        archive.directory_index_report()?;
+        let mut seen = std::collections::HashSet::new();
+        let mut components = Vec::new();
+        let mut total = 0;
+        for entry in archive
+            .physical_entries()
+            .filter(|entry| !entry.is_directory())
+        {
+            let name = entry.name();
+            seen.try_reserve(1).map_err(|_| crate::Error::Allocation {
+                resource: "package entry names",
+                amount: 1,
+            })?;
+            if !seen.insert(name) {
+                return Err(crate::Error::InvalidBundle(format!(
+                    "duplicate package entry is ambiguous: {name}"
+                )));
+            }
+            let payload = archive.retained_payload(entry)?;
+            if !is_iwa_name(name) {
+                continue;
+            }
+            if !entry.is_supported() {
+                return Err(crate::Error::InvalidBundle(format!(
+                    "IWA component {name} uses an unsupported ZIP compression method"
+                )));
+            }
+            let data = payload
+                .as_deref()
+                .unwrap_or_else(|| entry.compressed_data(bytes));
+            if let Some((component, expanded)) = parse_component(name, data, limits)? {
+                total = limits.charge_iwa_total_bytes(total, expanded)?;
+                components
+                    .try_reserve(1)
+                    .map_err(|_| crate::Error::Allocation {
+                        resource: "IWA components",
+                        amount: 1,
+                    })?;
+                components.push(component);
+            }
+        }
+        Ok(Self::from_semantic_components(components))
+    }
+
     /// Parse a ZIP bundle from memory under explicit physical limits.
     ///
     /// # Errors
@@ -1684,6 +1751,32 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(source_projection, component_projection);
+        let verified = ComponentCatalog::from_verified_bytes(&bytes, Default::default())?;
+        assert!(
+            verified
+                .iter()
+                .zip(components.iter())
+                .all(|(a, b)| a.name() == b.name() && a.archive() == b.archive())
+        );
+        assert_eq!(verified.iter().count(), component_projection.len());
+        Ok(())
+    }
+
+    #[test]
+    fn verified_component_projection_checks_unselected_member_crc() -> Result<()> {
+        let mut writer =
+            StreamingArchiveWriter::new(soapberry_zip::office::StreamingArchiveLimits::default());
+        writer.write_stored("Index/Document.iwa", &iwa_bytes(1, 6000)?)?;
+        let marker = b"non-iwa member";
+        writer.write_stored("Data/other", marker)?;
+        let mut bytes = writer.finish_to_bytes()?;
+        let pos = bytes
+            .windows(marker.len())
+            .position(|v| v == marker)
+            .unwrap();
+        bytes[pos] ^= 1;
+        assert!(SourceCatalog::from_bytes(&bytes, Default::default()).is_err());
+        assert!(ComponentCatalog::from_verified_bytes(&bytes, Default::default()).is_err());
         Ok(())
     }
 }

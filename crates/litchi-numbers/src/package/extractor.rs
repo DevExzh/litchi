@@ -7751,6 +7751,94 @@ mod tests {
     }
 
     #[test]
+    fn compatibility_tables_keep_shared_format_keys_at_every_owner() -> super::Result<()> {
+        use tst::table_data_list::{ListEntry, ListType};
+        for n in [64, 256, 1024] {
+            let styles = (1..=n)
+                .map(|key| ListEntry {
+                    key,
+                    refcount: 1,
+                    format: Some(litchi_iwa_protos::tsk::FormatStructArchive {
+                        format_type: Some(258),
+                        decimal_places: Some(2),
+                        negative_style: Some(0),
+                        show_thousands_separator: Some(true),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .collect();
+            let mut objects = vec![
+                archive_object(
+                    1,
+                    vec![RawMessage {
+                        type_: 1,
+                        data: tn::DocumentArchive::default().encode_to_vec(),
+                    }],
+                )?,
+                archive_object(
+                    7,
+                    vec![empty_list(ListType::String), empty_list(ListType::Formula)],
+                )?,
+                archive_object(8, vec![list_message(ListType::Format, styles, vec![])])?,
+            ];
+            for key in 1..=n {
+                let tile_id = 100 + 2 * u64::from(key);
+                let mut model = legacy_model("Prices", 7);
+                model.base_data_store.format_table = Some(reference(8));
+                model.base_data_store.tiles = tst::TileStorage {
+                    tiles: vec![tst::tile_storage::Tile {
+                        tileid: 0,
+                        tile: reference(tile_id),
+                    }],
+                    tile_size: Some(256),
+                    ..Default::default()
+                };
+                // Modern cell with an explicit primary number format and
+                // the exact decimal coefficient 29 at exponent -2.
+                let mut cell = vec![5, 2, 0, 0, 0, 0, 1, 0, 1, 48, 0, 0];
+                cell.extend_from_slice(&(29u128 + (6174u128 << 113)).to_le_bytes());
+                cell.extend_from_slice(&1u32.to_le_bytes());
+                cell.extend_from_slice(&key.to_le_bytes());
+                let tile = tst::Tile {
+                    numrows: 1,
+                    row_infos: vec![tst::TileRowInfo {
+                        tile_row_index: 0,
+                        cell_count: 1,
+                        storage_version: Some(5),
+                        cell_storage_buffer: Some(cell),
+                        cell_offsets: Some(vec![0, 0]),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                };
+                objects.push(archive_object(
+                    tile_id,
+                    vec![RawMessage {
+                        type_: 6002,
+                        data: tile.encode_to_vec(),
+                    }],
+                )?);
+                objects.push(archive_object(
+                    tile_id + 1,
+                    vec![RawMessage {
+                        type_: 6001,
+                        data: model.encode_to_vec(),
+                    }],
+                )?);
+            }
+            let tables = crate::compatibility_tables_from_bytes(&compatibility_package(objects)?)?;
+            assert_eq!(tables.len(), n as usize);
+            assert!(
+                tables
+                    .iter()
+                    .all(|t| t.formatted_number(crate::At::new(0, 0)).as_deref() == Some("29.00%"))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn shared_percentage_lists_decode_once_and_keep_every_cell() -> super::Result<()> {
         use litchi_numbers_wire::cell_value::FormattedDecimal;
         for n in [64, 256, 1024] {

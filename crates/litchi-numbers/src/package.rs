@@ -1450,7 +1450,10 @@ pub fn compatibility_tables_from_bytes_with_options(
     options: OpenOptions,
 ) -> Result<Vec<crate::Table>> {
     let options = Profile::from_options(options)?;
-    let components = Components::from_bytes(bytes, options.archive())?;
+    // This read has no preserve-mode package to return. Perform the same
+    // physical admission and release ZIP bytes before retaining sidecars.
+    let catalog = ComponentCatalog::from_verified_bytes(bytes, options.archive())?;
+    let components = Components::Semantic(Arc::new(catalog));
     compatibility_tables_from_components(&components, options.archive(), options.semantic())
 }
 
