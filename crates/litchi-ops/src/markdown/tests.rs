@@ -1737,6 +1737,21 @@ fn nested_odt_cells_show_frame_paragraphs_without_drawing_metadata() {
 #[test]
 fn odt_frame_anchors_keep_explicit_spacing_and_ignore_indentation() {
     let frame = r#"<d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><d:text-box><text:p>Caption</text:p></d:text-box></d:frame>"#;
+    for (anchor, expected) in [
+        ("<text:tab/>", "&#9;"),
+        (r#"<text:s text:c="4"/>"#, "&#32;   "),
+        ("&#160;", "&#160;"),
+    ] {
+        let cell = format!("<text:p>{anchor}{frame}</text:p>");
+        let md = nested_cell_markdown(&cell, "", "", 2, false);
+        assert!(
+            md.starts_with(&format!("| {expected}<br>Caption |")),
+            "{md:?}"
+        );
+    }
+    let saved = format!("<text:p>{frame}<text:s/></text:p>");
+    let md = nested_cell_markdown(&saved, "", "", 2, false);
+    assert!(md.starts_with("| &#32;<br>Caption |"), "{md:?}");
     for depth in 1..=3 {
         for (anchor, visible) in [
             ("  ", ""),

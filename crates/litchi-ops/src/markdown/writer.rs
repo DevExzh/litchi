@@ -2,9 +2,7 @@
 //! `view::document` elements, reporting the typed
 //! [`Error`](crate::Error).
 //!
-//! The rendering is unchanged: every input the facade's writer accepted
-//! produces the same bytes. Refusals are typed as the
-//! [module documentation](super) describes.
+//! See the [module documentation](super) for typed refusals.
 
 use litchi_core::Metadata;
 use litchi_markdown::{MarkdownOptions, TableStyle, escape};
@@ -380,6 +378,8 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 /// boundary, a note reference or an image.
 enum CellPart {
     Text(String),
+    #[cfg(feature = "odt")]
+    OdtText(String),
     #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
@@ -541,6 +541,10 @@ fn cell_parts(
             parts.push(CellPart::Text(text));
         }
         return Ok(parts);
+    }
+    #[cfg(feature = "odt")]
+    if matches!(cell, crate::view::document::Cell::Odt(_)) {
+        return Ok(vec![CellPart::OdtText(cell.text()?)]);
     }
     Ok(vec![CellPart::Text(cell.text()?)])
 }
@@ -2276,6 +2280,26 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(text) => self.write_markdown_escaped(text),
+                #[cfg(feature = "odt")]
+                CellPart::OdtText(text) => {
+                    // GFM trims whitespace at the cell boundary. Protect the
+                    // first character of a spacing-only frame anchor so the
+                    // rest of that line stays inside the cell.
+                    use std::fmt::Write as _;
+                    let mut chars = text.chars();
+                    if let Some(first) = chars.next()
+                        && first.is_whitespace()
+                        && first != '\n'
+                        && let Some((line, _)) = chars.as_str().split_once('\n')
+                        && line.chars().all(char::is_whitespace)
+                    {
+                        write!(self.buffer, "&#{};", u32::from(first))
+                            .expect("writing to a string");
+                        self.write_markdown_escaped(chars.as_str());
+                    } else {
+                        self.write_markdown_escaped(text);
+                    }
+                },
                 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::ParagraphBreak => self.buffer.push(' '),
                 #[cfg(any(feature = "doc", feature = "docx"))]
@@ -2319,6 +2343,8 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(part) => Self::escape_html_to_buffer(&mut html, part),
+                #[cfg(feature = "odt")]
+                CellPart::OdtText(part) => Self::escape_html_to_buffer(&mut html, part),
                 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::ParagraphBreak => html.push_str("<br>"),
                 #[cfg(any(feature = "doc", feature = "docx"))]
