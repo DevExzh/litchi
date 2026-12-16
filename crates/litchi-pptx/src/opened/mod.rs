@@ -31,6 +31,8 @@ mod xml;
 #[cfg(all(test, feature = "equation"))]
 mod equation_edit_tests;
 #[cfg(test)]
+mod link_edit_tests;
+#[cfg(test)]
 mod mce_retention_tests;
 #[cfg(all(test, feature = "equation"))]
 mod ole_equation_edit_tests;

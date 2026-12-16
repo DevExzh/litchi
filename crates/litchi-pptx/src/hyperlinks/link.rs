@@ -200,6 +200,19 @@ pub(crate) struct ShapeLinks {
     /// Elements that place a link whose binding only decodes to DrawingML
     /// or PresentationML, recorded by an edit scan.
     decoded: Vec<Decoded>,
+    /// The paragraphs of the text body as a reader that decodes every
+    /// binding counts them, recorded by an edit scan.
+    view: Vec<ViewParagraph>,
+}
+
+/// A paragraph a reader that decodes every binding sees: a listed one or
+/// one bound only through a character reference, with the run-like
+/// children and text runs that reader finds in it.
+#[derive(Debug, Clone, Copy, Default)]
+struct ViewParagraph {
+    listed: bool,
+    runs: usize,
+    text_runs: usize,
 }
 
 /// Where an element bound only through a character reference sits, when a
@@ -412,59 +425,33 @@ impl ShapeLinks {
         Ok(())
     }
 
-    /// Whether a reader that also sees the hidden paragraphs finds another
-    /// run at the target's address: the paragraph at the target's index in
-    /// its list is a hidden one holding a text run, or a listed earlier one
-    /// with a run at the target's position.
+    /// Whether a reader that decodes every binding finds another run at
+    /// the target's address: the paragraph at the target's index in that
+    /// reader's list is a different one, holding a run at the target's
+    /// position. The address counts text runs with `text_only`, run-like
+    /// children otherwise. A target past the listed paragraphs or runs
+    /// competes with nothing; the edit reports it missing.
     fn paragraph_competes(&self, paragraph: usize, run: usize, text_only: bool) -> bool {
-        // Hidden paragraphs, by the number of listed ones before them, and
-        // whether each holds a text run.
-        let mut hidden: Vec<(usize, bool)> = Vec::new();
-        for mark in &self.decoded {
-            match *mark {
-                Decoded::Paragraph(at) => hidden.push((at, false)),
-                Decoded::ParagraphText(at) => {
-                    if let Some(last) = hidden.iter_mut().rev().find(|(seen, _)| *seen == at) {
-                        last.1 = true;
-                    }
-                },
-                _ => {},
-            }
-        }
-        if !hidden.iter().any(|(at, _)| *at <= paragraph) {
+        let Some(runs) = self.paragraphs.get(paragraph) else {
+            return false;
+        };
+        let Some(seen) = self.view.get(paragraph) else {
+            return false;
+        };
+        // The view holds every listed paragraph in order, so the target's
+        // own paragraph is at its index only when no hidden one precedes.
+        if seen.listed && self.view[..paragraph].iter().all(|view| view.listed) {
             return false;
         }
-        let runs = |index: usize| self.paragraphs.get(index).map_or(&[][..], Vec::as_slice);
-        // The target's position among what the address counts.
-        let position = if text_only {
-            runs(paragraph)[..run.min(runs(paragraph).len())]
+        if text_only {
+            let position = runs[..run.min(runs.len())]
                 .iter()
                 .filter(|slot| slot.text)
-                .count()
+                .count();
+            seen.text_runs > position
         } else {
-            run
-        };
-        // Walk the merged list to the target's index.
-        let mut index = 0;
-        let mut pending = hidden.iter().peekable();
-        for listed in 0..=paragraph {
-            while let Some((_, text)) = pending.next_if(|(at, _)| *at == listed) {
-                if index == paragraph {
-                    return *text;
-                }
-                index += 1;
-            }
-            if index == paragraph {
-                return listed != paragraph
-                    && if text_only {
-                        runs(listed).iter().filter(|slot| slot.text).count() > position
-                    } else {
-                        runs(listed).len() > position
-                    };
-            }
-            index += 1;
+            seen.runs > run
         }
-        false
     }
 
     fn scan_with(fragment: &[u8], edit: bool) -> Result<Self> {
@@ -480,6 +467,9 @@ impl ShapeLinks {
         // a run under a paragraph in another namespace is not one, and its
         // properties must not be attributed to the previous run.
         let mut listed_run = false;
+        // Whether the open child of the text body is a paragraph in the
+        // view of a reader that decodes every binding.
+        let mut view_open = false;
         loop {
             let before = origin
                 .offset(reader.buffer_position())
@@ -499,6 +489,31 @@ impl ShapeLinks {
                 Event::Start(ref element) | Event::Empty(ref element) => {
                     let empty = matches!(event, Event::Empty(_));
                     let local = element.local_name().as_ref().to_vec();
+                    if edit && in_body && stack.len() == 2 {
+                        view_open = false;
+                        let listed = dml
+                            && stack
+                                .last()
+                                .is_some_and(|(name, _, pml, _)| *pml && name == b"txBody");
+                        if local == b"p" && (listed || decoded) {
+                            out.view.push(ViewParagraph {
+                                listed,
+                                ..ViewParagraph::default()
+                            });
+                            view_open = true;
+                        }
+                    }
+                    if edit
+                        && in_body
+                        && view_open
+                        && stack.len() == 3
+                        && (dml || decoded)
+                        && is_run_name(&local)
+                        && let Some(seen) = out.view.last_mut()
+                    {
+                        seen.runs += 1;
+                        seen.text_runs += usize::from(local == b"r");
+                    }
                     if edit
                         && in_body
                         && stack.len() == 3
@@ -889,6 +904,49 @@ mod tests {
             );
             assert!(refused(&holding, None), "{run}");
         }
+    }
+
+    #[test]
+    fn a_run_link_refuses_a_run_a_decoding_reader_finds_at_its_address() {
+        const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+        // An empty hidden paragraph moves the listed paragraph holding only
+        // an encoded run to the address of the next listed paragraph.
+        let xml = SHAPE.replace(
+            "<a:bodyPr/>",
+            &format!(
+                r#"<a:bodyPr/><g:p xmlns:g="{ENCODED}"><g:endParaRPr/></g:p><a:p><g:r xmlns:g="{ENCODED}"><g:t>Competitor</g:t></g:r></a:p>"#
+            ),
+        );
+        let refused = |result: Result<()>| matches!(result, Err(Error::Refused(_)));
+        let links = ShapeLinks::scan_with(xml.as_bytes(), true).unwrap();
+        assert_eq!(links.paragraphs.len(), 2);
+        assert!(refused(
+            ShapeLinks::scan_for_text_run_edit(xml.as_bytes(), 1, 0).map(drop)
+        ));
+        assert!(refused(
+            ShapeLinks::scan_for_edit(xml.as_bytes(), Some((1, 0))).map(drop)
+        ));
+        // A run the decoding reader finds nowhere competes with nothing.
+        let past = SHAPE.replace(
+            "<a:bodyPr/>",
+            &format!(r#"<a:bodyPr/><g:p xmlns:g="{ENCODED}"><g:endParaRPr/></g:p>"#),
+        );
+        assert!(ShapeLinks::scan_for_text_run_edit(past.as_bytes(), 0, 0).is_ok());
+    }
+
+    #[test]
+    fn a_run_link_past_the_last_paragraph_is_checked_in_constant_time() {
+        const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+        let xml = SHAPE.replace(
+            "<a:bodyPr/>",
+            &format!(r#"<a:bodyPr/><g:p xmlns:g="{ENCODED}"><g:endParaRPr/></g:p>"#),
+        );
+        let started = std::time::Instant::now();
+        for target in [(usize::MAX, 0), (usize::MAX, usize::MAX), (0, usize::MAX)] {
+            assert!(ShapeLinks::scan_for_edit(xml.as_bytes(), Some(target)).is_ok());
+        }
+        assert!(ShapeLinks::scan_for_text_run_edit(xml.as_bytes(), usize::MAX, 0).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

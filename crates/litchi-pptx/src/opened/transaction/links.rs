@@ -63,6 +63,170 @@ fn valid_text(value: &str) -> bool {
 }
 
 /// Close an empty element's start tag around `content`.
+/// What an existing click holds besides the action this verb writes.
+struct ClickContent {
+    /// The end of the click's start tag.
+    open_end: usize,
+    /// Whether the click is an empty element.
+    empty: bool,
+    /// Attributes and children the verb does not write, such as a sound,
+    /// a target frame, an identity or an extension.
+    extra: bool,
+    /// Content whose removal would lose more than the action: an extension,
+    /// an identity or an unrecognized attribute or child.
+    opaque: bool,
+}
+
+/// The attributes of `a:hlinkClick` (`CT_Hyperlink`) besides its
+/// relationship, action and tooltip.
+const CLICK_ATTRIBUTES: &[&[u8]] = &[
+    b"invalidUrl",
+    b"tgtFrame",
+    b"history",
+    b"highlightClick",
+    b"endSnd",
+];
+
+/// Whether `key` is an attribute this verb writes: the relationship id,
+/// the action or the tooltip. A prefixed `id` other than `xml:id` is the
+/// relationship id, as the click's scan reads it.
+fn written_attribute(key: &[u8]) -> bool {
+    match key.iter().position(|&byte| byte == b':') {
+        Some(colon) => &key[..colon] != b"xml" && &key[colon + 1..] == b"id",
+        None => matches!(key, b"action" | b"tooltip"),
+    }
+}
+
+fn click_content(click: &[u8]) -> Result<ClickContent> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(click);
+    reader.config_mut().check_end_names = true;
+    let malformed = |_| invalid("an existing click is malformed");
+    let (start, empty) = match reader.read_event().map_err(malformed)? {
+        Event::Start(start) => (start.into_owned(), false),
+        Event::Empty(start) => (start.into_owned(), true),
+        _ => return Err(invalid("an existing click is malformed")),
+    };
+    let open_end = usize::try_from(reader.buffer_position())
+        .map_err(|_| invalid("an existing click is too long"))?;
+    let mut extra = false;
+    let mut opaque = false;
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(|_| invalid("an existing click is malformed"))?;
+        let key = attribute.key.as_ref();
+        if key == b"xmlns" || key.starts_with(b"xmlns:") || written_attribute(key) {
+            continue;
+        }
+        extra = true;
+        opaque |= !CLICK_ATTRIBUTES.contains(&key);
+    }
+    if !empty {
+        let mut depth = 0usize;
+        loop {
+            match reader.read_event().map_err(malformed)? {
+                Event::Start(child) => {
+                    extra = true;
+                    opaque |= depth > 0 || child.local_name().as_ref() != b"snd";
+                    depth += 1;
+                },
+                Event::Empty(child) => {
+                    extra = true;
+                    opaque |= depth > 0 || child.local_name().as_ref() != b"snd";
+                },
+                Event::End(_) => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                },
+                Event::Text(text) => {
+                    if !text.iter().all(u8::is_ascii_whitespace) {
+                        extra = true;
+                        opaque = true;
+                    }
+                },
+                Event::Eof => return Err(invalid("an existing click is malformed")),
+                _ => {
+                    extra = true;
+                    opaque = true;
+                },
+            }
+        }
+    }
+    Ok(ClickContent {
+        open_end,
+        empty,
+        extra,
+        opaque,
+    })
+}
+
+/// Refuse to remove `click` when it holds an extension, an identity or
+/// other content that removing the action would lose.
+fn removable(click: &[u8]) -> Result<()> {
+    if click_content(click)?.opaque {
+        return Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "set_hyperlink",
+            "an existing click holds an extension, an identity or other content that removing \
+             it would lose",
+        ));
+    }
+    Ok(())
+}
+
+/// The existing `click` with `attributes` (the relationship, action and
+/// tooltip the verb writes) in place of its own, keeping its other
+/// attributes and its children; `None` when it holds nothing else, so the
+/// new click replaces it.
+fn retarget(click: &[u8], attributes: &str) -> Result<Option<Vec<u8>>> {
+    let content = click_content(click)?;
+    if !content.extra {
+        return Ok(None);
+    }
+    let tag = &click[..content.open_end];
+    let mut reader = quick_xml::Reader::from_reader(tag);
+    let (quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start)) = reader
+        .read_event()
+        .map_err(|_| invalid("an existing click is malformed"))?
+    else {
+        return Err(invalid("an existing click is malformed"));
+    };
+    let mut out = b"<".to_vec();
+    out.extend_from_slice(start.name().as_ref());
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(|_| invalid("an existing click is malformed"))?;
+        let key = attribute.key.as_ref();
+        if written_attribute(key) {
+            continue;
+        }
+        if key == b"xmlns:r" {
+            // The written relationship id declares this prefix itself.
+            if !matches!(attribute.value.as_ref(), value if value == REL.as_bytes() || value == STRICT_REL.as_bytes())
+            {
+                return Err(crate::Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "set_hyperlink",
+                    "an existing click binds the relationship prefix to another namespace",
+                ));
+            }
+            continue;
+        }
+        let raw = attribute.value.as_ref();
+        let quote = if raw.contains(&b'"') { b'\'' } else { b'"' };
+        out.push(b' ');
+        out.extend_from_slice(key);
+        out.push(b'=');
+        out.push(quote);
+        out.extend_from_slice(raw);
+        out.push(quote);
+    }
+    out.extend_from_slice(attributes.as_bytes());
+    out.extend_from_slice(if content.empty { b"/>" } else { b">" });
+    out.extend_from_slice(&click[content.open_end..]);
+    Ok(Some(out))
+}
+
 fn expand(tag: &[u8], element: &Element, content: &[u8]) -> Result<Vec<u8>> {
     let open = tag
         .strip_suffix(b"/>")
@@ -333,6 +497,17 @@ impl Edit {
                     ),
                     _ => ("a".to_owned(), true),
                 };
+                let mut attributes = format!(
+                    " xmlns:r=\"{}\" r:id=\"{}\"",
+                    if links.strict { STRICT_REL } else { REL },
+                    escape_attribute(&id)
+                );
+                if let Some(action) = action {
+                    attributes.push_str(&format!(" action=\"{}\"", escape_attribute(action)));
+                }
+                if let Some(tooltip) = link.tooltip.as_deref().filter(|tip| !tip.is_empty()) {
+                    attributes.push_str(&format!(" tooltip=\"{}\"", escape_attribute(tooltip)));
+                }
                 let mut out = format!("<{prefix}:hlinkClick");
                 if declare {
                     out.push_str(&format!(
@@ -340,19 +515,9 @@ impl Edit {
                         if links.strict { STRICT_DML } else { DML }
                     ));
                 }
-                out.push_str(&format!(
-                    " xmlns:r=\"{}\" r:id=\"{}\"",
-                    if links.strict { STRICT_REL } else { REL },
-                    escape_attribute(&id)
-                ));
-                if let Some(action) = action {
-                    out.push_str(&format!(" action=\"{}\"", escape_attribute(action)));
-                }
-                if let Some(tooltip) = link.tooltip.as_deref().filter(|tip| !tip.is_empty()) {
-                    out.push_str(&format!(" tooltip=\"{}\"", escape_attribute(tooltip)));
-                }
+                out.push_str(&attributes);
                 out.push_str("/>");
-                Some(out.into_bytes())
+                Some((out.into_bytes(), attributes))
             },
         };
 
@@ -360,14 +525,20 @@ impl Edit {
         for element in targets {
             let tag = &fragment[element.tag.clone()];
             match (&click, element.empty) {
-                (Some(click), true) => {
+                (Some((click, _)), true) => {
                     edits.push((element.tag.clone(), expand(tag, element, click)?));
                 },
-                (Some(click), false) => match element.clicks.split_first() {
-                    // Replace the first click in place, drop any others.
+                (Some((click, attributes)), false) => match element.clicks.split_first() {
+                    // Update the first click in place, drop any others.
                     Some((first, rest)) => {
-                        edits.push((first.clone(), click.clone()));
+                        let existing = &fragment[first.clone()];
+                        let updated = match retarget(existing, attributes)? {
+                            Some(updated) => updated,
+                            None => click.clone(),
+                        };
+                        edits.push((first.clone(), updated));
                         for span in rest {
+                            removable(&fragment[span.clone()])?;
                             edits.push((span.clone(), Vec::new()));
                         }
                     },
@@ -380,11 +551,13 @@ impl Edit {
                 },
                 (None, _) => {
                     for span in &element.clicks {
+                        removable(&fragment[span.clone()])?;
                         edits.push((span.clone(), Vec::new()));
                     }
                 },
             }
         }
+        let click = click.map(|(click, _)| click);
         if let Some(click) = &click {
             for (at, prefix) in bare {
                 let name = if prefix.is_empty() {
