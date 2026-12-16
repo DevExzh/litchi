@@ -636,9 +636,12 @@ fn render_paragraph_edits(
     let mut output_len = xml.len();
     for operation in operations {
         let range = &operation.range;
+        let replaced = xml
+            .get(range.clone())
+            .ok_or_else(|| CoreError::InvalidFormat("invalid flat ODT paragraph range".into()))?;
         let escaped_len = escaped_xml_text_len(&operation.text)?;
         output_len = output_len
-            .checked_sub(range.len())
+            .checked_sub(replaced.len())
             .and_then(|value| value.checked_add(escaped_len))
             .ok_or_else(|| {
                 resource_limit_error(
@@ -667,11 +670,16 @@ fn render_paragraph_edits(
     let mut cursor = 0usize;
     for operation in operations {
         let range = &operation.range;
-        output.push_str(&xml[cursor..range.start]);
+        let unchanged = xml.get(cursor..range.start).ok_or_else(|| {
+            CoreError::InvalidFormat("invalid flat ODT paragraph splice boundary".into())
+        })?;
+        output.push_str(unchanged);
         push_escaped_xml_text(&mut output, &operation.text);
         cursor = range.end;
     }
-    output.push_str(&xml[cursor..]);
+    output.push_str(xml.get(cursor..).ok_or_else(|| {
+        CoreError::InvalidFormat("invalid flat ODT paragraph suffix boundary".into())
+    })?);
     Ok(output)
 }
 
@@ -697,6 +705,7 @@ fn index_direct_paragraphs(xml: &str, limits: Limits) -> Result<Vec<ParagraphSit
         retained.max_namespace_prefix_bytes().min(64 * 1024),
         retained.max_namespace_uri_bytes().min(64 * 1024),
     )?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits)?;
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -721,14 +730,7 @@ fn index_direct_paragraphs(xml: &str, limits: Limits) -> Result<Vec<ParagraphSit
             "flat ODT",
         )?;
         let event = event.into_owned();
-        let event_end = usize::try_from(reader.buffer_position()).map_err(|_error| {
-            resource_limit_error(
-                Resource::InputBytes,
-                usize::MAX,
-                usize::MAX - 1,
-                "flat ODT XML position",
-            )
-        })?;
+        let event_end = offsets.position(reader.buffer_position())?;
 
         match event {
             Event::Start(ref element) => {
@@ -742,8 +744,14 @@ fn index_direct_paragraphs(xml: &str, limits: Limits) -> Result<Vec<ParagraphSit
                     && local.as_ref() == b"p"
                 {
                     buffer.clear();
-                    let site =
-                        classify_paragraph_end(&mut reader, &mut buffer, event_end, depth, limits)?;
+                    let site = classify_paragraph_end(
+                        &mut reader,
+                        &mut buffer,
+                        offsets,
+                        event_end,
+                        depth,
+                        limits,
+                    )?;
                     sites
                         .try_reserve(1)
                         .map_err(|source| CoreError::Allocation {
@@ -789,6 +797,7 @@ fn index_direct_paragraphs(xml: &str, limits: Limits) -> Result<Vec<ParagraphSit
 fn classify_paragraph_end(
     reader: &mut ResolvedReader<'_>,
     buffer: &mut Vec<u8>,
+    offsets: crate::core::private::XmlOffsets<'_>,
     content_start: usize,
     outer_depth: usize,
     limits: Limits,
@@ -796,14 +805,7 @@ fn classify_paragraph_end(
     let mut nested_depth = 0usize;
     let mut opaque = false;
     loop {
-        let event_start = usize::try_from(reader.buffer_position()).map_err(|_error| {
-            resource_limit_error(
-                Resource::InputBytes,
-                usize::MAX,
-                usize::MAX - 1,
-                "flat ODT XML position",
-            )
-        })?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (_, event) = reader.read_resolved_event_into(buffer).map_err(|error| {
             crate::core::map_resolved_reader_error(error, "invalid flat ODT XML")
         })?;
@@ -851,10 +853,13 @@ fn semantic_readback(document: &Document, operations: &[ParagraphEdit]) -> Resul
         let Some(ParagraphSite::Plain(range)) = sites.get(operation.index) else {
             return invalid("committed flat ODT paragraph selector did not round-trip");
         };
-        let value =
-            quick_xml::escape::unescape(&document.xml()[range.clone()]).map_err(|error| {
-                CoreError::InvalidFormat(format!("invalid committed paragraph: {error}"))
-            })?;
+        let source = document
+            .xml()
+            .get(range.clone())
+            .ok_or_else(|| CoreError::InvalidFormat("invalid committed paragraph range".into()))?;
+        let value = quick_xml::escape::unescape(source).map_err(|error| {
+            CoreError::InvalidFormat(format!("invalid committed paragraph: {error}"))
+        })?;
         if value.as_ref() != operation.text {
             return invalid("committed flat ODT paragraph value did not round-trip");
         }
@@ -950,4 +955,25 @@ fn invalid_family<T>(message: &str) -> FamilyResult<T> {
     Err(OdfError::from(CoreError::InvalidFormat(
         message.to_string(),
     )))
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn malformed_paragraph_ranges_return_an_error() {
+        let xml = "文🙂";
+        for range in [1..3, 3..5, 3..8, 3..usize::MAX] {
+            let operation = ParagraphEdit {
+                index: 0,
+                range,
+                text: "é".into(),
+            };
+            assert!(matches!(
+                render_paragraph_edits(xml, &[operation], Limits::default()),
+                Err(CoreError::InvalidFormat(_))
+            ));
+        }
+    }
 }

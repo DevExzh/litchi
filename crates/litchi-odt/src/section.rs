@@ -142,7 +142,7 @@ pub fn update_section_xml(xml: &str, name: &str, replacement: &Section) -> Resul
         let mut value = section_opening(replacement)?;
         value.push('>');
         write_source(&mut value, replacement);
-        value.push_str(&xml[site.content_start..close.start]);
+        value.push_str(section_content(xml, site.content_start..close.start)?);
         value.push_str("</text:section>");
         value
     } else {
@@ -160,9 +160,11 @@ pub fn remove_section_xml(xml: &str, name: &str) -> Result<String> {
 pub fn unwrap_section_xml(xml: &str, name: &str) -> Result<String> {
     let scan = scan(xml)?;
     let site = find_section(&scan, name)?;
-    let replacement = site.close.as_ref().map_or_else(String::new, |close| {
-        xml[site.content_start..close.start].to_string()
-    });
+    let replacement = if let Some(close) = &site.close {
+        section_content(xml, site.content_start..close.start)?.to_string()
+    } else {
+        String::new()
+    };
     validate_candidate(apply(xml, vec![(site.whole.clone(), replacement)])?)
 }
 
@@ -378,7 +380,8 @@ fn scan(xml: &str) -> Result<Scan> {
     }
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
-    let mut previous = 0usize;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
+    let mut previous = offsets.start();
     let mut depth = 0usize;
     let mut office_text_depth = None;
     let mut office_text_close = None;
@@ -400,7 +403,7 @@ fn scan(xml: &str) -> Result<Scan> {
         let office = crate::elements::xml::is_bound(&ns, OFFICE_NS);
         let table_ns = crate::elements::xml::is_bound(&ns, TABLE_NS);
         drop(ns);
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         let span = previous..end;
         match event {
             Event::Start(ref element) => {
@@ -714,6 +717,11 @@ fn validate_candidate(xml: String) -> Result<String> {
     }
     Ok(xml)
 }
+fn section_content(xml: &str, range: Range<usize>) -> Result<&str> {
+    xml.get(range)
+        .ok_or_else(|| Error::InvalidFormat("invalid section content range".into()))
+}
+
 fn apply(xml: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<String> {
     edits.sort_by_key(|edit| std::cmp::Reverse(edit.0.start));
     let mut output = xml.to_string();
@@ -721,6 +729,9 @@ fn apply(xml: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<String> {
     for (span, value) in edits {
         if span.start > span.end || span.end > previous {
             return invalid("overlapping section mutation spans");
+        }
+        if output.get(span.clone()).is_none() {
+            return invalid("invalid section splice boundary");
         }
         output.replace_range(span.clone(), &value);
         previous = span.start;
