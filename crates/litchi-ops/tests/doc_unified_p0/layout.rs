@@ -944,3 +944,16 @@ fn dump_replays_complete_font_records_including_symbol_charsets() {
         blank.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn unused_font_records_with_the_same_primary_name_do_not_block_replay() {
+    // The first Times New Roman record is used for this text. Other
+    // entries with the same name carry a different character set.
+    let bytes = include_bytes!("../../../../test-data/ole/doc/documentProperties.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let back = replay(&file);
+    assert_eq!(
+        prop(&back, "/body/p[1]/r[1]", "font").as_deref(),
+        Some("Times New Roman")
+    );
+}

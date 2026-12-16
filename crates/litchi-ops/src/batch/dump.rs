@@ -198,14 +198,7 @@ impl File {
 #[cfg(feature = "doc")]
 fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let used = out
-        .items
-        .iter()
-        .filter_map(|item| item.props.as_ref())
-        .filter_map(|props| props.get(crate::Key::wire("font")))
-        .filter_map(|value| value.as_text())
-        .collect::<std::collections::BTreeSet<_>>();
-    if used.is_empty() {
+    if out.doc_font_indices.is_empty() {
         return Ok(());
     }
     let refused = || {
@@ -216,15 +209,15 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
         .with_format(FileFormat::Doc)
     };
     let fonts = doc.reader()?.font_table()?.ok_or_else(refused)?;
-    let mut remaining = used.clone();
-    let selected = fonts.iter().filter(|font| {
-        remaining.remove(font.name());
-        used.contains(font.name())
-    });
+    // A DOC can have multiple FFNs with the same primary name but
+    // different charsets. Only the records referenced by emitted runs
+    // belong to the dump. Reject conflicting definitions among those.
+    let selected = out
+        .doc_font_indices
+        .iter()
+        .map(|&index| fonts.get(index).ok_or_else(refused))
+        .collect::<Result<Vec<_>>>()?;
     let table = litchi_doc::writer::font_table::replay_font_table(selected).ok_or_else(refused)?;
-    if !remaining.is_empty() {
-        return Err(refused());
-    }
     doc.check_source()?;
     if !table.is_empty() {
         out.items[0].doc_fonts = Some(Cow::Owned(STANDARD.encode(table)));
@@ -260,6 +253,8 @@ struct Out {
     /// The registry's writable properties per element kind, looked up once
     /// per kind instead of once per node.
     writable: Vec<(ElementKind, Option<Writable>)>,
+    #[cfg(feature = "doc")]
+    doc_font_indices: std::collections::BTreeSet<u16>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -289,6 +284,8 @@ impl Out {
             format,
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
+            #[cfg(feature = "doc")]
+            doc_font_indices: std::collections::BTreeSet::new(),
             items: Vec::new(),
             warnings: Vec::new(),
         }
@@ -1025,7 +1022,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
 /// run takes the run formatting; a paragraph whose runs differ loses the
 /// formatting of the others, reported.
 fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
-    let mut first: Option<Props<'static>> = None;
+    let mut first: Option<(Props<'static>, Option<u16>)> = None;
     for child in children(paragraph) {
         let child = child?;
         if child.kind() != ElementKind::Run {
@@ -1033,9 +1030,17 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
             continue;
         }
         let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
+        #[cfg(feature = "doc")]
+        let index = props
+            .get(crate::Key::wire("font"))
+            .and_then(|_| child.as_doc())
+            .and_then(|node| node.run())
+            .and_then(|run| run.font_index());
+        #[cfg(not(feature = "doc"))]
+        let index = None;
         match &first {
-            None => first = Some(props),
-            Some(first) if *first == props => {},
+            None => first = Some((props, index)),
+            Some((first, font)) if *first == props && *font == index => {},
             Some(_) => out.warnings.push(Error::new(
                 Code::UnsupportedProperty,
                 format!(
@@ -1047,12 +1052,16 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
         }
     }
     // An empty paragraph is added without a run to format.
-    let Some(props) = first.filter(|props| !props.is_empty()) else {
+    let Some((props, _font_index)) = first.filter(|(props, _)| !props.is_empty()) else {
         return Ok(false);
     };
     let content = text(paragraph)?;
     if content.is_empty() {
         return Ok(false);
+    }
+    #[cfg(feature = "doc")]
+    if let Some(index) = _font_index {
+        out.doc_font_indices.insert(index);
     }
     // DOC replay inserts the whole text as one run, including ordinary
     // tabs. Group the override on that reconstructed run even if the source
