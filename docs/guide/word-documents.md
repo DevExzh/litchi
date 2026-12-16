@@ -133,11 +133,17 @@ paragraph it formats and batches the layout assignments together.
 
 Replay a complete version 2 dump, including its leading `meta` command,
 into a newly created blank DOC. Replay registers missing font names in
-the document's font table. For fonts with custom attributes, the first
-item includes `docFonts`, a base64-encoded Word font table. Keep this field
-to preserve symbol characters, alternative names, and font substitution
-information. It does not embed font files. Ordinary `set` commands on
-existing documents still require a font already in the table.
+the document's font table. For custom font attributes or a nonstandard
+default text font, the first item includes `docFonts`, a base64-encoded
+Word font table. Keep this field even when no run names a font. Text
+can inherit a symbol font from the document. Replay validates the records
+before applying them and does not embed font files.
+
+The dump carries resolved character and paragraph settings where writable.
+Check its warnings for omitted style definitions, read-only formatting or
+separate script-specific defaults. Conflicting records for the same font
+name prevent a dump. Ordinary `set` commands on existing documents still
+require a font already in the table.
 
 ## Section settings in binary Word documents
 
