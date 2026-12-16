@@ -87,7 +87,9 @@ contains the original object markers.
 Whole-file text and Markdown show a formula's saved result when available,
 including a saved empty string. Otherwise they show the expression. You can
 read a Pages or Keynote cell's expression separately with the read-only
-`formula` property.
+`formula` property. Check that property before editing a Pages cell.
+Setting `text` can replace a formula with literal text even when the new
+text matches the displayed result.
 
 An error marker can have no accompanying message. In that case, the text
 identifies the failing expression, for example `ERROR: =(1/0)`. In a
