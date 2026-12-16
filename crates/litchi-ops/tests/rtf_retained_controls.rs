@@ -639,3 +639,31 @@ fn opaque_and_shape_story_breaks_do_not_split_the_body() {
         );
     }
 }
+
+#[test]
+fn section_edits_preserve_defaults_before_the_effective_reset() {
+    for prefix in ["", r"\sectd\cols4\pard A\sect"] {
+        let path = if prefix.is_empty() {
+            SECTION
+        } else {
+            "/section[2]"
+        };
+        for (before, after) in [
+            (r"{\cols6}\sectd", r"{\cols6}\sectd\cols3"),
+            (r"{\b\cols6}\sectd\cols2", r"{\b\cols6}\sectd\cols3"),
+            (r"\cols6\sectd\cols2", r"\cols6\sectd\cols3"),
+            (r"{\sectd}\sectd\cols2", r"{\sectd}\sectd\cols3"),
+            (r"\sectd{\cols5}\cols2", r"\sectd{\cols5}\cols3"),
+            (r"{\sectd\cols6}\cols4", r"{\sectd\cols6}\cols3"),
+        ] {
+            let rtf = |controls: &str| format!(r"{{\rtf1\ansi{prefix}{controls}\pard X\par}}");
+            let file = open_bytes(rtf(before).into_bytes()).unwrap();
+            let edited = file
+                .set(path, Props::new().with(Key::wire("columns"), 3))
+                .unwrap();
+            let bytes = edited.to_bytes().unwrap();
+            assert_eq!(bytes, rtf(after).as_bytes(), "{before}");
+            check(&open_bytes(bytes).unwrap(), path, "columns", "3");
+        }
+    }
+}

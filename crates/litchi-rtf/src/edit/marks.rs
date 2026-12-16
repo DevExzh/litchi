@@ -1298,6 +1298,16 @@ fn section_splices(
     values: &[SectionValue],
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
+    // A unique root reset supersedes *all* preceding controls, including
+    // those in formatting groups. Keep their source spelling untouched.
+    let mut resets = controls
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !item.grouped && item.name == b"sectd");
+    let controls = match (resets.next(), resets.next()) {
+        (Some((start, _)), None) => controls.split_at(start).1,
+        _ => controls,
+    };
     let bytes = source.bytes();
     let mut anchor = None;
     let mut first_pard = None;
@@ -1334,15 +1344,6 @@ fn section_splices(
                 | SectionValue::Direction(_)
                 | SectionValue::PageNumberFormat(_)
         );
-        // A producer may put document defaults before the section reset.
-        // New per-section settings must leave those defaults alone.
-        let controls = if explicit {
-            controls
-                .split_at(controls.partition_point(|item| item.span.start < anchor))
-                .1
-        } else {
-            controls
-        };
         if explicit {
             let mut starts = 0;
             let mut others = 0;
@@ -1361,6 +1362,24 @@ fn section_splices(
                 ));
             }
         }
+        // Legacy settings may have an earlier grouped default followed
+        // by a single unambiguous root assignment. Replace the latter
+        // only when the new value also emits an explicit control.
+        let controls = if !explicit
+            && !control.is_empty()
+            && let Some(last) = controls
+                .iter()
+                .rposition(|item| family.contains(&item.name))
+            && let (before, [effective, ..]) = controls.split_at(last)
+            && !effective.grouped
+            && before
+                .iter()
+                .any(|item| item.grouped && family.contains(&item.name))
+        {
+            controls.split_at(last).1
+        } else {
+            controls
+        };
         let mut placed = false;
         for item in controls {
             if family.contains(&item.name) {
