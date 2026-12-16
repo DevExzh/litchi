@@ -8,7 +8,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
 
 type Block<T> = Arc<[(u32, T)]>;
-type Groups<T> = HashMap<Arc<[u64]>, Arc<[Span<T>]>>;
+type Groups<T> = HashMap<Arc<[u64]>, Entries<T>>;
 type GroupKey = (i32, Arc<[u64]>);
 
 /// One immutable package's validated segments, separated by list role.
@@ -34,6 +34,16 @@ impl<T> Default for SegmentCache<T> {
 }
 
 impl<T> SegmentCache<T> {
+    fn charge_splits(&mut self, amount: usize) -> Result<(), CoordinatorIssue> {
+        let maximum = litchi_iwa_common::WireLimits::MAX_FIELDS;
+        let observed = self.splits.saturating_add(amount);
+        if observed > maximum {
+            return Err(CoordinatorIssue::EntryLimit { observed, maximum });
+        }
+        self.splits = observed;
+        Ok(())
+    }
+
     /// Commit or discard entries staged since the previous table boundary.
     pub fn finish_table(&mut self, committed: bool) {
         if !committed {
@@ -62,8 +72,18 @@ struct Span<T> {
 
 /// An ordered list of immutable entries. A single-segment root holds just
 /// a shared pointer to its original segment. Interleaved keys use spans.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Entries<T>(Layout<T>);
+
+impl<T> Clone for Entries<T> {
+    fn clone(&self) -> Self {
+        Self(match &self.0 {
+            Layout::Flat(block) => Layout::Flat(Arc::clone(block)),
+            Layout::Spans(spans) => Layout::Spans(Arc::clone(spans)),
+            Layout::Local(local) => Layout::Local(Arc::clone(local)),
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Layout<T> {
@@ -72,12 +92,12 @@ enum Layout<T> {
     Local(Arc<Local<T>>),
 }
 
-// The root owns only its additional entries and their ranks within the
-// logical list. Its base contains physical segments only, never another root.
+// At most two layers: one shared two-segment index, then the optional
+// root-local entries. Neither layer copies the underlying cell values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Local<T> {
     base: Entries<T>,
-    entries: Vec<(u32, T)>,
+    entries: Block<T>,
     ranks: Vec<usize>,
 }
 
@@ -172,7 +192,7 @@ pub(super) struct Selection<'a, T> {
     cache: &'a mut SegmentCache<T>,
     blocks: Vec<Block<T>>,
     key: Option<GroupKey>,
-    group: Option<Arc<[Span<T>]>>,
+    group: Option<Entries<T>>,
 }
 
 impl<T> Selection<'_, T> {
@@ -193,7 +213,7 @@ impl<T> Selection<'_, T> {
             .get(&role)
             .and_then(|groups| groups.get(&*ids))
         {
-            self.group = Some(Arc::clone(spans));
+            self.group = Some(spans.clone());
             return Ok(true);
         }
         self.key = Some((role, Arc::from(&*ids)));
@@ -239,13 +259,30 @@ impl<T> Selection<'_, T> {
         maximum: usize,
     ) -> Result<Entries<T>, CoordinatorIssue> {
         let base = if let Some(group) = self.group.take() {
-            Entries(Layout::Spans(group))
+            group
         } else if self.blocks.is_empty() {
             return Ok(root.into());
         } else if self.blocks.len() == 1 {
             Entries(Layout::Flat(Arc::clone(&self.blocks[0])))
         } else {
-            let spans = self.merge_segments(maximum)?;
+            // For two interleaved blocks, store one rank per key in the
+            // smaller block instead of a full span per alternating entry.
+            let group = if let [a, b] = self.blocks.as_slice()
+                && let (Some(first_a), Some(last_a), Some(first_b), Some(last_b)) =
+                    (a.first(), a.last(), b.first(), b.last())
+                && first_a.0 <= last_b.0
+                && first_b.0 <= last_a.0
+            {
+                let (base, extra) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+                self.cache.charge_splits(extra.len())?;
+                Self::overlay(
+                    Entries(Layout::Flat(Arc::clone(base))),
+                    Arc::clone(extra),
+                    maximum,
+                )?
+            } else {
+                Entries(Layout::Spans(self.merge_segments(maximum)?))
+            };
             if let Some((role, ids)) = self.key.take() {
                 self.cache
                     .groups
@@ -257,11 +294,22 @@ impl<T> Selection<'_, T> {
                     .pending_groups
                     .try_reserve(1)
                     .map_err(|_| allocation(1))?;
-                groups.insert(Arc::clone(&ids), Arc::clone(&spans));
+                groups.insert(Arc::clone(&ids), group.clone());
                 self.cache.pending_groups.push((role, ids));
             }
-            Entries(Layout::Spans(spans))
+            group
         };
+        if root.is_empty() && base.len() <= maximum {
+            return Ok(base);
+        }
+        Self::overlay(base, root.into(), maximum)
+    }
+
+    fn overlay(
+        base: Entries<T>,
+        root: Block<T>,
+        maximum: usize,
+    ) -> Result<Entries<T>, CoordinatorIssue> {
         let observed = base.len().saturating_add(root.len());
         if observed > maximum {
             return Err(CoordinatorIssue::EntryLimit { observed, maximum });
@@ -335,14 +383,7 @@ impl<T> Selection<'_, T> {
                 // amplify the span index or merge work without bound.
                 // One unsplit run per segment is already paid for by the
                 // root edge. Extra runs spend a source-wide work allowance.
-                let maximum = litchi_iwa_common::WireLimits::MAX_FIELDS;
-                if self.cache.splits >= maximum {
-                    return Err(CoordinatorIssue::EntryLimit {
-                        observed: self.cache.splits.saturating_add(1),
-                        maximum,
-                    });
-                }
-                self.cache.splits += 1;
+                self.cache.charge_splits(1)?;
                 heads.push(Reverse((entries[end].0, i, end)));
             }
             spans.try_reserve(1).map_err(|_| allocation(1))?;
@@ -471,7 +512,7 @@ mod group_tests {
                 assert_eq!(cache.groups[&2].len(), 1);
                 assert_eq!(
                     cache.splits,
-                    if interleaved { count as usize - 2 } else { 0 }
+                    if interleaved { count as usize / 2 } else { 0 }
                 );
                 let mut duplicate = Selection {
                     cache: &mut cache,
