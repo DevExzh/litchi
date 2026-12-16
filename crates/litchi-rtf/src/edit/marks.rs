@@ -1118,6 +1118,9 @@ enum SectionScope {
     Body,
     Field,
     Result,
+    // Not a source of section properties or body ordinals. Writer can
+    // nevertheless honor a bare section break in an ANSI fallback.
+    Fallback,
     Separate,
 }
 
@@ -1134,6 +1137,11 @@ impl SectionScope {
                     Self::Separate
                 }
             },
+            Self::Fallback => match control_name(after) {
+                b"upr" | b"shprslt" | b"dptxbxtext" => Self::Separate,
+                _ if super::producer_paragraphs::opens_destination(after) => Self::Separate,
+                _ => Self::Fallback,
+            },
             Self::Body | Self::Result => match control_name(after) {
                 b"field" => Self::Field,
                 b"shprslt" | b"dptxbxtext" => Self::Separate,
@@ -1147,7 +1155,7 @@ impl SectionScope {
 #[derive(Default)]
 struct SectionSource<'s> {
     breaks: Vec<Range<usize>>,
-    result_breaks: Vec<usize>,
+    unprojected_breaks: Vec<usize>,
     controls: Vec<SectionControl<'s>>,
 }
 
@@ -1174,7 +1182,12 @@ impl<'s> SectionSource<'s> {
                         source.tokens.get(index.wrapping_sub(1)),
                         Some(Token::Control(ControlWord::UnicodeAlternate))
                     );
-                    let scope = if alternate && (fallback || !unicode) {
+                    let scope = if alternate
+                        && fallback
+                        && matches!(parent, SectionScope::Body | SectionScope::Result)
+                    {
+                        SectionScope::Fallback.child(after)
+                    } else if alternate && (fallback || !unicode) {
                         SectionScope::Separate
                     } else if unicode && (alternate || parent == SectionScope::Result) {
                         // Writer also displays a standalone ud group inside
@@ -1188,8 +1201,10 @@ impl<'s> SectionSource<'s> {
                 Token::CloseBrace => {
                     destinations.pop();
                 },
-                Token::Control(ControlWord::Section) if parent == SectionScope::Result => {
-                    out.result_breaks.push(span.start);
+                Token::Control(ControlWord::Section)
+                    if matches!(parent, SectionScope::Result | SectionScope::Fallback) =>
+                {
+                    out.unprojected_breaks.push(span.start);
                 },
                 Token::Control(word)
                     if parent == SectionScope::Body && !source.fallbacks.skips(span.start) =>
@@ -1482,18 +1497,18 @@ fn section_region<'a, 's>(
     };
     let next = previous.map_or(0, |i| i + 1);
     let end = breaks.get(next).map_or(usize::MAX, |span| span.start);
-    // Keep the parser's physical break ordinals intact. Its field reader
-    // does not project result breaks, so isolation across one cannot be
-    // proven by comparing the projected section count and properties.
-    let result_break = layout
-        .result_breaks
+    // Keep the parser's physical break ordinals intact. A result or
+    // fallback can split the layout in another reader without adding
+    // a native section, so the normal readback check cannot prove isolation.
+    let unprojected_break = layout
+        .unprojected_breaks
         .iter()
         .copied()
         .find(|&at| at >= start)
         .unwrap_or(usize::MAX);
-    if result_break < end {
+    if unprojected_break < end {
         return Err(Error::unsupported_source(
-            "a visible RTF field result can split this section",
+            "an RTF field result or alternate can split this section",
         ));
     }
     let first = layout
@@ -1509,7 +1524,7 @@ fn section_region<'a, 's>(
         let following_end = breaks
             .get(next + 1)
             .map_or(usize::MAX, |span| span.start)
-            .min(result_break);
+            .min(unprojected_break);
         let following = layout.controls.get(last..).unwrap_or_default();
         let following = following
             .split_at(following.partition_point(|item| item.span.start < following_end))

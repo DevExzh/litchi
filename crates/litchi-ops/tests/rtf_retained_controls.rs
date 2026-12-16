@@ -736,13 +736,16 @@ fn authored_tips_terminate_the_instruction_even_with_producer_padding() {
 }
 
 #[test]
-fn only_the_unicode_alternate_can_split_a_visible_field_result() {
+fn unicode_alternates_preserve_section_scope_and_guard_reader_specific_breaks() {
     for (alternate, blocked) in [
         (r"{\upr{A}{\*\ud B\sect C}}", true),
         (r"{\*\ud B\sect C}", true),
         (r"{\upr{A}{\*\ud B{\b\sect }C}}", true),
         (r"{\upr{A}{\*\ud {\upr{B}{\*\ud C\sect D}}}}", true),
-        (r"{\upr{A\sect C}{\*\ud B}}", false),
+        (r"{\upr{A\sect C}{\*\ud B}}", true),
+        (r"{\upr{{\b X\sect Y}}{\*\ud B}}", true),
+        (r"{\upr{A\sectd\cols4}{\*\ud B}}", false),
+        (r"{\upr{A{\*\vendor\sect}}{\*\ud B}}", false),
         (r"{\*\vendor{\upr{A}{\*\ud B\sect C}}}", false),
     ] {
         for nested in [false, true] {
