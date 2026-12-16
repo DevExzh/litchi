@@ -264,6 +264,26 @@ fn assert_legacy_cache_values(fixture: &str, sheet: &str, cells: &[(&str, &str)]
 
 #[test]
 #[cfg(feature = "xls")]
+fn excel_text_search_uses_the_starting_position_and_reports_missing_text() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("F224", "#VALUE!"),
+            // COUNTIF uses 1/0 as a criterion to count #DIV/0! cells.
+            ("E304", "1"),
+            ("D540", "2"),
+            ("E540", "#VALUE!"),
+            ("F540", "9"),
+            ("H540", "8"),
+            ("G1256", "8"),
+            ("H1256", "7"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
 fn text_functions_apply_excel_position_and_error_rules() {
     assert_legacy_cache_values(
         "ole/xls/FormulaEvalTestData.xls",

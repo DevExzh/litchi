@@ -137,8 +137,11 @@ fn scalar_inputs(expression: &litchi_eval::parser::Expr) -> bool {
             Expr::FunctionCall { name, args } => match name.as_str() {
                 "IF" | "IFERROR" | "ATAN2" | "DATE" | "LEN" | "PMT" | "IPMT" | "PPMT" | "NPER"
                 | "SQRT" | "ACOS" | "LN" | "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "TRUNC" | "LEFT"
-                | "RIGHT" | "MID" | "REPLACE" | "SUBSTITUTE" | "EXACT" | "REPT" => {
-                    pending.extend(args)
+                | "RIGHT" | "MID" | "REPLACE" | "SUBSTITUTE" | "EXACT" | "REPT" | "FIND"
+                | "SEARCH" | "TEXTJOIN" => pending.extend(args),
+                "COUNTIF" => match args.as_slice() {
+                    [Expr::Range(_), Expr::Literal(_)] => {},
+                    _ => return false,
                 },
                 "MIRR" => match args.as_slice() {
                     [Expr::Range(_), finance, reinvest] => pending.extend([finance, reinvest]),

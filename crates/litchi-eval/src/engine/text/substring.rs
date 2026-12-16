@@ -1,4 +1,4 @@
-use crate::engine::{EvalCtx, evaluate_expression, to_text};
+use crate::engine::{EvalCtx, criteria::wildcard_position, to_text};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
@@ -164,232 +164,76 @@ pub(crate) fn eval_replaceb(
     replace(ctx, current_sheet, args, "REPLACEB", replace_bytes_segment)
 }
 
-pub(crate) fn eval_find(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_find_like(ctx, current_sheet, args, true, "FIND")
+pub(crate) fn eval_find(ctx: EvalCtx<'_>, sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    find(ctx, sheet, args, "FIND", true, false)
 }
 
-pub(crate) fn eval_findb(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    args: &[Expr],
-) -> Result<CellValue> {
-    if args.len() < 2 || args.len() > 3 {
-        return Ok(CellValue::Error(
-            "FINDB expects 2 or 3 arguments (find_text, within_text, [start_num])".to_string(),
-        ));
-    }
-    let find_text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let needle = to_text(&find_text);
-    let within_text = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let haystack = to_text(&within_text);
-    let start_byte = if args.len() == 3 {
-        let start_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-        match to_positive_int(&start_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(
-                    "FINDB start_num must be a positive integer".to_string(),
-                ));
-            },
-        }
-    } else {
-        1
-    };
-
-    let prefixes = dbcs_byte_prefixes(&haystack);
-    let total_bytes = *prefixes.last().unwrap_or(&0);
-    if start_byte == 0 || start_byte > total_bytes.saturating_add(1) {
-        return Ok(CellValue::Error(
-            "FINDB start_num is out of range".to_string(),
-        ));
-    }
-    if needle.is_empty() {
-        return Ok(CellValue::Int(start_byte as i64));
-    }
-
-    let hay_chars: Vec<(usize, char)> = haystack.char_indices().collect();
-    let hay_len = hay_chars.len();
-    let start_idx = if start_byte > total_bytes {
-        hay_len
-    } else {
-        char_index_from_dbcs_byte(&prefixes, start_byte).unwrap_or(hay_len)
-    };
-
-    let needle_char_len = needle.chars().count();
-    if hay_len < needle_char_len || start_idx >= hay_len {
-        return Ok(CellValue::Error(
-            "FINDB could not find the text".to_string(),
-        ));
-    }
-
-    for i in start_idx..=hay_len - needle_char_len {
-        let start_byte_offset = hay_chars[i].0;
-        let end_byte_offset = if i + needle_char_len < hay_len {
-            hay_chars[i + needle_char_len].0
-        } else {
-            haystack.len()
-        };
-        let candidate = &haystack[start_byte_offset..end_byte_offset];
-        if candidate == needle {
-            let byte_position = prefixes[i] + 1;
-            return Ok(CellValue::Int(byte_position as i64));
-        }
-    }
-
-    Ok(CellValue::Error(
-        "FINDB could not find the text".to_string(),
-    ))
+pub(crate) fn eval_findb(ctx: EvalCtx<'_>, sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    find(ctx, sheet, args, "FINDB", true, true)
 }
 
-pub(crate) fn eval_search(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    args: &[Expr],
-) -> Result<CellValue> {
-    eval_find_like(ctx, current_sheet, args, false, "SEARCH")
+pub(crate) fn eval_search(ctx: EvalCtx<'_>, sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    find(ctx, sheet, args, "SEARCH", false, false)
 }
 
-pub(crate) fn eval_searchb(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    args: &[Expr],
-) -> Result<CellValue> {
-    if args.len() < 2 || args.len() > 3 {
-        return Ok(CellValue::Error(
-            "SEARCHB expects 2 or 3 arguments (find_text, within_text, [start_num])".to_string(),
-        ));
-    }
-    let find_text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let needle = to_text(&find_text);
-    let within_text = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let haystack = to_text(&within_text);
-    let start_byte = if args.len() == 3 {
-        let start_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-        match to_positive_int(&start_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(
-                    "SEARCHB start_num must be a positive integer".to_string(),
-                ));
-            },
-        }
-    } else {
-        1
-    };
-
-    let prefixes = dbcs_byte_prefixes(&haystack);
-    let total_bytes = *prefixes.last().unwrap_or(&0);
-    if start_byte == 0 || start_byte > total_bytes.saturating_add(1) {
-        return Ok(CellValue::Error(
-            "SEARCHB start_num is out of range".to_string(),
-        ));
-    }
-    if needle.is_empty() {
-        return Ok(CellValue::Int(start_byte as i64));
-    }
-
-    let hay_chars: Vec<(usize, char)> = haystack.char_indices().collect();
-    let hay_len = hay_chars.len();
-    let start_idx = if start_byte > total_bytes {
-        hay_len
-    } else {
-        char_index_from_dbcs_byte(&prefixes, start_byte).unwrap_or(hay_len)
-    };
-
-    let needle_char_len = needle.chars().count();
-    if hay_len < needle_char_len || start_idx >= hay_len {
-        return Ok(CellValue::Error(
-            "SEARCHB could not find the text".to_string(),
-        ));
-    }
-
-    let needle_cmp = needle.to_lowercase();
-    for i in start_idx..=hay_len - needle_char_len {
-        let start_byte_offset = hay_chars[i].0;
-        let end_byte_offset = if i + needle_char_len < hay_len {
-            hay_chars[i + needle_char_len].0
-        } else {
-            haystack.len()
-        };
-        let candidate = &haystack[start_byte_offset..end_byte_offset];
-        if candidate.to_lowercase() == needle_cmp {
-            let byte_position = prefixes[i] + 1;
-            return Ok(CellValue::Int(byte_position as i64));
-        }
-    }
-
-    Ok(CellValue::Error(
-        "SEARCHB could not find the text".to_string(),
-    ))
+pub(crate) fn eval_searchb(ctx: EvalCtx<'_>, sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    find(ctx, sheet, args, "SEARCHB", false, true)
 }
 
-fn eval_find_like(
+fn find(
     ctx: EvalCtx<'_>,
-    current_sheet: &str,
+    sheet: &str,
     args: &[Expr],
-    case_sensitive: bool,
     name: &str,
+    case_sensitive: bool,
+    dbcs: bool,
 ) -> Result<CellValue> {
-    if args.len() < 2 || args.len() > 3 {
-        return Ok(CellValue::Error(format!(
-            "{name} expects 2 or 3 arguments (find_text, within_text, [start_num])"
-        )));
+    if !(2..=3).contains(&args.len()) {
+        return Ok(CellValue::Error(format!("{name} expects 2 or 3 arguments")));
     }
-    let find_text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let needle = to_text(&find_text);
-    if needle.is_empty() {
-        return Ok(CellValue::Error(format!(
-            "{name} requires non-empty find_text"
-        )));
-    }
-    let within_text = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let haystack = to_text(&within_text);
-    let start_num = if args.len() == 3 {
-        let start_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-        match to_positive_int(&start_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(format!(
-                    "{name} start_num must be a positive integer"
-                )));
+    text_inputs(ctx, sheet, args, |[needle, haystack, start]| {
+        let start = if args.len() == 2 {
+            1
+        } else if let Some(start) = to_positive_int(&start) {
+            start
+        } else {
+            return CellValue::Error("#VALUE!".into());
+        };
+        let text = to_text(&haystack);
+        let needle = to_text(&needle);
+        let prefixes = dbcs.then(|| dbcs_byte_prefixes(&text));
+        let index = match &prefixes {
+            Some(offsets) if start == offsets.last().copied().unwrap_or(0) + 1 => offsets.len() - 1,
+            Some(offsets) => {
+                let Some(index) = char_index_from_dbcs_byte(offsets, start) else {
+                    return CellValue::Error("#VALUE!".into());
+                };
+                index
             },
-        }
-    } else {
-        1
-    };
-    let hay_chars: Vec<(usize, char)> = haystack.char_indices().collect();
-    let hay_len = hay_chars.len();
-    if start_num == 0 || start_num > hay_len.saturating_add(1) {
-        return Ok(CellValue::Error(format!(
-            "{name} start_num is out of range"
-        )));
-    }
-    let start_idx = start_num.saturating_sub(1);
-    let needle_char_len = needle.chars().count();
-    if needle_char_len == 0 {
-        return Ok(CellValue::Int(start_num as i64));
-    }
-    if hay_len < needle_char_len || start_idx >= hay_len {
-        return Ok(CellValue::Error(format!("{name} could not find the text")));
-    }
-    for i in start_idx..=hay_len - needle_char_len {
-        let start_byte = hay_chars[i].0;
-        let end_byte = if i + needle_char_len < hay_len {
-            hay_chars[i + needle_char_len].0
-        } else {
-            haystack.len()
+            None => start - 1,
         };
-        let candidate = &haystack[start_byte..end_byte];
-        let matched = if case_sensitive {
-            candidate == needle
-        } else {
-            candidate.to_lowercase() == needle.to_lowercase()
-        };
-        if matched {
-            return Ok(CellValue::Int((i + 1) as i64));
+        let mut chars = text.chars();
+        if index > 0 && chars.nth(index - 1).is_none() {
+            return CellValue::Error("#VALUE!".into());
         }
-    }
-    Ok(CellValue::Error(format!("{name} could not find the text")))
+        if needle.is_empty() {
+            return CellValue::Int(start as i64);
+        }
+        let remaining = chars.as_str();
+        let offset = if case_sensitive {
+            remaining
+                .find(&needle)
+                .map(|byte| remaining[..byte].chars().count())
+        } else {
+            wildcard_position(&needle, remaining, true)
+        };
+        let Some(offset) = offset else {
+            return CellValue::Error("#VALUE!".into());
+        };
+        let position = index + offset;
+        let units = prefixes.map_or(position, |units| units[position]);
+        CellValue::Int((units + 1) as i64)
+    })
 }
 
 #[cfg(test)]
@@ -541,6 +385,40 @@ mod tests {
     }
 
     #[test]
+    fn search_patterns_return_the_earliest_position_and_propagate_errors() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        for (formula, expected) in [
+            (r#"FIND("B","abcB")"#, CellValue::Int(4)),
+            (r#"SEARCH("B","abcB")"#, CellValue::Int(2)),
+            (r#"FIND("","abcB")"#, CellValue::Int(1)),
+            (r#"SEARCH("","abcB")"#, CellValue::Int(1)),
+            (r#"SEARCH("abc","xxabcabc",4)"#, CellValue::Int(6)),
+            (r#"SEARCH("a?c","abc")"#, CellValue::Int(1)),
+            (r#"SEARCH("a*c","abbbc")"#, CellValue::Int(1)),
+            (r#"SEARCH("a*c","xaabaac")"#, CellValue::Int(2)),
+            (r#"SEARCH("~*","a*")"#, CellValue::Int(2)),
+            (r#"SEARCH("~?","a?")"#, CellValue::Int(2)),
+            (r#"SEARCH("*abc","xxabc")"#, CellValue::Int(1)),
+            (r#"SEARCH("*abc","xxabc",2)"#, CellValue::Int(2)),
+            (r#"FIND("?","x?c")"#, CellValue::Int(2)),
+            (r#"FIND("北京","Café北京")"#, CellValue::Int(5)),
+            (r#"SEARCH("北?","Café北京")"#, CellValue::Int(5)),
+            (r#"SEARCHB("a","北a")"#, CellValue::Int(3)),
+            (r#"FIND("a",1/0)"#, CellValue::Error("#DIV/0!".into())),
+            (r#"SEARCH("a",#N/A)"#, CellValue::Error("#N/A".into())),
+            (r#"SEARCH("a","abc",0)"#, CellValue::Error("#VALUE!".into())),
+            (r#"SEARCH("ab?","ab")"#, CellValue::Error("#VALUE!".into())),
+        ] {
+            let expr = crate::parser::parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                crate::engine::evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
+        }
+    }
+
+    #[test]
     fn test_eval_find() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
@@ -558,10 +436,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![str_expr("WORLD"), str_expr("hello world")];
         let result = eval_find(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("could not find")),
-            _ => panic!("Expected Error - FIND is case sensitive"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 
     #[test]

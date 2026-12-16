@@ -797,13 +797,68 @@ fn numbers_scalar_functions_in_arrays_can_refresh_individually() {
 }
 
 #[test]
-fn joined_excel_text_keeps_errors_and_limits() {
+fn numbers_exported_search_and_text_criteria_can_refresh() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    for (formula, expected) in [
+        (r#"SEARCH("*abc","xxabc")"#, "1"),
+        (r#"SEARCH("~?","a?")"#, "2"),
+        (r#"FIND("","abcB")"#, "1"),
+        (r#"COUNTIF(B2:B5,"alpha")"#, "3"),
+        (r#"COUNTIF(B2:B5,"~?")"#, "1"),
+        (r#"COUNTIF(B2:B5,"A*a")"#, "3"),
+        (
+            r#"_xlfn.IFERROR(_xlfn.TEXTJOIN(",",TRUE,"a",1/0),"caught")"#,
+            "caught",
+        ),
+    ] {
+        let bytes = xml_derivative(&source, name, |xml| {
+            let mut sheet = xml.replace(
+                "<f>B2*C2</f><v>3.75</v>",
+                &format!(r#"<f t="array" ref="D2">{formula}</f>"#),
+            );
+            for (row, old, text) in [
+                (2, 3, "Alpha"),
+                (3, 5, "alpha"),
+                (4, 2, "ALPHA"),
+                (5, 4, "?"),
+            ] {
+                sheet = sheet.replace(
+                    &format!(r#"<c r="B{row}"><v>{old}</v></c>"#),
+                    &format!(r#"<c r="B{row}" t="inlineStr"><is><t>{text}</t></is></c>"#),
+                );
+            }
+            sheet
+        });
+        let options = Options::new().write_cache(true);
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let commit = file.refresh(&options).unwrap();
+        assert_eq!(
+            commit.value().fields()[0].status(),
+            Status::Refreshed,
+            "{formula}"
+        );
+        let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        let cell = saved.get("/Sheet1/D2").unwrap();
+        assert_eq!(
+            cell.view().text().unwrap().as_deref(),
+            Some(expected),
+            "{formula}"
+        );
+        assert!(saved.refresh(&options).unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn excel_text_functions_keep_errors_and_limits() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
     for formula in [
         r#"TEXTJOIN(",",TRUE,"a",1/0)"#,
         r#"TEXTJOIN(REPT("x",32767),TRUE,"a","b")"#,
         r#"CONCATENATE(REPT("a",32767),"b")"#,
+        r#"SEARCH("a",1/0)"#,
+        r#"FIND("a",1/0)"#,
         r#"PROPER(1/0)"#,
         r#"JIS(1/0)"#,
         r#"ASC(1/0)"#,
