@@ -8,6 +8,8 @@ use crate::Result;
 use litchi_biff::{Limits, RecordRef, Records};
 use std::iter::Peekable;
 
+const PLS: u16 = 0x004d;
+const GEL_FRAME: u16 = 0x1066;
 const POS: u16 = 0x104f;
 const LEGEND_EXCEPTION: u16 = 0x1043;
 const AL_RUNS: u16 = 0x1050;
@@ -69,6 +71,14 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
             // Only the selection flag is used in a chart's short Window2.
             crate::view::WINDOW2_RECORD_TYPE if depth == 0 => {
                 exact(payload, 10, record.kind().get())?;
+            },
+            // [MS-XLS] 2.4.199 and 2.4.131 continue printer settings
+            // and fill properties. Other continuations need their own owner.
+            PLS | GEL_FRAME => {
+                while iter
+                    .next_if(|r| matches!(r, Ok(r) if r.kind().get() == CONTINUE))
+                    .is_some()
+                {}
             },
             crate::comments::TXO_TYPE => {
                 let parts = std::iter::from_fn(|| {
@@ -174,6 +184,9 @@ fn visit_runs(data: &[u8], mut length: Option<u16>, visit: &mut impl FnMut(u16))
 
 fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<()> {
     match kind {
+        // FrtWrapper can enclose these empty delimiters. They do not
+        // change the enclosing chart's unwrapped Begin/End nesting.
+        BEGIN | END => exact(data, 0, kind)?,
         // LegendException contains the entry index and flags. Its optional
         // formatting follows in separate records, including any FontX.
         LEGEND_EXCEPTION => exact(data, 4, kind)?,
@@ -210,10 +223,18 @@ fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<(
         // Records with no workbook font references. An unrecognized record
         // or an unconsumed continuation leaves the font inventory incomplete.
         // Sheet settings, print records and drawing containers.
-        0x0012 | 0x0014 | 0x0015 | 0x0026..=0x0029 | 0x0033 | 0x004d => {},
-        OBJ | 0x0083 | 0x0084 | 0x00a0 | 0x00a1 | 0x00ec => {},
+        0x0012 | 0x0014 | 0x0015 | 0x0026..=0x0029 | 0x0033 | PLS | GEL_FRAME => {},
+        crate::protection::PASSWORD_TYPE
+        | crate::protection::OBJECTPROTECT_TYPE
+        | crate::protection::SCENPROTECT_TYPE => {},
+        crate::vba::CODE_NAME_RECORD_TYPE
+        | crate::web_pub::WEB_PUB_RECORD_TYPE
+        | crate::sheet_ext::SHEET_EXT_RECORD_TYPE => {},
+        crate::custom_view::USER_S_VIEW_BEGIN_RECORD_TYPE
+        | crate::custom_view::USER_S_VIEW_END_RECORD_TYPE => {},
+        OBJ | 0x0083 | 0x0084 | 0x00a0 | 0x00a1 | 0x00ec | 0x00ed => {},
         // Future record headers, axes, layouts and XML properties.
-        0x0850 | 0x0852..=0x0856 | DATA_LAB_EXT | DATA_LAB_EXT_CONTENTS => {},
+        0x0850 | 0x0852..=0x0857 | DATA_LAB_EXT | DATA_LAB_EXT_CONTENTS => {},
         0x089c..=0x089e | 0x08a4..=0x08a7 | 0x08c9..=0x08cb => {},
         // Series, geometry, axes and cached data.
         0x1001 | SERIES | DATA_FORMAT | LINE_FORMAT | MARKER_FORMAT | AREA_FORMAT => {},
@@ -223,8 +244,9 @@ fn visit_record(kind: u16, data: &[u8], visit: &mut impl FnMut(u16)) -> Result<(
         DEFAULT_TEXT | TEXT | OBJECT_LINK | FRAME | PLOT_AREA | DROP_BAR => {},
         crate::chart_3d::CHART_3D_RECORD_TYPE | AXIS_PARENT | SHT_PROPS | SER_TO_CRT => {},
         AXES_USED | SERIES_PARENT | SERIES_FORMAT | 0x104b | 0x104e | POS => {},
-        BRAI | 0x105b | 0x1062 | BAR_SHAPE | PLOT_GROWTH | 0x1066 => {},
-        0x0200 | BLANK | NUMBER | SI_INDEX => {},
+        BRAI | 0x105b | 0x1062 | BAR_SHAPE | PLOT_GROWTH => {},
+        0x103c | 0x1063 => {}, // PicF and Dat
+        0x0200 | BLANK | NUMBER | 0x0205 | SI_INDEX => {},
         _ => return invalid(kind, "unrecognized chart record"),
     }
     Ok(())

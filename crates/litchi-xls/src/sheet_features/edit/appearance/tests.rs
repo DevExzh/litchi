@@ -703,3 +703,46 @@ fn large_cached_chart_series_still_protect_late_font_references() {
         }
     }
 }
+
+#[test]
+fn font_free_chart_records_do_not_hide_later_references() {
+    let mut records = Vec::new();
+    for (kind, size) in [
+        (0x01ba, 9),
+        (0x1063, 2),
+        (0x0862, 20),
+        (0x00ed, 28),
+        (0x0205, 8),
+        (0x0801, 32),
+        (0x0013, 2),
+        (0x0063, 2),
+        (0x00dd, 2),
+        (0x0857, 16),
+        (0x01aa, 64),
+        (0x01ab, 2),
+        (0x103c, 14),
+    ] {
+        records.push(stream::record(kind, &vec![0; size]).unwrap());
+    }
+    for kind in [0x004d, 0x1066] {
+        records.push(stream::record(kind, &[0; 8]).unwrap());
+        for _ in 0..2 {
+            records.push(stream::record(stream::CONTINUE, &[5, 0]).unwrap());
+        }
+    }
+    for low in [0x33, 0x34] {
+        records
+            .push(stream::record(0x0851, &[0x51, 8, 0, 0, low, 0x10, 0, 0, 0, 0, 0, 0]).unwrap());
+    }
+    chart_with(&records)
+        .set_cell_appearance(&[target()], &change())
+        .unwrap();
+    records.push(stream::record(0x1026, &[5, 0]).unwrap());
+    refused_unchanged(&mut chart_with(&records));
+    for kind in [0x1063, 0x01ba] {
+        refused_unchanged(&mut chart_with(&[
+            stream::record(kind, &[0; 2]).unwrap(),
+            stream::record(stream::CONTINUE, &[5, 0]).unwrap(),
+        ]));
+    }
+}
