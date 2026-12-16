@@ -51,7 +51,7 @@ pub(crate) fn eval_binary_op(
 
 /// An arithmetic operand as Excel coerces it: a blank is 0, a boolean 1 or
 /// 0, and recognized numeric, time and date text become numbers.
-fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
+pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
     match value {
         CellValue::Empty => Some(0.0),
         CellValue::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),

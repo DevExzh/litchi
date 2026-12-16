@@ -474,6 +474,32 @@ fn lookup_retains_exact_matches_and_address_recognizes_book_prefixes() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn payments_use_the_total_periods_and_coerce_all_arguments() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "FinanceLibTests",
+        &[("K23", "10")],
+    );
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("D796", "0.0050062750305407844"),
+            ("E796", "-2.4697723375626537"),
+            ("E1024", "8.744571238244413"),
+            ("F1024", "8.669093074120488"),
+            ("G1024", "5.896312860369899"),
+            ("I1024", "#NUM!"),
+            ("D1092", "-0.10558207655117136"),
+            ("E1092", "5.82661274042987"),
+            ("F1092", "#VALUE!"),
+            ("D1108", "-2.7096774193548385"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {
