@@ -104,6 +104,7 @@ pub(crate) fn move_plain_paragraph(source: &Package, from: usize, to: usize) -> 
 }
 
 fn scan_plain_paragraphs(xml: &str) -> Result<Vec<Range<usize>>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -118,7 +119,7 @@ fn scan_plain_paragraphs(xml: &str) -> Result<Vec<Range<usize>>> {
     let mut saw_text = false;
 
     loop {
-        let event_start = position(&reader)?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid ODT content.xml: {error}")))?;
@@ -134,7 +135,7 @@ fn scan_plain_paragraphs(xml: &str) -> Result<Vec<Range<usize>>> {
         } {
             return unsupported("markup-compatibility attributes");
         }
-        let event_end = position(&reader)?;
+        let event_end = offsets.position(reader.buffer_position())?;
         events = events
             .checked_add(1)
             .ok_or_else(|| invalid_error("ODT paragraph move event count overflow"))?;
@@ -377,11 +378,6 @@ fn push_paragraph(paragraphs: &mut Vec<Range<usize>>, range: Range<usize>) -> Re
         })?;
     paragraphs.push(range);
     Ok(())
-}
-
-fn position(reader: &NsReader<&[u8]>) -> Result<usize> {
-    usize::try_from(reader.buffer_position())
-        .map_err(|_error| invalid_error("ODT paragraph move XML position overflow"))
 }
 
 fn is_bound(namespace: &ResolveResult<'_>, expected: &[u8]) -> bool {

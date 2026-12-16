@@ -677,6 +677,7 @@ fn section_layouts(source: &str, limits: &XmlStreamLimits) -> Result<Vec<Section
 fn section_style_owners(source: &str) -> Result<Vec<(String, String)>> {
     const STYLE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 
+    let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = NsReader::from_str(source);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -684,8 +685,7 @@ fn section_style_owners(source: &str) -> Result<Vec<(String, String)>> {
     let mut active: Option<(String, usize, usize)> = None;
     let mut result = Vec::new();
     loop {
-        let event_start = usize::try_from(reader.buffer_position())
-            .map_err(|error| bad(format!("section style position is out of range: {error}")))?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (is_style, event) = {
             let (namespace, event) = reader
                 .read_resolved_event_into(&mut buffer)
@@ -694,8 +694,7 @@ fn section_style_owners(source: &str) -> Result<Vec<(String, String)>> {
                 matches!(namespace, ResolveResult::Bound(value) if value.as_ref() == STYLE);
             (is_style, event.into_owned())
         };
-        let event_end = usize::try_from(reader.buffer_position())
-            .map_err(|error| bad(format!("section style position is out of range: {error}")))?;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if let Some((_, _, depth)) = active.as_mut() {
@@ -844,13 +843,13 @@ fn insert_section_style(source: &str, fragment: &str, limits: XmlStreamLimits) -
 fn insert_office_style_child(source: &str, fragment: &str) -> Result<String> {
     const OFFICE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 
+    let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = NsReader::from_str(source);
     let mut buffer = Vec::new();
     let mut active: Option<(usize, bool, usize)> = None;
     let mut fallback = None;
     loop {
-        let event_start = usize::try_from(reader.buffer_position())
-            .map_err(|error| bad(format!("style container position is out of range: {error}")))?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (is_office, event) = {
             let (namespace, event) = reader
                 .read_resolved_event_into(&mut buffer)
@@ -859,8 +858,7 @@ fn insert_office_style_child(source: &str, fragment: &str) -> Result<String> {
                 matches!(namespace, ResolveResult::Bound(value) if value.as_ref() == OFFICE);
             (is_office, event.into_owned())
         };
-        let event_end = usize::try_from(reader.buffer_position())
-            .map_err(|error| bad(format!("style container position is out of range: {error}")))?;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element)
                 if active.is_none()

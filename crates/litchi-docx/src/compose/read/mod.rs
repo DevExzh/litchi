@@ -591,13 +591,7 @@ impl<'p> Reader<'p, '_> {
             part,
             revision: None,
         };
-        // Direct paragraphs and tables each produce exactly one block.
-        // Wrappers may add more, but never reserve for unknown elements.
-        let direct = body
-            .elements()
-            .filter(|child| matches!(child.name(), "p" | "tbl"))
-            .count();
-        let mut blocks = Vec::with_capacity(direct);
+        let mut blocks = Vec::with_capacity(Self::direct_blocks(body));
         let mut sections = Vec::new();
         self.body_blocks(body, context, &mut blocks, &mut sections)?;
         let final_section = match body.child("sectPr") {
@@ -664,10 +658,24 @@ impl<'p> Reader<'p, '_> {
             .degraded(Aspect::ContentControls, location, Cause::Flattened)
     }
 
-    /// The blocks of a story container.
+    /// Count immediate paragraph and table blocks.
+    fn direct_blocks(parent: Node<'_>) -> usize {
+        // Paragraphs and tables contribute one block each. Wrappers
+        // may add more, but do not reserve for unknown elements.
+        parent
+            .elements()
+            .filter(|child| matches!(child.name(), "p" | "tbl"))
+            .count()
+    }
+
     fn blocks(&mut self, parent: Node<'_>, context: Context<'_>) -> Result<Vec<Block>> {
-        // Every story, including an empty table cell, gets a paragraph.
-        let mut blocks = Vec::with_capacity(1);
+        // A note often contains a citation paragraph followed by several
+        // list items. Size each note once, retaining the empty-story fallback.
+        let capacity = match context.story {
+            StoryKind::Footnote | StoryKind::Endnote => Self::direct_blocks(parent).max(1),
+            _ => 1,
+        };
+        let mut blocks = Vec::with_capacity(capacity);
         let mut sections = Vec::new();
         self.body_blocks(parent, context, &mut blocks, &mut sections)?;
         if blocks.is_empty() {
@@ -750,19 +758,39 @@ impl<'p> Reader<'p, '_> {
         let properties = node.child("pPr");
         let props = props::paragraph(properties, &self.ids);
         let mark = props::run(properties.and_then(|ppr| ppr.child("rPr")), &self.ids);
-        // A run with nonempty text always contributes at least one inline.
-        // Avoid four large inline slots for each one-run paragraph.
-        let texts = node
+        // Count runs known to emit an inline. A host or the first note
+        // paragraph often contains just text and a separate citation run.
+        // Missing reference targets contribute nothing.
+        let runs = node
             .children_named("r")
-            .filter(|run| run.child("t").is_some_and(Node::has_text))
+            .filter(|run| {
+                run.elements().any(|child| match child.name() {
+                    "t" => child.has_text(),
+                    "footnoteRef" | "endnoteRef" => true,
+                    "footnoteReference" | "endnoteReference" => {
+                        self.note_reference(child).is_some()
+                    },
+                    _ => false,
+                })
+            })
             .count();
-        let mut inlines = Vec::with_capacity(texts);
+        let mut inlines = Vec::with_capacity(runs);
         self.inlines(node, context, location, &mut inlines)?;
         Ok(Paragraph {
             props,
             mark,
             inlines,
         })
+    }
+
+    fn note_reference(&self, child: Node<'_>) -> Option<(NoteKind, usize)> {
+        let (kind, map) = match child.name() {
+            "footnoteReference" => (NoteKind::Footnote, &self.footnotes),
+            "endnoteReference" => (NoteKind::Endnote, &self.endnotes),
+            _ => return None,
+        };
+        let id = child.attr("id")?.parse::<i64>().ok()?;
+        Some((kind, *map.get(&id)?))
     }
 
     /// The inline content of a paragraph or inline container.
@@ -1004,23 +1032,8 @@ impl<'p> Reader<'p, '_> {
                     }
                 },
                 "footnoteReference" | "endnoteReference" => {
-                    let footnote = child.name() == "footnoteReference";
-                    let id = child.attr("id").and_then(|id| id.parse::<i64>().ok());
-                    let map = if footnote {
-                        &self.footnotes
-                    } else {
-                        &self.endnotes
-                    };
-                    if let Some(&index) = id.and_then(|id| map.get(&id)) {
-                        inlines.push(Inline::NoteReference {
-                            kind: if footnote {
-                                NoteKind::Footnote
-                            } else {
-                                NoteKind::Endnote
-                            },
-                            index,
-                            props,
-                        });
+                    if let Some((kind, index)) = self.note_reference(child) {
+                        inlines.push(Inline::NoteReference { kind, index, props });
                     }
                 },
                 "footnoteRef" => inlines.push(Inline::NoteMark {

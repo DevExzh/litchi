@@ -459,6 +459,7 @@ fn apply_patches(source: &[u8], mut patches: Vec<Patch>) -> Result<Vec<u8>> {
 }
 
 fn scan_sites(xml: &str, kind: Kind) -> Result<Sites> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -477,7 +478,7 @@ fn scan_sites(xml: &str, kind: Kind) -> Result<Sites> {
         );
         match event {
             Event::Start(element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 if stack.len() >= MAX_DEPTH {
                     return invalid("protection XML exceeds the configured depth limit");
@@ -558,7 +559,7 @@ fn scan_sites(xml: &str, kind: Kind) -> Result<Sites> {
                 try_push(&mut stack, frame, "ODT protection XML stack")?;
             },
             Event::Empty(element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let start = event_start(xml, end)?;
                 if stack.len() >= MAX_DEPTH {
                     return invalid("protection XML exceeds the configured depth limit");
@@ -637,7 +638,7 @@ fn scan_sites(xml: &str, kind: Kind) -> Result<Sites> {
                 }
             },
             Event::End(element) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let close_start = event_start(xml, end)?;
                 let frame = stack.pop().ok_or_else(|| {
                     Error::InvalidFormat("protection XML stack underflow".to_string())

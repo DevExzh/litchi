@@ -323,11 +323,12 @@ pub(crate) fn replace_page_layout_footnote_separator(
 
 fn replace_first(xml: &str, replacement: &str) -> Result<String> {
     let (wrapped, prefix, suffix) = crate::style::columns::scoped_property_xml(xml)?;
+    let offsets = crate::core::private::XmlOffsets::new(&wrapped);
     let mut reader = NsReader::from_str(&wrapped);
     let mut buffer = Vec::new();
     let mut active: Option<(usize, usize)> = None;
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = offsets.position(reader.buffer_position())?;
         let (resolved, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| {
@@ -337,7 +338,7 @@ fn replace_first(xml: &str, replacement: &str) -> Result<String> {
             })?;
         let selected = ns(&resolved)? == Ns::Style;
         let event = event.into_owned();
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref element)
                 if active.is_none()

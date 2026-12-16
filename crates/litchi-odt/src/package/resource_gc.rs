@@ -1025,14 +1025,14 @@ fn local_header_has_zip64_size_sentinel(source: &[u8], local: &Range<usize>) -> 
 fn remove_manifest_records(source: &[u8], targets: &BTreeSet<String>) -> Result<Vec<u8>> {
     let xml = std::str::from_utf8(source)
         .map_err(|_error| Error::InvalidFormat("ODT manifest is not UTF-8".to_string()))?;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut active: Option<(usize, usize, String)> = None;
     let mut depth = 0usize;
     let mut spans = BTreeMap::new();
     loop {
-        let start = usize::try_from(reader.buffer_position())
-            .map_err(|_error| Error::InvalidFormat("ODT manifest position overflow".to_string()))?;
+        let start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| {
@@ -1040,8 +1040,7 @@ fn remove_manifest_records(source: &[u8], targets: &BTreeSet<String>) -> Result<
             })?;
         let is_entry =
             matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == MANIFEST_NS);
-        let end = usize::try_from(reader.buffer_position())
-            .map_err(|_error| Error::InvalidFormat("ODT manifest position overflow".to_string()))?;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if is_entry && element.local_name().as_ref() == b"file-entry" {

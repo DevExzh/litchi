@@ -396,6 +396,7 @@ enum PageSequenceSite {
 /// The document was already validated by [`parse_page_sequence`], so at most
 /// one sequence exists and `office:text` is well-formed.
 fn locate_site(xml: &str) -> Result<PageSequenceSite> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -404,14 +405,14 @@ fn locate_site(xml: &str) -> Result<PageSequenceSite> {
     let mut empty_text = None;
 
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| invalid(format!("XML parsing error: {error}")))?;
         let text_element = is_bound(&namespace, TEXT_NAMESPACE);
         let office_element = is_bound(&namespace, OFFICE_NAMESPACE);
         let event = event.into_owned();
-        let end_of_event = reader.buffer_position() as usize;
+        let end_of_event = offsets.position(reader.buffer_position())?;
 
         match event {
             Event::Start(ref element) => {
@@ -434,7 +435,7 @@ fn locate_site(xml: &str) -> Result<PageSequenceSite> {
                             Event::End(_) => {
                                 if depth == 0 {
                                     return Ok(PageSequenceSite::Existing(
-                                        event_start..reader.buffer_position() as usize,
+                                        event_start..offsets.position(reader.buffer_position())?,
                                     ));
                                 }
                                 depth -= 1;

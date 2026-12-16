@@ -48,11 +48,36 @@ impl Line {
     }
 }
 
+// The Word writer flattens text boxes into runs. Bound the complete
+// story on both sides, including when the following run is in a span.
+fn separate_frames(items: &mut [Inline], budget: &mut Budget, separator: char) -> Result<()> {
+    for index in 0..items.len() {
+        let before = index > 0 && !matches!(items[index - 1], Inline::Break { .. });
+        let after = index + 1 < items.len()
+            && !matches!(
+                items[index + 1],
+                Inline::Break { .. } | Inline::TextBox { .. }
+            );
+        if let Inline::TextBox { text, .. } = &mut items[index]
+            && !text.is_empty()
+        {
+            budget.reserve_text(text, usize::from(before) + usize::from(after))?;
+            if before && !text.starts_with(['\n', '\r']) {
+                text.insert(0, separator);
+            }
+            if after && !text.ends_with(['\n', '\r']) {
+                text.push(separator);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<'a> Reader<'a, '_, '_> {
     pub(super) fn blocks(
         &mut self,
         n: Element<'a>,
-        list: Option<NumberingRef>,
+        list: Option<ListPosition>,
     ) -> Result<Vec<Block>> {
         let mut blocks = Vec::new();
         self.block_children(n, list, &mut blocks, n.has_tag_name((OFFICENS, "text")))?;
@@ -60,22 +85,35 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     pub(super) fn substory(&mut self, n: Element<'a>, story: Story) -> Result<Vec<Block>> {
+        let note = matches!(story, Story::Footnote | Story::Endnote);
+        let mut lists = layout::ListStory::default();
+        if note {
+            // Footnotes and endnotes share completed list identities, but
+            // each has its own headings, headers and native instances.
+            lists.history = std::mem::take(&mut self.lists.history);
+            lists.first_instance = self.doc.numbering.instances.len();
+        }
         let previous = (
             self.story,
             self.paragraph,
             std::mem::take(&mut self.active_changes),
+            std::mem::replace(&mut self.lists, lists),
         );
         self.story = story;
         self.paragraph = 0;
         let blocks = self.blocks(n, None)?;
-        (self.story, self.paragraph, self.active_changes) = previous;
+        let completed = std::mem::take(&mut self.lists);
+        (self.story, self.paragraph, self.active_changes, self.lists) = previous;
+        if note {
+            self.lists.history = completed.history;
+        }
         Ok(blocks)
     }
 
     fn block_children(
         &mut self,
         parent: Element<'a>,
-        mut list: Option<NumberingRef>,
+        mut list: Option<ListPosition>,
         blocks: &mut Vec<Block>,
         main: bool,
     ) -> Result<()> {
@@ -102,6 +140,7 @@ impl<'a> Reader<'a, '_, '_> {
                             self.mark_section(n, name, blocks.len())?;
                         }
                     }
+                    let mut heading_level = None;
                     if n.has_tag_name((TEXTNS, "h")) {
                         let level = n
                             .attribute((TEXTNS, "outline-level"))
@@ -111,11 +150,53 @@ impl<'a> Reader<'a, '_, '_> {
                             self.loss(Category::ParagraphFormatting)?;
                         }
                         p.props.outline_level = Some((level.clamp(1, 9) - 1) as u8);
+                        // Writer has a tenth display level even though
+                        // Word outline properties stop at the ninth.
+                        heading_level = Some((level.clamp(1, 10) - 1) as u8);
                     }
-                    p.props.numbering = list.take().or(p.props.numbering);
+                    let marker = if let Some(pos) = list.take() {
+                        if parent.has_tag_name((TEXTNS, "list-header"))
+                            || (n.has_tag_name((TEXTNS, "h"))
+                                && matches!(
+                                    n.attribute((TEXTNS, "is-list-header")),
+                                    Some("true" | "1")
+                                ))
+                        {
+                            Marker::None
+                        } else {
+                            let start = parent
+                                .attribute((TEXTNS, "start-value"))
+                                .and_then(|v| v.parse().ok());
+                            self.advance_list(self.item_style(pos, parent), start)?
+                        }
+                    } else if let Some(level) = heading_level
+                        && parent_list.is_none()
+                        && !self.lists.header
+                    {
+                        self.heading_numbering(n, level)?
+                    } else {
+                        Marker::None
+                    };
                     self.paragraph += 1;
                     let mut line = Line::default();
+                    match marker {
+                        Marker::Native(num) => p.props.numbering = Some(num),
+                        Marker::Text(label) => {
+                            p.props.numbering = None;
+                            line.text(&label, &run, &mut self.budget)?;
+                            if !label.ends_with(char::is_whitespace) {
+                                line.text(" ", &run, &mut self.budget)?;
+                            }
+                        },
+                        Marker::None => {},
+                    }
                     self.inlines(n, &run, &mut line)?;
+                    if self.story != Story::TextBox
+                        && !(self.target == FileFormat::Doc && self.story == Story::Main)
+                    {
+                        let separator = self.frame_separator();
+                        separate_frames(&mut line.inlines, &mut self.budget, separator)?;
+                    }
                     // Writer includes one collapsed end space in line
                     // alignment. It has no corresponding run in our output.
                     if line.pending.is_some()
@@ -138,40 +219,42 @@ impl<'a> Reader<'a, '_, '_> {
                     blocks.push(Block::Paragraph(p));
                 },
                 (TABLENS, "table") => {
+                    let note_table = self.target == FileFormat::Docx
+                        && matches!(self.story, Story::Footnote | Story::Endnote);
+                    if note_table {
+                        // Writer carries the preceding note marker onto the
+                        // table boundary unless a plain paragraph ends it.
+                        if let Some(Block::Paragraph(p)) = blocks.last()
+                            && p.props.numbering.is_some_and(|num| num.instance.is_some())
+                        {
+                            self.budget.reserve(blocks, 1)?;
+                            blocks.push(Block::Paragraph(Paragraph::default()));
+                        }
+                        // Keep the ODT counters but seed a new native list
+                        // when continuing into or out of the table.
+                        self.lists.first_instance = self.doc.numbering.instances.len();
+                    }
                     self.budget.reserve(blocks, 1)?;
                     blocks.push(Block::Table(self.table(n)?));
+                    if note_table {
+                        self.lists.first_instance = self.doc.numbering.instances.len();
+                    }
                 },
                 (TEXTNS, "list") => {
                     n.consume();
-                    let mut numbering = self.list_instance(n, parent_list)?;
+                    let numbering = self.list_instance(n, parent_list, list.take().is_some())?;
                     for item in n.children().filter(Element::is_element) {
-                        if let Some(start) = item.attribute((TEXTNS, "start-value")) {
-                            if let (Some(i), Ok(start)) = (numbering.instance, start.parse::<u32>())
-                            {
-                                let definition = self.doc.numbering.instances[i].definition;
-                                let id = self.doc.numbering.instances.len();
-                                self.budget.reserve(&mut self.doc.numbering.instances, 1)?;
-                                self.charge(size_of::<(u8, u32)>())?;
-                                self.doc.numbering.instances.push(ListInstance {
-                                    definition,
-                                    start_overrides: vec![(numbering.level, start)],
-                                });
-                                self.budget.insert(&mut self.last_list, definition, id)?;
-                                if let Some(name) = n.attribute((XMLNS, "id")) {
-                                    self.budget.insert(&mut self.list_ids, name, id)?;
-                                }
-                                numbering.instance = Some(id);
-                            } else {
-                                self.loss(Category::Numbering)?;
-                            }
-                        }
-                        let num = if item.has_tag_name((TEXTNS, "list-header")) {
-                            None
-                        } else {
-                            Some(numbering)
-                        };
-                        self.block_children(item, num, blocks, main)?;
+                        let header = self.lists.header;
+                        self.lists.header |= item.has_tag_name((TEXTNS, "list-header"));
+                        self.block_children(item, Some(numbering), blocks, main)?;
+                        self.lists.header = header;
                     }
+                    self.finish_list(numbering);
+                },
+                (TEXTNS, "numbered-paragraph") => {
+                    let numbering = self.list_instance(n, None, false)?;
+                    self.block_children(n, Some(numbering), blocks, main)?;
+                    self.finish_list(numbering);
                 },
                 (TEXTNS, "section") if main => {
                     n.consume();
@@ -403,6 +486,28 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
                 (TEXTNS, name) => {
+                    // DATE updates on open. Keep a fixed date's existing
+                    // result, including any styled runs, ahead of formatting.
+                    if name == "date"
+                        && matches!(n.attribute((TEXTNS, "fixed")), Some("true" | "1"))
+                    {
+                        n.consume();
+                        self.rec.degraded(
+                            Category::Fields,
+                            self.location(),
+                            Reason::FlattenedToText,
+                        )?;
+                        if n.has_children() {
+                            self.inlines(n, &props, line)?;
+                        } else if let Some(style) = n.attribute((STYLENS, "data-style-name"))
+                            && let Some(raw) = n.attribute((TEXTNS, "date-value"))
+                            && let Some(value) = self.value_styles.date(style, raw)
+                        {
+                            line.flush(&mut self.budget)?;
+                            line.text(&value, &props, &mut self.budget)?;
+                        }
+                        continue;
+                    }
                     let quoted =
                         |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
                     let code = match name {

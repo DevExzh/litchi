@@ -829,6 +829,7 @@ fn scan_scope_with_optional_budget_and_xml_limits(
     if xml.len() > MAX_XML_BYTES {
         return Err(invalid("variable declaration XML exceeds 64 MiB"));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits_with_policy(xml_limits)?)?;
     let mut buffer = Vec::new();
     let mut stack = Vec::<Frame>::new();
@@ -855,7 +856,7 @@ fn scan_scope_with_optional_budget_and_xml_limits(
                 let namespace = namespace_uri(&resolved)?;
                 let local = decode(element.local_name().as_ref(), "element name")?;
                 reject_spoofed_declaration_name(namespace.as_deref(), &local)?;
-                let event_end = reader.buffer_position() as usize;
+                let event_end = offsets.position(reader.buffer_position())?;
                 let event_start = event_end
                     .checked_sub(element.len() + 2)
                     .ok_or_else(|| invalid("invalid XML event position"))?;
@@ -903,7 +904,7 @@ fn scan_scope_with_optional_budget_and_xml_limits(
                 let namespace = namespace_uri(&resolved)?;
                 let local = decode(element.local_name().as_ref(), "element name")?;
                 reject_spoofed_declaration_name(namespace.as_deref(), &local)?;
-                let event_end = reader.buffer_position() as usize;
+                let event_end = offsets.position(reader.buffer_position())?;
                 let event_start = event_end
                     .checked_sub(element.len() + 3)
                     .ok_or_else(|| invalid("invalid XML event position"))?;
@@ -939,7 +940,7 @@ fn scan_scope_with_optional_budget_and_xml_limits(
                 }
             },
             Event::End(_) => {
-                let event_end = reader.buffer_position() as usize;
+                let event_end = offsets.position(reader.buffer_position())?;
                 if let Some((kind, start, group_depth)) = active_group
                     && group_depth == depth
                 {

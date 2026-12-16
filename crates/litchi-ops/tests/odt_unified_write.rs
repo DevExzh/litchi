@@ -509,3 +509,83 @@ fn an_eagerly_opened_path_handle_saves_back_to_its_origin() {
     let again = litchi_ops::open_with(&path, &options).unwrap();
     assert_eq!(text(&again, "/body/p[1]"), "again");
 }
+
+fn unicode_document(packaged: bool, signature: &str, initial: &str) -> Vec<u8> {
+    use soapberry_zip::office::{StreamingArchiveLimits, StreamingArchiveWriter};
+
+    let mime = "application/vnd.oasis.opendocument.text";
+    let root = if packaged {
+        "document-content"
+    } else {
+        "document"
+    };
+    let attr = if packaged {
+        String::new()
+    } else {
+        format!(r#" office:mimetype="{mime}""#)
+    };
+    let xml = format!(
+        r#"{signature}<?xml version="1.0"?><office:{root} xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"{attr}><office:body><office:text><text:p>{initial}North<text:s text:c="3"/>Star🙂</text:p><text:p>初夏é🙂</text:p><text:p>😂後</text:p></office:text></office:body></office:{root}>"#
+    );
+    if !packaged {
+        return xml.into_bytes();
+    }
+    let mut archive = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    archive.write_stored("mimetype", mime.as_bytes()).unwrap();
+    archive.write_stored("content.xml", xml.as_bytes()).unwrap();
+    let manifest = format!(
+        r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#
+    );
+    archive
+        .write_stored("META-INF/manifest.xml", manifest.as_bytes())
+        .unwrap();
+    archive.finish_to_bytes().unwrap()
+}
+
+#[test]
+fn paragraph_and_run_queries_distinguish_a_signature_from_a_content_character() {
+    for packaged in [true, false] {
+        for signature in ["", "\u{feff}"] {
+            for initial in ["\u{feff}", "&#xFEFF;"] {
+                let bytes = unicode_document(packaged, signature, initial);
+                let file = open_bytes(bytes.clone()).unwrap();
+                assert_eq!(file.to_bytes().unwrap(), bytes);
+                let expected = "\u{feff}North   Star🙂";
+                assert_eq!(file.text().unwrap(), format!("{expected}\n初夏é🙂\n😂後"));
+                for selector in ["p", "r"] {
+                    let node = file.query(selector).unwrap().next().unwrap().unwrap();
+                    assert_eq!(node.view().text().unwrap().as_deref(), Some(expected));
+                }
+                let updated = file
+                    .set(
+                        "/body/p[2]",
+                        props! {litchi_ops::Key::wire("text")=>"漢 & 🙂"},
+                    )
+                    .unwrap();
+                let reopened = open_bytes(updated.to_bytes().unwrap()).unwrap();
+                assert_eq!(
+                    reopened.text().unwrap(),
+                    format!("{expected}\n漢 & 🙂\n😂後")
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "conversion", feature = "docx", feature = "markdown"))]
+#[test]
+fn byte_order_mark_does_not_change_markdown_or_docx_conversion() {
+    use litchi_ops::markdown::ToMarkdown;
+
+    for packaged in [true, false] {
+        let render = |signature| {
+            let file = open_bytes(unicode_document(packaged, signature, "\u{feff}")).unwrap();
+            let markdown = file.to_markdown().unwrap();
+            let docx = file.convert_to(FileFormat::Docx).unwrap().output;
+            let exported = open_bytes(docx).unwrap().text().unwrap();
+            assert!(exported.contains("Star🙂"));
+            (markdown, exported)
+        };
+        assert_eq!(render("\u{feff}"), render(""));
+    }
+}

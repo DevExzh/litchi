@@ -566,6 +566,7 @@ fn parse_models_inner_with_limits(
             "ODF XML exceeds the {MAX_XML_BYTES} XForms model limit"
         )));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -578,12 +579,12 @@ fn parse_models_inner_with_limits(
         if let Some(budget) = budget {
             budget.event(depth)?;
         }
-        let event_position = reader.buffer_position() as usize;
+        let event_position = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid XForms XML: {error}")))?;
         let namespace = resolved_namespace(&namespace)?.unwrap_or_default();
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref source) => {
                 depth = depth
@@ -915,6 +916,7 @@ fn xforms_parser_memory_plan_with_xml_limits(
         )));
     }
     let mut plan = XFormsMemoryPlan::default();
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits_with_policy(xml_limits)?)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -926,7 +928,7 @@ fn xforms_parser_memory_plan_with_xml_limits(
         if let Some(budget) = budget {
             budget.event(depth)?;
         }
-        let event_start = reader.buffer_position() as usize;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (resolved, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid XForms XML: {error}")))?;
@@ -945,7 +947,7 @@ fn xforms_parser_memory_plan_with_xml_limits(
             },
         };
         drop(resolved);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         plan.event_count = plan
             .event_count
             .checked_add(1)
@@ -1196,6 +1198,7 @@ fn parse_model(
     if let Some(budget) = budget {
         budget.check()?;
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits_with_policy(xml_limits)?)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -1211,12 +1214,12 @@ fn parse_model(
         if let Some(budget) = budget {
             budget.event(depth)?;
         }
-        let event_position = reader.buffer_position() as usize;
+        let event_position = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid XForms model XML: {error}")))?;
         let namespace = resolved_namespace(&namespace)?.unwrap_or_default();
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref source) => {
                 depth += 1;
@@ -2390,6 +2393,7 @@ fn first_tag_span(
     raw: &str,
     budget: Option<&FlatMutationBudget>,
 ) -> Result<(usize, bool, HashSet<String>)> {
+    let offsets = crate::core::private::XmlOffsets::new(raw);
     let mut reader = Reader::from_str(raw);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -2404,14 +2408,14 @@ fn first_tag_span(
         match event {
             Event::Start(source) => {
                 return Ok((
-                    reader.buffer_position() as usize,
+                    offsets.position(reader.buffer_position())?,
                     false,
                     present_namespace_names(&source, budget)?,
                 ));
             },
             Event::Empty(source) => {
                 return Ok((
-                    reader.buffer_position() as usize,
+                    offsets.position(reader.buffer_position())?,
                     true,
                     present_namespace_names(&source, budget)?,
                 ));
@@ -2482,6 +2486,7 @@ fn take_attr(attrs: &[Attribute], namespace: &str, local: &str) -> Option<String
 }
 
 fn inner_xml(raw: &str) -> Result<Option<String>> {
+    let offsets = crate::core::private::XmlOffsets::new(raw);
     let mut reader = Reader::from_str(raw);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -2489,11 +2494,11 @@ fn inner_xml(raw: &str) -> Result<Option<String>> {
     let mut depth = 0usize;
     let mut content_start = None;
     loop {
-        let before = reader.buffer_position() as usize;
+        let before = offsets.position(reader.buffer_position())?;
         let event = reader.read_event_into(&mut buffer).map_err(|error| {
             Error::InvalidFormat(format!("invalid XForms instance XML: {error}"))
         })?;
-        let after = reader.buffer_position() as usize;
+        let after = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(_) => {
                 depth = depth.checked_add(1).ok_or_else(|| {
@@ -3170,6 +3175,7 @@ fn model_spans_with_optional_budget_and_xml_limits(
             "ODF XML exceeds the {MAX_XML_BYTES} edit limit"
         )));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits_with_policy(xml_limits)?)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -3181,12 +3187,12 @@ fn model_spans_with_optional_budget_and_xml_limits(
         if let Some(budget) = budget {
             budget.event(depth)?;
         }
-        let event_position = reader.buffer_position() as usize;
+        let event_position = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid XForms XML: {error}")))?;
         let namespace = resolved_namespace(&namespace)?.unwrap_or_default();
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref source) => {
                 depth = depth
@@ -3637,6 +3643,7 @@ fn container_span_with_xml_limits(
     budget: Option<&FlatMutationBudget>,
     xml_limits: XmlStreamLimits,
 ) -> Result<Option<(usize, usize)>> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, xml_limits_with_policy(xml_limits)?)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -3648,12 +3655,12 @@ fn container_span_with_xml_limits(
         if let Some(budget) = budget {
             budget.event(depth)?;
         }
-        let event_position = reader.buffer_position() as usize;
+        let event_position = offsets.position(reader.buffer_position())?;
         let (resolved, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid ODF XML: {error}")))?;
         let resolved = resolved_namespace(&resolved)?.unwrap_or_default();
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref source) => {
                 depth = depth
