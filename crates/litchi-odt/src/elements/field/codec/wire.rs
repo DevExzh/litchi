@@ -140,11 +140,7 @@ impl MetaContentBuilder {
         } else {
             self.add_node()?;
             let text = try_copy_string(value, "ODT note-body text projection")?;
-            try_push(
-                self.current_nodes_mut(),
-                MetaFieldNode::Text(text),
-                "ODT note-body node projection",
-            )?;
+            self.push_node(MetaFieldNode::Text(text))?;
         }
         Ok(())
     }
@@ -202,11 +198,7 @@ impl MetaContentBuilder {
         let element = self.stack.pop().ok_or_else(|| {
             Error::InvalidFormat("text:meta-field content stack underflow".to_string())
         })?;
-        try_push(
-            self.current_nodes_mut(),
-            MetaFieldNode::Element(element),
-            "ODT note-body node projection",
-        )?;
+        self.push_node(MetaFieldNode::Element(element))?;
         Ok(())
     }
 
@@ -226,6 +218,23 @@ impl MetaContentBuilder {
             ));
         }
         NoteBodyContent::new(self.roots)
+    }
+
+    fn push_node(&mut self, node: MetaFieldNode) -> Result<()> {
+        let nodes = self.current_nodes_mut();
+        // Most note paragraphs have just one text run, and list items
+        // just one paragraph. These vectors live until all notes validate.
+        if nodes.is_empty() {
+            nodes.try_reserve_exact(1)
+        } else {
+            nodes.try_reserve(1)
+        }
+        .map_err(|source| Error::Allocation {
+            resource: "ODT note-body node projection",
+            source,
+        })?;
+        nodes.push(node);
+        Ok(())
     }
 
     fn current_nodes_mut(&mut self) -> &mut Vec<MetaFieldNode> {

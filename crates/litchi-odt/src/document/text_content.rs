@@ -313,6 +313,7 @@ mod tests {
             .document()
             .unwrap();
         let content = document.text_content().unwrap();
+        assert_eq!(content.placement_feature().unwrap(), None);
         let mut blocks = content.labeled_elements().unwrap().map(|(element, label)| {
             let OrderElement::Paragraph(p) = element else {
                 panic!("expected paragraph")
