@@ -263,13 +263,12 @@ pub(crate) fn eval_devsq(
     }
 
     let mut values = Vec::new();
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if let Some(n) = to_number(v) {
-                values.push(n);
-            }
-            Ok(())
-        })?;
+    if let Some(error) =
+        crate::engine::aggregate::sum::for_each_number(ctx, current_sheet, args, |n| {
+            values.push(n)
+        })?
+    {
+        return Ok(error);
     }
 
     if values.is_empty() {

@@ -397,6 +397,37 @@ fn date_and_time_text_coercion_matches_saved_excel_results() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn aggregates_distinguish_direct_numbers_from_text_cells() {
+    const BOOK: &str = "ole/xls/FormulaEvalTestData.xls";
+    assert_legacy_cache_values(
+        BOOK,
+        "misc",
+        &[("A13", "#VALUE!"), ("A14", "1"), ("A18", "0.5")],
+    );
+    assert_legacy_cache_values(BOOK, "EverythingTests", &[("H944", "-23")]);
+}
+
+#[test]
+#[cfg(feature = "xls")]
+fn statistics_use_direct_numeric_text_and_logical_values() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("I408", "0.6666666666666666"),
+            ("K928", "1.5"),
+            ("G1328", "0.7071067811865476"),
+            ("K1328", "0.5773502691896258"),
+            ("G1488", "0.5"),
+            ("K1488", "0.33333333333333337"),
+            ("G1496", "0.25"),
+            ("K1496", "0.2222222222222222"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

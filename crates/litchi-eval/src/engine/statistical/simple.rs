@@ -19,13 +19,12 @@ pub(crate) fn eval_median(
     }
 
     let mut numbers = Vec::new();
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            if let Some(n) = to_number(val) {
-                numbers.push(n);
-            }
-            Ok(())
-        })?;
+    if let Some(error) =
+        crate::engine::aggregate::sum::for_each_number(ctx, current_sheet, args, |n| {
+            numbers.push(n)
+        })?
+    {
+        return Ok(error);
     }
 
     if numbers.is_empty() {
@@ -109,7 +108,7 @@ pub(crate) fn eval_stdev_s(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance(ctx, current_sheet, args, true)? {
+    match eval_variance(ctx, current_sheet, args, true, false)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -120,7 +119,7 @@ pub(crate) fn eval_stdev_p(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance(ctx, current_sheet, args, false)? {
+    match eval_variance(ctx, current_sheet, args, false, false)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -131,7 +130,7 @@ pub(crate) fn eval_var_s(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance(ctx, current_sheet, args, true)
+    eval_variance(ctx, current_sheet, args, true, false)
 }
 
 pub(crate) fn eval_var_p(
@@ -139,7 +138,7 @@ pub(crate) fn eval_var_p(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance(ctx, current_sheet, args, false)
+    eval_variance(ctx, current_sheet, args, false, false)
 }
 
 pub(crate) fn eval_geomean(
@@ -382,7 +381,7 @@ pub(crate) fn eval_stdev_a(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance_a(ctx, current_sheet, args, true)? {
+    match eval_variance(ctx, current_sheet, args, true, true)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -393,7 +392,7 @@ pub(crate) fn eval_stdev_pa(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance_a(ctx, current_sheet, args, false)? {
+    match eval_variance(ctx, current_sheet, args, false, true)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -404,7 +403,7 @@ pub(crate) fn eval_var_a(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance_a(ctx, current_sheet, args, true)
+    eval_variance(ctx, current_sheet, args, true, true)
 }
 
 pub(crate) fn eval_var_pa(
@@ -412,49 +411,7 @@ pub(crate) fn eval_var_pa(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance_a(ctx, current_sheet, args, false)
-}
-
-fn eval_variance_a(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    args: &[Expr],
-    sample: bool,
-) -> Result<CellValue> {
-    let mut numbers = Vec::new();
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            match val {
-                CellValue::Empty => {}, // Skip empty cells
-                CellValue::Bool(b) => numbers.push(if *b { 1.0 } else { 0.0 }),
-                CellValue::String(_) => numbers.push(0.0),
-                CellValue::Error(_) => {
-                    return Err(SheetError::refused(
-                        RefusalKind::InvalidValue,
-                        "evaluate",
-                        "an argument is an error value",
-                    ));
-                },
-                _ => {
-                    if let Some(n) = to_number(val) {
-                        numbers.push(n);
-                    }
-                },
-            }
-            Ok(())
-        })?;
-    }
-
-    let n = numbers.len();
-    if n == 0 || (sample && n < 2) {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
-    }
-
-    let mean = numbers.iter().sum::<f64>() / n as f64;
-    let sum_sq_diff: f64 = numbers.iter().map(|&x| (x - mean).powi(2)).sum();
-
-    let divisor = if sample { (n - 1) as f64 } else { n as f64 };
-    Ok(CellValue::Float(sum_sq_diff / divisor))
+    eval_variance(ctx, current_sheet, args, false, true)
 }
 
 fn eval_variance(
@@ -462,15 +419,17 @@ fn eval_variance(
     current_sheet: &str,
     args: &[Expr],
     sample: bool,
+    include_text_and_logical: bool,
 ) -> Result<CellValue> {
     let mut numbers = Vec::new();
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            if let Some(n) = to_number(val) {
-                numbers.push(n);
-            }
-            Ok(())
-        })?;
+    if let Some(error) = crate::engine::aggregate::sum::aggregate_numbers(
+        ctx,
+        current_sheet,
+        args,
+        include_text_and_logical,
+        |n| numbers.push(n),
+    )? {
+        return Ok(error);
     }
 
     let n = numbers.len();
@@ -854,6 +813,32 @@ mod tests {
             Expr::Literal(CellValue::Int(n as i64))
         } else {
             Expr::Literal(CellValue::Float(n))
+        }
+    }
+
+    #[test]
+    fn statistics_distinguish_direct_and_referenced_values() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::String("4".into()));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Bool(true));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Error("#NUM!".into()));
+        for (formula, expected) in [
+            (r#"MEDIAN(TRUE,2,A1:A2)"#, CellValue::Float(1.5)),
+            (r#"DEVSQ("1","2",A1:A2)"#, CellValue::Float(0.5)),
+            (r#"VARP("1","2",A1:A2)"#, CellValue::Float(0.25)),
+            (r#"VARPA("1","2",A1:A2)"#, CellValue::Float(0.5)),
+            ("VAR(TRUE,FALSE)", CellValue::Float(0.5)),
+            ("STDEV(A1:A2)", CellValue::Error("#DIV/0!".into())),
+            ("STDEV(A1:A3)", CellValue::Error("#NUM!".into())),
+            ("STDEVA(A1:A3)", CellValue::Error("#NUM!".into())),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
         }
     }
 

@@ -10,6 +10,19 @@ pub(crate) fn for_each_number(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
     args: &[Expr],
+    visit: impl FnMut(f64),
+) -> Result<Option<CellValue>> {
+    aggregate_numbers(ctx, current_sheet, args, false, visit)
+}
+
+/// The A variants count referenced text as zero and referenced logical
+/// values as one or zero. A quoted number supplied directly is still a
+/// number, and an unparseable direct argument still yields #VALUE!.
+pub(crate) fn aggregate_numbers(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    include_text_and_logical: bool,
     mut visit: impl FnMut(f64),
 ) -> Result<Option<CellValue>> {
     for arg in args {
@@ -17,9 +30,19 @@ pub(crate) fn for_each_number(
         let mut error = None;
         for_each_value_in_expr(ctx, current_sheet, arg, |v| {
             if error.is_none() {
-                match v {
-                    CellValue::Error(_) => error = Some(v.clone()),
-                    CellValue::Bool(value) if direct => visit(f64::from(*value)),
+                let mut value = v;
+                while let CellValue::Formula {
+                    cached_value: Some(inner),
+                    ..
+                } = value
+                {
+                    value = inner;
+                }
+                match value {
+                    CellValue::Error(_) => error = Some(value.clone()),
+                    CellValue::Bool(value) if direct || include_text_and_logical => {
+                        visit(f64::from(*value))
+                    },
                     CellValue::String(value) if direct => {
                         let text = value.trim();
                         let (value, divisor) = text
@@ -33,8 +56,9 @@ pub(crate) fn for_each_number(
                             error = Some(CellValue::Error("#VALUE!".to_owned()));
                         }
                     },
+                    CellValue::String(_) if include_text_and_logical => visit(0.0),
                     _ => {
-                        if let Some(value) = to_number(v) {
+                        if let Some(value) = to_number(value) {
                             visit(value);
                         }
                     },
