@@ -665,7 +665,6 @@ impl<'a> ListStyles<'a> {
     // that can quote a start tag, index the lists by name and decode only
     // the levels visited by the body. Otherwise use the scoped XML reader.
     fn index_definitions(&mut self, xml: &'a str) -> bool {
-        let xml = crate::elements::xml::parsing_view(xml);
         use memchr::memmem::{find, find_iter};
         use quick_xml::name::QName;
         let mut root = NsReader::from_str(xml);
@@ -697,7 +696,11 @@ impl<'a> ListStyles<'a> {
                 _ => return false,
             }
         }
-        let rest = &xml[root.buffer_position() as usize..];
+        let Ok(start) = crate::core::private::XmlOffsets::new(xml).position(root.buffer_position())
+        else {
+            return false;
+        };
+        let rest = &xml[start..];
         let part = find(rest.as_bytes(), b"<office:body").map_or(rest, |end| &rest[..end]);
         if !is_bound(
             &root.resolver().resolve_element(QName(b"text:list-style")).0,
@@ -744,7 +747,8 @@ impl<'a> ListStyles<'a> {
                 if offset < end || self.styles.len() >= crate::list_style::MAX_STYLES {
                     continue;
                 }
-                let mut reader = quick_xml::Reader::from_str(&part[offset..]);
+                let source = &part[offset..];
+                let mut reader = quick_xml::Reader::from_str(source);
                 let (e, empty) = match reader.read_event() {
                     Ok(Event::Start(e)) => (e, false),
                     Ok(Event::Empty(e)) => (e, true),
@@ -753,8 +757,13 @@ impl<'a> ListStyles<'a> {
                 if e.name().as_ref() != &tag.as_bytes()[1..] {
                     continue;
                 }
-                let body = offset + reader.buffer_position() as usize;
-                let tail = &part[body..];
+                let Ok(end_tag) = crate::core::private::XmlOffsets::new(source)
+                    .position(reader.buffer_position())
+                else {
+                    return false;
+                };
+                let body = offset + end_tag;
+                let tail = &source[end_tag..];
                 let len = if empty {
                     0
                 } else if let Some(len) = closing.find_iter(tail.as_bytes()).find(|&at| {

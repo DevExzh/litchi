@@ -249,16 +249,16 @@ fn has_unambiguous_link(xml: &str) -> bool {
 }
 
 fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
-    let content = crate::elements::xml::parsing_view(content);
     if find(content.as_bytes(), b"annotation").is_none() {
         return Ok(Cow::Borrowed(content));
     }
+    let offsets = crate::core::private::XmlOffsets::new(content);
     let mut reader = NsReader::from_str(content);
     let mut output = String::new();
     let mut copied = 0;
     let xml_error = |error| Error::InvalidFormat(format!("invalid ODT annotation XML: {error}"));
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = offsets.position(reader.buffer_position())?;
         let (ns, event) = reader.read_resolved_event().map_err(xml_error)?;
         match event {
             Event::Eof => break,
@@ -277,8 +277,12 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
                         }
                     })?;
                 }
-                output.push_str(&content[copied..start]);
-                copied = reader.buffer_position() as usize;
+                output.push_str(
+                    content.get(copied..start).ok_or_else(|| {
+                        Error::InvalidFormat("invalid ODT annotation range".into())
+                    })?,
+                );
+                copied = offsets.position(reader.buffer_position())?;
             },
             _ => {},
         }
@@ -286,7 +290,11 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
     if copied == 0 {
         Ok(Cow::Borrowed(content))
     } else {
-        output.push_str(&content[copied..]);
+        output.push_str(
+            content
+                .get(copied..)
+                .ok_or_else(|| Error::InvalidFormat("invalid ODT annotation suffix".into()))?,
+        );
         Ok(Cow::Owned(output))
     }
 }

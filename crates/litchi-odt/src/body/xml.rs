@@ -8,13 +8,6 @@ use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
 
-/// A body index is applied to the original XML bytes, including any BOM.
-/// Measure the consumed prefix using the unconsumed slice of those bytes.
-pub(super) fn position(xml: &str, reader: &quick_xml::Reader<&[u8]>) -> Result<u32> {
-    u32::try_from(xml.len() - reader.get_ref().len())
-        .map_err(|_| Error::InvalidFormat("ODT XML offset overflow".into()))
-}
-
 /// The OpenDocument namespaces the body index distinguishes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ns {

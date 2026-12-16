@@ -449,11 +449,16 @@ impl ValueStyles {
 // spans. Preserve every other child, especially explicit space controls.
 // Local namespace declarations take the conservative path as well.
 fn empty_cell(reader: &NsReader<&[u8]>, rest: &str) -> Option<usize> {
+    let offsets = crate::core::private::XmlOffsets::new(rest);
+    // This is the inside of a cell. A leading U+FEFF is real content.
+    if offsets.start() != 0 {
+        return None;
+    }
     let mut r = quick_xml::Reader::from_str(rest);
     let mut depth = 0usize;
     let mut paragraph = false;
     loop {
-        let at = r.buffer_position() as usize;
+        let at = offsets.position(r.buffer_position()).ok()?;
         if depth == 0 && rest[at..].starts_with("</") {
             return Some(at);
         }
@@ -498,11 +503,11 @@ fn empty_cell(reader: &NsReader<&[u8]>, rest: &str) -> Option<usize> {
 /// Supply only missing displays. A nonempty field or cell can contain an
 /// intentional cached result or rich content, which always wins.
 pub(crate) fn display_source<'a>(xml: &'a str, styles: Option<&str>) -> Cow<'a, str> {
-    let xml = crate::elements::xml::parsing_view(xml);
     let catalog = ValueStyles::for_display(xml, styles);
     if catalog.formats.is_empty() {
         return Cow::Borrowed(xml);
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut r = NsReader::from_str(xml);
     let mut output = String::new();
     let mut copied = 0;
@@ -519,7 +524,9 @@ pub(crate) fn display_source<'a>(xml: &'a str, styles: Option<&str>) -> Cow<'a, 
             b"date" if is_bound(&ns, TEXT_NAMESPACE) => false,
             _ => continue,
         };
-        let at = r.buffer_position() as usize;
+        let Ok(at) = offsets.position(r.buffer_position()) else {
+            return Cow::Borrowed(xml);
+        };
         let rest = &xml[at..];
         let Some(value) = catalog.display(&r, &e, cell) else {
             continue;
@@ -533,8 +540,11 @@ pub(crate) fn display_source<'a>(xml: &'a str, styles: Option<&str>) -> Cow<'a, 
         };
         // Format tokens emit only digits, sign and validated separators.
         // Keep generated text in an ordinary block for every consumer.
-        let start = if empty { at - 2 } else { at };
-        output.push_str(&xml[copied..start]);
+        let start = if empty { at.saturating_sub(2) } else { at };
+        let Some(before) = xml.get(copied..start) else {
+            return Cow::Borrowed(xml);
+        };
+        output.push_str(before);
         if empty {
             output.push('>');
         }

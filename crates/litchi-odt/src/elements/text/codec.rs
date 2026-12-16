@@ -29,7 +29,7 @@ const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1
 /// and callers that provide an `office:text` fragment keep their existing
 /// source unchanged.
 fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
-    let xml = crate::elements::xml::parsing_view(xml);
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut depth = 0usize;
     let mut body_depth = None;
@@ -41,7 +41,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
     let mut text_end = None;
 
     loop {
-        let event_start = reader.buffer_position();
+        let event_start = offsets.position(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODF text XML: {error}")))?;
@@ -104,7 +104,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
                         && body.ends_with("</office:text>")
                     {
                         text_start = Some(event_start);
-                        text_end = Some(body.len() as u64);
+                        text_end = Some(body.len());
                         break;
                     }
                     // The block decoder resolves namespaces inside the body.
@@ -115,7 +115,7 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
                     depth -= 1;
                     if !root_is_text {
                         text_start = Some(event_start);
-                        text_end = Some(reader.buffer_position());
+                        text_end = Some(offsets.position(reader.buffer_position())?);
                     }
                 }
             },
@@ -136,10 +136,6 @@ fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
     let (Some(start), Some(end)) = (text_start, text_end) else {
         return Ok(Cow::Borrowed(xml));
     };
-    let start = usize::try_from(start)
-        .map_err(|_| Error::InvalidFormat("flat ODT body text start overflows usize".into()))?;
-    let end = usize::try_from(end)
-        .map_err(|_| Error::InvalidFormat("flat ODT body text end overflows usize".into()))?;
     let fragment = xml
         .get(start..end)
         .ok_or_else(|| Error::InvalidFormat("flat ODT body text range is invalid UTF-8".into()))?;

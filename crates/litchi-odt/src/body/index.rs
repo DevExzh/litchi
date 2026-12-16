@@ -126,13 +126,14 @@ fn xml_error(error: impl std::fmt::Display) -> Error {
 
 impl Builder<'_> {
     fn run(&mut self) -> Result<()> {
-        let mut reader = Reader::from_str(crate::elements::xml::parsing_view(self.xml));
+        let offsets = crate::core::private::XmlOffsets::new(self.xml);
+        let mut reader = Reader::from_str(self.xml);
         reader.config_mut().trim_text(false);
         reader.config_mut().expand_empty_elements = false;
         loop {
-            let start = super::xml::position(self.xml, &reader)?;
+            let start = offsets.position_u32(reader.buffer_position())?;
             let event = reader.read_event().map_err(xml_error)?;
-            let end = super::xml::position(self.xml, &reader)?;
+            let end = offsets.position_u32(reader.buffer_position())?;
             match event {
                 Event::Start(tag) => {
                     if self.stack.len() >= MAX_DEPTH {
@@ -456,17 +457,18 @@ fn excluded(ns: Ns, local: &[u8]) -> bool {
 
 /// Index the `style:style` declarations of `office:styles` in `styles.xml`.
 fn common_styles(xml: &str, prefixes: &Prefixes, out: &mut Vec<StyleData>) -> Result<()> {
-    let mut reader = Reader::from_str(crate::elements::xml::parsing_view(xml));
+    let offsets = crate::core::private::XmlOffsets::new(xml);
+    let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
     let mut in_styles = false;
     let mut current: Option<usize> = None;
     loop {
-        let start = super::xml::position(xml, &reader)?;
+        let start = offsets.position_u32(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT styles.xml: {error}")))?;
-        let end = super::xml::position(xml, &reader)?;
+        let end = offsets.position_u32(reader.buffer_position())?;
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let empty = matches!(xml.as_bytes().get(end as usize - 2), Some(b'/'));
