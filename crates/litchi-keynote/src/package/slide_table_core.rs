@@ -6397,6 +6397,19 @@ fn decode_info(
     }
     .map_err(|_| Error::Codec)?;
     let view = WireView::parse(payload, limits).map_err(|_| Error::Wire)?;
+    // The table-info codec validates the selected parent but only
+    // projects the model identifier. Check locality on the model edge too.
+    if usage == SlideMetadata::Discovery {
+        let model = view
+            .fields()
+            .find(|f| f.number() == TABLE_MODEL_FIELD)
+            .ok_or(Error::InvalidSource)?;
+        let id = super::drawable_projection::local_reference(model.payload(), limits)
+            .map_err(|_| Error::InvalidSource)?;
+        if id != snapshot.table_model().identifier().get() {
+            return Err(Error::InvalidSource);
+        }
+    }
     budget.fields(view.fields().count())?;
     budget.work(payload.len())?;
     Ok(snapshot)
@@ -6500,11 +6513,11 @@ fn validate_model_storage(
     routes
         .try_reserve_exact(route_count)
         .map_err(|_| Error::Allocation(route_count))?;
-    let mut seen = HashSet::new();
+    let mut seen = HashMap::new();
     seen.try_reserve(route_count)
         .map_err(|_| Error::Allocation(route_count))?;
     let mut push_route = |identifier: u64, kind: StorageRouteKind| -> Result<()> {
-        if identifier == 0 || !seen.insert(identifier) {
+        if identifier == 0 || seen.insert(identifier, kind).is_some() {
             return Err(Error::UnsupportedDependency);
         }
         let location = locate_object(package, identifier)?;
@@ -6574,7 +6587,7 @@ fn validate_model_storage(
         package,
         model_identifier,
         model_message_index,
-        &routes,
+        &seen,
         budget,
     )?;
     Ok(routes)
@@ -6584,7 +6597,7 @@ fn validate_model_storage_metadata(
     package: &Package,
     model_identifier: u64,
     model_message_index: usize,
-    routes: &[StorageRoute],
+    routes: &HashMap<u64, StorageRouteKind>,
     budget: &mut Budget,
 ) -> Result<()> {
     let model = object_at(package, &locate_object(package, model_identifier)?)?;
@@ -6626,8 +6639,8 @@ fn validate_model_storage_metadata(
             return Err(Error::UnsupportedDependency);
         }
     }
-    for route in routes {
-        if !aggregate_references.contains(&route.location.identifier) {
+    for identifier in routes.keys() {
+        if !aggregate_references.contains(identifier) {
             return Err(Error::UnsupportedDependency);
         }
     }
@@ -6635,10 +6648,7 @@ fn validate_model_storage_metadata(
     // focused edits. Prove that every such aggregate edge resolves to one
     // physical object so an opaque/dangling dependency cannot hide there.
     for identifier in &info.object_references {
-        if routes
-            .iter()
-            .all(|route| route.location.identifier != *identifier)
-        {
+        if !routes.contains_key(identifier) {
             locate_object(package, *identifier)?;
         }
     }
@@ -6668,9 +6678,9 @@ fn validate_model_storage_metadata(
             return Err(Error::UnsupportedDependency);
         }
         let mut selected_route = None;
-        for route in routes {
-            if field.object_references.contains(&route.location.identifier)
-                && selected_route.replace(route).is_some()
+        for id in &field.object_references {
+            if let Some(kind) = routes.get(id)
+                && selected_route.replace(kind).is_some()
             {
                 return Err(Error::UnsupportedDependency);
             }
@@ -6688,17 +6698,13 @@ fn validate_model_storage_metadata(
             return Err(Error::UnsupportedDependency);
         };
         if !is_message_reference_field(field)
-            || field.path.as_slice() != route.kind.path()
+            || field.path.as_slice() != route.path()
             || !seen_fields.insert(*identifier)
         {
             return Err(Error::UnsupportedDependency);
         }
     }
-    if !seen_fields.is_empty()
-        && routes
-            .iter()
-            .any(|route| !seen_fields.contains(&route.location.identifier))
-    {
+    if !seen_fields.is_empty() && routes.keys().any(|id| !seen_fields.contains(id)) {
         return Err(Error::UnsupportedDependency);
     }
     Ok(())

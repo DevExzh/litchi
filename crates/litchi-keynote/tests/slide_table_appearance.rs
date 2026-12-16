@@ -1784,6 +1784,8 @@ fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> Tes
     let bytes = rewrite_object_message(&slide, MODEL_MEMBER, 2_653_181, |message| {
         let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
         info.super_.parent.as_mut().unwrap().deprecated_is_external = Some(false);
+        info.table_model.deprecated_type = Some(6001);
+        info.table_model.deprecated_is_external = Some(false);
         message.data = info.encode_to_vec();
         Ok(())
     })?;
@@ -1796,6 +1798,21 @@ fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> Tes
             .edit_slide_table_name(0usize, TableSelector::index(0))
             .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn external_table_model_cannot_resolve_to_an_unrelated_local_object() -> TestResult {
+    let bytes = rewrite_object_message(NATIVE_CELLS, MODEL_MEMBER, 2_653_181, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.table_model.deprecated_is_external = Some(true);
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&bytes)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
     Ok(())
 }
 

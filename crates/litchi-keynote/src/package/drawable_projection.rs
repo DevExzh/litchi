@@ -1,12 +1,11 @@
 //! Read-only Keynote drawable references and ownership.
 
+use std::collections::{HashMap, HashSet};
+
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     wire::{RawWireFields, RawWireLimits, WireView},
 };
-
-use std::collections::{HashMap, HashSet};
-
 use litchi_iwa_core::{ArchiveObject, FieldType, MessageInfo};
 
 use super::{
@@ -83,7 +82,10 @@ impl<'a> Drawables<'a> {
                 .try_reserve(order.len())
                 .map_err(|_| allocation(order.len()))?;
             ordered.extend(order);
-            let mut require_aggregate = declared;
+            if declared {
+                validate_aggregate(info, &owned, budget, path)?;
+            }
+            let mut require_aggregate = false;
             let mut pending = Vec::new();
             pending
                 .try_reserve(owned.len())
@@ -92,7 +94,7 @@ impl<'a> Drawables<'a> {
             while let Some((parent, child)) = pending.pop() {
                 // An identity has only one owner. This also stops cycles and
                 // cross-group duplicates before re-inspecting any payload.
-                if graph.objects.contains_key(&child) {
+                if child == id || graph.objects.contains_key(&child) {
                     return Err(invalid());
                 }
                 let object = package.required_object(child, "Keynote drawable")?;
@@ -128,7 +130,7 @@ impl<'a> Drawables<'a> {
             // A slide's aggregate can also record other uses of the same
             // media (for example shared posters). Prove exact aggregate
             // ownership for the declared lists and the table/group graph.
-            if require_aggregate {
+            if require_aggregate && !declared {
                 validate_aggregate(info, &owned, budget, path)?;
             }
             graph.slides.try_reserve(1).map_err(|_| allocation(1))?;
@@ -152,6 +154,12 @@ impl<'a> Drawables<'a> {
 
     pub(super) fn get(&self, id: u64) -> ReadResult<&Drawable<'a>> {
         self.objects.get(&id).ok_or_else(invalid)
+    }
+
+    // Template placeholders can be addressed by role alone. Reuse the
+    // classification when the same object also appears in the owned list.
+    pub(super) fn placeholder(&self, id: u64) -> Option<&Drawable<'a>> {
+        self.objects.get(&id)
     }
 }
 
@@ -332,8 +340,8 @@ pub(super) fn local_reference(source: &[u8], limits: WireLimits) -> litchi_iwa_c
     )?;
     let mut fields = RawWireFields::new(source, raw);
     let mut id = None;
-    let mut kind = None;
-    let mut external = None;
+    let mut saw_kind = false;
+    let mut saw_external = false;
     while let Some(field) = fields.next()? {
         if !matches!(field.number(), 1..=3) {
             continue;
@@ -344,12 +352,10 @@ pub(super) fn local_reference(source: &[u8], limits: WireLimits) -> litchi_iwa_c
         let (value, _) = decode_varint_from_bytes(field.payload()).map_err(|_| invalid())?;
         match field.number() {
             1 if id.is_none() && value != 0 => id = Some(value),
-            2 if kind.is_none()
-                && (value <= i32::MAX as u64 || value >= i32::MIN as i64 as u64) =>
-            {
-                kind = Some(value)
+            2 if !saw_kind && (value <= i32::MAX as u64 || value >= i32::MIN as i64 as u64) => {
+                saw_kind = true
             },
-            3 if external.is_none() && value == 0 => external = Some(false),
+            3 if !saw_external && value == 0 => saw_external = true,
             _ => return Err(invalid()),
         }
     }

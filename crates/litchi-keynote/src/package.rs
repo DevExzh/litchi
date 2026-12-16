@@ -1528,15 +1528,23 @@ impl Package {
             .slide_number_placeholder()
             .map(|reference| reference.identifier().get());
         if let Some(identifier) = title
-            && let Some(storage) =
-                self.placeholder_storage(identifier, budget, SemanticPath::SlideTitle { index })?
+            && let Some(storage) = self.placeholder_storage(
+                identifier,
+                drawables,
+                budget,
+                SemanticPath::SlideTitle { index },
+            )?
             && !storage.is_empty()
         {
             builder.set_title(Some(storage.into_text()));
         }
         if let Some(identifier) = body
-            && let Some(storage) =
-                self.placeholder_storage(identifier, budget, SemanticPath::SlideBody { index })?
+            && let Some(storage) = self.placeholder_storage(
+                identifier,
+                drawables,
+                budget,
+                SemanticPath::SlideBody { index },
+            )?
             && !storage.is_empty()
         {
             builder.push_text_storage(storage);
@@ -1647,9 +1655,13 @@ impl Package {
     fn placeholder_storage(
         &self,
         identifier: u64,
+        drawables: &Drawables<'_>,
         budget: &mut SemanticBudget,
         path: SemanticPath,
     ) -> ReadResult<Option<Storage>> {
+        if let Some(kind) = drawables.placeholder(identifier) {
+            return self.drawable_storage(kind, true, budget, path);
+        }
         let drawable = self.required_object(identifier, "Keynote drawable")?;
         let placeholder = optional_unique_payload(
             &drawable.messages,
