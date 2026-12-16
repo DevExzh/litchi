@@ -264,6 +264,34 @@ fn assert_legacy_cache_values(fixture: &str, sheet: &str, cells: &[(&str, &str)]
 
 #[test]
 #[cfg(feature = "xls")]
+fn text_functions_apply_excel_position_and_error_rules() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("J492", "#VALUE!"),
+            ("K492", "TRUE"),
+            ("L492", "TRUE"),
+            ("E856", "a stri"),
+            ("J856", "#VALUE!"),
+            ("K856", "a"),
+            ("E932", "ospa"),
+            ("D1176", "AxxEFG"),
+            ("E1176", "xxxBCDEF"),
+            ("F1176", "ABx"),
+            ("H1176", "#VALUE!"),
+            ("I1176", "#NAME?"),
+            ("J1208", "#VALUE!"),
+            ("K1208", "g"),
+            ("P1352", "testblankmatch"),
+            ("V1352", "#VALUE!"),
+            ("W1352", "#VALUE!"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(feature = "xls")]
 fn scalar_math_coerces_and_intersects_like_excel() {
     assert_legacy_cache_values(
         "ole/xls/FormulaEvalTestData.xls",

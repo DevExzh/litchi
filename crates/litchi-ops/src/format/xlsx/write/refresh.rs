@@ -136,7 +136,8 @@ fn scalar_inputs(expression: &litchi_eval::parser::Expr) -> bool {
             },
             Expr::FunctionCall { name, args } => match name.as_str() {
                 "IF" | "IFERROR" | "ATAN2" | "DATE" | "LEN" | "PMT" | "IPMT" | "PPMT" | "NPER"
-                | "SQRT" | "ACOS" | "LN" | "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "TRUNC" => {
+                | "SQRT" | "ACOS" | "LN" | "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "TRUNC" | "LEFT"
+                | "RIGHT" | "MID" | "REPLACE" | "SUBSTITUTE" | "EXACT" | "REPT" => {
                     pending.extend(args)
                 },
                 "MIRR" => match args.as_slice() {

@@ -797,6 +797,54 @@ fn numbers_scalar_functions_in_arrays_can_refresh_individually() {
 }
 
 #[test]
+fn text_formulas_keep_long_counts_bounded_and_errors_typed() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    for (formula, expected) in [
+        (r#"LEFT("Café北京🪴","5")"#, "Café北"),
+        (r#"RIGHT("Café北京🪴",TRUE)"#, "🪴"),
+        (r#"REPLACE("abc",9,1,"!")"#, "abc!"),
+        (r#"REPLACE(B99,1,1,"x")"#, "x"),
+        (r#"SUBSTITUTE("Café北京🪴","北京","Tokyo")"#, "CaféTokyo🪴"),
+        (
+            r#"IFERROR(SUBSTITUTE(REPT("z",32767),"z","zz"),"limit")"#,
+            "limit",
+        ),
+        (r#"MID("abc",2,1e100)"#, "bc"),
+        (r#"REPLACE("abc",2,1e100,"X")"#, "aX"),
+        (r#"REPLACE("abc",4,0,"!")"#, "abc!"),
+        (r#"REPLACE("",1,1,"Z")"#, "Z"),
+        (r#"SUBSTITUTE("abc","","!")"#, "abc"),
+        (r#"IFERROR(LEFT(1/0,2),"caught")"#, "caught"),
+        (r#"IFERROR(REPLACE("abc",0,1,"X"),"caught")"#, "caught"),
+        (r##"IFERROR(EXACT(1/0,"#DIV/0!"),"caught")"##, "caught"),
+        (r#"IFERROR(REPT("z",-1),"caught")"#, "caught"),
+    ] {
+        for start in ["<f>", r#"<f t="array" ref="D2">"#] {
+            let bytes = xml_derivative(&source, name, |xml| {
+                xml.replace("<f>B2*C2</f><v>3.75</v>", &format!("{start}{formula}</f>"))
+            });
+            let file = litchi_ops::open_bytes(bytes).unwrap();
+            let options = Options::new().write_cache(true);
+            let committed = file.refresh(&options).unwrap();
+            assert_eq!(
+                committed.value().fields()[0].status(),
+                Status::Refreshed,
+                "{formula}"
+            );
+            let reopened = litchi_ops::open_bytes(committed.file().to_bytes().unwrap()).unwrap();
+            let cell = reopened.get("/Sheet1/D2").unwrap();
+            assert_eq!(
+                cell.view().text().unwrap().as_deref(),
+                Some(expected),
+                "{formula}"
+            );
+            assert!(reopened.refresh(&options).unwrap().patch().is_noop());
+        }
+    }
+}
+
+#[test]
 fn xlsx_text_formula_caches_protect_literal_escapes_and_carriage_returns() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");

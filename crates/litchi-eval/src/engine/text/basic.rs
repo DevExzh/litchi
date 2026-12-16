@@ -5,7 +5,9 @@ use crate::engine::{
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::helpers::{to_non_negative_int, to_positive_int};
+use super::helpers::{text_inputs, to_non_negative_int, to_positive_int};
+
+const MAX_TEXT: usize = 32_767;
 
 pub(crate) fn eval_len(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() != 1 {
@@ -237,31 +239,19 @@ pub(crate) fn eval_rept(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
             "REPT expects 2 arguments (text, number_times)".to_string(),
         ));
     }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&text);
-    let times_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let times = match to_non_negative_int(&times_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "REPT number_times must be a non-negative integer".to_string(),
-            ));
-        },
-    };
-    const MAX_REPT_RESULT: usize = 32_767;
-    if s.is_empty() || times == 0 {
-        return Ok(CellValue::String(String::new()));
-    }
-    if s.chars().count().saturating_mul(times) > MAX_REPT_RESULT {
-        return Ok(CellValue::Error(
-            "REPT result exceeds maximum length of 32767 characters".to_string(),
-        ));
-    }
-    let mut out = String::with_capacity(s.len().saturating_mul(times));
-    for _ in 0..times {
-        out.push_str(&s);
-    }
-    Ok(CellValue::String(out))
+    text_inputs(ctx, current_sheet, args, |[text, count]| {
+        let Some(times) = to_non_negative_int(&count) else {
+            return CellValue::Error("#VALUE!".into());
+        };
+        let text = to_text(&text);
+        if text.is_empty() || times == 0 {
+            return CellValue::String(String::new());
+        }
+        if text.chars().count().saturating_mul(times) > MAX_TEXT {
+            return CellValue::Error("#VALUE!".into());
+        }
+        CellValue::String(text.repeat(times))
+    })
 }
 
 pub(crate) fn eval_exact(
@@ -274,9 +264,9 @@ pub(crate) fn eval_exact(
             "EXACT expects 2 arguments (text1, text2)".to_string(),
         ));
     }
-    let left = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let right = evaluate_expression(ctx, current_sheet, &args[1])?;
-    Ok(CellValue::Bool(to_text(&left) == to_text(&right)))
+    text_inputs(ctx, current_sheet, args, |[left, right]| {
+        CellValue::Bool(to_text(&left) == to_text(&right))
+    })
 }
 
 pub(crate) fn eval_phonetic(
@@ -416,47 +406,40 @@ pub(crate) fn eval_substitute(
                 .to_string(),
         ));
     }
-    let text_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let text = to_text(&text_val);
-    let old_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let old_text = to_text(&old_val);
-    if old_text.is_empty() {
-        return Ok(CellValue::Error(
-            "SUBSTITUTE old_text must not be empty".to_string(),
-        ));
-    }
-    let new_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-    let new_text = to_text(&new_val);
-    if args.len() == 4 {
-        let instance_val = evaluate_expression(ctx, current_sheet, &args[3])?;
-        let instance = match to_positive_int(&instance_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(
-                    "SUBSTITUTE instance_num must be a positive integer".to_string(),
-                ));
-            },
+    text_inputs(ctx, current_sheet, args, |[text, old, new, instance]| {
+        let instance = if args.len() == 4 {
+            let Some(n) = to_positive_int(&instance) else {
+                return CellValue::Error("#VALUE!".into());
+            };
+            Some(n)
+        } else {
+            None
         };
-        let mut occurrence = 0;
-        let mut index = 0;
-        while let Some(pos) = text[index..].find(&old_text) {
-            let absolute = index + pos;
-            occurrence += 1;
-            if occurrence == instance {
-                let mut result = String::with_capacity(
-                    text.len() + new_text.len().saturating_sub(old_text.len()),
-                );
-                result.push_str(&text[..absolute]);
-                result.push_str(&new_text);
-                result.push_str(&text[absolute + old_text.len()..]);
-                return Ok(CellValue::String(result));
-            }
-            index = absolute + old_text.len();
+        let mut text = to_text(&text);
+        let old = to_text(&old);
+        if old.is_empty() {
+            return CellValue::String(text);
         }
-        Ok(CellValue::String(text))
-    } else {
-        Ok(CellValue::String(text.replace(&old_text, &new_text)))
-    }
+        let new = to_text(&new);
+        if let Some(instance) = instance {
+            if let Some((start, _)) = text.match_indices(&old).nth(instance - 1) {
+                text.replace_range(start..start + old.len(), &new);
+            }
+        } else {
+            // Count before allocating. Replacing every occurrence with
+            // another long string can otherwise multiply two cell lengths.
+            let matches = text.matches(&old).count();
+            let retained = text.chars().count() - matches * old.chars().count();
+            if retained.saturating_add(matches.saturating_mul(new.chars().count())) > MAX_TEXT {
+                return CellValue::Error("#VALUE!".into());
+            }
+            text = text.replace(&old, &new);
+        }
+        if text.chars().count() > MAX_TEXT {
+            return CellValue::Error("#VALUE!".into());
+        }
+        CellValue::String(text)
+    })
 }
 
 #[cfg(test)]
@@ -622,10 +605,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![str_expr("ab"), num_expr(-1.0)];
         let result = eval_rept(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("non-negative")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 
     #[test]
@@ -699,10 +679,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![str_expr("hello"), str_expr(""), str_expr("x")];
         let result = eval_substitute(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("must not be empty")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::String("hello".into()));
     }
 
     #[test]

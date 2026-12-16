@@ -5,36 +5,31 @@ use litchi_core::sheet::{CellValue, Result};
 use super::helpers::{
     char_index_from_dbcs_byte, dbcs_byte_prefixes, replace_bytes_segment, replace_chars_segment,
     take_left, take_left_bytes, take_mid, take_mid_bytes, take_right, take_right_bytes,
-    to_non_negative_int, to_positive_int,
+    text_inputs, to_non_negative_int, to_positive_int,
 };
 
 pub(crate) fn eval_char(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() != 1 {
         return Ok(CellValue::Error("CHAR expects 1 argument".to_string()));
     }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let code = match to_positive_int(&value) {
-        Some(n) if n <= 255 => n as u8,
-        _ => {
-            return Ok(CellValue::Error(
-                "CHAR code must be an integer between 1 and 255".to_string(),
-            ));
-        },
-    };
-    Ok(CellValue::String((code as char).to_string()))
+    text_inputs(ctx, current_sheet, args, |[value]| {
+        match to_positive_int(&value) {
+            Some(n) if n <= 255 => CellValue::String((n as u8 as char).to_string()),
+            _ => CellValue::Error("#VALUE!".into()),
+        }
+    })
 }
 
 pub(crate) fn eval_code(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() != 1 {
         return Ok(CellValue::Error("CODE expects 1 argument".to_string()));
     }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let text = to_text(&value);
-    if let Some(ch) = text.chars().next() {
-        Ok(CellValue::Int(ch as u32 as i64))
-    } else {
-        Ok(CellValue::Error("CODE text must not be empty".to_string()))
-    }
+    text_inputs(ctx, current_sheet, args, |[value]| {
+        match to_text(&value).chars().next() {
+            Some(ch) => CellValue::Int(ch as i64),
+            None => CellValue::Error("#VALUE!".into()),
+        }
+    })
 }
 
 pub(crate) fn eval_clean(
@@ -45,41 +40,37 @@ pub(crate) fn eval_clean(
     if args.len() != 1 {
         return Ok(CellValue::Error("CLEAN expects 1 argument".to_string()));
     }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let text = to_text(&value);
-    let cleaned: String = text
-        .chars()
-        .filter(|c| {
-            let code = *c as u32;
-            code >= 32
-        })
-        .collect();
-    Ok(CellValue::String(cleaned))
+    text_inputs(ctx, current_sheet, args, |[value]| {
+        let mut text = to_text(&value);
+        text.retain(|ch| ch >= ' ');
+        CellValue::String(text)
+    })
+}
+
+fn edge(
+    ctx: EvalCtx<'_>,
+    sheet: &str,
+    args: &[Expr],
+    name: &str,
+    take: fn(&str, usize) -> String,
+) -> Result<CellValue> {
+    if args.is_empty() || args.len() > 2 {
+        return Ok(CellValue::Error(format!("{name} expects 1 or 2 arguments")));
+    }
+    text_inputs(ctx, sheet, args, |[text, count]| {
+        let count = if args.len() == 1 {
+            1
+        } else if let Some(n) = to_non_negative_int(&count) {
+            n
+        } else {
+            return CellValue::Error("#VALUE!".into());
+        };
+        CellValue::String(take(&to_text(&text), count))
+    })
 }
 
 pub(crate) fn eval_left(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    if args.is_empty() || args.len() > 2 {
-        return Ok(CellValue::Error(
-            "LEFT expects 1 or 2 arguments (text, [num_chars])".to_string(),
-        ));
-    }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&text);
-    let num_chars = if args.len() == 2 {
-        let num_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-        match to_non_negative_int(&num_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(
-                    "LEFT num_chars must be a non-negative integer".to_string(),
-                ));
-            },
-        }
-    } else {
-        1
-    };
-    let result = take_left(&s, num_chars);
-    Ok(CellValue::String(result))
+    edge(ctx, current_sheet, args, "LEFT", take_left)
 }
 
 pub(crate) fn eval_leftb(
@@ -87,28 +78,7 @@ pub(crate) fn eval_leftb(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.is_empty() || args.len() > 2 {
-        return Ok(CellValue::Error(
-            "LEFTB expects 1 or 2 arguments (text, [num_bytes])".to_string(),
-        ));
-    }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&text);
-    let num_bytes = if args.len() == 2 {
-        let num_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-        match to_non_negative_int(&num_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(
-                    "LEFTB num_bytes must be a non-negative integer".to_string(),
-                ));
-            },
-        }
-    } else {
-        1
-    };
-    let result = take_left_bytes(&s, num_bytes);
-    Ok(CellValue::String(result))
+    edge(ctx, current_sheet, args, "LEFTB", take_left_bytes)
 }
 
 pub(crate) fn eval_right(
@@ -116,28 +86,7 @@ pub(crate) fn eval_right(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.is_empty() || args.len() > 2 {
-        return Ok(CellValue::Error(
-            "RIGHT expects 1 or 2 arguments (text, [num_chars])".to_string(),
-        ));
-    }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&text);
-    let num_chars = if args.len() == 2 {
-        let num_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-        match to_non_negative_int(&num_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(
-                    "RIGHT num_chars must be a non-negative integer".to_string(),
-                ));
-            },
-        }
-    } else {
-        1
-    };
-    let result = take_right(&s, num_chars);
-    Ok(CellValue::String(result))
+    edge(ctx, current_sheet, args, "RIGHT", take_right)
 }
 
 pub(crate) fn eval_rightb(
@@ -145,88 +94,58 @@ pub(crate) fn eval_rightb(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.is_empty() || args.len() > 2 {
-        return Ok(CellValue::Error(
-            "RIGHTB expects 1 or 2 arguments (text, [num_bytes])".to_string(),
-        ));
+    edge(ctx, current_sheet, args, "RIGHTB", take_right_bytes)
+}
+
+fn middle(
+    ctx: EvalCtx<'_>,
+    sheet: &str,
+    args: &[Expr],
+    name: &str,
+    take: fn(&str, usize, usize) -> String,
+) -> Result<CellValue> {
+    if args.len() != 3 {
+        return Ok(CellValue::Error(format!("{name} expects 3 arguments")));
     }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&text);
-    let num_bytes = if args.len() == 2 {
-        let num_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-        match to_non_negative_int(&num_val) {
-            Some(n) => n,
-            None => {
-                return Ok(CellValue::Error(
-                    "RIGHTB num_bytes must be a non-negative integer".to_string(),
-                ));
-            },
-        }
-    } else {
-        1
-    };
-    let result = take_right_bytes(&s, num_bytes);
-    Ok(CellValue::String(result))
+    text_inputs(ctx, sheet, args, |[text, start, count]| {
+        let (Some(start), Some(count)) = (to_positive_int(&start), to_non_negative_int(&count))
+        else {
+            return CellValue::Error("#VALUE!".into());
+        };
+        CellValue::String(take(&to_text(&text), start, count))
+    })
 }
 
 pub(crate) fn eval_mid(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    if args.len() != 3 {
-        return Ok(CellValue::Error(
-            "MID expects 3 arguments (text, start_num, num_chars)".to_string(),
-        ));
-    }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&text);
-    let start_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let start_num = match to_positive_int(&start_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "MID start_num must be a positive integer".to_string(),
-            ));
-        },
-    };
-    let count_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-    let num_chars = match to_non_negative_int(&count_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "MID num_chars must be a non-negative integer".to_string(),
-            ));
-        },
-    };
-    let result = take_mid(&s, start_num, num_chars);
-    Ok(CellValue::String(result))
+    middle(ctx, current_sheet, args, "MID", take_mid)
 }
 
 pub(crate) fn eval_midb(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    if args.len() != 3 {
-        return Ok(CellValue::Error(
-            "MIDB expects 3 arguments (text, start_num, num_bytes)".to_string(),
-        ));
+    middle(ctx, current_sheet, args, "MIDB", take_mid_bytes)
+}
+
+fn replace(
+    ctx: EvalCtx<'_>,
+    sheet: &str,
+    args: &[Expr],
+    name: &str,
+    segment: fn(&str, usize, usize, &str) -> Option<String>,
+) -> Result<CellValue> {
+    if args.len() != 4 {
+        return Ok(CellValue::Error(format!("{name} expects 4 arguments")));
     }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&text);
-    let start_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let start_num = match to_positive_int(&start_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "MIDB start_num must be a positive integer".to_string(),
-            ));
-        },
-    };
-    let count_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-    let num_bytes = match to_non_negative_int(&count_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "MIDB num_bytes must be a non-negative integer".to_string(),
-            ));
-        },
-    };
-    let result = take_mid_bytes(&s, start_num, num_bytes);
-    Ok(CellValue::String(result))
+    text_inputs(ctx, sheet, args, |[text, start, count, replacement]| {
+        let (Some(start), Some(count)) = (to_positive_int(&start), to_non_negative_int(&count))
+        else {
+            return CellValue::Error("#VALUE!".into());
+        };
+        let original = to_text(&text);
+        let replacement = to_text(&replacement);
+        // A positive start after the last character appends to the source.
+        let result = segment(&original, start, count, &replacement)
+            .unwrap_or_else(|| original + &replacement);
+        CellValue::String(result)
+    })
 }
 
 pub(crate) fn eval_replace(
@@ -234,41 +153,7 @@ pub(crate) fn eval_replace(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.len() != 4 {
-        return Ok(CellValue::Error(
-            "REPLACE expects 4 arguments (old_text, start_num, num_chars, new_text)".to_string(),
-        ));
-    }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let original = to_text(&text);
-    let start_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let start_num = match to_positive_int(&start_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "REPLACE start_num must be a positive integer".to_string(),
-            ));
-        },
-    };
-    let count_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-    let num_chars = match to_non_negative_int(&count_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "REPLACE num_chars must be a non-negative integer".to_string(),
-            ));
-        },
-    };
-    let new_text = evaluate_expression(ctx, current_sheet, &args[3])?;
-    let replacement = to_text(&new_text);
-
-    if start_num > original.chars().count() {
-        return Ok(CellValue::String(original));
-    }
-
-    let replaced = replace_chars_segment(&original, start_num, num_chars, &replacement)
-        .unwrap_or_else(|| original.clone());
-    Ok(CellValue::String(replaced))
+    replace(ctx, current_sheet, args, "REPLACE", replace_chars_segment)
 }
 
 pub(crate) fn eval_replaceb(
@@ -276,42 +161,7 @@ pub(crate) fn eval_replaceb(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.len() != 4 {
-        return Ok(CellValue::Error(
-            "REPLACEB expects 4 arguments (old_text, start_num, num_bytes, new_text)".to_string(),
-        ));
-    }
-    let text = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let original = to_text(&text);
-    let start_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let start_byte = match to_positive_int(&start_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "REPLACEB start_num must be a positive integer".to_string(),
-            ));
-        },
-    };
-    let count_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-    let num_bytes = match to_non_negative_int(&count_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "REPLACEB num_bytes must be a non-negative integer".to_string(),
-            ));
-        },
-    };
-    let new_text = evaluate_expression(ctx, current_sheet, &args[3])?;
-    let replacement = to_text(&new_text);
-
-    let total_bytes = super::helpers::dbcs_byte_len(&original);
-    if start_byte > total_bytes {
-        return Ok(CellValue::String(original));
-    }
-
-    let replaced = replace_bytes_segment(&original, start_byte, num_bytes, &replacement)
-        .unwrap_or_else(|| original.clone());
-    Ok(CellValue::String(replaced))
+    replace(ctx, current_sheet, args, "REPLACEB", replace_bytes_segment)
 }
 
 pub(crate) fn eval_find(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -577,10 +427,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![num_expr(300.0)];
         let result = eval_char(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("between 1 and 255")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 
     #[test]
@@ -601,10 +448,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![str_expr("")];
         let result = eval_code(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("must not be empty")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 
     #[test]
