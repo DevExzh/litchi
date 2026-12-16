@@ -1600,8 +1600,8 @@ fn attribute_escape(character: char) -> Option<&'static [u8]> {
     }
 }
 
-/// Check whether a direct property value will fit in one XML attribute
-/// after escaping for the DOCX writer.
+/// Check whether a direct property value fits in one XML attribute both
+/// as written and after markup compatibility processing.
 ///
 /// # Errors
 /// Returns [`crate::Error::BlockReadLimit`] if the escaped UTF-8 value
@@ -1612,9 +1612,21 @@ pub fn validate_attribute_size(value: &str) -> crate::Result<()> {
     if value.len() <= MAX_BLOCK_ATTRIBUTE_BYTES / 6 {
         return Ok(());
     }
-    let actual = value.chars().fold(0_usize, |len, c| {
-        len.saturating_add(attribute_escape(c).map_or(c.len_utf8(), <[u8]>::len))
-    });
+    // The compatibility projection may re-escape the whole attribute.
+    // It spells a tab as &#x9; and leaves > literal. Measure both complete
+    // representations so mixtures that fit in both are still admitted.
+    let mut written = 0_usize;
+    let mut projected = 0_usize;
+    for c in value.chars() {
+        let bytes = attribute_escape(c).map_or(c.len_utf8(), <[u8]>::len);
+        written = written.saturating_add(bytes);
+        projected = projected.saturating_add(match c {
+            '\t' => b"&#x9;".len(),
+            '>' => 1,
+            _ => bytes,
+        });
+    }
+    let actual = written.max(projected);
     if actual > MAX_BLOCK_ATTRIBUTE_BYTES {
         return Err(Error::BlockReadLimit {
             resource: "attribute bytes",

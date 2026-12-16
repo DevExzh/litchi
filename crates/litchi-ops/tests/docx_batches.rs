@@ -2775,6 +2775,23 @@ fn table_layout_bounds_serialized_alternative_text_and_preserves_the_source() {
 }
 
 #[test]
+fn table_layout_bounds_the_compatibility_projection_of_tabs() {
+    use litchi_ops::Key;
+    let source = layout_file(SourceMode::Auto, "");
+    let set = |caption: &str| source.set(TABLE_PATH, props! {Key::wire("caption") => caption});
+    // A tab takes four bytes as written and five when re-escaped.
+    let at_limit = format!("{}x", "\t".repeat(209_715));
+    assert_eq!(
+        set(&format!("{at_limit}x")).unwrap_err().code(),
+        Code::LimitExceeded
+    );
+    let saved = litchi_ops::open_bytes(set(&at_limit).unwrap().to_bytes().unwrap()).unwrap();
+    assert!(layout_value(&saved, TABLE_PATH, "caption").as_deref() == Some(at_limit.as_str()));
+    // Three tabs and a greater-than sign take sixteen bytes in both forms.
+    assert!(set(&"\t\t\t>".repeat(65_536)).is_ok());
+}
+
+#[test]
 fn table_layout_dump_warns_only_for_the_unwritable_alternative_text() {
     let quotes = "\"".repeat(174_763);
     let table = format!(
