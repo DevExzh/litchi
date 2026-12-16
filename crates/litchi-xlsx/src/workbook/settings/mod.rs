@@ -15,6 +15,7 @@ use crate::{DateSystem, EditOptions, Package, Result};
 
 mod calculation;
 mod guard;
+pub mod theme;
 pub use calculation::Calculation;
 
 crate::part_edit::family!("workbook settings");
