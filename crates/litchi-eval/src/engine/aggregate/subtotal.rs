@@ -34,6 +34,10 @@ impl EngineCtx for SubtotalInputs<'_> {
         self.0.current_position()
     }
 
+    fn current_country_code(&self) -> Option<u16> {
+        self.0.current_country_code()
+    }
+
     fn is_1904_date_system(&self) -> bool {
         self.0.is_1904_date_system()
     }

@@ -739,6 +739,7 @@ struct Grid<'f> {
     sheets: Vec<OnceLock<Sheet>>,
     recalculate: bool,
     date1904: bool,
+    country_code: Option<u16>,
     max_cells: usize,
     max_depth: usize,
     cells: AtomicUsize,
@@ -783,6 +784,7 @@ impl<'f> Grid<'f> {
             sheets,
             recalculate,
             date1904,
+            country_code: view.current_country_code(),
             max_cells: options.max_cells,
             max_depth: options.max_depth,
             cells: AtomicUsize::new(0),
@@ -1120,6 +1122,10 @@ impl<'f> WorkbookTrait for Grid<'f> {
 
     fn active_worksheet(&self) -> SheetResult<SheetRef<'_, 'f>> {
         self.worksheet_by_index(0)
+    }
+
+    fn current_country_code(&self) -> Option<u16> {
+        self.country_code
     }
 
     fn is_1904_date_system(&self) -> bool {

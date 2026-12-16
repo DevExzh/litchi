@@ -83,7 +83,13 @@ pub(crate) fn eval_dollar(
 
     let rounded = round_to_decimal_places(number, decimals);
     let display_decimals = decimals.max(0) as usize;
-    let text = format_currency_text(rounded, display_decimals, "$");
+    // DOLLAR follows the workbook's regional currency. Both UK and
+    // US English use the same decimal and thousands separators.
+    let symbol = match ctx.current_country_code() {
+        Some(44) => "£",
+        _ => "$",
+    };
+    let text = format_currency_text(rounded, display_decimals, symbol);
     Ok(CellValue::String(text))
 }
 

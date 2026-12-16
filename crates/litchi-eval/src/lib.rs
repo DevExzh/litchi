@@ -326,6 +326,10 @@ pub(crate) trait EngineCtx: Send + Sync {
     /// Returns true if the workbook backing this context uses the 1904 date system.
     fn is_1904_date_system(&self) -> bool;
 
+    fn current_country_code(&self) -> Option<u16> {
+        None
+    }
+
     /// The response the caller's transport gave for `url`.
     ///
     /// The engine is synchronous: a URL not fetched yet is recorded and
@@ -403,6 +407,10 @@ where
 
     fn raw_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
         self.evaluator.stored(sheet_name, row, col)
+    }
+
+    fn current_country_code(&self) -> Option<u16> {
+        self.evaluator.workbook.current_country_code()
     }
 
     fn is_1904_date_system(&self) -> bool {

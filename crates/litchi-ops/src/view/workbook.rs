@@ -398,6 +398,20 @@ impl WorkbookTrait for WorkbookView<'_> {
         }
     }
 
+    #[cfg(feature = "xls")]
+    fn current_country_code(&self) -> Option<u16> {
+        match self.0 {
+            Inner::Xls(handle) => WorkbookTrait::current_country_code(handle),
+            #[cfg(any(
+                feature = "xlsx",
+                feature = "xlsb",
+                feature = "ods",
+                feature = "numbers"
+            ))]
+            _ => None,
+        }
+    }
+
     fn is_1904_date_system(&self) -> bool {
         match self.0 {
             #[cfg(feature = "xlsx")]

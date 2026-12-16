@@ -516,6 +516,22 @@ fn mirr_discounts_the_first_cash_flow_at_period_zero() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn dollar_uses_the_current_region_of_an_excel_binary_workbook() {
+    use litchi_core::sheet::WorkbookTrait;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ole/xls/FormulaEvalTestData.xls");
+    let file = litchi_ops::open(path).unwrap();
+    assert_eq!(file.workbook().unwrap().current_country_code(), Some(44));
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[("D436", "£0.00"), ("E436", "£1.00"), ("H436", "-£1.00")],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {
