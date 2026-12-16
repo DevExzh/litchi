@@ -182,7 +182,7 @@ fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>], title_only: 
         else {
             return text.to_owned();
         };
-        // Soft PPTX body text retains the reader's historical run separators.
+        // Soft PPTX body text already contains the flattened line breaks.
         if title_only && before.contains('\n') {
             break;
         }
@@ -224,7 +224,7 @@ pub(super) fn write_slide_text(out: &mut String, text: &str, options: &MarkdownO
             out.push_str(&escape::text(paragraph));
             continue;
         }
-        // LF separates text runs and shapes. A manual break at either edge
+        // LF separates paragraphs and shapes. A manual break at either edge
         // of such a block has no following or preceding inline content.
         for part in paragraph.split_inclusive('\n') {
             let body = part.strip_suffix('\n').unwrap_or(part);

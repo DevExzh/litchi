@@ -1053,6 +1053,17 @@ enum SemanticRootPhase {
     Rooted,
 }
 
+/// A style or language change often splits a single word across runs.
+/// Outside a DrawingML paragraph, keep treating standalone text elements
+/// as separate objects.
+#[derive(Clone, Copy)]
+enum ParagraphText {
+    Outside,
+    /// Index of the first possible manual break in this paragraph.
+    Start(usize),
+    Inline,
+}
+
 struct SemanticTextParser<'a> {
     budget: SemanticTextXmlBudget,
     output: String,
@@ -1064,8 +1075,7 @@ struct SemanticTextParser<'a> {
     paragraph_separator: &'a str,
     line_breaks: Option<&'a mut Vec<std::ops::Range<usize>>>,
     after_line_break: bool,
-    /// First break in this paragraph, until its first text node begins.
-    leading_breaks: Option<usize>,
+    paragraph: ParagraphText,
     /// Depth of the foreign `*:t` element (not DrawingML `a:t`) whose
     /// subtree is being skipped, if any.
     foreign_text_depth: Option<usize>,
@@ -1095,7 +1105,7 @@ impl<'a> SemanticTextParser<'a> {
             paragraph_separator,
             line_breaks: None,
             after_line_break: false,
-            leading_breaks: None,
+            paragraph: ParagraphText::Outside,
             foreign_text_depth: None,
             tolerance: ToleranceReport::default(),
             raw_validated: false,
@@ -1185,7 +1195,7 @@ impl<'a> SemanticTextParser<'a> {
         Ok(())
     }
 
-    // A manual break occupies the following synthetic run separator if both
+    // A manual break occupies the following text separator if both
     // are in the same paragraph. Repeated and terminal breaks have empty ranges.
     fn record_line_break(&mut self) -> Result<()> {
         if let Some(breaks) = self.line_breaks.as_deref_mut() {
@@ -1194,20 +1204,21 @@ impl<'a> SemanticTextParser<'a> {
                 source,
             })?;
             breaks.push(self.output.len()..self.output.len());
-            self.after_line_break = true;
         }
+        self.after_line_break = true;
         Ok(())
     }
 
     fn begin_text(&mut self) -> Result<()> {
-        let leading = self.leading_breaks.take();
-        if !self.output.is_empty() {
+        if !self.output.is_empty()
+            && (self.after_line_break || !matches!(self.paragraph, ParagraphText::Inline))
+        {
             self.append_output(self.paragraph_separator)?;
             if self.after_line_break
                 && let Some(breaks) = self.line_breaks.as_deref_mut()
             {
                 let end = self.output.len();
-                if let Some(first) = leading {
+                if let ParagraphText::Start(first) = self.paragraph {
                     // Leading breaks follow the synthetic paragraph separator.
                     for mark in &mut breaks[first..] {
                         *mark = end..end;
@@ -1216,6 +1227,9 @@ impl<'a> SemanticTextParser<'a> {
                     last.end = end;
                 }
             }
+        }
+        if matches!(self.paragraph, ParagraphText::Start(_)) {
+            self.paragraph = ParagraphText::Inline;
         }
         self.after_line_break = false;
         Ok(())
@@ -1267,15 +1281,9 @@ impl<'a> SemanticTextParser<'a> {
             )?;
             self.active_text_depth = Some(self.budget.depth);
             self.text_has_payload = false;
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"p"
-            && is_drawingml_namespace(namespace)
-        {
-            self.leading_breaks = self.line_breaks.as_ref().map(|breaks| breaks.len());
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"br"
-            && is_drawingml_namespace(namespace)
-        {
+        } else if local.as_ref() == b"p" && is_drawingml_namespace(namespace) {
+            self.paragraph = ParagraphText::Start(self.line_breaks.as_ref().map_or(0, |b| b.len()));
+        } else if local.as_ref() == b"br" && is_drawingml_namespace(namespace) {
             self.record_line_break()?;
         } else if local.as_ref() == b"r" && is_drawingml_namespace(namespace) {
             Self::increment(
@@ -1311,10 +1319,7 @@ impl<'a> SemanticTextParser<'a> {
                 crate::error::CodecLimitKind::TextObjects,
             )?;
             self.begin_text()?;
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"br"
-            && is_drawingml_namespace(namespace)
-        {
+        } else if local.as_ref() == b"br" && is_drawingml_namespace(namespace) {
             self.record_line_break()?;
         } else if local.as_ref() == b"r" && is_drawingml_namespace(namespace) {
             Self::increment(
@@ -1348,12 +1353,9 @@ impl<'a> SemanticTextParser<'a> {
                 return Err(invalid("unbalanced DrawingML text element"));
             }
             self.finish_text()?
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"p"
-            && is_drawingml_namespace(namespace)
-        {
+        } else if local.as_ref() == b"p" && is_drawingml_namespace(namespace) {
             self.after_line_break = false;
-            self.leading_breaks = None;
+            self.paragraph = ParagraphText::Outside;
         }
         Ok(())
     }
@@ -1801,7 +1803,7 @@ pub struct SlideText {
     /// The producer-visible name, falling back to the part name.
     pub name: String,
     /// Byte ranges to replace with manual breaks in source order. An empty
-    /// range inserts a break. A nonempty range covers a synthetic run separator.
+    /// range inserts a break. A nonempty range covers the line separator.
     pub line_breaks: Vec<std::ops::Range<usize>>,
 }
 
@@ -1969,7 +1971,8 @@ impl<'a> SlidePart<'a> {
         Ok(!root_bool(self.part, b"show", "slide show", true)?)
     }
 
-    /// Flatten `DrawingML` text runs in source order.
+    /// Flatten DrawingML text in source order. Runs in the same paragraph
+    /// stay adjacent unless separated by an explicit line break.
     ///
     /// # Errors
     ///

@@ -258,9 +258,9 @@ fn source_text(
 }
 
 #[test]
-fn eager_and_source_sinks_have_independent_legacy_text_parity() {
+fn eager_and_source_sinks_join_inline_runs_and_separate_standalone_text() {
     let bytes = text_fixture();
-    let expected = "One & 世界\nTwo\nThree\nFour".as_bytes().to_vec();
+    let expected = "One & 世界Two\nThree\nFour".as_bytes().to_vec();
 
     let (eager, eager_report) = eager_text(&bytes, parity_options(false));
     let (source, source_report) = source_text(bytes, parity_options(false));
@@ -270,6 +270,27 @@ fn eager_and_source_sinks_have_independent_legacy_text_parity() {
     assert_eq!(eager_report.bytes_written(), expected.len() as u64);
     assert_eq!(eager_report.objects_written(), 2);
     assert_eq!(source_report, eager_report);
+}
+
+#[test]
+fn paragraph_and_manual_breaks_survive_styled_runs_and_fields() {
+    let bytes = package_bytes(&[slide_xml(
+        r#"<a:p><a:r><a:t>é</a:t></a:r><a:r><a:rPr b="1"/><a:t>猫</a:t></a:r>
+        <a:br/><a:br><a:rPr/></a:br><a:fld><a:t>10</a:t></a:fld><a:r><a:t>%</a:t></a:r></a:p>
+        <a:p><a:br/><a:r><a:t>Next</a:t></a:r><a:r><a:t/></a:r><a:r><a:t>!</a:t></a:r></a:p>"#,
+    )]);
+    let presentation =
+        SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes.clone())))
+            .expect("presentation");
+    let slide = presentation.slide(0).unwrap();
+    let marked = slide.text_with_line_breaks().unwrap();
+    assert_eq!(marked.text, "é猫\n10%\nNext!");
+    assert_eq!(marked.line_breaks, [5..5, 5..6, 10..10]);
+    assert_eq!(slide.text().unwrap(), marked.text);
+    let options = TextOutputOptions::new("|", "/", u64::MAX, u64::MAX);
+    let expected = "é猫|10%|Next!".as_bytes();
+    assert_eq!(eager_text(&bytes, options).0, expected);
+    assert_eq!(source_text(bytes, options).0, expected);
 }
 
 #[test]

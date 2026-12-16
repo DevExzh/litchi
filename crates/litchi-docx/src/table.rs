@@ -16,7 +16,7 @@ use crate::namespace::{
     NamespaceBindings, direct_word_property_value, normalize_xml_integer, scan_word_element_ranges,
     scan_word_element_ranges_with_context, scan_word_element_ranges_with_context_until,
 };
-use crate::paragraph::{Paragraph, extract_word_text, is_fragment_word_name};
+use crate::paragraph::{Paragraph, extract_word_paragraph_text, is_fragment_word_name};
 use crate::revision::Revision;
 use litchi_core::XmlSlice;
 use quick_xml::events::Event;
@@ -872,7 +872,8 @@ impl Cell {
 
     /// Get the text content of this cell.
     ///
-    /// Concatenates all text from all paragraphs in the cell.
+    /// Joins adjacent runs directly and separates paragraphs with a line
+    /// feed. An empty paragraph contributes an empty line.
     ///
     /// # Performance
     ///
@@ -896,7 +897,7 @@ impl Cell {
     ///
     /// Uses proper XML event parsing to correctly extract text nodes.
     fn extract_text(&self) -> Result<String> {
-        extract_word_text(self.xml_bytes())
+        extract_word_paragraph_text(self.xml_bytes(), "\n")
     }
 
     /// The cell's direct block children — paragraphs, nested tables, content
@@ -973,6 +974,17 @@ mod tests {
         let cell = Cell::new(xml.to_vec());
         let text = cell.text().unwrap();
         assert_eq!(text, " Cell & text \t\n");
+    }
+
+    #[test]
+    fn cell_text_preserves_empty_paragraphs_and_inline_run_boundaries() {
+        let cell = Cell::new(br#"<w:tc xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:f="urn:foreign">
+            <w:p><w:r><w:t>Line </w:t></w:r><w:r><w:t>one</w:t></w:r></w:p>
+            <f:p/><w:p/>
+            <w:p><w:r><w:t>Line</w:t><w:br/><w:t>two</w:t></w:r></w:p>
+        </w:tc>"#.to_vec());
+        assert_eq!(cell.text().unwrap(), "Line one\n\nLine\ntwo");
+        assert_eq!(cell.text().unwrap(), "Line one\n\nLine\ntwo");
     }
 
     #[test]

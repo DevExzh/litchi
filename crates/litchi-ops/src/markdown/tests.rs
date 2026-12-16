@@ -48,6 +48,36 @@ fn doc_markdown_omits_comment_stories_and_keeps_annotated_words() {
 
 #[cfg(feature = "docx")]
 #[test]
+fn docx_table_paragraphs_keep_their_boundaries_in_cells_and_markdown() {
+    let simple = crate::open(test_data(
+        "libreoffice-core/sw/qa/extras/ooxmlexport/data/testTrackChangesInsertedTableCell.docx",
+    ))
+    .unwrap();
+    let native = crate::open(test_data("microsoft-office/word/word-tables-layout.docx")).unwrap();
+    let cell = simple.get("/body/tbl[1]/tr[1]/tc[1]").unwrap();
+    let text = cell.view().text().unwrap();
+    assert_eq!(text.as_deref(), Some("Text 1\nText 11\nText 111"));
+    for style in [
+        litchi_markdown::LineBreakStyle::Soft,
+        litchi_markdown::LineBreakStyle::Hard,
+    ] {
+        let options = MarkdownOptions::new().with_line_break_style(style);
+        let pipe = simple.to_markdown_with_options(&options).unwrap();
+        assert!(
+            pipe.contains("| Text 1<br>Text 11<br>Text 111 | Text 2 |"),
+            "{pipe}"
+        );
+        let html = native.to_markdown_with_options(&options).unwrap();
+        assert!(html.contains("Merged summary<br>TABLE_END"), "{html}");
+        assert!(
+            html.contains("Nested table follows<br>N1<br>10<br>N2"),
+            "{html}"
+        );
+    }
+}
+
+#[cfg(feature = "docx")]
+#[test]
 fn docx_markdown_omits_review_comments() {
     let file = crate::open(test_data("ooxml/docx/testComment.docx")).unwrap();
     assert_eq!(
@@ -1016,7 +1046,10 @@ mod docx {
         let (files, _guard) = routes(bytes);
         for (route, file) in files {
             let markdown = file.to_markdown().unwrap();
-            assert!(markdown.contains(r"\(c\) y \(d\) |"), "{route}: {markdown}");
+            assert!(
+                markdown.contains(r"\(c\) y<br>\(d\) |"),
+                "{route}: {markdown}"
+            );
             assert!(markdown.contains(r"| \(a"), "{route}: {markdown}");
             assert!(markdown.contains(r"\vert"), "{route}: {markdown}");
         }
@@ -1112,6 +1145,34 @@ fn slide_block_edges_keep_the_title_and_drop_terminal_manual_breaks() {
         .to_markdown_with_options(&hard)
         .unwrap();
     assert!(pptx.starts_with("# Slide 1 This file contains a SmartArt diagram\n\nTesting:"));
+}
+
+#[cfg(feature = "pptx")]
+#[test]
+fn native_powerpoint_language_and_font_runs_remain_inline() {
+    for (name, expected) in [
+        (
+            "powerpoint-text-table",
+            "Unicode: café 中文 日本語 العربية 😀",
+        ),
+        (
+            "powerpoint-fonts-math-handout",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789",
+        ),
+    ] {
+        let path = test_data(&format!("microsoft-office/powerpoint/{name}.pptx"));
+        let file = crate::open(&path).unwrap();
+        let memory = crate::open_bytes(std::fs::read(path).unwrap()).unwrap();
+        for style in [
+            litchi_markdown::LineBreakStyle::Soft,
+            litchi_markdown::LineBreakStyle::Hard,
+        ] {
+            let options = MarkdownOptions::new().with_line_break_style(style);
+            let markdown = file.to_markdown_with_options(&options).unwrap();
+            assert!(markdown.lines().any(|line| line == expected), "{markdown}");
+            assert_eq!(memory.to_markdown_with_options(&options).unwrap(), markdown);
+        }
+    }
 }
 
 #[cfg(feature = "rtf")]
@@ -1322,6 +1383,47 @@ fn a_workbook_with_an_empty_stylesheet_uses_general() -> crate::Result<()> {
         assert!(file.to_markdown()?.contains(" | 0 |"));
     }
     Ok(())
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn excel_control_escapes_and_manual_breaks_stay_inside_their_cell() {
+    use litchi_markdown::TableStyle;
+    use litchi_opc::{OpcPackage, PackURI};
+
+    let source = std::fs::read(test_data(
+        "microsoft-office/excel/excel-values-formulas-chart.xlsx",
+    ))
+    .unwrap();
+    let mut opc = OpcPackage::from_bytes(&source, Default::default()).unwrap();
+    let name = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let strings = std::str::from_utf8(opc.get_part(&name).unwrap().blob()).unwrap();
+    // Excel writes literal control characters and escaped-looking text
+    // differently. An encoded CR immediately before LF makes one break.
+    let edited = strings.replace(
+        "<t>Apples</t>",
+        "<t>A_x000D_B_x000B_C_x000D__x000A_D\u{2028}北_x000A__x000A_京_x005F_x000D_</t>",
+    );
+    opc.replace_part_payloads(vec![(name, edited.into_bytes())])
+        .unwrap();
+    let mut output = Vec::new();
+    opc.write_to(&mut output).unwrap();
+    let file = crate::open_bytes(output).unwrap();
+    for style in [TableStyle::Markdown, TableStyle::MinimalHtml] {
+        let options = MarkdownOptions::default().with_table_style(style);
+        let markdown = file.to_markdown_with_options(&options).unwrap();
+        assert!(
+            markdown.contains("A<br>B<br>C<br>D<br>北<br><br>京"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains(['\r', '\x0b', '\u{2028}']));
+        let literal = if style == TableStyle::Markdown {
+            r"\_x000D\_"
+        } else {
+            "_x000D_"
+        };
+        assert!(markdown.contains(literal), "{markdown}");
+    }
 }
 
 #[cfg(feature = "xlsx")]

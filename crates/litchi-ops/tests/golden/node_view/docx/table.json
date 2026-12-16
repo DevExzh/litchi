@@ -57,7 +57,7 @@
         {
           "path": "/body/tbl[1]/tr[2]/tc[1]",
           "type": "cell",
-          "text": "Westnested",
+          "text": "West\nnested\n",
           "childCount": 3,
           "format": {
             "vmerge": "restart",

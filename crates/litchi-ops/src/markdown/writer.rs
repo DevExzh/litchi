@@ -380,7 +380,7 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 /// boundary, a note reference or an image.
 enum CellPart {
     Text(String),
-    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+    #[cfg(any(feature = "doc", feature = "rtf"))]
     ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
@@ -480,7 +480,9 @@ fn cell_parts(
             let mut parts = Vec::new();
             for (index, paragraph) in pieces.into_iter().enumerate() {
                 if index > 0 {
-                    parts.push(CellPart::ParagraphBreak);
+                    // Match the paragraph separators in Cell::text() when
+                    // equations require rendering individual text pieces.
+                    parts.push(CellPart::Text("\n".into()));
                 }
                 for piece in paragraph {
                     parts.push(match piece {
@@ -2290,7 +2292,7 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(text) => self.write_markdown_escaped(text),
-                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::ParagraphBreak => self.buffer.push(' '),
                 #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Math(latex) => {
@@ -2333,7 +2335,7 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(part) => Self::escape_html_to_buffer(&mut html, part),
-                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::ParagraphBreak => html.push_str("<br>"),
                 #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Math(latex) => {
