@@ -145,6 +145,7 @@ const ROW_PROPS: &[PropSpec] = &[PropSpec::new("cellCount", ValueType::Int)];
 const CELL_PROPS: &[PropSpec] = &[
     writable("text", ValueType::Text),
     clearable_writable("comment", ValueType::Text),
+    PropSpec::new("formula", ValueType::Text),
     PropSpec::new("type", ValueType::Text),
     {
         let mut spec = PropSpec::new("value", ValueType::Scalar);
@@ -767,15 +768,7 @@ pub(super) fn build_table(
     };
     let rows = usize::try_from(read.row_count()).unwrap_or(usize::MAX);
     let columns = usize::try_from(read.column_count()).unwrap_or(usize::MAX);
-    let mut values: BTreeMap<(usize, usize), (String, &'static str)> = BTreeMap::new();
     let mut comments: BTreeMap<(usize, usize), String> = BTreeMap::new();
-    for cell in read.iter_cells() {
-        let position = cell.position();
-        values.insert(
-            (position.row() as usize, position.column() as usize),
-            (cell.value().as_text(), value_type(cell.value())),
-        );
-    }
     for comment in read.iter_comments() {
         let position = comment.position();
         comments.insert(
@@ -794,15 +787,21 @@ pub(super) fn build_table(
             .leaf([index, row, 0, 0])
             .done();
         for column in 0..columns {
-            let (value, kind) = values
-                .get(&(row, column))
-                .map_or((String::new(), "empty"), |(value, kind)| {
-                    (value.clone(), *kind)
-                });
+            use litchi_pages::table::{format::At, read::Value};
+            let cell = read.table().stored_cell(At::new(row as u32, column as u32));
+            let kind = cell.map_or("empty", |cell| value_type(cell.value()));
+            let formula = match cell.map(|cell| cell.value()) {
+                Some(Value::Formula(expression)) => Some(expression.as_str()),
+                _ => None,
+            };
+            let value = cell
+                .map(|cell| cell.display_text().to_string())
+                .unwrap_or_default();
             let comment = comments.get(&(row, column)).map(String::as_str);
             tree.push(item, Kind::Cell)
                 .prop("text", text(Some(&value)))
                 .prop("type", text(Some(kind)))
+                .prop("formula", text(formula))
                 .prop("comment", text(comment))
                 .text(value)
                 .leaf([index, row, column, 0])

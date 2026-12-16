@@ -770,6 +770,7 @@ fn table_tile(comment_identifier: u32) -> TestResult<tst::Tile> {
     let mut string_cell = BncCell::minimal();
     string_cell.set_string(7);
     let mut formula_cell = BncCell::minimal();
+    formula_cell.set_number(203.0)?;
     formula_cell.set_formula_reference(7);
     let error_cell = formula_error_cell(8)?;
     let mut rich_text_cell = BncCell::minimal();
@@ -977,6 +978,10 @@ fn assert_semantics(document: &Workbook) -> TestResult {
         table.get_a1("A2")?,
         Some(Value::Formula(value)) if value == "=203"
     ));
+    assert_eq!(
+        table.formula_cache(At::new(1, 0)),
+        Some(&litchi_numbers::table::FormulaCachedValue::number(203.0)?)
+    );
     assert!(matches!(
         table.get_a1("A3")?,
         Some(Value::Error(value)) if value == "#VALUE!"
@@ -991,7 +996,7 @@ fn assert_semantics(document: &Workbook) -> TestResult {
     ));
     assert_eq!(
         document.plain_text()?,
-        "Mixed table-data-list sheet\nMixed table-data-list table\nString segment two\n=203\nERROR: #VALUE!\nRich segment\n42"
+        "Mixed table-data-list sheet\nMixed table-data-list table\nString segment two\n203\nERROR: #VALUE!\nRich segment\n42"
     );
     Ok(())
 }

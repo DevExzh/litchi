@@ -621,22 +621,25 @@ impl Table {
         self.dimensions.columns
     }
 
+    /// Borrow the stored record, including any saved formula result.
+    #[must_use]
+    pub fn stored_cell(&self, position: At) -> Option<&Cell> {
+        self.cells
+            .binary_search_by_key(&position, Cell::position)
+            .ok()
+            .map(|index| &self.cells[index])
+    }
+
     /// Borrows a materialized value at a coordinate.
     #[must_use]
     pub fn get(&self, position: At) -> Option<&Value> {
-        match self.view(position) {
-            View::Stored(value) => Some(value),
-            View::Missing | View::Covered => None,
-        }
+        self.stored_cell(position).map(Cell::value)
     }
 
     /// Borrows the typed display cache stored beside a formula, when present.
     #[must_use]
     pub fn formula_cache(&self, position: At) -> Option<&FormulaCachedValue> {
-        self.cells
-            .binary_search_by_key(&position, Cell::position)
-            .ok()
-            .and_then(|index| self.cells[index].formula_cache())
+        self.stored_cell(position).and_then(Cell::formula_cache)
     }
 
     /// Looks up a materialized value by a checked A1 selector.
@@ -681,11 +684,7 @@ impl Table {
     /// Returns the compact stored/missing view for a coordinate.
     #[must_use]
     pub fn view(&self, position: At) -> View<'_> {
-        self.cells
-            .binary_search_by_key(&position, Cell::position)
-            .map_or(View::Missing, |index| {
-                View::Stored(self.cells[index].value())
-            })
+        self.get(position).map_or(View::Missing, View::Stored)
     }
 
     /// Iterates over sparse cells in row-major order within a range.

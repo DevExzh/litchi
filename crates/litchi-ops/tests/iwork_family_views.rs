@@ -56,6 +56,23 @@ mod pages {
     use super::*;
 
     #[test]
+    fn saved_result_and_expression_are_both_available() {
+        let file = read("pages/body-table-cells-native.pages");
+        let path = "/body/tbl[1]/tr[4]/tc[2]";
+        assert_eq!(text(&file, path).as_deref(), Some("5.5"));
+        assert_eq!(prop(&file, path, "text").as_deref(), Some("5.5"));
+        assert_eq!(prop(&file, path, "formula").as_deref(), Some("=SUM(B2:B3)"));
+        assert_eq!(prop(&file, path, "type").as_deref(), Some("formula"));
+        let tables = file.document().unwrap().tables().unwrap();
+        assert_eq!(
+            tables[0].rows().unwrap()[3].cells().unwrap()[1]
+                .text()
+                .unwrap(),
+            "5.5"
+        );
+    }
+
+    #[test]
     fn table_cell_text_is_literal_in_both_views() {
         let value = "North, \"East\"\nWest";
         let file = round_trip_cell(
@@ -153,6 +170,16 @@ mod keynote {
     use litchi_ops::Family;
 
     use super::*;
+
+    #[test]
+    fn saved_result_and_expression_are_both_available() {
+        let file = read("keynote/slide-table-read-native.key");
+        let path = "/slide[1]/table[1]/tr[2]/tc[4]";
+        assert_eq!(text(&file, path).as_deref(), Some("13.5"));
+        assert_eq!(prop(&file, path, "text").as_deref(), Some("13.5"));
+        assert_eq!(prop(&file, path, "formula").as_deref(), Some("=(B2+1)"));
+        assert_eq!(prop(&file, path, "type").as_deref(), Some("formula"));
+    }
 
     #[test]
     fn table_cell_text_keeps_quotes_and_line_breaks() {

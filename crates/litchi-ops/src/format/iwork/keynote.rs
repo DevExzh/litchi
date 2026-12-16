@@ -185,6 +185,7 @@ const ROW_PROPS: &[PropSpec] = &[];
 const CELL_PROPS: &[PropSpec] = &[
     writable("text", ValueType::Text),
     clearable_writable("comment", ValueType::Text),
+    PropSpec::new("formula", ValueType::Text),
     PropSpec::new("type", ValueType::Text),
     {
         let mut spec = PropSpec::new("value", ValueType::Scalar);
@@ -1123,11 +1124,18 @@ pub(super) fn build_table(
             .leaf([slide, DRAWABLE, row as usize, drawable])
             .done();
         for column in 0..columns {
-            let value = table.get(litchi_keynote::slide::table::cells::At::new(row, column));
-            let shown = value.map(litchi_keynote::slide::table::cells::Value::as_text);
+            use litchi_keynote::slide::table::cells::{At, Value};
+            let cell = table.stored_cell(At::new(row, column));
+            let value = cell.map(|cell| cell.value());
+            let shown = cell.map(|cell| cell.display_text().to_string());
+            let formula = match value {
+                Some(Value::Formula(expression)) => Some(expression.as_str()),
+                _ => None,
+            };
             tree.push(row_item, Kind::Cell)
                 .prop("text", text(shown.as_deref()))
                 .prop("type", text(value.map(value_type)))
+                .prop("formula", text(formula))
                 .prop(
                     "comment",
                     text(

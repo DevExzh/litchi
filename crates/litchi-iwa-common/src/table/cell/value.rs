@@ -97,6 +97,18 @@ impl FormulaCachedValue {
     }
 }
 
+impl From<FormulaCachedValue> for Value {
+    fn from(cache: FormulaCachedValue) -> Self {
+        match cache {
+            FormulaCachedValue::Number(number) => Self::Number(number),
+            FormulaCachedValue::Text(text) => Self::Text(text),
+            FormulaCachedValue::Boolean(value) => Self::Boolean(value),
+            FormulaCachedValue::Date(date) => Self::Date(date),
+            FormulaCachedValue::Duration(duration) => Self::Duration(duration),
+        }
+    }
+}
+
 /// Seconds between the Unix epoch and Apple's 2001-01-01 UTC epoch.
 pub const APPLE_EPOCH_UNIX_OFFSET_SECONDS: f64 = 978_307_200.0;
 

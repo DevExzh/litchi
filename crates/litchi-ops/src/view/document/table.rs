@@ -471,8 +471,12 @@ fn pages_row(
     (0..table.column_count())
         .map(|column| {
             table
-                .get(litchi_pages::table::format::At::new(row, column))
-                .cloned()
+                .stored_cell(litchi_pages::table::format::At::new(row, column))
+                .map(|cell| {
+                    cell.formula_cache()
+                        .cloned()
+                        .map_or_else(|| cell.value().clone(), Into::into)
+                })
                 .unwrap_or_default()
         })
         .collect()
