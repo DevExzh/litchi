@@ -991,12 +991,14 @@ where
         is_array: bool,
     ) -> Result<CellValue> {
         let s = expr.trim();
-        if s.is_empty() {
-            return Ok(CellValue::Error("Empty formula".to_string()));
-        }
-
         let body = s.strip_prefix('=').unwrap_or(s);
         if body.is_empty() {
+            // A binary workbook can carry a cached formula result whose
+            // tokens have no text representation. Dependents cannot use
+            // that missing expression as a spreadsheet error value.
+            if is_array || self.require_scalar {
+                return Err(UNSUPPORTED_FORMULA);
+            }
             return Ok(CellValue::Error("Empty formula".to_string()));
         }
 
@@ -1192,12 +1194,16 @@ mod evaluator_tests {
                 ((1, 5), formula("IFERROR(A1:A2+1,2)")),
                 ((1, 6), formula("IFERROR(A7,2)")),
                 ((7, 1), formula("1^2")),
+                ((1, 7), formula("IFERROR(A8,1)")),
+                ((8, 1), formula("")),
+                ((1, 8), formula("COUNT(A8:A9)")),
+                ((1, 9), formula("=")),
             ]),
         };
         let evaluator = FormulaEvaluator::new(&book);
         assert!(evaluator.evaluate_cell("Sheet1", 1, 1).await.is_ok());
         let strict = evaluator.with_scalar_results();
-        for column in [1, 2, 4, 5, 6] {
+        for column in [1, 2, 4, 5, 6, 7, 8, 9] {
             assert_eq!(
                 strict.evaluate_cell("Sheet1", 1, column).await,
                 Err(UNSUPPORTED_FORMULA),

@@ -200,6 +200,12 @@ fn unresolved_names_and_unavailable_functions_cannot_supply_cache_values() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
     for (fixture, location, expected) in [
         ("ooxml/xlsx/named-ranges-global.xlsx", "Sheet1!C1", "10"),
+        #[cfg(feature = "xls")]
+        (
+            "poi/test-data/spreadsheet/ConditionalFormattingSamples.xls",
+            "Customers2!H4",
+            "FALSE",
+        ),
         #[cfg(feature = "xlsb")]
         (
             "libreoffice-core/sc/qa/unit/data/xlsb/tdf94627.xlsb",
@@ -234,21 +240,38 @@ fn unresolved_names_and_unavailable_functions_cannot_supply_cache_values() {
 
 #[test]
 #[cfg(feature = "xls")]
-fn legacy_if_preserves_an_error_in_the_condition() {
+fn legacy_logical_and_text_functions_preserve_excel_errors() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/ole/xls/FormulaEvalTestData.xls");
     let file = litchi_ops::open(path).unwrap();
     let written = file.refresh(&Options::new().write_cache(true)).unwrap();
-    let field = written
-        .value()
-        .fields()
-        .iter()
-        .find(|field| field.location() == Some("EverythingTests!L756"))
-        .unwrap();
-    assert_eq!(field.status(), Status::Unchanged);
     let reopened = litchi_ops::open_bytes(written.file().to_bytes().unwrap()).unwrap();
-    let node = reopened.get("EverythingTests!L756").unwrap();
-    assert_eq!(node.view().text().unwrap().as_deref(), Some("#NAME?"));
+    for (address, expected) in [
+        ("L756", "#NAME?"),
+        ("F136", "#VALUE!"),
+        ("I136", "#VALUE!"),
+        ("J136", "TRUE"),
+        ("P136", "#VALUE!"),
+        ("H1012", "#VALUE!"),
+        ("F1056", "#VALUE!"),
+        ("I1056", "#VALUE!"),
+        ("P908", "#DIV/0!"),
+    ] {
+        let location = format!("EverythingTests!{address}");
+        let field = written
+            .value()
+            .fields()
+            .iter()
+            .find(|field| field.location() == Some(location.as_str()))
+            .unwrap();
+        assert_eq!(field.status(), Status::Unchanged, "{location}");
+        let node = reopened.get(&location).unwrap();
+        assert_eq!(
+            node.view().text().unwrap().as_deref(),
+            Some(expected),
+            "{location}"
+        );
+    }
 }
 
 #[test]

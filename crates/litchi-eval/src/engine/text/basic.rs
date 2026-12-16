@@ -103,6 +103,9 @@ pub(crate) fn eval_lower(
         return Ok(CellValue::Error("LOWER expects 1 argument".to_string()));
     }
     let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if matches!(v, CellValue::Error(_)) {
+        return Ok(v);
+    }
     let s = to_text(&v).to_lowercase();
     Ok(CellValue::String(s))
 }
@@ -116,6 +119,9 @@ pub(crate) fn eval_upper(
         return Ok(CellValue::Error("UPPER expects 1 argument".to_string()));
     }
     let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if matches!(v, CellValue::Error(_)) {
+        return Ok(v);
+    }
     let s = to_text(&v).to_uppercase();
     Ok(CellValue::String(s))
 }
@@ -469,6 +475,15 @@ mod tests {
             CellValue::Error(e) => assert!(e.contains("expects 1 argument")),
             _ => panic!("Expected Error"),
         }
+    }
+
+    #[test]
+    fn case_conversion_preserves_spreadsheet_errors() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        let error = CellValue::Error("#DIV/0!".into());
+        let args = [Expr::Literal(error.clone())];
+        assert_eq!(eval_lower(engine.ctx(), "Sheet1", &args).unwrap(), error);
+        assert_eq!(eval_upper(engine.ctx(), "Sheet1", &args).unwrap(), error);
     }
 
     #[test]
