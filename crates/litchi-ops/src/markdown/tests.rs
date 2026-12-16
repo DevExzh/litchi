@@ -1539,6 +1539,10 @@ fn odt_nested_note_tables_keep_resumed_labels_in_paragraph_order() {
         markdown(&table(&table("<text:p>Inner</text:p>"))),
         "| Inner |\n|----------|\n\n\n"
     );
+    let controls = table(
+        r#"<text:p>A<text:s/>B<text:s text:c="invalid"/>C<text:s text:c="1000001"/>D</text:p>"#,
+    );
+    assert!(markdown(&table(&controls)).contains("| A BCD |"));
     let nested = table("<text:p>One</text:p><text:p>Two</text:p>");
     let md = markdown(&table(&format!(
         "<text:p>Outer</text:p>{nested}<text:p>Tail</text:p>"

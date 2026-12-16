@@ -134,6 +134,7 @@ impl Parser {
         // Depth tracking to avoid parsing nested elements when inside a parent element
         let mut table_depth = 0;
         let mut nested_cell = false;
+        let mut nested_spaces = 0usize;
         let mut list_depth = 0;
         let mut expanded = 0usize;
         let mut document_depth = 0usize;
@@ -327,7 +328,25 @@ impl Parser {
                             } else if let Some((tag, element)) = element_stack.last_mut()
                                 && matches!(tag.as_str(), "text:p" | "text:h")
                             {
-                                append_text_control(&reader, &tag_name, e, element)?;
+                                // Nested cells used to ignore space controls.
+                                // Keep that fallback for invalid or excessive
+                                // counts and bound expansion over all cells.
+                                if tag_name == "text:s" {
+                                    if let Ok(count) = super::text::text_space_count(&reader, e) {
+                                        let count = count.unwrap_or(1);
+                                        if count <= 1_000_000
+                                            && count <= super::text::MAX_TEXT_BYTES - nested_spaces
+                                        {
+                                            nested_spaces += count;
+                                            element.try_append_spaces(
+                                                count,
+                                                "ODT nested cell spaces",
+                                            )?;
+                                        }
+                                    }
+                                } else {
+                                    append_text_control(&reader, &tag_name, e, element)?;
+                                }
                             }
                         },
                         // Handle nested elements within tracked elements

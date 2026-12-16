@@ -3717,7 +3717,7 @@ fn append_text_control<R: TextAttributeResolver + ?Sized>(
     Ok(())
 }
 
-fn text_space_count<R: TextAttributeResolver + ?Sized>(
+pub(super) fn text_space_count<R: TextAttributeResolver + ?Sized>(
     resolver: &R,
     element: &BytesStart<'_>,
 ) -> Result<Option<usize>> {
