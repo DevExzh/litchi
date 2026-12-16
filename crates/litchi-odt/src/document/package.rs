@@ -562,6 +562,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn bom_display_keeps_list_styles_value_formats_and_annotation_boundaries() {
+        use crate::elements::parser::OrderElement;
+
+        let xml = content(
+            r#"<office:body><office:text><text:list text:style-name="L"><text:list-item><text:p>É<office:annotation><text:p>Hidden</text:p></office:annotation>té</text:p></text:list-item></text:list></office:text></office:body>"#,
+        );
+        let styles = format!(
+            r#"<office:document-styles xmlns:office="{OFFICE}" xmlns:style="{STYLE}" xmlns:text="{TEXT}" office:version="1.4"><office:styles>
+            <text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="." text:start-value="8"/></text:list-style>
+            </office:styles></office:document-styles>"#,
+        );
+        let xml = format!("\u{feff}{xml}");
+        let styles = format!("\u{feff}{styles}");
+        let bytes = odt_package(&xml, Some(&styles), None);
+        let doc = crate::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        let content = doc.text_content().unwrap();
+        let mut blocks = content.labeled_elements().unwrap();
+        let Some((OrderElement::Paragraph(p), Some(label))) = blocks.next() else {
+            panic!("missing numbered paragraph");
+        };
+        assert_eq!(label.text, "8.");
+        assert_eq!(p.text().unwrap(), "Été");
+        assert!(blocks.next().is_none());
+        let body = doc.body().unwrap();
+        assert!(
+            crate::body::Parts::build(body)
+                .unwrap()
+                .view(body)
+                .list_style("L")
+                .is_some()
+        );
+
+        let flat = include_str!("../../../../test-data/odf/odt/uncached-values.fodt");
+        let text =
+            crate::elements::text::TextElements::extract_text(&format!("\u{feff}{flat}")).unwrap();
+        assert_eq!(text, "Day 2025-04-06\n9,876.50\n12.5%");
+    }
+
     const STYLE_A: &str = r#"<style:style style:name="A" style:family="paragraph"></style:style>"#;
     // A duplicate style attribute: the styles parse fails with
     // "invalid ODT style attribute: …".
