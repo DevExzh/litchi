@@ -718,3 +718,75 @@ fn renaming_unicode_bookmarks_preserves_public_and_column_controls() {
         }
     }
 }
+
+#[test]
+fn mixed_bookmark_spellings_are_paired_even_at_the_end_of_the_file() {
+    for (page, unicode, encoded) in [
+        (1252, r"X\u8364?", r"X\'80"),
+        (1252, r"X\u8212?", r"X\'97"),
+        (1251, r"X\u1040?", r"X\'c0"),
+        (932, r"X\u12354?", r"X\'82\'a0"),
+        (1252, r"X\u160?", r"X\~"),
+    ] {
+        for (start, end) in [(unicode, encoded), (encoded, unicode)] {
+            for tail in ["", r"Y\par"] {
+                let input = format!(
+                    r"{{\rtf1\ansi\ansicpg{page}\pard A{{\*\bkmkstart {start}}}ABC{{\*\bkmkend {end}}}{tail}}}"
+                );
+                let package = Package::parse(&input).unwrap();
+                let mut edit = package.edit();
+                edit.rename_bookmark(0, "Next").unwrap();
+                let after = edit.commit().unwrap().into_package();
+                assert_eq!(
+                    bytes(&after),
+                    input.replace(start, "Next").replace(end, "Next")
+                );
+                assert_eq!(after.raw().bookmarks().get("Next").unwrap().content, "ABC");
+                let mut remove = package.edit();
+                remove.remove_bookmark(0).unwrap();
+                assert_eq!(
+                    bytes(remove.commit().unwrap().package()),
+                    format!(r"{{\rtf1\ansi\ansicpg{page}\pard AABC{tail}}}")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_font_and_scoped_code_pages_apply_to_bookmark_ends() {
+    for (charset, encoded, unicode) in [(204, r"\'c0", r"\u1040?"), (128, r"\'82\'a0", r"\u12354?")]
+    {
+        let header = format!(
+            r"\ansi\ansicpg1252{{\fonttbl{{\f0\fnil\fcharset0 Arial;}}{{\f1\fnil\fcharset{charset} Other;}}}}"
+        );
+        let input = format!(
+            r"{{\rtf1{header}\pard A{{\*\bkmkstart X{unicode}}}ABC{{\f1{{\*\bkmkend X{encoded}}}}}}}"
+        );
+        let package = Package::parse(&input).unwrap();
+        let mut edit = package.edit();
+        edit.rename_bookmark(0, "Next").unwrap();
+        let after = edit.commit().unwrap().into_package();
+        assert_eq!(
+            bytes(&after),
+            input
+                .replace(&format!("X{unicode}"), "Next")
+                .replace(&format!("X{encoded}"), "Next")
+        );
+    }
+}
+
+#[test]
+fn ambiguous_or_unmatched_explicit_bookmark_ends_refuse_the_edit() {
+    for ends in [
+        r"{\*\bkmkend Other}",
+        r"{\*\bkmkend X\'80}{\*\bkmkend X\u8364?}",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\ansicpg1252\pard A{{\*\bkmkstart X\u8364?}}ABC{ends}}}");
+        let package = Package::parse(&input).unwrap();
+        let mut edit = package.edit();
+        edit.rename_bookmark(0, "Next").unwrap();
+        assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+        assert_eq!(bytes(&package), input);
+    }
+}

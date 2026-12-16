@@ -64,3 +64,244 @@ pub(super) fn rename(
     }
     Ok(())
 }
+
+fn uncertain() -> Error {
+    Error::unsupported_source("cannot determine the matching visible RTF bookmark markers")
+}
+
+#[derive(Clone, Copy, Default)]
+struct Encoding {
+    page: crate::parser::SourceTextEncoding,
+    font: u16,
+    default_font: u16,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct Name {
+    // Bookmark metadata in the native model uses the document code page.
+    // A consumer using the selected font can see a different spelling.
+    document: String,
+    formatted: String,
+}
+
+impl Name {
+    fn append(&mut self, text: &str) {
+        self.document.push_str(text);
+        self.formatted.push_str(text);
+    }
+
+    fn decode(
+        source: &Source<'_>,
+        package: &super::Package,
+        group: &Group,
+        encoding: Encoding,
+    ) -> Result<Self, Error> {
+        let font = package.model().font_table().get(encoding.font);
+        let mut name = Self::default();
+        let mut units = Vec::new();
+        for (token, span) in source
+            .tokens
+            .iter()
+            .zip(&source.spans)
+            .take(group.close)
+            .skip(group.open + 1)
+        {
+            let (text, encoded) = match token {
+                Token::Control(ControlWord::Unicode(unit)) => {
+                    units.push(*unit as u16);
+                    continue;
+                },
+                Token::Control(word) => (control_symbol_text(word).unwrap_or_default(), false),
+                Token::Text(text) => (source.fallbacks.visible_text(span, text), true),
+                _ => continue,
+            };
+            if text.is_empty() {
+                continue;
+            }
+            if !units.is_empty() {
+                name.append(&String::from_utf16_lossy(&units));
+                units.clear();
+            }
+            if !encoded || text.is_ascii() {
+                name.append(text);
+            } else {
+                // The lexer coalesces adjacent hex escapes. Decode the whole
+                // token so a double-byte character is never split into bytes.
+                let decode = |font| {
+                    encoding
+                        .page
+                        .decode_source_run(text, font)
+                        .map_err(|_| uncertain())
+                };
+                name.document.push_str(&decode(None)?);
+                name.formatted.push_str(&decode(font)?);
+            }
+        }
+        if !units.is_empty() {
+            name.append(&String::from_utf16_lossy(&units));
+        }
+        Ok(name)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Replacement<'a> {
+    Original,
+    Rename(&'a str),
+    Remove,
+}
+
+struct Marker<'a> {
+    group: &'a Group,
+    name: Name,
+    replacement: Replacement<'a>,
+}
+
+impl Marker<'_> {
+    fn start(&self) -> bool {
+        self.group.word == b"bkmkstart"
+    }
+}
+
+/// The native reader closes unterminated bookmarks at EOF. Preserve the
+/// actual sequence of markers independently of those synthetic ends.
+pub(super) struct Markers<'a>(Vec<Marker<'a>>);
+
+impl<'a> Markers<'a> {
+    pub(super) fn collect(source: &'a Source<'_>, package: &super::Package) -> Result<Self, Error> {
+        let mut groups = source
+            .groups
+            .iter()
+            .filter(|g| matches!(g.word.as_slice(), b"bkmkstart" | b"bkmkend") && g.visible())
+            .peekable();
+        let mut encoding = Encoding::default();
+        let mut stack = Vec::new();
+        let mut markers = Vec::new();
+        for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
+            let Some(&group) = groups.peek() else { break };
+            if i == group.open {
+                let name = Name::decode(source, package, group, encoding)?;
+                markers.push(Marker {
+                    group,
+                    name,
+                    replacement: Replacement::Original,
+                });
+                groups.next();
+            }
+            match token {
+                Token::OpenBrace => stack.push(encoding),
+                Token::CloseBrace => encoding = stack.pop().ok_or_else(uncertain)?,
+                Token::Control(word) if !source.fallbacks.skips(span.start) => match word {
+                    ControlWord::FontNumber(n) => {
+                        encoding.font = u16::try_from(*n).map_err(|_| uncertain())?
+                    },
+                    ControlWord::DefaultFont(Some(n)) => {
+                        encoding.default_font = u16::try_from(*n).map_err(|_| uncertain())?;
+                        encoding.font = encoding.default_font;
+                    },
+                    ControlWord::Plain => encoding.font = encoding.default_font,
+                    _ => {
+                        encoding.page = encoding.page.with_control(word).map_err(|_| uncertain())?
+                    },
+                },
+                _ => {},
+            }
+        }
+        Ok(Self(markers))
+    }
+
+    pub(super) fn locate(
+        &mut self,
+        source: &Source<'_>,
+        package: &super::Package,
+        bookmark: usize,
+        replacement: Option<&'a str>,
+    ) -> Result<(&'a Group, Option<&'a Group>), Error> {
+        let mut starts = self.0.iter().enumerate().filter(|(_, m)| m.start());
+        let mut selected = None;
+        for (i, entry) in package.model().bookmarks().bookmarks().iter().enumerate() {
+            let (index, marker) = starts.next().ok_or_else(uncertain)?;
+            if marker.name.document != entry.name {
+                return Err(uncertain());
+            }
+            if i == bookmark {
+                selected = Some(index);
+            }
+        }
+        if starts.next().is_some() {
+            return Err(uncertain());
+        }
+        let at = selected.ok_or_else(uncertain)?;
+        let target = self.0.get(at).ok_or_else(uncertain)?;
+        let mut open = Vec::new();
+        let mut end = None;
+        let mut unmatched = false;
+        let mut other = std::collections::BTreeMap::<&str, usize>::new();
+        for (i, marker) in self.0.iter().enumerate() {
+            let matches = marker.name.document == target.name.document
+                || marker.name.formatted == target.name.formatted;
+            if marker.start() {
+                if matches {
+                    if marker.name != target.name {
+                        return Err(uncertain());
+                    }
+                    open.push(i);
+                } else {
+                    *other.entry(&marker.name.document).or_default() += 1;
+                }
+            } else if matches {
+                let first = open.pop().ok_or_else(uncertain)?;
+                if first == at {
+                    end = Some(i);
+                }
+            } else if let Some(count) = other
+                .get_mut(marker.name.document.as_str())
+                .filter(|n| **n != 0)
+            {
+                *count -= 1;
+            } else if i > at {
+                unmatched = true;
+                if replacement.is_some_and(|name| {
+                    name == marker.name.document || name == marker.name.formatted
+                }) {
+                    return Err(uncertain());
+                }
+            }
+        }
+        if end.is_none() && unmatched {
+            return Err(uncertain());
+        }
+        let mut select = |i: usize| -> Result<&'a Group, Error> {
+            let marker = self.0.get_mut(i).ok_or_else(uncertain)?;
+            source.check_destination_payload(marker.group)?;
+            marker.replacement = replacement.map_or(Replacement::Remove, Replacement::Rename);
+            Ok(marker.group)
+        };
+        Ok((select(at)?, end.map(select).transpose()?))
+    }
+
+    pub(super) fn verify(
+        &self,
+        source: &Source<'_>,
+        package: &super::Package,
+        marks: &[super::Mark],
+    ) -> Result<(), Error> {
+        let actual = Markers::collect(source, package)?;
+        let expected = self.0.iter().filter_map(|marker| {
+            let (document, formatted) = match marker.replacement {
+                Replacement::Original => (
+                    marker.name.document.as_str(),
+                    marker.name.formatted.as_str(),
+                ),
+                Replacement::Rename(name) => (name, name),
+                Replacement::Remove => return None,
+            };
+            Some((marker.start(), document, formatted))
+        });
+        let observed = actual.0.iter().filter(|m| !marks.iter().any(|mark| matches!(mark, super::Mark::InsertBookmark {name,..} if name == &m.name.document))).map(|m| (m.start(),m.name.document.as_str(),m.name.formatted.as_str()));
+        if !expected.eq(observed) {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+}

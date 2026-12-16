@@ -1015,57 +1015,6 @@ fn field_group<'a>(
         .ok_or_else(missing)
 }
 
-/// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
-fn bookmark_groups<'a>(
-    source: &'a Source<'_>,
-    package: &Package,
-    bookmark: usize,
-) -> Result<(&'a Group, Option<&'a Group>), Error> {
-    let bookmarks = package.model().bookmarks().bookmarks();
-    let name = bookmarks
-        .get(bookmark)
-        .ok_or(Error::DestinationOutOfRange("bookmark"))?
-        .name
-        .to_string();
-    let occurrence = bookmarks
-        .iter()
-        .take(bookmark)
-        .filter(|held| held.name == name.as_str())
-        .count();
-    let start = source
-        .groups_named(b"bkmkstart")
-        .filter(|group| source.group_text(group).trim() == name)
-        .nth(occurrence)
-        .ok_or(Error::unsupported_source(
-            "the RTF bookmark's \\bkmkstart group is not found in the source",
-        ))?;
-    // The parser pairs equal names as a stack. End markers in an
-    // opaque destination do not participate, even for a zero-length span.
-    let mut nested = 0usize;
-    let end = source.groups.iter().find(|group| {
-        if !group.visible()
-            || group.open <= start.open
-            || !matches!(group.word.as_slice(), b"bkmkstart" | b"bkmkend")
-            || source.group_text(group).trim() != name
-        {
-            return false;
-        }
-        if group.word == b"bkmkstart" {
-            nested += 1;
-        } else if nested == 0 {
-            return true;
-        } else {
-            nested -= 1;
-        }
-        false
-    });
-    source.check_destination_payload(start)?;
-    if let Some(end) = end {
-        source.check_destination_payload(end)?;
-    }
-    Ok((start, end))
-}
-
 /// The source range of each body paragraph.
 fn paragraph_ranges(package: &Package, input: &str) -> Result<Vec<Range<usize>>, Error> {
     let cut = super::producer_paragraphs::paragraph_ranges(package, input)?;
@@ -1617,7 +1566,11 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let arena = Bump::new();
     let source = Source::new(package, input, &arena)?;
     let mut splices = Vec::new();
-    let mut paired_names = Vec::new();
+    let mut markers = marks
+        .iter()
+        .any(|m| matches!(m, Mark::BookmarkName { .. } | Mark::RemoveBookmark { .. }))
+        .then(|| bookmark::Markers::collect(&source, package))
+        .transpose()?;
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
     let mut rows = None;
     let mut sections = None;
@@ -1656,15 +1609,20 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 });
             },
             Mark::BookmarkName { bookmark, name } => {
-                let (start, end) = bookmark_groups(&source, package, *bookmark)?;
+                let (start, end) = markers
+                    .as_mut()
+                    .ok_or(Error::Internal("missing RTF bookmark markers"))?
+                    .locate(&source, package, *bookmark, Some(name))?;
                 bookmark::rename(&source, start, name, &mut splices)?;
                 if let Some(end) = end {
-                    paired_names.push(name.as_str());
                     bookmark::rename(&source, end, name, &mut splices)?;
                 }
             },
             Mark::RemoveBookmark { bookmark } => {
-                let (start, end) = bookmark_groups(&source, package, *bookmark)?;
+                let (start, end) = markers
+                    .as_mut()
+                    .ok_or(Error::Internal("missing RTF bookmark markers"))?
+                    .locate(&source, package, *bookmark, None)?;
                 splices.push(Splice {
                     range: start.range.clone(),
                     bytes: String::new(),
@@ -1713,28 +1671,12 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     }
     source.fallbacks.guard(&splices)?;
     let bytes = assemble(input, splices)?;
-    // The reader synthesizes a missing bookmark end at EOF. Even a
-    // matching content span cannot prove an explicit end survived.
-    if !paired_names.is_empty() {
+    if let Some(markers) = markers {
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| Error::unsupported_source("invalid RTF bookmark text"))?;
         let arena = Bump::new();
         let edited = Source::new(package, text, &arena)?;
-        for name in paired_names {
-            let paired = edited
-                .groups_named(b"bkmkstart")
-                .find(|start| edited.group_text(start).trim() == name)
-                .is_some_and(|start| {
-                    edited
-                        .groups_named(b"bkmkend")
-                        .any(|end| end.open > start.close && edited.group_text(end).trim() == name)
-                });
-            if !paired {
-                return Err(Error::unsupported_source(
-                    "RTF bookmark lost a matching endpoint",
-                ));
-            }
-        }
+        markers.verify(&edited, package, marks)?;
     }
     Ok(bytes)
 }
