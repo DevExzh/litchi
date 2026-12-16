@@ -455,14 +455,14 @@ impl<'a> Parser<'a> {
                 .filter(|&value| value != HEX_SPACE);
             let mut high = high_nibble.take().or_else(|| values.next());
             while let Some(hi) = high {
-                if hi > 15 {
-                    return Err(invalid_picture_hex());
-                }
                 let Some(lo) = values.next() else {
+                    if hi > 15 {
+                        return Err(invalid_picture_hex());
+                    }
                     *high_nibble = Some(hi);
                     break;
                 };
-                if lo > 15 {
+                if hi | lo > 15 {
                     return Err(invalid_picture_hex());
                 }
                 data.push((hi << 4) | lo);
