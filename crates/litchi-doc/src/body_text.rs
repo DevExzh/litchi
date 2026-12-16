@@ -363,6 +363,10 @@ pub enum CharacterValue<'a> {
     /// The builder's default text font, including the ASCII and other
     /// non-East Asian font slots. Requires a registered font name.
     DefaultFont(&'a str),
+    /// A complete set of direct font modifiers in legacy default, ASCII,
+    /// East Asian, other and complex-script order. `None` leaves that slot
+    /// inherited. All named fonts must already be registered.
+    FontSlots([Option<&'a str>; 5]),
     /// The character style (`sprmCIstd`), by stylesheet index. The default
     /// character style (index 10) clears the direct style.
     Style(u16),
@@ -377,6 +381,7 @@ impl CharacterValue<'_> {
             Self::Color(_) => CharacterValueProperty::Color,
             Self::Font(_) => CharacterValueProperty::Font,
             Self::DefaultFont(_) => CharacterValueProperty::DefaultFont,
+            Self::FontSlots(_) => CharacterValueProperty::FontSlots,
             Self::Style(_) => CharacterValueProperty::Style,
         }
     }
@@ -394,6 +399,8 @@ pub enum CharacterValueProperty {
     Font,
     /// Default text font, including the ASCII and other font slots.
     DefaultFont,
+    /// All direct font slots, including the legacy default.
+    FontSlots,
     /// Character style.
     Style,
 }
@@ -405,6 +412,7 @@ impl CharacterValueProperty {
             Self::Color => "color",
             Self::Font => "font",
             Self::DefaultFont => "defaultFont",
+            Self::FontSlots => "fontSlots",
             Self::Style => "style",
         }
     }
@@ -420,6 +428,7 @@ impl CharacterValueProperty {
                 SPRM_C_RG_FTC0,
                 crate::sprm_operations::SPRM_C_RG_FTC2,
             ],
+            Self::FontSlots => &crate::writer::font_table::RUN_FONT_OPCODES,
             Self::Style => &[SPRM_C_ISTD_VALUE],
         }
     }
@@ -2662,6 +2671,18 @@ impl Edit {
                 for opcode in value.property().opcodes() {
                     fragment.extend_from_slice(&opcode.to_le_bytes());
                     fragment.extend_from_slice(&ftc.to_le_bytes());
+                }
+            },
+            CharacterValue::FontSlots(names) => {
+                for (opcode, name) in crate::writer::font_table::RUN_FONT_OPCODES
+                    .into_iter()
+                    .zip(names)
+                {
+                    if let Some(name) = name {
+                        let ftc = self.font_index(name)?;
+                        fragment.extend_from_slice(&opcode.to_le_bytes());
+                        fragment.extend_from_slice(&ftc.to_le_bytes());
+                    }
                 }
             },
             CharacterValue::Style(istd) => {

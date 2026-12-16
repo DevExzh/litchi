@@ -3,6 +3,59 @@
 //! The font table lists all fonts used in the document.
 //! Based on Microsoft's "[MS-DOC]" specification and Apache POI's FontTable.
 
+/// Order of a complete run font assignment. The legacy default modifier
+/// is distinct from the four independently inherited script fonts.
+pub(crate) const RUN_FONT_OPCODES: [u16; 5] = [
+    crate::sprm_operations::SPRM_C_FTC_DEFAULT,
+    crate::sprm_operations::SPRM_C_RG_FTC0,
+    crate::sprm_operations::SPRM_C_RG_FTC1,
+    crate::sprm_operations::SPRM_C_RG_FTC2,
+    crate::sprm_operations::SPRM_C_FTC_BI,
+];
+
+/// Direct font indexes for a DOC run in legacy default, ASCII, East Asian,
+/// other and complex-script order. A missing entry means no such modifier
+/// was stored. Returns `None` when the run combines different assignments
+/// or its resolved fonts cannot be reconstructed from its direct records.
+#[must_use]
+pub fn direct_font_slots(document: &crate::Document, run: &crate::Run) -> Option<[Option<u16>; 5]> {
+    let mut common = None;
+    let mut cursor = run.cp_range()?.start();
+    for (range, group) in document.character_groups(run) {
+        if range.start() != cursor {
+            return None;
+        }
+        cursor = range.end();
+        let mut slots = [None; 5];
+        for modifier in crate::sprm::Grpprl::parse(group).ok()?.iter() {
+            if let Some(index) = RUN_FONT_OPCODES
+                .iter()
+                .position(|&op| op == modifier.opcode)
+                && slots[index].replace(modifier.operand_word()?).is_some()
+            {
+                return None;
+            }
+        }
+        if common
+            .replace(slots)
+            .is_some_and(|previous| previous != slots)
+        {
+            return None;
+        }
+    }
+    let slots = common.unwrap_or_default();
+    let [legacy, ascii, east, other, complex] = slots;
+    let props = run.properties();
+    // The ordinary reader exposes the effective ASCII face for both
+    // sprmCFtcDefault and sprmCRgFtc0. Replay needs the distinction.
+    (ascii.or(legacy) == props.font_index
+        && east == props.font_index_fe
+        && other == props.font_index_other
+        && complex == props.font_index_bidi
+        && (common.is_none() || cursor == run.cp_range()?.end()))
+    .then_some(slots)
+}
+
 /// Generate a minimal font table (STTBFFFN) matching Apache POI
 ///
 /// Layout:
