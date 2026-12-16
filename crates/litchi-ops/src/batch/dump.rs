@@ -1331,13 +1331,21 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
-        let mut theme = Props::new();
+        let mut palette = false;
+        let mut calculation_only = true;
+        let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in root.view().format()? {
             let key = prop.key();
             if crate::format::xlsx::WORKBOOK_WRITE_TABLE
                 .lookup(key)
                 .is_none()
             {
+                continue;
+            }
+            // A blank XLSX has no theme. Palette assignments require an
+            // existing part and cannot be replayed on that blank workbook.
+            if key.starts_with("theme.color.") {
+                palette = true;
                 continue;
             }
             let value = match prop.value() {
@@ -1355,16 +1363,51 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 Value::Bool(b) => PropValue::Bool(*b),
                 _ => PropValue::Text(Cow::Owned(prop.to_string())),
             };
-            if key.starts_with("theme.color.") {
-                theme.push(crate::Key::wire(key), value);
+            let implicit = match (key, prop.value()) {
+                ("calc.iterate", Value::Bool(v)) => *v == defaults.iterative_calculation(),
+                ("calc.iterateCount", Value::Int(v)) => *v == i64::from(defaults.iteration_count()),
+                ("calc.iterateDelta", Value::Number(v)) => *v == defaults.iteration_delta(),
+                ("calc.fullPrecision", Value::Bool(v)) => *v == defaults.full_precision(),
+                _ => {
+                    calculation_only = false;
+                    false
+                },
+            };
+            if implicit {
                 continue;
             }
             settings.push(crate::Key::wire(key), value);
         }
-        // Install a first theme before styles and cells can depend on it.
-        if !theme.is_empty() {
-            out.set("/", theme);
-            out.items[workbook_start..].rotate_right(1);
+        if palette {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped the XLSX palette because a new workbook has no theme",
+            ));
+        }
+        // Keep room for a previously replayable workbook at the item cap.
+        // Reusing the blank sheet's name costs no command.
+        if calculation_only
+            && !settings.is_empty()
+            && out.items.len() >= crate::transaction::SemanticLimits::default().max_operations()
+        {
+            let redundant = out.items.get(workbook_start).is_some_and(|item| {
+                item.path.as_deref() == Some("/sheet[1]")
+                    && item.props.as_ref().is_some_and(|props| {
+                        props.len() == 1
+                            && matches!(
+                                props.get(crate::Key::wire("name")),
+                                Some(PropValue::Text(name)) if name == "Sheet1"
+                            )
+                    })
+            });
+            if !redundant {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    "dump skipped calculation settings at the batch item limit",
+                ));
+                return Ok(());
+            }
+            out.items.remove(workbook_start);
         }
         out.set("/", settings);
     }

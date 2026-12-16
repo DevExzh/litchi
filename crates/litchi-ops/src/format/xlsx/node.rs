@@ -1203,10 +1203,14 @@ impl<'f> Node<'f> {
                     Calculation::default()
                 };
                 let colors = if requested.is_none_or(|k| k.starts_with("theme.color.")) {
+                    // A damaged optional theme must not hide independent
+                    // workbook properties. The enclosing source fence still
+                    // reports a changed source. Writers load the part strictly.
                     match &file.0.owner {
-                        XlsxOwner::Source(w) => w.theme_colors()?,
-                        XlsxOwner::Eager(p) => p.theme_colors()?,
+                        XlsxOwner::Source(w) => w.theme_colors(),
+                        XlsxOwner::Eager(p) => p.theme_colors(),
                     }
+                    .unwrap_or_default()
                 } else {
                     theme::Colors::default()
                 };

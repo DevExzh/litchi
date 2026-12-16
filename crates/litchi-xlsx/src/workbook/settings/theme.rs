@@ -5,9 +5,8 @@ use crate::part_edit::Staged;
 use crate::workbook::SourceBackedWorkbook;
 use crate::{EditOptions, Package, Result};
 use litchi_core::xml::ReaderOrigin;
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Relationships, TargetMode};
+use litchi_opc::{PackURI, Relationships};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -181,116 +180,6 @@ fn palette(xml: &[u8]) -> Result<Palette> {
     }
 }
 
-// Installing a template must not change the meaning of existing theme
-// references. Restrict first-theme authoring to plain Transitional books.
-fn allow_creation(opc: &OpcPackage) -> Result<PackURI> {
-    use crate::raw::namespace::SPREADSHEETML_NAMESPACE;
-    let name = PackURI::new("/xl/theme/theme1.xml").map_err(Error::Uri)?;
-    guard::exclusive(opc, &name, false)?;
-    if opc.part_metadata(&name).is_some()
-        || opc
-            .source_content_types(opc.read_limits())?
-            .has_part_override(&name)
-        || opc
-            .rels()
-            .iter()
-            .any(|r| r.reltype() == rt::STRICT_OFFICE_DOCUMENT)
-    {
-        return Err(ambiguous());
-    }
-    let mut remaining = LIMIT;
-    for part in opc.iter_parts() {
-        match part.content_type() {
-            ct::OPC_CORE_PROPERTIES | ct::OFC_EXTENDED_PROPERTIES | ct::OFC_CUSTOM_PROPERTIES => {
-                continue;
-            },
-            ct::SML_SHEET_MAIN | ct::SML_WORKSHEET | ct::SML_STYLES | ct::SML_SHARED_STRINGS => {},
-            _ => return Err(ambiguous()),
-        }
-        remaining = remaining
-            .checked_sub(part.payload_len()?)
-            .ok_or_else(ambiguous)?;
-        let mut reader = NsReader::from_reader(opc.get_part(part.partname())?.blob());
-        loop {
-            match reader.read_resolved_event().map_err(|_| ambiguous())? {
-                (
-                    ResolveResult::Bound(Namespace(SPREADSHEETML_NAMESPACE)),
-                    Event::Start(tag) | Event::Empty(tag),
-                ) => {
-                    guard::direct(&tag)?;
-                    if matches!(
-                        tag.local_name().as_ref(),
-                        b"scheme"
-                            | b"extLst"
-                            | b"tablePart"
-                            | b"pivotTablePart"
-                            | b"AlternateContent"
-                    ) {
-                        return Err(ambiguous());
-                    }
-                    for a in tag.checked_attributes() {
-                        if a.map_err(|_| ambiguous())?.key.local_name().as_ref() == b"theme" {
-                            return Err(ambiguous());
-                        }
-                    }
-                },
-                (_, Event::Start(_) | Event::Empty(_) | Event::DocType(_)) => {
-                    return Err(ambiguous());
-                },
-                (_, Event::Eof) => break,
-                _ => {},
-            }
-        }
-    }
-    Ok(name)
-}
-
-fn create(opc: &mut OpcPackage, owner: &PackURI, name: &PackURI, xml: Vec<u8>) -> Result<()> {
-    let limits = opc.read_limits();
-    let links = opc.get_part(owner)?.rels();
-    let id = (1..=links.len() + 1)
-        .map(|i| format!("rId{i}"))
-        .find(|id| links.get(id).is_none())
-        .ok_or_else(ambiguous)?;
-    let path = name.relative_ref(owner.base_uri());
-    let types = if opc.retained_content_types_xml()?.is_some() {
-        Some(
-            opc.source_content_types(limits)?
-                .with_part_overrides(&[(name, ct::OFC_THEME)], limits.max_content_types_bytes())?,
-        )
-    } else {
-        None
-    };
-    opc.try_add_part(Box::new(BlobPart::new(
-        name.clone(),
-        ct::OFC_THEME.into(),
-        xml,
-    )))?;
-    if opc.retained_relationships_xml(owner)?.is_some() {
-        let before = opc.source_relationships(owner, limits)?;
-        let after = before.with_relationship(
-            rt::THEME,
-            &path,
-            &id,
-            TargetMode::Internal,
-            limits.max_relationship_xml_bytes(),
-        )?;
-        opc.try_replace_relationships(&before, &after, limits)?;
-    } else {
-        opc.get_part_mut(owner)?.rels_mut().try_add_relationship(
-            rt::THEME.into(),
-            path,
-            id,
-            TargetMode::Internal,
-        )?;
-    }
-    if let Some(after) = types {
-        let before = opc.source_content_types(limits)?;
-        opc.try_replace_content_types(before.bytes(), &after, limits)?;
-    }
-    Ok(())
-}
-
 impl SourceBackedWorkbook {
     /// Read the directly represented RGB slots of the workbook theme.
     /// Missing or non-scalar palettes have no such projection.
@@ -329,25 +218,26 @@ impl Package {
             .colors)
     }
 
-    fn theme_owner(&self) -> Result<(PackURI, Option<PackURI>)> {
+    fn theme_owner(&self) -> Result<PackURI> {
         let opc = self.opc();
         let main = guard::owner(opc)?;
-        let selected = target(main.rels())?;
-        if let Some(name) = &selected {
-            guard::exclusive(opc, name, true)?;
-            let part = opc.part_metadata(name).ok_or_else(ambiguous)?;
-            if part.partname() != name
-                || part.content_type() != ct::OFC_THEME
-                || part.payload_len()? > LIMIT
-            {
-                return Err(ambiguous());
-            }
+        let name = target(main.rels())?.ok_or_else(|| {
+            unsupported("editing theme colours requires an existing workbook theme")
+        })?;
+        guard::exclusive(opc, &name, true)?;
+        let part = opc.part_metadata(&name).ok_or_else(ambiguous)?;
+        if part.partname() != &name
+            || part.content_type() != ct::OFC_THEME
+            || part.payload_len()? > LIMIT
+        {
+            return Err(ambiguous());
         }
-        Ok((main.partname().clone(), selected))
+        Ok(name)
     }
 
-    /// Set direct sRGB theme slots. Plain Transitional books without
-    /// theme dependencies may acquire their first theme.
+    /// Set direct sRGB slots in an existing workbook theme. The new colours
+    /// apply to every reference to these slots, including styles, charts,
+    /// drawings and header or footer colour codes. References stay unchanged.
     ///
     /// # Errors
     /// Refuses signed changes and ambiguous, shared or transformed colours.
@@ -356,15 +246,8 @@ impl Package {
         if update.iter().all(Option::is_none) {
             return Ok(Commit::new(staged.commit()?));
         }
-        let (owner, selected) = self.theme_owner()?;
-        let opc = self.opc();
-        let (name, xml) = match &selected {
-            Some(name) => (name.clone(), opc.get_part(name)?.blob()),
-            None => (
-                allow_creation(opc)?,
-                crate::package::template::default_theme_xml().as_bytes(),
-            ),
-        };
+        let name = self.theme_owner()?;
+        let xml = self.opc().get_part(&name)?.blob();
         let before = palette(xml)?;
         let mut expected = before.colors;
         let mut edits = Vec::new();
@@ -376,16 +259,11 @@ impl Package {
                 edits.push((before.spans[i].clone(), format!("{r:02X}{g:02X}{b:02X}")));
             }
         }
-        if selected.is_none() {
-            let output = splice(xml, edits)?;
-            staged.update(|opc| create(opc, &owner, &name, output))?;
-        } else if !edits.is_empty() {
+        if !edits.is_empty() {
             staged.replace_blob(&name, splice(xml, edits)?)?;
         }
         let commit = Commit::new(staged.commit()?);
-        if commit.package().theme_owner()?.1.as_ref() != Some(&name)
-            || commit.package().theme_colors()? != expected
-        {
+        if commit.package().theme_owner()? != name || commit.package().theme_colors()? != expected {
             return Err(ambiguous());
         }
         Ok(commit)
@@ -399,21 +277,12 @@ impl Package {
         if patch.is_noop() {
             return Ok(self.clone());
         }
-        let (owner, name) = self.theme_owner()?;
-        let before = match name {
-            Some(n) => n,
-            None => allow_creation(self.opc())?,
-        };
+        let name = self.theme_owner()?;
+        if patch.0.single_part_name() != Some(&name) {
+            return Err(ambiguous());
+        }
         let output = patch.0.apply(self, OP)?;
-        let (other, name) = output.theme_owner()?;
-        let after = match name {
-            Some(n) => n,
-            None => allow_creation(output.opc())?,
-        };
-        if owner != other
-            || before != after
-            || patch.0.single_part_name().is_some_and(|n| *n != before)
-        {
+        if output.theme_owner()? != name {
             return Err(ambiguous());
         }
         Ok(output)
@@ -425,26 +294,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn add_reopen_and_reverse_first_theme() {
-        let fresh = Package::new().unwrap();
-        let reopened = Package::from_bytes(&fresh.to_bytes().unwrap()).unwrap();
-        for source in [fresh, reopened] {
-            let mut update = Colors::default();
-            update[0] = Some([1, 34, 255]);
-            let commit = source.set_theme_colors(update, Default::default()).unwrap();
-            let after = source.apply_theme_colors(commit.patch()).unwrap();
-            assert!(after.same_content(commit.package()).unwrap());
-            let saved = Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
-            assert_eq!(saved.theme_colors().unwrap()[0], update[0]);
-            assert!(
-                saved
-                    .set_theme_colors(update, Default::default())
-                    .unwrap()
-                    .patch()
-                    .is_noop()
-            );
-            let restored = after.apply_theme_colors(&commit.patch().inverse()).unwrap();
-            assert!(source.same_content(&restored).unwrap());
-        }
+    fn edit_reopen_and_reverse_existing_theme() {
+        let bytes = include_bytes!("../../../../../test-data/ooxml/xlsx/SimpleNormal.xlsx");
+        let source = Package::from_bytes(bytes).unwrap();
+        let mut update = Colors::default();
+        update[0] = Some([1, 34, 255]);
+        let commit = source.set_theme_colors(update, Default::default()).unwrap();
+        let after = source.apply_theme_colors(commit.patch()).unwrap();
+        assert!(after.same_content(commit.package()).unwrap());
+        let saved = Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+        assert_eq!(saved.theme_colors().unwrap()[0], update[0]);
+        assert!(
+            saved
+                .set_theme_colors(update, Default::default())
+                .unwrap()
+                .patch()
+                .is_noop()
+        );
+        let restored = after.apply_theme_colors(&commit.patch().inverse()).unwrap();
+        assert!(source.same_content(&restored).unwrap());
     }
 }

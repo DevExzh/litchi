@@ -290,7 +290,7 @@ fn policy() -> Props<'static> {
 #[test]
 fn calculation_and_theme_batch_is_exact_and_reversible() {
     let input = modify(
-        &create(FileFormat::Xlsx).unwrap().to_bytes().unwrap(),
+        &with_theme(&create(FileFormat::Xlsx).unwrap().to_bytes().unwrap()),
         |parts| {
             for member in [BOOK_LINKS, "[Content_Types].xml"] {
                 let xml = parts.get_mut(member).unwrap();
@@ -337,7 +337,8 @@ fn calculation_and_theme_batch_is_exact_and_reversible() {
         assert_eq!(values["extended.words"], "38");
         assert_eq!(again.set("/", policy()).unwrap().to_bytes().unwrap(), saved);
         let dump = again.dump().unwrap();
-        assert!(dump.warnings().is_empty());
+        assert_eq!(dump.warnings().len(), 1);
+        assert!(dump.warnings()[0].to_string().contains("palette"));
         let replay = create(FileFormat::Xlsx)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
@@ -390,12 +391,7 @@ fn invalid_calculation_or_theme_is_atomic() {
 
 #[test]
 fn hidden_or_duplicate_slots_and_shared_parts_block_equal_writes() {
-    let original = create(FileFormat::Xlsx)
-        .unwrap()
-        .set("/", policy())
-        .unwrap()
-        .to_bytes()
-        .unwrap();
+    let original = themed().set("/", policy()).unwrap().to_bytes().unwrap();
     for (part, before, replacement) in [
         (
             THEME,
@@ -453,10 +449,7 @@ fn hidden_or_duplicate_slots_and_shared_parts_block_equal_writes() {
 fn dangling_or_discarded_relationship_does_not_acquire_a_new_theme() {
     for file in [
         create(FileFormat::Xlsx).unwrap(),
-        create(FileFormat::Xlsx)
-            .unwrap()
-            .set("/", policy())
-            .unwrap(),
+        themed().set("/", policy()).unwrap(),
     ] {
         for extra in [
             "",
@@ -479,12 +472,7 @@ fn dangling_or_discarded_relationship_does_not_acquire_a_new_theme() {
 
 #[test]
 fn normalized_rgb_equality_keeps_source_lexical_form() {
-    let original = create(FileFormat::Xlsx)
-        .unwrap()
-        .set("/", policy())
-        .unwrap()
-        .to_bytes()
-        .unwrap();
+    let original = themed().set("/", policy()).unwrap().to_bytes().unwrap();
     let input = modify(&original, |parts| {
         let theme = parts.get_mut(THEME).unwrap();
         *theme = theme.replace("1177AA", "&#x20;1177aa  ");
@@ -495,8 +483,7 @@ fn normalized_rgb_equality_keeps_source_lexical_form() {
 
 #[test]
 fn separate_metadata_and_setting_commands_cannot_publish_shared_properties() {
-    let source = create(FileFormat::Xlsx)
-        .unwrap()
+    let source = themed()
         .set(
             "/",
             Props::new()
@@ -534,6 +521,13 @@ fn separate_metadata_and_setting_commands_cannot_publish_shared_properties() {
             }
         }
     }
+}
+
+fn themed() -> File {
+    open_bytes_owner(
+        with_theme(&create(FileFormat::Xlsx).unwrap().to_bytes().unwrap()),
+        false,
+    )
 }
 
 fn with_theme(source: &[u8]) -> Vec<u8> {
@@ -590,5 +584,150 @@ fn prospective_metadata_parts_cannot_acquire_a_second_owner_in_either_order() {
             }
             assert_eq!(file.to_bytes().unwrap(), input);
         }
+    }
+}
+
+fn header_reference(parts: &mut std::collections::BTreeMap<String, String>) {
+    let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+    sheet.insert_str(sheet.rfind("</").unwrap(), "<headerFooter><oddHeader>&amp;C&amp;K05+000Heading</oddHeader><oddFooter>&amp;R&amp;K04-025Foot</oddFooter></headerFooter>");
+}
+
+#[test]
+fn missing_theme_never_installs_a_palette_or_claims_an_existing_name_or_id() {
+    let blank = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let input = modify(&blank, |parts| {
+        header_reference(parts);
+        let types = parts.get_mut("[Content_Types].xml").unwrap();
+        types.insert_str(types.rfind("</").unwrap(),r#"<!--keep--><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/xl/theme/theme1.xml" ContentType="application/octet-stream"/>"#);
+        let book = parts.get_mut("xl/workbook.xml").unwrap();
+        book.insert_str(
+            book.rfind("</").unwrap(),
+            r#"<externalReferences><externalReference r:id="rId&#51;"/></externalReferences>"#,
+        );
+    });
+    for bytes in [blank, input] {
+        for eager in [true, false] {
+            let file = open_bytes_owner(bytes.clone(), eager);
+            let error = file
+                .set(
+                    "/",
+                    Props::new().with(Key::wire("theme.color.accent1"), "#FF9900"),
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn existing_theme_changes_only_selected_rgb_and_preserves_all_references() {
+    let plain = modify(&themed().to_bytes().unwrap(), |parts| {
+        header_reference(parts);
+        let styles = parts.get_mut("xl/styles.xml").unwrap();
+        *styles = styles.replace("<font/>", r#"<font><color theme="5"/></font>"#);
+    });
+    let chart = include_bytes!(
+        "../../../../test-data/libreoffice-core/chart2/qa/extras/data/xlsx/boxWhisker.xlsx"
+    );
+    for input in [&plain[..], &chart[..]] {
+        let mut original = zip::ZipArchive::new(Cursor::new(input)).unwrap();
+        for eager in [false, true] {
+            let saved = open_bytes_owner(input.to_vec(), eager)
+                .set(
+                    "/",
+                    Props::new().with(Key::wire("theme.color.accent2"), "#1177AA"),
+                )
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            let mut after = zip::ZipArchive::new(Cursor::new(&saved)).unwrap();
+            assert_eq!(after.len(), original.len());
+            for i in 0..original.len() {
+                let mut old = original.by_index(i).unwrap();
+                let name = old.name().unwrap().into_owned();
+                let mut new = after.by_name(&name).unwrap();
+                let mut before = Vec::new();
+                let mut current = Vec::new();
+                old.read_to_end(&mut before).unwrap();
+                new.read_to_end(&mut current).unwrap();
+                if name == THEME {
+                    let text = std::str::from_utf8(&before).unwrap();
+                    let marker = r#"<a:accent2><a:srgbClr val=""#;
+                    let start = text.find(marker).unwrap() + marker.len();
+                    before[start..start + 6].copy_from_slice(b"1177AA");
+                }
+                assert_eq!(current, before, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn unreadable_optional_theme_is_absent_from_root_and_dump_but_not_writable() {
+    let mut damaged = with_theme(&create(FileFormat::Xlsx).unwrap().to_bytes().unwrap());
+    // The fixture uses stored ZIP members. Keep its original CRC.
+    let start = damaged.windows(6).position(|b| b == b"4472C4").unwrap();
+    damaged[start] = b'0';
+    for eager in [true, false] {
+        let file = open_bytes_owner(damaged.clone(), eager);
+        let root = file.root().unwrap();
+        assert!(
+            root.view()
+                .format()
+                .unwrap()
+                .all(|p| !p.key().starts_with("theme.color."))
+        );
+        let dump = file.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+        assert!(
+            file.set(
+                "/",
+                Props::new().with(Key::wire("theme.color.hlink"), "#1177AA")
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), damaged);
+    }
+}
+
+#[test]
+fn a_palette_and_default_calculation_settings_cost_no_batch_items_at_the_limit() {
+    use std::fmt::Write as _;
+    let input = modify(&themed().to_bytes().unwrap(), |parts| {
+        let mut rows = String::from("<sheetData>");
+        for i in 1..=9998 {
+            write!(rows, r#"<row r="{i}"><c r="A{i}"><v>{i}</v></c></row>"#).unwrap();
+        }
+        rows.push_str("</sheetData>");
+        let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+        *sheet = sheet
+            .replace("<sheetData/>", &rows)
+            .replace("ref=\"A1\"", "ref=\"A1:A9998\"");
+        let book = parts.get_mut("xl/workbook.xml").unwrap();
+        book.insert_str(
+            book.rfind("</").unwrap(),
+            r#"<calcPr iterate="0" iterateCount="100" iterateDelta="0.001" fullPrecision="1"/>"#,
+        );
+    });
+    let file = open_bytes_owner(input, false);
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    for source in [
+        file.clone(),
+        file.set("/", Props::new().with(Key::wire("calc.iterateCount"), 77))
+            .unwrap(),
+    ] {
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.items().len(), limit);
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
     }
 }
