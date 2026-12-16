@@ -228,6 +228,16 @@ fn table_layout_extended_scalars_refuse_unowned_content_even_on_equal_values() {
         assert_eq!(edit.source().xml_bytes(),edit.projected().xml_bytes());
     }
     let body = format!("<w:tbl><w:tr><w:tc>{TEXT}</w:tc></w:tr></w:tbl>");
+    for caption in ["", "PRIVATE\u{0}"] {
+        let invalid = TablePropertyUpdate {
+            caption: Some(caption.into()),
+            ..change.clone()
+        };
+        let mut edit = tree(W, &body);
+        assert!(!format!("{invalid:?}").contains("PRIVATE"));
+        assert!(edit.set_table_properties_at(&table, &invalid).is_err());
+        assert_eq!(edit.source().xml_bytes(), edit.projected().xml_bytes());
+    }
     let mut edit = tree(STRICT, &body);
     assert!(edit.set_table_properties_at(&cell, &flow).is_err());
     assert!(edit.set_table_properties_at(&table, &flow).is_err());

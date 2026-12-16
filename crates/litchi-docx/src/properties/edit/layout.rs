@@ -66,7 +66,7 @@ pub struct TableLayoutUpdate {
 ///
 /// Unspecified values remain unchanged. Only `text_direction` and the
 /// cell fields of `layout` apply to cells. All other fields apply to tables.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TablePropertyUpdate {
     /// Alignment, layout algorithm and padding.
@@ -81,12 +81,20 @@ pub struct TablePropertyUpdate {
     pub row_band_size: Option<u32>,
     /// Columns per band of a banded style.
     pub column_band_size: Option<u32>,
-    /// Accessible table caption.
+    /// Nonempty accessible table caption.
     pub caption: Option<String>,
-    /// Accessible table description.
+    /// Nonempty accessible table description.
     pub description: Option<String>,
     /// Direction of text flow in a cell.
     pub text_direction: Option<TextDirection>,
+}
+
+impl std::fmt::Debug for TablePropertyUpdate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TablePropertyUpdate")
+            .finish_non_exhaustive()
+    }
 }
 
 fn assign<T: Copy + Eq>(
@@ -401,6 +409,9 @@ impl TablePropertyUpdate {
                 ),
             ] {
                 if let Some(text) = requested {
+                    if text.is_empty() {
+                        return Err(unsupported("table alternative text cannot be empty"));
+                    }
                     if text.chars().any(
                         |c| !matches!(c, '\t' | '\r' | '\n' | ' '..='\u{fffd}' | '\u{10000}'..),
                     ) {
