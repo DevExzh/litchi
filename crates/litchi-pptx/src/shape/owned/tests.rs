@@ -168,7 +168,7 @@ fn retained_types_are_small_send_and_sync() {
     assert_eq!(size_of::<Handle>(), 2 * size_of::<usize>());
 }
 #[test]
-fn a_tree_grows_its_records_with_its_shapes_and_trimming_releases_the_rest() {
+fn a_scene_keeps_records_within_a_small_margin_of_its_shapes() {
     // One shape with a long text body keeps a record array for one shape.
     let text = "x".repeat(256 * 1024);
     let sparse = Scene::read(
@@ -184,7 +184,8 @@ fn a_tree_grows_its_records_with_its_shapes_and_trimming_releases_the_rest() {
         "{}",
         sparse.data.records.capacity()
     );
-    // Shapes after a long run of markup add records as they are read.
+    // Markup after the shapes leaves part of a dense tree's reservation
+    // unused; the retained records follow the shapes read.
     for count in [64, 65, 200, 500] {
         let shapes: String = (0..count).map(|i| shape(&format!("s{i}"))).collect();
         let trailing = format!("{shapes}<!--{}-->", "c".repeat(1024 * 1024));
@@ -192,7 +193,7 @@ fn a_tree_grows_its_records_with_its_shapes_and_trimming_releases_the_rest() {
         assert_eq!(scene.len(), count);
         let capacity = scene.data.records.capacity();
         assert!(
-            (count..=2 * count).contains(&capacity),
+            (count..=count + count / 32 + 16).contains(&capacity),
             "{count}: {capacity}"
         );
         let before = scene.retained_bytes();
@@ -204,4 +205,15 @@ fn a_tree_grows_its_records_with_its_shapes_and_trimming_releases_the_rest() {
         assert!(!scene.trim_capacity());
         drop(shared);
     }
+    // So do shapes larger after the first ones.
+    let uneven: String = (0..2000)
+        .map(|i| {
+            let pad = if i < 64 { 100 } else { 230 };
+            shape(&format!("s{i}{}", "x".repeat(pad)))
+        })
+        .collect();
+    let scene = Scene::read(tree(&uneven), Limits::DEFAULT).unwrap();
+    assert_eq!(scene.len(), 2000);
+    let capacity = scene.data.records.capacity();
+    assert!(capacity <= 2000 + 2000 / 32 + 16, "{capacity}");
 }
