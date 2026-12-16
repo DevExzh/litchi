@@ -339,7 +339,7 @@ fn check_merges(
     {
         let payload = record.payload(bytes);
         let count = usize::from(u16_at(payload, 0));
-        if continued(records, i) || !(1..=1027).contains(&count) || payload.len() != 2 + 8 * count {
+        if continued(records, i) || count > 1027 || payload.len() != 2 + 8 * count {
             return Err(unsupported("unrecognized MergeCells record"));
         }
         ranges.clear();

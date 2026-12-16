@@ -658,3 +658,21 @@ fn malformed_live_ext_sst_buckets_refuse_atomically() {
         refused_unchanged(&mut edit);
     }
 }
+
+#[test]
+fn empty_merge_list_is_inert_only_when_complete() {
+    for data in [&[0, 0][..], &[0], &[0, 0, 1], &[1, 0]] {
+        let mut edit = fixture(false);
+        let (_, sheet) = edit.sheet(0).unwrap();
+        let at = sheet.records[sheet.eof()].start;
+        let record = stream::record(crate::merged_cells::RECORD_TYPE, data).unwrap();
+        edit.stream.splice(at..at, record.clone());
+        if data == [0, 0] {
+            edit.set_cell_appearance(&[target()], &change()).unwrap();
+            let (_, sheet) = edit.sheet(0).unwrap();
+            assert_eq!(sheet.records[sheet.eof() - 1].bytes(&edit.stream), record);
+        } else {
+            refused_unchanged(&mut edit);
+        }
+    }
+}
