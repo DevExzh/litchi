@@ -76,9 +76,10 @@ require plain text for string cells. Edits refuse ambiguous records and
 extended styles. Number formats accept up to four sections. Close quoted
 literals and use recognized bracket directives such as `[Red]` or `[h]`.
 
-A font change that needs a new workbook font can fail if the addition
-could change text in an embedded chart. This includes charts whose font
-references cannot be read reliably.
+You can format worksheet cells in a workbook that also contains chart
+sheets. A chart sheet has no editable cells. Adding a workbook font is
+refused if it could change text in a chart sheet or embedded chart, or if
+the chart’s font references cannot be read reliably.
 
 An XLS dump preserves the typeface and size of stored cells, including
 those that use the source workbook’s default font. It includes built-in
