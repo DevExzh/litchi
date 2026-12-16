@@ -221,8 +221,26 @@ impl<'a> Reader<'a, '_, '_> {
                     blocks.push(Block::Paragraph(p));
                 },
                 (TABLENS, "table") => {
+                    let note_table = self.target == FileFormat::Docx
+                        && matches!(self.story, Story::Footnote | Story::Endnote);
+                    if note_table {
+                        // Writer carries the preceding note marker onto the
+                        // table boundary unless a plain paragraph ends it.
+                        if let Some(Block::Paragraph(p)) = blocks.last()
+                            && p.props.numbering.is_some_and(|num| num.instance.is_some())
+                        {
+                            self.budget.reserve(blocks, 1)?;
+                            blocks.push(Block::Paragraph(Paragraph::default()));
+                        }
+                        // Keep the ODT counters but seed a new native list
+                        // when continuing into or out of the table.
+                        self.lists.first_instance = self.doc.numbering.instances.len();
+                    }
                     self.budget.reserve(blocks, 1)?;
                     blocks.push(Block::Table(self.table(n)?));
+                    if note_table {
+                        self.lists.first_instance = self.doc.numbering.instances.len();
+                    }
                 },
                 (TEXTNS, "list") => {
                     n.consume();

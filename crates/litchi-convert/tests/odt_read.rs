@@ -98,7 +98,7 @@ fn docx_keeps_the_display_of_uncached_fixed_dates_and_numeric_cells() {
 
 fn numbered_source(styles: &str, body: &str) -> String {
     format!(
-        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:styles>{styles}</office:styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:styles>{styles}</office:styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
     )
 }
 
@@ -826,6 +826,75 @@ fn explicit_note_ids_remain_usable_after_incompatible_body_lists() {
                     };
                     check_note_continuation(&styles, &body, start, false);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn note_tables_continue_at_the_resolved_start_without_a_boundary_marker() {
+    use litchi_docx::compose::Block;
+    let first = note_list(
+        1,
+        r#"xml:id="seed""#,
+        r#"<text:list-item text:start-value="3"><text:p>Three</text:p></text:list-item>
+        <text:list-item text:start-value="6"><text:p>Six</text:p></text:list-item>
+        <text:list-item><text:p>Seven</text:p></text:list-item>"#,
+    );
+    for kind in ["footnote", "endnote"] {
+        for attr in [
+            r#"text:continue-numbering="true""#,
+            r#"text:continue-list="seed""#,
+        ] {
+            let next = note_list(
+                2,
+                attr,
+                "<text:list-item><text:p>Eight</text:p></text:list-item><text:list-item><text:p>Nine</text:p></text:list-item><text:list-item><text:p>Ten</text:p></text:list-item>",
+            );
+            let table = format!(
+                r#"<table:table table:name="T"><table:table-column/><table:table-row><table:table-cell>{next}</table:table-cell></table:table-row></table:table>"#
+            );
+            let source = numbered_source(DECIMAL, &with_note(kind, &format!("{first}{table}")));
+            let flat = litchi_odt::flat::Document::from_bytes(source.as_bytes()).unwrap();
+            assert!(flat.text().unwrap().contains("8. Eight\n9. Nine\n10. Ten"));
+            let packed = flat.to_package().unwrap().to_bytes().unwrap();
+            for bytes in [source.as_bytes(), packed.as_slice()] {
+                let (doc, _) = litchi_docx::compose::read(&to_docx(bytes)).unwrap();
+                let note = if kind == "footnote" {
+                    &doc.footnotes[0]
+                } else {
+                    &doc.endnotes[0]
+                };
+                let [
+                    ..,
+                    Block::Paragraph(seven),
+                    Block::Paragraph(separator),
+                    Block::Table(table),
+                    Block::Paragraph(_),
+                ] = note.blocks.as_slice()
+                else {
+                    panic!("missing note table boundary")
+                };
+                assert!(separator.inlines.is_empty());
+                assert!(separator.props.numbering.is_none());
+                let before = seven.props.numbering.unwrap().instance.unwrap();
+                let mut ids =
+                    table.rows[0].cells[0]
+                        .blocks
+                        .iter()
+                        .filter_map(|block| match block {
+                            Block::Paragraph(p) => p.props.numbering?.instance,
+                            _ => None,
+                        });
+                let id = ids.next().unwrap();
+                assert_ne!(before, id);
+                assert_eq!(ids.collect::<Vec<_>>(), [id, id]);
+                let instance = &doc.numbering.instances[id];
+                assert!(instance.start_overrides.is_empty());
+                assert_eq!(
+                    doc.numbering.definitions[instance.definition].levels[0].start,
+                    8
+                );
             }
         }
     }
