@@ -8,6 +8,8 @@ use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
 
 type Block<T> = Arc<[(u32, T)]>;
+type Groups<T> = HashMap<Arc<[u64]>, Arc<[Span<T>]>>;
+type GroupKey = (i32, Arc<[u64]>);
 
 /// One immutable package's validated segments, separated by list role.
 #[derive(Debug)]
@@ -15,6 +17,8 @@ pub struct SegmentCache<T> {
     values: HashMap<(i32, u64), Block<T>>,
     pending: Vec<(i32, u64)>,
     splits: usize,
+    groups: HashMap<i32, Groups<T>>,
+    pending_groups: Vec<GroupKey>,
 }
 
 impl<T> Default for SegmentCache<T> {
@@ -23,6 +27,8 @@ impl<T> Default for SegmentCache<T> {
             values: HashMap::new(),
             pending: Vec::new(),
             splits: 0,
+            groups: HashMap::new(),
+            pending_groups: Vec::new(),
         }
     }
 }
@@ -31,11 +37,17 @@ impl<T> SegmentCache<T> {
     /// Commit or discard entries staged since the previous table boundary.
     pub fn finish_table(&mut self, committed: bool) {
         if !committed {
+            for (role, ids) in self.pending_groups.drain(..) {
+                if let Some(groups) = self.groups.get_mut(&role) {
+                    groups.remove(&ids);
+                }
+            }
             for key in self.pending.drain(..) {
                 self.values.remove(&key);
             }
         } else {
             self.pending.clear();
+            self.pending_groups.clear();
         }
     }
 }
@@ -57,6 +69,16 @@ pub struct Entries<T>(Layout<T>);
 enum Layout<T> {
     Flat(Block<T>),
     Spans(Arc<[Span<T>]>),
+    Local(Arc<Local<T>>),
+}
+
+// The root owns only its additional entries and their ranks within the
+// logical list. Its base contains physical segments only, never another root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Local<T> {
+    base: Entries<T>,
+    entries: Vec<(u32, T)>,
+    ranks: Vec<usize>,
 }
 
 // Lists compare by cell value regardless of their physical segment layout.
@@ -85,6 +107,7 @@ impl<T> Entries<T> {
     pub fn len(&self) -> usize {
         match &self.0 {
             Layout::Flat(v) => v.len(),
+            Layout::Local(local) => local.base.len() + local.entries.len(),
             Layout::Spans(spans) => spans.last().map_or(0, |s| s.offset + s.len),
         }
     }
@@ -97,6 +120,15 @@ impl<T> Entries<T> {
     pub fn get(&self, key: u32) -> Option<&T> {
         let slice = match &self.0 {
             Layout::Flat(entries) => entries.as_ref(),
+            Layout::Local(local) => {
+                return local
+                    .entries
+                    .binary_search_by_key(&key, |e| e.0)
+                    .map_or_else(
+                        |_| local.base.get(key),
+                        |index| Some(&local.entries[index].1),
+                    );
+            },
             Layout::Spans(spans) => {
                 let span =
                     spans.get(spans.partition_point(|s| s.entries[s.start + s.len - 1].0 < key))?;
@@ -117,6 +149,10 @@ impl<T> std::ops::Index<usize> for Entries<T> {
     fn index(&self, index: usize) -> &Self::Output {
         match &self.0 {
             Layout::Flat(entries) => &entries[index],
+            Layout::Local(local) => match local.ranks.binary_search(&index) {
+                Ok(position) => &local.entries[position],
+                Err(before) => &local.base[index - before],
+            },
             Layout::Spans(spans) => {
                 let span = &spans[spans.partition_point(|s| s.offset + s.len <= index)];
                 &span.entries[span.start + (index - span.offset)]
@@ -135,9 +171,35 @@ fn allocation(amount: usize) -> CoordinatorIssue {
 pub(super) struct Selection<'a, T> {
     cache: &'a mut SegmentCache<T>,
     blocks: Vec<Block<T>>,
+    key: Option<GroupKey>,
+    group: Option<Arc<[Span<T>]>>,
 }
 
 impl<T> Selection<'_, T> {
+    // Selection is package-local. Unordered references to the same
+    // physical set have the same key order, regardless of the root ID.
+    pub(super) fn select_group(
+        &mut self,
+        role: i32,
+        ids: &mut [u64],
+    ) -> Result<bool, CoordinatorIssue> {
+        if ids.len() < 2 {
+            return Ok(false);
+        }
+        ids.sort_unstable();
+        if let Some(spans) = self
+            .cache
+            .groups
+            .get(&role)
+            .and_then(|groups| groups.get(&*ids))
+        {
+            self.group = Some(Arc::clone(spans));
+            return Ok(true);
+        }
+        self.key = Some((role, Arc::from(&*ids)));
+        Ok(false)
+    }
+
     pub(super) fn reuse(&mut self, key: (i32, u64)) -> Result<bool, CoordinatorIssue> {
         let Some(entries) = self.cache.values.get(&key) else {
             return Ok(false);
@@ -176,13 +238,64 @@ impl<T> Selection<'_, T> {
         root: Vec<(u32, T)>,
         maximum: usize,
     ) -> Result<Entries<T>, CoordinatorIssue> {
-        if self.blocks.is_empty() {
+        let base = if let Some(group) = self.group.take() {
+            Entries(Layout::Spans(group))
+        } else if self.blocks.is_empty() {
             return Ok(root.into());
+        } else if self.blocks.len() == 1 {
+            Entries(Layout::Flat(Arc::clone(&self.blocks[0])))
+        } else {
+            let spans = self.merge_segments(maximum)?;
+            if let Some((role, ids)) = self.key.take() {
+                self.cache
+                    .groups
+                    .try_reserve(1)
+                    .map_err(|_| allocation(1))?;
+                let groups = self.cache.groups.entry(role).or_default();
+                groups.try_reserve(1).map_err(|_| allocation(1))?;
+                self.cache
+                    .pending_groups
+                    .try_reserve(1)
+                    .map_err(|_| allocation(1))?;
+                groups.insert(Arc::clone(&ids), Arc::clone(&spans));
+                self.cache.pending_groups.push((role, ids));
+            }
+            Entries(Layout::Spans(spans))
+        };
+        let observed = base.len().saturating_add(root.len());
+        if observed > maximum {
+            return Err(CoordinatorIssue::EntryLimit { observed, maximum });
         }
-        if !root.is_empty() {
-            self.blocks.try_reserve(1).map_err(|_| allocation(1))?;
-            self.blocks.push(root.into());
+        if root.is_empty() {
+            return Ok(base);
         }
+        let mut ranks = Vec::new();
+        ranks
+            .try_reserve_exact(root.len())
+            .map_err(|_| allocation(root.len()))?;
+        for (index, (key, _)) in root.iter().enumerate() {
+            let mut lo = 0;
+            let mut hi = base.len();
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                match base[mid].0.cmp(key) {
+                    std::cmp::Ordering::Equal => {
+                        return Err(CoordinatorIssue::DuplicateEntryKey { key: *key });
+                    },
+                    std::cmp::Ordering::Less => lo = mid + 1,
+                    std::cmp::Ordering::Greater => hi = mid,
+                }
+            }
+            ranks.push(lo + index);
+        }
+        Ok(Entries(Layout::Local(Arc::new(Local {
+            base,
+            entries: root,
+            ranks,
+        }))))
+    }
+
+    fn merge_segments(&mut self, maximum: usize) -> Result<Arc<[Span<T>]>, CoordinatorIssue> {
         let mut count = 0usize;
         for block in &self.blocks {
             count = count.saturating_add(block.len());
@@ -192,11 +305,6 @@ impl<T> Selection<'_, T> {
                     maximum,
                 });
             }
-        }
-        if self.blocks.len() == 1
-            && let Some(block) = self.blocks.pop()
-        {
-            return Ok(Entries(Layout::Flat(block)));
         }
         // A sparse range can overlap another range without duplicating
         // a key. Consume each contiguous run with a binary search.
@@ -247,7 +355,7 @@ impl<T> Selection<'_, T> {
             });
             offset += len;
         }
-        Ok(Entries(Layout::Spans(spans.into())))
+        Ok(spans.into())
     }
 }
 
@@ -271,6 +379,8 @@ where
     let mut selection = Selection {
         cache,
         blocks: Vec::new(),
+        key: None,
+        group: None,
     };
     let root = super::read_into(
         object_id,
@@ -301,6 +411,8 @@ mod tests {
             Selection {
                 cache: &mut cache,
                 blocks: vec![left.clone(), right.clone()],
+                key: None,
+                group: None,
             }
             .finish(vec![], 3)
         };
@@ -308,5 +420,89 @@ mod tests {
         assert_eq!(merged.get(2), Some(&2));
         assert_eq!(merged, Entries::from(vec![(1, 1), (2, 2), (3, 3)]));
         assert!(matches!(merge(), Err(CoordinatorIssue::EntryLimit { .. })));
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    #[test]
+    fn reordered_segments_share_one_index_and_keep_local_keys_private() {
+        for count in [64u32, 256, 1024] {
+            for interleaved in [false, true] {
+                let mut cache = SegmentCache::default();
+                for owner in 0..count {
+                    let mut ids = if owner % 2 == 0 { [1, 2] } else { [2, 1] };
+                    let mut selection = Selection {
+                        cache: &mut cache,
+                        blocks: Vec::new(),
+                        key: None,
+                        group: None,
+                    };
+                    let reused = selection.select_group(2, &mut ids).unwrap();
+                    assert_eq!(reused, owner != 0);
+                    if !reused {
+                        for (i, id) in ids.into_iter().enumerate() {
+                            let values = (1..=count)
+                                .filter(|key| {
+                                    let right = if interleaved {
+                                        key % 2 == 0
+                                    } else {
+                                        *key > count / 2
+                                    };
+                                    right == (i == 1)
+                                })
+                                .map(|key| (2 * key, key))
+                                .collect();
+                            selection.remember((2, id), values).unwrap();
+                        }
+                    }
+                    let local_key = 2 * owner + 1;
+                    let list = selection
+                        .finish(vec![(local_key, owner)], count as usize + 1)
+                        .unwrap();
+                    assert_eq!(list.len(), count as usize + 1);
+                    assert_eq!(list.get(local_key), Some(&owner));
+                    assert_eq!(list[owner as usize], (local_key, owner));
+                    assert_eq!(list.get(2 * count), Some(&count));
+                    cache.finish_table(true);
+                }
+                assert_eq!(cache.groups[&2].len(), 1);
+                assert_eq!(
+                    cache.splits,
+                    if interleaved { count as usize - 2 } else { 0 }
+                );
+                let mut duplicate = Selection {
+                    cache: &mut cache,
+                    blocks: Vec::new(),
+                    key: None,
+                    group: None,
+                };
+                assert!(duplicate.select_group(2, &mut [2, 1]).unwrap());
+                assert!(matches!(
+                    duplicate.finish(vec![(2, 99)], usize::MAX),
+                    Err(CoordinatorIssue::DuplicateEntryKey { key: 2 })
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn abandoned_segment_combinations_are_not_reused() {
+        let mut cache = SegmentCache::default();
+        let mut staged = Selection {
+            cache: &mut cache,
+            blocks: Vec::new(),
+            key: None,
+            group: None,
+        };
+        assert!(!staged.select_group(2, &mut [1, 2]).unwrap());
+        staged.remember((2, 1), vec![(1, 1)]).unwrap();
+        staged.remember((2, 2), vec![(2, 2)]).unwrap();
+        staged.finish(vec![], 2).unwrap();
+        cache.finish_table(false);
+        assert!(cache.values.is_empty());
+        assert!(cache.groups[&2].is_empty());
     }
 }

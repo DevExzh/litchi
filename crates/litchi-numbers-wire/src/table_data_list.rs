@@ -389,6 +389,15 @@ where
         }));
     };
 
+    if let Some(shared) = selection.as_deref_mut()
+        && structural_error.is_none()
+        && semantic_error.is_none()
+        && shared
+            .select_group(expected_type, &mut segment_refs)
+            .map_err(|issue| decoder.map_issue(issue))?
+    {
+        segment_refs.clear();
+    }
     for segment_id in segment_refs.drain(..) {
         let cache_key = (expected_type, segment_id);
         if let Some(shared) = selection.as_deref_mut()
