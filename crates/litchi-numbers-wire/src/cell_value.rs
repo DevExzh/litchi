@@ -147,6 +147,10 @@ pub struct FormattedDecimal {
 #[must_use]
 pub fn formatted_decimal(source: &[u8], limits: &Limits) -> Option<FormattedDecimal> {
     let cell = decimal_view(source, limits)?;
+    decimal_digits(&cell)
+}
+
+fn decimal_digits(cell: &BncCellView<'_>) -> Option<FormattedDecimal> {
     let key = cell.format_identifier()?;
     let bytes = match cell.field(crate::DECIMAL_FLAG) {
         Some(raw) => raw.try_into().ok()?,
@@ -213,8 +217,39 @@ pub fn formula_cache(
     }
 }
 
+/// Decode a cell and its decimal display key from the same validated view.
+/// A malformed or over-budget cell fails before any presentation fallback.
+pub fn decode_cell_with_decimal(
+    source: &[u8],
+    limits: &Limits,
+) -> Result<(CellValueSource, Option<FormattedDecimal>), DecodeError> {
+    if source.first() != Some(&5) {
+        return decode_cell_value(source, limits).map(|value| (value, None));
+    }
+    limits
+        .check_input(source.len())
+        .map_err(|error| DecodeError::Bnc(error.into()))?;
+    let cell = BncCellView::parse(source, limits).map_err(DecodeError::Bnc)?;
+    let value = decode_bnc_view(&cell)?;
+    let decimal = if source
+        .get(crate::EXPLICIT_FORMAT_FLAGS_START..crate::EXPLICIT_FORMAT_FLAGS_END)
+        == Some(&crate::EXPLICIT_DECIMAL_FORMAT.to_le_bytes()[..])
+        && cell.cell_format_kind() == Some(crate::DECIMAL_CELL_FORMAT_KIND)
+        && cell.has_only_decimal_format_metadata()
+    {
+        decimal_digits(&cell)
+    } else {
+        None
+    };
+    Ok((value, decimal))
+}
+
 fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeError> {
     let cell = BncCellView::parse(source, limits).map_err(DecodeError::Bnc)?;
+    decode_bnc_view(&cell)
+}
+
+fn decode_bnc_view(cell: &BncCellView<'_>) -> Result<CellValueSource, DecodeError> {
     let comment_identifier = cell.comment_identifier();
     let stored_value = cell.stored_value();
     if let StoredValue::Formula(identifier) = stored_value {
