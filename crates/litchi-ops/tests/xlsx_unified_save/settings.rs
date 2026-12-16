@@ -98,12 +98,24 @@ fn settings_dump_follows_the_sheet_catalog_and_replays() {
         .file
         .set("/", settings())
         .unwrap()
-        .set("/", Props::new().with(Key::wire("firstSheet"), 1))
+        .set(
+            "/",
+            Props::new()
+                .with(Key::wire("firstSheet"), 1)
+                .with(Key::wire("calc.iterateCount"), 77),
+        )
         .unwrap();
     let dump = file.dump().unwrap();
     assert!(dump.warnings().is_empty());
-    let props = dump.items().last().unwrap().props.as_ref().unwrap();
-    assert_eq!(props.len(), 8);
+    let calculation = &dump.items()[1];
+    assert_eq!(calculation.path.as_deref(), Some("/"));
+    let early = calculation.props.as_ref().unwrap();
+    assert_eq!(early.len(), 2);
+    assert!(early.get(Key::wire("calc.mode")).is_some());
+    assert!(early.get(Key::wire("calc.iterateCount")).is_some());
+    let late = dump.items().last().unwrap().props.as_ref().unwrap();
+    assert_eq!(late.len(), 7);
+    assert!(late.get(Key::wire("firstSheet")).is_some());
     let replay = create(FileFormat::Xlsx)
         .unwrap()
         .batch(dump.items(), BatchMode::Atomic)
@@ -697,6 +709,69 @@ fn unreadable_optional_theme_is_absent_from_root_and_dump_but_not_writable() {
 }
 
 #[test]
+fn calculation_replays_before_large_cells_under_the_default_snapshot_budget() {
+    use std::fmt::Write as _;
+
+    let blank = create(FileFormat::Xlsx).unwrap();
+    for (contiguous, size) in [(false, 14_000), (true, 14_106)] {
+        let input = modify(&blank.to_bytes().unwrap(), |parts| {
+            // Spaced cells need individual formatting edits. A dense run of
+            // slightly longer strings also needs the shared range assignment.
+            let styles = parts.get_mut("xl/styles.xml").unwrap();
+            let bold =
+                r#"<xf fontId="1" numFmtId="0" fillId="0" borderId="0" xfId="0" applyFont="1"/>"#;
+            *styles = styles
+                .replace(
+                    r#"<fonts count="1"><font/></fonts>"#,
+                    r#"<fonts count="2"><font/><font><b/></font></fonts>"#,
+                )
+                .replace(r#"<cellXfs count="1">"#, r#"<cellXfs count="2">"#)
+                .replace("</cellXfs>", &format!("{bold}</cellXfs>"));
+            let text = "A".repeat(size - 2);
+            let mut rows = String::from("<sheetData>");
+            for n in 1..=97 {
+                let i = if contiguous { n } else { 2 * n - 1 };
+                write!(rows, r#"<row r="{i}"><c r="A{i}" s="1" t="inlineStr">"#).unwrap();
+                write!(rows, "<is><t>{n:02}{text}</t></is></c></row>").unwrap();
+            }
+            rows.push_str("</sheetData>");
+            let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+            *sheet = sheet.replace("<sheetData/>", &rows).replace(
+                r#"ref="A1""#,
+                if contiguous {
+                    r#"ref="A1:A97""#
+                } else {
+                    r#"ref="A1:A193""#
+                },
+            );
+            let book = parts.get_mut("xl/workbook.xml").unwrap();
+            book.insert_str(
+                book.rfind("</").unwrap(),
+                r#"<calcPr iterate="1" iterateCount="77" iterateDelta="0.125" fullPrecision="0"/>"#,
+            );
+        });
+        let dump = open_bytes_owner(input, false).dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        assert_eq!(dump.items().len(), 100 + usize::from(contiguous));
+        if contiguous {
+            assert_eq!(dump.items()[3].path.as_deref(), Some("/sheet[1]/A1:A97"));
+        }
+        let early = dump.items()[1].props.as_ref().unwrap();
+        assert_eq!(early.len(), 4);
+        assert!(
+            early
+                .iter()
+                .all(|(key, _)| key.as_str().starts_with("calc."))
+        );
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let limit = litchi_ops::transaction::SemanticLimits::default().max_snapshot_bytes();
+        assert!(replay.diagnostics().snapshot_bytes() <= limit);
+        let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), true);
+        assert_eq!(reopened.dump().unwrap().items(), dump.items());
+    }
+}
+
+#[test]
 fn a_palette_and_default_calculation_settings_cost_no_batch_items_at_the_limit() {
     use std::fmt::Write as _;
     let input = modify(&themed().to_bytes().unwrap(), |parts| {
@@ -715,7 +790,7 @@ fn a_palette_and_default_calculation_settings_cost_no_batch_items_at_the_limit()
             r#"<calcPr iterate="0" iterateCount="100" iterateDelta="0.001" fullPrecision="1"/>"#,
         );
     });
-    let file = open_bytes_owner(input, false);
+    let file = open_bytes_owner(input.clone(), false);
     let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
     for source in [
         file.clone(),
@@ -724,6 +799,46 @@ fn a_palette_and_default_calculation_settings_cost_no_batch_items_at_the_limit()
     ] {
         let dump = source.dump().unwrap();
         assert_eq!(dump.items().len(), limit);
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    }
+
+    // Renaming the first sheet consumes the item we could otherwise reuse.
+    // With one fewer cell, an existing firstSheet command can carry both.
+    for combined in [false, true] {
+        let renamed = modify(&input, |parts| {
+            let book = parts.get_mut("xl/workbook.xml").unwrap();
+            *book = book
+                .replace("Sheet1", "Other")
+                .replace(r#"iterate="0""#, r#"iterate="1""#);
+            if combined {
+                *book = book.replace(
+                    "<sheets>",
+                    r#"<bookViews><workbookView firstSheet="0"/></bookViews><sheets>"#,
+                );
+                let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+                sheet.replace_range(
+                    sheet.rfind("<row ").unwrap()..sheet.find("</sheetData>").unwrap(),
+                    "",
+                );
+                *sheet = sheet.replace("A9998", "A9997");
+            }
+        });
+        let dump = open_bytes_owner(renamed, true).dump().unwrap();
+        assert_eq!(dump.items().len(), limit);
+        let warned = dump
+            .warnings()
+            .iter()
+            .any(|w| w.to_string().contains("calculation settings"));
+        assert_eq!(warned, !combined);
+        if combined {
+            let last = dump.items().last().unwrap().props.as_ref().unwrap();
+            assert!(last.get(Key::wire("firstSheet")).is_some());
+            assert!(last.get(Key::wire("calc.iterate")).is_some());
+        }
         let replay = create(FileFormat::Xlsx)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)

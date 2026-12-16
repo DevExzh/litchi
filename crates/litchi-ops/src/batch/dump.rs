@@ -1332,7 +1332,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
         let mut palette = false;
-        let mut calculation_only = true;
+        let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in root.view().format()? {
             let key = prop.key();
@@ -1368,12 +1368,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 ("calc.iterateCount", Value::Int(v)) => *v == i64::from(defaults.iteration_count()),
                 ("calc.iterateDelta", Value::Number(v)) => *v == defaults.iteration_delta(),
                 ("calc.fullPrecision", Value::Bool(v)) => *v == defaults.full_precision(),
-                _ => {
-                    calculation_only = false;
-                    false
-                },
+                _ => false,
             };
             if implicit {
+                continue;
+            }
+            if key.starts_with("calc.") {
+                calculation.push(crate::Key::wire(key), value);
                 continue;
             }
             settings.push(crate::Key::wire(key), value);
@@ -1384,30 +1385,43 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 "dump skipped the XLSX palette because a new workbook has no theme",
             ));
         }
-        // Keep room for a previously replayable workbook at the item cap.
-        // Reusing the blank sheet's name costs no command.
-        if calculation_only
-            && !settings.is_empty()
-            && out.items.len() >= crate::transaction::SemanticLimits::default().max_operations()
-        {
-            let redundant = out.items.get(workbook_start).is_some_and(|item| {
-                item.path.as_deref() == Some("/sheet[1]")
-                    && item.props.as_ref().is_some_and(|props| {
-                        props.len() == 1
-                            && matches!(
-                                props.get(crate::Key::wire("name")),
-                                Some(PropValue::Text(name)) if name == "Sheet1"
-                            )
-                    })
-            });
-            if !redundant {
+        if !calculation.is_empty() {
+            // Reserve the trailing command before deciding whether the
+            // calculation settings can have a command of their own.
+            let limits = crate::transaction::SemanticLimits::default();
+            let limit = limits.max_operations();
+            let available = limit - usize::from(!settings.is_empty());
+            if out.items.len() >= available
+                && out.items.get(workbook_start).is_some_and(|item| {
+                    item.path.as_deref() == Some("/sheet[1]")
+                        && item.props.as_ref().is_some_and(|props| {
+                            props.len() == 1
+                                && matches!(
+                                    props.get(crate::Key::wire("name")),
+                                    Some(PropValue::Text(name)) if name == "Sheet1"
+                                )
+                        })
+                })
+            {
+                // The first sheet already has this name on a blank workbook.
+                out.items.remove(workbook_start);
+            }
+            if out.items.len() + 1 < available {
+                crate::format::xlsx::write::dump::group_text(&mut out.items, &limits);
+            }
+            if out.items.len() < available {
+                // A settings edit retains both workbook snapshots. Replay
+                // calculation on the blank workbook before cells grow it.
+                out.set("/", calculation);
+                out.items[workbook_start..].rotate_right(1);
+            } else if !settings.is_empty() {
+                settings.extend(calculation);
+            } else {
                 out.warnings.push(Error::new(
                     Code::UnsupportedProperty,
                     "dump skipped calculation settings at the batch item limit",
                 ));
-                return Ok(());
             }
-            out.items.remove(workbook_start);
         }
         out.set("/", settings);
     }

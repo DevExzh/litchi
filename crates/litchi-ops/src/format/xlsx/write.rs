@@ -3130,6 +3130,7 @@ fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
         .with_property_wire(key.as_str().to_owned())
 }
 
+pub(crate) mod dump;
 /// A bounded run of disjoint direct cell payload writes.
 ///
 /// This is deliberately kept behind the format adapter.  The transaction
