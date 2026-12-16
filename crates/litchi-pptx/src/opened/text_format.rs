@@ -1339,12 +1339,12 @@ fn element_scope(
     Ok(scope)
 }
 
-/// Whether `xml` holds a namespace declaration. The searcher is built once:
-/// these checks run on every run's short start tags.
+/// Whether `xml` holds a namespace declaration. These checks run on every
+/// run's short start tags.
 fn declares_namespace(xml: &[u8]) -> bool {
-    static XMLNS: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"xmlns"));
-    XMLNS.find(xml).is_some()
+    // Start tags are short and most hold no `x`: one byte search answers
+    // them without a substring searcher's setup.
+    memchr::memchr_iter(b'x', xml).any(|at| xml[at..].starts_with(b"xmlns"))
 }
 
 // An inherited scope may be borrowed until an element shadows a binding.
@@ -1843,11 +1843,13 @@ fn rewrite_scoped_properties(
         let kid_rank = rank(name);
         child_changes.iter().any(|change| change.rank == kid_rank)
     };
-    let kids = guard::filter_consumed(
+    let owned_scope = child_scope(element, &node, inherited)?;
+    let scope = owned_scope.as_deref();
+    let kids = guard::filter_scoped(
         element,
         &node,
         &physical,
-        inherited,
+        scope,
         guard::Namespace::Drawing,
         guard::Consumed::Matching(&changed_slot),
     )?;
@@ -1857,18 +1859,15 @@ fn rewrite_scoped_properties(
     let kids = if child_changes.is_empty() {
         kids
     } else {
-        guard::with_decoded(
+        guard::with_decoded_scoped(
             element,
-            &node,
             &physical,
             kids,
-            inherited,
+            scope,
             guard::Namespace::Drawing,
             None,
         )?
     };
-    let owned_scope = child_scope(element, &node, inherited)?;
-    let scope = owned_scope.as_deref();
     let mut pending = Vec::new();
     for change in child_changes {
         let mut matching = kids
@@ -2246,16 +2245,18 @@ fn rewrite_scoped_run(
     }
     // A run edit reads only its property block and, for new text, its text
     // element: any other child stays as it is, whatever its namespace.
-    let consumed: &[&[u8]] = match (properties.has_run_properties(), text.is_some()) {
+    let formatted = properties.has_run_properties();
+    let consumed: &[&[u8]] = match (formatted, text.is_some()) {
         (true, true) => &[b"rPr", b"t"],
         (true, false) => &[b"rPr"],
         (false, _) => &[b"t"],
     };
-    let kids = guard::filter_consumed(
+    let scope = child_scope(run, &node, inherited)?;
+    let kids = guard::filter_scoped(
         run,
         &node,
         &children(run, &node)?,
-        inherited,
+        scope.as_deref(),
         guard::Namespace::Drawing,
         guard::Consumed::Only(consumed),
     )?;
@@ -2268,14 +2269,13 @@ fn rewrite_scoped_run(
         // instruction or element the replacement would discard.
         decoded_text(run, t, marked_text)?;
     }
-    let scope = child_scope(run, &node, inherited)?;
     let mut splices = Splices::new();
     let mut body = run.to_vec();
     let mut node = node;
     let originally_empty = node.empty;
     if originally_empty {
         // `<a:br/>` → `<a:br></a:br>` so a properties child can be inserted.
-        if !properties.has_run_properties() && text.is_none() {
+        if !formatted && text.is_none() {
             return Ok(run.to_vec());
         }
         let qname = node.qname(run).to_vec();
@@ -2295,7 +2295,7 @@ fn rewrite_scoped_run(
             name_len: node.name_len,
         };
     }
-    if properties.has_run_properties() {
+    if formatted {
         match child(&body, &kids, b"rPr") {
             Some(rpr) if !kids.is_empty() => {
                 let replaced = rewrite_scoped_rpr(
@@ -2636,13 +2636,15 @@ fn rewrite_scoped_paragraph(
     let prefix = node.prefix(paragraph).to_vec();
     let physical = children(paragraph, &node)?;
     let plain = plain_text(properties);
+    let owned_scope = child_scope(paragraph, &node, inherited)?;
+    let scope = owned_scope.as_deref();
     let kids = if run.is_some() {
         // A run edit reads only the paragraph's runs, never its properties.
-        guard::filter_consumed(
+        guard::filter_scoped(
             paragraph,
             &node,
             &physical,
-            inherited,
+            scope,
             guard::Namespace::Drawing,
             guard::Consumed::Only(&[]),
         )?
@@ -2653,11 +2655,11 @@ fn rewrite_scoped_paragraph(
     } else if properties.text.is_none() && !properties.has_paragraph_properties() {
         // Run formatting reads the runs and, in an empty paragraph, its
         // end-of-paragraph mark: never the paragraph properties.
-        guard::filter_consumed(
+        guard::filter_scoped(
             paragraph,
             &node,
             &physical,
-            inherited,
+            scope,
             guard::Namespace::Drawing,
             guard::Consumed::Only(&[b"endParaRPr"]),
         )?
@@ -2666,11 +2668,11 @@ fn rewrite_scoped_paragraph(
         // reads the paragraph properties only to place new runs after them,
         // and its template inside the first run: a property block or text
         // element bound through a reference is the one there.
-        guard::filter_consumed(
+        guard::filter_scoped(
             paragraph,
             &node,
             &physical,
-            inherited,
+            scope,
             guard::Namespace::Drawing,
             if properties.has_paragraph_properties() {
                 guard::Consumed::All
@@ -2682,20 +2684,17 @@ fn rewrite_scoped_paragraph(
     // Formatting every run of the paragraph includes the runs whose binding
     // only decodes to DrawingML: a reader that decodes it formats them too.
     let kids = if run.is_none() && properties.text.is_none() && properties.has_run_properties() {
-        guard::with_decoded(
+        guard::with_decoded_scoped(
             paragraph,
-            &node,
             &physical,
             kids,
-            inherited,
+            scope,
             guard::Namespace::Drawing,
             Some(&[b"r", b"br", b"fld"]),
         )?
     } else {
         kids
     };
-    let scope = child_scope(paragraph, &node, inherited)?;
-    let scope = scope.as_deref();
     let mut splices = Splices::new();
     if let Some(run) = run {
         let mut runs = kids.iter().filter(|kid| is_run(kid.local(paragraph)));
@@ -2878,11 +2877,12 @@ fn rewrite_body(
 ) -> Result<Vec<u8>> {
     let node = root(body)?;
     let physical = children(body, &node)?;
-    let mut kids = guard::filter_consumed(
+    let scope = child_scope(body, &node, inherited)?;
+    let mut kids = guard::filter_scoped(
         body,
         &node,
         &physical,
-        inherited,
+        scope.as_deref(),
         guard::Namespace::Drawing,
         guard::Consumed::All,
     )?;
@@ -2892,17 +2892,15 @@ fn rewrite_body(
     {
         // Every paragraph, including one whose binding only decodes to
         // DrawingML, as a reader that decodes it sees the body.
-        kids = guard::with_decoded(
+        kids = guard::with_decoded_scoped(
             body,
-            &node,
             &physical,
             kids,
-            inherited,
+            scope.as_deref(),
             guard::Namespace::Drawing,
             Some(&[b"p"]),
         )?;
     }
-    let scope = child_scope(body, &node, inherited)?;
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
     let mut splices = Splices::new();
     match paragraph {

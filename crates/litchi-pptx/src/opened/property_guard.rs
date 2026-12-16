@@ -190,6 +190,19 @@ pub(super) fn filter_consumed(
     consumed: Consumed<'_>,
 ) -> Result<Vec<Node>> {
     let scope = child_scope(xml, parent, inherited)?;
+    filter_scoped(xml, parent, kids, scope.as_deref(), ns, consumed)
+}
+
+/// [`filter_consumed`] with `scope`, the namespace scope of the parent's
+/// children, already resolved.
+pub(super) fn filter_scoped(
+    xml: &[u8],
+    parent: &Node,
+    kids: &[Node],
+    scope: Option<&NamespaceResolver>,
+    ns: Namespace,
+    consumed: Consumed<'_>,
+) -> Result<Vec<Node>> {
     let owner = parent.local(xml);
     let checked = |name: &[u8]| match consumed {
         Consumed::All => {
@@ -223,9 +236,25 @@ pub(super) fn filter_consumed(
         },
     }
     let mut result = Vec::with_capacity(kids.len());
+    // A child that declares nothing resolves by its prefix alone: siblings
+    // sharing a prefix share the answer.
+    let mut known: Option<(&[u8], bool)> = None;
     for kid in kids {
-        let visible = match scope.as_deref() {
-            Some(scope) => member(xml, kid, scope, ns)?,
+        let visible = match scope {
+            Some(scope) => {
+                let prefix = kid.prefix(xml);
+                let lexical = !super::declares_namespace(&xml[kid.span.start..kid.open_end]);
+                match known {
+                    Some((seen, visible)) if lexical && seen == prefix => visible,
+                    _ => {
+                        let visible = member(xml, kid, scope, ns)?;
+                        if lexical {
+                            known = Some((prefix, visible));
+                        }
+                        visible
+                    },
+                }
+            },
             None => true, // A generated fragment has no document owner yet.
         };
         if visible {
@@ -238,7 +267,7 @@ pub(super) fn filter_consumed(
                 // namesake competes with it. A namesake in another
                 // namespace is foreign content and stays as it is.
                 Consumed::Only(_) | Consumed::Matching(_) => {
-                    let decoded = match scope.as_deref() {
+                    let decoded = match scope {
                         Some(scope) => decoded_member(xml, kid, scope, ns)?,
                         None => false,
                     };
@@ -254,20 +283,20 @@ pub(super) fn filter_consumed(
 
 /// `kept`, the children an edit resolved, together with the physical
 /// children named in `names` (any child for `None`) whose binding reads as
-/// another namespace but decodes to `ns`, in document order. A reader that decodes the binding
-/// sees them as members, so an edit to every paragraph or run includes them;
-/// a child in a genuinely foreign namespace stays out.
-pub(super) fn with_decoded(
+/// another namespace but decodes to `ns`, in document order. `scope` is the
+/// namespace scope of the children. A reader that decodes the binding sees
+/// them as members, so an edit to every paragraph or run includes them; a
+/// child in a genuinely foreign namespace stays out.
+pub(super) fn with_decoded_scoped(
     xml: &[u8],
-    parent: &Node,
     physical: &[Node],
     kept: Vec<Node>,
-    inherited: Option<&NamespaceResolver>,
+    scope: Option<&NamespaceResolver>,
     ns: Namespace,
     names: Option<&[&[u8]]>,
 ) -> Result<Vec<Node>> {
     let named = |name: &[u8]| names.is_none_or(|names| names.contains(&name));
-    let Some(scope) = child_scope(xml, parent, inherited)? else {
+    let Some(scope) = scope else {
         return Ok(kept);
     };
     // `kept` is an ordered subsequence of `physical`: one merge finds
@@ -291,8 +320,8 @@ pub(super) fn with_decoded(
         if visible.peek().is_some_and(|seen| seen.span == kid.span) {
             result.extend(visible.next());
         } else if named(kid.local(xml))
-            && !member(xml, kid, &scope, ns)?
-            && decoded_member(xml, kid, &scope, ns)?
+            && !member(xml, kid, scope, ns)?
+            && decoded_member(xml, kid, scope, ns)?
         {
             result.push(kid.clone());
         }
