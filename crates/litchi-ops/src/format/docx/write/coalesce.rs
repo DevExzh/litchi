@@ -7,6 +7,7 @@
 //! so a later target inside such a paragraph, or any element-path target,
 //! closes the run and resolves against the published candidate.
 
+use litchi_docx::document::ParagraphTextReplacement;
 use std::collections::BTreeSet;
 
 use super::{
@@ -26,6 +27,18 @@ impl Plan {
     pub(crate) fn operation_bound(&self) -> usize {
         self.assignments.len()
     }
+    fn cell_table(&self) -> Option<litchi_core::Position> {
+        use litchi_docx::document::ElementStep::{Cell, Row, Table};
+        let Selection::Element(path) = &self.target.selection else {
+            return None;
+        };
+        let [Table(table), Row(_), Cell(_)] = path.steps() else {
+            return None;
+        };
+        (self.assignments.len() == 1 && self.assignments[0].key.as_str() == "text")
+            .then_some(*table)
+    }
+
     fn stage(&self, edit: &mut WorkEdit) -> Result<()> {
         for assignment in &self.assignments {
             edit.apply(&self.target, assignment)?;
@@ -47,6 +60,11 @@ pub(crate) struct Run {
     /// Transaction positions of the body paragraphs whose text this run
     /// replaced: their run ordinals no longer match the base.
     texted: BTreeSet<usize>,
+    // An increasing prefix of independent text edits can use one native
+    // multi-splice. Each command still observes its own snapshot bound.
+    deferred: Vec<ParagraphTextReplacement>,
+    projected_bytes: usize,
+    authored_bytes: usize,
 }
 impl Docx {
     /// Formatting leaves paragraph/run ordinals unchanged. Only structural
@@ -101,6 +119,58 @@ impl Docx {
         self.owner().finish(result)
     }
 
+    // Resolve only a direct, indexed cell. Changes in one table cannot
+    // invalidate addresses in another. Controls and other command-only
+    // transformations must still pass through the ordinary setter.
+    fn cell_text_plan(&self, target: &TargetArg<'_>, props: &Props<'_>) -> Option<Plan> {
+        use litchi_core::selector::Predicate;
+        let path = target.path()?.path();
+        let [body, table, row, cell] = path.steps() else {
+            return None;
+        };
+        if !path.is_absolute()
+            || body.name() != "body"
+            || !body.predicates().is_empty()
+            || table.name() != "tbl"
+            || row.name() != "tr"
+            || cell.name() != "tc"
+            || ![table, row, cell]
+                .iter()
+                .all(|s| matches!(s.predicates(), [Predicate::Index(_)]))
+            || props.len() != 1
+            || self.signature() != crate::format::signature::Signature::Unsigned
+        {
+            return None;
+        }
+        let (key, value) = props.iter().next()?;
+        let text = value.as_text()?;
+        if key.as_str() != "text"
+            || text.len() > 4096
+            || text.contains(['\r', '\n', '\u{b}'])
+            || litchi_ooxml_common::mce::mentions_namespace(text.as_bytes())
+        {
+            return None;
+        }
+        let nodes = self.resolve_targets(target).ok()?;
+        let target = admit_targets(&nodes).ok()?.pop()?;
+        let assignments = admit_assignments(TargetKind::Cell, props).ok()?;
+        let plan = Plan {
+            target,
+            assignments: assignments
+                .into_iter()
+                .map(Assignment::into_owned)
+                .collect(),
+        };
+        let position = plan.cell_table()?;
+        let block = self
+            .cached_body()?
+            .nth(litchi_docx::BlockKind::Table, table.index()?)?;
+        if block.transaction_position().ok()? != position || block.xml_bytes().len() > 65536 {
+            return None;
+        }
+        Some(plan)
+    }
+
     /// A `text`-only set on a direct body paragraph `/body/p[N]`, the route [`Docx::set_file`] takes for one operation;
     /// `None` sends anything else to the ordinary setter.
     pub(crate) fn text_plan(
@@ -109,7 +179,7 @@ impl Docx {
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
         let Some(position) = self.direct_body_paragraph(target, props) else {
-            return Ok(None);
+            return self.owner().finish(Ok(self.cell_text_plan(target, props)));
         };
         let result = admit_assignments(TargetKind::Paragraph, props).map(|assignments| {
             Some(Plan {
@@ -184,6 +254,9 @@ impl Run {
             items: Vec::new(),
             last_target: None,
             texted: BTreeSet::new(),
+            deferred: Vec::new(),
+            projected_bytes: 0,
+            authored_bytes: 0,
         })
     }
     /// [`Docx::text_plan`] against the run's base.
@@ -192,16 +265,36 @@ impl Run {
         target: &TargetArg<'_>,
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
-        self.base.text_plan(target, props)
+        let plan = self.base.text_plan(target, props)?;
+        if plan
+            .as_ref()
+            .is_some_and(|plan| plan.cell_table().is_some())
+            && self.last_cell_table().is_none()
+        {
+            return Ok(None);
+        }
+        Ok(plan)
+    }
+    fn last_cell_table(&self) -> Option<litchi_core::Position> {
+        self.items.last()?.plan.cell_table()
     }
     /// Whether the run has replaced a paragraph's text, after which
     /// targets planned against its base may be stale.
     pub(crate) fn has_text(&self) -> bool {
-        !self.texted.is_empty()
+        !self.texted.is_empty() || self.last_cell_table().is_some()
     }
     /// Whether `plan`, resolved against the run's base, still names the
     /// same content in the run's staged state.
     pub(crate) fn admits(&self, plan: &Plan) -> bool {
+        if let Some(last) = self.last_cell_table() {
+            // Each replacement retains at most a 64 KiB cell plus the
+            // escaped short string and its paragraph wrapper. Close well
+            // before the native 16 MiB replacement budget.
+            return self.items.len() < 128
+                && plan
+                    .cell_table()
+                    .is_some_and(|next| next.get() > last.get());
+        }
         match &plan.target.selection {
             Selection::Body(WriteSelection::Paragraph(_)) => true,
             Selection::Body(WriteSelection::Run { paragraph, .. }) => {
@@ -233,6 +326,7 @@ impl Run {
             WorkEdit::Eager(edit) => edit.remaining_operations(),
             WorkEdit::Source(edit) => edit.remaining_operations(),
         }
+        .saturating_sub(self.deferred.len())
     }
     fn projected(&self) -> Result<litchi_docx::document::Snapshot> {
         match &self.edit {
@@ -245,10 +339,74 @@ impl Run {
             WorkEdit::Eager(edit) => edit.source(),
             WorkEdit::Source(edit) => edit.source(),
         }?;
-        Ok(source
-            .xml_bytes()
-            .len()
-            .saturating_add(self.projected()?.xml_bytes().len()))
+        let projected = if self.deferred.is_empty() {
+            self.projected()?.xml_bytes().len()
+        } else {
+            self.projected_bytes
+        };
+        Ok(source.xml_bytes().len().saturating_add(projected))
+    }
+
+    fn defer(&mut self, plan: &Plan) -> Result<bool> {
+        let Selection::Body(WriteSelection::Paragraph(position)) = plan.target.selection else {
+            return Ok(false);
+        };
+        let [assignment] = &plan.assignments[..] else {
+            return Ok(false);
+        };
+        if self.items.len() != self.deferred.len()
+            || self
+                .deferred
+                .last()
+                .is_some_and(|last| last.position().get() >= position.get())
+            || assignment.key.as_str() != "text"
+        {
+            return Ok(false);
+        }
+        let text = assignment
+            .entry
+            .prepare(Operation::Set, &assignment.value, |_, value| {
+                super::text_value(value)
+            })
+            .map_err(|error| super::property_error(error, &assignment.key))?;
+        let replacement = ParagraphTextReplacement::new(position, text);
+        let base = self.projected()?;
+        let current = if self.deferred.is_empty() {
+            base.xml_bytes().len()
+        } else {
+            self.projected_bytes
+        };
+        let Some(len) =
+            base.preview_paragraph_replacement(&replacement, current, self.authored_bytes)
+        else {
+            return Ok(false);
+        };
+        if base.xml_bytes().len().saturating_add(len) > self.snapshot_budget {
+            // Preserve the native error and the property and item attribution.
+            return Ok(false);
+        }
+        self.deferred
+            .try_reserve(1)
+            .map_err(|source| crate::transaction::Error::Allocation { source })?;
+        self.authored_bytes += replacement.text().len();
+        self.projected_bytes = len;
+        self.deferred.push(replacement);
+        Ok(true)
+    }
+
+    fn flush_text(&mut self) -> Result<()> {
+        if !self.deferred.is_empty() {
+            match &mut self.edit {
+                WorkEdit::Eager(edit) => {
+                    edit.replace_body_paragraph_texts(&self.deferred)?;
+                },
+                WorkEdit::Source(edit) => {
+                    edit.replace_body_paragraph_texts(&self.deferred)?;
+                },
+            }
+            self.deferred.clear();
+        }
+        Ok(())
     }
     /// A staging failure poisons the caller transaction or discards its whole
     /// isolated item; no partially staged command can be published.
@@ -262,9 +420,14 @@ impl Run {
             self.items
                 .try_reserve(1)
                 .map_err(|source| crate::transaction::Error::Allocation { source })?;
-            let before = self.projected()?;
-            plan.stage(&mut self.edit)?;
-            let changed = before.xml_bytes() != self.projected()?.xml_bytes();
+            let changed = if self.defer(&plan)? {
+                true
+            } else {
+                self.flush_text()?;
+                let before = self.projected()?;
+                plan.stage(&mut self.edit)?;
+                before.xml_bytes() != self.projected()?.xml_bytes()
+            };
             if let Selection::Body(WriteSelection::Paragraph(position)) = plan.target.selection
                 && plan
                     .assignments
@@ -289,7 +452,8 @@ impl Run {
         })();
         self.base.owner().finish(result)
     }
-    pub(crate) fn commit(self) -> Result<(Docx, Commit)> {
+    pub(crate) fn commit(mut self) -> Result<(Docx, Commit)> {
+        let staged = self.flush_text();
         let Self {
             base,
             edit,
@@ -298,7 +462,9 @@ impl Run {
             ..
         } = self;
         let authored_operations = items.len();
-        let result = base.owner().finish(edit.commit(&base));
+        let result = base
+            .owner()
+            .finish(staged.and_then(|()| edit.commit(&base)));
         match result {
             Ok(commit)
                 if base.signature() == crate::format::signature::Signature::Signed

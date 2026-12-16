@@ -1,7 +1,7 @@
 //! Reuse the native paragraph spans for an already indexed, body of direct paragraphs and tables.
 
 use super::{BlockEntry, BlockIndex, BlockKind, Blocks, Element, Index, NamespaceBindings};
-use crate::document::{Operation, Patch, Snapshot};
+use crate::document::{ElementStep, Operation, Patch, Snapshot};
 use litchi_core::Position;
 use litchi_ooxml_common::mce::mentions_namespace;
 use std::sync::{Arc, OnceLock};
@@ -77,7 +77,31 @@ impl Blocks {
             Index::Paragraphs(body) => (&body.scope, body.section.as_ref()),
         };
         for operation in patch.operations() {
+            let mut expected = BlockKind::Paragraph;
             let fragment = match operation {
+                Operation::ReplaceElement { path, .. } if patch.operations().len() == 1 => {
+                    let [
+                        ElementStep::Table(table),
+                        ElementStep::Row(_),
+                        ElementStep::Cell(_),
+                    ] = path.steps()
+                    else {
+                        return None;
+                    };
+                    let old = source.tables.get(table.get())?;
+                    let new = target.tables.get(table.get())?;
+                    if old.start != new.start
+                        || source.table_count() != target.table_count()
+                        || source.xml_bytes()[..old.start as usize]
+                            != target.xml_bytes()[..new.start as usize]
+                        || source.xml_bytes()[(old.start + old.length) as usize..]
+                            != target.xml_bytes()[(new.start + new.length) as usize..]
+                    {
+                        return None;
+                    }
+                    expected = BlockKind::Table;
+                    super::range_bytes(target.xml_bytes(), new.start, new.length)
+                },
                 Operation::InsertParagraphFragment { xml, .. } => xml.as_slice(),
                 Operation::RemoveParagraphFragment { .. } => continue,
                 Operation::ReplaceParagraphText { position, .. } => {
@@ -103,7 +127,7 @@ impl Blocks {
             // or local scope goes through the projection and full index.
             if fragment.windows(5).any(|bytes| bytes == b"xmlns")
                 || mentions_namespace(fragment)
-                || !is_ordinary_paragraph(fragment, scope)
+                || !has_kind(fragment, scope, expected)
             {
                 return None;
             }
@@ -247,7 +271,7 @@ fn classify_source<'a>(
 /// Scan just the changed fragment at its actual body depth with the original
 /// namespace bindings. This runs the same XML, depth, attribute, character
 /// and math-only classification checks as the full visible index.
-fn is_ordinary_paragraph(fragment: &[u8], scope: &NamespaceBindings) -> bool {
+fn has_kind(fragment: &[u8], scope: &NamespaceBindings, expected: BlockKind) -> bool {
     let Some((prefix, _)) = scope.iter().find(|(_, value)| {
         matches!(
             value.as_slice(),
@@ -279,6 +303,14 @@ fn is_ordinary_paragraph(fragment: &[u8], scope: &NamespaceBindings) -> bool {
     xml.extend_from_slice(fragment);
     tag(&mut xml, b"</", b"body");
     tag(&mut xml, b"</", b"document");
-    super::scan::index(&xml, 0, scope, super::ContainerRoot::Document, crate::parts::memo::RawPositions::Preserved)
-        .is_ok_and(|index| matches!(&*index.entries, [entry] if !entry.wrapped && entry.kind == BlockKind::Paragraph))
+    super::scan::index(
+        &xml,
+        0,
+        scope,
+        super::ContainerRoot::Document,
+        crate::parts::memo::RawPositions::Preserved,
+    )
+    .is_ok_and(
+        |index| matches!(&*index.entries, [entry] if !entry.wrapped && entry.kind == expected),
+    )
 }

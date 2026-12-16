@@ -1424,6 +1424,85 @@ impl Snapshot {
         }))
     }
 
+    /// A replacement inside a direct table cannot affect the paragraph
+    /// axis. Scan the enclosing table to check its root, namespace scope,
+    /// element count and depth, then shift the following body ranges.
+    fn resized_table(&self, table: Position, xml: &[u8]) -> Result<Option<SplicedLayout>> {
+        let Some(range) = self.tables.get(table.get()) else {
+            return Ok(None);
+        };
+        let source = self.xml_bytes();
+        if xml.len() > MAX_DOCUMENT_XML_BYTES {
+            return Ok(None);
+        }
+        let start = range.start as usize;
+        let end = start + range.length as usize;
+        let Some(next_end) = xml.len().checked_sub(source.len() - end) else {
+            return Ok(None);
+        };
+        let Some(after) = xml.get(start..next_end) else {
+            return Ok(None);
+        };
+        let before = &source[start..end];
+        if contains_namespace_declaration_marker(before)
+            || contains_namespace_declaration_marker(after)
+        {
+            return Ok(None);
+        }
+        let Some(elements) = SplicePolicy::SameShape.updated_elements(before, after, self.elements)
+        else {
+            return Ok(None);
+        };
+        let bound = SpliceBound {
+            start: range.start,
+            end: end as u32,
+            length: after.len() as u32,
+        };
+        let Some(delta) = bound.accumulate(0) else {
+            return Ok(None);
+        };
+        let Some(content_end) = shifted_offset(self.content_end, delta) else {
+            return Ok(None);
+        };
+        let Some(block_controls) = shift_sibling_ranges(&self.block_controls, &[bound])? else {
+            return Ok(None);
+        };
+        let mut tables = Vec::new();
+        let mut paragraphs = Vec::new();
+        tables
+            .try_reserve_exact(self.tables.len())
+            .and_then(|()| paragraphs.try_reserve_exact(self.paragraphs.len()))
+            .map_err(|source| crate::Error::Allocation {
+                resource: "document table splice",
+                source,
+            })?;
+        tables.extend_from_slice(&self.tables);
+        tables[table.get()].length = after.len() as u32;
+        for range in &mut tables[table.get() + 1..] {
+            let Some(start) = shifted_offset(range.start, delta) else {
+                return Ok(None);
+            };
+            range.start = start;
+        }
+        for mut range in self.paragraphs.iter().copied() {
+            if range.start as usize >= end {
+                let Some(start) = shifted_offset(range.start, delta) else {
+                    return Ok(None);
+                };
+                range.start = start;
+            }
+            paragraphs.push(range);
+        }
+        Ok(Some(SplicedLayout {
+            paragraphs: paragraphs.into(),
+            paragraph_namespaces: self.paragraph_namespaces.clone(),
+            tables: tables.into(),
+            block_controls,
+            elements,
+            content_end,
+        }))
+    }
+
     /// Insert `fragment` at `offset`, a boundary between direct body children
     /// at or before the body-final section properties, as direct-body
     /// paragraph `position`, deriving the new layout instead of rescanning
@@ -2086,6 +2165,53 @@ impl Snapshot {
                 }),
             })
             .collect()
+    }
+
+    /// Check one independent, changed paragraph in an ordered batch of
+    /// text replacements, returning the projected main XML size. A missing
+    /// proof leaves the caller on the ordinary single-replacement path.
+    /// The caller supplies the XML and authored text sizes including all
+    /// earlier replacements. Publication still validates the complete batch.
+    #[must_use]
+    pub fn preview_paragraph_replacement(
+        &self,
+        replacement: &ParagraphTextReplacement,
+        current_xml_bytes: usize,
+        previous_text_bytes: usize,
+    ) -> Option<usize> {
+        let position = replacement.position;
+        let text = replacement.text();
+        if self.is_managed()
+            || previous_text_bytes.checked_add(text.len())? > MAX_REPLACEMENT_TEXT_BYTES
+        {
+            return None;
+        }
+        validate_paragraph_text(position, text).ok()?;
+        let range = self.paragraphs.get(position.get())?;
+        let start = range.start as usize;
+        let original = self.xml_bytes().get(start..start + range.length as usize)?;
+        let owner = scan_paragraph_text_owner(original).ok()?;
+        if owner.text == text || contains_namespace_declaration_marker(original) {
+            return None;
+        }
+        let rewritten = rewrite_text_owner(original, &owner, text).ok()?;
+        let len = current_xml_bytes
+            .checked_sub(original.len())?
+            .checked_add(rewritten.len())?;
+        if len > MAX_DOCUMENT_XML_BYTES || contains_namespace_declaration_marker(&rewritten) {
+            return None;
+        }
+        // A same-shape change cannot increase the depth or node count.
+        SplicePolicy::SameShape.updated_elements(original, &rewritten, self.elements)?;
+        let length = u32::try_from(rewritten.len()).ok()?;
+        let scope = self.paragraph_namespaces.get(position.get())?;
+        let paragraph = Paragraph::from_arc_range_with_context(
+            Arc::new(rewritten),
+            0,
+            length,
+            Arc::clone(scope),
+        );
+        (paragraph.text().ok()? == text).then_some(len)
     }
 
     /// Return the number of direct main-body tables.
