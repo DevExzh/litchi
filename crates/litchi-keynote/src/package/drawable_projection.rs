@@ -85,7 +85,8 @@ impl<'a> Drawables<'a> {
             if declared {
                 validate_aggregate(info, &owned, budget, path)?;
             }
-            let mut require_aggregate = false;
+            let mut has_group = false;
+            let previous_table_count = graph.tables.len();
             let mut pending = Vec::new();
             pending
                 .try_reserve(owned.len())
@@ -101,11 +102,8 @@ impl<'a> Drawables<'a> {
                 let kind = classify(object, parent, limits, budget, path)?;
                 if parent == id {
                     let in_order = ordered.remove(&child);
-                    if matches!(kind, Drawable::Table | Drawable::Group(_)) {
-                        if !in_order {
-                            return Err(invalid());
-                        }
-                        require_aggregate = true;
+                    if !in_order && matches!(kind, Drawable::Table | Drawable::Group(_)) {
+                        return Err(invalid());
                     }
                 }
                 match &kind {
@@ -114,6 +112,7 @@ impl<'a> Drawables<'a> {
                         graph.tables.push((parent, child));
                     },
                     Drawable::Group(children) => {
+                        has_group = true;
                         pending
                             .try_reserve(children.len())
                             .map_err(|_| allocation(children.len()))?;
@@ -130,7 +129,8 @@ impl<'a> Drawables<'a> {
             // A slide's aggregate can also record other uses of the same
             // media (for example shared posters). Prove exact aggregate
             // ownership for the declared lists and the table/group graph.
-            if require_aggregate && !declared {
+            let has_table = graph.tables.len() != previous_table_count;
+            if !declared && (has_table || (has_group && !info.object_references.is_empty())) {
                 validate_aggregate(info, &owned, budget, path)?;
             }
             graph.slides.try_reserve(1).map_err(|_| allocation(1))?;
@@ -250,20 +250,21 @@ fn validate_aggregate(
     budget: &mut SemanticBudget,
     path: SemanticPath,
 ) -> ReadResult<()> {
-    // Some producers omit the aggregate entirely. Where present it may
-    // include unrelated roles, but each declared child must occur once.
-    if !info.object_references.is_empty() {
-        budget.charge_references(info.object_references.len(), path)?;
-        let mut counts = HashMap::new();
-        counts
-            .try_reserve(info.object_references.len())
-            .map_err(|_| allocation(info.object_references.len()))?;
-        for &id in &info.object_references {
-            *counts.entry(id).or_insert(0usize) += 1;
+    // The aggregate may include unrelated roles, but each declared
+    // child must occur exactly once.
+    budget.charge_references(info.object_references.len(), path)?;
+    let mut counts = HashMap::new();
+    counts
+        .try_reserve(owned.len())
+        .map_err(|_| allocation(owned.len()))?;
+    counts.extend(owned.iter().map(|&id| (id, 0usize)));
+    for id in &info.object_references {
+        if let Some(count) = counts.get_mut(id) {
+            *count += 1;
         }
-        if owned.iter().any(|id| counts.get(id) != Some(&1)) {
-            return Err(invalid());
-        }
+    }
+    if counts.values().any(|&count| count != 1) {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -313,8 +314,10 @@ fn classify<'a>(
                 }
                 let children = references(&view, 2, limits, budget, path)?;
                 let info = metadata(object, GROUP_MESSAGE_TYPE)?;
-                validate_declarations(info, &[(2, &children)], budget, path)?;
-                validate_aggregate(info, &children, budget, path)?;
+                let declared = validate_declarations(info, &[(2, &children)], budget, path)?;
+                if declared || !info.object_references.is_empty() {
+                    validate_aggregate(info, &children, budget, path)?;
+                }
                 Drawable::Group(children)
             },
             _ => continue,

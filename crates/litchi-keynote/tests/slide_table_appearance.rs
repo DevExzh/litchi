@@ -2200,3 +2200,19 @@ fn slide_and_group_declarations_must_agree_before_rendering_children() -> TestRe
     }
     Ok(())
 }
+
+#[test]
+fn removing_all_slide_ownership_metadata_does_not_hide_table_edges() -> TestResult {
+    let data = replace_member_archive(NATIVE_CELLS, "Index/Slide-2652150.iwa", |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        slide.archive_info.message_infos[0]
+            .object_references
+            .clear();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&data)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
