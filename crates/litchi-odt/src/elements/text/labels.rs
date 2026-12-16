@@ -400,56 +400,73 @@ impl ListIds {
     }
 }
 
-/// The last list eligible for implicit continuation in a body or note.
-/// Style and sequence indices are assigned by the caller. Explicit list
-/// IDs remain addressable independently of this history.
+/// The last list eligible for implicit continuation. A document body
+/// and its notes share list identities, but count their items separately.
+/// The caller assigns indices to styles and identities.
 #[derive(Clone, Copy, Default)]
 pub struct ListContinuation {
     previous: Option<(usize, usize)>,
 }
 
 impl ListContinuation {
-    /// Resolve a top-level list. Set `implicit` only when continuation was
-    /// requested without an ID. `named` is the result of resolving an ID.
-    /// A body and its notes use separate counters, but an intervening list
-    /// can interrupt implicit continuation in the other history.
+    /// Select an identity before looking up its story-local counters.
+    /// Pass `implicit` only for a continuation without an explicit ID.
+    /// A resolved ID can restore an older list, even when the current
+    /// story has not yet used it.
     #[must_use]
-    pub fn resolve(
-        self,
-        style: usize,
-        implicit: bool,
-        named: Option<usize>,
-        other: Option<&mut Self>,
-    ) -> Option<usize> {
-        let compatible = self
-            .previous
-            .filter(|&(prior, _)| prior == style)
-            .map(|(_, seq)| seq);
-        // A compatible implicit continuation can start at one in this
-        // story while preserving the other story's counter. A named jump
-        // preserves it only if it resumes the same eligible sequence.
-        if let Some(other) = other
-            && let Some((prior, _)) = other.previous
-            && (prior != style || (!implicit && (named.is_none() || named != compatible)))
-        {
-            other.previous = None;
+    pub fn resolve(self, style: usize, implicit: bool, named: Option<usize>) -> Option<usize> {
+        if implicit {
+            self.previous
+                .filter(|&(prior, _)| prior == style)
+                .map(|(_, id)| id)
+        } else {
+            named
         }
-        if implicit { compatible } else { named }
     }
 
-    /// Record the selected sequence after allocating or resuming a list.
-    pub fn remember(&mut self, style: usize, sequence: usize) {
-        self.previous = Some((style, sequence));
+    /// Make the selected or newly allocated identity eligible for the next list.
+    pub fn remember(&mut self, style: usize, identity: usize) {
+        self.previous = Some((style, identity));
     }
 }
 
 #[derive(Default)]
 struct ListHistory {
-    // Slot zero is reused by anonymous top-level lists. Only sequences
-    // addressable through an ID need to outlive the next unrelated list.
+    // Each identity indexes a body counter. Most lists never appear in a
+    // note, so allocate their note counters only when needed.
     instances: Vec<ListCounters>,
+    note_counters: HashMap<usize, ListCounters>,
     ids: ListIds,
     continuation: ListContinuation,
+    // Separate slots keep an open body list intact while its note is read.
+    anonymous: [Option<usize>; 2],
+}
+
+impl ListHistory {
+    fn counters(&mut self, identity: usize, note: bool) -> &mut ListCounters {
+        if note {
+            self.note_counters.entry(identity).or_default()
+        } else {
+            &mut self.instances[identity]
+        }
+    }
+
+    fn fresh(&mut self, note: bool, named: bool) -> usize {
+        let slot = &mut self.anonymous[usize::from(note)];
+        if !named && let Some(i) = *slot {
+            self.instances[i].reset(1);
+            if let Some(counters) = self.note_counters.get_mut(&i) {
+                counters.reset(1);
+            }
+            return i;
+        }
+        let i = self.instances.len();
+        self.instances.push(ListCounters::default());
+        if !named {
+            *slot = Some(i);
+        }
+        i
+    }
 }
 
 #[derive(Default)]
@@ -458,7 +475,6 @@ struct Story {
     in_note: bool,
     first_note_block: bool,
     lists: ListHistory,
-    notes: Option<ListHistory>,
     active: Vec<Active>,
     header: Option<usize>,
 }
@@ -877,7 +893,7 @@ impl<'a> Numbering<'a> {
         {
             let completed = std::mem::replace(&mut self.story, outer);
             if completed.in_note {
-                self.story.notes = Some(completed.lists);
+                self.story.lists = completed.lists;
             }
         }
     }
@@ -939,49 +955,32 @@ impl<'a> Numbering<'a> {
                     if parent.item.is_some() {
                         story.active.last_mut()?.item = None;
                     } else if attrs.resume != Some(true) {
-                        story.lists.instances[i].reset(level);
+                        story.lists.counters(i, story.in_note).reset(level);
                     }
                     i
                 } else {
-                    let other = if story.in_note {
-                        self.suspended
-                            .last_mut()
-                            .map(|(_, outer)| &mut outer.lists.continuation)
-                    } else {
-                        story.notes.as_mut().map(|notes| &mut notes.continuation)
-                    };
                     let continued = story.lists.continuation.resolve(
                         style,
                         attrs.resume == Some(true) && reference.is_none(),
                         named,
-                        other,
                     );
-                    if story.lists.instances.is_empty() {
-                        story.lists.instances.push(ListCounters::default());
-                    }
-                    let i = if continued == Some(0)
-                        && attrs.id.is_some()
-                        && story.lists.ids.len() < super::MAX_TEXT_BLOCKS
-                    {
-                        let promoted = std::mem::take(&mut story.lists.instances[0]);
-                        story.lists.instances.push(promoted);
-                        story.lists.instances.len() - 1
-                    } else if let Some(i) = continued {
-                        i
-                    } else if attrs.id.is_some() && story.lists.ids.len() < super::MAX_TEXT_BLOCKS {
-                        story.lists.instances.push(ListCounters::default());
-                        story.lists.instances.len() - 1
-                    } else {
-                        story.lists.instances[0].reset(1);
-                        0
-                    };
+                    let i = continued.unwrap_or_else(|| {
+                        let named =
+                            attrs.id.is_some() && story.lists.ids.len() < super::MAX_TEXT_BLOCKS;
+                        story.lists.fresh(story.in_note, named)
+                    });
                     story.lists.continuation.remember(style, i);
                     i
                 };
                 if let Some(id) = attrs.id
-                    && instance != 0
                     && story.lists.ids.len() < super::MAX_TEXT_BLOCKS
                 {
+                    // An alias can promote a previously anonymous sequence.
+                    for slot in &mut story.lists.anonymous {
+                        if *slot == Some(instance) {
+                            *slot = None;
+                        }
+                    }
                     story.lists.ids.insert(&id, instance);
                 }
                 let item = numbered.then(|| (depth, start(), style));
@@ -1000,7 +999,7 @@ impl<'a> Numbering<'a> {
                 // Keep the note sequence history across citations, including
                 // changes of note class. Paragraph scope stays local.
                 let note = Story {
-                    lists: self.story.notes.take().unwrap_or_default(),
+                    lists: std::mem::take(&mut self.story.lists),
                     in_note: true,
                     first_note_block: true,
                     ..Default::default()
@@ -1041,7 +1040,7 @@ impl<'a> Numbering<'a> {
                     return self
                         .catalog
                         .next(
-                            &mut self.story.lists.instances[instance],
+                            self.story.lists.counters(instance, self.story.in_note),
                             style_id,
                             level,
                             start,
@@ -1080,24 +1079,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_compatible_sequence_preserves_the_other_story() {
-        let mut here = ListContinuation::default();
-        here.remember(1, 10);
-        for (style, implicit, named, selected, retained) in [
-            (1, true, None, Some(10), Some(20)),
-            (1, false, Some(10), Some(10), Some(20)),
-            (1, false, Some(11), Some(11), None),
-            (2, false, Some(10), Some(10), None),
-            (2, true, None, None, None),
-            (1, false, None, None, None),
-        ] {
-            let mut other = ListContinuation::default();
-            other.remember(1, 20);
+    fn a_cross_story_reference_keeps_the_identity_and_uses_local_counters() {
+        let mut lists = ListHistory::default();
+        let style = Style::default();
+        for first_in_note in [true, false] {
+            let original = lists.fresh(first_in_note, true);
+            lists.continuation.remember(1, original);
+            lists
+                .counters(original, first_in_note)
+                .advance(&style, 1, Some(5));
+            let named = lists
+                .continuation
+                .resolve(1, false, Some(original))
+                .unwrap();
+            lists
+                .counters(named, !first_in_note)
+                .advance(&style, 1, None);
+            lists.continuation.remember(1, named);
+            let resumed = lists.continuation.resolve(1, true, None).unwrap();
+            lists
+                .counters(resumed, first_in_note)
+                .advance(&style, 1, None);
+            assert_eq!(lists.counters(resumed, first_in_note).value(1), Some(6));
+            assert_eq!(lists.counters(named, !first_in_note).value(1), Some(1));
+        }
+    }
+
+    #[test]
+    fn named_note_jump_restores_only_the_linked_body_sequence() {
+        let mut lists = ListHistory::default();
+        let style = Style::default();
+        for linked in [true, false] {
+            let note = lists.fresh(true, true);
+            lists.continuation.remember(1, note);
+            let body = lists
+                .continuation
+                .resolve(1, linked, None)
+                .unwrap_or_else(|| lists.fresh(false, false));
+            lists.counters(body, false).advance(&style, 1, Some(2));
+            lists.continuation.remember(1, body);
+            let intervening = lists.fresh(true, false);
+            lists.continuation.remember(1, intervening);
+            assert_eq!(lists.continuation.resolve(1, true, None), Some(intervening));
+            let restored = lists.continuation.resolve(1, false, Some(note)).unwrap();
+            lists.continuation.remember(1, restored);
+            assert_eq!(lists.continuation.resolve(2, true, None), None);
+            assert_eq!(lists.continuation.resolve(1, false, None), None);
+            let resumed = lists.continuation.resolve(1, true, None).unwrap();
+            lists.counters(resumed, false).advance(&style, 1, None);
             assert_eq!(
-                here.resolve(style, implicit, named, Some(&mut other)),
-                selected
+                lists.counters(resumed, false).value(1),
+                Some(if linked { 3 } else { 1 })
             );
-            assert_eq!(other.resolve(1, true, None, None), retained);
         }
     }
 

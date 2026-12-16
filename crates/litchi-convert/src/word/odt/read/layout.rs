@@ -47,6 +47,7 @@ fn list_level(level: u8, budget: &mut Budget) -> Result<ListLevel> {
 pub(super) struct ListPosition {
     definition: usize,
     sequence: usize,
+    identity: usize,
     level: u8,
 }
 
@@ -60,18 +61,17 @@ pub(super) struct Sequence {
 #[derive(Default)]
 pub(super) struct ListHistory<'a> {
     ids: HashMap<&'a str, usize>,
-    pub(super) continuation: ListContinuation,
+    continuation: ListContinuation,
+    note_sequences: HashMap<usize, usize>,
     anonymous: Option<usize>,
 }
 
 #[derive(Default)]
 pub(super) struct ListStory<'a> {
     pub(super) history: ListHistory<'a>,
-    pub(super) notes: ListHistory<'a>,
     pub(super) first_instance: usize,
     outline: Option<ListPosition>,
     pub(super) header: bool,
-    pub(super) enclosing: Option<ListContinuation>,
 }
 
 pub(super) enum Marker {
@@ -303,7 +303,7 @@ impl<'a> Reader<'a, '_, '_> {
             n.attribute((TEXTNS, "continue-list"))
         };
         let resume = n.attribute((TEXTNS, "continue-numbering"));
-        let sequence = if let Some(parent) = parent {
+        let (identity, sequence) = if let Some(parent) = parent {
             let state = &mut self.sequences[parent.sequence];
             if !structural_parent && !matches!(resume, Some("true" | "1")) && level <= 9 {
                 let at = usize::from(level);
@@ -311,7 +311,7 @@ impl<'a> Reader<'a, '_, '_> {
                 state.counters.reset(at + 1);
                 state.instances[at..].fill(None);
             }
-            parent.sequence
+            (parent.identity, parent.sequence)
         } else {
             let named = reference
                 .filter(|_| !matches!(resume, Some("false" | "0")))
@@ -322,24 +322,22 @@ impl<'a> Reader<'a, '_, '_> {
                         .get(name.trim_start_matches('#'))
                         .copied()
                 });
-            let other = self
-                .lists
-                .enclosing
-                .as_mut()
-                .unwrap_or(&mut self.lists.notes.continuation);
             let continued = self.lists.history.continuation.resolve(
                 def,
                 reference.is_none() && matches!(resume, Some("true" | "1")),
                 named,
-                Some(other),
             );
-            let sequence = if let Some(sequence) = continued {
-                sequence
-            } else if id.is_none() && matches!(self.story, Story::Footnote | Story::Endnote) {
-                // Once replaced, an unnamed sequence can no longer be resumed.
-                // Keep its slot for the next independent note list.
+            let note = matches!(self.story, Story::Footnote | Story::Endnote);
+            let identity = if let Some(i) = continued {
+                i
+            } else if note && id.is_none() {
+                // Reuse only unnamed note sequences. An open body list
+                // may still be emitting items on the other side of a note.
                 if let Some(i) = self.lists.history.anonymous {
                     self.sequences[i] = Sequence::default();
+                    if let Some(&seq) = self.lists.history.note_sequences.get(&i) {
+                        self.sequences[seq] = Sequence::default();
+                    }
                     i
                 } else {
                     let i = self.new_sequence()?;
@@ -349,19 +347,32 @@ impl<'a> Reader<'a, '_, '_> {
             } else {
                 self.new_sequence()?
             };
-            self.lists.history.continuation.remember(def, sequence);
-            sequence
+            self.lists.history.continuation.remember(def, identity);
+            // IDs and implicit eligibility follow document order. Each
+            // identity can own separate native sequences in body and notes.
+            let sequence = if !note {
+                identity
+            } else if let Some(&seq) = self.lists.history.note_sequences.get(&identity) {
+                seq
+            } else {
+                let seq = self.new_sequence()?;
+                self.budget
+                    .insert(&mut self.lists.history.note_sequences, identity, seq)?;
+                seq
+            };
+            (identity, sequence)
         };
         if let Some(id) = id {
-            if self.lists.history.anonymous == Some(sequence) {
+            if self.lists.history.anonymous == Some(identity) {
                 self.lists.history.anonymous = None;
             }
             self.budget
-                .insert(&mut self.lists.history.ids, id, sequence)?;
+                .insert(&mut self.lists.history.ids, id, identity)?;
         }
         Ok(ListPosition {
             definition: def,
             sequence,
+            identity,
             level,
         })
     }
@@ -412,9 +423,11 @@ impl<'a> Reader<'a, '_, '_> {
                 outline.attribute((STYLENS, "name")).unwrap_or("Outline"),
                 outline,
             )?;
+            let sequence = self.new_sequence()?;
             let pos = ListPosition {
                 definition,
-                sequence: self.new_sequence()?,
+                sequence,
+                identity: sequence,
                 level,
             };
             self.lists.outline = Some(pos);
@@ -438,6 +451,7 @@ impl<'a> Reader<'a, '_, '_> {
             definition,
             sequence,
             level,
+            ..
         } = pos;
         let at = usize::from(level);
         let state = &mut self.sequences[sequence];

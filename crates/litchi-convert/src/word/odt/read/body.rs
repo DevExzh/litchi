@@ -90,8 +90,7 @@ impl<'a> Reader<'a, '_, '_> {
         if note {
             // Footnotes and endnotes share completed list identities, but
             // each has its own headings, headers and native instances.
-            lists.history = std::mem::take(&mut self.lists.notes);
-            lists.enclosing = Some(self.lists.history.continuation);
+            lists.history = std::mem::take(&mut self.lists.history);
             lists.first_instance = self.doc.numbering.instances.len();
         }
         let previous = (
@@ -105,9 +104,8 @@ impl<'a> Reader<'a, '_, '_> {
         let blocks = self.blocks(n, None)?;
         let completed = std::mem::take(&mut self.lists);
         (self.story, self.paragraph, self.active_changes, self.lists) = previous;
-        if let Some(enclosing) = completed.enclosing {
-            self.lists.notes = completed.history;
-            self.lists.history.continuation = enclosing;
+        if note {
+            self.lists.history = completed.history;
         }
         Ok(blocks)
     }
