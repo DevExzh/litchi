@@ -2663,38 +2663,39 @@ fn body_of_snapshot(snapshot: &super::Snapshot) -> Result<Body> {
             },
         });
     }
-    let mut known = Vec::with_capacity(
-        snapshot.paragraphs.len() + snapshot.tables.len() + snapshot.block_controls.len(),
+    // The native axes are already in source order. Merge their heads
+    // and scan only gaps for unknown children, without a second full
+    // child vector or a comparison sort on each structural edit.
+    let mut children = Vec::with_capacity(
+        snapshot.paragraphs.len() + snapshot.tables.len() + snapshot.block_controls.len() + 1,
     );
-    for (index, range) in snapshot.paragraphs.iter().enumerate() {
-        let start = to_usize(range.start)?;
-        known.push(BodyChild {
-            start,
-            end: start + to_usize(range.length)?,
-            kind: ChildKind::Paragraph(index),
-        });
-    }
-    let families: [(&[super::Range], fn(usize) -> ChildKind); 2] = [
-        (&snapshot.tables, ChildKind::Table),
-        (&snapshot.block_controls, ChildKind::ContentControl),
-    ];
-    for (ranges, kind) in families {
-        for (index, range) in ranges.iter().enumerate() {
-            let start = to_usize(range.start)?;
-            known.push(BodyChild {
-                start,
-                end: start + to_usize(range.length)?,
-                kind: kind(index),
-            });
-        }
-    }
-    known.sort_unstable_by_key(|child| child.start);
-    let mut children = Vec::with_capacity(known.len() + 1);
     let mut cursor = content_start;
-    for child in known {
-        gap_children(xml, cursor, child.start, &mut children)?;
-        cursor = child.end;
-        children.push(child);
+    let mut paragraphs = snapshot.paragraphs.iter().enumerate().peekable();
+    let mut tables = snapshot.tables.iter().enumerate().peekable();
+    let mut controls = snapshot.block_controls.iter().enumerate().peekable();
+    loop {
+        let p = paragraphs.peek().map_or(u32::MAX, |(_, range)| range.start);
+        let t = tables.peek().map_or(u32::MAX, |(_, range)| range.start);
+        let c = controls.peek().map_or(u32::MAX, |(_, range)| range.start);
+        let (kind, range) = if p < t && p < c {
+            let (i, range) = paragraphs.next().expect("paragraph head");
+            (ChildKind::Paragraph(i), range)
+        } else if t < c {
+            let (i, range) = tables.next().expect("table head");
+            (ChildKind::Table(i), range)
+        } else if let Some((i, range)) = controls.next() {
+            (ChildKind::ContentControl(i), range)
+        } else {
+            break;
+        };
+        let start = to_usize(range.start)?;
+        gap_children(xml, cursor, start, &mut children)?;
+        cursor = start + to_usize(range.length)?;
+        children.push(BodyChild {
+            start,
+            end: cursor,
+            kind,
+        });
     }
     gap_children(xml, cursor, content_end, &mut children)?;
     let section = section_child.map(|child| {

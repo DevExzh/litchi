@@ -1,4 +1,4 @@
-//! Reuse the native paragraph spans for an already indexed, body of direct paragraphs and tables.
+//! Reuse native spans for an indexed body of direct paragraphs and tables.
 
 use super::{BlockEntry, BlockIndex, BlockKind, Blocks, Element, Index, NamespaceBindings};
 use crate::document::{ElementStep, Operation, Patch, Snapshot};
@@ -9,25 +9,60 @@ use std::sync::{Arc, OnceLock};
 pub(super) struct ParagraphBody {
     pub(super) ranges:
         crate::document::transaction::ParagraphIndex<crate::document::transaction::Range>,
+    pub(super) tables: Arc<[crate::document::transaction::Range]>,
+    table_positions: OnceLock<Box<[usize]>>,
     pub(super) scope: NamespaceBindings,
     pub(super) section: Option<BlockEntry>,
     pub(super) para_ids: OnceLock<Box<[(u32, u32)]>>,
 }
 
 impl ParagraphBody {
+    // Only an actual navigation of this edit needs child positions.
+    // Merge the sorted native axes once, retaining one number per table.
+    pub(super) fn table_positions(&self) -> &[usize] {
+        if self.tables.is_empty() {
+            return &[];
+        }
+        self.table_positions.get_or_init(|| {
+            let mut paragraphs = self.ranges.iter().peekable();
+            let mut before = 0;
+            self.tables
+                .iter()
+                .enumerate()
+                .map(|(ordinal, table)| {
+                    while paragraphs.next_if(|p| p.start < table.start).is_some() {
+                        before += 1;
+                    }
+                    before + ordinal
+                })
+                .collect()
+        })
+    }
+
     pub(super) fn get(&self, index: usize) -> Option<BlockEntry> {
-        if index == self.ranges.len() {
+        if index == self.ranges.len() + self.tables.len() {
             return self.section.clone();
         }
-        let range = self.ranges.get(index)?;
-        let ordinal = u32::try_from(index).ok()?;
+        let positions = self.table_positions();
+        let tables_before = positions.partition_point(|&at| at < index);
+        let (range, ordinal, element) = if positions.get(tables_before) == Some(&index) {
+            (
+                self.tables.get(tables_before)?,
+                tables_before,
+                Element::Table,
+            )
+        } else {
+            let ordinal = index.checked_sub(tables_before)?;
+            (self.ranges.get(ordinal)?, ordinal, Element::Paragraph)
+        };
+        let ordinal = u32::try_from(ordinal).ok()?;
         Some(BlockEntry {
             start: range.start,
             length: range.length,
             ordinal,
             direct: ordinal,
-            kind: BlockKind::Paragraph,
-            element: Element::Paragraph,
+            kind: element.default_kind(),
+            element,
             wrapped: false,
             namespaces: Arc::clone(&self.scope),
         })
@@ -142,66 +177,18 @@ impl Blocks {
             }
             section.start = start;
         }
-        if !target.tables.is_empty() {
-            return mixed_blocks(target, scope, section);
-        }
         Some(Self {
             source: target.shared_xml().ok()?,
             index: Index::Paragraphs(Arc::new(ParagraphBody {
                 ranges: target.paragraphs.clone(),
+                tables: target.tables.clone(),
+                table_positions: OnceLock::new(),
                 scope: Arc::clone(scope),
                 section,
                 para_ids: OnceLock::new(),
             })),
         })
     }
-}
-
-/// Merge the native ranges in document order. Paragraph insertions and
-/// removals change both the offsets and the interleaving, but cannot change
-/// a retained table's kind or its namespace bindings.
-fn mixed_blocks(
-    target: &Snapshot,
-    scope: &NamespaceBindings,
-    section: Option<BlockEntry>,
-) -> Option<Blocks> {
-    let mut entries = Vec::new();
-    entries
-        .try_reserve_exact(
-            target.paragraph_count() + target.table_count() + usize::from(section.is_some()),
-        )
-        .ok()?;
-    let mut counts = [0; BlockKind::COUNT];
-    let mut paragraphs = target.paragraphs.iter().peekable();
-    let mut tables = target.tables.iter().peekable();
-    while paragraphs.peek().is_some() || tables.peek().is_some() {
-        let (range, element) = match (paragraphs.peek(), tables.peek()) {
-            (Some(p), Some(t)) if p.start < t.start => (paragraphs.next()?, Element::Paragraph),
-            (_, Some(_)) => (tables.next()?, Element::Table),
-            _ => (paragraphs.next()?, Element::Paragraph),
-        };
-        let kind = element.default_kind();
-        let ordinal = counts[kind.slot()];
-        counts[kind.slot()] += 1;
-        entries.push(BlockEntry {
-            start: range.start,
-            length: range.length,
-            ordinal,
-            direct: ordinal,
-            kind,
-            element,
-            wrapped: false,
-            namespaces: Arc::clone(scope),
-        });
-    }
-    if let Some(section) = section {
-        counts[BlockKind::SectionProperties.slot()] = 1;
-        entries.push(section);
-    }
-    let index =
-        BlockIndex::from_entries(entries, counts, crate::parts::memo::RawPositions::Preserved)
-            .ok()?;
-    Some(Blocks::new(target.shared_xml().ok()?, Arc::new(index)))
 }
 
 /// Establish the correspondence once using the independently scanned visible

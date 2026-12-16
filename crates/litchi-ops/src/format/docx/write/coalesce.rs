@@ -424,7 +424,15 @@ impl Run {
                 true
             } else {
                 self.flush_text()?;
-                let before = self.projected()?;
+                // The ordinary cell setter first materializes the native
+                // snapshot inside the property handler.
+                let before = self.projected().map_err(|error| {
+                    if plan.cell_table().is_some() {
+                        super::property_error(error, &plan.assignments[0].key)
+                    } else {
+                        error
+                    }
+                })?;
                 plan.stage(&mut self.edit)?;
                 before.xml_bytes() != self.projected()?.xml_bytes()
             };
