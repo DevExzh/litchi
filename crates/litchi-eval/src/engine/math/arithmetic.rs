@@ -10,12 +10,7 @@ pub(crate) fn eval_int(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
         return Ok(CellValue::Error("INT expects 1 argument".to_string()));
     }
     numeric_inputs(ctx, current_sheet, args, |[n]| {
-        let integer = n.floor();
-        if integer >= i64::MIN as f64 && integer < -(i64::MIN as f64) {
-            CellValue::Int(integer as i64)
-        } else {
-            CellValue::Float(integer)
-        }
+        super::helpers::number_result(n.floor())
     })
 }
 

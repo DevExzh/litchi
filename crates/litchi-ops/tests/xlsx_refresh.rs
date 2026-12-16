@@ -639,6 +639,25 @@ fn dollar_uses_the_current_region_of_an_excel_binary_workbook() {
 }
 
 #[test]
+fn round_corrects_a_decimal_tie_after_division() {
+    use litchi_ops::calc::{Options as CalcOptions, Status as CalcStatus, Value};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/tdf100034.xlsx");
+    let file = litchi_ops::open(path).unwrap();
+    let report = file.recalculate(&CalcOptions::new()).unwrap();
+    for (row, expected) in [(26, 0.76428), (40, 1.07683)] {
+        let cell = report
+            .formulas()
+            .iter()
+            .find(|cell| cell.sheet() == 1 && cell.row() == row - 1 && cell.column() == 9)
+            .unwrap();
+        assert_eq!(cell.cached(), Some(&Value::Number(expected)));
+        assert_eq!(cell.status(), CalcStatus::Match, "J{row}");
+    }
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

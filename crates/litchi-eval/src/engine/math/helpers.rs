@@ -13,11 +13,9 @@ pub(super) const HEX_MAX: i64 = 549_755_813_887;
 pub(super) const HEX_MIN: i64 = -549_755_813_888;
 
 pub(super) fn number_result(value: f64) -> CellValue {
-    if value.is_finite()
-        && value.fract().abs() < EPS
-        && value <= i64::MAX as f64
-        && value >= i64::MIN as f64
-    {
+    // i64::MAX rounds up to 2^63 as a binary64. Casting that value
+    // would silently clamp it, just as truncating a tiny fraction would.
+    if value.fract() == 0.0 && value >= i64::MIN as f64 && value < -(i64::MIN as f64) {
         CellValue::Int(value as i64)
     } else {
         CellValue::Float(value)
@@ -513,6 +511,9 @@ mod tests {
 
     #[test]
     fn test_number_result_large_float() {
+        assert_eq!(number_result(1e-13), CellValue::Float(1e-13));
+        let upper = 2_f64.powi(63);
+        assert_eq!(number_result(upper), CellValue::Float(upper));
         let result = number_result(1e20);
         assert!(matches!(result, CellValue::Float(_)));
     }

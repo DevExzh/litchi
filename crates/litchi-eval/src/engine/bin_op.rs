@@ -65,6 +65,15 @@ pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
     }
 }
 
+/// Compare at 15 significant decimal digits. A fixed tolerance would
+/// make distinct small values equal to zero. Only close, unequal numbers
+/// need decimal conversion.
+pub(super) fn decimal_equal(left: f64, right: f64) -> bool {
+    left == right
+        || ((left - right).abs() <= left.abs().max(right.abs()) * 1e-14
+            && format!("{left:.14e}") == format!("{right:.14e}"))
+}
+
 /// Excel's comparison: numbers sort before text, text before booleans; text
 /// compares without case; a blank compares as 0, empty text or FALSE,
 /// whichever matches the other operand.
@@ -103,17 +112,10 @@ fn eval_comparison(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue
     let (lk, rk) = (key(&left, &right), key(&right, &left));
     let ordering = match (&lk, &rk) {
         (Key::Number(l), Key::Number(r)) => {
-            let order = l.partial_cmp(r).unwrap_or(Ordering::Equal);
-            // Excel compares the first 15 significant decimal digits.
-            // Only close, unequal values need decimal conversion. A fixed
-            // tolerance would make distinct small numbers equal to zero.
-            if order != Ordering::Equal
-                && (l - r).abs() <= l.abs().max(r.abs()) * 1e-14
-                && format!("{l:.14e}") == format!("{r:.14e}")
-            {
+            if decimal_equal(*l, *r) {
                 Ordering::Equal
             } else {
-                order
+                l.partial_cmp(r).unwrap_or(Ordering::Equal)
             }
         },
         (Key::Text(l), Key::Text(r)) => l.cmp(r),

@@ -734,10 +734,20 @@ fn single_cell_arrays_from_numbers_keep_scalar_and_range_arguments_distinct() {
 }
 
 #[test]
-fn numbers_statistical_and_payment_arrays_can_refresh_individually() {
+fn numbers_scalar_functions_in_arrays_can_refresh_individually() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
     for (formula, expected) in [
+        ("ROUND(305.71/400,5)", 0.76428),
+        ("ROUND(-6460.95/6000,5)", -1.07683),
+        ("ROUND(1.005,2)", 1.01),
+        ("ROUND(1.0049999999,2)", 1.0),
+        ("ROUNDDOWN(1.15,2)", 1.15),
+        ("ROUNDUP(0.07,2)", 0.07),
+        ("TRUNC(-1.15,2)", -1.15),
+        ("IFERROR(SQRT(-4),42)", 42.0),
+        ("IFERROR(ACOS(2),42)", 42.0),
+        ("IFERROR(LN(0),42)", 42.0),
         ("MODE(2,1,2,1,3)", 2.0),
         ("MODE(B2:B5)", 1.0),
         (r#"STDEV("1","2")"#, std::f64::consts::FRAC_1_SQRT_2),
