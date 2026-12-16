@@ -22,41 +22,114 @@ pub(crate) enum LayoutKey {
     Align,
     Layout,
     VerticalAlign,
+    Width,
+    Indent,
+    CellSpacing,
+    RowBandSize,
+    ColumnBandSize,
+    Caption,
+    Description,
+    TextDirection,
 }
 
 impl LayoutKey {
     pub(super) fn apply(
         self,
-        update: &mut direct::TableLayoutUpdate,
+        update: &mut direct::TablePropertyUpdate,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         let bad = || invalid("invalid table layout value");
-        let padding = || match value {
-            Some(Scalar::Int(twips)) => Ok(direct::Twips(twips)),
+        let number = || match value {
+            Some(Scalar::Int(n)) => Ok(n),
             _ => Err(bad()),
         };
         let token = || match value {
             Some(Scalar::Token(raw)) => Ok(raw),
             _ => Err(bad()),
         };
+        let layout = &mut update.layout;
+        let string = || text(value)?.ok_or_else(bad);
         match self {
-            Self::Top => update.top = Some(padding()?),
-            Self::Bottom => update.bottom = Some(padding()?),
-            Self::Left => update.left = Some(padding()?),
-            Self::Right => update.right = Some(padding()?),
+            Self::Top => layout.top = Some(direct::Twips(number()?)),
+            Self::Bottom => layout.bottom = Some(direct::Twips(number()?)),
+            Self::Left => layout.left = Some(direct::Twips(number()?)),
+            Self::Right => layout.right = Some(direct::Twips(number()?)),
             Self::Align => {
-                update.justification =
+                layout.justification =
                     Some(direct::TableJustification::from_xml(token()?).ok_or_else(bad)?);
             },
             Self::Layout => {
-                update.layout = Some(direct::TableLayout::from_xml(token()?).ok_or_else(bad)?);
+                layout.layout = Some(direct::TableLayout::from_xml(token()?).ok_or_else(bad)?);
             },
             Self::VerticalAlign => {
-                update.vertical_align =
+                layout.vertical_align =
                     Some(direct::VerticalJc::from_xml(token()?).ok_or_else(bad)?);
+            },
+            Self::Width => update.width = Some(table_width(string()?).ok_or_else(bad)?),
+            Self::Indent => {
+                update.indent = Some(direct::Twips(table_twips(string()?).ok_or_else(bad)?))
+            },
+            Self::CellSpacing => update.cell_spacing = Some(direct::Twips(number()?)),
+            Self::RowBandSize | Self::ColumnBandSize => {
+                let count = u32::try_from(number()?).map_err(|_| bad())?;
+                if self == Self::RowBandSize {
+                    update.row_band_size = Some(count);
+                } else {
+                    update.column_band_size = Some(count);
+                }
+            },
+            Self::Caption => update.caption = Some(string()?.to_owned()),
+            Self::Description => update.description = Some(string()?.to_owned()),
+            Self::TextDirection => {
+                update.text_direction =
+                    Some(direct::TextDirection::from_xml(token()?).ok_or_else(bad)?);
             },
         }
         Ok(())
+    }
+}
+
+fn table_twips(text: &str) -> Option<i64> {
+    text.strip_suffix("dxa").unwrap_or(text).parse().ok()
+}
+
+/// Reject fractional widths that would round to a different percentage.
+fn table_width(text: &str) -> Option<direct::Width> {
+    if text == "auto" {
+        return Some(direct::Width::Auto);
+    }
+    if let Some(percent) = text.strip_suffix('%') {
+        let (whole, fraction) = match percent.split_once('.') {
+            Some((_, "")) => return None,
+            Some(parts) => parts,
+            None => (percent, ""),
+        };
+        let whole = whole.parse::<u32>().ok()?;
+        let hundredths = match fraction.as_bytes() {
+            [] => 0,
+            [a] if a.is_ascii_digit() => (a - b'0') * 10,
+            [a, b] if a.is_ascii_digit() && b.is_ascii_digit() => (a - b'0') * 10 + (b - b'0'),
+            _ => return None,
+        };
+        if hundredths % 2 != 0 {
+            return None;
+        }
+        let units = whole
+            .checked_mul(50)?
+            .checked_add(u32::from(hundredths / 2))?;
+        return Some(direct::Width::Percent(i64::from(units)));
+    }
+    let n = table_twips(text)?;
+    (n >= 0).then_some(direct::Width::Twips(direct::Twips(n)))
+}
+
+/// Some authored dimensions have a read form outside our write domain.
+pub(crate) fn replayable_table_dimension(key: &str, value: &crate::PropValue<'_>) -> bool {
+    match key {
+        "width" => value.as_text().and_then(table_width).is_some(),
+        "indent" => matches!(value, crate::PropValue::Int(_)),
+        "cellSpacing" => matches!(value, crate::PropValue::Int(0..)),
+        _ => true,
     }
 }
 

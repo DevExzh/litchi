@@ -482,7 +482,7 @@ impl Docx {
                     ));
                 };
                 both!(&mut work, |edit| edit
-                    .set_table_layout_at(path, &layout)
+                    .set_table_properties_at(path, &layout)
                     .map(|_| ()))?;
             }
             return O::publish(work, self);
@@ -1635,7 +1635,7 @@ fn apply_story(
 /// never route a cell text replacement through the layout writer.
 fn table_layout(
     assignments: &[Assignment<'_>],
-) -> Result<Option<litchi_docx::properties::TableLayoutUpdate>> {
+) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
     if !assignments.iter().any(|a| {
         matches!(
             a.entry.access,
@@ -1644,7 +1644,7 @@ fn table_layout(
     }) {
         return Ok(None);
     }
-    let mut update = litchi_docx::properties::TableLayoutUpdate::default();
+    let mut update = litchi_docx::properties::TablePropertyUpdate::default();
     for assignment in assignments {
         assignment
             .entry

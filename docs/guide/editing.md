@@ -140,6 +140,18 @@ document out as such a batch: replaying it onto
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
+On a direct DOCX body table, set `width` to `auto`, a nonnegative number
+of twips or a percentage in increments of 0.02%. Use signed twips for
+`indent` and nonnegative twips for `cellSpacing`. The `rowBandSize` and
+`colBandSize` counts affect styles with banding enabled. Use `caption` and
+`description` for nonempty accessible table text. A cell's `textDirection` sets its
+text flow. For example, use `tbRl` in Transitional files and `rl` in Strict
+files for vertical text.
+
+These properties can share a layout assignment. Use separate commands
+in an atomic batch to change text, style or borders as well. A preceding
+field marker can make ownership ambiguous and prevent the edit.
+
 DOCX table and cell padding uses signed 64-bit integers in twips (20 twips
 per point). Both `set` and batch replay preserve the full range. Other
 applications may clamp negative or unusually large values when displaying

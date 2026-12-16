@@ -231,7 +231,7 @@ pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
 /// `caps` (bool): paragraph, run, style in doc, docx, odm, odt, oth, rtf.
 pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
-/// `caption` (string, read only): slicer, table in docx, xlsb, xlsx.
+/// `caption` (string): slicer, table in docx, xlsb, xlsx.
 pub const CAPTION: PropKey<Text> = PropKey::new("caption");
 
 /// `catTitle` (string): chart in docx, pptx, xlsb, xlsx.
@@ -249,7 +249,7 @@ pub const CATEGORY_COUNT: PropKey<i64> = PropKey::new("categoryCount");
 /// `cellCount` (int, read only): row in pages.
 pub const CELL_COUNT: PropKey<i64> = PropKey::new("cellCount");
 
-/// `cellSpacing` (int, read only): row, table in docx.
+/// `cellSpacing` (int): row, table in docx.
 pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
 
 /// `cells` (int, read only): row in odm, odt, oth.
@@ -276,7 +276,7 @@ pub const CITATION: PropKey<Text> = PropKey::new("citation");
 /// `clear` (bool): cell, range in ods, xls, xlsb, xlsx.
 pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 
-/// `colBandSize` (int, read only): table in docx.
+/// `colBandSize` (int): table in docx.
 pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
 /// `colSpan` (int, read only): tc in odp.
@@ -1137,7 +1137,7 @@ pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 /// `row` (int): rowbreak in ods, xls, xlsb, xlsx.
 pub const ROW: PropKey<i64> = PropKey::new("row");
 
-/// `rowBandSize` (int, read only): table in docx.
+/// `rowBandSize` (int): table in docx.
 pub const ROW_BAND_SIZE: PropKey<i64> = PropKey::new("rowBandSize");
 
 /// `rowCount` (int): table in numbers.
@@ -2110,7 +2110,7 @@ pub mod cell {
     /// Declared by doc, docx, odm, odt, oth, pages, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
-    /// `textDirection` (enum, read only), scoped to the `cell` element.
+    /// `textDirection` (enum), scoped to the `cell` element.
     /// Declared by docx.
     pub const TEXT_DIRECTION: PropKey<tokens::cell::TextDirection> = PropKey::new("textDirection");
 
@@ -8175,15 +8175,15 @@ pub mod table {
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
-    /// `caption` (string, read only), scoped to the `table` element.
+    /// `caption` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const CAPTION: PropKey<Text> = PropKey::new("caption");
 
-    /// `cellSpacing` (int, read only), scoped to the `table` element.
+    /// `cellSpacing` (int), scoped to the `table` element.
     /// Declared by docx.
     pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
 
-    /// `colBandSize` (int, read only), scoped to the `table` element.
+    /// `colBandSize` (int), scoped to the `table` element.
     /// Declared by docx.
     pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
@@ -8207,7 +8207,7 @@ pub mod table {
     /// Declared by docx, keynote, pages, pptx.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
-    /// `description` (string, read only), scoped to the `table` element.
+    /// `description` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
@@ -8235,7 +8235,7 @@ pub mod table {
     /// Declared by keynote, odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
-    /// `indent` (string, read only), scoped to the `table` element.
+    /// `indent` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const INDENT: PropKey<Text> = PropKey::new("indent");
 
@@ -8267,7 +8267,7 @@ pub mod table {
     /// Declared by keynote.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
-    /// `rowBandSize` (int, read only), scoped to the `table` element.
+    /// `rowBandSize` (int), scoped to the `table` element.
     /// Declared by docx.
     pub const ROW_BAND_SIZE: PropKey<i64> = PropKey::new("rowBandSize");
 

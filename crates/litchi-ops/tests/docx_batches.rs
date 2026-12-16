@@ -2559,3 +2559,154 @@ fn table_layout_refusals_name_the_owner_and_unsafe_markup() {
         assert_eq!(source.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn table_layout_dimensions_and_alt_text_survive_save_and_two_replays() {
+    use litchi_ops::Key;
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, "");
+        let commands = items(
+            r#"[
+            {"command":"set","path":"/body/tbl[1]","props":{"width":"50.26%","cellSpacing":90,"indent":-125,"caption":"R&D <新>","description":"A \"quote\"","rowBandSize":3,"colBandSize":2,"layout":"fixed","padding.top":40}},
+            {"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"textDirection":"tbRl","valign":"center"}}
+        ]"#,
+        );
+        let saved = file
+            .batch(&commands, BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let bytes = saved.to_bytes().unwrap();
+        let mut reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let xml = main_document_xml(&reopened);
+        assert!(xml.contains("<w:vanish/></w:rPr><w:t>Hidden</w:t>"));
+        assert!(xml.contains("<w:t>Shown</w:t>"));
+        assert_eq!(
+            reopened
+                .batch(&commands, BatchMode::Atomic)
+                .unwrap()
+                .into_file()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        for _ in 0..3 {
+            for (key, value) in [
+                ("width", "50.26%"),
+                ("indent", "-125"),
+                ("cellSpacing", "90"),
+                ("caption", "R&D <新>"),
+                ("description", "A \"quote\""),
+                ("rowBandSize", "3"),
+                ("colBandSize", "2"),
+                ("layout", "fixed"),
+                ("padding.top", "40"),
+            ] {
+                assert_eq!(
+                    layout_value(&reopened, TABLE_PATH, key).as_deref(),
+                    Some(value),
+                    "{key}"
+                );
+            }
+            assert_eq!(
+                layout_value(&reopened, CELL_PATH, "textDirection").as_deref(),
+                Some("tbRl")
+            );
+            let dump = reopened.dump().unwrap();
+            let rebuilt = litchi_ops::create(litchi_core::FileFormat::Docx)
+                .unwrap()
+                .batch(
+                    items(&serde_json::to_string(&dump).unwrap()),
+                    BatchMode::Atomic,
+                )
+                .unwrap()
+                .into_file();
+            reopened = litchi_ops::open_bytes(rebuilt.to_bytes().unwrap()).unwrap();
+        }
+        for (input, expected) in [("3600dxa", "3600"), ("45.5%", "45.5%"), ("auto", "auto")] {
+            let changed = saved
+                .set(TABLE_PATH, props! {Key::wire("width")=>input})
+                .unwrap();
+            let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                layout_value(&reopened, TABLE_PATH, "width").as_deref(),
+                Some(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn table_layout_rejects_inexact_values_and_conflicting_edits_atomically() {
+    use litchi_ops::Key;
+    let file = layout_file(SourceMode::Auto, "");
+    let bytes = file.to_bytes().unwrap();
+    for (key, value) in [
+        ("width", "-1"),
+        ("width", "nil"),
+        ("caption", ""),
+        ("description", ""),
+        ("width", "50.01%"),
+        ("width", "2.009%"),
+        ("width", "9999999999999999999999999999%"),
+        ("indent", "3%"),
+        ("cellSpacing", "-1"),
+        ("rowBandSize", "-1"),
+        ("colBandSize", "4294967296"),
+    ] {
+        let err = file
+            .set(
+                TABLE_PATH,
+                props! {Key::wire("caption")=>"partial", Key::wire(key)=>value},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue, "{key} {value}");
+    }
+    for key in ["caption", "description"] {
+        assert!(
+            file.set(TABLE_PATH, props! {Key::wire(key)=>"bad\u{0}text"})
+                .is_err()
+        );
+    }
+    assert!(
+        file.set(CELL_PATH, props! {Key::wire("textDirection")=>"sideways"})
+            .is_err()
+    );
+    assert!(
+        file.set(
+            CELL_PATH,
+            props! {Key::wire("textDirection")=>"lrTb", Key::wire("text")=>"erase"}
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn table_layout_ignores_neither_compatibility_branches_nor_fields() {
+    use litchi_ops::Key;
+    let table = r#"<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+    for wrapped in [
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:test"><mc:Choice Requires="v">{table}</mc:Choice><mc:Fallback>{table}</mc:Fallback></mc:AlternateContent>"#
+        ),
+        format!("<w:sdt><w:sdtContent>{table}</w:sdtContent></w:sdt>"),
+        format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:fldChar w:fldCharType="separate"/></w:r></w:p>{table}<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+        ),
+    ] {
+        let xml = XML.replace("<w:sectPr/>", &wrapped);
+        let bytes = bytes_with_xml(&xml);
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert!(
+            file.set(TABLE_PATH, props! { Key::wire("width")=>"123" })
+                .is_err(),
+            "{wrapped}"
+        );
+        assert!(
+            file.set(CELL_PATH, props! { Key::wire("textDirection")=>"tbRl" })
+                .is_err(),
+            "{wrapped}"
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}

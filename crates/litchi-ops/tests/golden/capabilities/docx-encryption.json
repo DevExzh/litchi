@@ -1690,19 +1690,19 @@
         "rowBandSize": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "colBandSize": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "align": {
@@ -1721,13 +1721,13 @@
         "indent": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "cellSpacing": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "layout": {
@@ -1819,13 +1819,13 @@
         "caption": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "description": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "colWidths": {
@@ -2145,7 +2145,7 @@
             "tbRlV"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "nowrap": {
