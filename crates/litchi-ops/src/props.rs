@@ -283,9 +283,9 @@ pub enum PropValue<'a> {
     Length(Length),
     /// A colour.
     Color(Color),
-    /// A list of text items (a JSON array of strings, a Python list): the
-    /// metadata `keywords`. A list key also takes text, which the format
-    /// splits at `;` and `,`.
+    /// A list of text items (a JSON array of strings or a Python list).
+    /// Metadata keywords also accept delimited text. A DOC dump can use
+    /// a five-item list to preserve direct run font assignments.
     List(Cow<'a, [String]>),
 }
 
@@ -1399,17 +1399,44 @@ impl<'de> Visitor<'de> for TextVisitor {
 /// OfficeCLI's batch `props` object takes them.
 impl<'de> Deserialize<'de> for PropValue<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        deserializer.deserialize_any(ValueVisitor)
+        deserializer.deserialize_any(ValueVisitor::Scalar)
     }
 }
 
-struct ValueVisitor;
+enum ValueVisitor {
+    Scalar,
+    #[cfg(feature = "doc")]
+    WordDistance {
+        borrow: bool,
+    },
+}
 
 impl<'de> Visitor<'de> for ValueVisitor {
     type Value = PropValue<'de>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a property value: a string, number, boolean, array of strings or null")
+    }
+
+    /// Bare Word distances must be integral in their wire unit. Preserve
+    /// the input spelling if rounding would erase a fractional part.
+    #[cfg(feature = "doc")]
+    fn visit_newtype_struct<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        use serde_json::value::RawValue;
+        match self {
+            Self::Scalar => PropValue::deserialize(deserializer),
+            Self::WordDistance { borrow: true } => {
+                let raw = <&RawValue>::deserialize(deserializer)?;
+                distance_token(raw.get())
+            },
+            Self::WordDistance { borrow: false } => {
+                let raw = Box::<RawValue>::deserialize(deserializer)?;
+                distance_token(raw.get()).map(PropValue::into_owned)
+            },
+        }
     }
 
     /// An array of strings: a [`PropValue::List`] (the metadata keywords).
@@ -1523,6 +1550,44 @@ impl<'de> Deserialize<'de> for Props<'de> {
     }
 }
 
+#[cfg(feature = "doc")]
+fn distance_token<'de, E: de::Error>(raw: &'de str) -> std::result::Result<PropValue<'de>, E> {
+    let numeric = matches!(raw.as_bytes().first(), Some(b'-' | b'0'..=b'9'));
+    let integral = !numeric || crate::format::doc::integral_distance(raw);
+    match serde_json::from_str::<PropValue<'de>>(raw) {
+        Ok(PropValue::Number(n)) if !integral && n.fract() == 0.0 => {
+            Ok(PropValue::Text(Cow::Borrowed(raw)))
+        },
+        Err(_) if numeric => Ok(PropValue::Text(Cow::Borrowed(raw))),
+        other => other.map_err(de::Error::custom),
+    }
+}
+
+// The JSON deserializer enters the newtype and exposes the original
+// number token. Typed transports such as Python dictionaries dispatch
+// their scalars directly to the ordinary property visitor.
+#[cfg(feature = "doc")]
+struct WordDistance {
+    borrow: bool,
+}
+
+#[cfg(feature = "doc")]
+impl<'de> de::DeserializeSeed<'de> for WordDistance {
+    type Value = PropValue<'de>;
+
+    fn deserialize<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<Self::Value, D::Error> {
+        deserializer.deserialize_newtype_struct(
+            "WordDistance",
+            ValueVisitor::WordDistance {
+                borrow: self.borrow,
+            },
+        )
+    }
+}
+
 struct PropsVisitor;
 
 impl<'de> Visitor<'de> for PropsVisitor {
@@ -1541,6 +1606,25 @@ impl<'de> Visitor<'de> for PropsVisitor {
             if key.is_empty() {
                 return Err(de::Error::custom("a property key is empty"));
             }
+            #[cfg(feature = "doc")]
+            let value = if [
+                "spaceBefore",
+                "spaceAfter",
+                "indent",
+                "rightIndent",
+                "firstLineIndent",
+            ]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+            {
+                // serde_json lending input can also lend the raw token.
+                // Owned keys and materialized maps may require a copy.
+                let borrow = matches!(key, Cow::Borrowed(_)) && map.size_hint().is_none();
+                map.next_value_seed(WordDistance { borrow })?
+            } else {
+                map.next_value::<PropValue<'de>>()?
+            };
+            #[cfg(not(feature = "doc"))]
             let value = map.next_value::<PropValue<'de>>()?;
             props.pairs.push((Key::wire(key), value));
         }

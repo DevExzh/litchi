@@ -25,7 +25,7 @@ mod properties;
 mod segments;
 
 use properties::MarkChange;
-pub use properties::{FieldPart, HyperlinkInsert, SectionValue};
+pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue};
 
 use crate::DateTime;
 use crate::package::{Error as PackageError, OpenOptions as PackageOpenOptions};
@@ -360,6 +360,13 @@ pub enum CharacterValue<'a> {
     /// table (`SttbfFfn`) names it. An absent name is refused, since adding a
     /// font-table entry is a resource change.
     Font(&'a str),
+    /// The builder's default text font, including the ASCII and other
+    /// non-East Asian font slots. Requires a registered font name.
+    DefaultFont(&'a str),
+    /// A complete set of direct font modifiers in legacy default, ASCII,
+    /// East Asian, other and complex-script order. `None` leaves that slot
+    /// inherited. All named fonts must already be registered.
+    FontSlots([Option<&'a str>; 5]),
     /// The character style (`sprmCIstd`), by stylesheet index. The default
     /// character style (index 10) clears the direct style.
     Style(u16),
@@ -373,6 +380,8 @@ impl CharacterValue<'_> {
             Self::Size(_) => CharacterValueProperty::Size,
             Self::Color(_) => CharacterValueProperty::Color,
             Self::Font(_) => CharacterValueProperty::Font,
+            Self::DefaultFont(_) => CharacterValueProperty::DefaultFont,
+            Self::FontSlots(_) => CharacterValueProperty::FontSlots,
             Self::Style(_) => CharacterValueProperty::Style,
         }
     }
@@ -388,6 +397,10 @@ pub enum CharacterValueProperty {
     Color,
     /// ASCII font.
     Font,
+    /// Default text font, including the ASCII and other font slots.
+    DefaultFont,
+    /// All direct font slots, including the legacy default.
+    FontSlots,
     /// Character style.
     Style,
 }
@@ -398,6 +411,8 @@ impl CharacterValueProperty {
             Self::Size => "size",
             Self::Color => "color",
             Self::Font => "font",
+            Self::DefaultFont => "defaultFont",
+            Self::FontSlots => "fontSlots",
             Self::Style => "style",
         }
     }
@@ -408,6 +423,12 @@ impl CharacterValueProperty {
             Self::Size => &[SPRM_C_HPS],
             Self::Color => &[SPRM_C_ICO, SPRM_C_CV],
             Self::Font => &[SPRM_C_RG_FTC0],
+            Self::DefaultFont => &[
+                crate::sprm_operations::SPRM_C_FTC_DEFAULT,
+                SPRM_C_RG_FTC0,
+                crate::sprm_operations::SPRM_C_RG_FTC2,
+            ],
+            Self::FontSlots => &crate::writer::font_table::RUN_FONT_OPCODES,
             Self::Style => &[SPRM_C_ISTD_VALUE],
         }
     }
@@ -418,8 +439,6 @@ const SPRM_C_ICO: u16 = 0x2A42;
 const SPRM_C_CV: u16 = 0x6870;
 const SPRM_C_RG_FTC0: u16 = 0x4A4F;
 const SPRM_C_ISTD_VALUE: u16 = 0x4A30;
-/// `FibRgFcLcb97` index of the font table, `SttbfFfn`.
-const FIB_INDEX_STTBF_FFN: usize = 15;
 
 /// The sixteen Word 97 palette colors, by `sprmCIco` index.
 const ICO_PALETTE: [[u8; 3]; 16] = [
@@ -571,6 +590,9 @@ pub enum Refusal {
     /// Character formatting or another CP-bound dependency is not uniform or
     /// cannot be shifted without changing its meaning.
     FormattingDependency,
+    /// Physical text ownership or competing paragraph settings prevent
+    /// an isolated change to the selected paragraph's layout.
+    ParagraphLayoutDependency,
     /// A known CP-indexed table has coupled records outside the resize model.
     PositionDependency { fib_index: usize },
     /// Non-main stories currently permit exact-length replacement only.
@@ -707,6 +729,7 @@ impl Refusal {
             | Self::ReplacementContainsStructuralContent
             | Self::AmbiguousReviewRanges
             | Self::FormattingDependency
+            | Self::ParagraphLayoutDependency
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
             | Self::ComplexField
@@ -755,6 +778,9 @@ impl std::fmt::Display for Refusal {
             Self::EmptyParagraph => {
                 formatter.write_str("empty body paragraph has no editable text formatting run")
             },
+            Self::ParagraphLayoutDependency => formatter.write_str(
+                "the DOC paragraph has shared text or layout controls that prevent an isolated layout change",
+            ),
             Self::FormattingDependency => formatter.write_str(
                 "body paragraph has character formatting or CP-bound dependencies that cannot be resized losslessly",
             ),
@@ -2615,9 +2641,10 @@ impl Edit {
         &mut self,
         target: TextTarget,
         value: CharacterValue<'_>,
+        defer_pages: bool,
     ) -> Result<()> {
         let fragment = self.character_value_fragment(value)?;
-        self.set_character_fragment(target, value.property(), fragment)
+        self.set_character_fragment(target, value.property(), fragment, defer_pages)
     }
 
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
@@ -2639,10 +2666,24 @@ impl Edit {
                 fragment.extend_from_slice(&SPRM_C_CV.to_le_bytes());
                 fragment.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0]);
             },
-            CharacterValue::Font(name) => {
+            CharacterValue::Font(name) | CharacterValue::DefaultFont(name) => {
                 let ftc = self.font_index(name)?;
-                fragment.extend_from_slice(&SPRM_C_RG_FTC0.to_le_bytes());
-                fragment.extend_from_slice(&ftc.to_le_bytes());
+                for opcode in value.property().opcodes() {
+                    fragment.extend_from_slice(&opcode.to_le_bytes());
+                    fragment.extend_from_slice(&ftc.to_le_bytes());
+                }
+            },
+            CharacterValue::FontSlots(names) => {
+                for (opcode, name) in crate::writer::font_table::RUN_FONT_OPCODES
+                    .into_iter()
+                    .zip(names)
+                {
+                    if let Some(name) = name {
+                        let ftc = self.font_index(name)?;
+                        fragment.extend_from_slice(&opcode.to_le_bytes());
+                        fragment.extend_from_slice(&ftc.to_le_bytes());
+                    }
+                }
             },
             CharacterValue::Style(istd) => {
                 let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
@@ -2661,11 +2702,95 @@ impl Edit {
         Ok(fragment)
     }
 
+    pub(crate) fn initialize_font_table(&mut self, bytes: &[u8]) -> Result<()> {
+        let invalid = || Error::Refused(Refusal::InvalidProperty);
+        if bytes.is_empty()
+            || bytes.len() > crate::parts::fonts::MAX_TABLE_BYTES
+            || self.auxiliary_changed
+            || !self.changes.is_empty()
+        {
+            return Err(invalid());
+        }
+        let fonts = crate::parts::fonts::FontTable::parse(bytes).map_err(|_error| invalid())?;
+        let canonical = crate::writer::font_table::replay_font_table_with_default(
+            fonts.get(0),
+            fonts.iter().skip(1),
+        );
+        if canonical.as_deref() != Some(bytes) {
+            return Err(invalid());
+        }
+        self.ensure_operation_capacity()?;
+        self.editor
+            .publish_font_table(bytes)
+            .map_err(Error::Invalid)?;
+        self.auxiliary_operations += 1;
+        self.auxiliary_changed = true;
+        Ok(())
+    }
+
+    pub(crate) fn register_fonts(&mut self, names: &[&str], current: &mut usize) -> Result<bool> {
+        use crate::parts::fonts::{FIB_INDEX, FontFamily, FontPitch, FontTable, MAX_FONTS};
+        use crate::writer::font_table::FontDefinition;
+
+        if names.is_empty() {
+            return Ok(false);
+        }
+        let original = self
+            .editor
+            .table_slice(FIB_INDEX)
+            .map_err(Error::Invalid)?
+            .ok_or(Error::Refused(Refusal::FontNotFound))?;
+        let fonts = FontTable::parse(original).map_err(Error::Invalid)?;
+        let mut known = fonts
+            .iter()
+            .map(|font| font.name())
+            .collect::<BTreeSet<_>>();
+        let mut table = Vec::new();
+        let mut count = fonts.len();
+        for (index, &name) in names.iter().enumerate() {
+            *current = index;
+            if !known.insert(name) {
+                continue;
+            }
+            if count >= MAX_FONTS {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            let record = FontDefinition {
+                name,
+                alternate: None,
+                family: FontFamily::Roman,
+                pitch: FontPitch::Variable,
+                charset: 0,
+                panose: [0; 10],
+            }
+            .encode()
+            .ok_or(Error::Refused(Refusal::InvalidProperty))?;
+            if table.is_empty() {
+                self.ensure_operation_capacity()?;
+                table.extend_from_slice(original);
+            }
+            table.extend_from_slice(&record);
+            count += 1;
+        }
+        if table.is_empty() {
+            return Ok(false);
+        }
+        let count =
+            u16::try_from(count).map_err(|_error| Error::Refused(Refusal::InvalidProperty))?;
+        table[..2].copy_from_slice(&count.to_le_bytes());
+        self.editor
+            .publish_font_table(&table)
+            .map_err(Error::Invalid)?;
+        self.auxiliary_operations += 1;
+        self.auxiliary_changed = true;
+        Ok(true)
+    }
+
     /// The font-table index of the font named exactly `name`.
     fn font_index(&self, name: &str) -> Result<u16> {
         let fonts = self
             .editor
-            .table_slice(FIB_INDEX_STTBF_FFN)
+            .table_slice(crate::parts::fonts::FIB_INDEX)
             .map_err(Error::Invalid)?
             .filter(|bytes| !bytes.is_empty())
             .map(crate::parts::fonts::FontTable::parse)
@@ -2684,6 +2809,7 @@ impl Edit {
         target: TextTarget,
         property: CharacterValueProperty,
         fragment: Vec<u8>,
+        defer_pages: bool,
     ) -> Result<()> {
         let span = resolve_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
@@ -2707,9 +2833,22 @@ impl Edit {
             return Ok(());
         }
         self.ensure_operation_capacity()?;
-        self.editor
-            .set_character_sprms(span.start_cp, span.end_cp, property.opcodes(), &fragment)
-            .map_err(Error::Invalid)?;
+        if defer_pages {
+            self.editor.stage_character_sprms(
+                span.start_cp,
+                span.end_cp,
+                property.opcodes(),
+                &fragment,
+            )
+        } else {
+            self.editor.set_character_sprms(
+                span.start_cp,
+                span.end_cp,
+                property.opcodes(),
+                &fragment,
+            )
+        }
+        .map_err(Error::Invalid)?;
         self.changes.push(Change::CharacterValue {
             target,
             property,
@@ -2733,6 +2872,40 @@ impl Edit {
         positions: &mut Option<ParagraphPositions>,
         position: Position,
         text: &str,
+    ) -> Result<()> {
+        self.insert_paragraph_at(positions, position, text, false)
+    }
+
+    pub(crate) fn insert_paragraphs(
+        &mut self,
+        position: Position,
+        paragraphs: &[impl AsRef<str>],
+    ) -> Result<()> {
+        let mut candidate = self.clone();
+        let mut positions = None;
+        for (offset, text) in paragraphs.iter().enumerate() {
+            let index = position.get().checked_add(offset).ok_or_else(cp_overflow)?;
+            candidate.insert_paragraph_at(
+                &mut positions,
+                Position::new(index),
+                text.as_ref(),
+                true,
+            )?;
+        }
+        candidate
+            .editor
+            .finish_paragraph_insertions()
+            .map_err(Error::Invalid)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn insert_paragraph_at(
+        &mut self,
+        positions: &mut Option<ParagraphPositions>,
+        position: Position,
+        text: &str,
+        defer_tables: bool,
     ) -> Result<()> {
         if has_structural_content(text) {
             return Err(Error::Refused(
@@ -2765,9 +2938,12 @@ impl Edit {
             .template_paragraph(mark, units)
             .map_err(Error::Invalid)?;
         let at = if at_end { mark_end } else { start };
-        self.editor
-            .insert_paragraph_copy(at, &copy)
-            .map_err(Error::Invalid)?;
+        if defer_tables {
+            self.editor.stage_paragraph_copy(at, &copy)
+        } else {
+            self.editor.insert_paragraph_copy(at, &copy)
+        }
+        .map_err(Error::Invalid)?;
         // The inserted mark inherits the checked ordinary neighbour's PAPX.
         // Appending leaves all indexed CP ranges intact. A middle insertion
         // changes ordinal addressing, so the next operation rebuilds it.
@@ -3895,6 +4071,12 @@ pub enum ChangeRef<'a> {
         before: u16,
         after: u16,
     },
+    /// Direct paragraph layout, as the complete PAPX (style index and modifiers).
+    ParagraphLayout {
+        position: Position,
+        before: &'a [u8],
+        after: &'a [u8],
+    },
     /// One paragraph tab-stop change, as effective stops.
     ParagraphTabs {
         position: Position,
@@ -4033,6 +4215,16 @@ impl std::fmt::Debug for ChangeRef<'_> {
                 .field("position", position)
                 .field("before", before)
                 .field("after", after)
+                .finish(),
+            Self::ParagraphLayout {
+                position,
+                before,
+                after,
+            } => formatter
+                .debug_struct("ParagraphLayout")
+                .field("position", position)
+                .field("before_bytes", &before.len())
+                .field("after_bytes", &after.len())
                 .finish(),
             Self::ParagraphTabs {
                 position,
@@ -5481,7 +5673,7 @@ fn apply_change_after(edit: &mut Edit, change: &Change) -> Result<()> {
             property,
             after,
             ..
-        } => edit.set_character_fragment(*target, *property, after.clone()),
+        } => edit.set_character_fragment(*target, *property, after.clone(), false),
         Change::Paragraph {
             position,
             before: None,
@@ -8077,6 +8269,123 @@ mod tests {
         let change = commit.patch().changes().next().expect("debug change");
         assert!(!format!("{change:?}").contains("private-before"));
         assert!(!format!("{change:?}").contains("private-after"));
+    }
+
+    #[test]
+    fn paragraph_layout_keeps_other_streams_pieces_and_pages() {
+        use super::ParagraphValue as P;
+        use crate::parts::pap::Justification;
+
+        let paragraphs = vec!["alpha β"; 80];
+        let source = Snapshot::from_bytes(doc_with_opaque_stream(&paragraphs)).unwrap();
+        let mut edit = source.edit().unwrap();
+        let position = Position::new(1);
+        let values = [
+            P::Alignment(Justification::Center),
+            P::LeftIndent(360),
+            P::FirstLineIndent(-180),
+            P::RightIndent(120),
+            P::SpaceBefore(100),
+            P::SpaceAfter(160),
+            P::KeepNext(true),
+            P::KeepLines(true),
+            P::PageBreakBefore(true),
+        ];
+        edit.set_paragraph_values(position, &values).unwrap();
+        edit.set_paragraph_values(position, &values).unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(commit.patch().changes().count(), 1);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.package())
+                .unwrap()
+                .bytes(),
+            source.bytes()
+        );
+        let bytes = commit.package().bytes();
+        let editor = RevisionEditor::open(bytes.to_vec(), Limits::default()).unwrap();
+        assert_eq!(editor.papx_bin_table_mismatches().unwrap(), 0);
+        assert_eq!(editor.papx_coverage_gaps().unwrap(), (0, 0));
+        let doc = crate::Package::from_bytes(bytes).unwrap().document();
+        let read = doc.body_paragraph(position).unwrap().unwrap();
+        let p = read.properties();
+        assert_eq!(p.justification, Justification::Center);
+        assert_eq!(p.indent_left, Some(360));
+        assert_eq!(p.indent_first_line, Some(-180));
+        assert_eq!(p.indent_right, Some(120));
+        assert_eq!(p.space_before, Some(100));
+        assert_eq!(p.space_after, Some(160));
+        assert!(p.keep_with_next && p.keep_on_page && p.page_break_before);
+        for neighbour in [0, 2, 79] {
+            let paragraph = doc
+                .body_paragraph(Position::new(neighbour))
+                .unwrap()
+                .unwrap();
+            assert_eq!(paragraph.properties().justification, Justification::Left);
+            assert!(!paragraph.properties().keep_on_page);
+        }
+        let mut old = OleFile::open(
+            Cursor::new(source.bytes()),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        let mut new =
+            OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default()).unwrap();
+        let table = if doc.fib().which_table_stream() {
+            "1Table"
+        } else {
+            "0Table"
+        };
+        assert_eq!(old.list_streams(), new.list_streams());
+        for path in old.list_streams() {
+            let path = path.iter().map(String::as_str).collect::<Vec<_>>();
+            let before = old.open_stream(&path).unwrap();
+            let after = new.open_stream(&path).unwrap();
+            if path == ["WordDocument"] {
+                assert_eq!(
+                    doc.fib().word_document_size().unwrap() as usize,
+                    after.len()
+                );
+                // Only fcMac, cbMac and the PlcfBtePapx pointer may change
+                // in the old prefix, including all old formatting pages.
+                for (index, &byte) in before.iter().enumerate() {
+                    if !(28..32).contains(&index)
+                        && !(64..68).contains(&index)
+                        && !(154 + 13 * 8..154 + 14 * 8).contains(&index)
+                    {
+                        assert_eq!(byte, after[index], "offset {index}");
+                    }
+                }
+            } else if path == [table] {
+                // CLX and CHPX are still at their original offsets.
+                assert!(after.starts_with(&before));
+            } else {
+                assert_eq!(before, after);
+            }
+        }
+    }
+
+    #[test]
+    fn paragraph_layout_rejects_invalid_values_without_staging() {
+        use super::ParagraphValue as P;
+        let source = Snapshot::from_bytes(doc(&["one", "two"])).unwrap();
+        let mut edit = source.edit().unwrap();
+        for invalid in [
+            P::LeftIndent(i16::MIN),
+            P::RightIndent(31681),
+            P::FirstLineIndent(-31681),
+            P::SpaceBefore(u16::MAX),
+            P::SpaceAfter(31681),
+            P::KeepNext(false),
+        ] {
+            assert!(matches!(
+                edit.set_paragraph_values(Position::new(0), &[P::KeepNext(true), invalid]),
+                Err(Error::Refused(Refusal::InvalidProperty))
+            ));
+        }
+        assert_eq!(edit.commit().unwrap().package().bytes(), source.bytes());
     }
 
     #[test]

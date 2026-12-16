@@ -6,7 +6,10 @@
 //! primitive and records a reversible [`Change::Mark`]. Setting the value a
 //! target already has is an exact no-op.
 
+mod paragraph;
+
 use litchi_core::Position;
+pub use paragraph::ParagraphValue;
 
 use super::{
     Change, Edit, Error, Refusal, Result, SourceSpan, TextTarget, cp_overflow, source_paragraphs,
@@ -207,6 +210,11 @@ pub(super) enum MarkChange {
         before: u16,
         after: u16,
     },
+    ParagraphLayout {
+        position: Position,
+        before: Vec<u8>,
+        after: Vec<u8>,
+    },
     ParagraphTabs {
         position: Position,
         before: Vec<TabStop>,
@@ -292,6 +300,9 @@ impl MarkChange {
             Self::ParagraphStyle { position, .. } => {
                 format!("story/main/paragraph:{}/style", position.get())
             },
+            Self::ParagraphLayout { position, .. } => {
+                format!("story/main/paragraph:{}/layout", position.get())
+            },
             Self::ParagraphTabs { position, .. } => {
                 format!("story/main/paragraph:{}/tabs", position.get())
             },
@@ -312,6 +323,15 @@ impl MarkChange {
                 position: *position,
                 before: *after,
                 after: *before,
+            },
+            Self::ParagraphLayout {
+                position,
+                before,
+                after,
+            } => Self::ParagraphLayout {
+                position: *position,
+                before: after.clone(),
+                after: before.clone(),
             },
             Self::ParagraphTabs {
                 position,
@@ -367,6 +387,15 @@ impl MarkChange {
                 before: *before,
                 after: *after,
             },
+            Self::ParagraphLayout {
+                position,
+                before,
+                after,
+            } => super::ChangeRef::ParagraphLayout {
+                position: *position,
+                before,
+                after,
+            },
             Self::ParagraphTabs {
                 position,
                 before,
@@ -418,6 +447,11 @@ impl MarkChange {
             Self::ParagraphStyle {
                 position, after, ..
             } => edit.set_paragraph_style(*position, *after),
+            Self::ParagraphLayout {
+                position,
+                before,
+                after,
+            } => edit.replay_layout(*position, before, after),
             Self::ParagraphTabs {
                 position, after, ..
             } => edit.set_paragraph_tabs(*position, after),

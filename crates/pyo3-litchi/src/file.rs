@@ -1276,10 +1276,11 @@ impl File {
     /// The document as an OfficeCLI v2 batch: a list of item dicts that
     /// ``batch`` replays onto ``create(format)`` to rebuild it.
     ///
-    /// The first item is ``{"command": "meta", "dumpVersion": 2}``. Content
-    /// the write verbs cannot rebuild (pictures, charts, fields, comments,
-    /// resources other than styles) is skipped; with ``strict`` it raises
-    /// instead. The GIL is released while the document is walked.
+    /// The leading ``meta`` item declares ``dumpVersion`` 2. For DOC it can
+    /// also contain ``docFonts`` to preserve symbol and other font records.
+    /// Content the write verbs cannot rebuild (pictures, charts, fields,
+    /// comments) is skipped. With ``strict`` it raises instead. The GIL is
+    /// released while the document is walked.
     ///
     /// Args:
     ///     strict: Raise UnsupportedError ("unsupported_element") when the

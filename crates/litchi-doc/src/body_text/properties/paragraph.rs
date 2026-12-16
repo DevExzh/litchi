@@ -1,0 +1,281 @@
+//! Direct paragraph layout in the PAPX of an ordinary main-story paragraph.
+
+use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
+use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
+use crate::parts::pap::{Justification, ParagraphProperties};
+use crate::sprm_operations::{
+    SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
+    SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
+    SPRM_P_F_KEEP_FOLLOW, SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_HUGE_PAPX, SPRM_P_JC,
+    SPRM_P_JC_LOGICAL, SPRM_P_NEST, SPRM_P_NEST_2000, SPRM_P_TABLE_PROPS, SPRM_P_WALL,
+};
+use litchi_core::Position;
+
+/// A direct paragraph setting for [`crate::Edit::set_paragraph_values`].
+/// Distances are whole twips (1/20 point), at most 31,680 in magnitude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ParagraphValue {
+    /// Logical alignment.
+    Alignment(Justification),
+    /// Space above the paragraph.
+    SpaceBefore(u16),
+    /// Space below the paragraph.
+    SpaceAfter(u16),
+    /// Left indent.
+    LeftIndent(i16),
+    /// Right indent.
+    RightIndent(i16),
+    /// First line relative to the remaining lines. Negative means hanging.
+    FirstLineIndent(i16),
+    /// Keep this paragraph with the following paragraph.
+    KeepNext(bool),
+    /// Keep this paragraph on one page.
+    KeepLines(bool),
+    /// Start the paragraph on a new page.
+    PageBreakBefore(bool),
+}
+
+impl ParagraphValue {
+    // Word 97 physical and later logical variants describe the same
+    // distances on non-mirrored left-to-right paragraphs ([MS-DOC] 2.6.2).
+    fn opcodes(self) -> &'static [u16] {
+        match self {
+            Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
+            Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
+            Self::SpaceAfter(_) => &[SPRM_P_DYA_AFTER],
+            Self::LeftIndent(_) => &[SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT],
+            Self::RightIndent(_) => &[SPRM_P_DXA_RIGHT_2000, SPRM_P_DXA_RIGHT],
+            Self::FirstLineIndent(_) => &[SPRM_P_DXA_LEFT1_2000, SPRM_P_DXA_LEFT1],
+            Self::KeepNext(_) => &[SPRM_P_F_KEEP_FOLLOW],
+            Self::KeepLines(_) => &[SPRM_P_F_KEEP],
+            Self::PageBreakBefore(_) => &[SPRM_P_F_PAGE_BREAK_BEFORE],
+        }
+    }
+
+    fn encode(self, output: &mut Vec<u8>) -> Result<()> {
+        output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
+        match self {
+            Self::Alignment(value) => output.push(value as u8),
+            Self::KeepNext(value) | Self::KeepLines(value) | Self::PageBreakBefore(value) => {
+                output.push(u8::from(value))
+            },
+            Self::SpaceBefore(value) | Self::SpaceAfter(value) if value <= 31_680 => {
+                output.extend_from_slice(&value.to_le_bytes())
+            },
+            Self::LeftIndent(value) | Self::RightIndent(value) | Self::FirstLineIndent(value)
+                if value.unsigned_abs() <= 31_680 =>
+            {
+                output.extend_from_slice(&value.to_le_bytes())
+            },
+            _ => return Err(Error::Refused(Refusal::InvalidProperty)),
+        }
+        Ok(())
+    }
+
+    /// Whether the resolved paragraph has this layout, without a competing
+    /// control such as automatic spacing that would override the value.
+    #[must_use]
+    pub fn matches(self, properties: &ParagraphProperties) -> bool {
+        self.holds(properties).unwrap_or(false)
+    }
+
+    fn holds(self, p: &ParagraphProperties) -> Result<bool> {
+        let horizontal = !p.bi_directional && !p.mirror_indents;
+        let indent = horizontal
+            && p.list_format_override.unwrap_or(0) == 0
+            && p.legacy_autonumbering.is_none();
+        match self {
+            Self::Alignment(v) if horizontal => Ok(p.justification == v),
+            Self::LeftIndent(v) if indent && p.indent_left_chars.is_none() => {
+                Ok(p.indent_left == Some(i32::from(v)))
+            },
+            Self::RightIndent(v) if indent && p.indent_right_chars.is_none() => {
+                Ok(p.indent_right == Some(i32::from(v)))
+            },
+            Self::FirstLineIndent(v) if indent && p.indent_first_line_chars.is_none() => {
+                Ok(p.indent_first_line == Some(i32::from(v)))
+            },
+            Self::SpaceBefore(v)
+                if !p.space_before_auto
+                    && p.space_before_lines.is_none()
+                    && !p.contextual_spacing =>
+            {
+                Ok(p.space_before == Some(v))
+            },
+            Self::SpaceAfter(v)
+                if !p.space_after_auto
+                    && p.space_after_lines.is_none()
+                    && !p.contextual_spacing =>
+            {
+                Ok(p.space_after == Some(v))
+            },
+            Self::KeepNext(v) => Ok(p.keep_with_next == v),
+            Self::KeepLines(v) => Ok(p.keep_on_page == v),
+            Self::PageBreakBefore(v) => Ok(p.page_break_before == v),
+            _ => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
+        }
+    }
+}
+
+impl Edit {
+    pub(crate) fn set_paragraph_values(
+        &mut self,
+        position: Position,
+        values: &[ParagraphValue],
+    ) -> Result<()> {
+        self.set_paragraph_layout(position, None, values)
+    }
+
+    pub(crate) fn set_paragraph_layout(
+        &mut self,
+        position: Position,
+        requested_style: Option<u16>,
+        values: &[ParagraphValue],
+    ) -> Result<()> {
+        let mut encoded = Vec::new();
+        let mut remove = Vec::new();
+        for &value in values {
+            if remove.contains(&value.opcodes()[0]) {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            value.encode(&mut encoded)?;
+            remove.extend_from_slice(value.opcodes());
+        }
+        if values.is_empty() {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let (start, mark, before) = self.untracked_paragraph(position)?;
+        let body = &before[2..];
+        if papx_body_sprms(body)?.iter().any(|s| {
+            matches!(
+                s.opcode,
+                SPRM_P_HUGE_PAPX | SPRM_P_TABLE_PROPS | SPRM_P_WALL
+            ) || (remove.contains(&SPRM_P_DXA_LEFT)
+                && matches!(s.opcode, SPRM_P_NEST | SPRM_P_NEST_2000))
+        }) {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        // Resolve the proposed style on the original PAPX. A separate
+        // style write would split the run before the ownership check.
+        let original_style = papx_style(&before)?;
+        let style = requested_style.unwrap_or(original_style);
+        if requested_style.is_some()
+            && sheet.get(style).is_none_or(|definition| {
+                definition.kind != crate::parts::styles::StyleKind::Paragraph
+            })
+        {
+            return Err(Error::Refused(Refusal::StyleNotFound));
+        }
+        let resolve = |style, data: &[u8]| {
+            ParagraphProperties::cascade_styles(
+                Some(style),
+                data,
+                &sheet,
+                &mut crate::ToleranceReport::default(),
+            )
+            .map_err(Error::Invalid)
+        };
+        let direct = papx_body_without(body, &[])?;
+        // A direct style selector can already supply the requested style.
+        // Keep that representation, including its original header.
+        let current = resolve(original_style, &direct)?;
+        let (style, properties) = if style == original_style || current.style_index == Some(style) {
+            (original_style, current)
+        } else {
+            (style, resolve(style, &direct)?)
+        };
+        // Direct sprmPIstd and sprmPIstdPermute can override the PAPX
+        // header. Preserve them and refuse an ineffective style change.
+        if requested_style.is_some() && properties.style_index != requested_style {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
+        if properties.in_table
+            || properties.table_nesting_level != 0
+            || properties.table_properties.is_some()
+            || properties.locked
+        {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
+        encoded.clear();
+        remove.clear();
+        for &value in values {
+            if !value.holds(&properties)? {
+                value.encode(&mut encoded)?;
+                remove.extend_from_slice(value.opcodes());
+            }
+        }
+        let after = if !encoded.is_empty() || style != original_style {
+            let mut layout = papx_body_without(body, &remove)?;
+            layout.extend_from_slice(&encoded);
+            let check = resolve(style, &layout)?;
+            for &value in values {
+                if !value.holds(&check)? {
+                    return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+                }
+            }
+            let mut after = style.to_le_bytes().to_vec();
+            after.extend(layout);
+            after
+        } else {
+            before.clone()
+        };
+        self.apply_layout(position, start, mark, before, &after)
+    }
+
+    pub(super) fn replay_layout(
+        &mut self,
+        position: Position,
+        before: &[u8],
+        after: &[u8],
+    ) -> Result<()> {
+        let (start, mark, current) = self.untracked_paragraph(position)?;
+        if current != before {
+            return Err(Error::Conflict);
+        }
+        self.apply_layout(position, start, mark, current, after)
+    }
+
+    fn apply_layout(
+        &mut self,
+        position: Position,
+        start: u32,
+        mark: u32,
+        before: Vec<u8>,
+        after: &[u8],
+    ) -> Result<()> {
+        let end = mark.checked_add(1).ok_or_else(cp_overflow)?;
+        if self
+            .editor
+            .revisions()
+            .map_err(Error::Invalid)?
+            .iter()
+            .any(|revision| revision.start_cp < end && start < revision.end_cp)
+        {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        // A single-entry page needs two FCs, a BX and a count byte.
+        if after.len() > 487 {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
+        if before != after {
+            self.ensure_operation_capacity()?;
+        }
+        if !self
+            .editor
+            .replace_paragraph_layout(start, end, &before, after)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
+        if before != after {
+            self.changes.push(Change::Mark(MarkChange::ParagraphLayout {
+                position,
+                before,
+                after: after.to_vec(),
+            }));
+        }
+        Ok(())
+    }
+}

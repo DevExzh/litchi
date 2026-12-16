@@ -41,6 +41,7 @@ mod spec;
 pub(crate) mod views;
 pub(crate) mod write;
 
+pub(crate) use edit::integral_distance;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::NodeProps;
@@ -138,6 +139,14 @@ impl Doc {
         }
         builder.add_paragraph("")?;
         Ok(Self::from_package(builder.build()?, true))
+    }
+
+    /// Font registration belongs to replay into the canonical empty DOC.
+    /// A version marker alone must not enable resource changes in a user file.
+    pub(crate) fn is_replay_template(&self) -> Result<bool> {
+        let blank = Self::create(&crate::CreateOptions::new())?;
+        Ok(self.retained_source_len() == blank.retained_source_len()
+            && self.to_bytes()? == blank.to_bytes()?)
     }
 
     fn from_package(package: litchi_doc::Package, retain_source: bool) -> Self {
@@ -571,7 +580,7 @@ impl Doc {
         target: TargetArg<'p>,
         props: impl IntoProps<'v>,
     ) -> Result<WriteCommit> {
-        self.set_with_limits(target, props, &SemanticLimits::default())
+        self.set_with_limits(target, props, &SemanticLimits::default(), false)
     }
 
     /// Publish the exact compound source, preserving signatures until an
