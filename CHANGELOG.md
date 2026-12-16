@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PowerPoint 4.0 and 95 readers expose master text, placeholders and basic character formatting. They read symbol fonts and multilingual text, preserve multibyte characters across compatible runs and reject malformed runs. Windows font character sets take precedence over the document code page when they specify a script. Markdown includes speaker notes, PPTX preserves font runs and uses less memory for small exports, and ODP carries slide and notes text.
+- Dual-format presentations use the PowerPoint 97 document when present and fall back to the PowerPoint 95 copy when it is absent.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.

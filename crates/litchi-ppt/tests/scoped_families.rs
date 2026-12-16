@@ -494,8 +494,9 @@ fn corpus_decks() -> Vec<PathBuf> {
     decks
 }
 
-/// Every `test-data/**/*.ppt` deck that opens lists its masters, and every
-/// listed master (notes masters included: most real decks carry a
+/// Every `test-data/**/*.ppt` deck that opens lists its masters. Dual files
+/// refuse both edit families. In single-format decks each master
+/// (notes masters included: most real decks carry a
 /// `MasterId`-domain `NotesAtom.slideIdRef` there) opens both master
 /// families, whose untouched commit is the source package byte for byte. A
 /// renamed notes master publishes and the result lists its masters again.
@@ -522,6 +523,33 @@ fn every_corpus_deck_lists_its_masters_and_opens_their_edits() {
         listed.extend(masters.handout().map(|_| (Kind::Handout, 0)));
         let has_notes = masters.notes().is_some();
         drop(masters);
+        if package
+            .shared_ole_file()
+            .exists(&["PP97_DUALSTORAGE", "PowerPoint Document"])
+        {
+            assert!(!listed.is_empty(), "{name}");
+            for (kind, index) in listed {
+                let position = Position::new(index);
+                assert!(
+                    matches!(
+                        package.edit_master_metadata(kind, position),
+                        Err(master_metadata::Error::Package(
+                            litchi_ppt::Error::DualFormat
+                        ))
+                    ),
+                    "{name}: {kind:?}"
+                );
+                assert!(
+                    matches!(
+                        package.edit_master_layout(kind, position),
+                        Err(master_layout::Error::Package(litchi_ppt::Error::DualFormat))
+                    ),
+                    "{name}: {kind:?}"
+                );
+            }
+            assert_eq!(package.to_bytes().unwrap(), bytes);
+            continue;
+        }
         for (kind, index) in listed {
             let position = Position::new(index);
             let metadata = package

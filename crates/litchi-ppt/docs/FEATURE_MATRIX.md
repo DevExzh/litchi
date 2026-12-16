@@ -25,8 +25,9 @@
 | Title, notes, and handout master records | 🟡 | ✅ | 🟡 |
 | Presentation metadata and summary information | ✅ | ✅ | ✅ |
 | View state, guides, and print settings | ✅ | ✅ | ✅ |
-| PowerPoint 95 presentations: slide and notes text | 🟡 | 🟡 | ❌ |
-| PowerPoint 4.0 presentations: slide and notes text | 🟡 | 🟡 | ❌ |
+| PowerPoint 95 slide and notes text, basic character runs, titles and metadata | 🟡 | ✅ | ❌ |
+| PowerPoint 4.0 slide and notes text, basic character runs, titles and metadata | 🟡 | ✅ | ❌ |
+| PowerPoint 4.0 and 95 master text | 🟡 | ✅ | ❌ |
 | Dual-format (PowerPoint 95 and 97) files | 🟡 | ✅ | ❌ |
 
 ## Slides, text, drawing, and themes

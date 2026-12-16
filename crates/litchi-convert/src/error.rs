@@ -85,7 +85,7 @@ pub enum LeafError {
     Pptx(#[from] litchi_pptx::Error),
     /// A `litchi-odt`, `litchi-ods`, `litchi-odp` or `litchi-odf-common`
     /// error; the `OpenDocument` crates share one error type.
-    #[cfg(any(feature = "odt", feature = "ods", feature = "odp"))]
+    #[cfg(any(feature = "odt", feature = "ods", feature = "legacy-odp"))]
     #[error(transparent)]
     Odf(#[from] litchi_odf_common::Error),
     /// A `litchi-rtf` error.
