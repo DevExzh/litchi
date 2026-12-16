@@ -2116,8 +2116,8 @@ pub(super) struct TableDataExtractor<'a> {
     // unsupported format cannot displace a previously readable scalar.
     format_budget: RefCell<ProjectionBudget>,
     messages: litchi_iwa_core::archive::MessageIndex<'a>,
-    formats: ReadCache<DecimalFormats>,
-    previous_decimals: RefCell<crate::table::DecimalCells>,
+    formats: RefCell<HashMap<u64, DecimalFormats>>,
+    previous_decimals: RefCell<[Option<crate::table::DecimalCells>; 16]>,
     pending_digits: RefCell<Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>>,
     format_segments: Segments<Option<crate::table::DecimalStyle>>,
     string_segments: Segments<String>,
@@ -2182,7 +2182,7 @@ impl<'a> TableDataExtractor<'a> {
             projection_budget: RefCell::new(ProjectionBudget::new(limits)),
             format_budget: RefCell::new(ProjectionBudget::new(limits)),
             messages: Default::default(),
-            formats: ReadCache::default(),
+            formats: RefCell::default(),
             previous_decimals: Default::default(),
             pending_digits: Default::default(),
             format_segments: Default::default(),
@@ -2708,18 +2708,33 @@ impl<'a> TableDataExtractor<'a> {
             }
         }
         self.pending_digits.replace(keys);
-        // Adjacent tables can project the same cells from shared lists.
-        // Compare the exact digits, coordinates and styles after charging
-        // each cell. This keeps only one extra immutable slice per read.
+        // Tables can alternate between a handful of display formats.
+        // Reuse only exact projections after charging each cell. Limit
+        // retention of large projections to the most recent one.
         decimals.sort_unstable_by_key(|entry| entry.0);
-        let mut previous = self.previous_decimals.borrow_mut();
-        if previous.as_ref() != decimals.as_slice() {
-            *previous = decimals.into();
+        let bucket = match decimals.as_slice() {
+            [(_, first), ..] if decimals.len() <= 4 => {
+                1 + usize::from(first.style.places.unwrap_or_default()) % 15
+            },
+            _ => 0,
+        };
+        let mut cache = self.previous_decimals.borrow_mut();
+        if let Some(previous) = &cache[bucket]
+            && previous.as_ref() == decimals.as_slice()
+        {
+            return Ok(Arc::clone(previous));
         }
-        Ok(Arc::clone(&previous))
+        let result: crate::table::DecimalCells = decimals.into();
+        cache[bucket] = Some(Arc::clone(&result));
+        Ok(result)
     }
 
-    fn format_list(&self, id: u64) -> Result<Arc<DecimalFormats>> {
+    fn format_list(&self, id: u64) -> Result<DecimalFormats> {
+        // The immutable list already shares its backing blocks. A second
+        // reference-counted allocation per root would only wrap the handle.
+        if let Some(formats) = self.formats.borrow().get(&id) {
+            return Ok(formats.clone());
+        }
         use litchi_iwa_protos::numbers_table_cell_number_format_codec as codec;
         let mut last = Vec::<u8>::new();
         let mut previous = None;
@@ -2777,15 +2792,19 @@ impl<'a> TableDataExtractor<'a> {
             }
             Ok(style)
         };
-        self.formats.get(true, id, || {
-            self.load_table_data_list_entries(
-                &self.format_segments,
-                id,
-                tst::table_data_list::ListType::Format,
-                &mut self.format_budget.borrow_mut(),
-                &mut convert,
-            )
-        })
+        let result = self.load_table_data_list_entries(
+            &self.format_segments,
+            id,
+            tst::table_data_list::ListType::Format,
+            &mut self.format_budget.borrow_mut(),
+            &mut convert,
+        )?;
+        let mut formats = self.formats.borrow_mut();
+        formats
+            .try_reserve(1)
+            .map_err(|_| allocation_error("Numbers format lists", 1))?;
+        formats.insert(id, result.clone());
+        Ok(result)
     }
 
     fn parse_table_model_parts<F>(
@@ -7848,7 +7867,7 @@ mod tests {
                     refcount: 2,
                     format: Some(litchi_iwa_protos::tsk::FormatStructArchive {
                         format_type: Some(258),
-                        decimal_places: Some(2),
+                        decimal_places: Some(key % 8),
                         negative_style: Some(0),
                         show_thousands_separator: Some(true),
                         ..Default::default()
@@ -7885,18 +7904,28 @@ mod tests {
             for native in [false, true] {
                 with_list_extractor(objects.clone(), native, |reader| {
                     let mut cost = None;
+                    let mut first = None;
                     for key in 1..=n {
                         let decimals = reader.decimal_formats(5, keys(key))?;
                         assert_eq!(decimals.len(), 2);
-                        assert!(
-                            decimals
-                                .iter()
-                                .all(|(_, d)| d.style.percent && d.style.places == Some(2))
-                        );
+                        assert!(decimals.iter().all(
+                            |(_, d)| d.style.percent && d.style.places == Some((key % 8) as u8)
+                        ));
+                        if key % 8 == 1 {
+                            let original =
+                                first.get_or_insert_with(|| std::sync::Arc::clone(&decimals));
+                            assert!(std::sync::Arc::ptr_eq(original, &decimals));
+                        }
                         let work = reader.format_budget.borrow().payload_work;
                         assert!(work > 0);
                         assert_eq!(*cost.get_or_insert(work), work);
                     }
+                    // A bucket hit may reuse a style, never another cell's digits.
+                    let mut other = keys(1);
+                    other[0].1.coefficient = 31;
+                    let changed = reader.decimal_formats(5, other)?;
+                    assert_eq!(changed[0].1.coefficient, 31);
+                    assert_eq!(first.unwrap()[0].1.coefficient, 29);
                     Ok(())
                 })?;
             }
@@ -7904,7 +7933,7 @@ mod tests {
                 reader.format_budget.borrow_mut().payload_work = MAX_PAYLOAD_WORK;
                 let error = reader.decimal_formats(5, keys(1)).unwrap_err();
                 assert!(matches!(error, Error::SemanticLimit { .. }), "{error:?}");
-                assert!(reader.formats.0.borrow().is_empty());
+                assert!(reader.formats.borrow().is_empty());
                 Ok(())
             })?;
         }
