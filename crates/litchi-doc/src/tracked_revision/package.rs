@@ -1889,6 +1889,22 @@ impl RevisionEditor {
         Ok(())
     }
 
+    /// Publish a checked extension without overwriting old FFNs or any
+    /// other FIB entry that may refer to their original storage.
+    pub(crate) fn publish_font_table(&mut self, table: &[u8]) -> Result<()> {
+        crate::parts::fonts::FontTable::parse(table)?;
+        let mut candidate = self.clone();
+        append_table_block(
+            &mut candidate.word,
+            &mut candidate.table,
+            crate::parts::fonts::FIB_INDEX,
+            table,
+        )?;
+        candidate.commit()?;
+        *self = candidate;
+        Ok(())
+    }
+
     /// The bytes of one FIB-pointed table-stream structure, `None` when the
     /// FIB gives it no length.
     pub(crate) fn table_slice(&self, index: usize) -> Result<Option<&[u8]>> {

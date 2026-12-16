@@ -418,8 +418,6 @@ const SPRM_C_ICO: u16 = 0x2A42;
 const SPRM_C_CV: u16 = 0x6870;
 const SPRM_C_RG_FTC0: u16 = 0x4A4F;
 const SPRM_C_ISTD_VALUE: u16 = 0x4A30;
-/// `FibRgFcLcb97` index of the font table, `SttbfFfn`.
-const FIB_INDEX_STTBF_FFN: usize = 15;
 
 /// The sixteen Word 97 palette colors, by `sprmCIco` index.
 const ICO_PALETTE: [[u8; 3]; 16] = [
@@ -2668,11 +2666,68 @@ impl Edit {
         Ok(fragment)
     }
 
+    pub(crate) fn register_fonts(&mut self, names: &[&str]) -> Result<bool> {
+        use crate::parts::fonts::{FIB_INDEX, FontFamily, FontPitch, FontTable, MAX_FONTS};
+        use crate::writer::font_table::FontDefinition;
+
+        if names.is_empty() {
+            return Ok(false);
+        }
+        let original = self
+            .editor
+            .table_slice(FIB_INDEX)
+            .map_err(Error::Invalid)?
+            .ok_or(Error::Refused(Refusal::FontNotFound))?;
+        let fonts = FontTable::parse(original).map_err(Error::Invalid)?;
+        let mut known = fonts
+            .iter()
+            .map(|font| font.name())
+            .collect::<BTreeSet<_>>();
+        let mut table = Vec::new();
+        let mut count = fonts.len();
+        for &name in names {
+            if !known.insert(name) {
+                continue;
+            }
+            if count >= MAX_FONTS {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            let record = FontDefinition {
+                name,
+                alternate: None,
+                family: FontFamily::Unspecified,
+                pitch: FontPitch::Default,
+                charset: 0,
+                panose: [0; 10],
+            }
+            .encode()
+            .ok_or(Error::Refused(Refusal::InvalidProperty))?;
+            if table.is_empty() {
+                self.ensure_operation_capacity()?;
+                table.extend_from_slice(original);
+            }
+            table.extend_from_slice(&record);
+            count += 1;
+        }
+        if table.is_empty() {
+            return Ok(false);
+        }
+        let count =
+            u16::try_from(count).map_err(|_error| Error::Refused(Refusal::InvalidProperty))?;
+        table[..2].copy_from_slice(&count.to_le_bytes());
+        self.editor
+            .publish_font_table(&table)
+            .map_err(Error::Invalid)?;
+        self.auxiliary_operations += 1;
+        self.auxiliary_changed = true;
+        Ok(true)
+    }
+
     /// The font-table index of the font named exactly `name`.
     fn font_index(&self, name: &str) -> Result<u16> {
         let fonts = self
             .editor
-            .table_slice(FIB_INDEX_STTBF_FFN)
+            .table_slice(crate::parts::fonts::FIB_INDEX)
             .map_err(Error::Invalid)?
             .filter(|bytes| !bytes.is_empty())
             .map(crate::parts::fonts::FontTable::parse)

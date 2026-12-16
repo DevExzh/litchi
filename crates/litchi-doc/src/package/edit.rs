@@ -702,6 +702,21 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Append missing font names to the document's font table for later
+    /// [`body_text::CharacterValue::Font`] assignments. Keeps existing font
+    /// indexes and records intact. Returns whether the table grew.
+    ///
+    /// This registers names only. It does not embed font files. The edit
+    /// has a reversible in-memory patch and no durable auxiliary-table encoding.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an absent or malformed table, a name that cannot fit a Word
+    /// font record, or an edit exceeding the font count or transaction limit.
+    pub fn register_fonts(&mut self, names: &[&str]) -> Result<bool> {
+        self.inner_mut()?.register_fonts(names).map_err(Error::from)
+    }
+
     /// Set one valued direct character property (size, color or font).
     pub fn set_character_value(
         &mut self,
@@ -1278,6 +1293,36 @@ mod tests {
             builder.add_paragraph("before").expect("fixture paragraph");
         }
         builder.build().expect("fixture package")
+    }
+
+    #[test]
+    fn font_registration_preserves_indexes_and_rejects_partial_or_truncated_records() {
+        let source = package();
+        let original = source.to_bytes().unwrap();
+        let mut edit = source.edit().unwrap();
+        assert!(!edit.register_fonts(&["Times New Roman"]).unwrap());
+        for bad in ["", "bad\0font", &"a".repeat(108)] {
+            assert!(matches!(
+                edit.register_fonts(&["Discard", bad]),
+                Err(Error::Body(body_text::Error::Refused(
+                    body_text::Refusal::InvalidProperty
+                )))
+            ));
+        }
+        assert!(
+            edit.register_fonts(&["Arial", "Arial", "新細明體"])
+                .unwrap()
+        );
+        assert!(!edit.register_fonts(&["Arial"]).unwrap());
+        let commit = edit.commit().unwrap();
+        let doc = commit.package().document();
+        let fonts = doc.font_table().unwrap().unwrap();
+        assert_eq!(fonts.len(), 3);
+        assert_eq!(fonts.name(0), Some("Times New Roman"));
+        assert_eq!(fonts.name(1), Some("Arial"));
+        assert_eq!(fonts.name(2), Some("新細明體"));
+        let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(restored.package().to_bytes().unwrap(), original);
     }
 
     #[test]
