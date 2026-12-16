@@ -22,16 +22,9 @@ mod odt_table;
 mod presentation;
 #[cfg(feature = "rtf")]
 mod rtf;
-#[cfg(any(
-    feature = "doc",
-    feature = "docx",
-    feature = "rtf",
-    feature = "odt",
-    feature = "pages",
-    workbook_view
-))]
+#[cfg(any(document_view, workbook_view, feature = "keynote"))]
 mod table;
-#[cfg(any(feature = "pages", workbook_view))]
+#[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
 pub(crate) mod workbook;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod writer;

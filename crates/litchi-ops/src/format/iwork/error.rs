@@ -79,6 +79,12 @@ pub enum LeafError {
     /// The cells of a Pages body table could not be read.
     #[cfg(feature = "pages")]
     PagesTableCells(litchi_pages::table::cells::Error),
+    /// The title settings of a Pages body table could not be read.
+    #[cfg(feature = "pages")]
+    PagesTableTitle(litchi_pages::table::title::Error),
+    /// The merged regions of a Pages body table could not be read.
+    #[cfg(feature = "pages")]
+    PagesTableMerges(litchi_pages::table::merge::transaction::Error),
     /// The Keynote package could not be read.
     #[cfg(feature = "keynote")]
     Keynote(litchi_keynote::ReadError),
@@ -103,6 +109,15 @@ pub enum LeafError {
     /// A Keynote slide-drawable transaction failed.
     #[cfg(feature = "keynote")]
     KeynoteDrawables(litchi_keynote::slide::drawable::Error),
+    /// The cells of a Keynote slide table could not be read.
+    #[cfg(feature = "keynote")]
+    KeynoteTableCells(litchi_keynote::slide::table::cells::Error),
+    /// The title settings of a Keynote slide table could not be read.
+    #[cfg(feature = "keynote")]
+    KeynoteTableTitle(litchi_keynote::slide::table::title::transaction::Error),
+    /// The merged regions of a Keynote slide table could not be read.
+    #[cfg(feature = "keynote")]
+    KeynoteTableMerges(litchi_keynote::slide::table::merge::transaction::Error),
     /// A Keynote slide-chart point-size transaction failed.
     #[cfg(feature = "keynote")]
     KeynoteChartFont(litchi_keynote::chart::font::size::Error),
@@ -202,6 +217,10 @@ impl fmt::Display for LeafError {
             Self::PagesTableCatalog(error) => error.fmt(formatter),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
+            Self::PagesTableTitle(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
+            Self::PagesTableMerges(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
@@ -218,6 +237,12 @@ impl fmt::Display for LeafError {
             Self::KeynoteNotes(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
             Self::KeynoteDrawables(error) => error.fmt(formatter),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableCells(error) => error.fmt(formatter),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableTitle(error) => error.fmt(formatter),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableMerges(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
             Self::KeynoteChartFont(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
@@ -300,6 +325,10 @@ impl std::error::Error for LeafError {
             Self::PagesTableCatalog(error) => Some(error),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableTitle(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableMerges(error) => Some(error),
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => Some(error),
             #[cfg(feature = "keynote")]
@@ -316,6 +345,12 @@ impl std::error::Error for LeafError {
             Self::KeynoteNotes(error) => Some(error),
             #[cfg(feature = "keynote")]
             Self::KeynoteDrawables(error) => Some(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableCells(error) => Some(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableTitle(error) => Some(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableMerges(error) => Some(error),
             #[cfg(feature = "keynote")]
             Self::KeynoteChartFont(error) => Some(error),
             #[cfg(feature = "keynote")]
@@ -431,6 +466,26 @@ impl LeafError {
             Self::PagesTableCatalog(error) => pages_table_catalog_code(error),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => pages_table_cells_code(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableTitle(error) => {
+                use litchi_pages::table::title::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "pages")]
+            Self::PagesTableMerges(error) => {
+                use litchi_pages::table::merge::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => keynote_code(error),
             #[cfg(feature = "keynote")]
@@ -445,6 +500,42 @@ impl LeafError {
             Self::KeynoteNotes(error) => keynote_notes_code(error),
             #[cfg(feature = "keynote")]
             Self::KeynoteDrawables(error) => keynote_drawables_code(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableCells(error) => {
+                use litchi_keynote::slide::table::cells::Error as E;
+                match error {
+                    E::SlideNameNotFound
+                    | E::SlidePositionNotFound { .. }
+                    | E::TablePositionNotFound { .. } => Code::NotFound,
+                    E::AmbiguousSelector | E::EmptySlideName => Code::InvalidValue,
+                    E::UnsupportedSource | E::UnsupportedDependency | E::UnsupportedTopology => {
+                        Code::UnsupportedCapability
+                    },
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::Allocation { .. } => Code::InternalError,
+                    _ => Code::CorruptFile,
+                }
+            },
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableTitle(error) => {
+                use litchi_keynote::slide::table::title::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableMerges(error) => {
+                use litchi_keynote::slide::table::merge::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
             #[cfg(feature = "keynote")]
             Self::KeynoteChartFont(error) => keynote_chart_font_code(error),
             #[cfg(feature = "keynote")]

@@ -8,7 +8,9 @@
 use std::path::Path;
 
 use litchi_ops::File;
-use litchi_ops::markdown::{MarkdownOptions, ToMarkdown};
+#[cfg(feature = "numbers")]
+use litchi_ops::markdown::MarkdownOptions;
+use litchi_ops::markdown::ToMarkdown;
 
 fn read(path: &str) -> File {
     litchi_ops::open(
@@ -106,5 +108,108 @@ mod numbers {
             assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
             assert_eq!(error.format(), Some(litchi_core::FileFormat::Numbers));
         }
+    }
+}
+
+#[cfg(feature = "pages")]
+mod pages {
+    use super::*;
+
+    #[test]
+    fn anchors_preserve_the_order_of_body_text_and_populated_tables() {
+        let file = read("pages/body-table-cells-native.pages");
+        let markdown = file.to_markdown().unwrap();
+        assert_eq!(file.document().unwrap().to_markdown().unwrap(), markdown);
+        assert!(
+            markdown.starts_with("Pages hidden\\-axis native oracle"),
+            "{markdown}"
+        );
+        let (first, second) = markdown.split_once("2026\\-09\\-09").unwrap();
+        assert!(first.contains("| Alpha | 12.5 | true | 北京 |"));
+        assert!(first.contains("| Total | 5.5 |"));
+        assert!(second.contains("1h 30m"));
+        assert!(second.contains("\\=(1/0)"));
+        assert!(!markdown.contains('\u{fffc}'));
+    }
+
+    #[test]
+    fn an_inline_table_splits_the_paragraph_at_the_utf16_offset() {
+        use litchi_pages::Position;
+        use litchi_pages::table::{creation::NewTable, values::Value};
+
+        let File::Pages(handle) = read("pages/body-table-catalog-native.pages")
+            .set(
+                "/body/p[1]",
+                litchi_ops::props! { litchi_ops::keys::TEXT => "Plan 🎯North" },
+            )
+            .unwrap()
+        else {
+            panic!("Pages fixture")
+        };
+        let package = handle.pages().unwrap();
+        let created = package
+            .edit_body_table_creation()
+            .insert(
+                Position::new("Plan 🎯".encode_utf16().count()),
+                NewTable::new(2, 2).with_cell(0, 0, Value::Text("Quarter".into())),
+            )
+            .unwrap()
+            .commit()
+            .unwrap();
+        let mut bytes = Vec::new();
+        created.package().write_to(&mut bytes).unwrap();
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let markdown = file.to_markdown().unwrap();
+        let (before, after) = markdown.split_once("| Quarter |").unwrap();
+        assert!(before.starts_with("Plan 🎯\n\n"), "{markdown}");
+        assert!(after.contains("\n\nNorth\n\n"), "{markdown}");
+    }
+
+    #[test]
+    fn covered_cells_select_html_and_non_table_objects_get_placeholders() {
+        let markdown = read("pages/body-table-merges-native.pages")
+            .to_markdown()
+            .unwrap();
+        assert!(markdown.contains("colspan=\"2\""), "{markdown}");
+        assert!(markdown.contains("5.5"));
+        for (path, token) in [
+            ("pages/image-adjustments-native.pages", "![Image]"),
+            ("pages/chart-data-native.pages", "![Chart]"),
+            ("pages/audio-playback-native.pages", "![Media]"),
+        ] {
+            let markdown = read(path).to_markdown().unwrap();
+            assert_eq!(markdown.matches(token).count(), 1, "{path}: {markdown}");
+            assert!(!markdown.contains('\u{fffc}'));
+        }
+    }
+}
+
+#[cfg(feature = "keynote")]
+mod keynote {
+    use super::*;
+
+    #[test]
+    fn title_body_text_boxes_and_tables_appear_once_without_notes() {
+        let file = read("keynote/slide-table-read-native.key");
+        let markdown = file.to_markdown().unwrap();
+        assert_eq!(
+            file.presentation().unwrap().to_markdown().unwrap(),
+            markdown
+        );
+        for text in [
+            "Litchi native Keynote fixture",
+            "Buffa lazy\\-view migration verification",
+            "2026\\-08\\-07",
+            "Buffa discovery",
+            "| Café 北京 | 12.5 | true | 13.5 |",
+        ] {
+            assert_eq!(markdown.matches(text).count(), 1, "{text} in {markdown}");
+        }
+        let slides = read("keynote/multi-slide.key").to_markdown().unwrap();
+        assert_eq!(slides.matches("\n---\n").count(), 4);
+        assert!(slides.contains("# Slide 2 Agenda"));
+        assert!(slides.contains("# Slide 5 Agenda (continued)"));
+        assert!(!slides.contains("Welcome everyone."));
+        assert!(!slides.contains("Walk through the agenda."));
     }
 }

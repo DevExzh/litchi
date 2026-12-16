@@ -9,11 +9,9 @@ use litchi_core::text_output::{DEFAULT_MAX_TEXT_OUTPUT_BYTES, DEFAULT_MAX_TEXT_O
 use litchi_markdown::ToMarkdown;
 use litchi_markdown::{MarkdownOptions, TableStyle};
 
-#[cfg(workbook_view)]
-use crate::WorkbookView;
-#[cfg(workbook_view)]
-use crate::view::workbook::Inner;
 use crate::{Code, Error, Result};
+#[cfg(workbook_view)]
+use crate::{WorkbookView, view::workbook::Inner};
 
 #[cfg(feature = "numbers")]
 mod numbers;
@@ -34,10 +32,7 @@ impl ToMarkdown for WorkbookView<'_> {
     /// Returns the format's read error, or [`Code::LimitExceeded`] if a
     /// sheet's table or the complete output exceeds its budget.
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
-        let mut book = Book {
-            options,
-            out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
-        };
+        let mut book = Book::new(options);
         let result = (|| {
             if options.include_metadata {
                 #[cfg(not(feature = "yaml"))]
@@ -79,44 +74,10 @@ impl ToMarkdown for WorkbookView<'_> {
                     numbers::render(package, catalog, &mut book)?
                 },
             }
-            Ok(book.out.text)
+            Ok(book.finish())
         })();
         result.map_err(|error| super::in_format(error, self.format()))
     }
-}
-
-#[cfg(feature = "pages")]
-pub(super) fn pages_table(
-    markdown: &mut String,
-    options: &MarkdownOptions,
-    table: &litchi_pages::table::read::TableRead,
-    merges: &[litchi_pages::table::merge::Region],
-) -> Result<()> {
-    let mut book = Book {
-        options,
-        out: Limited::new((DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize).saturating_sub(markdown.len())),
-    };
-    let mut grid = book.grid();
-    for region in merges {
-        grid.iwork_merge(
-            region.row(),
-            region.column(),
-            region.end_row(),
-            region.end_column(),
-        )?;
-    }
-    for cell in table.iter_cells() {
-        let at = cell.position();
-        grid.cell(at.row(), at.column(), cell.display_text())?;
-    }
-    book.table(grid)?;
-    markdown.push_str(&book.out.text);
-    Ok(())
-}
-
-#[cfg(feature = "pages")]
-pub(super) fn missing_merges() -> Error {
-    Error::new(Code::CorruptFile, "missing table merge inventory")
 }
 
 struct Limited {
@@ -157,15 +118,12 @@ impl Write for Limited {
 fn byte_limit(_: fmt::Error) -> Error {
     Error::new(
         Code::LimitExceeded,
-        "workbook Markdown exceeds the output byte limit",
+        "Markdown exceeds the output byte limit",
     )
 }
 
 fn cell_limit() -> Error {
-    Error::new(
-        Code::LimitExceeded,
-        "worksheet exceeds the Markdown table cell limit",
-    )
+    Error::new(Code::LimitExceeded, "table exceeds the Markdown cell limit")
 }
 
 pub(crate) struct Book<'a> {
@@ -173,7 +131,23 @@ pub(crate) struct Book<'a> {
     out: Limited,
 }
 
-impl Book<'_> {
+impl<'a> Book<'a> {
+    pub(super) fn new(options: &'a MarkdownOptions) -> Self {
+        Self {
+            options,
+            out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
+        }
+    }
+
+    #[cfg(any(feature = "pages", feature = "keynote"))]
+    pub(super) fn push(&mut self, value: impl fmt::Display) -> Result<()> {
+        write!(self.out, "{value}").map_err(byte_limit)
+    }
+
+    pub(super) fn finish(self) -> String {
+        self.out.text
+    }
+
     #[cfg(workbook_view)]
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
@@ -197,7 +171,6 @@ impl Book<'_> {
         }
     }
 
-    #[cfg(workbook_view)]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)
     }
@@ -586,7 +559,7 @@ impl Book<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, workbook_view))]
 mod tests {
     use super::*;
 

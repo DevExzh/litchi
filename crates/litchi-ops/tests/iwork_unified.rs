@@ -600,6 +600,7 @@ fn markdown_reads_visible_paragraphs_and_anchored_tables() {
     assert!(md.contains("1h 30m"));
     assert!(!md.contains('\u{fffc}'));
     assert_eq!(md, file.document().unwrap().to_markdown().unwrap());
+    assert!(md.contains("| Label | Value | Flag | Note |"));
 }
 
 #[cfg(all(feature = "keynote", feature = "markdown"))]
