@@ -460,6 +460,20 @@ fn legacy_concatenate_intersects_ranges_at_the_formula_position() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn lookup_retains_exact_matches_and_address_recognizes_book_prefixes() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("F128", "[Book1]Sheet1!$C2"),
+            ("D904", "endsWithSpace "),
+            ("E904", "1.1"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

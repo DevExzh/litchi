@@ -19,13 +19,23 @@ fn column_index_to_letters(col: u32) -> String {
 /// doubled, and the name is wrapped in quotes when it is not a "plain" name
 /// (letters/digits/underscore/period, not starting with a digit).
 fn format_sheet_prefix(sheet: &str) -> String {
-    let mut chars = sheet.chars();
-    let plain = chars
-        .next()
-        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '\\')
-        && sheet
+    // In [Book1]Sheet1 the brackets are part of the reference syntax.
+    // A space or apostrophe in either name still quotes the whole prefix.
+    let plain_chars = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    };
+    let (book_plain, tab) = match sheet.strip_prefix('[').and_then(|s| s.split_once(']')) {
+        Some((book, tab)) => (plain_chars(book), tab),
+        None => (true, sheet),
+    };
+    let plain = book_plain
+        && tab
             .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && plain_chars(tab);
     if plain {
         format!("{}!", sheet)
     } else {
@@ -270,6 +280,20 @@ mod tests {
         match result {
             CellValue::Error(e) => assert_eq!(e, "#VALUE!"),
             _ => panic!("Expected #VALUE!, got {:?}", result),
+        }
+    }
+
+    #[test]
+    fn address_quotes_book_and_sheet_together_only_if_needed() {
+        for (prefix, expected) in [
+            ("[Book1]Sheet1", "[Book1]Sheet1!"),
+            ("[Book.xlsx]Sheet1", "[Book.xlsx]Sheet1!"),
+            ("[Book 1]Sheet1", "'[Book 1]Sheet1'!"),
+            ("[Book1]O'Brien", "'[Book1]O''Brien'!"),
+            ("[Book1]Sheet 1", "'[Book1]Sheet 1'!"),
+            ("[Book1Sheet1", "'[Book1Sheet1'!"),
+        ] {
+            assert_eq!(format_sheet_prefix(prefix), expected);
         }
     }
 
