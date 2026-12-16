@@ -8,9 +8,16 @@ pub(crate) fn eval_if(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> R
         return Ok(CellValue::Error("IF expects 2 or 3 arguments".to_string()));
     }
 
-    // Condition
     let cond_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let cond = to_bool(&cond_val);
+    // A failed logical test cannot select either branch. Excel also
+    // accepts the text TRUE and FALSE, case-insensitively.
+    let cond = match &cond_val {
+        CellValue::Error(_) => return Ok(cond_val),
+        CellValue::String(s) if s.eq_ignore_ascii_case("TRUE") => true,
+        CellValue::String(s) if s.eq_ignore_ascii_case("FALSE") => false,
+        CellValue::String(_) => return Ok(CellValue::Error("#VALUE!".to_owned())),
+        value => to_bool(value),
+    };
 
     if cond {
         evaluate_expression(ctx, current_sheet, &args[1])
@@ -204,6 +211,24 @@ mod tests {
         match result {
             CellValue::Bool(v) => assert!(!v),
             _ => panic!("Expected Bool(false)"),
+        }
+    }
+
+    #[test]
+    fn if_requires_a_logical_condition_and_evaluates_only_one_branch() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        for (text, expected) in [
+            ("IF(1/0,1,2)", CellValue::Error("#DIV/0!".to_owned())),
+            (r#"IF("fAlSe",1/0,FALSE)"#, CellValue::Bool(false)),
+            (r#"IF("TRUE",TRUE,1/0)"#, CellValue::Bool(true)),
+            (r#"IF("other",1,2)"#, CellValue::Error("#VALUE!".to_owned())),
+        ] {
+            let expr = crate::parser::parse_expression("Sheet1", text).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{text}"
+            );
         }
     }
 

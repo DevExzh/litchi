@@ -114,6 +114,25 @@ fn unsupported_array_calculations_and_unresolved_sum_inputs_keep_their_caches() 
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn legacy_if_preserves_an_error_in_the_condition() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ole/xls/FormulaEvalTestData.xls");
+    let file = litchi_ops::open(path).unwrap();
+    let written = file.refresh(&Options::new().write_cache(true)).unwrap();
+    let field = written
+        .value()
+        .fields()
+        .iter()
+        .find(|field| field.location() == Some("EverythingTests!L756"))
+        .unwrap();
+    assert_eq!(field.status(), Status::Unchanged);
+    let reopened = litchi_ops::open_bytes(written.file().to_bytes().unwrap()).unwrap();
+    let node = reopened.get("EverythingTests!L756").unwrap();
+    assert_eq!(node.view().text().unwrap().as_deref(), Some("#NAME?"));
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {
