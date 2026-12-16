@@ -32,10 +32,10 @@
 //! - A slide holds an optional notes page and one drawing: its shapes in
 //!   drawing order, groups nesting their own shapes. A placeholder's atom
 //!   names its placement (title, body, notes body, ...); a shape's bounds
-//!   atom gives its rectangle; a shape's text body holds its 8-bit
-//!   characters, decoded with the code page of the `SummaryInformation`
-//!   property set (Windows-1252 when there is none); a sequence that code
-//!   page cannot decode reads as U+FFFD and is recorded as
+//!   atom gives its rectangle. Ordinary text runs use the code page of
+//!   their font's explicit script charset, falling back to the code page
+//!   in `SummaryInformation` or Windows-1252. A sequence the selected page
+//!   cannot decode reads as U+FFFD and is recorded as
 //!   [`PowerPoint95Defect::MalformedText`].
 //! - A field (the slide number or the date) is kept as the `*` character
 //!   `PowerPoint` stores in its place; its value is not decoded.

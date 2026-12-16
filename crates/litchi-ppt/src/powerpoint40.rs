@@ -90,9 +90,9 @@
 //! - the 8-bit characters, padded to an even length: a carriage return ends
 //!   a paragraph, a vertical tab (`0x0B`) breaks a line, and a lone `*`
 //!   stands for a field (the slide number or the date) whose value is not
-//!   decoded. Windows text is decoded with the code page of the
-//!   `SummaryInformation` property set (Windows-1252 when it names none),
-//!   Macintosh text as Mac OS Roman;
+//!   decoded. On Windows, ordinary text runs use their font's explicit
+//!   script charset, falling back to the code page in `SummaryInformation`
+//!   or Windows-1252. Macintosh text uses Mac OS Roman.
 //! - four tagged tables, each a 16-bit tag and a 32-bit value: tag `0x0C`
 //!   repeats the text length; tag `0x10` counts the character-format runs,
 //!   16 bytes each, opening with the run's 32-bit length; tag `0x18`
