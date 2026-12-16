@@ -2271,6 +2271,105 @@ fn a_split_keeps_comments_once_and_repeats_valid_empty_or_referencing_formatting
 }
 
 #[test]
+fn a_split_keeps_nested_markup_once_in_document_order() -> Result<()> {
+    let span = |start, end| TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start,
+        end,
+    };
+    let bold = TextProperties::default().with_bold(Some(true));
+    // Markup inside the property block precedes markup after it, although
+    // the guard reaches the outer gap first.
+    for (inner, outer) in [
+        ("<!--INNER-->", "<!--OUTER-->"),
+        ("<?pi INNER?>", "<?pi OUTER?>"),
+        ("<!--INNER-->", "<?pi OUTER?>"),
+    ] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p><a:r><a:rPr lang="fr-CA">{inner}<a:solidFill>{inner}<a:srgbClr val="FF0000"/></a:solidFill></a:rPr>{outer}<a:t>alpha</a:t></a:r></a:p>"#
+        ))?;
+        for (start, end) in [(0, 2), (2, 4), (3, 5)] {
+            let after = stage(&xml, &[TextAssignment::new(span(start, end), bold)])?;
+            assert_eq!(after.matches(inner).count(), 2, "{after}");
+            assert_eq!(after.matches(outer).count(), 1, "{after}");
+            let parts = 1 + usize::from(start > 0) + usize::from(end < 5);
+            assert_eq!(
+                after.matches(r#"<a:srgbClr val="FF0000"/>"#).count(),
+                parts,
+                "{after}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_refuses_an_empty_extension_list_with_attributes() -> Result<()> {
+    let span = TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start: 2,
+        end: 5,
+    };
+    let bold = TextProperties::default().with_bold(Some(true));
+    for run in [
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst xml:id="ONLY"/></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:hlinkClick r:id="rId9"><a:extLst xmlns:v="urn:v" v:key="ONLY"></a:extLst></a:hlinkClick></a:rPr><a:t>alpha</a:t></a:r>"#,
+    ] {
+        let xml = with_paragraphs(&format!("<a:p>{run}</a:p>"))?;
+        let err = stage(&xml, &[TextAssignment::new(span, bold)]).unwrap_err();
+        assert!(err.to_string().contains("cannot split"), "{err}");
+    }
+    // A namespace declaration is not an attribute of the list.
+    let xml = with_paragraphs(
+        r#"<a:p><a:r><a:rPr lang="fr-CA"><a:extLst xmlns:v="urn:v"/></a:rPr><a:t>alpha</a:t></a:r></a:p>"#,
+    )?;
+    let after = stage(&xml, &[TextAssignment::new(span, bold)])?;
+    assert!(after.contains("<a:t>al</a:t>"), "{after}");
+    Ok(())
+}
+
+#[test]
+fn a_split_repeats_picture_effects_encoded_relationships_and_named_graphs() -> Result<()> {
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationship&#x73;";
+    let span = TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start: 2,
+        end: 5,
+    };
+    let bold = TextProperties::default().with_bold(Some(true));
+    for (run, repeated) in [
+        (
+            r#"<a:r><a:rPr lang="fr-CA"><a:blipFill><a:blip r:embed="rId9"><a:alphaModFix amt="50000"/><a:lum bright="10000"/></a:blip><a:stretch/></a:blipFill></a:rPr><a:t>alpha</a:t></a:r>"#.to_owned(),
+            r#"<a:alphaModFix amt="50000"/>"#,
+        ),
+        (
+            format!(r#"<a:r><a:rPr lang="fr-CA"><a:blipFill><a:blip xmlns:q="{RELS}" q:embed="rId9"/></a:blipFill></a:rPr><a:t>alpha</a:t></a:r>"#),
+            r#"q:embed="rId9""#,
+        ),
+        (
+            format!(r#"<a:r><a:rPr lang="fr-CA"><a:hlinkClick xmlns:q="{RELS}" q:id="rId9"/></a:rPr><a:t>alpha</a:t></a:r>"#),
+            r#"q:id="rId9""#,
+        ),
+        (
+            r#"<a:r><a:rPr lang="fr-CA"><a:effectDag name="graph" type="tree"><a:blur rad="12700"/></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#.to_owned(),
+            r#"name="graph""#,
+        ),
+    ] {
+        let xml = with_paragraphs(&format!("<a:p>{run}</a:p>"))?;
+        let after = stage(&xml, &[TextAssignment::new(span, bold)])?;
+        assert!(after.contains("<a:t>al</a:t>"), "{after}");
+        assert_eq!(after.matches(repeated).count(), 2, "{after}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_split_keeps_a_leading_byte_order_mark_as_text() -> Result<()> {
     let span = TextTarget::RunSpan {
         shape: at(0),

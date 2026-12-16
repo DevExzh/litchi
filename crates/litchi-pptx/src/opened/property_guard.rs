@@ -352,7 +352,26 @@ pub(super) fn repeatable(
 ) -> Result<Vec<Range<usize>>> {
     let mut once = Vec::new();
     repeatable_at(xml, node, inherited, prefix, &mut once)?;
+    // A parent's gaps are collected before its children's, so nested
+    // markup comes later in the list than markup that follows it.
+    once.sort_unstable_by_key(|range| range.start);
+    ordered_ranges(&once, xml.len())?;
     Ok(once)
+}
+
+/// Check that `ranges` are increasing, disjoint and within `len` bytes, so
+/// a caller can copy the bytes between them in order.
+pub(super) fn ordered_ranges(ranges: &[Range<usize>], len: usize) -> Result<()> {
+    let mut cursor = 0;
+    for range in ranges {
+        if range.start < cursor || range.start > range.end || range.end > len {
+            return Err(Error::Invalid(
+                "a run's markup ranges overlap or lie outside the run".into(),
+            ));
+        }
+        cursor = range.end;
+    }
+    Ok(())
 }
 
 fn unrepeatable() -> Error {
@@ -383,7 +402,7 @@ fn repeatable_at(
             match scope.as_deref() {
                 Some(scope) => {
                     let (resolved, name) = scope.resolve_attribute(attr.key);
-                    (relationship_namespace(&resolved)
+                    (decoded_relationship_namespace(&resolved, xml)?
                         && relationship_attribute(local, name.as_ref()))
                         || (matches!(
                             resolved,
@@ -430,8 +449,10 @@ fn repeatable_at(
         };
         let name = kid.local(xml);
         let recognized = if name == b"extLst" {
-            // An empty extension list carries nothing; an extension may.
+            // An empty extension list carries nothing; an extension may, and
+            // so may an attribute of the list, such as an identity.
             extensible(local)
+                && declarations_only(xml, kid)?
                 && (kid.empty
                     || (children(xml, kid)?.is_empty()
                         && xml[kid.open_end..kid.close_start]
@@ -475,6 +496,18 @@ fn markup_gap(xml: &[u8], gap: Range<usize>, once: &mut Vec<Range<usize>>) -> Re
         at += end;
     }
     Ok(())
+}
+
+/// Whether `node`'s start tag holds only namespace declarations.
+fn declarations_only(xml: &[u8], node: &Node) -> Result<bool> {
+    for attr in tag(xml, node)?.checked_attributes() {
+        let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+        let key = attr.key.as_ref();
+        if key != b"xmlns" && !key.starts_with(b"xmlns:") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Elements whose content model ends in an extension list.
@@ -621,6 +654,28 @@ fn repeatable_child(parent: &[u8], name: &[u8]) -> bool {
         b"path" => name == b"fillToRect",
         b"pattFill" => matches!(name, b"fgClr" | b"bgClr"),
         b"blipFill" => matches!(name, b"blip" | b"srcRect" | b"tile" | b"stretch"),
+        // The effects a picture applies (CT_Blip); its extension list is
+        // handled with the other extensible elements.
+        b"blip" => matches!(
+            name,
+            b"alphaBiLevel"
+                | b"alphaCeiling"
+                | b"alphaFloor"
+                | b"alphaInv"
+                | b"alphaMod"
+                | b"alphaModFix"
+                | b"alphaRepl"
+                | b"biLevel"
+                | b"blur"
+                | b"clrChange"
+                | b"clrRepl"
+                | b"duotone"
+                | b"fillOverlay"
+                | b"grayscl"
+                | b"hsl"
+                | b"lum"
+                | b"tint"
+        ),
         b"stretch" => name == b"fillRect",
         b"effectLst" => matches!(
             name,
@@ -700,7 +755,7 @@ fn repeatable_attribute(element: &[u8], key: &[u8]) -> bool {
         b"snd" => matches!(key, b"name" | b"builtIn"),
         // A container's name and an effect's reference to one are local to
         // the property block that holds them.
-        b"cont" => matches!(key, b"type" | b"name"),
+        b"cont" | b"effectDag" => matches!(key, b"type" | b"name"),
         b"effect" => key == b"ref",
         _ => matches!(
             key,
@@ -1141,6 +1196,27 @@ pub(crate) fn picture_embed(xml: &[u8], span: Range<usize>) -> Result<(Range<usi
     Ok((
         start + blip.node.span.start..start + blip.node.open_end,
         embed,
+    ))
+}
+
+/// Whether `resolved` names the relationships namespace, as spelled or once
+/// the character references in its URI are decoded.
+fn decoded_relationship_namespace(
+    resolved: &quick_xml::name::ResolveResult<'_>,
+    xml: &[u8],
+) -> Result<bool> {
+    if relationship_namespace(resolved) {
+        return Ok(true);
+    }
+    let quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(uri)) = resolved else {
+        return Ok(false);
+    };
+    if memchr::memchr(b'&', uri).is_none() {
+        return Ok(false);
+    }
+    let decoded = litchi_opc::xml_namespace::decoded_uri(uri, Reader::from_reader(xml).decoder())?;
+    Ok(relationship_namespace(
+        &quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(decoded.as_bytes())),
     ))
 }
 

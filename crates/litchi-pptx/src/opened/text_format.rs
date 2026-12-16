@@ -2399,6 +2399,7 @@ fn split_run(
     let rest = if once.is_empty() {
         std::borrow::Cow::Borrowed(run)
     } else {
+        guard::ordered_ranges(&once, run.len())?;
         let mut stripped = Vec::with_capacity(run.len());
         let mut cursor = 0;
         for range in &once {
