@@ -87,6 +87,28 @@ fn decodes_to_drawing(value: &[u8]) -> bool {
 /// the runs' property blocks, each bound to DrawingML as spelled or
 /// through such a reference; markup inside an extension or another
 /// element is not part of it. Markup that does not parse answers `true`.
+/// Whether `xml` may hold a namespace declaration whose value is spelled
+/// with a reference: a value after `xmlns` that holds `&`. Text that merely
+/// resembles a declaration also counts, which only costs the full check.
+fn declares_through_references(xml: &[u8]) -> bool {
+    memchr::memmem::find_iter(xml, b"xmlns").any(|at| {
+        let rest = &xml[at + b"xmlns".len()..];
+        let Some(equals) = memchr::memchr(b'=', rest) else {
+            return false;
+        };
+        let value = rest[equals + 1..].trim_ascii_start();
+        let Some((&quote, value)) = value.split_first() else {
+            return false;
+        };
+        if quote != b'"' && quote != b'\'' {
+            return true;
+        }
+        memchr::memchr(quote, value)
+            .map_or(value, |end| &value[..end])
+            .contains(&b'&')
+    })
+}
+
 fn decoded_text_elements(xml: &[u8], names: &[&[u8]]) -> bool {
     use quick_xml::events::Event;
     use quick_xml::name::{Namespace, ResolveResult};
@@ -524,7 +546,13 @@ impl Handle {
     /// read answers `true`.
     #[must_use]
     pub fn binds_text_through_references(&self, names: &[&[u8]]) -> bool {
-        match self.view().common().self_contained_xml() {
+        let common = self.view().common();
+        // Only a declaration spelled with a reference can bind that way, and
+        // most owners hold none: they need no standalone copy of the shape.
+        if !declares_through_references(common.xml) {
+            return false;
+        }
+        match common.self_contained_xml() {
             Ok(xml) => decoded_text_elements(&xml, names),
             Err(_) => true,
         }

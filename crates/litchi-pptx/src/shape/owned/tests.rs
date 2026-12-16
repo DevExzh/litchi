@@ -217,3 +217,24 @@ fn a_scene_keeps_records_within_a_small_margin_of_its_shapes() {
     let capacity = scene.data.records.capacity();
     assert!(capacity <= 2000 + 2000 / 32 + 16, "{capacity}");
 }
+
+#[test]
+fn only_declarations_spelled_with_references_need_the_standalone_check() {
+    for (xml, expected) in [
+        (
+            r#"<p:sp xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>"#,
+            false,
+        ),
+        (r#"<p:sp><a:t>xmlns and &amp; in text</a:t></p:sp>"#, false),
+        (r#"<p:sp xmlns:g="urn:a&#x62;"/>"#, true),
+        (r#"<p:sp xmlns:g = 'urn:&#98;'/>"#, true),
+        (r#"<p:sp xmlns="urn:&#98;"/>"#, true),
+        (r#"<p:sp xmlns:g="urn:b" title="&amp;"/>"#, false),
+    ] {
+        assert_eq!(
+            declares_through_references(xml.as_bytes()),
+            expected,
+            "{xml}"
+        );
+    }
+}
