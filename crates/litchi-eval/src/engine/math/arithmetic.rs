@@ -1,32 +1,40 @@
 use litchi_core::sheet::{CellValue, Result};
 
-use crate::engine::{EvalCtx, evaluate_expression, to_number};
+use crate::engine::{
+    EvalCtx, evaluate_expression, evaluate_intersection, numeric_inputs, to_number,
+};
 use crate::parser::Expr;
 
 pub(crate) fn eval_int(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() != 1 {
         return Ok(CellValue::Error("INT expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let n = match to_number(&v) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("INT on non-numeric value".to_string())),
-    };
-    Ok(CellValue::Int(n.floor() as i64))
+    numeric_inputs(ctx, current_sheet, args, |[n]| {
+        let integer = n.floor();
+        if integer >= i64::MIN as f64 && integer < -(i64::MIN as f64) {
+            CellValue::Int(integer as i64)
+        } else {
+            CellValue::Float(integer)
+        }
+    })
 }
 
 pub(crate) fn eval_abs(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() != 1 {
         return Ok(CellValue::Error("ABS expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    match v {
-        CellValue::Int(i) => Ok(CellValue::Int(i.abs())),
-        CellValue::Float(f) => Ok(CellValue::Float(f.abs())),
-        other => Ok(CellValue::Error(format!(
-            "ABS on non-numeric value: {:?}",
-            other
-        ))),
+    let value = evaluate_intersection(ctx, current_sheet, &args[0])?;
+    match value {
+        CellValue::Error(_) => Ok(value),
+        CellValue::Int(i) => Ok(i
+            .checked_abs()
+            .map_or_else(|| CellValue::Float(i.unsigned_abs() as f64), CellValue::Int)),
+        other => Ok(
+            match crate::engine::bin_op::arithmetic(&other, ctx.is_1904_date_system()) {
+                Some(n) => CellValue::Float(n.abs()),
+                None => CellValue::Error("#VALUE!".into()),
+            },
+        ),
     }
 }
 
@@ -38,21 +46,15 @@ pub(crate) fn eval_power(
     if args.len() != 2 {
         return Ok(CellValue::Error("POWER expects 2 arguments".to_string()));
     }
-    let base = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let exp = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let b = match to_number(&base) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("POWER base is not numeric".to_string())),
-    };
-    let e = match to_number(&exp) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "POWER exponent is not numeric".to_string(),
-            ));
-        },
-    };
-    Ok(CellValue::Float(b.powf(e)))
+    numeric_inputs(ctx, current_sheet, args, |[base, exponent]| {
+        if base == 0.0 && exponent < 0.0 {
+            return CellValue::Error("#DIV/0!".into());
+        }
+        if base == 0.0 && exponent == 0.0 {
+            return CellValue::Error("#NUM!".into());
+        }
+        CellValue::Float(base.powf(exponent))
+    })
 }
 
 pub(crate) fn eval_ln(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -73,27 +75,16 @@ pub(crate) fn eval_log(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
             "LOG expects 1 or 2 arguments (number, [base])".to_string(),
         ));
     }
-    let number = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let n = match to_number(&number) {
-        Some(v) if v > 0.0 => v,
-        Some(_) => return Ok(CellValue::Error("LOG number must be positive".to_string())),
-        None => return Ok(CellValue::Error("LOG number is not numeric".to_string())),
-    };
-    let base = if args.len() == 2 {
-        let base_expr = evaluate_expression(ctx, current_sheet, &args[1])?;
-        match to_number(&base_expr) {
-            Some(b) if b > 0.0 && b != 1.0 => b,
-            Some(_) => {
-                return Ok(CellValue::Error(
-                    "LOG base must be positive and not equal to 1".to_string(),
-                ));
-            },
-            None => return Ok(CellValue::Error("LOG base is not numeric".to_string())),
+    numeric_inputs(ctx, current_sheet, args, |[number, base]| {
+        let base = if args.len() == 1 { 10.0 } else { base };
+        if number <= 0.0 || base <= 0.0 {
+            return CellValue::Error("#NUM!".into());
         }
-    } else {
-        10.0
-    };
-    Ok(CellValue::Float(n.log(base)))
+        if base == 1.0 {
+            return CellValue::Error("#DIV/0!".into());
+        }
+        CellValue::Float(number.log(base))
+    })
 }
 
 pub(crate) fn eval_exp(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -196,23 +187,11 @@ pub(super) fn eval_unary_math(
     name: &str,
     f: impl FnOnce(f64) -> f64,
 ) -> Result<CellValue> {
-    let [arg] = args else {
+    if args.len() != 1 {
         return Ok(CellValue::Error(format!("{name} expects 1 argument")));
-    };
-    let value = evaluate_expression(ctx, current_sheet, arg)?;
-    if matches!(value, CellValue::Error(_)) {
-        return Ok(value);
     }
-    let Some(number) = to_number(&value) else {
-        return Ok(CellValue::Error(format!(
-            "{name} on non-numeric value: {value:?}"
-        )));
-    };
-    let result = f(number);
-    Ok(if result.is_finite() {
-        CellValue::Float(result)
-    } else {
-        CellValue::Error("#NUM!".into())
+    numeric_inputs(ctx, current_sheet, args, |[number]| {
+        CellValue::Float(f(number))
     })
 }
 
@@ -230,6 +209,14 @@ mod tests {
             ("EXP(999)", CellValue::Error("#NUM!".into())),
             ("ATANH(1)", CellValue::Error("#NUM!".into())),
             ("SQRT(1/0)", CellValue::Error("#DIV/0!".into())),
+            ("POWER(-1,0.5)", CellValue::Error("#NUM!".into())),
+            ("POWER(0,-1)", CellValue::Error("#DIV/0!".into())),
+            ("POWER(0,0)", CellValue::Error("#NUM!".into())),
+            ("LOG(42,1)", CellValue::Error("#DIV/0!".into())),
+            ("LOG(1/0,0)", CellValue::Error("#DIV/0!".into())),
+            ("ATAN2(#N/A,1/0)", CellValue::Error("#N/A".into())),
+            ("ABS(#REF!)", CellValue::Error("#REF!".into())),
+            ("INT(1e25)", CellValue::Float(1e25)),
         ] {
             let expr = crate::parser::parse_expression("Sheet1", formula).unwrap();
             assert_eq!(
@@ -247,6 +234,16 @@ mod tests {
         } else {
             Expr::Literal(CellValue::Float(n))
         }
+    }
+
+    #[test]
+    fn abs_promotes_the_minimum_integer_without_overflow() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        let args = [Expr::Literal(CellValue::Int(i64::MIN))];
+        assert_eq!(
+            eval_abs(engine.ctx(), "Sheet1", &args).unwrap(),
+            CellValue::Float(2_f64.powi(63))
+        );
     }
 
     #[test]

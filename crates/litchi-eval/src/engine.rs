@@ -219,6 +219,33 @@ fn intersect(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<CellValue> {
     Ok(CellValue::Error("#VALUE!".into()))
 }
 
+/// Evaluate the scalar arguments of a numeric function once, in order.
+/// Callers check arity and supply any nonzero defaults. Omitted trailing
+/// arguments default to zero. Errors propagate before computation.
+pub(crate) fn numeric_inputs<const N: usize>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    compute: impl FnOnce([f64; N]) -> CellValue,
+) -> Result<CellValue> {
+    let mut values = [0.0; N];
+    for (arg, slot) in args.iter().zip(&mut values) {
+        let value = evaluate_intersection(ctx, current_sheet, arg)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(value);
+        }
+        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system()) else {
+            return Ok(CellValue::Error("#VALUE!".into()));
+        };
+        *slot = n;
+    }
+    let result = compute(values);
+    if matches!(result, CellValue::Float(n) if !n.is_finite()) {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
+    Ok(result)
+}
+
 /// Evaluate a parsed expression in the context of an evaluation engine.
 pub(crate) fn evaluate_expression(
     ctx: &dyn DispatchCtx,

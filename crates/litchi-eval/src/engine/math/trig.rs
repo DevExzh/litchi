@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_PI_2;
 
-use crate::engine::{EvalCtx, evaluate_expression, to_number};
+use crate::engine::{EvalCtx, evaluate_expression, numeric_inputs, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
@@ -164,24 +164,12 @@ pub(crate) fn eval_atan2(
         return Ok(CellValue::Error("ATAN2 expects 2 arguments".to_string()));
     }
     // Excel takes (x, y), while the floating point method is y.atan2(x).
-    let x = evaluate_expression(ctx, current_sheet, &args[0])?;
-    if matches!(x, CellValue::Error(_)) {
-        return Ok(x);
-    }
-    let Some(x) = to_number(&x) else {
-        return Ok(CellValue::Error("ATAN2 x is not numeric".to_string()));
-    };
-    let y = evaluate_expression(ctx, current_sheet, &args[1])?;
-    if matches!(y, CellValue::Error(_)) {
-        return Ok(y);
-    }
-    let Some(y) = to_number(&y) else {
-        return Ok(CellValue::Error("ATAN2 y is not numeric".to_string()));
-    };
-    if x == 0.0 && y == 0.0 {
-        return Ok(CellValue::Error("#DIV/0!".to_owned()));
-    }
-    Ok(CellValue::Float(y.atan2(x)))
+    numeric_inputs(ctx, current_sheet, args, |[x, y]| {
+        if x == 0.0 && y == 0.0 {
+            return CellValue::Error("#DIV/0!".into());
+        }
+        CellValue::Float(y.atan2(x))
+    })
 }
 
 pub(crate) fn eval_asinh(
@@ -731,10 +719,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![Expr::Literal(CellValue::String("abc".to_string()))];
         let result = eval_sin(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("non-numeric")),
-            _ => panic!("Expected Error result"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 
     #[test]
@@ -758,10 +743,7 @@ mod tests {
             num_expr(1.0),
         ];
         let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("x is not numeric")),
-            _ => panic!("Expected Error result"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 
     #[test]
@@ -773,9 +755,6 @@ mod tests {
             Expr::Literal(CellValue::String("abc".to_string())),
         ];
         let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("y is not numeric")),
-            _ => panic!("Expected Error result"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 }

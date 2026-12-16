@@ -1,5 +1,6 @@
 use crate::engine::{
-    EvalCtx, evaluate_expression, flatten_range_expr, for_each_value_in_expr, to_bool, to_number,
+    EvalCtx, evaluate_expression, flatten_range_expr, for_each_value_in_expr, numeric_inputs,
+    to_bool, to_number,
 };
 use crate::parser::Expr;
 use litchi_core::sheet::CellValue;
@@ -676,32 +677,6 @@ pub(crate) fn eval_xirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         Some(r) => Ok(CellValue::Float(r)),
         None => Ok(CellValue::Error("XIRR failed to converge".to_string())),
     }
-}
-
-/// All omitted payment arguments default to zero. Coerce each argument
-/// once and propagate a spreadsheet error before computing a result.
-fn numeric_inputs<const N: usize>(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    args: &[Expr],
-    compute: impl FnOnce([f64; N]) -> CellValue,
-) -> Result<CellValue> {
-    let mut values = [0.0; N];
-    for (arg, slot) in args.iter().zip(&mut values) {
-        let value = evaluate_expression(ctx, current_sheet, arg)?;
-        if matches!(value, CellValue::Error(_)) {
-            return Ok(value);
-        }
-        let Some(n) = crate::engine::bin_op::arithmetic(&value, ctx.is_1904_date_system()) else {
-            return Ok(CellValue::Error("#VALUE!".into()));
-        };
-        *slot = n;
-    }
-    let result = compute(values);
-    if matches!(result,CellValue::Float(n) if !n.is_finite()) {
-        return Ok(CellValue::Error("#NUM!".into()));
-    }
-    Ok(result)
 }
 
 fn payment(rate: f64, periods: f64, present: f64, future: f64, due: f64) -> f64 {
