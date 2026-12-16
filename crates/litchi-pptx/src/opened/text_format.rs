@@ -258,12 +258,19 @@ impl<'a> TextProperties<'a> {
         self.keep_markup = true;
         self
     }
-    /// Read a run or run-span target's position as chosen among the
-    /// paragraph's children of the target's own kind: a text run among text
-    /// runs, a line break among line breaks. A field or a run of another
-    /// kind whose namespace binding only decodes to DrawingML then shifts
-    /// nothing the position selects. The position itself still counts every
-    /// run-like child.
+    /// Admit a run or run-span target whose position the caller chose
+    /// among the paragraph's children of the target's own kind, such as a
+    /// text run among text runs.
+    ///
+    /// This does not convert positions: the target's `run` position is
+    /// still the physical position among every run-like child (`a:r`,
+    /// `a:br`, `a:fld`), as without this flag. The flag only changes which
+    /// children bound to DrawingML through a character reference refuse the
+    /// edit: before the target, only one of the target's own kind can shift
+    /// what the caller selected, so a field or line break bound that way no
+    /// longer refuses it. In a paragraph holding a line break, a field and
+    /// then the text runs `One` and `Two`, `One` is run position 2 with or
+    /// without the flag. The flag has no effect on other targets.
     #[must_use]
     pub const fn with_kind_position(mut self) -> Self {
         self.kind_position = true;
