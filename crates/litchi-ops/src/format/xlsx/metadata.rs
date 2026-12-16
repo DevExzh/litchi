@@ -215,7 +215,7 @@ impl Xlsx {
         } else {
             self.adopt_workbook(target.clone())
         };
-        Commit::from_metadata(
+        let mut commit = Commit::from_metadata(
             self,
             after,
             source,
@@ -224,7 +224,10 @@ impl Xlsx {
             props.len(),
             bytes,
             maximum,
-        )
+        )?;
+        commit.check_settings_ownership =
+            calculation != Calculation::default() || colors.iter().any(Option::is_some);
+        Ok(commit)
     }
 
     fn set_metadata(

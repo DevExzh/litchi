@@ -9,7 +9,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::{calculation, unsupported};
+use super::{Family, Host, Snapshot, calculation, property_error, unsupported};
 use crate::Result;
 use crate::part_edit::{exclusively_owned, is_referenced};
 use crate::raw::namespace::{SPREADSHEETML_NAMESPACE, STRICT_SPREADSHEETML_NAMESPACE};
@@ -76,16 +76,22 @@ pub(super) fn owner(opc: &OpcPackage) -> Result<&dyn litchi_opc::Part> {
     // in the same atomic batch. Neither endpoint may alias another owner's
     // document properties. The physical relationship audit above covers
     // the entire graph, including edges the tolerant reader discarded.
-    for ty in [
-        ct::OPC_CORE_PROPERTIES,
-        ct::OFC_EXTENDED_PROPERTIES,
-        ct::OFC_CUSTOM_PROPERTIES,
+    let properties = Snapshot::read(opc, Host::Excel).map_err(property_error)?;
+    for (family, ty) in [
+        (Family::Core, ct::OPC_CORE_PROPERTIES),
+        (Family::App, ct::OFC_EXTENDED_PROPERTIES),
+        (Family::Custom, ct::OFC_CUSTOM_PROPERTIES),
     ] {
         let mut parts = opc.iter_parts().filter(|part| part.content_type() == ty);
-        if let Some(part) = parts.next()
-            && (parts.next().is_some() || !exclusively_owned(opc, [part.partname()])?)
-        {
-            return Err(ambiguous());
+        match (properties.part_name(family), parts.next()) {
+            (Some(name), Some(part))
+                if part.partname().is_equivalent_to(name)
+                    && parts.next().is_none()
+                    && exclusively_owned(opc, [name])? => {},
+            // The planner can choose a numbered filename when the usual
+            // name is occupied. Check its actual destination before use.
+            (None, None) if !is_referenced(opc, properties.new_part_name(family)) => {},
+            _ => return Err(ambiguous()),
         }
     }
     Ok(main)

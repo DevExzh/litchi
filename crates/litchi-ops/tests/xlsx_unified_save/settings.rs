@@ -535,3 +535,60 @@ fn separate_metadata_and_setting_commands_cannot_publish_shared_properties() {
         }
     }
 }
+
+fn with_theme(source: &[u8]) -> Vec<u8> {
+    modify(source, |parts| {
+        parts.insert(
+            THEME.into(),
+            litchi_xlsx::package::template::default_theme_xml().into(),
+        );
+        let types = parts.get_mut("[Content_Types].xml").unwrap();
+        types.insert_str(types.rfind("</").unwrap(),r#"<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#);
+        let links = parts.get_mut(BOOK_LINKS).unwrap();
+        links.insert_str(
+            links.rfind("</").unwrap(),
+            &format!(
+                r#"<Relationship Id="palette" Type="{REL}/theme" Target="theme/theme1.xml"/>"#
+            ),
+        );
+    })
+}
+
+#[test]
+fn prospective_metadata_parts_cannot_acquire_a_second_owner_in_either_order() {
+    let source = with_theme(&create(FileFormat::Xlsx).unwrap().to_bytes().unwrap());
+    for (name, property) in [
+        ("core", "title"),
+        ("app", "extended.company"),
+        ("custom", "custom.owner"),
+    ] {
+        let input = modify(&source, |parts| {
+            parts.insert("xl/worksheets/_rels/sheet1.xml.rels".into(), format!(r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="other" Type="urn:test" Target="../../docProps/{name}.xml"/></Relationships>"#));
+        });
+        for eager in [true, false] {
+            let file = open_bytes_owner(input.clone(), eager);
+            for (key, value) in policy().iter() {
+                let command = |props| {
+                    let mut item = litchi_ops::BatchItem::new("set");
+                    item.path = Some("/".into());
+                    item.props = Some(props);
+                    item
+                };
+                let mut items = [
+                    command(Props::new().with(Key::wire(key.as_str()), value.clone())),
+                    command(Props::new().with(Key::wire(property), "Changed")),
+                ];
+                for _ in 0..2 {
+                    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+                    assert_eq!(
+                        error.code(),
+                        Code::UnsupportedCapability,
+                        "{name} {key:?} {error}"
+                    );
+                    items.reverse();
+                }
+            }
+            assert_eq!(file.to_bytes().unwrap(), input);
+        }
+    }
+}

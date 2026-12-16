@@ -139,6 +139,15 @@ fn splice(xml: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>>
 }
 
 impl Package {
+    /// Recheck workbook and document-property ownership after composing
+    /// settings with other package edits.
+    ///
+    /// # Errors
+    /// Refuses shared parts and prospective metadata names with incoming links.
+    pub fn validate_settings_ownership(&self) -> Result<()> {
+        guard::owner(self.opc()).map(|_| ())
+    }
+
     /// Assign workbook settings in one immutable edit.
     ///
     /// # Errors
