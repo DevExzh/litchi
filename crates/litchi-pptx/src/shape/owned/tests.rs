@@ -168,7 +168,7 @@ fn retained_types_are_small_send_and_sync() {
     assert_eq!(size_of::<Handle>(), 2 * size_of::<usize>());
 }
 #[test]
-fn a_sparse_tree_reserves_no_records_for_its_markup_and_a_dense_one_reserves_once() {
+fn a_tree_grows_its_records_with_its_shapes_and_trimming_releases_the_rest() {
     // One shape with a long text body keeps a record array for one shape.
     let text = "x".repeat(256 * 1024);
     let sparse = Scene::read(
@@ -184,34 +184,24 @@ fn a_sparse_tree_reserves_no_records_for_its_markup_and_a_dense_one_reserves_onc
         "{}",
         sparse.data.records.capacity()
     );
-    // A dense tree reserves the rest of its records by its remaining markup
-    // once it is known to be dense; shapes smaller than the estimate allows
-    // still grow the array as before.
-    let body: String = (0..500).map(|i| shape(&format!("s{i}"))).collect();
-    let dense = Scene::read(tree(&body), Limits::DEFAULT).unwrap();
-    assert_eq!(dense.len(), 500);
-    let capacity = dense.data.records.capacity();
-    assert!((500..=1000).contains(&capacity), "{capacity}");
-    // Markup after the shapes that holds none leaves no reserved records in
-    // the scene, so its retained size, which caching charges, stays small.
-    for count in [64, 65, 200] {
+    // Shapes after a long run of markup add records as they are read.
+    for count in [64, 65, 200, 500] {
         let shapes: String = (0..count).map(|i| shape(&format!("s{i}"))).collect();
-        let trailing = format!("{shapes}<!--{}-->", "c".repeat(8 * 1024 * 1024));
-        let scene = Scene::read(tree(&trailing), Limits::DEFAULT).unwrap();
+        let trailing = format!("{shapes}<!--{}-->", "c".repeat(1024 * 1024));
+        let mut scene = Scene::read(tree(&trailing), Limits::DEFAULT).unwrap();
         assert_eq!(scene.len(), count);
         let capacity = scene.data.records.capacity();
-        assert!(capacity <= count + count / 32 + 16, "{count}: {capacity}");
+        assert!(
+            (count..=2 * count).contains(&capacity),
+            "{count}: {capacity}"
+        );
+        let before = scene.retained_bytes();
+        // An unshared scene releases what its records do not use.
+        assert!(scene.trim_capacity());
+        assert_eq!(scene.data.records.capacity(), count);
+        assert!(scene.retained_bytes() <= before);
+        let shared = scene.clone();
+        assert!(!scene.trim_capacity());
+        drop(shared);
     }
-    // Shapes larger after the first ones leave part of the reservation
-    // unused: the retained records follow the shapes read.
-    let uneven: String = (0..2000)
-        .map(|i| {
-            let pad = if i < 64 { 100 } else { 230 };
-            shape(&format!("s{i}{}", "x".repeat(pad)))
-        })
-        .collect();
-    let scene = Scene::read(tree(&uneven), Limits::DEFAULT).unwrap();
-    assert_eq!(scene.len(), 2000);
-    let capacity = scene.data.records.capacity();
-    assert!(capacity <= 2000 + 2000 / 32 + 16, "{capacity}");
 }

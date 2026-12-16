@@ -253,6 +253,17 @@ impl Scene {
             .saturating_add(self.data.strings.capacity())
             .saturating_add(self.data.tolerance.heap_bytes())
     }
+    /// Release the unused capacity of the scene's records and retained text
+    /// when no other handle shares the scene, so its retained weight
+    /// follows what it holds. Returns whether the scene was trimmed.
+    pub(crate) fn trim_capacity(&mut self) -> bool {
+        let Some(data) = Arc::get_mut(&mut self.data) else {
+            return false;
+        };
+        data.records.shrink_to_fit();
+        data.strings.shrink_to_fit();
+        true
+    }
     pub(crate) fn is_unshared(&self) -> bool {
         Arc::strong_count(&self.data) == 1
     }

@@ -773,14 +773,6 @@ impl<'a> Scanner<'a> {
             ));
         }
         *text_usage = self.retained_text;
-        // A dense tree reserves records for the markup after its first
-        // shapes; markup that holds fewer shapes leaves that space unused,
-        // and a retained scene is charged for its capacity, so the records
-        // keep only a small margin over their length.
-        let len = self.records.len();
-        if self.records.capacity() - len > len / 32 + 16 {
-            self.records.shrink_to_fit();
-        }
         Ok((self.records, self.strings, self.tolerance))
     }
 
@@ -1483,29 +1475,12 @@ impl<'a> Scanner<'a> {
                 maximum: self.limits.shapes,
             });
         }
-        // A tree that has reached this many shapes is dense: the shapes so
-        // far give the density of the rest of the part, and the rest bounds
-        // its remaining records, as a shape takes well over
-        // `MIN_SHAPE_BYTES` of markup. Reserving them at once spares the
-        // copies of a doubling record array, which leave the allocator
-        // holding every smaller array, while a sparse tree reserves nothing.
-        const DENSE_SHAPES: usize = 64;
-        const MIN_SHAPE_BYTES: usize = 128;
-        let reserved = if self.records.len() == DENSE_SHAPES {
-            let remaining = self.xml.len().saturating_sub(start);
-            let observed = remaining.saturating_mul(DENSE_SHAPES) / start.max(1);
-            let rest = (remaining / MIN_SHAPE_BYTES)
-                .min(observed.saturating_add(DENSE_SHAPES))
-                .min(self.limits.shapes - self.records.len())
-                .max(1);
-            self.records.try_reserve_exact(rest)
-        } else {
-            self.records.try_reserve(1)
-        };
-        reserved.map_err(|source| Error::Allocation {
-            resource: "shape records",
-            source,
-        })?;
+        self.records
+            .try_reserve(1)
+            .map_err(|source| Error::Allocation {
+                resource: "shape records",
+                source,
+            })?;
         self.active
             .try_reserve(1)
             .map_err(|source| Error::Allocation {

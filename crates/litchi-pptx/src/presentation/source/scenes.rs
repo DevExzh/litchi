@@ -262,7 +262,7 @@ impl SceneCache {
 
     /// Offer a scene just built for `part` and return the scene the caller
     /// should use: the one a concurrent read already published, or `scene`.
-    pub(super) fn publish(&self, part: &PackURI, scene: Scene) -> Scene {
+    pub(super) fn publish(&self, part: &PackURI, mut scene: Scene) -> Scene {
         let mut state = self.lock();
         state.builds = state.builds.saturating_add(1);
         if let Some(published) = state.get(part) {
@@ -273,7 +273,13 @@ impl SceneCache {
             state.unretained_builds = state.unretained_builds.saturating_add(1);
             return scene;
         }
-        let weight = entry_weight(part, &scene);
+        let mut weight = entry_weight(part, &scene);
+        // A scene's arrays grow by doubling, so their capacity can exceed
+        // what they hold: a scene over the ceiling by capacity alone is
+        // trimmed and retained.
+        if weight > self.max_bytes && scene.trim_capacity() {
+            weight = entry_weight(part, &scene);
+        }
         if weight > self.max_bytes {
             state.oversized_bypasses = state.oversized_bypasses.saturating_add(1);
             return scene;
@@ -520,6 +526,23 @@ mod tests {
         assert_eq!(cache.diagnostics().retained_entries, 0);
         assert_eq!(cache.diagnostics().fence_discards, 1);
         assert_eq!(retained.len(), 1);
+    }
+
+    #[test]
+    fn a_scene_over_the_ceiling_by_capacity_alone_is_trimmed_and_retained() {
+        // 65 shapes leave a doubled record array a third unused.
+        let mut trimmed = scene(65);
+        assert!(trimmed.trim_capacity());
+        let ceiling = weight(&trimmed, &uri(1));
+        let built = scene(65);
+        assert!(weight(&built, &uri(1)) > ceiling);
+        let cache = SceneCache::with_limits(ceiling, SCENE_CACHE_MAX_ENTRIES);
+        let published = cache.publish(&uri(1), built);
+        let diagnostics = cache.diagnostics();
+        assert_eq!(diagnostics.oversized_bypasses, 0);
+        assert_eq!(diagnostics.retained_entries, 1);
+        assert_eq!(diagnostics.retained_bytes, ceiling);
+        assert!(Scene::ptr_eq(&published, &cache.lookup(&uri(1)).unwrap()));
     }
 
     #[test]
