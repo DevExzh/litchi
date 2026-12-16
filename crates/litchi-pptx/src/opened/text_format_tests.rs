@@ -2562,6 +2562,40 @@ fn paragraph_replacement_removes_runs_bound_through_a_reference() -> Result<()> 
 }
 
 #[test]
+fn cell_margins_edit_properties_bound_through_a_reference() -> Result<()> {
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let cell = source.find("<a:tc>").unwrap();
+    let end = source[cell..].find("</a:tc>").unwrap() + cell;
+    let body_end = source[cell..end].find("</a:txBody>").unwrap() + cell + "</a:txBody>".len();
+    for uri in [
+        "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n",
+        "http://schemas.openxmlformats.org/drawingml/2006/main",
+    ] {
+        let xml = format!(
+            r#"{}<q:tcPr xmlns:q="{uri}" marL="25400"/>{}"#,
+            &source[..body_end],
+            &source[end..]
+        );
+        let target = TextTarget::Cell {
+            shape: at(1),
+            row: at(0),
+            column: at(0),
+        };
+        let margin =
+            TextProperties::default().with_cell_margin(super::CellMargin::Left, Some(50800));
+        let after = stage(&xml, &[TextAssignment::new(target, margin)])?;
+        let cell = &after[after.find("<a:tc>").unwrap()..];
+        let cell = &cell[..cell.find("</a:tc>").unwrap()];
+        assert!(
+            cell.contains(&format!(r#"<q:tcPr xmlns:q="{uri}" marL="50800"/>"#)),
+            "{cell}"
+        );
+        assert_eq!(cell.matches("tcPr").count(), 1, "{cell}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_split_keeps_a_leading_byte_order_mark_as_text() -> Result<()> {
     let span = TextTarget::RunSpan {
         shape: at(0),

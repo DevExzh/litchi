@@ -3523,7 +3523,17 @@ fn rewrite_scoped_cell(
     }
     let properties = &properties;
     let node = root(cell)?;
-    let kids = drawing_children(cell, &node, scope)?;
+    // The cell's text body and properties are each its one child of that
+    // name; one bound to DrawingML only through a reference is the one a
+    // decoding reader edits, with no namesake competing.
+    let kids = guard::filter_consumed(
+        cell,
+        &node,
+        &children(cell, &node)?,
+        scope,
+        guard::Namespace::Drawing,
+        guard::Consumed::Only(&[b"txBody", b"tcPr"]),
+    )?;
     let prefix = child(cell, &kids, b"tcPr").unwrap_or(&node).prefix(cell);
     let mut splices = Splices::new();
     let body = child(cell, &kids, b"txBody");

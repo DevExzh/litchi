@@ -356,8 +356,29 @@ fn local_and_inherited_bindings_select_the_same_property_and_grid_column() {
                     &format!(r#"<a:noFill/><{prefix}ln{declare} w="25400"/></p:spPr>"#),
                 )
             });
+            // The cell's one property block is the margin's owner, whatever
+            // its binding: the margin changes in place and the block keeps
+            // its declarations and children.
+            for file in owners(&bytes) {
+                assert_eq!(value(&file, CELL, "padding.left").as_deref(), Some("2pt"));
+                let file = file
+                    .set(CELL, props! {Key::wire("padding.left")=>"4pt"})
+                    .unwrap();
+                assert_eq!(value(&file, CELL, "padding.left").as_deref(), Some("4pt"));
+                let output = file.to_bytes().unwrap();
+                let pkg = litchi_opc::OpcPackage::from_bytes(&output, Default::default()).unwrap();
+                let part = pkg
+                    .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
+                    .unwrap();
+                let xml = std::str::from_utf8(part.blob()).unwrap();
+                assert!(
+                    xml.contains(&format!(
+                        r#"<{prefix}tcPr{declare} marL="50800"><{prefix}lnL w="25400">"#
+                    )),
+                    "{xml}"
+                );
+            }
             for (path, key, new) in [
-                (CELL, "padding.left", "4pt"),
                 (CELL, "border.left", "3pt solid FF0000"),
                 (SHAPE, "lineWidth", "4pt"),
                 (SHAPE, "fontScale", "55%"),
