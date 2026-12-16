@@ -9,6 +9,8 @@ have their declared types.
 
 from __future__ import annotations
 
+import base64
+import struct
 import typing
 import unittest
 
@@ -19,6 +21,23 @@ from litchi_py.types import MetaItem, Validation
 
 
 class DumpTests(unittest.TestCase):
+    def test_strict_doc_replay_keeps_the_inherited_symbol_font(self) -> None:
+        # One FFN with SYMBOL_CHARSET at slot zero and no run font override.
+        name = "Symbol\0".encode("utf-16-le")
+        record = struct.pack("<HHBBhBB", 1, 0, 39 + len(name), 0x16, 400, 2, 0)
+        table = base64.b64encode(record + bytes(34) + name).decode("ascii")
+        meta: MetaItem = {"command": "meta", "dumpVersion": 2, "docFonts": table}
+        blank = L.create(FileFormat.Doc)
+        source = blank.batch([
+            meta,
+            {"command": "set", "path": "/body/p[1]", "props": {"text": "ABCXYZ"}},
+        ]).file
+        items = L.open_bytes(source.to_bytes()).dump(strict=True)
+        self.assertEqual(items[0], meta)
+        result = blank.batch(items)
+        self.assertEqual(L.open_bytes(result.file.to_bytes()).dump(strict=True), items)
+        self.assertEqual(result.patch.inverse().apply(result.file).to_bytes(), blank.to_bytes())
+
     def test_doc_font_metadata_matches_the_batch_type_and_replays(self) -> None:
         items = L.open(fixture("govdocs1/doc/102760.doc")).dump()
         meta = items[0]

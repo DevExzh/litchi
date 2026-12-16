@@ -1027,9 +1027,14 @@ fn default_font_document(name: &str, index: u16, mixed: bool) -> File {
     let data = records.generate();
     let first = 5 + usize::from(data[4]);
     let second = first + 1 + usize::from(data[first]);
-    let mut symbol = data[second..].to_vec();
+    let mut symbol = if name == "Arial" {
+        data[first..second].to_vec()
+    } else {
+        data[second..].to_vec()
+    };
     symbol[4] = 2;
     let mut fonts = data[..4].to_vec();
+    fonts[0] = 3;
     if index == 0 {
         fonts.extend(symbol);
         fonts.extend_from_slice(&data[first..second]);
@@ -1114,6 +1119,72 @@ fn strict_replay_keeps_the_effective_symbol_font_of_inherited_and_mixed_runs() {
 #[test]
 fn invalid_inherited_font_index_is_not_silently_assigned_to_the_blank_font() {
     let source = default_font_document("Symbol", 42, false);
+    assert_eq!(
+        source.dump().unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+}
+
+#[test]
+fn dump_carries_inherited_formatting_and_warns_about_read_only_style_properties() {
+    let mut writer = Builder::new();
+    let parent = writer
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Parent style")
+                .with_base_style(0)
+                .with_property_sets(vec![
+                    vec![0x05, 0x24, 1, 0x61, 0x24, 2, 0x14, 0xa4, 120, 0],
+                    vec![
+                        0x35, 8, 1, 0x36, 8, 1, 0x43, 0x4a, 28, 0, 0x3e, 0x2a, 1, 0x37, 8, 1, 0x70,
+                        0x68, 0x12, 0x34, 0x56, 0,
+                    ],
+                ]),
+        )
+        .unwrap();
+    let child = writer
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Child style").with_base_style(parent),
+        )
+        .unwrap();
+    writer
+        .add_paragraph_with_format(
+            "inherited",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                style_index: Some(child),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let source = built(writer);
+    let dump = source.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|error| error.property_wire() == Some("strike"))
+    );
+    let result = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let back = reopen(result.file());
+    for (path, keys) in [
+        ("/body/p[1]", &["align", "spaceAfter", "keepLines"][..]),
+        (
+            "/body/p[1]/r[1]",
+            &["bold", "italic", "size", "underline", "color"][..],
+        ),
+    ] {
+        for key in keys {
+            let value = prop(&source, path, key).unwrap();
+            assert_eq!(prop(&back, path, key), Some(value), "{key}");
+        }
+    }
+}
+
+#[test]
+fn inherited_and_explicit_fonts_with_conflicting_charsets_are_ambiguous() {
+    let source = default_font_document("Arial", 2, true);
     assert_eq!(
         source.dump().unwrap_err().code(),
         Code::UnsupportedCapability

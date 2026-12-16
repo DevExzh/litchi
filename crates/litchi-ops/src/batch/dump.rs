@@ -209,6 +209,42 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
         .with_format(FileFormat::Doc)
     };
     let reader = doc.reader()?;
+    if let Some(sheet) = reader.stylesheet() {
+        let defaults = sheet.header();
+        // There is only one fallback font in the blank template. A
+        // separate East Asian, non-ASCII or complex-script default cannot
+        // be represented by the ordinary run font assignment.
+        let complex = sheet
+            .stshi_tail()
+            .first_chunk::<2>()
+            .map(|bytes| i16::from_le_bytes(*bytes));
+        if defaults.east_asian_font != defaults.ascii_font
+            || defaults.other_font != defaults.ascii_font
+            || complex.is_some_and(|index| index != defaults.ascii_font)
+        {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "DOC replay cannot retain distinct script-specific default fonts",
+                )
+                .with_property_wire("font"),
+            );
+        }
+        // Resolved run and paragraph values are emitted separately. A
+        // modified built-in definition also controls future text and can
+        // carry settings that have no writable counterpart.
+        if sheet
+            .resolve_paragraph_style_sprms(0)
+            .is_ok_and(|(_, pap, chp)| !pap.is_empty() || !chp.is_empty())
+            || sheet
+                .resolve_character_style_sprms(10)
+                .is_ok_and(|(_, chp)| !chp.is_empty())
+        {
+            out.warnings.push(Error::new(Code::UnsupportedProperty,
+                "DOC replay retains writable formatting but does not recreate modified default styles")
+                .with_property_wire("style"));
+        }
+    }
     let fonts = reader.font_table()?.ok_or_else(refused)?;
     // The run properties already include the style chain. The remaining
     // fallback is Stshif.ftcAsci ([MS-DOC] 2.9.274), typically slot zero.
@@ -359,6 +395,17 @@ impl Out {
         for prop in node.view().format()? {
             let key = prop.key();
             if exclude.contains(&key) {
+                continue;
+            }
+            // DOC views expose effective values after style inheritance.
+            // Surface formatting that the batch has no assignment for.
+            if self.format == FileFormat::Doc
+                && command == Command::Set
+                && matches!(element, ElementKind::Paragraph | ElementKind::Run)
+                && !writable.props.get(key).is_some_and(|p| p.set)
+                && !matches!(prop.value(), Value::Bool(false))
+            {
+                dropped.push(key);
                 continue;
             }
             let Some(property) = writable.props.get(key).copied() else {
@@ -972,7 +1019,7 @@ fn paragraph(
         inlines(out, node, path, doc)?;
         Ok(false)
     } else {
-        first_run(out, node, path)
+        first_run(out, node, path, &doc.styles)
     }
 }
 
@@ -1038,7 +1085,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
 /// A format whose paragraphs are added with their text (DOC): the first
 /// run takes the run formatting; a paragraph whose runs differ loses the
 /// formatting of the others, reported.
-fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
+fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String]) -> Result<bool> {
     let mut first: Option<(Props<'static>, Option<u16>)> = None;
     for child in children(paragraph) {
         let child = child?;
@@ -1047,11 +1094,21 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
             continue;
         }
         let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
+        let props = out.known_styles(&child, props, styles);
         #[cfg(feature = "doc")]
-        let index = child
-            .as_doc()
-            .and_then(|node| node.run())
-            .and_then(|run| run.font_index());
+        let index = child.as_doc().and_then(|node| node.run()).and_then(|run| {
+            let properties = run.properties();
+            if properties.font_index_fe.is_some()
+                || properties.font_index_bidi.is_some()
+                || properties.font_index_other.is_some_and(|other| Some(other) != run.font_index())
+                || properties.symbol.is_some()
+            {
+                out.warnings.push(Error::new(Code::UnsupportedProperty,
+                    format!("DOC replay cannot preserve separate script or symbol font settings at {path}"))
+                    .with_property_wire("font"));
+            }
+            run.font_index()
+        });
         #[cfg(not(feature = "doc"))]
         let index = None;
         match &first {
