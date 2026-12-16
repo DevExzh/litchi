@@ -3155,33 +3155,10 @@ pub(crate) mod coalesce {
     use litchi_xlsx as xlsx;
     use std::collections::HashMap;
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum FontFlag {
-        Bold(bool),
-        Italic(bool),
-        Strike(bool),
-    }
-
-    impl FontFlag {
-        fn change(self) -> xlsx::style::FontChange {
-            let font = xlsx::style::FontChange::new();
-            match self {
-                Self::Bold(b) => font.bold(Some(b)),
-                Self::Italic(b) => font.italic(Some(b)),
-                Self::Strike(b) => font.strike(Some(b)),
-            }
-        }
-    }
-
-    enum Action {
-        Payload(CellOperation),
-        Font(FontFlag),
-    }
-
-    /// One admitted direct cell assignment.
+    /// One admitted direct cell payload assignment.
     pub(crate) struct Plan {
         target: CellTarget,
-        operation: Action,
+        operation: CellOperation,
         staged_bytes: usize,
         /// The package promoted while resolving the first plan for a run.
         /// The coordinator hands this owner to `Run::new` so the same source
@@ -3213,7 +3190,7 @@ pub(crate) mod coalesce {
     /// Distinct direct cell targets are admitted for ordinary runs. Signed
     /// replay runs may repeat a target to prove an exact cancellation; its
     /// authored charge is replaced by the final target charge. Selectors,
-    /// ranges, changes of operation family and staged-byte boundaries remain barriers
+    /// ranges, font assignments, or a staged-byte boundary remain barriers
     /// owned by the outer transaction.
     pub(crate) struct Run {
         base: Xlsx,
@@ -3289,65 +3266,56 @@ pub(crate) mod coalesce {
                     return Ok(None);
                 }
                 let assignments = admit_properties_with_limits(props, limits)?;
-                // Keep identical, ordered flag changes in their own run.
-                // Signed probes need full projected states for cancellation.
-                let flag = if props.len() == 1 && self.signature() == Signature::Unsigned {
-                    assignments
-                        .bold
-                        .flatten()
-                        .map(FontFlag::Bold)
-                        .or_else(|| assignments.italic.flatten().map(FontFlag::Italic))
-                        .or_else(|| assignments.strike.flatten().map(FontFlag::Strike))
-                } else {
-                    None
-                };
-                if flag.is_none()
-                    && (assignments.bold.is_some()
-                        || assignments.italic.is_some()
-                        || assignments.strike.is_some()
-                        || assignments.outline.is_some()
-                        || assignments.shadow.is_some()
-                        || assignments.condense.is_some()
-                        || assignments.extend.is_some()
-                        || assignments.underline.is_some()
-                        || assignments.font_name.is_some()
-                        || assignments.font_size.is_some()
-                        || assignments.script.is_some()
-                        || assignments.font_color.is_some()
-                        || assignments.font_charset.is_some()
-                        || assignments.font_family.is_some()
-                        || assignments.font_scheme.is_some()
-                        || assignments.alignment_horizontal.is_some()
-                        || assignments.alignment_vertical.is_some()
-                        || assignments.alignment_wrap_text.is_some()
-                        || assignments.alignment_text_rotation.is_some()
-                        || assignments.alignment_indent.is_some()
-                        || assignments.alignment_shrink_to_fit.is_some()
-                        || assignments.alignment_reading_order.is_some()
-                        || assignments.alignment_relative_indent.is_some()
-                        || assignments.alignment_justify_last_line.is_some()
-                        || assignments.protection_locked.is_some()
-                        || assignments.protection_hidden.is_some()
-                        || assignments.quote_prefix.is_some()
-                        || assignments.number_format.is_some()
-                        || assignments.fill.is_some()
-                        || assignments.fill_gradient.is_some()
-                        || assignments.fill_pattern.is_some()
-                        || assignments.fill_bg.is_some()
-                        || assignments.has_border()
-                        || assignments.payload.is_none())
+                // Finish each font edit in submission order. The style
+                // resolver applies the default XF even to absent cells.
+                // Only its published patch establishes the item's change
+                // bit, native operation count and any stylesheet limit.
+                if assignments.bold.is_some()
+                    || assignments.italic.is_some()
+                    || assignments.strike.is_some()
+                    || assignments.outline.is_some()
+                    || assignments.shadow.is_some()
+                    || assignments.condense.is_some()
+                    || assignments.extend.is_some()
+                    || assignments.underline.is_some()
+                    || assignments.font_name.is_some()
+                    || assignments.font_size.is_some()
+                    || assignments.script.is_some()
+                    || assignments.font_color.is_some()
+                    || assignments.font_charset.is_some()
+                    || assignments.font_family.is_some()
+                    || assignments.font_scheme.is_some()
+                    || assignments.alignment_horizontal.is_some()
+                    || assignments.alignment_vertical.is_some()
+                    || assignments.alignment_wrap_text.is_some()
+                    || assignments.alignment_text_rotation.is_some()
+                    || assignments.alignment_indent.is_some()
+                    || assignments.alignment_shrink_to_fit.is_some()
+                    || assignments.alignment_reading_order.is_some()
+                    || assignments.alignment_relative_indent.is_some()
+                    || assignments.alignment_justify_last_line.is_some()
+                    || assignments.protection_locked.is_some()
+                    || assignments.protection_hidden.is_some()
+                    || assignments.quote_prefix.is_some()
+                    || assignments.number_format.is_some()
+                    || assignments.fill.is_some()
+                    || assignments.fill_gradient.is_some()
+                    || assignments.fill_pattern.is_some()
+                    || assignments.fill_bg.is_some()
+                    || assignments.has_border()
+                    || assignments.payload.is_none()
                 {
                     return Ok(None);
                 }
                 let staged_bytes = super::per_target_charge(&assignments, limits)?;
                 super::check_range_area(1, staged_bytes, limits)?;
-                let operation = match (flag, assignments.payload) {
-                    (Some(flag), None) => Action::Font(flag),
-                    (None, Some(payload @ (CellOperation::Set(_) | CellOperation::Clear))) => {
-                        Action::Payload(payload)
-                    },
-                    _ => return Ok(None),
+                let Some(operation) = assignments.payload else {
+                    return Ok(None);
                 };
+                // Runs and retypes have their own staging.
+                if matches!(operation, CellOperation::Rich(_) | CellOperation::Retype(_)) {
+                    return Ok(None);
+                }
                 // Mutation already requires native promotion. Resolve
                 // against that owner so a retained source does not stream
                 // the worksheet again for each command in this run.
@@ -3436,15 +3404,7 @@ pub(crate) mod coalesce {
             self.base.check_source_for_replay()?;
             let result = self.resolution.cell_plan(target, props, limits);
             self.base.check_source_for_replay()?;
-            let plan = result?;
-            if self.allow_repeated
-                && plan
-                    .as_ref()
-                    .is_some_and(|p| matches!(p.operation, Action::Font(_)))
-            {
-                return Ok(None);
-            }
-            Ok(plan)
+            result
         }
 
         /// The first wire index in the run, used for a final fallback when a
@@ -3457,18 +3417,6 @@ pub(crate) mod coalesce {
         /// cumulative staged-byte boundary.  The plan itself has already
         /// passed the per-cell admission bound.
         pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-            if let Some(last) = self.items.last().map(|item| &item.plan) {
-                // Preserve stylesheet allocation order. A switch between
-                // formatting and payloads must also see the published sheet.
-                match (&last.operation, &plan.operation) {
-                    (Action::Font(a), Action::Font(b))
-                        if a == b
-                            && last.target.sheet == plan.target.sheet
-                            && last.target.address < plan.target.address => {},
-                    (Action::Payload(_), Action::Payload(_)) => {},
-                    _ => return true,
-                }
-            }
             let staged = self.charges.get(&plan.key()).copied();
             let previous = staged.unwrap_or(0);
             staged.is_some() && !self.allow_repeated
@@ -3522,25 +3470,6 @@ pub(crate) mod coalesce {
         }
 
         fn stage_native(&mut self, plan: &Plan) -> Result<bool> {
-            let operation = match &plan.operation {
-                Action::Payload(payload) => payload,
-                Action::Font(flag) => {
-                    let mut worksheet = self
-                        .edit
-                        .sheet(plan.target.sheet)
-                        .map_err(native_error)?
-                        .ok_or_else(|| {
-                        Error::new(
-                            Code::OutOfRange,
-                            "the XLSX worksheet position is out of range",
-                        )
-                        .with_format(FileFormat::Xlsx)
-                    })?;
-                    return worksheet
-                        .font_coalesced(plan.target.address, &flag.change())
-                        .map_err(native_error);
-                },
-            };
             // A projected state read can decode a deferred worksheet. Admit
             // the native before-image before that read; the concrete setter
             // below replaces this coarse authored charge with its final
@@ -3573,7 +3502,7 @@ pub(crate) mod coalesce {
             // Signed runs retain the state path because repeated targets can
             // cancel and reapply the same source cell.
             if !self.allow_repeated {
-                if let CellOperation::Set(content) = operation {
+                if let CellOperation::Set(content) = &plan.operation {
                     let changed = worksheet
                         .set_coalesced(plan.target.address, content.clone())
                         .map_err(native_error)?;
@@ -3586,7 +3515,7 @@ pub(crate) mod coalesce {
             if let Some(initial) = self.initial.as_mut() {
                 initial.entry(key).or_insert_with(|| before.clone());
             }
-            match operation {
+            match &plan.operation {
                 CellOperation::Set(content) => worksheet
                     .set(plan.target.address, content.clone())
                     .map_err(native_error)?,
@@ -3749,16 +3678,7 @@ pub(crate) mod coalesce {
                 )
                 .with_format(FileFormat::Xlsx)
             })?;
-        let operation = match &plan.operation {
-            Action::Payload(operation) => operation,
-            Action::Font(flag) => {
-                worksheet
-                    .font(plan.target.address, &flag.change())
-                    .map_err(native_error)?;
-                return Ok(());
-            },
-        };
-        match operation {
+        match &plan.operation {
             CellOperation::Set(content) => worksheet
                 .set(plan.target.address, content.clone())
                 .map_err(native_error)?,
@@ -3800,11 +3720,8 @@ pub(crate) mod coalesce {
                     | Code::Cancelled
                     | Code::LimitExceeded
                     | Code::InternalError
+                    | Code::DocumentProtected
             )
-            // A font assignment can be a no-op on a protected sheet.
-            // Bisect those runs to report the first actual change.
-            || (error.code() == Code::DocumentProtected
-                && matches!(first.plan.operation, Action::Payload(_)))
         {
             return error.with_item(first.index);
         }

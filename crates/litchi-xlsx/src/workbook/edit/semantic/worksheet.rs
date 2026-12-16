@@ -1507,19 +1507,6 @@ impl Sheet<'_> {
         Ok(self)
     }
 
-    /// Stage one font change on a distinct target in a bounded edit.
-    /// The ordinary font setter removes a source-equivalent request from
-    /// the action map. With no prior action that gives the item's change bit.
-    #[doc(hidden)]
-    pub fn font_coalesced(&mut self, address: Address, change: &FontChange) -> Result<bool> {
-        self.font(address, change)?;
-        Ok(self
-            .edit
-            .sheets
-            .get(&self.position)
-            .is_some_and(|actions| actions.fonts.contains_key(&address)))
-    }
-
     /// Stage typed cell-alignment properties for one cell.
     ///
     /// The request is resolved against the workbook's shared stylesheet at
