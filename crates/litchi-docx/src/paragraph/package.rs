@@ -30,9 +30,9 @@ impl Paragraph {
         inlines
             .into_iter()
             .map(|candidate| match candidate {
-                Inline::Unknown(opaque) if opaque.is_word_hyperlink() => Ok(Inline::Hyperlink(
-                    Box::new(parse_hyperlink(opaque.xml_ref(), rels)?),
-                )),
+                Inline::Unknown(opaque) if opaque.is_word_hyperlink() => {
+                    Ok(Inline::Hyperlink(Box::new(parse_hyperlink(&opaque, rels)?)))
+                },
                 other => Ok(other),
             })
             .collect()
@@ -130,9 +130,9 @@ impl OpaqueInline {
         children
             .into_iter()
             .map(|candidate| match candidate {
-                Inline::Unknown(opaque) if opaque.is_word_hyperlink() => Ok(Inline::Hyperlink(
-                    Box::new(parse_hyperlink(opaque.xml_ref(), rels)?),
-                )),
+                Inline::Unknown(opaque) if opaque.is_word_hyperlink() => {
+                    Ok(Inline::Hyperlink(Box::new(parse_hyperlink(&opaque, rels)?)))
+                },
                 other => Ok(other),
             })
             .collect::<Result<Vec<_>>>()
@@ -140,7 +140,8 @@ impl OpaqueInline {
     }
 }
 
-fn parse_hyperlink(source: &XmlRef, rels: &Relationships) -> Result<InlineHyperlink> {
+fn parse_hyperlink(opaque: &OpaqueInline, rels: &Relationships) -> Result<InlineHyperlink> {
+    let source = opaque.xml_ref();
     let xml = source.bytes();
     let mut links = Hyperlink::extract_from_paragraph(xml, rels)?;
     if links.len() != 1 {
@@ -172,8 +173,7 @@ fn parse_hyperlink(source: &XmlRef, rels: &Relationships) -> Result<InlineHyperl
         })?;
         let event = reader
             .read_event()
-            .map_err(|error| crate::Error::Xml(error.to_string()))?
-            .into_owned();
+            .map_err(|error| crate::Error::Xml(error.to_string()))?;
         let end = origin.offset(reader.buffer_position()).ok_or_else(|| {
             crate::Error::InvalidFormat("hyperlink child offset does not fit usize".into())
         })?;
@@ -280,6 +280,14 @@ fn parse_hyperlink(source: &XmlRef, rels: &Relationships) -> Result<InlineHyperl
         return Err(crate::Error::InvalidFormat(
             "hyperlink XML has no root".into(),
         ));
+    }
+    // parse_inlines shares a scope only for unmanaged fragments without
+    // namespace declarations. Every run then inherits the same bindings.
+    // Otherwise retain the lazy owner scan, including its admission checks.
+    if let Some(scope) = &opaque.namespaces {
+        for run in &mut runs {
+            run.namespaces = Some(std::sync::Arc::clone(scope));
+        }
     }
     Ok(InlineHyperlink::new(
         link,

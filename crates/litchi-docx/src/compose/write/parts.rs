@@ -266,22 +266,16 @@ impl Writer<'_, '_> {
                 xml.empty("w:locked", &[]);
             }
             if matches!(style.kind, StyleKind::Paragraph | StyleKind::Table) {
-                let mut inner = Xml::fragment();
-                props::paragraph_values(&mut inner, &style.paragraph, &mut context)?;
-                if !inner.is_empty() {
-                    xml.open("w:pPr", &[]);
-                    xml.raw(&inner.into_string());
-                    xml.close("w:pPr");
-                }
+                xml.optional("w:pPr", |xml| {
+                    props::paragraph_values(xml, &style.paragraph, &mut context)
+                })?;
             }
             if style.kind != StyleKind::Numbering {
                 props::run(&mut xml, &style.run, &mut context)?;
             }
             if let Some(table) = &style.table {
-                let mut inner = Xml::fragment();
-                props::table_values(&mut inner, table, &mut context)?;
                 xml.open("w:tblPr", &[]);
-                xml.raw(&inner.into_string());
+                props::table_values(&mut xml, table, &mut context)?;
                 xml.close("w:tblPr");
             }
             xml.close("w:style");
