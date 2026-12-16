@@ -667,3 +667,36 @@ fn section_edits_preserve_defaults_before_the_effective_reset() {
         }
     }
 }
+
+#[test]
+fn unrelated_unicode_skip_counts_preserve_the_hyperlink_address() {
+    for (spelling, decoded) in [
+        (r"\uc0\u233 ", "é"),
+        (r"\uc1\u233?", "é"),
+        (r"\uc2\u233??", "é"),
+        (r"\uc3\u233???", "é"),
+        (r"\uc0\u233 \uc2\u945??", "éα"),
+        (r"\uc2\u233??\uc0\u945 ", "éα"),
+    ] {
+        let link = format!(r#"HYPERLINK "https://old.example/path{spelling}" \\o "Old""#);
+        let input = source(1252, "").replace(r#"HYPERLINK "old""#, &link);
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for value in ["New tip", "Café 🦊"] {
+            let edited = file
+                .set(LINK, Props::new().with(Key::wire("tooltip"), value))
+                .unwrap();
+            let bytes = edited.to_bytes().unwrap();
+            if value.is_ascii() {
+                assert_eq!(bytes, input.replace("\"Old\"", "\"New tip\"").as_bytes());
+            }
+            let reopened = open_bytes(bytes).unwrap();
+            check(&reopened, LINK, "tooltip", value);
+            check(
+                &reopened,
+                LINK,
+                "url",
+                &format!("https://old.example/path{decoded}"),
+            );
+        }
+    }
+}

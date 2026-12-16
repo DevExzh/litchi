@@ -103,12 +103,19 @@ pub(super) fn splices(
     let raw = source.input.get(range.clone()).ok_or_else(unsupported)?;
     // Some producers, including earlier versions of this writer, put a
     // Unicode skip count at the start of the instruction's inner group.
-    let raw = raw.strip_prefix(r"\uc1 ").unwrap_or(raw);
     let mut words = Words {
         rest: raw,
         end: range.end,
     };
-    let (keyword, head) = words.next()?.ok_or_else(unsupported)?;
+    let (keyword, head) = loop {
+        let (word, span) = words.next()?.ok_or_else(unsupported)?;
+        if !word
+            .strip_prefix(r"\uc")
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+        {
+            break (word, span);
+        }
+    };
     if !keyword.eq_ignore_ascii_case("HYPERLINK") {
         return Err(unsupported());
     }

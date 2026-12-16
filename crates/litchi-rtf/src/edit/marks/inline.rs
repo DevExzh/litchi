@@ -312,11 +312,12 @@ pub(super) fn simple_instruction(
         content.end = content.end.saturating_sub(1);
         tokens = inner;
     }
-    if !tokens.iter().all(|token| {
-        matches!(
-            token,
-            Token::Text(_) | Token::Control(ControlWord::Unicode(_) | ControlWord::UnicodeSkip(1))
-        )
+    if !tokens.iter().all(|token| match token {
+        Token::Text(_) | Token::Control(ControlWord::Unicode(_)) => true,
+        // A skip count in an untouched operand is part of that operand's
+        // source spelling. The replacement uses the count at its own offset.
+        Token::Control(ControlWord::UnicodeSkip(count)) => *count >= 0,
+        _ => false,
     }) {
         return Err(Error::unsupported_source(
             "cannot replace an RTF field instruction containing groups, binary data or other controls",
