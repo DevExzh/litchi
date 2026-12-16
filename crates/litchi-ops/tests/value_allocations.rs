@@ -888,7 +888,7 @@ fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups(
     fn document(count: usize, align: &str, weight: &str) -> litchi_ops::File {
         let body = r#"<text:p text:style-name="P">ordinary</text:p><text:h text:style-name="P" text:outline-level="2"><text:span text:style-name="R">title</text:span></text:h>"#.repeat(count);
         let xml = format!(
-            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Common"><style:paragraph-properties fo:text-align="{align}"/><style:text-properties fo:font-weight="{weight}"/></style:style><style:style style:name="R" style:family="text"><style:text-properties fo:font-weight="{weight}"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Common"><style:paragraph-properties fo:text-align="{align}" fo:margin-left="2cm"/><style:text-properties fo:font-weight="{weight}" fo:font-style="italic"/></style:style><style:style style:name="R" style:family="text"><style:text-properties fo:font-weight="{weight}" fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
         );
         litchi_ops::open_bytes(xml.into_bytes()).unwrap()
     }
@@ -918,6 +918,8 @@ fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups(
         "p[text=ordinary]",
         "p[style=Common]",
         "p[align=center][bold=true]",
+        "p[bold=true][italic=true]",
+        "p[style=Common][align=center]",
         "h[align=center]",
         "h[bold=true]",
         "r[bold=true]",
@@ -932,6 +934,15 @@ fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups(
         let node = large.query(selector).unwrap().next().unwrap().unwrap();
         assert_eq!(allocations(|| node.view().format().unwrap()), 0);
         assert_eq!(allocations(|| node.view().format().unwrap().next()), 0);
+        // The leaf can allocate while probing alternative length units.
+        // Exhaustion should add neither a cache box nor a lexical String.
+        let leaf = node.as_odt().unwrap().leaf().unwrap();
+        let expected = allocations(|| leaf.paragraph_properties().indent());
+        assert_eq!(
+            allocations(|| node.view().format().unwrap().count()),
+            expected,
+            "{selector}"
+        );
     }
     // Reading an escaped property forces the leaf to decode it into an
     // owned string. An unused group must not do that work.

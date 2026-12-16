@@ -470,24 +470,26 @@ fn metadata_value(metadata: &Metadata, index: usize) -> Option<Value<'static>> {
 
 #[cfg(test)]
 mod tests {
-    use super::STYLE_READS;
+    use super::{LOOKUPS, STYLE_READS};
+
+    const COUNT: usize = 128;
+
+    fn styled_document() -> crate::File {
+        let body = r#"<text:p text:style-name="P">ordinary</text:p>"#.repeat(COUNT);
+        let xml = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Body"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold" fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        crate::open_bytes(xml.into_bytes()).unwrap()
+    }
 
     #[test]
     fn filtered_paragraphs_decode_only_the_requested_property_group() {
-        // Count actual style decodes, independent of machine speed or test
-        // scheduling. Every paragraph has both groups, and all match.
-        const COUNT: usize = 128;
-        let body = r#"<text:p text:style-name="P">ordinary</text:p>"#.repeat(COUNT);
-        let xml = format!(
-            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" style:parent-style-name="Body"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
-        );
-        let file = crate::open_bytes(xml.into_bytes()).unwrap();
+        let file = styled_document();
         for (selector, expected) in [
             ("p[text=ordinary]", (0, 0)),
             ("p[style=Body]", (0, 0)),
             ("p[align=center]", (COUNT, 0)),
             ("p[bold=true]", (0, COUNT)),
-            ("p[align=center][bold=true]", (COUNT, COUNT)),
         ] {
             STYLE_READS.set((0, 0));
             let mut matched = 0;
@@ -506,5 +508,71 @@ mod tests {
             serde_json::to_writer(std::io::sink(), &node.unwrap().view()).unwrap();
         }
         assert_eq!(STYLE_READS.get(), (COUNT, COUNT));
+    }
+
+    #[test]
+    fn compound_predicates_share_one_lookup_and_decode_each_group_on_demand() {
+        let file = styled_document();
+        for (selector, matches, groups) in [
+            ("p[align=center][bold=true]", COUNT, (COUNT, COUNT)),
+            ("p[bold=true][italic=true]", COUNT, (0, COUNT)),
+            (
+                "p[bold=true][align=center][italic=true]",
+                COUNT,
+                (COUNT, COUNT),
+            ),
+            ("p[style=Body][align=center]", COUNT, (COUNT, 0)),
+            ("p[align=left][bold=true]", 0, (COUNT, 0)),
+        ] {
+            LOOKUPS.set(0);
+            STYLE_READS.set((0, 0));
+            let mut count = 0;
+            for node in file.query(selector).unwrap() {
+                node.unwrap();
+                count += 1;
+            }
+            assert_eq!(count, matches, "{selector}");
+            assert_eq!(LOOKUPS.get(), COUNT, "{selector}");
+            assert_eq!(STYLE_READS.get(), groups, "{selector}");
+        }
+    }
+
+    #[test]
+    fn continuing_format_iteration_reuses_the_lookup_and_starts_lazily() {
+        let file = styled_document();
+        let node = file.query("p").unwrap().next().unwrap().unwrap();
+        LOOKUPS.set(0);
+        STYLE_READS.set((0, 0));
+        let mut format = node.view().format().unwrap();
+        assert_eq!(LOOKUPS.get(), 0);
+        assert_eq!(format.next().unwrap().key(), "style");
+        assert_eq!(STYLE_READS.get(), (0, 0));
+        assert_eq!(format.next().unwrap().key(), "align");
+        assert_eq!(STYLE_READS.get(), (1, 0));
+        assert_eq!(format.next().unwrap().key(), "bold");
+        assert_eq!(format.next().unwrap().key(), "italic");
+        assert!(format.next().is_none());
+        assert!(format.next().is_none());
+        assert_eq!(LOOKUPS.get(), 1);
+    }
+
+    #[test]
+    fn long_decimal_lengths_use_the_same_rounding_as_the_owned_lexical_form() {
+        for raw in [
+            "0.005pt",
+            "-2cm",
+            "90%",
+            "0.000000000000000000000000000000000000000000000000001in",
+        ] {
+            let length = raw
+                .parse::<litchi_odf_common::value::LengthOrPercent>()
+                .unwrap();
+            for parse in [super::length, super::font_size] {
+                assert_eq!(
+                    super::typed_length(Some(length), parse),
+                    parse(Some(&length.to_string()))
+                );
+            }
+        }
     }
 }
