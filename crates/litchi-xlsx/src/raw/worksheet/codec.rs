@@ -586,7 +586,12 @@ impl<'c> Parser<'c> {
     fn close_lane_cell(&mut self, cell: OpenLaneCell<'c>) -> Result<()> {
         let OpenLaneCell { row, fields, value } = cell;
         let inline = fields.cell_type.as_deref() == Some("inlineStr");
-        if value.is_some_and(|value| value.chars().count() > MAX_CELL_CHARACTERS) {
+        // Keep the compact record borrowed until materialization. Each
+        // literal CRLF contributes one character after XML normalization.
+        if value.is_some_and(|value| {
+            value.len() > MAX_CELL_CHARACTERS
+                && value.chars().count() - value.matches("\r\n").count() > MAX_CELL_CHARACTERS
+        }) {
             return Err(invalid(format!(
                 "worksheet value exceeds {MAX_CELL_CHARACTERS} characters"
             )));
@@ -667,7 +672,7 @@ impl<'c> Parser<'c> {
             super::Repairs::Refuse => None,
         };
         for cell in self.lane_cells {
-            cells.push(materialize(cell.into_raw(), strings, sink.as_deref_mut())?);
+            cells.push(materialize(cell.into_raw()?, strings, sink.as_deref_mut())?);
         }
         for cell in self.cells {
             cells.push(materialize(cell, strings, sink.as_deref_mut())?);
@@ -769,7 +774,9 @@ impl<'c> Parser<'c> {
                 if let Some(target) = text_target(stack) {
                     self.push_text(
                         target,
-                        &value.decode().map_err(|error| invalid(error.to_string()))?,
+                        &value
+                            .xml10_content()
+                            .map_err(|error| invalid(error.to_string()))?,
                     )?;
                 }
             },
@@ -780,7 +787,9 @@ impl<'c> Parser<'c> {
                 if let Some(target) = text_target(stack) {
                     self.push_text(
                         target,
-                        &value.decode().map_err(|error| invalid(error.to_string()))?,
+                        &value
+                            .xml10_content()
+                            .map_err(|error| invalid(error.to_string()))?,
                     )?;
                 }
             },

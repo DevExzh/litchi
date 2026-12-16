@@ -1,6 +1,7 @@
 //! Streaming parser for the workbook shared-string table.
 
 pub(crate) mod edit;
+use std::borrow::Cow;
 use std::io::BufRead;
 
 use litchi_ooxml_common::mce::{
@@ -27,6 +28,18 @@ const MAX_ENCODED_TEXT_BYTES: usize = MAX_CELL_CHARACTERS * 14;
 const MAX_RUNS: u32 = 32_767;
 const MAX_OFFICE_COUNT: u64 = 2_147_483_647;
 const MAX_PREALLOCATED_STRINGS: usize = 4_096;
+
+/// The MCE stream provides decoded text before XML line-end handling.
+/// Normalize literal text events only. A numeric reference or an encoded
+/// SpreadsheetML carriage return must survive the later decoding steps.
+pub(crate) fn xml_text(text: &str) -> Result<Cow<'_, str>> {
+    if !text.as_bytes().contains(&b'\r') {
+        return Ok(Cow::Borrowed(text));
+    }
+    quick_xml::events::BytesText::from_escaped(text)
+        .xml10_content()
+        .map_err(|error| invalid(error.to_string()))
+}
 
 /// Content model of one string item (`CT_Rst`): a shared-string `<si>` or a
 /// cell's inline `<is>`. An item holds either one simple `<t>` or any number
@@ -287,7 +300,7 @@ impl<'a> SelectedParser<'a> {
             SemanticEvent::Text(text) | SemanticEvent::CData(text)
                 if self.stack.last() == Some(&Context::Text) =>
             {
-                self.push_text(text.text())
+                self.push_text(&xml_text(text.text())?)
             },
             SemanticEvent::GeneralRef(reference) if self.stack.last() == Some(&Context::Text) => {
                 let name = std::str::from_utf8(reference.name.as_ref()).map_err(|error| {
@@ -761,12 +774,18 @@ impl<'r> Parser<'r> {
                     parser.finish(child)?;
                 },
                 Event::Text(value) if stack.last() == Some(&Context::Text) => {
-                    parser
-                        .push_text(&value.decode().map_err(|error| invalid(error.to_string()))?)?;
+                    parser.push_text(
+                        &value
+                            .xml10_content()
+                            .map_err(|error| invalid(error.to_string()))?,
+                    )?;
                 },
                 Event::CData(value) if stack.last() == Some(&Context::Text) => {
-                    parser
-                        .push_text(&value.decode().map_err(|error| invalid(error.to_string()))?)?;
+                    parser.push_text(
+                        &value
+                            .xml10_content()
+                            .map_err(|error| invalid(error.to_string()))?,
+                    )?;
                 },
                 Event::GeneralRef(value) if stack.last() == Some(&Context::Text) => {
                     parser.push_text(&decode_xml_reference(&value)?)?;
@@ -1427,6 +1446,15 @@ mod tests {
             .iter()
             .map(|(index, text)| (*index, text.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn literal_newlines_are_normalized_before_reference_and_string_decoding() {
+        let xml = "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>A\r\nB\rC<![CDATA[D\rE]]>&#13;F_x000D_G</t></si></sst>";
+        let expected = "A\nB\nCD\nE\rF\rG";
+        assert_eq!(parse(xml.as_bytes()).unwrap()[0].as_str(), expected);
+        let selected = streaming_default(xml.as_bytes(), &[0]).unwrap();
+        assert_eq!(streaming_entries(&selected), [(0, expected)]);
     }
 
     #[test]

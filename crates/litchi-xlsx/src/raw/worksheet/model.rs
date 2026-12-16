@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use litchi_sheet::{Cell as Address, Rect};
 
 use super::super::formula::Range as FormulaRange;
-use super::super::strings::RichTextState;
+use super::super::strings::{RichTextState, xml_text};
 use super::x14ac;
 use crate::cell::SharedFormulaStorage;
 use crate::column::{self, Assignments};
@@ -182,20 +182,20 @@ pub(super) struct LaneCell<'c> {
 
 impl<'c> LaneCell<'c> {
     /// The raw record the ordinary parser would have kept for this cell.
-    pub(super) fn into_raw(self) -> RawCell<'c> {
-        RawCell {
+    pub(super) fn into_raw(self) -> crate::Result<RawCell<'c>> {
+        Ok(RawCell {
             address: self.address,
             style: self.style,
             cell_metadata: self.cell_metadata,
             value_metadata: self.value_metadata,
             cell_type: self.cell_type,
-            value: self.value.map(Cow::Borrowed),
+            value: self.value.map(xml_text).transpose()?,
             inline: self.inline.then(String::new),
             inline_rich: false,
             formula_range: None,
             shared_formula: None,
             formula: None,
-        }
+        })
     }
 }
 

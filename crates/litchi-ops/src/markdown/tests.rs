@@ -1387,6 +1387,58 @@ fn a_workbook_with_an_empty_stylesheet_uses_general() -> crate::Result<()> {
 
 #[cfg(feature = "xlsx")]
 #[test]
+fn excel_literal_line_endings_and_encoded_carriage_returns_remain_distinct() {
+    use litchi_opc::{OpcPackage, PackURI};
+    let source = std::fs::read(test_data(
+        "microsoft-office/excel/excel-values-formulas-chart.xlsx",
+    ))
+    .unwrap();
+    let mut opc = OpcPackage::from_bytes(&source, Default::default()).unwrap();
+    let shared = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let tab = PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let strings = std::str::from_utf8(opc.get_part(&shared).unwrap().blob()).unwrap();
+    let sheet = std::str::from_utf8(opc.get_part(&tab).unwrap().blob()).unwrap();
+    // Excel can save an in-cell LF as a literal CRLF, and a CR as _x000D_.
+    let text = "AB\r\nCD\rEF_x000D_GH&#13;IJ";
+    let edited = strings.replace("<t>Apples</t>", &format!("<t>{text}</t>"));
+    let rows = sheet
+        .replace(
+            r#"<c r="A3" t="s"><v>7</v></c>"#,
+            &format!(r#"<c r="A3" t="inlineStr"><is><t>{text}</t></is></c>"#),
+        )
+        .replace(
+            r#"<c r="D2"><f>B2*C2</f><v>3.75</v></c>"#,
+            &format!(r#"<c r="D2" t="str"><f>A2</f><v>{text}</v></c>"#),
+        );
+    opc.replace_part_payloads(vec![
+        (shared, edited.into_bytes()),
+        (tab, rows.into_bytes()),
+    ])
+    .unwrap();
+    let mut bytes = Vec::new();
+    opc.write_to(&mut bytes).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("breaks.xlsx");
+    std::fs::write(&path, &bytes).unwrap();
+    for file in [
+        crate::open(&path).unwrap(),
+        crate::open_bytes(bytes).unwrap(),
+    ] {
+        for cell in ["/Sheet1/A2", "/Sheet1/A3", "/Sheet1/D2"] {
+            let node = file.get(cell).unwrap();
+            assert_eq!(
+                node.view().text().unwrap().as_deref(),
+                Some("AB\nCD\nEF\rGH\rIJ"),
+                "{cell}"
+            );
+        }
+        let markdown = file.to_markdown().unwrap();
+        assert_eq!(markdown.matches("AB<br>CD<br>EF<br>GH<br>IJ").count(), 3);
+    }
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
 fn excel_control_escapes_and_manual_breaks_stay_inside_their_cell() {
     use litchi_markdown::TableStyle;
     use litchi_opc::{OpcPackage, PackURI};
