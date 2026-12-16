@@ -107,14 +107,15 @@ class HyperlinkReopen(unittest.TestCase):
                     self.assertEqual(native(after), expected)
                 pairs.append((before, after, key, value, writable, URL))
 
-            for index, (suffix, decoded) in enumerate([
-                (r"\uc0\u233 ", "é"), (r"\uc2\u233??", "é"),
-                (r"\uc3\u233???", "é"), (r"\uc1\u233?\uc2\u945??", "éα"),
+            for index, (prefix, suffix, decoded) in enumerate([
+                ("", r"\uc0\u233 ", "é"), ("", r"\uc2\u233??", "é"),
+                ("", r"\uc3\u233???", "é"), ("", r"\uc1\u233?\uc2\u945??", "éα"),
+                (r"\uc0\uc2 ", "", ""), (r"\uc0\uc2\uc3 ", r"\u233???", "é"),
             ]):
                 before = folder / f"unicode{index}.rtf"
                 after = folder / f"edited{index}.rtf"
-                before.write_text(r'{\rtf1\ansi\pard X{\field{\*\fldinst HYPERLINK "'
-                                  + URL + suffix + r'" \\o "Old"}{\fldrslt Label}}Y\par}', encoding="ascii")
+                before.write_text(r'{\rtf1\ansi\pard X{\field{\*\fldinst ' + prefix
+                                  + 'HYPERLINK "' + URL + suffix + r'" \\o "Old"}{\fldrslt Label}}Y\par}', encoding="ascii")
                 shutil.copyfile(before, after)
                 subprocess.run([CLI, "set", after, LINK, "--prop", "tooltip=New tip"],
                                capture_output=True, check=True, timeout=120)

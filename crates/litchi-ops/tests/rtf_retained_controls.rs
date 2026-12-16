@@ -813,3 +813,27 @@ fn literal_tabs_between_link_operands_are_ambiguous_for_every_edit() {
         }
     }
 }
+
+#[test]
+fn leading_unicode_skip_controls_do_not_need_separator_spaces() {
+    for prefix in [r"\uc0\uc2 ", r"\uc2\uc1 ", r"\uc1 \uc2\uc3 ", r"\uc1\uc0 "] {
+        for wrapped in [false, true] {
+            let code = format!(r#"{prefix}HYPERLINK "https://old.example/path" \\o "Old""#);
+            let code = if wrapped { format!("{{{code}}}") } else { code };
+            let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+            for tip in ["New tip", "Café"] {
+                let edited = file
+                    .set(LINK, Props::new().with(Key::wire("tooltip"), tip))
+                    .unwrap();
+                let bytes = edited.to_bytes().unwrap();
+                if tip.is_ascii() {
+                    assert_eq!(bytes, input.replace("\"Old\"", "\"New tip\"").as_bytes());
+                }
+                let reopened = open_bytes(bytes).unwrap();
+                check(&reopened, LINK, "tooltip", tip);
+                check(&reopened, LINK, "url", "https://old.example/path");
+            }
+        }
+    }
+}

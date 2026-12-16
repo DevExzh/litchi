@@ -108,19 +108,25 @@ pub(super) fn splices(
             "a literal tab in an RTF hyperlink makes the target ambiguous",
         ));
     }
+    // Delimiter spaces between two control words are optional. Consume
+    // only the leading skip controls, leaving their original bytes in place.
+    let mut start = range.start;
+    let first = source.spans.partition_point(|span| span.end <= start);
+    for (token, span) in source.tokens.iter().zip(&source.spans).skip(first) {
+        if span.end > range.end {
+            break;
+        }
+        match token {
+            super::Token::Control(super::ControlWord::UnicodeSkip(_)) => start = span.end,
+            super::Token::Text(text) if text.trim_ascii().is_empty() => {},
+            _ => break,
+        }
+    }
     let mut words = Words {
-        rest: raw,
+        rest: source.input.get(start..range.end).ok_or_else(unsupported)?,
         end: range.end,
     };
-    let (keyword, head) = loop {
-        let (word, span) = words.next()?.ok_or_else(unsupported)?;
-        if word
-            .strip_prefix(r"\uc")
-            .is_none_or(|n| n.parse::<u32>().is_err())
-        {
-            break (word, span);
-        }
-    };
+    let (keyword, head) = words.next()?.ok_or_else(unsupported)?;
     if !keyword.eq_ignore_ascii_case("HYPERLINK") {
         return Err(unsupported());
     }
