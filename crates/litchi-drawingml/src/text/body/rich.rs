@@ -103,11 +103,16 @@ pub fn write_rich(
 /// Returns an error when a color cannot be written or a picture bullet
 /// names no relationship.
 pub fn write_paragraphs(out: &mut String, paragraphs: &[Paragraph]) -> crate::Result<()> {
-    let mut written = String::new();
+    let start = out.len();
     for paragraph in paragraphs {
-        write_paragraph(&mut written, paragraph)?;
+        // Allow room for common run and font markup, limiting speculation
+        // on a paragraph whose runs may have very little text.
+        out.reserve(48 + 96 * paragraph.runs.len().min(128));
+        if let Err(error) = write_paragraph(out, paragraph) {
+            out.truncate(start);
+            return Err(error);
+        }
     }
-    out.push_str(&written);
     Ok(())
 }
 
@@ -174,7 +179,8 @@ pub fn write_paragraph_properties(
     if *properties == ParagraphProperties::default() {
         return Ok(());
     }
-    let _ = write!(out, "<{element}");
+    out.push('<');
+    out.push_str(element);
     let mut attribute = |name: &str, value: Option<String>| {
         if let Some(value) = value {
             let _ = write!(out, " {name}=\"{value}\"");
@@ -301,7 +307,8 @@ pub fn write_run_properties(
     element: &str,
     properties: &RunProperties,
 ) -> crate::Result<()> {
-    let _ = write!(out, "<{element}");
+    out.push('<');
+    out.push_str(element);
     if let Some(language) = &properties.language {
         out.push_str(" lang=\"");
         escape(out, language);
@@ -339,15 +346,32 @@ pub fn write_run_properties(
     if let Some(baseline) = properties.baseline {
         let _ = write!(out, " baseline=\"{baseline}\"");
     }
-    let mut children = String::new();
+    let end = out.len();
+    out.push('>');
+    if let Err(error) = write_run_children(out, properties) {
+        out.truncate(end);
+        return Err(error);
+    }
+    if out.len() == end + 1 {
+        out.truncate(end);
+        out.push_str("/>");
+    } else {
+        out.push_str("</");
+        out.push_str(element);
+        out.push('>');
+    }
+    Ok(())
+}
+
+fn write_run_children(out: &mut String, properties: &RunProperties) -> crate::Result<()> {
     match &properties.fill {
-        Some(TextFill::None) => children.push_str("<a:noFill/>"),
+        Some(TextFill::None) => out.push_str("<a:noFill/>"),
         Some(TextFill::Solid(Some(value))) => {
-            children.push_str("<a:solidFill>");
-            write_color(&mut children, value)?;
-            children.push_str("</a:solidFill>");
+            out.push_str("<a:solidFill>");
+            write_color(out, value)?;
+            out.push_str("</a:solidFill>");
         },
-        Some(TextFill::Group) => children.push_str("<a:grpFill/>"),
+        Some(TextFill::Group) => out.push_str("<a:grpFill/>"),
         Some(_) => {
             return Err(crate::Error::Invalid(
                 "only solid and empty run fills are modeled".to_owned(),
@@ -356,9 +380,9 @@ pub fn write_run_properties(
         None => {},
     }
     if let Some(highlight) = &properties.highlight {
-        children.push_str("<a:highlight>");
-        write_color(&mut children, highlight)?;
-        children.push_str("</a:highlight>");
+        out.push_str("<a:highlight>");
+        write_color(out, highlight)?;
+        out.push_str("</a:highlight>");
     }
     for (name, font) in [
         ("a:latin", &properties.latin),
@@ -367,37 +391,32 @@ pub fn write_run_properties(
         ("a:sym", &properties.symbol),
     ] {
         if let Some(font) = font {
-            write_font(&mut children, name, font);
+            write_font(out, name, font);
         }
     }
     if let Some(link) = &properties.hyperlink {
-        children.push_str("<a:hlinkClick r:id=\"");
-        escape(&mut children, link.relationship_id.as_deref().unwrap_or(""));
-        children.push('"');
+        out.push_str("<a:hlinkClick r:id=\"");
+        escape(out, link.relationship_id.as_deref().unwrap_or(""));
+        out.push('"');
         if let Some(action) = &link.action {
-            children.push_str(" action=\"");
-            escape(&mut children, action);
-            children.push('"');
+            out.push_str(" action=\"");
+            escape(out, action);
+            out.push('"');
         }
         if let Some(tooltip) = &link.tooltip {
-            children.push_str(" tooltip=\"");
-            escape(&mut children, tooltip);
-            children.push('"');
+            out.push_str(" tooltip=\"");
+            escape(out, tooltip);
+            out.push('"');
         }
-        children.push_str("/>");
-    }
-    if children.is_empty() {
         out.push_str("/>");
-    } else {
-        out.push('>');
-        out.push_str(&children);
-        let _ = write!(out, "</{element}>");
     }
     Ok(())
 }
 
 fn write_font(out: &mut String, element: &str, font: &Font) {
-    let _ = write!(out, "<{element} typeface=\"");
+    out.push('<');
+    out.push_str(element);
+    out.push_str(" typeface=\"");
     escape(out, &font.typeface);
     out.push('"');
     if let Some(panose) = &font.panose {
@@ -423,6 +442,16 @@ fn write_color(out: &mut String, value: &color::Value) -> crate::Result<()> {
 }
 
 fn escape(out: &mut String, value: &str) {
+    // In particular, language tags and font names rarely need escaping.
+    // UTF-8 encodes the two forbidden noncharacters with an EF lead byte.
+    if value
+        .as_bytes()
+        .iter()
+        .all(|&b| b >= b' ' && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'' | 0xef))
+    {
+        out.push_str(value);
+        return;
+    }
     for character in value.chars() {
         match character {
             '&' => out.push_str("&amp;"),
@@ -444,6 +473,32 @@ mod tests {
     use super::*;
     use crate::text::body::{Properties, Run, reader};
     use crate::text::{Alignment, AutoNumber, TextSize};
+
+    #[test]
+    fn writing_paragraphs_appends_exact_markup_or_rolls_back() {
+        let mut out = String::from("prefix");
+        let mut run = Run::plain("日&\u{ffff}\t\n<");
+        run.properties.latin = Some(Font {
+            typeface: "A&B".to_owned(),
+            ..Font::default()
+        });
+        let mut paragraph = Paragraph::default();
+        paragraph.runs.push(run);
+        paragraph.runs.push(Run::plain("é"));
+        write_paragraphs(&mut out, std::slice::from_ref(&paragraph)).unwrap();
+        assert_eq!(
+            out,
+            concat!(
+                "prefix<a:p><a:r><a:rPr><a:latin typeface=\"A&amp;B\"/></a:rPr>",
+                "<a:t>日&amp;&#9;&#10;&lt;</a:t></a:r><a:r><a:rPr/><a:t>é</a:t></a:r></a:p>"
+            )
+        );
+        let before = out.clone();
+        let mut invalid = paragraph.clone();
+        invalid.runs[1].properties.fill = Some(TextFill::Gradient);
+        assert!(write_paragraphs(&mut out, &[paragraph, invalid]).is_err());
+        assert_eq!(out, before);
+    }
 
     #[test]
     fn rich_bodies_round_trip_through_the_reader() {

@@ -49,7 +49,9 @@ ods = [
     "dep:soapberry-zip",
 ]
 # OpenDocument Presentation within the slide family.
-odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
+odp = ["legacy-odp"]
+# Text export for the read-only binary presentation readers.
+legacy-odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 
 [dependencies]
 base64          = { workspace = true, optional = true }

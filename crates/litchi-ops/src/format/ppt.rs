@@ -37,6 +37,7 @@ mod animation;
 mod children;
 mod elements;
 mod layout;
+mod legacy;
 mod metadata;
 mod nav;
 mod node;
@@ -49,13 +50,13 @@ pub(crate) use children::Children;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
-pub(crate) use spec::SPEC;
 use spec::{
     CELL_CAPABILITY_PROPS, COMMENT_CAPABILITY_PROPS, EQUATION_CAPABILITY_PROPS,
     HYPERLINK_CAPABILITY_PROPS, NOTES_CAPABILITY_PROPS, PARAGRAPH_CAPABILITY_PROPS,
     PLACEHOLDER_CAPABILITY_PROPS, RUN_CAPABILITY_PROPS, SHAPE_CAPABILITY_PROPS,
     SLIDE_CAPABILITY_PROPS,
 };
+pub(crate) use spec::{SPEC, legacy_props};
 
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
@@ -1055,11 +1056,10 @@ impl Ppt {
         presentation: litchi_ppt::powerpoint95::Presentation,
         source_limits: SourceLimits,
     ) -> Result<Self> {
-        let metadata = Ok(Some(presentation.metadata().clone()).filter(Metadata::has_data));
         Ok(Self(Opened::new(PptState {
             styles: Default::default(),
             presentation: PptReader::PowerPoint95(presentation),
-            metadata,
+            metadata: Ok(None),
             source_limits,
             encrypted: false,
             owner: PptOwner::PowerPoint95,
@@ -1345,6 +1345,10 @@ impl Ppt {
     /// broken, and the native error when the streams cannot be read
     /// otherwise; empty metadata is never returned for an unreadable stream.
     pub fn metadata(&self) -> Result<Option<Metadata>> {
+        if let Some(deck) = self.powerpoint95() {
+            let metadata = deck.metadata();
+            return Ok(metadata.has_data().then(|| metadata.clone()));
+        }
         self.0.metadata.clone()
     }
 
