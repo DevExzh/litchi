@@ -971,3 +971,57 @@ fn cross_story_ids_and_named_jumps_restore_independent_counters() {
         }
     }
 }
+
+#[test]
+fn an_anonymous_note_cannot_reset_a_body_list_that_resumed_its_identity() {
+    let styles = format!(
+        r#"{DECIMAL}<text:list-style style:name="K"><text:list-level-style-number text:level="1" style:num-format="A" style:num-suffix="."/></text:list-style>"#
+    );
+    let resume = r#"text:continue-numbering="true""#;
+    let list = |style: &str, attr: &str, items: &str| {
+        format!(r#"<text:list text:style-name="{style}" {attr}>{items}</text:list>"#)
+    };
+    let item = |text: &str| format!("<text:list-item><text:p>{text}</text:p></text:list-item>");
+    for first_kind in ["endnote", "footnote"] {
+        let first = numbered_note(
+            first_kind,
+            1,
+            &format!(
+                "<text:p>Head1</text:p>{}",
+                list("L", "", &item("FirstNote"))
+            ),
+        );
+        for second_kind in ["endnote", "footnote"] {
+            for (style, attr, next) in [("L", "", 1), ("K", "", 1), ("L", resume, 3)] {
+                let second = format!(
+                    r#"<text:note text:id="n2" text:note-class="{second_kind}"><text:note-citation>2</text:note-citation><text:note-body><text:p>Head2</text:p>{}</text:note-body></text:note>"#,
+                    list(style, attr, &item("SecondNote"))
+                );
+                let main = list(
+                    "L",
+                    resume,
+                    &(item(&format!("Before{second}")) + &item("After")),
+                );
+                let tail = list("L", resume, &item("Next"));
+                let xml = numbered_source(&styles, &format!("{first}{main}{tail}"));
+                let flat = litchi_odt::flat::Document::from_bytes(xml.as_bytes()).unwrap();
+                let packed = flat.to_package().unwrap();
+                let text = flat.text().unwrap();
+                assert_eq!(text, packed.document().unwrap().text().unwrap());
+                assert!(text.contains("1. Before"), "{text}");
+                let end = format!("2. After\n{next}. Next");
+                assert!(text.ends_with(&end), "{text}");
+                for bytes in [xml.as_bytes(), packed.to_bytes().unwrap().as_slice()] {
+                    let pkg = to_docx(bytes);
+                    let text = pkg
+                        .document()
+                        .unwrap()
+                        .text_with_list_labels()
+                        .unwrap()
+                        .replace('\t', " ");
+                    assert!(text.ends_with(&end), "{text}");
+                }
+            }
+        }
+    }
+}

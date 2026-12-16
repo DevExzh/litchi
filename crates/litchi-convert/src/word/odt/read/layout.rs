@@ -63,7 +63,8 @@ pub(super) struct ListHistory<'a> {
     ids: HashMap<&'a str, usize>,
     continuation: ListContinuation,
     note_sequences: HashMap<usize, usize>,
-    anonymous: Option<usize>,
+    // (identity, number of open lists) including suspended body lists.
+    anonymous: Vec<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -333,7 +334,13 @@ impl<'a> Reader<'a, '_, '_> {
             } else if note && id.is_none() {
                 // Reuse only unnamed note sequences. An open body list
                 // may still be emitting items on the other side of a note.
-                if let Some(i) = self.lists.history.anonymous {
+                if let Some(&(i, _)) = self
+                    .lists
+                    .history
+                    .anonymous
+                    .iter()
+                    .find(|(_, users)| *users == 0)
+                {
                     self.sequences[i] = Sequence::default();
                     if let Some(&seq) = self.lists.history.note_sequences.get(&i) {
                         self.sequences[seq] = Sequence::default();
@@ -341,7 +348,8 @@ impl<'a> Reader<'a, '_, '_> {
                     i
                 } else {
                     let i = self.new_sequence()?;
-                    self.lists.history.anonymous = Some(i);
+                    self.budget.reserve(&mut self.lists.history.anonymous, 1)?;
+                    self.lists.history.anonymous.push((i, 0));
                     i
                 }
             } else {
@@ -363,11 +371,17 @@ impl<'a> Reader<'a, '_, '_> {
             (identity, sequence)
         };
         if let Some(id) = id {
-            if self.lists.history.anonymous == Some(identity) {
-                self.lists.history.anonymous = None;
-            }
+            self.lists.history.anonymous.retain(|&(i, _)| i != identity);
             self.budget
                 .insert(&mut self.lists.history.ids, id, identity)?;
+        } else if let Some((_, users)) = self
+            .lists
+            .history
+            .anonymous
+            .iter_mut()
+            .find(|(i, _)| *i == identity)
+        {
+            *users += 1;
         }
         Ok(ListPosition {
             definition: def,
@@ -375,6 +389,18 @@ impl<'a> Reader<'a, '_, '_> {
             identity,
             level,
         })
+    }
+
+    pub(super) fn finish_list(&mut self, position: ListPosition) {
+        if let Some((_, users)) = self
+            .lists
+            .history
+            .anonymous
+            .iter_mut()
+            .find(|(i, _)| *i == position.identity)
+        {
+            *users -= 1;
+        }
     }
 
     pub(super) fn item_style(&self, mut pos: ListPosition, item: Element<'a>) -> ListPosition {

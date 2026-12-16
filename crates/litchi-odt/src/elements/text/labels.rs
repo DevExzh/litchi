@@ -438,8 +438,9 @@ struct ListHistory {
     note_counters: HashMap<usize, ListCounters>,
     ids: ListIds,
     continuation: ListContinuation,
-    // Separate slots keep an open body list intact while its note is read.
-    anonymous: [Option<usize>; 2],
+    // An identity can be open in both a body list and its notes. Count
+    // open lists across suspensions, even after an implicit continuation.
+    anonymous: Vec<(usize, usize)>,
 }
 
 impl ListHistory {
@@ -451,9 +452,8 @@ impl ListHistory {
         }
     }
 
-    fn fresh(&mut self, note: bool, named: bool) -> usize {
-        let slot = &mut self.anonymous[usize::from(note)];
-        if !named && let Some(i) = *slot {
+    fn fresh(&mut self, named: bool) -> usize {
+        if !named && let Some(&(i, _)) = self.anonymous.iter().find(|(_, users)| *users == 0) {
             self.instances[i].reset(1);
             if let Some(counters) = self.note_counters.get_mut(&i) {
                 counters.reset(1);
@@ -463,9 +463,21 @@ impl ListHistory {
         let i = self.instances.len();
         self.instances.push(ListCounters::default());
         if !named {
-            *slot = Some(i);
+            self.anonymous.push((i, 0));
         }
         i
+    }
+
+    fn enter(&mut self, identity: usize) {
+        if let Some((_, users)) = self.anonymous.iter_mut().find(|(i, _)| *i == identity) {
+            *users += 1;
+        }
+    }
+
+    fn leave(&mut self, identity: usize) {
+        if let Some((_, users)) = self.anonymous.iter_mut().find(|(i, _)| *i == identity) {
+            *users -= 1;
+        }
     }
 }
 
@@ -880,6 +892,7 @@ impl<'a> Numbering<'a> {
     pub(crate) fn end(&mut self, depth: usize) {
         if let Some(a) = self.story.active.last_mut() {
             if a.depth == depth {
+                self.story.lists.leave(a.instance);
                 self.story.active.pop();
             } else if a.item.is_some_and(|(d, _, _)| d == depth) {
                 a.item = None;
@@ -967,7 +980,7 @@ impl<'a> Numbering<'a> {
                     let i = continued.unwrap_or_else(|| {
                         let named =
                             attrs.id.is_some() && story.lists.ids.len() < super::MAX_TEXT_BLOCKS;
-                        story.lists.fresh(story.in_note, named)
+                        story.lists.fresh(named)
                     });
                     story.lists.continuation.remember(style, i);
                     i
@@ -976,12 +989,10 @@ impl<'a> Numbering<'a> {
                     && story.lists.ids.len() < super::MAX_TEXT_BLOCKS
                 {
                     // An alias can promote a previously anonymous sequence.
-                    for slot in &mut story.lists.anonymous {
-                        if *slot == Some(instance) {
-                            *slot = None;
-                        }
-                    }
+                    story.lists.anonymous.retain(|&(i, _)| i != instance);
                     story.lists.ids.insert(&id, instance);
+                } else {
+                    story.lists.enter(instance);
                 }
                 let item = numbered.then(|| (depth, start(), style));
                 story.active.push(Active {
@@ -1083,7 +1094,7 @@ mod tests {
         let mut lists = ListHistory::default();
         let style = Style::default();
         for first_in_note in [true, false] {
-            let original = lists.fresh(first_in_note, true);
+            let original = lists.fresh(true);
             lists.continuation.remember(1, original);
             lists
                 .counters(original, first_in_note)
@@ -1110,15 +1121,15 @@ mod tests {
         let mut lists = ListHistory::default();
         let style = Style::default();
         for linked in [true, false] {
-            let note = lists.fresh(true, true);
+            let note = lists.fresh(true);
             lists.continuation.remember(1, note);
             let body = lists
                 .continuation
                 .resolve(1, linked, None)
-                .unwrap_or_else(|| lists.fresh(false, false));
+                .unwrap_or_else(|| lists.fresh(false));
             lists.counters(body, false).advance(&style, 1, Some(2));
             lists.continuation.remember(1, body);
-            let intervening = lists.fresh(true, false);
+            let intervening = lists.fresh(false);
             lists.continuation.remember(1, intervening);
             assert_eq!(lists.continuation.resolve(1, true, None), Some(intervening));
             let restored = lists.continuation.resolve(1, false, Some(note)).unwrap();
@@ -1164,6 +1175,24 @@ mod tests {
         ids.insert("separate", 2);
         assert_eq!(ids.lookup("list999"), Some(1));
         assert_eq!(ids.lookup("separate"), Some(2));
+    }
+
+    #[test]
+    fn only_idle_identities_are_reused_while_a_story_is_suspended() {
+        let mut lists = ListHistory::default();
+        let body = lists.fresh(false);
+        lists.enter(body);
+        lists.enter(body);
+        lists.leave(body);
+        for _ in 0..4096 {
+            let note = lists.fresh(false);
+            assert_ne!(body, note);
+            lists.enter(note);
+            lists.leave(note);
+        }
+        assert_eq!(lists.instances.len(), 2);
+        lists.leave(body);
+        assert_eq!(lists.fresh(false), body);
     }
 
     #[test]

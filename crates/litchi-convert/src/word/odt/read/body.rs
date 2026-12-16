@@ -249,10 +249,12 @@ impl<'a> Reader<'a, '_, '_> {
                         self.block_children(item, Some(numbering), blocks, main)?;
                         self.lists.header = header;
                     }
+                    self.finish_list(numbering);
                 },
                 (TEXTNS, "numbered-paragraph") => {
                     let numbering = self.list_instance(n, None, false)?;
                     self.block_children(n, Some(numbering), blocks, main)?;
+                    self.finish_list(numbering);
                 },
                 (TEXTNS, "section") if main => {
                     n.consume();
