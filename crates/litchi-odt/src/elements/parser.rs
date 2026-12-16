@@ -432,7 +432,7 @@ impl Parser {
                 Event::End(ref e) => {
                     frames.end(document_depth);
                     if cell.depth != 0 {
-                        cell.end(document_depth);
+                        cell.end(document_depth)?;
                     }
                     if let Some((numbering, _)) = &mut display {
                         numbering.end(document_depth);
@@ -649,15 +649,20 @@ struct CellProjection {
     // A logical scope has a paragraph index or hides non-paragraph content
     // such as a citation, a drawing description or indentation.
     scopes: Vec<(usize, Option<usize>)>,
+    repeats: Vec<NestedRepeat>,
+    // Document-wide limit for text synthesized from controls and repeats.
     expanded: usize,
+}
+
+struct NestedRepeat {
+    depth: usize,
+    start: usize,
+    copies: usize,
 }
 
 #[derive(Default)]
 struct CellParagraph {
     text: String,
-    // Expand spaces in paragraph order. Offsets fall between UTF-8
-    // runs and the expansion limit spans all cells in the document.
-    spaces: Vec<(usize, usize)>,
     frame_anchor: bool,
     explicit_spacing: bool,
 }
@@ -674,17 +679,13 @@ impl CellParagraph {
         Ok(())
     }
 
-    fn write(&self, cell: &mut super::element::Element, expanded: &mut usize) -> Result<()> {
-        let mut start = 0;
-        for &(at, count) in &self.spaces {
-            cell.try_append_text(&self.text[start..at], "ODT nested cell text")?;
-            if count <= super::text::MAX_TEXT_BYTES - *expanded {
-                *expanded += count;
-                cell.try_append_spaces(count, "ODT nested cell spaces")?;
-            }
-            start = at;
-        }
-        cell.try_append_text(&self.text[start..], "ODT nested cell text")
+    fn indentation_only(&self) -> bool {
+        self.frame_anchor
+            && !self.explicit_spacing
+            && self
+                .text
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
     }
 }
 
@@ -693,6 +694,7 @@ impl CellProjection {
         self.depth = depth;
         self.paragraphs.clear();
         self.scopes.clear();
+        self.repeats.clear();
     }
 
     fn current(&mut self) -> Option<&mut CellParagraph> {
@@ -724,6 +726,31 @@ impl CellProjection {
     ) -> Result<()> {
         match tag {
             "table:table" | "text:note" => self.suspend(depth, false)?,
+            "table:table-row" | "table:table-cell" => {
+                let attr = if tag == "table:table-row" {
+                    b"number-rows-repeated".as_slice()
+                } else {
+                    b"number-columns-repeated".as_slice()
+                };
+                if let Ok(Some(value)) = super::xml::namespaced_attribute(
+                    reader,
+                    e,
+                    TABLE_NAMESPACE,
+                    attr,
+                    "nested table",
+                ) && let Ok(count @ 2..=1_000_000) = value.trim().parse::<usize>()
+                {
+                    try_push(
+                        &mut self.repeats,
+                        NestedRepeat {
+                            depth,
+                            start: self.paragraphs.len(),
+                            copies: count - 1,
+                        },
+                        "ODT nested table repeats",
+                    )?;
+                }
+            },
             "text:p" | "text:h" => {
                 let mut paragraph = CellParagraph::default();
                 if let Some(prefix) = label {
@@ -737,74 +764,86 @@ impl CellProjection {
                     "ODT cell paragraph scope",
                 )?;
             },
-            _ => {
-                let Some(paragraph) = self.current() else {
-                    return Ok(());
-                };
-                match tag {
-                    "text:line-break" => {
-                        paragraph.explicit_spacing = true;
-                        paragraph.append("\n")?;
-                    },
-                    "text:tab" => {
-                        paragraph.explicit_spacing = true;
-                        paragraph.append("\t")?;
-                    },
-                    "text:s" => {
-                        if let Ok(count) = super::text::text_space_count(reader, e)
-                            && let count @ 1..=1_000_000 = count.unwrap_or(1)
-                        {
-                            try_push(
-                                &mut paragraph.spaces,
-                                (paragraph.text.len(), count),
-                                "ODT nested cell spaces",
-                            )?;
-                        }
-                    },
-                    _ => {},
+            "text:line-break" | "text:tab" => {
+                if let Some(paragraph) = self.current() {
+                    paragraph.explicit_spacing = true;
+                    paragraph.append(if tag == "text:tab" { "\t" } else { "\n" })?;
                 }
             },
+            "text:s" => {
+                if let Ok(count) = super::text::text_space_count(reader, e)
+                    && let count @ 1..=1_000_000 = count.unwrap_or(1)
+                    && count <= super::text::MAX_TEXT_BYTES - self.expanded
+                    && let Some(paragraph) = self.current()
+                {
+                    paragraph.explicit_spacing = true;
+                    paragraph
+                        .text
+                        .try_reserve(count)
+                        .map_err(|source| Error::Allocation {
+                            resource: "ODT cell spaces",
+                            source,
+                        })?;
+                    paragraph.text.extend(std::iter::repeat_n(' ', count));
+                    self.expanded += count;
+                }
+            },
+            _ => {},
         }
         Ok(())
     }
 
-    fn end(&mut self, depth: usize) {
+    fn end(&mut self, depth: usize) -> Result<()> {
         if self.scopes.last().is_some_and(|&(d, _)| d == depth) {
             self.scopes.pop();
         }
+        // Finish the innermost repetition first so a repeated row includes
+        // all copies of its cells, without copying their element trees.
+        if let Some(repeat) = self.repeats.pop_if(|r| r.depth == depth)
+            && let Some(mut group) = self.take_paragraphs(repeat.start)?
+        {
+            let len = group.text.len();
+            let extra = len.saturating_add(1).saturating_mul(repeat.copies);
+            if extra <= super::text::MAX_TEXT_BYTES - self.expanded {
+                group
+                    .text
+                    .try_reserve(extra)
+                    .map_err(|source| Error::Allocation {
+                        resource: "ODT nested table text",
+                        source,
+                    })?;
+                for _ in 0..repeat.copies {
+                    group.text.push('\n');
+                    group.text.extend_from_within(..len);
+                }
+                self.expanded += extra;
+            }
+            self.paragraphs.push(group);
+        }
+        Ok(())
+    }
+
+    fn take_paragraphs(&mut self, start: usize) -> Result<Option<CellParagraph>> {
+        let mut paragraphs = self
+            .paragraphs
+            .drain(start..)
+            .filter(|p| !p.indentation_only());
+        let Some(mut first) = paragraphs.next() else {
+            return Ok(None);
+        };
+        first.frame_anchor = false;
+        for paragraph in paragraphs {
+            first.append("\n")?;
+            first.append(&paragraph.text)?;
+        }
+        Ok(Some(first))
     }
 
     fn finish(&mut self, element: &mut super::element::Element) -> Result<()> {
         self.depth = 0;
         element.flattened_cell = true;
-        // Most table cells are one paragraph. Move its existing buffer
-        // directly into the projection, including an empty paragraph.
-        if let [paragraph] = self.paragraphs.as_mut_slice()
-            && paragraph.spaces.is_empty()
-            && !paragraph.frame_anchor
-        {
-            element.set_text_owned(std::mem::take(&mut paragraph.text));
-            return Ok(());
-        }
-        let mut first = true;
-        for paragraph in &self.paragraphs {
-            // Only XML indentation can disappear with a frame anchor.
-            // Text controls and nonbreaking spaces occupy their own line.
-            if paragraph.frame_anchor
-                && !paragraph.explicit_spacing
-                && paragraph.spaces.is_empty()
-                && paragraph
-                    .text
-                    .bytes()
-                    .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
-            {
-                continue;
-            }
-            if !first {
-                element.try_append_text("\n", "ODT cell paragraph break")?;
-            }
-            first = false;
-            paragraph.write(element, &mut self.expanded)?;
+        if let Some(paragraph) = self.take_paragraphs(0)? {
+            element.set_text_owned(paragraph.text);
         }
         Ok(())
     }

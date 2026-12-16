@@ -1906,3 +1906,24 @@ fn odt_cell_text_protects_both_edges_from_gfm_trimming() {
         }
     }
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn repeated_nested_cells_stay_between_the_host_paragraphs() {
+    let inner = r#"<table:table><table:table-column table:number-columns-repeated="3"/><table:table-rows>
+        <table:table-row table:number-rows-repeated="2">
+        <table:table-cell table:number-columns-repeated="2"><text:p>A<text:s/>B</text:p></table:table-cell>
+        <table:table-cell><text:p>Tail</text:p></table:table-cell>
+        </table:table-row></table:table-rows></table:table>"#;
+    let md = nested_cell_markdown(
+        inner,
+        "<text:p>Before</text:p>",
+        "<text:p>After</text:p>",
+        1,
+        false,
+    );
+    assert_eq!(
+        md,
+        "| Before<br>A B<br>A B<br>Tail<br>A B<br>A B<br>Tail<br>After |\n|----------|\n\n\n"
+    );
+}
