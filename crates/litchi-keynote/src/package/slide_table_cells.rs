@@ -152,7 +152,7 @@ fn table_storage<'a>(
     let mut routes = TileRoutes::default();
     let (projection, report) =
         storage::decode_table_model_with_data_store_and_visitor(payload, options, &mut routes)
-            .map_err(|_| core::Error::Codec)?;
+            .map_err(core::storage_failure)?;
     budget.storage_codec_report(report)?;
 
     let model = projection.model();
@@ -160,7 +160,7 @@ fn table_storage<'a>(
     let tile_options = budget.storage_codec_options(package)?;
     let (tile_storage, tile_report) =
         storage::decode_tile_storage_with_report(data_store.tiles(), tile_options)
-            .map_err(|_| core::Error::Codec)?;
+            .map_err(core::storage_failure)?;
     budget.storage_codec_report(tile_report)?;
     // The shared iterator requires a nonzero stride even for zero tiles.
     // No coordinates are resolved in that case. Never infer a stride for
@@ -625,6 +625,12 @@ fn check_materialized_cell_limit(observed: usize) -> Result<(), Error> {
 
 impl SidecarReadBudget for ReadBudget<'_> {
     type Error = Error;
+
+    fn segments(
+        &mut self,
+    ) -> Option<&mut table_data_list::shared::SegmentCache<sidecars::SidecarValue>> {
+        Some(&mut self.decoded.segments)
+    }
 
     fn list_options(
         &mut self,
@@ -1498,7 +1504,7 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
         );
         let (snapshot, report) =
             annotation_author_codec::decode_annotation_author_with_report(payload, options)
-                .map_err(|_| Error::InvalidSource)?;
+                .map_err(map_author_decode_error)?;
         self.budget
             .budget
             .input(report.source_bytes())
@@ -1851,6 +1857,7 @@ pub(super) fn presentation_tables(
         return Ok(HashMap::new());
     }
     let mut budget = ReadBudget::new(package).map_err(projection_error)?;
+    budget.budget.for_tables(routes.len());
     budget
         .budget
         .references(semantic.references)
@@ -1920,15 +1927,23 @@ pub(super) fn projection_error(error: Error) -> super::ReadError {
             amount,
         },
         Error::Limit {
+            kind: LimitKind::References,
+            observed,
+            maximum,
+        } => ReadError::SemanticLimit {
+            kind: super::SemanticLimitKind::References,
+            observed: usize::try_from(observed).unwrap_or(usize::MAX),
+            maximum: usize::try_from(maximum).unwrap_or(usize::MAX),
+            path: SemanticPath::Show,
+        },
+        Error::Limit {
             kind,
             observed,
             maximum,
         } => ReadError::PayloadLimit {
             kind: match kind {
                 LimitKind::WireNesting => PayloadLimitKind::Nesting,
-                LimitKind::WireFields | LimitKind::PayloadItems | LimitKind::References => {
-                    PayloadLimitKind::Fields
-                },
+                LimitKind::WireFields | LimitKind::PayloadItems => PayloadLimitKind::Fields,
                 LimitKind::WireWork => PayloadLimitKind::Work,
                 _ => PayloadLimitKind::Bytes,
             },
@@ -2097,20 +2112,187 @@ fn map_common_wire_error(error: litchi_iwa_common::Error) -> Error {
 
 fn map_sidecar_issue(issue: SidecarIssue) -> Error {
     match issue {
+        SidecarIssue::StorageDecode { error, .. } => map_storage_error(error),
+        SidecarIssue::CommentDecode(error) => map_comment_decode_error(error),
+        SidecarIssue::FormulaDecode(error) => map_formula_decode_error(error),
+        SidecarIssue::Coordinator(issue) => map_coordinator_issue(issue),
         SidecarIssue::Allocation { amount, .. } => Error::Allocation { amount },
-        SidecarIssue::Coordinator(_)
-        | SidecarIssue::StorageDecode { .. }
-        | SidecarIssue::CommentDecode(_)
-        | SidecarIssue::FormulaDecode(_)
-        | SidecarIssue::InvalidEntry { .. }
+        SidecarIssue::InvalidEntry { .. }
         | SidecarIssue::ZeroReference { .. }
         | SidecarIssue::MissingPayload { .. }
         | SidecarIssue::DuplicatePayload { .. }
         | SidecarIssue::DuplicateKey { .. }
         | SidecarIssue::DuplicateSegmentReference { .. }
         | SidecarIssue::DuplicateList { .. }
+        | SidecarIssue::ZeroUuid
         | SidecarIssue::InvalidReplies => Error::InvalidSource,
-        _ => Error::InvalidSource,
+    }
+}
+
+fn map_coordinator_issue(issue: table_data_list::CoordinatorIssue) -> Error {
+    use table_data_list::CoordinatorIssue;
+    match issue {
+        CoordinatorIssue::EntryLimit { observed, maximum } => Error::Limit {
+            kind: LimitKind::PayloadItems,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        CoordinatorIssue::Allocation { amount, .. } => Error::Allocation { amount },
+        CoordinatorIssue::MissingRoot { .. }
+        | CoordinatorIssue::DuplicateRoot { .. }
+        | CoordinatorIssue::MissingSegment { .. }
+        | CoordinatorIssue::MissingSegmentPayload { .. }
+        | CoordinatorIssue::DuplicateSegmentPayload { .. }
+        | CoordinatorIssue::WrongSegmentType { .. }
+        | CoordinatorIssue::KeyRangeOverflow { .. }
+        | CoordinatorIssue::MissingKeyRange { .. }
+        | CoordinatorIssue::EntryOutsideKeyRange { .. }
+        | CoordinatorIssue::DuplicateEntryKey { .. } => Error::InvalidSource,
+    }
+}
+
+fn map_comment_decode_error(error: comment_storage_codec::DecodeError) -> Error {
+    use comment_storage_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::InputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::OutputBytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::OutputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::References { observed, maximum })
+        | Some(DecodeLimit::Replies { observed, maximum })
+        | Some(DecodeLimit::ReferenceBytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::References,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => Error::Limit {
+            kind: LimitKind::PayloadItems,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireFields,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Work { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireNesting,
+            observed: u64::from(observed),
+            maximum: u64::from(maximum),
+        },
+        Some(DecodeLimit::Allocations { observed, maximum })
+        | Some(DecodeLimit::Scratch { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Retained { observed, maximum }) => Error::Limit {
+            kind: LimitKind::Retained,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(_) | None => Error::InvalidSource,
+    }
+}
+
+fn map_formula_decode_error(error: numbers_formula_codec::DecodeError) -> Error {
+    use numbers_formula_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::InputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireFields,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Work { observed, maximum })
+        | Some(DecodeLimit::Nodes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Owners { observed, maximum }) => Error::Limit {
+            // The Pages compatibility reader exposes resolved owner entries
+            // through its existing payload-reference dimension.
+            kind: LimitKind::References,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireNesting,
+            observed: u64::from(observed),
+            maximum: u64::from(maximum),
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => Error::Limit {
+            kind: LimitKind::OutputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Allocation { requested }) => Error::Allocation { amount: requested },
+        None => Error::InvalidSource,
+    }
+}
+
+fn map_author_decode_error(error: annotation_author_codec::DecodeError) -> Error {
+    use annotation_author_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::InputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::OutputBytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::OutputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireFields,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Work { observed, maximum })
+        | Some(DecodeLimit::Allocations { observed, maximum })
+        | Some(DecodeLimit::Scratch { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireNesting,
+            observed: u64::from(observed),
+            maximum: u64::from(maximum),
+        },
+        Some(DecodeLimit::References { observed, maximum }) => Error::Limit {
+            kind: LimitKind::References,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => Error::Limit {
+            kind: LimitKind::PayloadItems,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Retained { observed, maximum }) => Error::Limit {
+            kind: LimitKind::Retained,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(_) | None => Error::InvalidSource,
     }
 }
 
@@ -2144,7 +2326,8 @@ mod tests {
         ));
         assert!(matches!(
             projection_error(limit_error(LimitKind::References, 9, 8)),
-            ReadError::PayloadLimit {
+            ReadError::SemanticLimit {
+                kind: crate::SemanticLimitKind::References,
                 observed: 9,
                 maximum: 8,
                 ..

@@ -144,6 +144,91 @@ pub(crate) enum Error {
     Verification,
 }
 
+fn codec_limit(kind: LimitKind, observed: usize, maximum: usize) -> Error {
+    Error::Limit {
+        kind,
+        observed: observed as u64,
+        maximum: maximum as u64,
+    }
+}
+pub(super) fn storage_failure(error: storage_codec::DecodeError) -> Error {
+    use storage_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => {
+            codec_limit(LimitKind::InputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::References { observed, maximum }) => {
+            codec_limit(LimitKind::References, observed, maximum)
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => {
+            codec_limit(LimitKind::OutputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => {
+            codec_limit(LimitKind::WireFields, observed, maximum)
+        },
+        Some(DecodeLimit::Work { observed, maximum }) => {
+            codec_limit(LimitKind::WireWork, observed, maximum)
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => {
+            codec_limit(LimitKind::WireNesting, observed as usize, maximum as usize)
+        },
+        Some(DecodeLimit::Allocation { requested }) => Error::Allocation(requested),
+        Some(DecodeLimit::Retained { observed, maximum }) => {
+            codec_limit(LimitKind::Retained, observed, maximum)
+        },
+        _ => Error::Codec,
+    }
+}
+fn model_failure(error: table_model_discovery_codec::DecodeError) -> Error {
+    use table_model_discovery_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => {
+            codec_limit(LimitKind::InputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => {
+            codec_limit(LimitKind::WireFields, observed, maximum)
+        },
+        Some(DecodeLimit::Work { observed, maximum }) => {
+            codec_limit(LimitKind::WireWork, observed, maximum)
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => {
+            codec_limit(LimitKind::OutputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Output { observed, maximum }) => {
+            codec_limit(LimitKind::OutputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Allocations { observed, maximum }) => {
+            codec_limit(LimitKind::Allocations, observed, maximum)
+        },
+        Some(DecodeLimit::Retained { observed, maximum }) => {
+            codec_limit(LimitKind::Retained, observed, maximum)
+        },
+        Some(DecodeLimit::Scratch { observed, maximum }) => {
+            codec_limit(LimitKind::Scratch, observed, maximum)
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => {
+            codec_limit(LimitKind::WireNesting, observed as usize, maximum as usize)
+        },
+        _ => Error::Codec,
+    }
+}
+fn info_failure(error: table_info_codec::DecodeError) -> Error {
+    use table_info_codec::WireResourceLimit;
+    match error.wire_resource_limit() {
+        Some(WireResourceLimit::Bytes { observed, maximum }) => codec_limit(
+            LimitKind::InputBytes,
+            observed.unwrap_or(usize::MAX),
+            maximum.unwrap_or(0),
+        ),
+        Some(WireResourceLimit::Nesting { observed, maximum }) => codec_limit(
+            LimitKind::WireNesting,
+            observed.unwrap_or(u32::MAX) as usize,
+            maximum.unwrap_or(0) as usize,
+        ),
+        _ => Error::Codec,
+    }
+}
+
 pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 /// One source/candidate operation ledger.  The name owner carries this value
@@ -284,6 +369,17 @@ impl Budget {
             self.max_output,
             LimitKind::OutputBytes,
         )
+    }
+
+    // The focused proof has a one-table allowance. Full presentations
+    // retain that per-message ceiling in residual(), with a separate
+    // hard aggregate bound for all the models and sidecars combined.
+    pub(super) fn for_tables(&mut self, count: usize) {
+        let per_table = self.max_fields;
+        self.max_fields = per_table
+            .saturating_mul(count.max(1))
+            .min(WireLimits::MAX_FIELDS);
+        self.max_work = self.max_work.saturating_mul(self.max_fields / per_table);
     }
 
     pub(crate) fn fields(&mut self, amount: usize) -> Result<()> {
@@ -1335,8 +1431,8 @@ fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<b
     }
     // The only references decoded in this envelope are the tile routes.
     let options = budget.storage_codec_options(package)?;
-    let (_, report) = storage_codec::decode_tile_storage_with_report(nested, options)
-        .map_err(|_| Error::Codec)?;
+    let (_, report) =
+        storage_codec::decode_tile_storage_with_report(nested, options).map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     Ok(report.references() == 0)
 }
@@ -1422,7 +1518,7 @@ pub(super) fn rooted_tables<'a>(
         let options = budget.model_codec_options(package, model_payload)?;
         let (model, report) =
             table_model_discovery_codec::decode_table_model_with_report(model_payload, options)
-                .map_err(|_| Error::Codec)?;
+                .map_err(model_failure)?;
         budget.codec_report(report)?;
         budget.allocations(1)?;
         budget.retained(size_of::<u64>())?;
@@ -1892,7 +1988,7 @@ pub(crate) fn admit_physical_table(
         model_options,
         &mut collector,
     )
-    .map_err(|_| Error::Codec)?;
+    .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     let model = model_and_store.model();
     let store = model_and_store.data_store();
@@ -1921,7 +2017,7 @@ pub(crate) fn admit_physical_table(
     let row_storage_options = budget.storage_codec_options(package)?;
     let (row_storage, row_storage_report) =
         storage_codec::decode_header_storage_with_report(store.row_headers(), row_storage_options)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(row_storage_report)?;
     if row_storage.bucket_hash_function() == 0 {
         return Err(Error::InvalidSource);
@@ -3648,7 +3744,7 @@ fn decode_tile_storage(
 ) -> Result<(u32, Option<bool>)> {
     let options = budget.storage_codec_options(package)?;
     let (snapshot, report) = storage_codec::decode_tile_storage_with_report(payload, options)
-        .map_err(|_| Error::Codec)?;
+        .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     Ok((
         snapshot.tile_size().ok_or(Error::InvalidSource)?,
@@ -3699,7 +3795,7 @@ fn validate_tile_storage(
         let options = budget.storage_codec_options(package)?;
         let (tile, report) =
             storage_codec::decode_tile_with_visitor(tile_payload, options, &mut rows)
-                .map_err(|_| Error::Codec)?;
+                .map_err(storage_failure)?;
         budget.storage_codec_report(report)?;
         if tile.max_column() >= target.columns
             || tile.max_row() >= target.rows
@@ -3772,7 +3868,7 @@ fn validate_row_headers(
             options,
             &mut headers,
         )
-        .map_err(|_| Error::Codec)?;
+        .map_err(storage_failure)?;
         budget.storage_codec_report(report)?;
         if bucket.bucket_hash_function() != expected_hash {
             return Err(Error::InvalidSource);
@@ -3815,7 +3911,7 @@ fn validate_column_headers(
     let options = budget.storage_codec_options(package)?;
     let (bucket, report) =
         storage_codec::decode_header_storage_bucket_with_visitor(payload, options, &mut headers)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     if bucket.bucket_hash_function() == 0 {
         return Err(Error::InvalidSource);
@@ -4125,7 +4221,7 @@ fn validate_mutable_root_aliases(
                         options,
                         &mut collector,
                     )
-                    .map_err(|_| Error::Codec)?;
+                    .map_err(storage_failure)?;
                 budget.storage_codec_report(report)?;
                 let store = projection.data_store();
                 let optional_alias = [
@@ -4720,7 +4816,7 @@ fn validate_data_list_state(
     let mut collector = PhysicalListPresenceCollector::default();
     let (snapshot, report) =
         storage_codec::decode_table_data_list_with_visitor(payload, options, &mut collector)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     if snapshot.list_type() != expected_list_type || collector.has_segments {
         return Err(Error::UnsupportedDependency);
@@ -5063,7 +5159,7 @@ fn validate_comment_storage(
     let mut collector = PhysicalCommentStorageCollector::new();
     let (snapshot, report) =
         storage_codec::decode_table_data_list_with_visitor(payload, options, &mut collector)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     // TST's comment-storage root is list type 10. It is intentionally kept
     // opaque during row movement; BNC cell references travel with their raw
@@ -6479,7 +6575,7 @@ fn decode_info(
         },
         SlideMetadata::EditTarget => table_info_codec::decode_table_info(payload, options),
     }
-    .map_err(|_| Error::Codec)?;
+    .map_err(info_failure)?;
     let view = WireView::parse(payload, limits).map_err(|_| Error::Wire)?;
     // The table-info codec validates the selected parent but only
     // projects the model identifier. Check locality on the model edge too.
@@ -6507,7 +6603,7 @@ fn validate_model_payload(
     let options = budget.model_codec_options(package, payload)?;
     let (snapshot, report) =
         table_model_discovery_codec::decode_table_model_with_report(payload, options)
-            .map_err(|_| Error::Codec)?;
+            .map_err(model_failure)?;
     budget.codec_report(report)?;
     Ok((snapshot.rows(), snapshot.columns()))
 }
@@ -6674,14 +6770,14 @@ fn validate_model_storage<'a>(
     let model_options = budget.storage_codec_options(package)?;
     let (model, model_report) =
         table_dimension_codec::decode_table_model_with_report(payload, model_options)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(model_report)?;
     let store_options = budget.storage_codec_options(package)?;
     let (store, store_report) = table_dimension_codec::decode_data_store_with_report(
         model.base_data_store(),
         store_options,
     )
-    .map_err(|_| Error::Codec)?;
+    .map_err(storage_failure)?;
     budget.storage_codec_report(store_report)?;
 
     let row_limits = budget.residual(package)?;
@@ -6711,7 +6807,7 @@ fn validate_model_storage<'a>(
         row_options,
         &mut rows,
     )
-    .map_err(|_| Error::Codec)?;
+    .map_err(storage_failure)?;
     budget.storage_codec_report(row_report)?;
     if rows.identifiers.is_empty() || rows.identifiers.len() != row_reference_count {
         return Err(Error::UnsupportedDependency);
@@ -6745,7 +6841,14 @@ fn validate_model_storage<'a>(
                 return Err(Error::UnsupportedDependency);
             }
         } else {
-            ensure_unique_identity(package, identifier, budget)?;
+            if usage == SlideMetadata::EditTarget {
+                ensure_unique_identity(package, identifier, budget)?;
+            } else {
+                // The package index already proved uniqueness. Charge the
+                // indexed lookup rather than a full census for each model.
+                budget.work(1)?;
+                budget.payload_objects(1)?;
+            }
             let object = object_at(package, &location)?;
             if object.messages.len() != object.archive_info.message_infos.len() {
                 return Err(Error::InvalidSource);
