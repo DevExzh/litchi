@@ -24,7 +24,7 @@ pub(super) struct Table {
     comments: HashMap<(usize, usize), Comment>,
     dynamic_dimensions: bool,
     pub(super) decimal_keys: Option<Vec<(At, litchi_numbers_wire::cell_value::FormattedDecimal)>>,
-    pub(super) decimals: Vec<(At, crate::table::Decimal)>,
+    pub(super) decimals: crate::table::DecimalCells,
 }
 
 impl Table {
@@ -34,7 +34,7 @@ impl Table {
             model: TableBuilder::new(name, Dimensions::new(0, 0)),
             comments: HashMap::new(),
             decimal_keys: None,
-            decimals: Vec::new(),
+            decimals: Default::default(),
             dynamic_dimensions: true,
         }
     }
@@ -51,7 +51,7 @@ impl Table {
             model: TableBuilder::new(name, dimensions),
             comments: HashMap::new(),
             decimal_keys: None,
-            decimals: Vec::new(),
+            decimals: Default::default(),
             dynamic_dimensions: false,
         })
     }

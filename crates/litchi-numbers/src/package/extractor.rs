@@ -65,7 +65,8 @@ use std::fmt::Write as _;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-type CompactTable<T> = Box<[(u32, T)]>;
+type CompactTable<T> = shared_table_data_list::shared::Entries<T>;
+type Segments<T> = RefCell<shared_table_data_list::shared::SegmentCache<T>>;
 type StringTable = CompactTable<String>;
 type DecimalFormats = CompactTable<Option<crate::table::DecimalStyle>>;
 type FormulaTable = CompactTable<FormulaArchiveBytes>;
@@ -1269,10 +1270,12 @@ where
                 "Numbers {:?} table {} repeats entry key {key}",
                 self.list_type, self.root_object_id
             )),
-            CoordinatorIssue::EntryLimit { observed, maximum } => Error::InvalidFormat(format!(
-                "Numbers {:?} table {} exceeds entry limit: observed {observed}, maximum {maximum}",
-                self.list_type, self.root_object_id
-            )),
+            CoordinatorIssue::EntryLimit { observed, maximum } => Error::SemanticLimit {
+                kind: SemanticLimitKind::Objects,
+                observed,
+                maximum,
+                path: SemanticPath::StructuredTables,
+            },
             CoordinatorIssue::Allocation { target, amount } => {
                 let resource = match target {
                     AllocationTarget::Keys => "Numbers table-list entry keys",
@@ -1826,14 +1829,11 @@ fn compact_table_vec<T>(mut compacted: Vec<(u32, T)>) -> Result<CompactTable<T>>
             "Numbers table sidecar contains duplicate keys".to_owned(),
         ));
     }
-    Ok(compacted.into_boxed_slice())
+    Ok(compacted.into())
 }
 
-fn compact_table_get<T>(table: &[(u32, T)], key: u32) -> Option<&T> {
-    table
-        .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
-        .ok()
-        .map(|index| &table[index].1)
+fn compact_table_get<T>(table: &CompactTable<T>, key: u32) -> Option<&T> {
+    table.get(key)
 }
 
 fn nonzero_reference_id(identifier: u64) -> Option<u64> {
@@ -1884,7 +1884,7 @@ fn try_clone_comment(comment: &Comment) -> Result<Comment> {
 }
 
 fn retained_table_text(
-    table: &[(u32, String)],
+    table: &StringTable,
     identifier: u32,
     budget: &mut ProjectionBudget,
 ) -> Result<Option<String>> {
@@ -2025,20 +2025,16 @@ struct ProjectedTableModel<'source> {
 
 /// Successful decodes belong to one immutable source. A materialized cell
 /// still pays for its own value, text and comment copies in parse_tile_row.
-struct ReadCache<T>(RefCell<HashMap<u64, Arc<T>>>);
+struct ReadCache<T>(RefCell<HashMap<u64, Arc<T>>>, RefCell<Vec<u64>>);
 
 impl<T> Default for ReadCache<T> {
     fn default() -> Self {
-        Self(RefCell::new(HashMap::new()))
+        Self(RefCell::new(HashMap::new()), RefCell::new(Vec::new()))
     }
 }
 
 impl<T> ReadCache<T> {
     fn get(&self, native: bool, id: u64, decode: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
-        // Compatibility candidates have independent, rollback-capable budgets.
-        if !native {
-            return decode().map(Arc::new);
-        }
         if let Some(value) = self.0.borrow().get(&id) {
             return Ok(Arc::clone(value));
         }
@@ -2047,8 +2043,29 @@ impl<T> ReadCache<T> {
         values
             .try_reserve(1)
             .map_err(|_| allocation_error("Numbers shared tables", 1))?;
+        if !native {
+            let mut pending = self.1.borrow_mut();
+            pending
+                .try_reserve(1)
+                .map_err(|_| allocation_error("Numbers candidate sidecars", 1))?;
+            pending.push(id);
+        }
         values.insert(id, Arc::clone(&value));
         Ok(value)
+    }
+
+    // Keep committed entries on either outcome. Only the new reservations
+    // belong to this compatibility candidate's transactional text ledger.
+    fn finish(&self, committed: bool) {
+        let mut pending = self.1.borrow_mut();
+        if !committed {
+            let mut values = self.0.borrow_mut();
+            for key in pending.drain(..) {
+                values.remove(&key);
+            }
+        } else {
+            pending.clear();
+        }
     }
 }
 
@@ -2100,6 +2117,13 @@ pub(super) struct TableDataExtractor<'a> {
     format_budget: RefCell<ProjectionBudget>,
     messages: litchi_iwa_core::archive::MessageIndex<'a>,
     formats: ReadCache<DecimalFormats>,
+    previous_decimals: RefCell<crate::table::DecimalCells>,
+    format_segments: Segments<Option<crate::table::DecimalStyle>>,
+    string_segments: Segments<String>,
+    formula_segments: Segments<FormulaArchiveBytes>,
+    rich_segments: Segments<Arc<String>>,
+    comment_segments: Segments<Arc<Comment>>,
+
     verified_roots: RefCell<HashMap<(u64, usize), i32>>,
     strings: ReadCache<StringTable>,
     formulas: ReadCache<FormulaTable>,
@@ -2158,6 +2182,13 @@ impl<'a> TableDataExtractor<'a> {
             format_budget: RefCell::new(ProjectionBudget::new(limits)),
             messages: Default::default(),
             formats: ReadCache::default(),
+            previous_decimals: Default::default(),
+            format_segments: Default::default(),
+            string_segments: Default::default(),
+            formula_segments: Default::default(),
+            rich_segments: Default::default(),
+            comment_segments: Default::default(),
+
             verified_roots: Default::default(),
             strings: ReadCache::default(),
             formulas: ReadCache::default(),
@@ -2227,6 +2258,16 @@ impl<'a> TableDataExtractor<'a> {
     ) -> Result<Vec<crate::Table>> {
         let max_tables = max_tables.min(self.max_tables);
         let mut tables = Vec::new();
+        // Canonical models are authoritative. Reserve only the slots
+        // proven by the index, leaving speculative legacy candidates lazy.
+        let canonical = self
+            .object_index
+            .iter_entries_by_type(TABLE_MODEL_MESSAGE_TYPE)
+            .len()
+            .min(max_tables);
+        tables
+            .try_reserve_exact(canonical)
+            .map_err(|_| allocation_error("Numbers semantic table results", canonical))?;
         self.for_each_table(max_tables, |table| {
             let next_count = checked_next_table_count(tables.len(), max_tables)?;
             tables
@@ -2244,7 +2285,6 @@ impl<'a> TableDataExtractor<'a> {
         mut visit: impl FnMut(Table) -> Result<()>,
     ) -> Result<()> {
         let max_tables = max_tables.min(self.max_tables);
-        let mut seen_objects = HashSet::new();
         let mut table_count = 0usize;
 
         // Real packages index TableModelArchive as 6001. Older generated
@@ -2253,18 +2293,8 @@ impl<'a> TableDataExtractor<'a> {
         // a genuine TableInfoArchive is ignored rather than mis-decoded.
         for message_type in [TABLE_MODEL_MESSAGE_TYPE, 6_000] {
             for entry in self.object_index.iter_entries_by_type(message_type) {
-                if seen_objects.contains(&entry.id()) {
-                    continue;
-                }
-                let next_seen = seen_objects.len().checked_add(1).ok_or_else(|| {
-                    Error::InvalidFormat(
-                        "Numbers structured table identity count overflows host usize".to_owned(),
-                    )
-                })?;
-                seen_objects.try_reserve(1).map_err(|_error| {
-                    allocation_error("Numbers structured table identities", next_seen)
-                })?;
-                seen_objects.insert(entry.id());
+                // The package index publishes a single primary type per
+                // coalesced identifier. These two ranges are disjoint.
                 // Candidate admission is deliberately checked before protobuf
                 // decoding. Once the caller-selected table budget is full, a
                 // later malformed canonical candidate cannot force another
@@ -2648,7 +2678,7 @@ impl<'a> TableDataExtractor<'a> {
         &self,
         id: u64,
         keys: Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>,
-    ) -> Result<Vec<(crate::At, crate::table::Decimal)>> {
+    ) -> Result<crate::table::DecimalCells> {
         let formats = self.format_list(id)?;
         let mut decimals = Vec::new();
         decimals
@@ -2675,7 +2705,15 @@ impl<'a> TableDataExtractor<'a> {
                 ));
             }
         }
-        Ok(decimals)
+        // Adjacent tables can project the same cells from shared lists.
+        // Compare the exact digits, coordinates and styles after charging
+        // each cell. This keeps only one extra immutable slice per read.
+        decimals.sort_unstable_by_key(|entry| entry.0);
+        let mut previous = self.previous_decimals.borrow_mut();
+        if previous.as_ref() != decimals.as_slice() {
+            *previous = decimals.into();
+        }
+        Ok(Arc::clone(&previous))
     }
 
     fn format_list(&self, id: u64) -> Result<Arc<DecimalFormats>> {
@@ -2736,8 +2774,9 @@ impl<'a> TableDataExtractor<'a> {
             }
             Ok(style)
         };
-        self.formats.get(self.document_projection, id, || {
+        self.formats.get(true, id, || {
             self.load_table_data_list_entries(
+                &self.format_segments,
                 id,
                 tst::table_data_list::ListType::Format,
                 &mut self.format_budget.borrow_mut(),
@@ -2870,6 +2909,30 @@ impl<'a> TableDataExtractor<'a> {
             Ok(table)
         })();
 
+        if !self.document_projection {
+            let published = result.is_ok();
+            self.strings.finish(published);
+            self.formulas.finish(published);
+            self.errors.finish(published);
+            self.rich_text.finish(published);
+            self.comments.finish(published);
+            self.formula_maps.finish(published);
+            self.rich_payloads.finish(published);
+            self.storage.finish(published);
+            self.comment_storage.finish(published);
+        }
+        self.string_segments
+            .borrow_mut()
+            .finish_table(result.is_ok());
+        self.formula_segments
+            .borrow_mut()
+            .finish_table(result.is_ok());
+        self.rich_segments.borrow_mut().finish_table(result.is_ok());
+        self.comment_segments
+            .borrow_mut()
+            .finish_table(result.is_ok());
+        // The independent format allowance is monotonic across candidates.
+        self.format_segments.borrow_mut().finish_table(true);
         self.projection_budget
             .borrow_mut()
             .commit_attempt(projection_budget, result.is_ok());
@@ -2935,7 +2998,7 @@ impl<'a> TableDataExtractor<'a> {
         // reference as identifier zero.  Zero is a valid generated default,
         // not an object lookup; retain an empty sidecar for that route.
         if object_id == 0 {
-            return Ok(Box::default());
+            return Ok(Default::default());
         }
         let mut converter =
             |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<'_>,
@@ -2951,6 +3014,7 @@ impl<'a> TableDataExtractor<'a> {
                 Ok(retained)
             };
         self.load_table_data_list_entries(
+            &self.string_segments,
             object_id,
             tst::table_data_list::ListType::String,
             budget,
@@ -2964,7 +3028,7 @@ impl<'a> TableDataExtractor<'a> {
         budget: &mut ProjectionBudget,
     ) -> Result<FormulaTable> {
         if object_id == 0 {
-            return Ok(Box::default());
+            return Ok(Default::default());
         }
         let mut converter =
             |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<'_>,
@@ -2975,6 +3039,7 @@ impl<'a> TableDataExtractor<'a> {
                 FormulaArchiveBytes::from_wire(value, budget)
             };
         self.load_table_data_list_entries(
+            &self.formula_segments,
             object_id,
             tst::table_data_list::ListType::Formula,
             budget,
@@ -3003,6 +3068,7 @@ impl<'a> TableDataExtractor<'a> {
                 Ok(retained)
             };
         self.load_table_data_list_entries(
+            &self.string_segments,
             object_id,
             tst::table_data_list::ListType::FormulaError,
             budget,
@@ -3072,6 +3138,7 @@ impl<'a> TableDataExtractor<'a> {
                     })
             };
         self.load_table_data_list_entries(
+            &self.rich_segments,
             object_id,
             tst::table_data_list::ListType::RichTextPayload,
             budget,
@@ -3252,6 +3319,7 @@ impl<'a> TableDataExtractor<'a> {
                     })
             };
         self.load_table_data_list_entries(
+            &self.comment_segments,
             object_id,
             tst::table_data_list::ListType::CommentStorage,
             budget,
@@ -3261,6 +3329,7 @@ impl<'a> TableDataExtractor<'a> {
 
     fn load_table_data_list_entries<T, C>(
         &self,
+        cache: &Segments<T>,
         object_id: u64,
         list_type: tst::table_data_list::ListType,
         budget: &mut ProjectionBudget,
@@ -3281,8 +3350,7 @@ impl<'a> TableDataExtractor<'a> {
         let mut verified = self.verified_roots.borrow_mut();
         let mut decoder = TableDataListDecoder {
             position: 0,
-            verified: (self.document_projection && resolved.messages.len() > 1)
-                .then_some(&mut *verified),
+            verified: (resolved.messages.len() > 1).then_some(&mut *verified),
             converter,
             budget,
             expected_type: expected,
@@ -3290,7 +3358,7 @@ impl<'a> TableDataExtractor<'a> {
             root_object_id: object_id,
             value: PhantomData,
         };
-        let values = shared_table_data_list::read_list(
+        let values = shared_table_data_list::shared::read_list(
             object_id,
             expected,
             borrowed_table_data_list_messages(self.candidates(
@@ -3301,7 +3369,7 @@ impl<'a> TableDataExtractor<'a> {
                     shared_table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND,
                 ],
             )?),
-            |segment_id| {
+            |segment_id, _| {
                 let segment = self.object_index.resolve_ref_id(self.bundle, segment_id)?;
                 segment
                     .map(|resolved| {
@@ -3316,8 +3384,9 @@ impl<'a> TableDataExtractor<'a> {
             },
             &mut decoder,
             shared_table_data_list::ListReadPolicy::default(),
+            &mut cache.borrow_mut(),
         )?;
-        Ok(values.into_boxed_slice())
+        Ok(values)
     }
 
     /// Strictly decode tile-storage metadata, stage its references, then
@@ -7588,9 +7657,100 @@ mod tests {
     }
 
     #[test]
+    fn distinct_roots_share_validated_segments_in_both_projections() -> super::Result<()> {
+        use tst::table_data_list::ListType;
+        for n in [64, 256, 1024] {
+            let entries = (1..=n).map(|i| string_list_entry(i, "value")).collect();
+            let mut objects = vec![archive_object(
+                7,
+                vec![segment_message(ListType::String, 1, n, entries)],
+            )?];
+            for i in 0..n {
+                objects.push(archive_object(
+                    100 + u64::from(i),
+                    vec![list_message(ListType::String, vec![], vec![7])],
+                )?);
+            }
+            for native in [true, false] {
+                with_list_extractor(objects.clone(), native, |reader| {
+                    let mut budget = ProjectionBudget::new(SemanticLimits::default());
+                    let first = reader.load_string_table(100, &mut budget)?;
+                    let staged = budget.staging_text_bytes;
+                    for i in 1..n {
+                        let list = reader.load_string_table(100 + u64::from(i), &mut budget)?;
+                        assert!(std::ptr::eq(first.get(i).unwrap(), list.get(i).unwrap()));
+                        assert_eq!(staged, budget.staging_text_bytes);
+                    }
+                    assert_eq!(budget.references, n as usize);
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn discarded_compatibility_candidates_roll_back_only_their_own_values() -> super::Result<()> {
+        use tst::table_data_list::ListType;
+        let mut objects = vec![archive_object(8, vec![empty_list(ListType::Formula)])?];
+        for id in [10, 20] {
+            objects.push(archive_object(
+                id,
+                vec![list_message(ListType::String, vec![], vec![id + 1])],
+            )?);
+            objects.push(archive_object(
+                id + 1,
+                vec![segment_message(
+                    ListType::String,
+                    1,
+                    1,
+                    vec![string_list_entry(1, "value")],
+                )],
+            )?);
+        }
+        with_list_extractor(objects, false, |reader| {
+            let visit = |id, fail| {
+                reader.parse_table_model_parts(
+                    "t",
+                    1,
+                    1,
+                    id,
+                    8,
+                    None,
+                    None,
+                    None,
+                    false,
+                    None,
+                    |_, _, _, _| {
+                        if fail {
+                            Err(Error::MalformedPayload {
+                                path: SemanticPath::StructuredTables,
+                            })
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )
+            };
+            visit(10, false)?;
+            let before = *reader.projection_budget.borrow();
+            assert!(visit(20, true).is_err());
+            let after = *reader.projection_budget.borrow();
+            assert_eq!(after.references, before.references);
+            assert_eq!(after.output_text_bytes, before.output_text_bytes);
+            assert!(after.payload_work > before.payload_work);
+            assert!(reader.strings.0.borrow().contains_key(&10));
+            assert!(!reader.strings.0.borrow().contains_key(&20));
+            visit(20, false)?;
+            assert!(reader.projection_budget.borrow().output_text_bytes > before.output_text_bytes);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn shared_percentage_lists_decode_once_and_keep_every_cell() -> super::Result<()> {
         use litchi_numbers_wire::cell_value::FormattedDecimal;
-        for n in [128, 512, 1024] {
+        for n in [64, 256, 1024] {
             let entries = (1..=n)
                 .map(|key| tst::table_data_list::ListEntry {
                     key,
@@ -7631,22 +7791,24 @@ mod tests {
                     2
                 ]
             };
-            with_list_extractor(objects.clone(), true, |reader| {
-                let mut cost = None;
-                for key in 1..=n {
-                    let decimals = reader.decimal_formats(5, keys(key))?;
-                    assert_eq!(decimals.len(), 2);
-                    assert!(
-                        decimals
-                            .iter()
-                            .all(|(_, d)| d.style.percent && d.style.places == Some(2))
-                    );
-                    let work = reader.format_budget.borrow().payload_work;
-                    assert!(work > 0);
-                    assert_eq!(*cost.get_or_insert(work), work);
-                }
-                Ok(())
-            })?;
+            for native in [false, true] {
+                with_list_extractor(objects.clone(), native, |reader| {
+                    let mut cost = None;
+                    for key in 1..=n {
+                        let decimals = reader.decimal_formats(5, keys(key))?;
+                        assert_eq!(decimals.len(), 2);
+                        assert!(
+                            decimals
+                                .iter()
+                                .all(|(_, d)| d.style.percent && d.style.places == Some(2))
+                        );
+                        let work = reader.format_budget.borrow().payload_work;
+                        assert!(work > 0);
+                        assert_eq!(*cost.get_or_insert(work), work);
+                    }
+                    Ok(())
+                })?;
+            }
             with_list_extractor(objects, true, |reader| {
                 reader.format_budget.borrow_mut().payload_work = MAX_PAYLOAD_WORK;
                 let error = reader.decimal_formats(5, keys(1)).unwrap_err();
@@ -7686,6 +7848,7 @@ mod tests {
                 Ok(retained)
             };
         let table = extractor.load_table_data_list_entries(
+            &extractor.string_segments,
             object_id,
             tst::table_data_list::ListType::String,
             budget,
@@ -7756,11 +7919,11 @@ mod tests {
         usize,
     )> {
         let mut table = Table::with_dimensions("tile", 2, column_count)?;
-        let strings: Box<[(u32, String)]> = Box::default();
-        let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
-        let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: super::RichTextTable = Box::default();
-        let comments: super::CommentTable = Box::default();
+        let strings: super::StringTable = Default::default();
+        let formulas: super::FormulaTable = Default::default();
+        let formula_errors: super::FormulaErrorTable = Default::default();
+        let rich_text: super::RichTextTable = Default::default();
+        let comments: super::CommentTable = Default::default();
         let formula_references = FormulaReferenceMaps::default();
         let cell_tables = CellTables {
             strings: &strings,
@@ -8433,10 +8596,10 @@ mod tests {
         let row = numbers_table_cell_storage_codec::decode_tile_row_info(&row_source, options)
             .map_err(|error| Error::InvalidFormat(format!("comment row failed: {error:?}")))?;
 
-        let strings: Box<[(u32, String)]> = Box::default();
-        let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
-        let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: super::RichTextTable = Box::default();
+        let strings: super::StringTable = Default::default();
+        let formulas: super::FormulaTable = Default::default();
+        let formula_errors: super::FormulaErrorTable = Default::default();
+        let rich_text: super::RichTextTable = Default::default();
         let comments: super::CommentTable = vec![(
             7,
             Comment {
@@ -8448,7 +8611,7 @@ mod tests {
             }
             .into(),
         )]
-        .into_boxed_slice();
+        .into();
         let formula_references = FormulaReferenceMaps::default();
         let cell_tables = CellTables {
             strings: &strings,
@@ -8543,10 +8706,10 @@ mod tests {
         );
         let row = numbers_table_cell_storage_codec::decode_tile_row_info(&row_source, options)
             .map_err(|error| Error::InvalidFormat(format!("comment row failed: {error:?}")))?;
-        let strings: Box<[(u32, String)]> = Box::default();
-        let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
-        let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: super::RichTextTable = Box::default();
+        let strings: super::StringTable = Default::default();
+        let formulas: super::FormulaTable = Default::default();
+        let formula_errors: super::FormulaErrorTable = Default::default();
+        let rich_text: super::RichTextTable = Default::default();
         let comments: super::CommentTable = vec![(
             7,
             Comment {
@@ -8558,7 +8721,7 @@ mod tests {
             }
             .into(),
         )]
-        .into_boxed_slice();
+        .into();
         let formula_references = FormulaReferenceMaps::default();
         let cell_tables = CellTables {
             strings: &strings,
@@ -8805,11 +8968,11 @@ mod tests {
 
     #[test]
     fn numeric_type_nine_bnc_cell_is_not_misclassified_as_empty_rich_text() {
-        let strings: Box<[(u32, String)]> = Box::default();
-        let formulas: Box<[(u32, FormulaArchiveBytes)]> = Box::default();
-        let formula_errors: Box<[(u32, String)]> = Box::default();
-        let rich_text: super::RichTextTable = Box::default();
-        let comments: super::CommentTable = Box::default();
+        let strings: super::StringTable = Default::default();
+        let formulas: super::FormulaTable = Default::default();
+        let formula_errors: super::FormulaErrorTable = Default::default();
+        let rich_text: super::RichTextTable = Default::default();
+        let comments: super::CommentTable = Default::default();
         let formula_references = FormulaReferenceMaps::default();
         let tables = CellTables {
             strings: &strings,
@@ -9368,6 +9531,7 @@ mod tests {
                             Ok(entry.string_value().unwrap_or_default().to_owned())
                         };
                         let result = extractor.load_table_data_list_entries(
+                            &extractor.string_segments,
                             90,
                             tst::table_data_list::ListType::String,
                             &mut budget,
@@ -11455,6 +11619,14 @@ mod tests {
             MAX_FORMULA_WIRE_BYTES
         );
 
+        // A committed map can be shared without another wire pass.
+        extractor.parse_table_model(model.clone(), false, None)?;
+        assert_eq!(
+            extractor.projection_budget.borrow().formula_wire_bytes,
+            MAX_FORMULA_WIRE_BYTES
+        );
+        // A fresh source with a tighter allowance still refuses the decode.
+        let extractor = TableDataExtractor::new(&components, &index, SemanticLimits::default());
         let mut second_candidate = ProjectionBudget::new(SemanticLimits::default());
         second_candidate.formula_wire_bytes = MAX_FORMULA_WIRE_BYTES - 2;
         let error = extractor
@@ -11498,7 +11670,7 @@ mod tests {
             |extractor| load_string_list(extractor, 90).map(|(table, _)| table),
         )?;
         assert_eq!(
-            ordered.as_ref(),
+            ordered.iter().cloned().collect::<Vec<_>>().as_slice(),
             &[(1, "segment".to_owned()), (2, "root".to_owned())]
         );
 

@@ -60,7 +60,9 @@ pub use litchi_iwa_common::table::model::{
 /// selector API. The owned sparse storage, bounded grid, and CSV projection
 /// live in the shared common model.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Table(litchi_iwa_common::table::model::Table, Box<[(At, Decimal)]>);
+pub struct Table(litchi_iwa_common::table::model::Table, DecimalCells);
+
+pub(crate) type DecimalCells = std::sync::Arc<[(At, Decimal)]>;
 
 /// The decimal display settings carried by a native numeric cell.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,7 +159,7 @@ impl Table {
     /// Creates an empty immutable table with a declared extent.
     #[must_use]
     pub fn new(name: impl Into<String>, dimensions: Dimensions) -> Self {
-        Self(SharedTable::new(name, dimensions), Box::default())
+        Self(SharedTable::new(name, dimensions), Default::default())
     }
 
     /// Creates a mutable builder for a table.
@@ -169,12 +171,11 @@ impl Table {
     /// Wraps the shared table model in the Numbers compatibility facade.
     #[must_use]
     pub fn from_shared(table: SharedTable) -> Self {
-        Self(table, Box::default())
+        Self(table, Default::default())
     }
 
-    pub(crate) fn with_decimals(mut self, mut decimals: Vec<(At, Decimal)>) -> Self {
-        decimals.sort_unstable_by_key(|entry| entry.0);
-        self.1 = decimals.into_boxed_slice();
+    pub(crate) fn with_decimals(mut self, decimals: DecimalCells) -> Self {
+        self.1 = decimals;
         self
     }
 
