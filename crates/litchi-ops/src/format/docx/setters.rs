@@ -112,7 +112,7 @@ fn table_width(text: &str) -> Option<direct::Width> {
             None => (percent, ""),
         };
         let whole = whole.parse::<u32>().ok()?;
-        let hundredths = match fraction.as_bytes() {
+        let hundredths = match fraction.trim_end_matches('0').as_bytes() {
             [] => 0,
             [a] if a.is_ascii_digit() => (a - b'0') * 10,
             [a, b] if a.is_ascii_digit() && b.is_ascii_digit() => (a - b'0') * 10 + (b - b'0'),

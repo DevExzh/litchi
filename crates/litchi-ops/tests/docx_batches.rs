@@ -2799,3 +2799,29 @@ fn table_layout_dump_warns_only_for_the_unwritable_alternative_text() {
     );
     assert_eq!(source.text().unwrap(), saved.text().unwrap());
 }
+
+#[test]
+fn table_layout_accepts_insignificant_percentage_zeros_without_rounding() {
+    use litchi_ops::Key;
+    let source = layout_file(SourceMode::Auto, "");
+    let set = |width: &str| source.set(TABLE_PATH, props! {Key::wire("width") => width});
+    for (padded, canonical) in [
+        ("50.020%", "50.02%"),
+        ("12.500%", "12.5%"),
+        ("1.000000%", "1%"),
+        ("0.000%", "0%"),
+    ] {
+        let edited = set(padded).unwrap();
+        assert_eq!(
+            edited.to_bytes().unwrap(),
+            set(canonical).unwrap().to_bytes().unwrap()
+        );
+        assert_eq!(
+            layout_value(&edited, TABLE_PATH, "width").as_deref(),
+            Some(canonical)
+        );
+    }
+    for invalid in ["50.010%", "50.02001%", "50.%", "50.0.0%"] {
+        assert_eq!(set(invalid).unwrap_err().code(), Code::InvalidValue);
+    }
+}
