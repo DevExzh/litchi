@@ -945,8 +945,8 @@ pub(super) fn change(
 
 /// Validate the outgoing physical subtree before splicing its replacement.
 /// Unknown data may pass through only verbatim on its original owner. A
-/// namespace declaration is kept with any content that passes through; when
-/// the replacement keeps none of the outgoing element, the declaration's
+/// namespace declaration is kept, except the one that binds the outgoing
+/// element's own name when the replacement keeps none of that element: its
 /// scope goes with it.
 fn replacement(
     xml: &[u8],
@@ -966,8 +966,15 @@ fn replacement(
     let scope = child_scope(xml, old, inherited)?;
     for attr in tag(xml, old)?.checked_attributes() {
         let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
-        let declaration = attr.key.as_ref() == b"xmlns" || attr.key.as_ref().starts_with(b"xmlns:");
-        if (declaration && retained.is_none())
+        // The declaration that binds the outgoing element's own name.
+        let own = match attr.key.as_ref().strip_prefix(b"xmlns") {
+            Some(b"") => old.prefix(xml).is_empty(),
+            Some(rest) => rest
+                .strip_prefix(b":")
+                .is_some_and(|p| p == old.prefix(xml)),
+            None => false,
+        };
+        if (own && retained.is_none())
             || allowed_attribute(name, attr.key.as_ref())
             // The schema's compression states of an ordinary picture.
             || (name == b"blip"
