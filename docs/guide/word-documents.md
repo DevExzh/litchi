@@ -127,6 +127,13 @@ Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run
 paragraphs. Atomic replay shares an edit across consecutive paragraph
 appends or layout assignments, even when each indent is different.
+For many distinct character formats, the dump places each run override
+immediately after the paragraph it formats.
+
+Replay a complete version 2 dump, including its leading `meta` command,
+into a newly created blank DOC. Replay registers missing font names in
+the document's font table. It does not embed font files. Ordinary `set`
+commands on existing documents still require a font already in the table.
 
 ## Section settings in binary Word documents
 
