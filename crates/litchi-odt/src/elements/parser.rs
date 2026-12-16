@@ -202,6 +202,15 @@ impl Parser {
                     let name = e.name();
                     let tag = canonical_element_name(&namespace, name.as_ref())?;
                     let tag_name = tag.as_ref();
+                    let row_container = table_depth == 1
+                        && flatten_nested_tables
+                        && matches!(
+                            tag_name,
+                            "table:table-header-rows"
+                                | "table:table-rows"
+                                | "table:table-row-group"
+                        )
+                        && super::xml::is_bound(&namespace, TABLE_NAMESPACE);
                     let mut cell_label = None;
                     if let Some((numbering, labels)) = &mut display
                         && tag_name.starts_with("text:")
@@ -338,15 +347,10 @@ impl Parser {
                         // rows in nested groups. Validate wrapper attributes as usual
                         // but leave the table on top of the element stack. A table
                         // inside a cell is handled by the cell projection instead.
-                        "table:table-header-rows"
-                        | "table:table-rows"
-                        | "table:table-row-group"
-                            if flatten_nested_tables
-                                && table_depth == 1
-                                && super::xml::is_bound(&namespace, TABLE_NAMESPACE)
-                                && element_stack
-                                    .last()
-                                    .is_some_and(|e| e.tag_name() == "table:table") =>
+                        _ if row_container
+                            && element_stack
+                                .last()
+                                .is_some_and(|e| e.tag_name() == "table:table") =>
                         {
                             let mut wrapper = super::element::Element::try_new(tag_name)?;
                             copy_attributes(&reader, e, &mut wrapper)?;
