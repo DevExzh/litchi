@@ -2632,9 +2632,10 @@ impl Edit {
         &mut self,
         target: TextTarget,
         value: CharacterValue<'_>,
+        defer_pages: bool,
     ) -> Result<()> {
         let fragment = self.character_value_fragment(value)?;
-        self.set_character_fragment(target, value.property(), fragment)
+        self.set_character_fragment(target, value.property(), fragment, defer_pages)
     }
 
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
@@ -2760,6 +2761,7 @@ impl Edit {
         target: TextTarget,
         property: CharacterValueProperty,
         fragment: Vec<u8>,
+        defer_pages: bool,
     ) -> Result<()> {
         let span = resolve_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
@@ -2783,9 +2785,22 @@ impl Edit {
             return Ok(());
         }
         self.ensure_operation_capacity()?;
-        self.editor
-            .set_character_sprms(span.start_cp, span.end_cp, property.opcodes(), &fragment)
-            .map_err(Error::Invalid)?;
+        if defer_pages {
+            self.editor.stage_character_sprms(
+                span.start_cp,
+                span.end_cp,
+                property.opcodes(),
+                &fragment,
+            )
+        } else {
+            self.editor.set_character_sprms(
+                span.start_cp,
+                span.end_cp,
+                property.opcodes(),
+                &fragment,
+            )
+        }
+        .map_err(Error::Invalid)?;
         self.changes.push(Change::CharacterValue {
             target,
             property,
@@ -5610,7 +5625,7 @@ fn apply_change_after(edit: &mut Edit, change: &Change) -> Result<()> {
             property,
             after,
             ..
-        } => edit.set_character_fragment(*target, *property, after.clone()),
+        } => edit.set_character_fragment(*target, *property, after.clone(), false),
         Change::Paragraph {
             position,
             before: None,

@@ -77,6 +77,13 @@ impl Format {
         target: TextTarget,
         replay: bool,
     ) -> Result<()> {
+        let mut set_value = |value| {
+            if replay {
+                edit.stage_character_value(target, value)
+            } else {
+                edit.set_character_value(target, value)
+            }
+        };
         match self {
             Self::Bold(value) => {
                 edit.set_character_property(target, CharacterProperty::Bold, *value)
@@ -89,15 +96,13 @@ impl Format {
                 CharacterProperty::Underline,
                 *value == UnderlineStyle::Single,
             ),
-            Self::Size(value) => edit.set_character_value(target, CharacterValue::Size(*value)),
-            Self::Color(value) => edit.set_character_value(target, CharacterValue::Color(*value)),
+            Self::Size(value) => set_value(CharacterValue::Size(*value)),
+            Self::Color(value) => set_value(CharacterValue::Color(*value)),
             // A replay builds a new paragraph using the native writer's
             // default font slots. Existing text edits own only the ASCII slot.
-            Self::Font(value) if replay => {
-                edit.set_character_value(target, CharacterValue::DefaultFont(value))
-            },
-            Self::Font(value) => edit.set_character_value(target, CharacterValue::Font(value)),
-            Self::Style(istd) => edit.set_character_value(target, CharacterValue::Style(*istd)),
+            Self::Font(value) if replay => set_value(CharacterValue::DefaultFont(value)),
+            Self::Font(value) => set_value(CharacterValue::Font(value)),
+            Self::Style(istd) => set_value(CharacterValue::Style(*istd)),
         }
         .map_err(Error::from)
     }

@@ -617,10 +617,10 @@ fn dump_groups_the_run_created_by_replay_and_reports_mixed_source_formatting() {
 
 #[test]
 fn distinct_run_overrides_share_the_append_edit_even_when_each_pair_repeats() {
-    for n in [196, 200, 400] {
+    for (n, combinations) in [(196, 196), (200, 200), (400, 200), (400, 64)] {
         let mut builder = Builder::new();
         for i in 0..n {
-            let group = i % 200;
+            let group = i % combinations;
             builder
                 .add_paragraph_with_format(
                     &format!("p{i}漢{n}"),
@@ -645,10 +645,11 @@ fn distinct_run_overrides_share_the_append_edit_even_when_each_pair_repeats() {
         let dump = source.dump().unwrap();
         let blank = create(litchi_core::FileFormat::Doc).unwrap();
         let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
-        assert_eq!(dump.items().len(), 3 * n as usize);
-        assert_eq!(commit.diagnostics().commits(), 4);
-        let snapshot_bound = if n <= 200 { 12 } else { 48 };
-        assert!(commit.diagnostics().snapshot_bytes() < snapshot_bound * 1024 * 1024);
+        if combinations > 64 {
+            assert_eq!(dump.items().len(), 3 * n as usize);
+            assert_eq!(commit.diagnostics().commits(), 4);
+            assert!(commit.diagnostics().snapshot_bytes() < 12 * 1024 * 1024);
+        }
         let back = reopen(commit.file());
         assert_eq!(back.dump().unwrap().items(), dump.items());
         assert_eq!(body_texts(&back), body_texts(&source));

@@ -1862,6 +1862,20 @@ impl RevisionEditor {
         opcodes: &[u16],
         fragment: &[u8],
     ) -> Result<()> {
+        let mut candidate = self.clone();
+        candidate.stage_character_sprms(start, end, opcodes, fragment)?;
+        candidate.commit()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub(crate) fn stage_character_sprms(
+        &mut self,
+        start: u32,
+        end: u32,
+        opcodes: &[u16],
+        fragment: &[u8],
+    ) -> Result<()> {
         validate_range(
             start,
             end,
@@ -1874,8 +1888,10 @@ impl RevisionEditor {
             return Err(corrupted("character SPRM fragment names another property"));
         }
         let intervals = self.fc_intervals(start, end)?;
-        let mut candidate = self.clone();
-        split_transform_chpx(&mut candidate.chpx, &intervals, |group| {
+        // Repeated valued assignments can share the same deferred FKP
+        // rebuild as toggles. split_transform_chpx replaces the run list
+        // only after every transformation and coverage check succeeds.
+        split_transform_chpx(&mut self.chpx, &intervals, |group| {
             let mut output = retain_sprms(group, opcodes)?;
             output.extend_from_slice(fragment);
             if output.len() > 255 {
@@ -1883,9 +1899,9 @@ impl RevisionEditor {
             }
             Ok(output)
         })?;
-        candidate.rewrite_chpx()?;
-        candidate.commit()?;
-        *self = candidate;
+        self.chpx_dirty = true;
+        self.changed = true;
+        self.release_retained_render();
         Ok(())
     }
 

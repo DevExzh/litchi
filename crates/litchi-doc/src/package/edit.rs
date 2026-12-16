@@ -724,7 +724,25 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         value: body_text::CharacterValue<'_>,
     ) -> Result<()> {
         self.inner_mut()?
-            .set_character_value(target, value)
+            .set_character_value(target, value, false)
+            .map_err(Error::from)
+    }
+
+    /// Stage a character value for a group of edits. The next operation
+    /// that publishes formatting pages, or [`Self::commit`], writes the
+    /// accumulated changes together.
+    ///
+    /// # Errors
+    ///
+    /// Returns the target and value errors of [`Self::set_character_value`].
+    /// Serialization errors are reported when the pages are written.
+    pub fn stage_character_value(
+        &mut self,
+        target: body_text::TextTarget,
+        value: body_text::CharacterValue<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_character_value(target, value, true)
             .map_err(Error::from)
     }
 
