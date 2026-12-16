@@ -16,7 +16,9 @@ use crate::namespace::{
     NamespaceBindings, direct_word_property_value, normalize_xml_integer, scan_word_element_ranges,
     scan_word_element_ranges_with_context, scan_word_element_ranges_with_context_until,
 };
-use crate::paragraph::{Paragraph, extract_word_paragraph_text, is_fragment_word_name};
+use crate::paragraph::{
+    Paragraph, extract_word_paragraph_text_with_bindings, is_fragment_word_name,
+};
 use crate::revision::Revision;
 use litchi_core::XmlSlice;
 use quick_xml::events::Event;
@@ -897,7 +899,11 @@ impl Cell {
     ///
     /// Uses proper XML event parsing to correctly extract text nodes.
     fn extract_text(&self) -> Result<String> {
-        extract_word_paragraph_text(self.xml_bytes(), "\n")
+        extract_word_paragraph_text_with_bindings(
+            self.xml_bytes(),
+            "\n",
+            self.xml_data.namespace_bindings(),
+        )
     }
 
     /// The cell's direct block children — paragraphs, nested tables, content
@@ -983,8 +989,27 @@ mod tests {
             <f:p/><w:p/>
             <w:p><w:r><w:t>Line</w:t><w:br/><w:t>two</w:t></w:r></w:p>
         </w:tc>"#.to_vec());
+        assert_eq!(cell.paragraphs().unwrap().len(), 3);
         assert_eq!(cell.text().unwrap(), "Line one\n\nLine\ntwo");
-        assert_eq!(cell.text().unwrap(), "Line one\n\nLine\ntwo");
+    }
+
+    #[test]
+    fn cell_paragraphs_and_runs_use_their_inherited_word_prefixes() {
+        let xml = br#"<w:tbl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:word="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:tr><w:tc>
+              <w:p><w:r><w:t>One</w:t></w:r></w:p>
+              <word:p><w:r><word:t>Two</word:t></w:r></word:p>
+              <word:p xmlns:word="urn:foreign"><word:t>ignored</word:t></word:p>
+              <w:p><word:r><word:t>Three</word:t></word:r></w:p>
+            </w:tc></w:tr></w:tbl>"#;
+        let cells = Table::new(xml.to_vec()).rows().unwrap()[0].cells().unwrap();
+        let cell = &cells[0];
+        let paragraphs = cell.paragraphs().unwrap();
+        assert_eq!(paragraphs.len(), 3);
+        assert_eq!(cell.text().unwrap(), "One\nTwo\nThree");
+        let texts: Vec<_> = paragraphs.iter().map(|p| p.text().unwrap()).collect();
+        assert_eq!(cell.text().unwrap(), texts.join("\n"));
     }
 
     #[test]

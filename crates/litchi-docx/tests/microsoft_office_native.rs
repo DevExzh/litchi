@@ -246,6 +246,24 @@ fn native_word_source_title_edits_preserve_other_members_and_invert_exactly() {
 }
 
 #[test]
+fn native_merged_cell_keeps_a_second_word_prefix_inherited_from_the_table() {
+    let package = native("word-tables-layout.docx");
+    let document = package.document().unwrap();
+    let table = document.table(0).unwrap().unwrap();
+    let merged = table.cell(4, 0).unwrap().unwrap();
+    assert_eq!(merged.text().unwrap(), "Merged summary\nTABLE_END");
+    let fragment = std::str::from_utf8(merged.xml_bytes()).unwrap();
+    let aliased = fragment.replace("<w:t>TABLE_END</w:t>", "<word:t>TABLE_END</word:t>");
+    assert_ne!(aliased, fragment);
+    let word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let xml =
+        format!(r#"<w:tbl xmlns:w="{word}" xmlns:word="{word}"><w:tr>{aliased}</w:tr></w:tbl>"#);
+    let table = litchi_docx::Table::new(xml.into_bytes());
+    let cell = table.cell(0, 0).unwrap().unwrap();
+    assert_eq!(cell.text().unwrap(), merged.text().unwrap());
+}
+
+#[test]
 fn native_word_tables_sections_and_secondary_stories_have_exact_structure() {
     let package = native("word-tables-layout.docx");
     let document = package.document().unwrap();

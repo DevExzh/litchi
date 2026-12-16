@@ -33,7 +33,7 @@ const MAX_TEXT_DECODE_CHUNK_BYTES: usize = 4096;
 const MAX_TEXT_REFERENCE_BYTES: usize = 64 * 1024;
 
 pub(crate) fn extract_word_text(xml_bytes: &[u8]) -> Result<String> {
-    collect_word_text::<false>(xml_bytes, &[])
+    collect_word_text::<false, false>(xml_bytes, "", &[])
 }
 
 // Retained semantic owners know their root namespace. Only an unresolved
@@ -43,15 +43,16 @@ pub(crate) fn extract_word_text_with_bindings(
     xml_bytes: &[u8],
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
-    collect_word_text::<true>(xml_bytes, bindings)
+    collect_word_text::<false, true>(xml_bytes, "", bindings)
 }
 
-fn collect_word_text<const ROOT_ONLY: bool>(
+fn collect_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool>(
     xml_bytes: &[u8],
+    separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
     let mut result = String::new();
-    scan_word_text::<false, ROOT_ONLY, _, _>(xml_bytes, "", bindings, |chunk| {
+    scan_word_text::<PARAGRAPHS, ROOT_ONLY, _, _>(xml_bytes, separator, bindings, |chunk| {
         result
             .try_reserve(chunk.len())
             .map_err(|source| Error::Allocation {
@@ -75,18 +76,17 @@ fn collect_word_text<const ROOT_ONLY: bool>(
 /// paragraph texts joined by `separator`; malformed XML fails exactly as
 /// [`extract_word_text`] fails.
 pub(crate) fn extract_word_paragraph_text(xml_bytes: &[u8], separator: &str) -> Result<String> {
-    let mut result = String::new();
-    scan_word_text::<true, false, _, _>(xml_bytes, separator, &[], |chunk| {
-        result
-            .try_reserve(chunk.len())
-            .map_err(|source| Error::Allocation {
-                resource: "Word paragraph text",
-                source,
-            })?;
-        result.push_str(chunk);
-        Ok::<(), Error>(())
-    })?;
-    Ok(result)
+    collect_word_text::<true, false>(xml_bytes, separator, &[])
+}
+
+/// Visible paragraphs in a fragment whose ancestors may bind more than
+/// one prefix to the Word namespace.
+pub(crate) fn extract_word_paragraph_text_with_bindings(
+    xml_bytes: &[u8],
+    separator: &str,
+    bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+) -> Result<String> {
+    collect_word_text::<true, true>(xml_bytes, separator, bindings)
 }
 
 pub(crate) fn for_each_word_text_chunk<F, E>(
