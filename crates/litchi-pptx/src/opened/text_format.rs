@@ -675,11 +675,12 @@ fn stage_admitted_text_edits(
     let mut bodies: std::collections::HashMap<usize, ShapeParagraphs> =
         std::collections::HashMap::new();
     let strict = strict_part(xml)?;
-    // Each check is made once per shape, and only when an edit needs it:
-    // formatting a whole shape checks its children, whereas replacing its
-    // text, or any position inside it, also checks positions.
-    let mut children_checked = std::collections::HashSet::new();
-    let mut positions_checked = std::collections::HashSet::new();
+    // Each check is made once per shape, and only when an edit needs it.
+    // Formatting or replacing the text of a whole shape or cell selects no
+    // text position: the rewrite reaches, or replaces, every paragraph and
+    // run, however its binding reads. A shape's children are still read by
+    // name, and a cell's row and column are still positions.
+    let mut checked = std::collections::HashSet::new();
     let may_have_references = memchr::memchr(b'&', xml).is_some();
     for edit in edits {
         let shape = original.at(shape_position(edit.target).get())?;
@@ -695,43 +696,30 @@ fn stage_admitted_text_edits(
             continue;
         }
         let position = shape_position(edit.target);
-        let formats_whole = edit.properties.text.is_none()
-            && matches!(
-                edit.target,
-                TextTarget::Shape { .. } | TextTarget::Cell { .. }
-            );
-        // Formatting every paragraph and run of a shape or cell selects no
-        // text position: the rewrite reaches each one, however its binding
-        // reads. A cell's row and column are still positions.
+        // A text position inside a cell is checked with the text positions
+        // of its table; that check includes the cells.
         let selection = match edit.target {
-            TextTarget::Cell { .. } if formats_whole => {
-                crate::namespace::positions::Selection::Cells
-            },
-            _ => crate::namespace::positions::Selection::Text,
+            TextTarget::Shape { .. } => None,
+            TextTarget::Cell { .. } => Some(crate::namespace::positions::Selection::Cells),
+            _ => Some(crate::namespace::positions::Selection::Text),
         };
-        let done = match selection {
-            crate::namespace::positions::Selection::Text => positions_checked.contains(&position),
-            _ => positions_checked.contains(&position) || children_checked.contains(&position),
-        };
-        if done && !matches!(edit.target, TextTarget::Shape { .. }) {
+        let text = matches!(
+            selection,
+            Some(crate::namespace::positions::Selection::Text)
+        );
+        if checked.contains(&(position, true)) || !checked.insert((position, text)) {
             continue;
         }
         let range = shape.common().span()?.range(xml.len())?;
-        if matches!(edit.target, TextTarget::Shape { .. }) {
-            if children_checked.insert(position) {
+        match selection {
+            None => {
                 let scope = crate::table::shape::navigation_scope(xml, range.start)?;
-                let fragment = &xml[range.clone()];
+                let fragment = &xml[range];
                 shape_children(fragment, &root(fragment)?, &scope)?;
-            }
-            if formats_whole || positions_checked.contains(&position) {
-                continue;
-            }
-        }
-        crate::namespace::positions::check(xml, range, selection, "set_text_properties")?;
-        if matches!(selection, crate::namespace::positions::Selection::Text) {
-            positions_checked.insert(position);
-        } else {
-            children_checked.insert(position);
+            },
+            Some(selection) => {
+                crate::namespace::positions::check(xml, range, selection, "set_text_properties")?;
+            },
         }
     }
     // Text bodies in which this batch splits runs. Search with formatting
@@ -2723,10 +2711,6 @@ fn rewrite_scoped_paragraph(
             },
         )?
     };
-    // The template of replacement text is the first run lexical navigation
-    // sees, as for any other replacement.
-    let template_kids =
-        (run.is_none() && properties.text.is_some() && !plain).then(|| kids.clone());
     // Formatting every run of the paragraph includes the runs whose binding
     // only decodes to DrawingML: a reader that decodes it formats them too.
     // Replacement text removes them with the other runs, as such a reader
@@ -2808,12 +2792,9 @@ fn rewrite_scoped_paragraph(
         }
     }
     if let Some(text) = properties.text {
-        let template = first_run_properties(
-            paragraph,
-            template_kids.as_deref().unwrap_or(&kids),
-            scope,
-            plain,
-        )?;
+        // The template is the first run replaced, whatever its binding: its
+        // formatting is the one a decoding reader showed for the text.
+        let template = first_run_properties(paragraph, &kids, scope, plain)?;
         let template = if properties.has_run_properties() {
             let base = if template.is_empty() {
                 let mut empty = b"<".to_vec();
@@ -2827,6 +2808,13 @@ fn rewrite_scoped_paragraph(
         } else {
             template
         };
+        let lines = text.split('\n').count();
+        let copies = lines - 1
+            + text
+                .split('\n')
+                .filter(|line| !line.trim_end_matches('\r').is_empty())
+                .count();
+        repeatable_template(&template, scope, &prefix, copies)?;
         let mut runs = Vec::new();
         for (index, line) in text.split('\n').enumerate() {
             if index > 0 {
@@ -2902,6 +2890,31 @@ fn rewrite_scoped_paragraph(
         return expand_and_insert(paragraph, &node, &splices, Vec::new());
     }
     splices.apply(paragraph)
+}
+
+/// Refuse to write the run template `template` `copies` times when its
+/// markup holds an extension, an identity or other content that may occur
+/// only once, as a split refuses to repeat it.
+fn repeatable_template(
+    template: &[u8],
+    scope: Option<&NamespaceResolver>,
+    prefix: &[u8],
+    copies: usize,
+) -> Result<()> {
+    if copies < 2 || template.is_empty() {
+        return Ok(());
+    }
+    let node = root(template)?;
+    guard::repeatable(template, &node, scope, prefix)
+        .map(drop)
+        .map_err(|_| {
+            Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_text_properties",
+                "text with several lines repeats the formatting of the replaced run, which \
+                 holds an extension, an identity or other content that may occur only once",
+            )
+        })
 }
 
 /// Expand a self-closing parent before inserting new children.
@@ -3666,7 +3679,7 @@ fn rewrite_body_text(
     let node = root(body)?;
     let physical = children(body, &node)?;
     let plain = plain_text(properties);
-    let kids = if plain {
+    let lexical = if plain {
         // Unformatted text replaces the paragraphs; the frame properties
         // and the other children stay as they are.
         guard::filter_consumed(
@@ -3678,20 +3691,59 @@ fn rewrite_body_text(
             guard::Consumed::Only(&[]),
         )?
     } else {
+        // Every property slot of the body is read; a paragraph bound
+        // through a reference is added below with the other paragraphs.
         guard::filter_consumed(
             body,
             &node,
             &physical,
             inherited,
             guard::Namespace::Drawing,
-            guard::Consumed::All,
+            guard::Consumed::Matching(&|name: &[u8]| name != b"p"),
         )?
     };
     let scope = child_scope(body, &node, inherited)?;
+    // The new text replaces every paragraph, including one whose binding
+    // only decodes to DrawingML: a reader that decodes it would otherwise
+    // still show its text.
+    let kids = guard::with_decoded_scoped(
+        body,
+        &physical,
+        lexical.clone(),
+        scope.as_deref(),
+        guard::Namespace::Drawing,
+        Some(&[b"p"]),
+    )?;
     if !plain && inherited.is_some() && physical.len() != kids.len() {
         return Err(dropped_content());
     }
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
+    // The children each replaced paragraph holds, as the edit reads them:
+    // its runs, including those bound through a reference, and its
+    // property blocks.
+    let paragraph_children = |paragraph: &[u8], local: &Node| -> Result<Vec<Node>> {
+        let inner = children(paragraph, local)?;
+        if plain {
+            return Ok(inner);
+        }
+        let visible = guard::filter_consumed(
+            paragraph,
+            local,
+            &inner,
+            scope.as_deref(),
+            guard::Namespace::Drawing,
+            guard::Consumed::Matching(&|name: &[u8]| matches!(name, b"pPr" | b"endParaRPr")),
+        )?;
+        let inner_scope = child_scope(paragraph, local, scope.as_deref())?;
+        guard::with_decoded_scoped(
+            paragraph,
+            &inner,
+            visible,
+            inner_scope.as_deref(),
+            guard::Namespace::Drawing,
+            None,
+        )
+    };
     if let (Some(first), Some(last)) = (paragraphs.first(), paragraphs.last()) {
         let replaced = first.span.start..last.span.end;
         // Only visible paragraphs may be discarded.
@@ -3705,16 +3757,10 @@ fn rewrite_body_text(
                 // Unformatted text discards runs and properties by name.
                 check_replaceable(paragraph, &inner, &inner, &all)?;
             } else {
-                // Every discarded paragraph resolves in its document scope,
-                // so an invisible run or property namesake refuses the edit.
-                let visible = guard::filter_consumed(
-                    paragraph,
-                    &local,
-                    &inner,
-                    scope.as_deref(),
-                    guard::Namespace::Drawing,
-                    guard::Consumed::All,
-                )?;
+                // Every discarded child resolves in its document scope: a
+                // run or property bound through a reference is discarded
+                // with the paragraph, other foreign content refuses it.
+                let visible = paragraph_children(paragraph, &local)?;
                 check_replaceable(paragraph, &inner, &visible, &all)?;
             }
         }
@@ -3730,26 +3776,43 @@ fn rewrite_body_text(
                 named_template(paragraph, &inner, b"endParaRPr")?;
                 inner
             } else {
-                drawing_children(paragraph, &local, scope.as_deref())?
+                paragraph_children(paragraph, &local)?
             };
-            let ppr = child(paragraph, &first_kids, b"pPr")
-                .map_or(&[][..], |ppr| &paragraph[ppr.span.clone()])
-                .to_vec();
+            // The templates move out of their paragraph, which may declare
+            // the namespace they are bound through.
+            let tag = &paragraph[local.span.start..local.open_end];
+            let ppr = match child(paragraph, &first_kids, b"pPr") {
+                Some(ppr) => inherit_declarations(tag, paragraph[ppr.span.clone()].to_vec())?,
+                None => Vec::new(),
+            };
             let rpr = first_run_properties(paragraph, &first_kids, inner_scope.as_deref(), plain)?;
-            let end = child(paragraph, &first_kids, b"endParaRPr")
-                .map_or(&[][..], |end| &paragraph[end.span.clone()])
-                .to_vec();
+            let rpr = if rpr.is_empty() {
+                rpr
+            } else {
+                inherit_declarations(tag, rpr)?
+            };
+            let end = match child(paragraph, &first_kids, b"endParaRPr") {
+                Some(end) => inherit_declarations(tag, paragraph[end.span.clone()].to_vec())?,
+                None => Vec::new(),
+            };
             (ppr, rpr, end)
         },
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
-    let template = paragraphs
-        .first()
-        .copied()
+    // New paragraphs take the prefix of a paragraph lexical navigation sees:
+    // one bound only through a reference would hide them from such readers.
+    let template = lexical
+        .iter()
+        .find(|kid| kid.local(body) == b"p")
         .or_else(|| child(body, &kids, b"bodyPr"));
     let sibling = DrawingSibling::new(body, template, properties.strict);
     let prefix = sibling.prefix;
     let p = qualified(prefix, "p");
+    let copies = text
+        .split('\n')
+        .filter(|line| !line.trim_end_matches('\r').is_empty())
+        .count();
+    repeatable_template(&rpr, scope.as_deref(), prefix, copies)?;
     let mut generated = Vec::new();
     for line in text.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);

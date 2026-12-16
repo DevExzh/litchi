@@ -2371,30 +2371,101 @@ fn a_split_repeats_picture_effects_encoded_relationships_and_named_graphs() -> R
 }
 
 #[test]
-fn earlier_formatting_does_not_skip_a_later_replacement_position_check() -> Result<()> {
+fn whole_shape_replacement_replaces_paragraphs_bound_through_a_reference() -> Result<()> {
     const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
     let shape = TextTarget::Shape { shape: at(0) };
+    let bold = TextProperties::default().with_bold(Some(true));
+    let text = TextProperties::default().with_text("Replaced");
+    for body in [
+        format!(
+            r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p><g:p xmlns:g="{ENCODED}"><g:r><g:rPr lang="en-US"/><g:t>Wide</g:t></g:r></g:p>"#
+        ),
+        format!(
+            r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r><g:r xmlns:g="{ENCODED}"><a:rPr lang="de-DE"/><a:t>Wide</a:t></g:r></a:p>"#
+        ),
+    ] {
+        let xml = with_paragraphs(&body)?;
+        for (edits, bolded) in [
+            (vec![TextAssignment::new(shape, text)], false),
+            (
+                vec![TextAssignment::new(shape, text.with_bold(Some(true)))],
+                true,
+            ),
+            (
+                vec![
+                    TextAssignment::new(shape, bold),
+                    TextAssignment::new(shape, text),
+                ],
+                true,
+            ),
+            (
+                vec![
+                    TextAssignment::new(shape, text),
+                    TextAssignment::new(shape, bold),
+                ],
+                true,
+            ),
+        ] {
+            let after = stage(&xml, &edits)?;
+            assert!(
+                !after.contains("Wide") && !after.contains("alpha"),
+                "{after}"
+            );
+            assert_eq!(after.matches("<a:t>Replaced</a:t>").count(), 1, "{after}");
+            let run = &after[after.find("Replaced").unwrap() - 60..];
+            assert_eq!(run[..60].contains(r#"b="1""#), bolded, "{after}");
+        }
+    }
+    // Formatting alone reaches both paragraphs.
     let xml = with_paragraphs(&format!(
         r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p><g:p xmlns:g="{ENCODED}"><g:r><g:rPr lang="en-US"/><g:t>Wide</g:t></g:r></g:p>"#
     ))?;
-    let bold = TextProperties::default().with_bold(Some(true));
-    let text = TextProperties::default().with_text("Replaced");
-    let alone = refusal(stage(&xml, &[TextAssignment::new(shape, text)]));
-    for edits in [
-        vec![
-            TextAssignment::new(shape, bold),
-            TextAssignment::new(shape, text),
-        ],
-        vec![
-            TextAssignment::new(shape, text),
-            TextAssignment::new(shape, bold),
-        ],
-    ] {
-        assert_eq!(refusal(stage(&xml, &edits)), alone);
-    }
-    // Formatting alone reaches both paragraphs.
     let after = stage(&xml, &[TextAssignment::new(shape, bold)])?;
     assert!(after.contains(r#"<g:rPr lang="en-US" b="1"/>"#), "{after}");
+    Ok(())
+}
+
+#[test]
+fn replacement_takes_the_first_run_bound_through_a_reference_as_template() -> Result<()> {
+    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    let first = format!(
+        r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="de-DE" sz="2600" i="1"><g:extLst><g:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></g:ext></g:extLst></g:rPr><g:t>Extra</g:t></g:r>"#
+    );
+    let xml = with_paragraphs(&format!(
+        r#"<a:p>{first}<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
+    ))?;
+    let paragraph = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    let shape = TextTarget::Shape { shape: at(0) };
+    for target in [paragraph, shape] {
+        for properties in [
+            TextProperties::default().with_text("Replaced"),
+            TextProperties::default()
+                .with_text("Replaced")
+                .with_bold(Some(true)),
+        ] {
+            let after = stage(&xml, &[TextAssignment::new(target, properties)])?;
+            assert!(
+                !after.contains("Extra") && !after.contains(">One<"),
+                "{after}"
+            );
+            assert_eq!(after.matches(r#"xml:id="Once22""#).count(), 1, "{after}");
+            assert!(
+                after.contains(&format!(
+                    r#"<g:rPr xmlns:g="{ENCODED}" lang="de-DE" sz="2600" i="1""#
+                )),
+                "{after}"
+            );
+        }
+        // Several lines would repeat the identity.
+        let lines = TextProperties::default()
+            .with_text("One\nTwo")
+            .with_bold(Some(true));
+        let err = stage(&xml, &[TextAssignment::new(target, lines)]).unwrap_err();
+        assert!(err.to_string().contains("several lines"), "{err}");
+    }
     Ok(())
 }
 
