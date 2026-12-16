@@ -30,6 +30,21 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
     let Some(first) = iter.next().transpose()? else {
         return invalid(BOF, "incomplete chart substream");
     };
+    scan_chart(first, &mut iter, &mut visit, true)?;
+    if iter.next().is_some() {
+        return invalid(EOF, "trailing records after chart EOF");
+    }
+    Ok(())
+}
+
+/// Embedded charts have their own chart group and label history, but share
+/// the workbook font table. Only the outer sheet can own a nested chart.
+fn scan_chart<'a>(
+    first: RecordRef<'a>,
+    iter: &mut Peekable<Records<'a>>,
+    visit: &mut impl FnMut(u16),
+    allow_embedded: bool,
+) -> Result<()> {
     if first.kind().get() != BOF || first.payload().len() != 16 || !is_chart_bof(first.payload()) {
         return invalid(BOF, "expected a BIFF8 chart substream");
     }
@@ -43,10 +58,13 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
         match record.kind().get() {
             EOF => {
                 exact(payload, 0, EOF)?;
-                if !chart || depth != 0 || iter.peek().is_some() {
+                if !chart || depth != 0 {
                     return invalid(CHART, "invalid chart boundary");
                 }
                 return Ok(());
+            },
+            BOF if allow_embedded && depth == 0 => {
+                scan_chart(record, iter, visit, false)?;
             },
             CHART => {
                 if chart
@@ -86,21 +104,21 @@ pub(crate) fn visit_fonts(input: &[u8], mut visit: impl FnMut(u16)) -> Result<()
                         .and_then(|r| r.ok())
                         .map(RecordRef::payload)
                 });
-                crate::comments::visit_txo_fonts(payload, parts, &mut visit)?;
+                crate::comments::visit_txo_fonts(payload, parts, &mut *visit)?;
             },
             AL_RUNS => {
                 let length = literal_label_length(&before, iter.clone());
-                visit_runs(payload, length, &mut visit)?;
+                visit_runs(payload, length, visit)?;
             },
             FRT_WRAPPER_RECORD_TYPE => {
                 let wrapper = Wrapper::parse(payload)?;
                 visit_record(
                     wrapper.wrapped_record_type(),
                     &wrapper.wrapped_record()[4..],
-                    &mut visit,
+                    visit,
                 )?;
             },
-            kind => visit_record(kind, payload, &mut visit)?,
+            kind => visit_record(kind, payload, visit)?,
         }
         before.rotate_left(1);
         before[3] = record;

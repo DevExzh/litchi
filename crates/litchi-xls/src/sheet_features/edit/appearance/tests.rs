@@ -746,3 +746,46 @@ fn font_free_chart_records_do_not_hide_later_references() {
         ]));
     }
 }
+
+#[test]
+fn nested_chart_sheet_fonts_and_boundaries_are_independent() {
+    let c3 = (0, Reference::new(2, 2).unwrap());
+    for defect in ["none", "font", "local", "bof", "eof", "group"] {
+        let mut edit = with_chart_tabs();
+        let g = globals(&edit.stream).unwrap();
+        let start = g.bounds[2].position;
+        let at = stream::chart_sheet_end(&edit.stream, start).unwrap() - 4;
+        let next = logical_font_index(table(&g, FONT).unwrap().len()).unwrap();
+        let mut header = [0; 16];
+        header[..4].copy_from_slice(&[0, 6, 0x20, 0]);
+        if defect == "bof" {
+            header[2] = 0x10;
+        }
+        let mut inner = stream::record(stream::BOF, &header).unwrap();
+        inner.extend(stream::record(0x1002, &[0; 16]).unwrap());
+        inner.extend(stream::record(0x1033, &[]).unwrap());
+        let id = if defect == "font" { next } else { 1 };
+        inner.extend(stream::record(0x1026, &id.to_le_bytes()).unwrap());
+        if defect == "local" {
+            inner.extend(stream::record(FONT, &[0; 20]).unwrap());
+        }
+        if defect != "group" {
+            inner.extend(stream::record(0x1034, &[]).unwrap());
+        }
+        let eof: &[u8] = if defect == "eof" { &[0, 0] } else { &[] };
+        inner.extend(stream::record(stream::EOF, eof).unwrap());
+        edit.stream.splice(at..at, inner.iter().copied());
+        let before = edit.stream.clone();
+        let result = edit.set_cell_appearance(&[c3], &change());
+        if defect == "none" {
+            result.unwrap();
+            let delta = edit.stream.len() - before.len();
+            assert_eq!(&edit.stream[at + delta..at + delta + inner.len()], inner);
+            edit.commit().unwrap();
+        } else {
+            assert!(matches!(result, Err(Error::Refused(_))), "{defect}");
+            assert_eq!(before, edit.stream);
+            assert_eq!(edit.operations, 0);
+        }
+    }
+}

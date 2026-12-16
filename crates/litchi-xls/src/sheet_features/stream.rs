@@ -154,30 +154,40 @@ pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
 /// Validate a chart tab's extent independently of its worksheet neighbors.
 /// Its cached series data must never participate in worksheet cell lookup.
 pub(super) fn chart_sheet_end(stream: &[u8], start: usize) -> Result<usize> {
-    let mut valid = true;
-    let mut end = start;
-    visit_substream(stream, start, |record| match record.kind {
-        BOF => {
-            let header = record.payload(stream);
-            valid &= record.start == start
-                && header.len() == 16
-                && u16_at(header, 0) == 0x0600
-                && u16_at(header, 2) == 0x0020;
-        },
-        EOF => {
-            valid &= record.payload(stream).is_empty();
-            end = record.end;
-        },
-        _ => {},
-    })?;
-    if !valid {
-        return Err(Error::refused(
+    // A chart sheet may own embedded charts. Validate the inner boundaries
+    // even for edits which reuse existing fonts and skip the font scan.
+    let invalid = || {
+        Error::refused(
             RefusalKind::UnsupportedContent,
             "edit sheet features",
             "invalid BIFF8 chart sheet boundaries",
-        ));
+        )
+    };
+    let mut depth = 0;
+    let mut at = start;
+    loop {
+        let (kind, end) = header(stream, at).map_err(|_| invalid())?;
+        let payload = &stream[at + 4..end];
+        match kind {
+            BOF if depth < 2
+                && payload.len() == 16
+                && u16_at(payload, 0) == 0x0600
+                && u16_at(payload, 2) == 0x0020 =>
+            {
+                depth += 1
+            },
+            EOF if depth > 0 && payload.is_empty() => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(end);
+                }
+            },
+            BOF | EOF => return Err(invalid()),
+            _ if depth == 0 => return Err(invalid()),
+            _ => {},
+        }
+        at = end;
     }
-    Ok(end)
 }
 
 /// The drawing projection only examines a block starting at MSODRAWING.
