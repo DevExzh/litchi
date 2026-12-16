@@ -1715,6 +1715,32 @@ fn nested_odt_cells_show_frame_paragraphs_without_drawing_metadata() {
 
 #[cfg(feature = "odt")]
 #[test]
+fn odt_frame_anchors_keep_explicit_spacing_and_ignore_indentation() {
+    let frame = r#"<d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><d:text-box><text:p>Caption</text:p></d:text-box></d:frame>"#;
+    for depth in 1..=3 {
+        for (anchor, visible) in [
+            ("  ", ""),
+            ("\n  \t", ""),
+            ("<text:tab/>", "\t<br>"),
+            (r#"<text:s text:c="4"/>"#, "    <br>"),
+            ("&#160;", "\u{a0}<br>"),
+            ("\u{a0}", "\u{a0}<br>"),
+            ("<text:line-break/>", "<br><br>"),
+        ] {
+            let cell = format!(
+                "<text:p>Start</text:p><text:p>{anchor}{frame}</text:p><text:p>Stop</text:p>"
+            );
+            let md = nested_cell_markdown(&cell, "", "", depth, false);
+            assert!(
+                md.contains(&format!("| Start<br>{visible}Caption<br>Stop |")),
+                "{md:?}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
 fn nested_odt_cells_resume_endnote_hosts_before_the_note_body() {
     let note = r#"<text:note text:id="one" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:p>Lead</text:p><text:list text:style-name="L"><text:list-item><text:p>Alpha</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list></text:note-body></text:note>"#;
     let p = format!("<text:p>Left<text:span>In{note}side</text:span>Right</text:p>");

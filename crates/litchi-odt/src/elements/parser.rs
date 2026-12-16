@@ -664,7 +664,7 @@ struct CellParagraph {
     // runs and the expansion limit spans all cells in the document.
     spaces: Vec<(usize, usize)>,
     frame_anchor: bool,
-    explicit_break: bool,
+    explicit_spacing: bool,
 }
 
 impl CellParagraph {
@@ -744,10 +744,13 @@ impl CellProjection {
                 };
                 match tag {
                     "text:line-break" => {
-                        paragraph.explicit_break = true;
+                        paragraph.explicit_spacing = true;
                         paragraph.append("\n")?;
                     },
-                    "text:tab" => paragraph.append("\t")?,
+                    "text:tab" => {
+                        paragraph.explicit_spacing = true;
+                        paragraph.append("\t")?;
+                    },
                     "text:s" => {
                         if let Ok(count) = super::text::text_space_count(reader, e)
                             && let count @ 1..=1_000_000 = count.unwrap_or(1)
@@ -782,11 +785,15 @@ impl CellProjection {
         element.set_text_owned(String::new());
         let mut first = true;
         for paragraph in &self.paragraphs {
-            // A paragraph used only to anchor a frame has no visible line.
-            // Preserve ordinary empty paragraphs and explicit line breaks.
+            // Only XML indentation can disappear with a frame anchor.
+            // Text controls and nonbreaking spaces occupy their own line.
             if paragraph.frame_anchor
-                && !paragraph.explicit_break
-                && paragraph.text.trim().is_empty()
+                && !paragraph.explicit_spacing
+                && paragraph.spaces.is_empty()
+                && paragraph
+                    .text
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
             {
                 continue;
             }
