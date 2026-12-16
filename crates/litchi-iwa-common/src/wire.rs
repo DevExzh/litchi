@@ -1649,8 +1649,8 @@ pub fn parse_wire_view(source: &[u8], limits: WireLimits) -> Result<WireView<'_>
 ///
 /// Input bytes are charged for every scanned message, including overlapping
 /// ancestor and descendant slices. Field count is likewise aggregate across
-/// the whole selected tree. The path stack is grown with fallible allocation
-/// and never exceeds [`WireLimits::max_nesting`].
+/// the whole selected tree. One fixed path buffer serves all descendants.
+/// The visible path never exceeds [`WireLimits::max_nesting`].
 pub fn preflight_wire_tree<'source, F>(
     source: &'source [u8],
     limits: WireLimits,
@@ -1660,7 +1660,7 @@ where
     F: for<'path> FnMut(WireVisit<'source, 'path>) -> Result<WireDescent>,
 {
     let mut context = WirePreflightContext::new(limits);
-    let mut path = Vec::new();
+    let mut path = [0; WireLimits::MAX_NESTING];
     preflight_wire_message(source, 0, &mut path, &mut context, &mut visitor)?;
     Ok(context.finish())
 }
@@ -1668,7 +1668,7 @@ where
 fn preflight_wire_message<'source, F>(
     source: &'source [u8],
     depth: usize,
-    path: &mut Vec<u32>,
+    path: &mut [u32; WireLimits::MAX_NESTING],
     context: &mut WirePreflightContext,
     visitor: &mut F,
 ) -> Result<()>
@@ -1686,7 +1686,7 @@ where
             span: span_from_field(field)?,
         };
         if visitor(WireVisit {
-            path: path.as_slice(),
+            path: &path[..depth],
             field: field_view,
         })? == WireDescent::Skip
         {
@@ -1708,16 +1708,10 @@ where
                 limit: context.limits.max_nesting(),
             });
         }
-        path.try_reserve(1)
-            .map_err(|_allocation| Error::Allocation {
-                resource: "wire preflight path",
-                amount: path.len() + 1,
-            })?;
-        path.push(field_view.number());
-        let child_result =
-            preflight_wire_message(field_view.payload(), child_depth, path, context, visitor);
-        path.pop();
-        child_result?;
+        // The child depth was checked before indexing. Siblings overwrite
+        // this slot, which is outside the parent's visible prefix.
+        path[depth] = field_view.number();
+        preflight_wire_message(field_view.payload(), child_depth, path, context, visitor)?;
     }
     Ok(())
 }
@@ -5193,6 +5187,34 @@ mod tests {
                 limit,
             }) if observed == aggregate && limit == aggregate - 1
         ));
+    }
+
+    #[test]
+    fn wire_tree_preflight_reuses_the_last_path_slot_at_maximum_depth() {
+        let mut source = Vec::new();
+        let leaf = varint_field(9, 1);
+        for field in [2, 3] {
+            append_length_delimited_field(&mut source, field, &leaf, WireLimits::DEFAULT).unwrap();
+        }
+        for _ in 1..WireLimits::MAX_NESTING {
+            let mut parent = Vec::new();
+            append_length_delimited_field(&mut parent, 1, &source, WireLimits::DEFAULT).unwrap();
+            source = parent;
+        }
+        let mut siblings = Vec::new();
+        let report = preflight_wire_tree(&source, WireLimits::DEFAULT, |visit| {
+            if visit.field().wire_type() == 2 {
+                return Ok(WireDescent::Descend);
+            }
+            let (last, parents) = visit.path().split_last().unwrap();
+            assert_eq!(parents.len(), WireLimits::MAX_NESTING - 1);
+            assert!(parents.iter().all(|&n| n == 1));
+            siblings.push(*last);
+            Ok(WireDescent::Skip)
+        })
+        .unwrap();
+        assert_eq!(report.max_depth(), WireLimits::MAX_NESTING);
+        assert_eq!(siblings, [2, 3]);
     }
 
     #[test]
