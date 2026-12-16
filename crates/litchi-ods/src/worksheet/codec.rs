@@ -14,6 +14,7 @@ use quick_xml::{
     name::{Namespace, NamespaceResolver, ResolveResult},
     reader::NsReader,
 };
+use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
 pub(crate) const OFFICE_NAMESPACE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
@@ -52,12 +53,8 @@ struct Attributes {
     template_name: Option<String>,
     style_usage: crate::model::structure::StyleUsage,
     default_cell_style_name: Option<String>,
-    value_type: Option<String>,
-    value: Option<String>,
-    date_value: Option<String>,
-    time_value: Option<String>,
-    boolean_value: Option<String>,
-    currency: Option<String>,
+    value: CellValue,
+    degraded: Option<u16>,
     formula: Option<String>,
     range_source: Option<CellRange>,
     rows_repeated: usize,
@@ -75,12 +72,8 @@ impl Default for Attributes {
             template_name: None,
             style_usage: crate::model::structure::StyleUsage::default(),
             default_cell_style_name: None,
-            value_type: None,
-            value: None,
-            date_value: None,
-            time_value: None,
-            boolean_value: None,
-            currency: None,
+            value: CellValue::Empty,
+            degraded: None,
             formula: None,
             range_source: None,
             rows_repeated: 1,
@@ -113,6 +106,7 @@ impl Attributes {
             covered,
             ..Self::default()
         };
+        let mut lexical = ValueAttributes::default();
         // OpenParse's ResolvedReader has checked the complete attribute list
         // before delivering this event. The standalone NsReader path performs
         // its duplicate check here. Both still decode and resolve every value.
@@ -204,81 +198,26 @@ impl Attributes {
                 }
             } else if namespace == OFFICE_NAMESPACE.as_bytes() {
                 match local {
-                    b"value-type" => result.value_type = Some(value.into_owned()),
-                    b"value" => result.value = Some(value.into_owned()),
-                    b"date-value" => result.date_value = Some(value.into_owned()),
-                    b"time-value" => result.time_value = Some(value.into_owned()),
-                    b"boolean-value" => result.boolean_value = Some(value.into_owned()),
-                    b"currency" => result.currency = Some(value.into_owned()),
+                    b"value-type" => lexical.value_type = Some(value),
+                    b"value" => lexical.value = Some(value),
+                    b"date-value" => lexical.date_value = Some(value),
+                    b"time-value" => lexical.time_value = Some(value),
+                    b"boolean-value" => lexical.boolean_value = Some(value),
+                    b"currency" => lexical.currency = Some(value),
                     _ => {},
                 }
             }
         }
+        (result.value, result.degraded) = lexical.decode();
         Ok(result)
     }
 
-    /// Build the cell run, degrading an unreadable typed value.
-    ///
-    /// A typed value that cannot be read is kept as
-    /// [`CellValue::Unknown`] with its declared type and raw lexical, the
-    /// way LibreOffice keeps the cell and continues the import; the second
-    /// element is then the [`ContentDefect::CellValueUnparseable`] context
-    /// for the caller to record with the cell's location.
     fn cell(self, text: String, hyperlinks: Vec<Link>) -> Result<(Cell, Option<u16>)> {
-        let mut degraded = None;
-        let mut degrade = |kind: &str, raw: Option<String>, context: u16| {
-            degraded = Some(context);
-            CellValue::Unknown {
-                kind: kind.to_string(),
-                value: raw,
-            }
-        };
-        let value_type = self.value_type.as_deref();
-        let value = match value_type {
-            None => {
-                if text.is_empty() {
-                    CellValue::Empty
-                } else {
-                    CellValue::Text(text.clone())
-                }
-            },
-            Some("string") => CellValue::Text(text.clone()),
-            Some(kind @ ("float" | "double" | "decimal")) => {
-                match finite_float(self.value.as_deref()) {
-                    Some(value) => CellValue::Number(value),
-                    None => degrade(kind, self.value, CELL_VALUE_FLOAT),
-                }
-            },
-            Some(kind @ "currency") => match finite_float(self.value.as_deref()) {
-                Some(value) => CellValue::Currency {
-                    value,
-                    currency: self.currency.unwrap_or_default(),
-                },
-                None => degrade(kind, self.value, CELL_VALUE_CURRENCY),
-            },
-            Some(kind @ "percentage") => match finite_float(self.value.as_deref()) {
-                Some(value) => CellValue::Percentage(value),
-                None => degrade(kind, self.value, CELL_VALUE_PERCENTAGE),
-            },
-            Some(kind @ "boolean") => {
-                let raw = self.boolean_value.or(self.value);
-                match raw.as_deref().and_then(boolean_lexical) {
-                    Some(value) => CellValue::Boolean(value),
-                    None => degrade(kind, raw, CELL_VALUE_BOOLEAN),
-                }
-            },
-            Some(kind @ "date") => match self.date_value.or(self.value) {
-                Some(value) => CellValue::Date(value),
-                None => degrade(kind, None, CELL_VALUE_DATE),
-            },
-            Some(kind @ "time") => match self.time_value.or(self.value) {
-                Some(value) => CellValue::Time(value),
-                None => degrade(kind, None, CELL_VALUE_TIME),
-            },
-            Some(kind) => CellValue::Unknown {
-                kind: kind.to_string(),
-                value: self.value.or(self.date_value).or(self.time_value),
-            },
+        // String cells take their value from the complete paragraph text.
+        let value = match self.value {
+            CellValue::Empty if !text.is_empty() => CellValue::Text(text.clone()),
+            CellValue::Text(_) => CellValue::Text(text.clone()),
+            value => value,
         };
         let mut cell = Cell::repeated(value, text, self.columns_repeated)?;
         cell.formula = self.formula;
@@ -301,7 +240,79 @@ impl Attributes {
         } else {
             Merge::None
         };
-        Ok((cell, degraded))
+        Ok((cell, self.degraded))
+    }
+}
+
+/// Keep normalized values borrowed until the whole tag has been checked.
+/// This preserves attribute order independence and the last alias of each
+/// value. Only lexical values retained by the model need an owned string.
+#[derive(Default)]
+struct ValueAttributes<'a> {
+    value_type: Option<Cow<'a, str>>,
+    value: Option<Cow<'a, str>>,
+    date_value: Option<Cow<'a, str>>,
+    time_value: Option<Cow<'a, str>>,
+    boolean_value: Option<Cow<'a, str>>,
+    currency: Option<Cow<'a, str>>,
+}
+
+impl ValueAttributes<'_> {
+    fn decode(self) -> (CellValue, Option<u16>) {
+        let mut degraded = None;
+        let mut degrade = |kind: &str, raw: Option<Cow<'_, str>>, context: u16| {
+            degraded = Some(context);
+            CellValue::Unknown {
+                kind: kind.to_string(),
+                value: raw.map(Cow::into_owned),
+            }
+        };
+        let value_type = self.value_type.as_deref();
+        let value = match value_type {
+            None => CellValue::Empty,
+            Some("string") => CellValue::Text(String::new()),
+            Some(kind @ ("float" | "double" | "decimal")) => {
+                match finite_float(self.value.as_deref()) {
+                    Some(value) => CellValue::Number(value),
+                    None => degrade(kind, self.value, CELL_VALUE_FLOAT),
+                }
+            },
+            Some(kind @ "currency") => match finite_float(self.value.as_deref()) {
+                Some(value) => CellValue::Currency {
+                    value,
+                    currency: self.currency.map(Cow::into_owned).unwrap_or_default(),
+                },
+                None => degrade(kind, self.value, CELL_VALUE_CURRENCY),
+            },
+            Some(kind @ "percentage") => match finite_float(self.value.as_deref()) {
+                Some(value) => CellValue::Percentage(value),
+                None => degrade(kind, self.value, CELL_VALUE_PERCENTAGE),
+            },
+            Some(kind @ "boolean") => {
+                let raw = self.boolean_value.or(self.value);
+                match raw.as_deref().and_then(boolean_lexical) {
+                    Some(value) => CellValue::Boolean(value),
+                    None => degrade(kind, raw, CELL_VALUE_BOOLEAN),
+                }
+            },
+            Some(kind @ "date") => match self.date_value.or(self.value) {
+                Some(value) => CellValue::Date(value.into_owned()),
+                None => degrade(kind, None, CELL_VALUE_DATE),
+            },
+            Some(kind @ "time") => match self.time_value.or(self.value) {
+                Some(value) => CellValue::Time(value.into_owned()),
+                None => degrade(kind, None, CELL_VALUE_TIME),
+            },
+            Some(kind) => CellValue::Unknown {
+                kind: kind.to_string(),
+                value: self
+                    .value
+                    .or(self.date_value)
+                    .or(self.time_value)
+                    .map(Cow::into_owned),
+            },
+        };
+        (value, degraded)
     }
 }
 
@@ -573,12 +584,14 @@ impl OpenCell {
 
 fn reserve_parser_push<T>(
     collection: &mut Vec<T>,
-    limit: usize,
-    limit_error: String,
+    kind: &str,
     allocation_error: &str,
 ) -> Result<()> {
+    let limit = validation::MAX_PHYSICAL_RUNS;
     if collection.len() >= limit {
-        return Err(Error::InvalidFormat(limit_error));
+        return Err(Error::InvalidFormat(format!(
+            "ODS {kind} count exceeds the {limit} safety limit"
+        )));
     }
     collection
         .try_reserve(1)
@@ -599,7 +612,7 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Sheet>> {
 /// Parse a worksheet graph under the raw XML policy retained by an opened
 /// package owner.
 pub(crate) fn parse_with_xml_limits(xml: &str, xml_limits: XmlStreamLimits) -> Result<Vec<Sheet>> {
-    parse_impl(xml, true, &mut ToleranceReport::default(), xml_limits)
+    parse_impl(xml, &mut ToleranceReport::default(), xml_limits)
 }
 
 /// Parse a worksheet graph and retain content repairs under the owner's XML
@@ -609,18 +622,7 @@ pub(crate) fn parse_recording_with_xml_limits(
     tolerance: &mut ToleranceReport,
     xml_limits: XmlStreamLimits,
 ) -> Result<Vec<Sheet>> {
-    parse_impl(xml, true, tolerance, xml_limits)
-}
-
-/// Parse flat spreadsheet tables while retaining duplicate names for
-/// selector-time ambiguity reporting.
-pub(crate) fn parse_flat(xml: &str, tolerance: &mut ToleranceReport) -> Result<Vec<Sheet>> {
-    parse_impl(
-        xml,
-        false,
-        tolerance,
-        XmlStreamLimits::owner_default_value(),
-    )
+    parse_impl(xml, tolerance, xml_limits)
 }
 
 /// Shared worksheet parse over one dedicated reader.
@@ -630,7 +632,6 @@ pub(crate) fn parse_flat(xml: &str, tolerance: &mut ToleranceReport) -> Result<V
 /// fused open parse drives the equivalent [`WorksheetHandler`] instead.
 fn parse_impl(
     xml: &str,
-    require_unique_names: bool,
     tolerance: &mut ToleranceReport,
     xml_limits: XmlStreamLimits,
 ) -> Result<Vec<Sheet>> {
@@ -638,7 +639,6 @@ fn parse_impl(
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
     let mut stack = Vec::<Kind>::new();
     let mut dde_cache_depth = None;
     let mut sheets = Vec::new();
@@ -648,7 +648,7 @@ fn parse_impl(
 
     loop {
         let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODS XML: {error}")))?;
         let namespace = namespace_kind(&namespace);
         match event {
@@ -766,12 +766,9 @@ fn parse_impl(
                         });
                     },
                 }
-                reserve_parser_push(
-                    &mut stack,
-                    MAX_XML_DEPTH,
-                    format!("ODS worksheet XML nesting exceeds {MAX_XML_DEPTH} elements"),
-                    "ODS worksheet XML stack allocation failed",
-                )?;
+                stack.try_reserve(1).map_err(|_| {
+                    Error::InvalidFormat("ODS worksheet XML stack allocation failed".to_string())
+                })?;
                 stack.push(kind);
             },
             Event::Empty(element) => {
@@ -798,7 +795,6 @@ fn parse_impl(
                                 .to_string(),
                         ));
                     }
-                    buffer.clear();
                     continue;
                 }
                 let mut kind = classify(namespace, local.as_ref());
@@ -827,11 +823,7 @@ fn parse_impl(
                         };
                         reserve_parser_push(
                             &mut sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         sheets.push(sheet);
@@ -857,11 +849,7 @@ fn parse_impl(
                         };
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -892,11 +880,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -998,11 +982,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -1016,11 +996,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -1031,11 +1007,7 @@ fn parse_impl(
                         })?;
                         reserve_parser_push(
                             &mut sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         sheets.push(sheet);
@@ -1053,7 +1025,6 @@ fn parse_impl(
             Event::Eof => break,
             Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
         }
-        buffer.clear();
     }
 
     if !stack.is_empty()
@@ -1066,19 +1037,7 @@ fn parse_impl(
         ));
     }
     apply_table_metadata(xml, &mut sheets, xml_limits)?;
-    if require_unique_names {
-        validation::validate_sheets(&sheets)?;
-    } else {
-        if sheets.len() > validation::MAX_PHYSICAL_RUNS {
-            return Err(Error::InvalidFormat(format!(
-                "ODS sheet count exceeds the {} safety limit",
-                validation::MAX_PHYSICAL_RUNS
-            )));
-        }
-        for sheet in &sheets {
-            validation::validate_sheet(sheet)?;
-        }
-    }
+    validation::validate_sheets(&sheets)?;
     Ok(sheets)
 }
 
@@ -1095,7 +1054,8 @@ struct OpenTableMetadata {
     value: String,
 }
 
-/// Read the schema-owned direct `table:title` and `table:desc` children.
+/// Read direct `table:title` and `table:desc` children and report whether
+/// this stream also contains an `office:meta` start tag.
 ///
 /// The worksheet event loop deliberately treats unknown table children as
 /// inert so that the old row model can continue to read producer documents.
@@ -1106,7 +1066,7 @@ pub(crate) fn apply_table_metadata(
     xml: &str,
     sheets: &mut [Sheet],
     xml_limits: XmlStreamLimits,
-) -> Result<()> {
+) -> Result<bool> {
     // Keep metadata admission on the same normalized namespace reader as the
     // fused worksheet pass.  In particular, escaped namespace declaration
     // values must resolve semantically while the original source bytes remain
@@ -1114,29 +1074,27 @@ pub(crate) fn apply_table_metadata(
     let mut reader = ResolvedReader::from_xml(xml, xml_limits)?;
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
-    let mut stack = Vec::<(NamespaceKind, Vec<u8>)>::new();
+    let mut stack = Vec::<Kind>::new();
+    let mut has_document_metadata = false;
     let mut direct_table_count = 0usize;
     let mut open = None::<OpenTableMetadata>;
 
     loop {
-        let (resolved, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| {
-                litchi_odf_common::map_resolved_reader_error(error, "invalid ODS XML")
-            })?;
+        let (resolved, event) = reader.read_resolved_event().map_err(|error| {
+            litchi_odf_common::map_resolved_reader_error(error, "invalid ODS XML")
+        })?;
         let namespace = namespace_kind(&resolved);
         match event {
             Event::Start(element) => {
                 let local = element.local_name();
+                has_document_metadata |=
+                    namespace == NamespaceKind::Office && local.as_ref() == b"meta";
                 if open.is_some() {
                     return Err(Error::InvalidFormat(
                         "table:title and table:desc must contain text only".to_string(),
                     ));
                 }
-                let parent_is_spreadsheet = stack.last().is_some_and(|(parent, local)| {
-                    *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                });
+                let parent_is_spreadsheet = stack.last() == Some(&Kind::Workbook);
                 let direct_table = namespace == NamespaceKind::Table
                     && local.as_ref() == b"table"
                     && parent_is_spreadsheet;
@@ -1150,14 +1108,7 @@ pub(crate) fn apply_table_metadata(
 
                 if namespace == NamespaceKind::Table && matches!(local.as_ref(), b"title" | b"desc")
                 {
-                    if !(stack.len() >= 2
-                        && stack.last().is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Table && local.as_slice() == b"table"
-                        })
-                        && stack.get(stack.len() - 2).is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                        }))
-                    {
+                    if !stack.ends_with(&[Kind::Workbook, Kind::Table]) {
                         return Err(Error::InvalidFormat(
                             "table:title and table:desc must be direct table children".to_string(),
                         ));
@@ -1212,17 +1163,15 @@ pub(crate) fn apply_table_metadata(
                         value: String::new(),
                     });
                 }
-                let local = local.as_ref().to_vec();
+                let kind = classify(namespace, local.as_ref());
                 stack.try_reserve(1).map_err(|_| {
                     Error::InvalidFormat("ODS table metadata stack allocation failed".to_string())
                 })?;
-                stack.push((namespace, local));
+                stack.push(kind);
             },
             Event::Empty(element) => {
                 let local = element.local_name();
-                let parent_is_spreadsheet = stack.last().is_some_and(|(parent, local)| {
-                    *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                });
+                let parent_is_spreadsheet = stack.last() == Some(&Kind::Workbook);
                 if namespace == NamespaceKind::Table
                     && local.as_ref() == b"table"
                     && parent_is_spreadsheet
@@ -1240,14 +1189,7 @@ pub(crate) fn apply_table_metadata(
                 }
                 if namespace == NamespaceKind::Table && matches!(local.as_ref(), b"title" | b"desc")
                 {
-                    if !(stack.len() >= 2
-                        && stack.last().is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Table && local.as_slice() == b"table"
-                        })
-                        && stack.get(stack.len() - 2).is_some_and(|(parent, local)| {
-                            *parent == NamespaceKind::Office && local.as_slice() == b"spreadsheet"
-                        }))
-                    {
+                    if !stack.ends_with(&[Kind::Workbook, Kind::Table]) {
                         return Err(Error::InvalidFormat(
                             "table:title and table:desc must be direct table children".to_string(),
                         ));
@@ -1341,12 +1283,12 @@ pub(crate) fn apply_table_metadata(
                 }
             },
             Event::End(element) => {
-                let (element_namespace, _) = stack.pop().ok_or_else(|| {
+                stack.pop().ok_or_else(|| {
                     Error::InvalidFormat("ODS table metadata element stack underflow".to_string())
                 })?;
                 if let Some(metadata) = open.as_ref()
                     && metadata.depth == stack.len() + 1
-                    && element_namespace == NamespaceKind::Table
+                    && namespace == NamespaceKind::Table
                     && matches!(element.local_name().as_ref(), b"title" | b"desc")
                 {
                     let metadata = open.take().expect("metadata was checked above");
@@ -1370,14 +1312,13 @@ pub(crate) fn apply_table_metadata(
             Event::Eof => break,
             Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
         }
-        buffer.clear();
     }
     if open.is_some() || !stack.is_empty() {
         return Err(Error::InvalidFormat(
             "ODS table metadata ended with an unfinished XML object".to_string(),
         ));
     }
-    Ok(())
+    Ok(has_document_metadata)
 }
 
 fn append_table_metadata_text(output: &mut String, value: &str) -> Result<()> {
@@ -1404,31 +1345,31 @@ fn append_table_metadata_text(output: &mut String, value: &str) -> Result<()> {
 /// limits, and error messages at the same events.
 pub(crate) struct WorksheetHandler {
     stack: Vec<Kind>,
+    has_table_metadata: bool,
     dde_cache_depth: Option<usize>,
     sheets: Vec<Sheet>,
     current_sheet: Option<Sheet>,
     current_row: Option<Row>,
     current_cell: Option<OpenCell>,
-    require_unique_names: bool,
     tolerance: ToleranceReport,
 }
 
 impl WorksheetHandler {
     /// Create a handler with the [`parse_impl`] validation mode.
-    pub(crate) fn new(require_unique_names: bool) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             stack: Vec::new(),
+            has_table_metadata: false,
             dde_cache_depth: None,
             sheets: Vec::new(),
             current_sheet: None,
             current_row: None,
             current_cell: None,
-            require_unique_names,
             tolerance: ToleranceReport::default(),
         }
     }
 
-    /// Process one resolved event at byte positions `pos_before`/`pos_after`.
+    /// Process one resolved event after its attribute list was checked.
     ///
     /// `namespace` is the caller-classified resolution of the event's
     /// namespace; the resolved value borrows the reader mutably, so callers
@@ -1440,10 +1381,7 @@ impl WorksheetHandler {
         event: &Event<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
-        pos_before: u64,
-        pos_after: u64,
     ) -> Result<()> {
-        let _ = (pos_before, pos_after);
         match event {
             Event::Start(element) => {
                 if self.stack.len() >= MAX_XML_DEPTH {
@@ -1452,6 +1390,8 @@ impl WorksheetHandler {
                     )));
                 }
                 let local = element.local_name();
+                self.has_table_metadata |= namespace == NamespaceKind::Table
+                    && matches!(local.as_ref(), b"title" | b"desc");
                 if is_cell_range_source(namespace, local.as_ref()) {
                     return Err(Error::InvalidFormat(
                         "table:cell-range-source must be an empty direct cell child".to_string(),
@@ -1562,12 +1502,9 @@ impl WorksheetHandler {
                         });
                     },
                 }
-                reserve_parser_push(
-                    &mut self.stack,
-                    MAX_XML_DEPTH,
-                    format!("ODS worksheet XML nesting exceeds {MAX_XML_DEPTH} elements"),
-                    "ODS worksheet XML stack allocation failed",
-                )?;
+                self.stack.try_reserve(1).map_err(|_| {
+                    Error::InvalidFormat("ODS worksheet XML stack allocation failed".to_string())
+                })?;
                 self.stack.push(kind);
             },
             Event::Empty(element) => {
@@ -1577,6 +1514,8 @@ impl WorksheetHandler {
                     )));
                 }
                 let local = element.local_name();
+                self.has_table_metadata |= namespace == NamespaceKind::Table
+                    && matches!(local.as_ref(), b"title" | b"desc");
                 if is_cell_range_source(namespace, local.as_ref()) {
                     if self.stack.last() != Some(&Kind::Cell) {
                         return Err(Error::InvalidFormat(
@@ -1622,11 +1561,7 @@ impl WorksheetHandler {
                         };
                         reserve_parser_push(
                             &mut self.sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         self.sheets.push(sheet);
@@ -1653,11 +1588,7 @@ impl WorksheetHandler {
                         };
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -1689,11 +1620,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -1796,11 +1723,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut row.cells,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS row cell count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "row cell",
                             "ODS worksheet cell allocation failed",
                         )?;
                         row.cells.push(cell);
@@ -1814,11 +1737,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut sheet.rows,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet row count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
                         sheet.rows.push(row);
@@ -1829,11 +1748,7 @@ impl WorksheetHandler {
                         })?;
                         reserve_parser_push(
                             &mut self.sheets,
-                            validation::MAX_PHYSICAL_RUNS,
-                            format!(
-                                "ODS sheet count exceeds the {} safety limit",
-                                validation::MAX_PHYSICAL_RUNS
-                            ),
+                            "sheet",
                             "ODS worksheet sheet allocation failed",
                         )?;
                         self.sheets.push(sheet);
@@ -1854,10 +1769,94 @@ impl WorksheetHandler {
         Ok(())
     }
 
-    /// Validate the end-of-document state and build the worksheet list.
-    ///
-    /// The second element lists the cell values degraded while parsing.
+    pub(crate) fn has_table_metadata(&self) -> bool {
+        self.has_table_metadata
+    }
+
+    /// Validate the package worksheet graph, including name uniqueness.
     pub(crate) fn finish(self) -> Result<(Vec<Sheet>, ToleranceReport)> {
+        self.check_complete()?;
+        validation::validate_sheets(&self.sheets)?;
+        Ok((self.sheets, self.tolerance))
+    }
+
+    /// Project only after the entire flat document passes structural validation.
+    /// Its first pass already checked all attributes, including duplicate keys.
+    pub(crate) fn parse_flat(
+        xml: &str,
+        bindings_unchanged: bool,
+    ) -> Result<(Vec<Sheet>, ToleranceReport, bool)> {
+        validation::validate_content_xml_size(xml)?;
+        let limits = XmlStreamLimits::owner_default_value();
+        let (mut worksheet, metadata) = if bindings_unchanged
+            && let Some((worksheet, has_meta)) = Self::project_normalized(xml, limits)?
+        {
+            let metadata = (!worksheet.has_table_metadata).then_some(has_meta);
+            (worksheet, metadata)
+        } else {
+            (Self::project_lexical(xml)?, None)
+        };
+        worksheet.check_complete()?;
+        // Metadata errors precede worksheet graph errors, including when
+        // the producer used distinct lexical and normalized bindings.
+        let has_meta = match metadata {
+            Some(present) => present,
+            None => apply_table_metadata(xml, &mut worksheet.sheets, limits)?,
+        };
+        if worksheet.sheets.len() > validation::MAX_PHYSICAL_RUNS {
+            return Err(Error::InvalidFormat(format!(
+                "ODS sheet count exceeds the {} safety limit",
+                validation::MAX_PHYSICAL_RUNS
+            )));
+        }
+        for sheet in &worksheet.sheets {
+            validation::validate_sheet(sheet)?;
+        }
+        Ok((worksheet.sheets, worksheet.tolerance, has_meta))
+    }
+
+    /// When the bindings agree, the metadata reader can drive the worksheet
+    /// projection too. On a raw reader refusal fall back to the lexical
+    /// worksheet pass so any worksheet error still wins over metadata.
+    fn project_normalized(xml: &str, limits: XmlStreamLimits) -> Result<Option<(Self, bool)>> {
+        let mut reader = ResolvedReader::from_xml(xml, limits)?;
+        let mut worksheet = Self::new();
+        let mut has_meta = false;
+        loop {
+            let Ok((namespace, event)) = reader.read_resolved_event() else {
+                return Ok(None);
+            };
+            if matches!(event, Event::Eof) {
+                return Ok(Some((worksheet, has_meta)));
+            }
+            let kind = namespace_kind(&namespace);
+            if kind == NamespaceKind::Office
+                && let Event::Start(element) = &event
+                && element.local_name().as_ref() == b"meta"
+            {
+                has_meta = true;
+            }
+            worksheet.on_event(kind, &event, reader.resolver(), reader.decoder())?;
+        }
+    }
+
+    fn project_lexical(xml: &str) -> Result<Self> {
+        let mut reader = NsReader::from_str(xml);
+        let mut worksheet = Self::new();
+        loop {
+            let (namespace, event) = reader
+                .read_resolved_event()
+                .map_err(|error| Error::InvalidFormat(format!("invalid ODS XML: {error}")))?;
+            if matches!(event, Event::Eof) {
+                break;
+            }
+            let kind = namespace_kind(&namespace);
+            worksheet.on_event(kind, &event, reader.resolver(), reader.decoder())?;
+        }
+        Ok(worksheet)
+    }
+
+    fn check_complete(&self) -> Result<()> {
         if !self.stack.is_empty()
             || self.current_sheet.is_some()
             || self.current_row.is_some()
@@ -1867,21 +1866,7 @@ impl WorksheetHandler {
                 "ODS content ended with an unfinished worksheet object".to_string(),
             ));
         }
-        let sheets = self.sheets;
-        if self.require_unique_names {
-            validation::validate_sheets(&sheets)?;
-        } else {
-            if sheets.len() > validation::MAX_PHYSICAL_RUNS {
-                return Err(Error::InvalidFormat(format!(
-                    "ODS sheet count exceeds the {} safety limit",
-                    validation::MAX_PHYSICAL_RUNS
-                )));
-            }
-            for sheet in &sheets {
-                validation::validate_sheet(sheet)?;
-            }
-        }
-        Ok((sheets, self.tolerance))
+        Ok(())
     }
 }
 
@@ -1948,6 +1933,24 @@ mod attribute_error_order_tests {
 
     fn document(cell: &str) -> String {
         format!("{PREFIX}{cell}{SUFFIX}")
+    }
+
+    #[test]
+    fn values_decode_after_the_last_alias_and_preserve_degraded_lexicals() {
+        let xml = document(
+            r#"<table:table-cell xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:value="0" o:value="1&#x32;" office:value-type="float"/><table:table-cell office:value="A&amp;B" office:value-type="decimal"/><table:table-cell office:value-type="string"/>"#,
+        );
+        let sheets = parse(&xml).unwrap();
+        let cells = &sheets[0].rows[0].cells;
+        assert_eq!(cells[0].value, super::CellValue::Number(12.0));
+        assert_eq!(
+            cells[1].value,
+            super::CellValue::Unknown {
+                kind: "decimal".into(),
+                value: Some("A&B".into())
+            }
+        );
+        assert_eq!(cells[2].value, super::CellValue::Text(String::new()));
     }
 
     #[test]

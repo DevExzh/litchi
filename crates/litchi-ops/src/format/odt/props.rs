@@ -1,14 +1,18 @@
 //! Typed property values of ODT nodes, read from the leaf on demand.
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 use litchi_core::Metadata;
-use litchi_odt::body::{Attribute, Kind as LeafKind, Node as LeafNode, Style};
+use litchi_odt::body::{
+    Attribute, Kind as LeafKind, Node as LeafNode, ParagraphProperties, Style, TextProperties,
+};
 
 use super::node::{Node, Target};
 use super::spec::Kind;
 use crate::error::Result;
 use crate::node::Value;
+use crate::value::text::StackStr;
 use crate::value::{Color, Length, LengthContext};
 use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 
@@ -40,9 +44,82 @@ impl std::fmt::Debug for PartRef<'_> {
     }
 }
 
-/// A leaf node with a `Debug` that omits authored content.
-#[derive(Clone, Copy)]
-pub(crate) struct LeafNodeRef<'a>(pub(crate) LeafNode<'a>);
+/// Per-node state shared by successive format reads. An absent automatic
+/// style is a lookup result too. Keep the two groups independent so short
+/// predicates and partial iteration only decode what they reach.
+pub(crate) struct LeafNodeRef<'a> {
+    node: LeafNode<'a>,
+    style: Option<Option<Style<'a>>>,
+}
+
+/// Decoded groups live on the stack while testing one candidate, skipping
+/// absent properties in a step, or serializing a map. The public iterator
+/// only retains the much smaller resolved style between steps.
+#[derive(Default)]
+pub(crate) struct Groups<'a> {
+    paragraph: Option<ParagraphProperties<'a>>,
+    text: Option<TextProperties<'a>>,
+}
+
+impl<'a> LeafNodeRef<'a> {
+    fn new(node: LeafNode<'a>) -> Self {
+        Self { node, style: None }
+    }
+
+    fn automatic(&mut self) -> Option<Style<'a>> {
+        *self.style.get_or_insert_with(|| {
+            #[cfg(test)]
+            LOOKUPS.set(LOOKUPS.get() + 1);
+            self.node.automatic_style()
+        })
+    }
+
+    fn common_name(&mut self) -> Option<Cow<'a, str>> {
+        // A named style is itself the common name. Keep the original
+        // decoded name for this read when the automatic lookup misses.
+        if let Some(style) = self.style {
+            return match style {
+                Some(style) => style.parent_name(),
+                None => self.node.style_name(),
+            };
+        }
+        #[cfg(test)]
+        LOOKUPS.set(LOOKUPS.get() + 1);
+        let name = self.node.style_name();
+        let style = name
+            .as_deref()
+            .and_then(|name| self.node.body().automatic_style(name));
+        self.style = Some(style);
+        match style {
+            Some(style) => style.parent_name(),
+            None => name,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static STYLE_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn read_paragraph(style: Style<'_>) -> ParagraphProperties<'_> {
+    #[cfg(test)]
+    STYLE_READS.with(|counts| {
+        let (paragraphs, text) = counts.get();
+        counts.set((paragraphs + 1, text));
+    });
+    style.paragraph_properties()
+}
+
+fn read_text(style: Style<'_>) -> TextProperties<'_> {
+    #[cfg(test)]
+    STYLE_READS.with(|counts| {
+        let (paragraphs, text) = counts.get();
+        counts.set((paragraphs, text + 1));
+    });
+    style.text_properties()
+}
 
 impl std::fmt::Debug for LeafNodeRef<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -64,7 +141,7 @@ impl<'a> Props<'a> {
     pub(super) fn of(node: &Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
-                Some(leaf) => Self::Body(node.kind, LeafNodeRef(leaf)),
+                Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
             },
             Target::Style(style) => Self::Style(StyleRef(style)),
@@ -80,10 +157,25 @@ impl<'a> Props<'a> {
         })
     }
 
-    /// The value at `index` of the kind's property table.
-    pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
+    /// Styled leaves start with the hidden text and the common style.
+    /// The outer option identifies those tables. The inner option gives
+    /// the style value, which can be absent even on a styled leaf.
+    pub(crate) fn leading_style(&mut self) -> Option<Option<Value<'a>>> {
         match self {
-            Self::Body(kind, leaf) => body_value(*kind, leaf.0, index),
+            Self::Body(Kind::Paragraph | Kind::Heading | Kind::Run, leaf) => {
+                Some(text(leaf.common_name()))
+            },
+            _ => None,
+        }
+    }
+
+    /// The value at `index` of the kind's property table.
+    pub(crate) fn get(&mut self, index: usize, groups: &mut Groups<'a>) -> Option<Value<'a>> {
+        match self {
+            Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
+                styled_value(*kind, leaf, index, groups)
+            },
+            Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
@@ -133,9 +225,19 @@ fn align(raw: Option<TextAlign>) -> Option<Value<'static>> {
     }))
 }
 
-/// The ODF lexical form of a typed leaf value.
-fn lexical<T: std::fmt::Display>(value: Option<T>) -> Option<String> {
-    value.map(|value| value.to_string())
+// Preserve the leaf's canonical decimal spelling and the unified
+// parser's rounding rules. Only unusually long decimals need a String.
+fn typed_length(
+    value: Option<impl std::fmt::Display>,
+    parse: fn(Option<&str>) -> Option<Value<'static>>,
+) -> Option<Value<'static>> {
+    let value = value?;
+    let mut buffer = StackStr::<48>::new();
+    if write!(&mut buffer, "{value}").is_ok() {
+        parse(Some(buffer.as_str()))
+    } else {
+        parse(Some(&value.to_string()))
+    }
 }
 
 /// A typed ODF colour; `transparent` has no unified colour.
@@ -159,14 +261,13 @@ fn count(value: usize) -> Value<'static> {
 }
 
 /// Character properties at `index` of the shared character block.
-fn character<'a>(leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
-    let properties = leaf.text_properties();
+fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<'a>> {
     match index {
         0 => properties.bold().map(Value::Bool),
         1 => properties.italic().map(Value::Bool),
         2 => properties.underline().map(Value::Bool),
         3 => properties.strike().map(Value::Bool),
-        4 => font_size(lexical(properties.size()).as_deref()),
+        4 => typed_length(properties.size(), font_size),
         5 => rgb(properties.color()),
         6 => properties
             .font()
@@ -176,19 +277,59 @@ fn character<'a>(leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
     }
 }
 
-fn body_value(kind: Kind, leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>> {
-    match kind {
-        Kind::Paragraph | Kind::Heading => paragraph_value(leaf, index),
-        Kind::Run => match index {
-            0 => leaf.text().ok().map(Value::Text),
-            1 => text(leaf.common_style_name()),
-            2..=9 => character(leaf, index - 2),
-            10 => leaf.text_properties().superscript().map(Value::Bool),
-            11 => leaf.text_properties().subscript().map(Value::Bool),
-            12 => leaf.text_properties().caps().map(Value::Bool),
-            13 => leaf.text_properties().small_caps().map(Value::Bool),
-            _ => None,
+// The first eight character properties have the same order in all
+// three tables. Runs also expose script position and capitalization.
+fn styled_value<'a>(
+    kind: Kind,
+    leaf: &mut LeafNodeRef<'a>,
+    index: usize,
+    groups: &mut Groups<'a>,
+) -> Option<Value<'a>> {
+    let slot = match (kind, index) {
+        (_, 0) => return leaf.node.text().ok().map(Value::Text),
+        (_, 1) => return text(leaf.common_name()),
+        (Kind::Heading, 20) => return int(leaf.node.attribute(Attribute::OutlineLevel)),
+        (Kind::Run, 2..=13) => index - 2,
+        (Kind::Paragraph | Kind::Heading, 12..=19) => index - 12,
+        (Kind::Paragraph | Kind::Heading, 2..=11) => {
+            let style = leaf.automatic()?;
+            let paragraph = groups
+                .paragraph
+                .get_or_insert_with(|| read_paragraph(style));
+            return paragraph_value(paragraph, index);
         },
+        _ => return None,
+    };
+    let style = leaf.automatic()?;
+    let properties = groups.text.get_or_insert_with(|| read_text(style));
+    match slot {
+        8 => properties.superscript().map(Value::Bool),
+        9 => properties.subscript().map(Value::Bool),
+        10 => properties.caps().map(Value::Bool),
+        11 => properties.small_caps().map(Value::Bool),
+        _ => character(properties, slot),
+    }
+}
+
+/// The compound query already knows the kind and property indexes. Keep
+/// its leaf and requested groups together, without building a Format.
+#[derive(Default)]
+pub(crate) struct StyledProperties<'a> {
+    leaf: Option<LeafNodeRef<'a>>,
+    groups: Groups<'a>,
+}
+
+impl<'a> StyledProperties<'a> {
+    pub(super) fn get(&mut self, node: &Node<'a>, index: usize) -> Option<Value<'a>> {
+        if self.leaf.is_none() {
+            self.leaf = Some(LeafNodeRef::new(node.leaf()?));
+        }
+        styled_value(node.kind, self.leaf.as_mut()?, index, &mut self.groups)
+    }
+}
+
+fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
+    match kind {
         Kind::Hyperlink => match index {
             0 => leaf.text().ok().map(Value::Text),
             1 => text(leaf.attribute(Attribute::Href)),
@@ -288,25 +429,20 @@ fn body_value(kind: Kind, leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>>
     }
 }
 
-fn paragraph_value(leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>> {
-    let paragraph = || leaf.paragraph_properties();
+fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Option<Value<'a>> {
     match index {
-        0 => leaf.text().ok().map(Value::Text),
-        1 => text(leaf.common_style_name()),
-        2 => align(paragraph().align()),
-        3 => length(lexical(paragraph().space_before()).as_deref()),
-        4 => length(lexical(paragraph().space_after()).as_deref()),
-        5 => length(lexical(paragraph().indent()).as_deref()),
-        6 => length(lexical(paragraph().right_indent()).as_deref()),
-        7 => length(lexical(paragraph().first_line_indent()).as_deref()),
-        8 => paragraph()
+        2 => align(paragraph.align()),
+        3 => typed_length(paragraph.space_before(), length),
+        4 => typed_length(paragraph.space_after(), length),
+        5 => typed_length(paragraph.indent(), length),
+        6 => typed_length(paragraph.right_indent(), length),
+        7 => typed_length(paragraph.first_line_indent(), length),
+        8 => paragraph
             .line_height()
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
-        9 => paragraph().keep_next().map(Value::Bool),
-        10 => paragraph().page_break_before().map(Value::Bool),
-        11 => rgb(paragraph().shading()),
-        12..=19 => character(leaf, index - 12),
-        20 => int(leaf.attribute(Attribute::OutlineLevel)),
+        9 => paragraph.keep_next().map(Value::Bool),
+        10 => paragraph.page_break_before().map(Value::Bool),
+        11 => rgb(paragraph.shading()),
         _ => None,
     }
 }
@@ -320,7 +456,7 @@ fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
         4 => align(style.paragraph_properties().align()),
         5 => style.text_properties().bold().map(Value::Bool),
         6 => style.text_properties().italic().map(Value::Bool),
-        7 => font_size(lexical(style.text_properties().size()).as_deref()),
+        7 => typed_length(style.text_properties().size(), font_size),
         8 => rgb(style.text_properties().color()),
         9 => style
             .text_properties()
@@ -349,5 +485,127 @@ fn metadata_value(metadata: &Metadata, index: usize) -> Option<Value<'static>> {
         9 => owned(&metadata.application),
         10 => owned(&metadata.revision),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LOOKUPS, STYLE_READS};
+
+    const COUNT: usize = 128;
+
+    fn styled_document(parent: &str) -> crate::File {
+        let body = r#"<text:p text:style-name="P">ordinary</text:p>"#.repeat(COUNT);
+        let xml = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="P" style:family="paragraph" {parent}><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold" fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        crate::open_bytes(xml.into_bytes()).unwrap()
+    }
+
+    #[test]
+    fn filtered_paragraphs_decode_only_the_requested_property_group() {
+        let file = styled_document(r#"style:parent-style-name="Body""#);
+        for (selector, expected) in [
+            ("p[text=ordinary]", (0, 0)),
+            ("p[style=Body]", (0, 0)),
+            ("p[align=center]", (COUNT, 0)),
+            ("p[bold=true]", (0, COUNT)),
+        ] {
+            STYLE_READS.set((0, 0));
+            let mut matched = 0;
+            for node in file.query(selector).unwrap() {
+                let node = node.unwrap();
+                // The first visible entry is the common style name.
+                assert_eq!(node.view().format().unwrap().next().unwrap().key(), "style");
+                matched += 1;
+            }
+            assert_eq!(matched, COUNT, "{selector}");
+            assert_eq!(STYLE_READS.get(), expected, "{selector}");
+        }
+
+        STYLE_READS.set((0, 0));
+        for node in file.query("p").unwrap() {
+            serde_json::to_writer(std::io::sink(), &node.unwrap().view()).unwrap();
+        }
+        assert_eq!(STYLE_READS.get(), (COUNT, COUNT));
+    }
+
+    #[test]
+    fn compound_predicates_share_one_lookup_and_decode_each_group_on_demand() {
+        let file = styled_document(r#"style:parent-style-name="Body""#);
+        for (selector, matches, groups) in [
+            ("p[align=center][bold=true]", COUNT, (COUNT, COUNT)),
+            ("p[bold=true][italic=true]", COUNT, (0, COUNT)),
+            (
+                "p[bold=true][align=center][italic=true]",
+                COUNT,
+                (COUNT, COUNT),
+            ),
+            ("p[style=Body][align=center]", COUNT, (COUNT, 0)),
+            ("p[align=left][bold=true]", 0, (COUNT, 0)),
+        ] {
+            LOOKUPS.set(0);
+            STYLE_READS.set((0, 0));
+            let mut count = 0;
+            for node in file.query(selector).unwrap() {
+                node.unwrap();
+                count += 1;
+            }
+            assert_eq!(count, matches, "{selector}");
+            assert_eq!(LOOKUPS.get(), COUNT, "{selector}");
+            assert_eq!(STYLE_READS.get(), groups, "{selector}");
+        }
+    }
+
+    #[test]
+    fn continuing_format_iteration_reuses_the_lookup_and_starts_lazily() {
+        let file = styled_document(r#"style:parent-style-name="Body""#);
+        let node = file.query("p").unwrap().next().unwrap().unwrap();
+        LOOKUPS.set(0);
+        STYLE_READS.set((0, 0));
+        let mut format = node.view().format().unwrap();
+        assert_eq!(LOOKUPS.get(), 0);
+        assert_eq!(format.next().unwrap().key(), "style");
+        assert_eq!(STYLE_READS.get(), (0, 0));
+        assert_eq!(format.next().unwrap().key(), "align");
+        assert_eq!(STYLE_READS.get(), (1, 0));
+        assert_eq!(format.next().unwrap().key(), "bold");
+        assert_eq!(format.next().unwrap().key(), "italic");
+        assert!(format.next().is_none());
+        assert!(format.next().is_none());
+        assert_eq!(LOOKUPS.get(), 1);
+    }
+
+    #[test]
+    fn absent_common_style_continues_to_the_first_local_group() {
+        let file = styled_document("");
+        let node = file.query("p").unwrap().next().unwrap().unwrap();
+        LOOKUPS.set(0);
+        STYLE_READS.set((0, 0));
+        let mut format = node.view().format().unwrap();
+        assert_eq!(format.next().unwrap().key(), "align");
+        assert_eq!(STYLE_READS.get(), (1, 0));
+        assert_eq!(format.next().unwrap().key(), "bold");
+        assert_eq!(LOOKUPS.get(), 1);
+    }
+
+    #[test]
+    fn long_decimal_lengths_use_the_same_rounding_as_the_owned_lexical_form() {
+        for raw in [
+            "0.005pt",
+            "-2cm",
+            "90%",
+            "0.000000000000000000000000000000000000000000000000001in",
+        ] {
+            let length = raw
+                .parse::<litchi_odf_common::value::LengthOrPercent>()
+                .unwrap();
+            for parse in [super::length, super::font_size] {
+                assert_eq!(
+                    super::typed_length(Some(length), parse),
+                    parse(Some(&length.to_string()))
+                );
+            }
+        }
     }
 }

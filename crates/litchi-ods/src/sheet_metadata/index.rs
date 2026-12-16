@@ -1092,7 +1092,11 @@ fn append_row(
         }
         // Reserve the catalog record and a conservative source-sized bound
         // before parsing any typed child that may allocate semantic strings.
-        let cell_bound = size_of::<CellRecord>()
+        // Both the catalog and its vector slot are charged for the full
+        // inline record. Keep the two reservations separate so each refusal
+        // reports the exact amount that was attempted.
+        let record_bytes = size_of::<CellRecord>() + CellRange::RECORD_ADJUSTMENT;
+        let cell_bound = record_bytes
             .checked_add(cell_span.range.len())
             .ok_or_else(|| invalid("ODS metadata cell memory overflows"))?;
         reserve_memory(context, index_memory, cell_bound)?;
@@ -1194,7 +1198,13 @@ fn append_row(
                 limits.max_cells(),
             ));
         }
-        reserve_vec_slot(cells, context, index_memory, "ODS metadata cell index")?;
+        reserve_vec_slot_with_size(
+            cells,
+            context,
+            index_memory,
+            "ODS metadata cell index",
+            record_bytes,
+        )?;
         reserve_vec_slot(
             &mut rows[row_index].cells,
             context,
@@ -2202,8 +2212,18 @@ fn reserve_vec_slot<T>(
     retained: &mut Option<Reservation>,
     resource: &'static str,
 ) -> Result<()> {
+    reserve_vec_slot_with_size(values, context, retained, resource, size_of::<T>())
+}
+
+fn reserve_vec_slot_with_size<T>(
+    values: &mut Vec<T>,
+    context: &ExecutionContext,
+    retained: &mut Option<Reservation>,
+    resource: &'static str,
+    bytes: usize,
+) -> Result<()> {
     if values.len() == values.capacity() {
-        reserve_memory(context, retained, size_of::<T>())?;
+        reserve_memory(context, retained, bytes)?;
         values
             .try_reserve_exact(1)
             .map_err(|error| allocation(resource, error))?;

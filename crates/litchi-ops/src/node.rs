@@ -510,6 +510,10 @@ impl<'f> Project<'f> for Node<'f> {
         dispatch!(self, node => node.preview())
     }
 
+    fn preview_with_text<'n>(&'n self, text: Option<&'n str>) -> Result<Option<Preview<'n>>> {
+        dispatch!(self, node => node.preview_with_text(text))
+    }
+
     fn style(&self) -> Result<Option<Cow<'_, str>>> {
         dispatch!(self, node => node.style())
     }

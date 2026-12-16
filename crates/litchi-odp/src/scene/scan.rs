@@ -405,20 +405,33 @@ impl Scanner<'_> {
                 .reader
                 .read_resolved_event()
                 .map_err(|error| invalid(format!("invalid ODP content XML: {error}")))?;
-            let element_namespace = namespace(&resolved).map(<[u8]>::to_vec);
+            // Only the opening event needs its namespace. Retain the
+            // supported vocabulary across the mutable scanner call.
+            let element_namespace = if matches!(event, Event::Start(_) | Event::Empty(_)) {
+                match namespace(&resolved) {
+                    Some(TEXT_NS) => Some(TEXT_NS),
+                    Some(DRAW_NS) => Some(DRAW_NS),
+                    Some(OFFICE_NS) => Some(OFFICE_NS),
+                    Some(PRESENTATION_NS) => Some(PRESENTATION_NS),
+                    Some(SVG_NS) => Some(SVG_NS),
+                    Some(TABLE_NS) => Some(TABLE_NS),
+                    Some(DR3D_NS) => Some(DR3D_NS),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let end = self.base + position(self.reader.buffer_position())?;
             match event {
                 Event::Start(element) => {
                     if self.frames.len() >= MAX_DEPTH {
                         return Err(invalid("ODP content exceeds the scene depth limit"));
                     }
-                    let frame =
-                        self.open(element_namespace.as_deref(), &element, start, end, false)?;
+                    let frame = self.open(element_namespace, &element, start, end, false)?;
                     self.frames.push(frame);
                 },
                 Event::Empty(element) => {
-                    let frame =
-                        self.open(element_namespace.as_deref(), &element, start, end, true)?;
+                    let frame = self.open(element_namespace, &element, start, end, true)?;
                     self.close(frame, start, end, end, true)?;
                 },
                 Event::End(_) => {
@@ -662,36 +675,70 @@ impl Scanner<'_> {
         end: usize,
         empty: bool,
     ) -> Result<()> {
-        let id = match self.attribute(element, DRAW_NS, b"id")? {
+        // Cache a bounded prefix of this element's resolved attributes.
+        // A lookup that reaches a malformed or oversized list restarts with
+        // the original scanner to keep first-match and error precedence.
+        let mut cached = [const { None }; 16];
+        let mut complete = true;
+        for (index, raw) in element.attributes().enumerate() {
+            let (Some(slot), Ok(raw)) = (cached.get_mut(index), raw) else {
+                complete = false;
+                break;
+            };
+            let (resolved, name) = self.reader.resolver().resolve_attribute(raw.key);
+            *slot = Some((resolved, name, raw));
+        }
+        let attribute = |ns: &[u8], local: &[u8]| -> Result<Option<String>> {
+            for entry in &cached {
+                let Some((resolved, name, raw)) = entry else {
+                    break;
+                };
+                if name.as_ref() == local && namespace(resolved) == Some(ns) {
+                    let value = raw
+                        .decoded_and_normalized_value(
+                            XmlVersion::Implicit1_0,
+                            self.reader.decoder(),
+                        )
+                        .map_err(|error| {
+                            invalid(format!("invalid ODP attribute value: {error}"))
+                        })?;
+                    return Ok(Some(value.into_owned()));
+                }
+            }
+            if complete {
+                Ok(None)
+            } else {
+                self.attribute(element, ns, local)
+            }
+        };
+        let id = match attribute(DRAW_NS, b"id")? {
             Some(id) => Some(id),
-            None => self.attribute(element, XML_NS, b"id")?,
+            None => attribute(XML_NS, b"id")?,
         };
-        let style_name = match self.attribute(element, DRAW_NS, b"style-name")? {
+        let style_name = match attribute(DRAW_NS, b"style-name")? {
             Some(style) => Some(style),
-            None => self.attribute(element, PRESENTATION_NS, b"style-name")?,
+            None => attribute(PRESENTATION_NS, b"style-name")?,
         };
-        let placeholder = self
-            .attribute(element, PRESENTATION_NS, b"placeholder")?
-            .map(|value| value == "true");
+        let placeholder = attribute(PRESENTATION_NS, b"placeholder")?.map(|value| value == "true");
         let object = Object {
             kind,
             content: FrameContent::None,
             range: start..end,
             start_tag: start..end,
             empty,
-            name: self.attribute(element, DRAW_NS, b"name")?,
-            class: self.attribute(element, PRESENTATION_NS, b"class")?,
+            name: attribute(DRAW_NS, b"name")?,
+            class: attribute(PRESENTATION_NS, b"class")?,
             placeholder,
             id,
             style_name,
-            text_style_name: self.attribute(element, DRAW_NS, b"text-style-name")?,
-            layer: self.attribute(element, DRAW_NS, b"layer")?,
-            z_index: self.attribute(element, DRAW_NS, b"z-index")?,
-            x: self.attribute(element, SVG_NS, b"x")?,
-            y: self.attribute(element, SVG_NS, b"y")?,
-            width: self.attribute(element, SVG_NS, b"width")?,
-            height: self.attribute(element, SVG_NS, b"height")?,
-            transform: self.attribute(element, DRAW_NS, b"transform")?,
+            text_style_name: attribute(DRAW_NS, b"text-style-name")?,
+            layer: attribute(DRAW_NS, b"layer")?,
+            z_index: attribute(DRAW_NS, b"z-index")?,
+            x: attribute(SVG_NS, b"x")?,
+            y: attribute(SVG_NS, b"y")?,
+            width: attribute(SVG_NS, b"width")?,
+            height: attribute(SVG_NS, b"height")?,
+            transform: attribute(DRAW_NS, b"transform")?,
             href: None,
             title: None,
             description: None,
@@ -1061,17 +1108,20 @@ impl Scanner<'_> {
         if let Some(paragraph) = &mut self.paragraph
             && let Some(plain) = paragraph.plain.take()
         {
-            paragraph.runs.push(Run {
-                kind: RunKind::Text,
-                range: plain.start..plain.content_end,
-                content: plain.content_start..plain.content_end,
-                start_tag: plain.start..plain.start,
-                style_name: None,
-                href: None,
-                text: plain.text.finish(),
-                field: None,
-                inner_span: None,
-            });
+            push_text_item(
+                &mut paragraph.runs,
+                Run {
+                    kind: RunKind::Text,
+                    range: plain.start..plain.content_end,
+                    content: plain.content_start..plain.content_end,
+                    start_tag: plain.start..plain.start,
+                    style_name: None,
+                    href: None,
+                    text: plain.text.finish(),
+                    field: None,
+                    inner_span: None,
+                },
+            );
         }
     }
 
@@ -1337,17 +1387,20 @@ impl Scanner<'_> {
                         end
                     };
                     if kind != RunKind::Field || !text.is_empty() {
-                        paragraph.runs.push(Run {
-                            kind,
-                            range: run.start..end,
-                            content: run.content_start..run.content_end.max(run.content_start),
-                            start_tag: run.start..tag_end,
-                            style_name: run.style_name,
-                            href: run.href,
-                            text,
-                            field,
-                            inner_span,
-                        });
+                        push_text_item(
+                            &mut paragraph.runs,
+                            Run {
+                                kind,
+                                range: run.start..end,
+                                content: run.content_start..run.content_end.max(run.content_start),
+                                start_tag: run.start..tag_end,
+                                style_name: run.style_name,
+                                href: run.href,
+                                text,
+                                field,
+                                inner_span,
+                            },
+                        );
                     }
                 }
             },
@@ -1461,21 +1514,24 @@ impl Scanner<'_> {
         };
         let index = story.paragraphs.len();
         let range = paragraph.start..end;
-        story.paragraphs.push(Paragraph {
-            range: range.clone(),
-            start_tag: paragraph.start_tag,
-            content: paragraph.content_start..content_end.max(paragraph.content_start),
-            empty,
-            heading: paragraph.heading,
-            style_name: paragraph.style_name,
-            level: paragraph.level,
-            text: paragraph.text.finish(),
-            runs: paragraph.runs,
-            wrappers: paragraph.wrappers,
-            removal: range,
-            item: None,
-            objects: paragraph.objects,
-        });
+        push_text_item(
+            &mut story.paragraphs,
+            Paragraph {
+                range: range.clone(),
+                start_tag: paragraph.start_tag,
+                content: paragraph.content_start..content_end.max(paragraph.content_start),
+                empty,
+                heading: paragraph.heading,
+                style_name: paragraph.style_name,
+                level: paragraph.level,
+                text: paragraph.text.finish(),
+                runs: paragraph.runs,
+                wrappers: paragraph.wrappers,
+                removal: range,
+                item: None,
+                objects: paragraph.objects,
+            },
+        );
         if let Some(item) = paragraph.item
             && let Some(wrapper) = story.wrappers.get_mut(item)
         {
@@ -1486,6 +1542,15 @@ impl Scanner<'_> {
             story.end = end;
         }
     }
+}
+
+// Most text boxes contain one paragraph with one run. Both records are
+// large, so avoid reserving several unused records for the first item.
+fn push_text_item<T>(items: &mut Vec<T>, value: T) {
+    if items.is_empty() {
+        items.reserve_exact(1);
+    }
+    items.push(value);
 }
 
 /// Count one child of the innermost list wrapper, remembering a paragraph
@@ -1549,9 +1614,8 @@ fn is_opaque(ns: Option<&[u8]>, local: &[u8]) -> bool {
     }
 }
 
-fn decode_text(text: &BytesText<'_>) -> Result<String> {
+fn decode_text<'a>(text: &'a BytesText<'_>) -> Result<std::borrow::Cow<'a, str>> {
     text.xml_content(XmlVersion::Explicit1_0)
-        .map(std::borrow::Cow::into_owned)
         .map_err(|error| invalid(format!("invalid ODP text: {error}")))
 }
 
