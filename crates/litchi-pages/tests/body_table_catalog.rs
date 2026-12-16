@@ -464,6 +464,26 @@ fn body_reader_pairs_shape_storage_with_its_own_anchor() -> TestResult {
         reader.table(0).ok_or("missing table")?.cells()?,
         package.body_table_cells(0)?
     );
+    let total = reopened.document().text_len() + "First".len() + "Status 🎯".len();
+    let limited = |maximum| -> TestResult<Package> {
+        let limits = litchi_pages::SemanticLimits::builder()
+            .max_text_bytes(maximum)?
+            .build()?;
+        let options = litchi_pages::OpenOptions::new().semantic_limits(limits);
+        Ok(Package::from_bytes_with_options(&bytes, options)?)
+    };
+    assert_eq!(
+        limited(total)?.body_table_reader()?.shape_texts()?,
+        reader.shape_texts()?
+    );
+    assert!(matches!(
+        limited(total - 1)?.body_table_reader()?.shape_texts(),
+        Err(litchi_pages::drawable::text::Error::Limit {
+            kind: litchi_pages::drawable::text::LimitKind::TextBytes,
+            maximum,
+            observed,
+        }) if maximum == (total - 1) as u64 && observed == total as u64
+    ));
     assert_eq!(exact_bytes(&reopened)?, bytes);
     Ok(())
 }

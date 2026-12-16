@@ -278,16 +278,9 @@ impl Package {
                 .ok_or_else(invalid)?;
             graph::validate_message_metadata(object, slot).map_err(graph_error)?;
             budget.work(message.data.len()).map_err(graph_error)?;
-            let limits =
-                body_drawable_text::text_limits(self, message.data.len()).map_err(|_| invalid())?;
             let available = retained.maximum_bytes - retained.retained_bytes;
-            let limits = litchi_iwa_text_wire::Limits::new(
-                limits.max_message_bytes(),
-                limits.max_fields(),
-                limits.max_fragments(),
-                limits.max_text_bytes().min(available.max(1)),
-            )
-            .map_err(|_| invalid())?;
+            let limits = body_drawable_text::text_limits(self, message.data.len(), available)
+                .map_err(|_| invalid())?;
             let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
                 .map_err(|error| match error {
                     litchi_iwa_text_wire::Error::TooManyTextBytes { .. } => {

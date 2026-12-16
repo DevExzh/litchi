@@ -469,8 +469,9 @@ pub(super) fn shape_texts(
     let mut anchors = body.anchors.iter();
     let mut seen = std::collections::HashSet::new();
     let mut result = Vec::new();
-    let maximum = super::effective_text_limit(package.state.source.limits());
-    let mut bytes = 0usize;
+    let maximum = super::effective_text_limit(package.state.source.limits())
+        .min(package.state.semantic_limits.max_text_bytes());
+    let mut bytes = package.state.document.text_len();
     for position in positions {
         let anchor = anchors
             .find(|a| usize::try_from(a.character_index).ok() == Some(position.get()))
@@ -505,7 +506,7 @@ pub(super) fn shape_texts(
         let (storage_message, message) = storage_message(located.object)?;
         graph::validate_message_metadata(located.object, storage_message)?;
         budget.work(message.data.len())?;
-        let text = read_storage(package, message)?;
+        let text = read_storage(package, message, bytes, maximum)?;
         bytes = bytes.saturating_add(text.len());
         if bytes > maximum {
             return Err(Error::Limit {
@@ -524,10 +525,29 @@ pub(super) fn shape_texts(
     Ok(result)
 }
 
-fn read_storage(package: &Package, message: &litchi_iwa_core::RawMessage) -> Result<String, Error> {
-    let limits = text_limits(package, message.data.len())?;
-    let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
-        .map_err(|_| Error::InvalidSource)?;
+fn read_storage(
+    package: &Package,
+    message: &litchi_iwa_core::RawMessage,
+    retained: usize,
+    maximum: usize,
+) -> Result<String, Error> {
+    // The wire preflight checks the text size before materializing it.
+    // Its smallest limit is one byte. The caller also checks the sum so
+    // empty shapes remain readable at an exhausted budget.
+    let limits = text_limits(
+        package,
+        message.data.len(),
+        maximum.saturating_sub(retained),
+    )?;
+    let text =
+        litchi_iwa_text_wire::from_bytes(&message.data, limits).map_err(|error| match error {
+            litchi_iwa_text_wire::Error::TooManyTextBytes { actual, limit } => Error::Limit {
+                kind: LimitKind::TextBytes,
+                observed: retained.saturating_add(actual) as u64,
+                maximum: retained.saturating_add(limit).min(maximum) as u64,
+            },
+            _ => Error::InvalidSource,
+        })?;
     Ok(text.into_text())
 }
 
@@ -553,7 +573,7 @@ fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc
     let located = index.get(storage)?;
     let (storage_message, message) = storage_message(located.object)?;
     graph::validate_message_metadata(located.object, storage_message)?;
-    let text = read_storage(package, message)?;
+    let text = read_storage(package, message, 0, usize::MAX)?;
     let target = Target {
         selector,
         drawable: selected.anchor.drawable,
@@ -580,6 +600,7 @@ pub(super) fn storage_message(
 pub(super) fn text_limits(
     package: &Package,
     payload: usize,
+    remaining: usize,
 ) -> Result<litchi_iwa_text_wire::Limits, Error> {
     let limits = super::storage_rewrite_limits(package.state.source.limits())
         .map_err(|_| Error::InvalidSource)?;
@@ -587,7 +608,7 @@ pub(super) fn text_limits(
         limits.max_message_bytes().max(payload).max(1),
         limits.max_fields(),
         limits.max_fragments(),
-        limits.max_text_bytes(),
+        limits.max_text_bytes().min(remaining.max(1)),
     )
     .map_err(|_| Error::InvalidSource)
 }
