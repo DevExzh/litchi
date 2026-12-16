@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Dual-format presentations use the PowerPoint 97 document when present and fall back to the PowerPoint 95 copy when it is absent.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
-- XLSX edits and batch dumps support iterative calculation and full precision, including in Strict workbooks with Excel extension markers.
+- XLSX edits and batch dumps support iterative calculation and full precision, including in Strict workbooks with Excel extension markers. Dumps schedule calculation settings before cell edits when space permits and warn if the command limit forces an omission.
 - XLSX edits can change six accent colours and both hyperlink colours in an existing workbook theme. Dumps warn when they skip the palette.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
 - `litchi_spreadsheet_drawing::shape::read_ignoring_invalid_run_flags` lets editors inspect shapes with malformed bold, italic or underline values. The default shape reader remains strict.
