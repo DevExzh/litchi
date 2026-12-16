@@ -52,8 +52,12 @@ impl Format {
     }
 
     /// Whether `run` already reads as this value.
-    fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
+    fn holds(&self, run: &litchi_doc::Run, font: Option<&str>, replay: bool) -> bool {
         match self {
+            // Dumps distinguish explicit false from an absent toggle.
+            // Ordinary setters compare the effective boolean instead.
+            Self::Bold(value) if replay => run.bold() == Some(*value),
+            Self::Italic(value) if replay => run.italic() == Some(*value),
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
             Self::Underline(value) => run.underline_style() == *value,
@@ -239,7 +243,10 @@ impl Assignment {
         let target = Target::of(&node, true)?;
         if properties.style_index.unwrap_or(0) != style
             || self.layout.iter().any(|value| !value.matches(properties))
-            || self.formats.iter().any(|format| !target.holds(format))
+            || self
+                .formats
+                .iter()
+                .any(|format| !target.holds(format, false))
         {
             return Err(refused());
         }
@@ -470,7 +477,7 @@ impl AppendedRun {
         let target = &targets[0];
         let mut count = 0;
         for format in &self.formats {
-            if !target.holds(format) {
+            if !target.holds(format, replay) {
                 format.stage(edit, target.leaf(), replay)?;
                 count += 1;
             }
@@ -501,7 +508,7 @@ pub(super) fn paragraph_toggle(
     let Target::Paragraph { .. } = Target::of(node, false)? else {
         return Ok(None);
     };
-    let holds = Target::of(node, true)?.holds(&format);
+    let holds = Target::of(node, true)?.holds(&format, false);
     Ok(Some((property, enabled, holds)))
 }
 
@@ -670,15 +677,15 @@ impl Target {
     }
 
     /// Whether every run of the target already reads as `format`.
-    fn holds(&self, format: &Format) -> bool {
+    fn holds(&self, format: &Format, replay: bool) -> bool {
         match self {
             Self::Paragraph { runs, .. } => {
                 !runs.is_empty()
                     && runs
                         .iter()
-                        .all(|(run, font)| format.holds(run, font.as_deref()))
+                        .all(|(run, font)| format.holds(run, font.as_deref(), replay))
             },
-            Self::Run { run, font, .. } => format.holds(run, font.as_deref()),
+            Self::Run { run, font, .. } => format.holds(run, font.as_deref(), replay),
         }
     }
 }
@@ -852,7 +859,7 @@ impl Doc {
         target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
-        register_fonts: bool,
+        replay: bool,
     ) -> Result<WriteCommit> {
         self.check_source_for_write()?;
         let result = (|| -> Result<WriteCommit> {
@@ -936,7 +943,7 @@ impl Doc {
                         assignment.stage_paragraph(&mut preview, *position, Some(style))?;
                         for format in &assignment.formats {
                             if matches!(format, Format::Style(_)) {
-                                format.stage(&mut preview, target.leaf(), register_fonts)?;
+                                format.stage(&mut preview, target.leaf(), replay)?;
                             }
                         }
                     }
@@ -954,7 +961,7 @@ impl Doc {
             }
             let mut edit = self.native_edit(limits)?;
             let mut operations = 0usize;
-            if register_fonts {
+            if replay {
                 let names = assignment
                     .formats
                     .iter()
@@ -964,12 +971,12 @@ impl Doc {
             }
             for target in &targets {
                 for format in &assignment.formats {
-                    if target.holds(format)
+                    if target.holds(format, replay)
                         && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
                     {
                         continue;
                     }
-                    format.stage(&mut edit, target.leaf(), register_fonts)?;
+                    format.stage(&mut edit, target.leaf(), replay)?;
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {

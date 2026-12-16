@@ -683,8 +683,8 @@ fn blank_doc_replay_registers_missing_fonts_for_grouped_and_appended_runs() {
                     &format!("row {i}"),
                     CharacterFormatting {
                         font_name: Some(name.to_owned()),
-                        bold: (i % 2 == 0).then_some(true),
-                        italic: (i % 2 == 1).then_some(true),
+                        bold: Some(i % 2 == 0),
+                        italic: Some(i % 2 == 1),
                         color: (n > 5).then_some((i as u8, 0x45, 0x56)),
                         ..Default::default()
                     },

@@ -897,12 +897,12 @@ impl Edit {
                     .saturating_sub(self.snapshot_bytes),
             );
             #[cfg(feature = "doc")]
-            let register_fonts = self.doc_replay;
+            let doc_replay = self.doc_replay;
             self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits, register_fonts)?,
+                    handle.set_with_limits(target, props, &operation_limits, doc_replay)?,
                     (),
                 ),
                 #[cfg(feature = "odp")]

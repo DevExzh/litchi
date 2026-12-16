@@ -556,7 +556,7 @@ pub(crate) struct Appends {
     runs: Vec<super::edit::AppendedRun>,
     operations: usize,
     staged_bytes: usize,
-    register_fonts: bool,
+    replay: bool,
 }
 
 impl Appends {
@@ -580,7 +580,7 @@ impl Appends {
         base: &Doc,
         limits: SemanticLimits,
         first: usize,
-        register_fonts: bool,
+        replay: bool,
     ) -> Result<Self> {
         base.check_source_for_write()?;
         Ok(Self {
@@ -593,7 +593,7 @@ impl Appends {
             runs: Vec::new(),
             operations: 0,
             staged_bytes: 0,
-            register_fonts,
+            replay,
         })
     }
 
@@ -677,7 +677,7 @@ impl Appends {
             let preview = self.base.publish(self.edit, operations, &self.limits)?;
             self.edit = self.base.native_edit(&self.limits)?;
             self.edit.insert_paragraphs(start, &self.paragraphs)?;
-            if self.register_fonts {
+            if self.replay {
                 let names = self
                     .runs
                     .iter()
@@ -687,7 +687,7 @@ impl Appends {
             }
             for run in self.runs {
                 let changed = run
-                    .stage(&preview.after, &mut self.edit, self.register_fonts)
+                    .stage(&preview.after, &mut self.edit, self.replay)
                     .map_err(|error| error.with_item(run.item))?;
                 reported.push((run.item, changed != 0));
                 operations += changed;
