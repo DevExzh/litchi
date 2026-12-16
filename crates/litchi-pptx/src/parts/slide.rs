@@ -22,6 +22,15 @@ use crate::shape::Scene;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
+mod tables;
+pub use tables::{TextCell, TextTable};
+
+#[derive(Default)]
+struct Marks {
+    breaks: Vec<std::ops::Range<usize>>,
+    tables: Option<tables::Collector>,
+}
+
 // The semantic sink deliberately uses a smaller, stream-specific policy than
 // the general PresentationML part reader. It retains at most one selected
 // slide string and never retains the processed XML after that slide returns.
@@ -1074,6 +1083,7 @@ struct SemanticTextParser<'a> {
     objects: usize,
     paragraph_separator: &'a str,
     line_breaks: Option<&'a mut Vec<std::ops::Range<usize>>>,
+    tables: Option<&'a mut tables::Collector>,
     after_line_break: bool,
     paragraph: ParagraphText,
     /// Depth of the foreign `*:t` element (not DrawingML `a:t`) whose
@@ -1104,6 +1114,7 @@ impl<'a> SemanticTextParser<'a> {
             objects: 0,
             paragraph_separator,
             line_breaks: None,
+            tables: None,
             after_line_break: false,
             paragraph: ParagraphText::Outside,
             foreign_text_depth: None,
@@ -1454,6 +1465,17 @@ impl<'a> SemanticTextParser<'a> {
         if declaration_is_first && !matches!(event, Event::Eof) {
             self.phase = SemanticRootPhase::Prolog;
         }
+        if let Some(tables) = self.tables.as_deref_mut()
+            && self.foreign_text_depth.is_none()
+            && is_drawingml_namespace(&namespace)
+        {
+            tables.observe(
+                event,
+                self.budget.depth,
+                &self.output,
+                self.line_breaks.as_ref().map_or(0, |breaks| breaks.len()),
+            )?;
+        }
         match event {
             Event::Start(element) => {
                 validate_semantic_element_namespace(&namespace)?;
@@ -1637,7 +1659,7 @@ fn semantic_text_and_repairs(
 fn read_semantic_text(
     raw: &[u8],
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     check_semantic_text_raw_len(raw)?;
     // Markup-compatibility processing is a pure function of the raw bytes,
@@ -1662,14 +1684,14 @@ fn read_semantic_text(
             return Err(error.into());
         },
     };
-    extract_processed_text(raw, &processed, paragraph_separator, line_breaks)
+    extract_processed_text(raw, &processed, paragraph_separator, marks)
 }
 
 fn extract_processed_text(
     raw: &[u8],
     processed: &Cow<'_, [u8]>,
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     if let Cow::Borrowed(unchanged) = processed
         && std::ptr::eq(*unchanged, raw)
@@ -1677,7 +1699,7 @@ fn extract_processed_text(
         // A marker-free slide: the processed bytes are the raw bytes, which
         // are within both ceilings, so the two passes would read one event
         // stream. Read it once.
-        return semantic_text_single_pass(raw, paragraph_separator, line_breaks);
+        return semantic_text_single_pass(raw, paragraph_separator, marks);
     }
     scan_raw_semantic_text_xml(raw)?;
     if processed.len() > MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES {
@@ -1687,18 +1709,21 @@ fn extract_processed_text(
             maximum: MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES,
         });
     }
-    parse_semantic_text(processed.as_ref(), paragraph_separator, line_breaks)
+    parse_semantic_text(processed.as_ref(), paragraph_separator, marks)
 }
 
 /// The semantic pass over already-scanned, MCE-processed slide XML.
 fn parse_semantic_text(
     xml: &[u8],
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     let mut reader = semantic_text_reader(xml);
     let mut parser = SemanticTextParser::new(paragraph_separator);
-    parser.line_breaks = line_breaks;
+    if let Some(marks) = marks {
+        parser.line_breaks = Some(&mut marks.breaks);
+        parser.tables = marks.tables.as_mut();
+    }
     loop {
         let event = reader
             .read_event()
@@ -1727,12 +1752,15 @@ fn parse_semantic_text(
 fn semantic_text_single_pass(
     xml: &[u8],
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     let mut reader = semantic_text_reader(xml);
     let mut scan = RawTextScan::default();
     let mut parser = SemanticTextParser::after_raw_scan(paragraph_separator);
-    parser.line_breaks = line_breaks;
+    if let Some(marks) = marks {
+        parser.line_breaks = Some(&mut marks.breaks);
+        parser.tables = marks.tables.as_mut();
+    }
     let mut deferred = None;
     loop {
         let event = reader
@@ -2010,14 +2038,48 @@ impl<'a> SlidePart<'a> {
     ///
     /// Returns the same XML and resource errors as the text and name projections.
     pub fn text_with_line_breaks(&self) -> Result<SlideText> {
-        let mut line_breaks = Vec::new();
-        let (text, _) = read_semantic_text(self.part.blob(), "\n", Some(&mut line_breaks))?;
+        let mut marks = Marks::default();
+        let (text, _) = read_semantic_text(self.part.blob(), "\n", Some(&mut marks))?;
         let name = c_sld_name(self.part)?.unwrap_or_else(|| self.part.partname().to_string());
         Ok(SlideText {
             text,
             name,
-            line_breaks,
+            line_breaks: marks.breaks,
         })
+    }
+
+    /// Read text, manual breaks and positions of DrawingML table cells.
+    /// Table ranges refer to the returned text. Unrecognized tables and
+    /// tables beyond the position budget retain their ordinary flat text.
+    ///
+    /// # Errors
+    ///
+    /// Returns slide XML, allocation and resource errors.
+    pub fn text_with_tables(&self) -> Result<(SlideText, Vec<TextTable>)> {
+        Self::read_text_with_tables(self.part)
+    }
+
+    pub(crate) fn read_text_with_tables(part: &dyn Part) -> Result<(SlideText, Vec<TextTable>)> {
+        let mut marks = Marks {
+            tables: Some(tables::Collector::default()),
+            ..Marks::default()
+        };
+        let (text, name) = Self::read_text_parts(
+            part,
+            true,
+            Some(&mut marks),
+            &mut ToleranceReport::default(),
+        )?;
+        Ok((
+            SlideText {
+                text,
+                name,
+                line_breaks: marks.breaks,
+            },
+            marks
+                .tables
+                .map_or_else(Vec::new, |collector| collector.tables),
+        ))
     }
 
     /// Read the root, optional name, and text with one MCE projection. A
@@ -2029,6 +2091,26 @@ impl<'a> SlidePart<'a> {
         with_breaks: bool,
         tolerance: &mut ToleranceReport,
     ) -> Result<SlideText> {
+        let mut marks = Marks::default();
+        let (text, name) = Self::read_text_parts(
+            part,
+            with_name,
+            with_breaks.then_some(&mut marks),
+            tolerance,
+        )?;
+        Ok(SlideText {
+            text,
+            name,
+            line_breaks: marks.breaks,
+        })
+    }
+
+    fn read_text_parts(
+        part: &dyn Part,
+        with_name: bool,
+        marks: Option<&mut Marks>,
+        tolerance: &mut ToleranceReport,
+    ) -> Result<(String, String)> {
         validate_content_type(part, ct::PML_SLIDE)?;
         let raw = raw_xml(part)?;
         let processed = match process_markup_compatibility(
@@ -2049,13 +2131,7 @@ impl<'a> SlidePart<'a> {
         if root_name_from_xml(processed.as_ref())? != "sld" {
             return Err(invalid("slide part does not have a p:sld root"));
         }
-        let mut line_breaks = Vec::new();
-        let (text, mut repairs) = extract_processed_text(
-            raw,
-            &processed,
-            "\n",
-            with_breaks.then_some(&mut line_breaks),
-        )?;
+        let (text, mut repairs) = extract_processed_text(raw, &processed, "\n", marks)?;
         let name = if with_name {
             c_sld_name_from_xml(processed.as_ref())?.unwrap_or_else(|| part.partname().to_string())
         } else {
@@ -2065,11 +2141,7 @@ impl<'a> SlidePart<'a> {
             repairs.locate_in_part(part.partname().as_str());
             tolerance.append(&repairs);
         }
-        Ok(SlideText {
-            text,
-            name,
-            line_breaks,
-        })
+        Ok((text, name))
     }
 
     /// Build the bounded borrowed shape scene for this slide.

@@ -294,6 +294,74 @@ fn paragraph_and_manual_breaks_survive_styled_runs_and_fields() {
 }
 
 #[test]
+fn table_cells_share_text_and_break_offsets_on_both_routes() {
+    let bytes = package_bytes(&[slide_xml(
+        r#"<a:p><a:t>Before</a:t></a:p>
+        <a:tbl><a:tr>
+            <a:tc gridSpan="&#50;" rowSpan="2"><a:p><a:t>é</a:t><a:t>猫</a:t><a:br/><a:br/><a:t>two</a:t></a:p></a:tc>
+            <a:tc hMerge="1" rowSpan="2"/><a:tc><a:p><a:t>Top</a:t></a:p></a:tc>
+        </a:tr><a:tr>
+            <a:tc vMerge="true" gridSpan="2"/><a:tc hMerge="1" vMerge="1"/>
+            <a:tc><a:p><a:t>Bottom</a:t></a:p></a:tc>
+        </a:tr><a:tr/><a:tr><a:tc/><a:tc><a:p><a:t>End</a:t></a:p></a:tc></a:tr></a:tbl>
+        <a:p><a:t>After</a:t></a:p>"#,
+    )]);
+    let package = Package::from_bytes(&bytes).unwrap();
+    let slide = package.presentation().unwrap().slide(0).unwrap().unwrap();
+    let eager = slide.part().text_with_tables().unwrap();
+    let source = SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    let source_slide = source.slide(0).unwrap();
+    assert_eq!(source_slide.text_with_tables().unwrap(), eager);
+    let (slide, tables) = eager;
+    assert_eq!(source_slide.text_with_line_breaks().unwrap(), slide);
+    let [table] = tables.as_slice() else {
+        panic!("one table expected")
+    };
+    assert_eq!(
+        &slide.text[table.range.clone()],
+        "\né猫\ntwo\nTop\nBottom\nEnd"
+    );
+    assert_eq!(&slide.text[table.range.end..], "\nAfter");
+    assert_eq!(
+        table.rows.iter().map(Vec::len).collect::<Vec<_>>(),
+        [3, 3, 0, 2]
+    );
+    let cell = &table.rows[0][0];
+    assert_eq!(&slide.text[cell.range.clone()], "é猫\ntwo");
+    assert_eq!((cell.row_span, cell.column_span), (2, 2));
+    assert_eq!(cell.line_breaks, 0..2);
+    assert_eq!(table.line_breaks, cell.line_breaks);
+    assert_eq!(&slide.text[table.rows[3][1].range.clone()], "End");
+}
+
+#[test]
+fn tables_do_not_cover_text_with_invalid_spans_or_foreign_markup() {
+    let bytes = package_bytes(&[slide_xml(
+        r#"<p:tbl><p:tr><p:tc><a:t>foreign</a:t></p:tc></p:tr></p:tbl>
+        <a:tbl><a:t>outside</a:t><a:tr><a:tc><a:t>unstructured</a:t></a:tc></a:tr></a:tbl>
+        <a:tbl><a:tr>
+            <a:tc gridSpan="2"><a:t>A</a:t></a:tc><a:tc hMerge="1"><a:t>B</a:t></a:tc>
+            <a:tc rowSpan="18446744073709551615"><a:t>C</a:t></a:tc>
+        </a:tr></a:tbl>"#,
+    )]);
+    let source = SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    let (slide, tables) = source.slide(0).unwrap().text_with_tables().unwrap();
+    let [table] = tables.as_slice() else {
+        panic!("one table expected")
+    };
+    assert_eq!(
+        &slide.text[..table.range.start],
+        "foreign\noutside\nunstructured"
+    );
+    assert_eq!(&slide.text[table.range.clone()], "\nA\nB\nC");
+    assert!(
+        table.rows[0]
+            .iter()
+            .all(|c| (c.column_span, c.row_span) == (1, 1))
+    );
+}
+
+#[test]
 fn empty_objects_and_custom_slide_separator_follow_options() {
     let bytes = package_bytes(&[slide_xml(r#"<a:t>A</a:t>"#), slide_xml("")]);
 
