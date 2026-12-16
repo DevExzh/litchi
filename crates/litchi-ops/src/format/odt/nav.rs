@@ -12,9 +12,9 @@ use super::node::{Address, Node, Step, Target};
 use super::spec::{ABSENT, Kind, SPEC};
 use crate::error::Result;
 use crate::node::spec::FormatSpec;
-use crate::node::{Format, PathStep};
+use crate::node::{Format, PathStep, Value};
 use crate::path::navigate::{Available, KindSet, Lookup, Navigate, Resolved, Select};
-use crate::query::inspect::Inspect;
+use crate::query::inspect::{Inspect, Properties};
 
 /// The ODT adapter used by path resolution, queries and generic views.
 #[derive(Clone, Copy)]
@@ -349,6 +349,8 @@ impl<'f> Nav<'f> {
     }
 }
 
+// Keep the default style fallback. Paragraphs and headings already
+// expose the view's common style through their declared style property.
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
@@ -365,12 +367,29 @@ impl<'f> Inspect<'f> for Nav<'f> {
         node.text()
     }
 
-    fn style<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
-        crate::node::Project::style(node)
-    }
-
     fn format<'n>(&'n self, node: &'n Node<'f>) -> Result<Format<'n>> {
         crate::node::Project::format(node)
+    }
+
+    fn prop<'n>(&'n self, node: &'n Node<'f>, index: usize) -> Result<Option<Value<'n>>> {
+        match node.kind {
+            Kind::Paragraph | Kind::Heading | Kind::Run => {
+                Ok(super::StyledProperties::default().get(node, index))
+            },
+            _ => Ok(self.format(node)?.get(index)),
+        }
+    }
+
+    fn cached_prop<'n>(
+        &'n self,
+        node: &'n Node<'f>,
+        index: usize,
+        properties: &mut Properties<'n>,
+    ) -> Result<Option<Value<'n>>> {
+        match node.kind {
+            Kind::Paragraph | Kind::Heading | Kind::Run => Ok(properties.odt.get(node, index)),
+            _ => properties.get(index, || self.format(node)),
+        }
     }
 
     fn childless(&self, node: &Node<'f>, kinds: KindSet<Kind>) -> bool {

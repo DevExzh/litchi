@@ -1446,7 +1446,7 @@ impl Edit {
         self.ensure_operation_slot()?;
         self.reserve_staging_bytes(
             size_of::<CellKey>()
-                .checked_add(size_of::<CellOp>())
+                .checked_add(size_of::<CellOp>() + CellRange::EDIT_ADJUSTMENT)
                 .and_then(|value| value.checked_add(STAGED_NODE_OVERHEAD))
                 .ok_or_else(|| invalid("ODS metadata staged operation size overflows"))?,
         )
@@ -1820,7 +1820,7 @@ fn labels_size_bound(values: &[LabelRange]) -> Result<usize> {
 }
 
 fn cell_range_size_bound(value: &CellRange) -> Result<usize> {
-    let mut size = size_of::<CellRange>();
+    let mut size = CellRange::FIELD_BYTES;
     size = size
         .checked_add(bounded_text_size(value.name())?)
         .ok_or_else(|| invalid("ODS cell-range-source size overflows"))?;
