@@ -346,6 +346,20 @@ fn aggregate_cache_refresh_distinguishes_direct_inputs_and_paired_ranges() {
 }
 
 #[test]
+#[cfg(feature = "xls")]
+fn atan2_refresh_uses_excel_coordinate_order() {
+    assert_legacy_cache_values(
+        "ole/xls/FormulaEvalTestData.xls",
+        "EverythingTests",
+        &[
+            ("D168", "#DIV/0!"),
+            ("E168", "1.5707963267948966"),
+            ("N168", "0"),
+        ],
+    );
+}
+
+#[test]
 fn write_back_is_xlsx_only() {
     #[cfg(feature = "docx")]
     {

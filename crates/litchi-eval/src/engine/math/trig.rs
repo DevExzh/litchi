@@ -162,17 +162,25 @@ pub(crate) fn eval_atan2(
     if args.len() != 2 {
         return Ok(CellValue::Error("ATAN2 expects 2 arguments".to_string()));
     }
-    let y = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let x = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let yn = match to_number(&y) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("ATAN2 y is not numeric".to_string())),
+    // Excel takes (x, y), while the floating point method is y.atan2(x).
+    let x = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if matches!(x, CellValue::Error(_)) {
+        return Ok(x);
+    }
+    let Some(x) = to_number(&x) else {
+        return Ok(CellValue::Error("ATAN2 x is not numeric".to_string()));
     };
-    let xn = match to_number(&x) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("ATAN2 x is not numeric".to_string())),
+    let y = evaluate_expression(ctx, current_sheet, &args[1])?;
+    if matches!(y, CellValue::Error(_)) {
+        return Ok(y);
+    }
+    let Some(y) = to_number(&y) else {
+        return Ok(CellValue::Error("ATAN2 y is not numeric".to_string()));
     };
-    Ok(CellValue::Float(yn.atan2(xn)))
+    if x == 0.0 && y == 0.0 {
+        return Ok(CellValue::Error("#DIV/0!".to_owned()));
+    }
+    Ok(CellValue::Float(y.atan2(x)))
 }
 
 pub(crate) fn eval_asinh(
@@ -509,15 +517,27 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_atan2_zero_x() {
+    fn atan2_takes_x_before_y_and_detects_the_origin() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
-        let args = vec![num_expr(1.0), num_expr(0.0)];
-        let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Float(v) => assert!((v - FRAC_PI_2).abs() < 1e-9),
-            _ => panic!("Expected Float result"),
+        for (x, y, expected) in [
+            (0.0, 1.0, FRAC_PI_2),
+            (1.0, 0.0, 0.0),
+            (-1.0, 0.0, std::f64::consts::PI),
+            (0.0, -1.0, -FRAC_PI_2),
+        ] {
+            let args = [num_expr(x), num_expr(y)];
+            let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
+            match result {
+                CellValue::Float(v) => assert!((v - expected).abs() < 1e-9),
+                _ => panic!("Expected Float result"),
+            }
         }
+        let origin = [num_expr(0.0), num_expr(0.0)];
+        assert_eq!(
+            eval_atan2(ctx, "Sheet1", &origin).unwrap(),
+            CellValue::Error("#DIV/0!".into())
+        );
     }
 
     #[test]
@@ -755,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_atan2_non_numeric_y() {
+    fn test_eval_atan2_non_numeric_x() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
         let args = vec![
@@ -764,13 +784,13 @@ mod tests {
         ];
         let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
         match result {
-            CellValue::Error(e) => assert!(e.contains("y is not numeric")),
+            CellValue::Error(e) => assert!(e.contains("x is not numeric")),
             _ => panic!("Expected Error result"),
         }
     }
 
     #[test]
-    fn test_eval_atan2_non_numeric_x() {
+    fn test_eval_atan2_non_numeric_y() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
         let args = vec![
@@ -779,7 +799,7 @@ mod tests {
         ];
         let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
         match result {
-            CellValue::Error(e) => assert!(e.contains("x is not numeric")),
+            CellValue::Error(e) => assert!(e.contains("y is not numeric")),
             _ => panic!("Expected Error result"),
         }
     }
