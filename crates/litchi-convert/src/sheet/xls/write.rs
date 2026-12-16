@@ -19,10 +19,17 @@ pub(crate) fn write(
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     let book = translate_book(workbook, recorder)?;
-    let (written, indices) = leaf::write_projected_with_page_numbers(
+    use litchi_xlsx::calculation_properties::Mode;
+    let mode = match objects.calculation_mode() {
+        Mode::Manual => litchi_xls::CalculationMode::Manual,
+        Mode::Automatic => litchi_xls::CalculationMode::Automatic,
+        Mode::AutomaticExceptTables => litchi_xls::CalculationMode::AutomaticExceptTables,
+    };
+    let (written, indices) = leaf::write_projected_with_settings(
         &book,
         indexed_operands,
         external_links,
+        mode,
         &|sheet| objects.first_page_number(sheet),
     )
     .map_err(map_write_error)?;

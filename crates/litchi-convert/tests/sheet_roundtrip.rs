@@ -26,6 +26,156 @@ fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 #[test]
+fn excel_calculation_modes_survive_every_workbook_pair() {
+    use litchi_xls::CalculationMode as Binary;
+    use litchi_xlsb::calc::Mode as Package;
+    use litchi_xlsx::calculation_properties::Mode as Xml;
+
+    let manual = include_bytes!("../../../test-data/ooxml/xlsx/DataValidationEvaluations.xlsx");
+    for (setting, xml, binary, package) in [
+        (
+            r#" calcMode="manual""#,
+            Xml::Manual,
+            Binary::Manual,
+            Package::Manual,
+        ),
+        (
+            r#" calcMode="autoNoTable""#,
+            Xml::AutomaticExceptTables,
+            Binary::AutomaticExceptTables,
+            Package::AutoNoTables,
+        ),
+        ("", Xml::Automatic, Binary::Automatic, Package::Auto),
+    ] {
+        let input = replace_xlsx_xml(manual, "/xl/workbook.xml", r#" calcMode="manual""#, setting);
+        let check = |data: &[u8], format| match format {
+            FileFormat::Xlsx => {
+                let doc = litchi_xlsx::Package::from_bytes(data).unwrap();
+                assert_eq!(
+                    doc.workbook_ref()
+                        .calculation_mode()
+                        .unwrap()
+                        .unwrap_or_default(),
+                    xml
+                );
+            },
+            FileFormat::Xls => {
+                let doc = litchi_xls::Package::from_bytes(data).unwrap();
+                let reader = doc.reader_ref().unwrap();
+                assert!(!reader.sheets().is_empty());
+                for index in 0..reader.sheets().len() {
+                    assert_eq!(
+                        reader.xls_worksheet(index).unwrap().calculation().mode(),
+                        binary
+                    );
+                }
+            },
+            FileFormat::Xlsb => {
+                let doc = litchi_xlsb::Package::from_bytes(data).unwrap();
+                assert_eq!(doc.workbook().unwrap().calc().mode(), package);
+            },
+            _ => unreachable!(),
+        };
+        check(&input, FileFormat::Xlsx);
+        for via in [FileFormat::Xls, FileFormat::Xlsb] {
+            let converted = convert(&input, via, &Options::new()).unwrap();
+            check(&converted.output, via);
+            for target in FORMATS.into_iter().filter(|&fmt| fmt != via) {
+                let again = convert(&converted.output, target, &Options::new()).unwrap();
+                check(&again.output, target);
+            }
+        }
+    }
+}
+
+#[test]
+fn conflicting_xls_calculation_modes_report_the_sheet_that_loses_its_setting() {
+    use std::io::Cursor;
+    let input =
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/TwoSheetsOneHidden.xls");
+    let mut ole = litchi_cfb::OleFile::open(Cursor::new(input), Default::default()).unwrap();
+    let mut stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut rest = stream.as_mut_slice();
+    let mut modes = 0;
+    while rest.len() >= 4 {
+        let kind = u16::from_le_bytes(rest[..2].try_into().unwrap());
+        let length = usize::from(u16::from_le_bytes(rest[2..4].try_into().unwrap()));
+        if kind == 0x000D {
+            assert_eq!(length, 2);
+            if modes == 0 {
+                rest[4..6].copy_from_slice(&0_u16.to_le_bytes());
+            }
+            modes += 1;
+        }
+        rest = &mut rest[4 + length..];
+    }
+    assert_eq!(modes, 2);
+    let mut out = litchi_cfb::writer::OleWriter::new();
+    out.create_stream_owned(&["Workbook"], stream).unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    out.write_to(&mut bytes).unwrap();
+    for target in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let converted = convert(bytes.get_ref(), target, &Options::new()).unwrap();
+        assert!(
+            converted
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::Calculation
+                    && f.reason == Reason::NotRepresentable
+                    && f.location == litchi_convert::Location::Sheet { sheet: 1 })
+        );
+        if target == FileFormat::Xlsx {
+            let doc = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+            assert_eq!(
+                doc.workbook_ref().calculation_mode().unwrap(),
+                Some(litchi_xlsx::calculation_properties::Mode::Manual)
+            );
+        } else {
+            let doc = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
+            assert_eq!(
+                doc.workbook().unwrap().calc().mode(),
+                litchi_xlsb::calc::Mode::Manual
+            );
+        }
+        assert!(matches!(
+            convert(
+                bytes.get_ref(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { finding }) if finding.category == Category::Calculation
+                && finding.reason == Reason::NotRepresentable
+        ));
+    }
+}
+
+#[test]
+fn unreadable_and_unexported_calculation_modes_are_reported() {
+    let manual = include_bytes!("../../../test-data/ooxml/xlsx/DataValidationEvaluations.xlsx");
+    let invalid = replace_xlsx_xml(
+        manual,
+        "/xl/workbook.xml",
+        r#" calcMode="manual""#,
+        r#" calcMode="undefined""#,
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let result = convert(&invalid, target, &Options::new()).unwrap();
+        assert!(
+            result.report.findings().iter().any(
+                |f| f.category == Category::Calculation && f.reason == Reason::UnreadableSource
+            )
+        );
+    }
+    #[cfg(feature = "ods")]
+    {
+        let result = convert(manual, FileFormat::Ods, &Options::new()).unwrap();
+        assert!(result.report.findings().iter().any(|f|
+            f.category == Category::Calculation && f.reason == Reason::NotYetSupported));
+    }
+}
+
+#[test]
 fn xlsx_to_xls_and_xlsb_read_libreoffice_signed_first_pages() {
     let original = include_bytes!(
         "../../../test-data/poi/test-data/spreadsheet/LIBRE_OFFICE-128382-0-small-media.xlsx"

@@ -163,6 +163,15 @@ fn read_workbook(
         resolve_defaults: target == FileFormat::Ods,
     };
     let source = package.workbook();
+    match source.calculation_mode() {
+        Ok(Some(mode)) => objects.set_calculation_mode(mode),
+        Ok(None) => {},
+        Err(_) => recorder.degraded(
+            Category::Calculation,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?,
+    }
     let mut workbook = Workbook {
         date1904: source.date_system() == litchi_xlsx::DateSystem::Excel1904,
         ..Workbook::default()

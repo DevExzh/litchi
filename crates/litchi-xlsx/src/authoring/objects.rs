@@ -80,7 +80,7 @@ impl SheetObjects {
     }
 }
 
-/// Drawings, visual conditional formats and optional VBA content for
+/// Workbook settings, drawings, visual conditional formats and optional VBA content for
 /// [`super::write_to_with_parts`]. Sheet positions are zero-based.
 #[derive(Default)]
 #[non_exhaustive]
@@ -89,10 +89,22 @@ pub struct ObjectParts {
     pub(super) sheets: BTreeMap<usize, SheetObjects>,
     pub(super) macro_enabled: bool,
     pub(super) workbook_code_name: Option<String>,
+    pub(super) calculation_mode: crate::calculation_properties::Mode,
     pub(super) vba_project: Option<Arc<Vec<u8>>>,
 }
 
 impl ObjectParts {
+    /// Select the workbook's formula recalculation mode. The default is automatic.
+    pub fn set_calculation_mode(&mut self, mode: crate::calculation_properties::Mode) {
+        self.calculation_mode = mode;
+    }
+
+    /// The effective calculation mode of the authored workbook.
+    #[must_use]
+    pub fn calculation_mode(&self) -> crate::calculation_properties::Mode {
+        self.calculation_mode
+    }
+
     /// Override automatic page numbering on the zero-based worksheet.
     pub fn set_first_page_number(&mut self, sheet: usize, number: litchi_sheet::print::PageNumber) {
         self.sheets.entry(sheet).or_default().first_page = Some(number);

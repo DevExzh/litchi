@@ -360,6 +360,14 @@ fn write_workbook(
         .collect();
     let mut context = BuilderContext::new(names);
     let mut builder = Builder::new();
+    use litchi_xlsx::calculation_properties::Mode;
+    builder
+        .calc_mut()
+        .set_mode(match objects.calculation_mode() {
+            Mode::Manual => litchi_xlsb::calc::Mode::Manual,
+            Mode::Automatic => litchi_xlsb::calc::Mode::Auto,
+            Mode::AutomaticExceptTables => litchi_xlsb::calc::Mode::AutoNoTables,
+        });
     let style_indexes = register_styles(workbook, &mut builder, recorder)?;
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.

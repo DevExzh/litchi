@@ -136,6 +136,7 @@ pub(in crate::sheet) fn read_with_drawings(
 
     let mut shared = HashMap::new();
     let mut storage = Vec::with_capacity(tabs.len());
+    let mut calculation_mode = None;
     for (tab_index, tab) in tabs.iter().enumerate() {
         let mut runs = SheetStorage::default();
         let mut sheet = Sheet::new(tab.name());
@@ -163,6 +164,21 @@ pub(in crate::sheet) fn read_with_drawings(
             )?;
         }
         if let Some(worksheet) = worksheet {
+            // BIFF stores the setting once per worksheet. The package
+            // formats have a single workbook setting.
+            use litchi_xlsx::calculation_properties::Mode;
+            let mode = match worksheet.calculation().mode() {
+                litchi_xls::CalculationMode::Manual => Mode::Manual,
+                litchi_xls::CalculationMode::Automatic => Mode::Automatic,
+                litchi_xls::CalculationMode::AutomaticExceptTables => Mode::AutomaticExceptTables,
+            };
+            if mode != *calculation_mode.get_or_insert(mode) {
+                recorder.degraded(
+                    Category::Calculation,
+                    Location::Sheet { sheet: tab_index },
+                    Reason::NotRepresentable,
+                )?;
+            }
             read_sheet(
                 target,
                 reader,
@@ -417,6 +433,7 @@ pub(in crate::sheet) fn read_with_drawings(
         }
     }
     workbook.external_books = context.books.clone();
+    parts.set_calculation_mode(calculation_mode.unwrap_or_default());
     Ok(ReadWorkbook {
         workbook,
         storage,

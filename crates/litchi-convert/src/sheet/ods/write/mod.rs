@@ -250,6 +250,10 @@ fn losses(
         ),
         (book.first_visible_sheet != 0, Category::SheetViews),
         (
+            objects.calculation_mode() != litchi_xlsx::calculation_properties::Mode::Automatic,
+            Category::Calculation,
+        ),
+        (
             book.styles.cell_styles.iter().any(|s| s.builtin.is_none()),
             Category::Styles,
         ),

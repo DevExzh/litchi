@@ -94,6 +94,12 @@ pub(crate) fn read(
     #[cfg(feature = "ods")]
     let mut storage = Vec::new();
     let mut objects = litchi_xlsx::authoring::ObjectParts::default();
+    use litchi_xlsx::calculation_properties::Mode;
+    objects.set_calculation_mode(match source.calc().mode() {
+        litchi_xlsb::calc::Mode::Manual => Mode::Manual,
+        litchi_xlsb::calc::Mode::Auto => Mode::Automatic,
+        litchi_xlsb::calc::Mode::AutoNoTables => Mode::AutomaticExceptTables,
+    });
     let projection = match target {
         FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
         FileFormat::Xlsx | FileFormat::Ods => Some(source.spreadsheetml_formulas()),

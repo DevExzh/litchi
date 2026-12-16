@@ -308,21 +308,28 @@ pub fn write_projected_with_rule_indices(
     indexed_operands: &[(usize, String)],
     links: &[Option<ExternalLink>],
 ) -> Result<(Written, Vec<usize>), WriteError> {
-    write_projected_with_page_numbers(book, indexed_operands, links, &|_| None)
+    write_projected_with_settings(
+        book,
+        indexed_operands,
+        links,
+        crate::CalculationMode::Automatic,
+        &|_| None,
+    )
 }
 
-/// Like [`write_projected_with_rule_indices`], with an optional explicit
-/// starting page number per zero-based sheet. An absent number leaves page
-/// numbering automatic.
-pub fn write_projected_with_page_numbers(
+/// Like [`write_projected_with_rule_indices`], with a common calculation mode
+/// for all worksheets and an optional starting page number per zero-based sheet.
+pub fn write_projected_with_settings(
     book: &Book,
     indexed_operands: &[(usize, String)],
     links: &[Option<ExternalLink>],
+    calculation_mode: crate::CalculationMode,
     first_page: &dyn Fn(usize) -> Option<PageNumber>,
 ) -> Result<(Written, Vec<usize>), WriteError> {
     let mut indices = Vec::new();
     let mut writer = Writer::new(book, Some(indexed_operands), links);
     writer.first_page = first_page;
+    writer.calculation_mode = calculation_mode;
     let written = publish(writer, crate::OpenOptions::default(), None, &mut indices)?;
     Ok((written, indices))
 }
@@ -901,6 +908,7 @@ impl ArrayIndex {
 
 struct Writer<'a> {
     book: &'a Book,
+    calculation_mode: crate::CalculationMode,
     first_page: &'a dyn Fn(usize) -> Option<PageNumber>,
     findings: Vec<Finding>,
     summary: Summary,
@@ -934,6 +942,7 @@ impl<'a> Writer<'a> {
         };
         let mut writer = Self {
             first_page: &|_| None,
+            calculation_mode: crate::CalculationMode::Automatic,
             book,
             findings: Vec::new(),
             summary: Summary::default(),
@@ -1987,7 +1996,7 @@ impl Writer<'_> {
         let sheet: &Sheet = &book.sheets[index];
         let mut records = Records::default();
         Self::bof(&mut records, 0x0010);
-        records.push(0x000D, &1_u16.to_le_bytes());
+        records.push(0x000D, &self.calculation_mode.record_value().to_le_bytes());
         records.push(0x000C, &100_u16.to_le_bytes());
         records.push(0x000F, &1_u16.to_le_bytes());
         records.push(0x0011, &0_u16.to_le_bytes());

@@ -321,6 +321,7 @@ pub fn write_to_with_parts<W: Write>(
         data: workbook_xml(
             workbook,
             objects.workbook_code_name.as_deref(),
+            objects.calculation_mode,
             &external_ids,
             &pivot_caches,
         )
@@ -462,6 +463,7 @@ fn push_t(xml: &mut String, text: &str) {
 fn workbook_xml(
     workbook: &Workbook,
     code_name: Option<&str>,
+    calculation_mode: crate::calculation_properties::Mode,
     external_ids: &[String],
     pivot_caches: &str,
 ) -> String {
@@ -547,7 +549,11 @@ fn workbook_xml(
         }
         xml.push_str("</definedNames>");
     }
-    xml.push_str("<calcPr calcId=\"191029\"/>");
+    xml.push_str("<calcPr calcId=\"191029\"");
+    if calculation_mode != crate::calculation_properties::Mode::Automatic {
+        let _ = write!(xml, " calcMode=\"{}\"", calculation_mode.xml_name());
+    }
+    xml.push_str("/>");
     xml.push_str(pivot_caches);
     xml.push_str("</workbook>");
     xml
