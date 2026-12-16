@@ -79,23 +79,19 @@ fn pages(
 
     let mut anchors = Anchors::new(package)?;
     for section in package.sections() {
-        anchors.visit(&section_body(section), |text, object| {
+        anchors.visit(&section_body(section), |text, object, tables| {
             paragraphs(text, book, options)?;
             let Some(object) = object else {
                 return Ok(());
             };
             match object {
                 Object::Table(index) => {
-                    let index = index.get();
-                    let cells = package
-                        .body_table_cells(index)
-                        .map_err(LeafError::PagesTableCells)?;
-                    let merges = package
-                        .body_table_merges(index)
-                        .map_err(LeafError::PagesTableMerges)?;
-                    let title = package
-                        .body_table_title_settings(index)
-                        .map_err(LeafError::PagesTableTitle)?;
+                    let selected = tables.table(index).ok_or_else(|| {
+                        crate::Error::new(crate::Code::CorruptFile, "missing Pages body table")
+                    })?;
+                    let cells = selected.cells().map_err(LeafError::PagesTableCells)?;
+                    let merges = selected.merges().map_err(LeafError::PagesTableMerges)?;
+                    let title = selected.title().map_err(LeafError::PagesTableTitle)?;
                     table(book, &cells, merges, title.is_visible(), options)?;
                 },
                 Object::Image => book.placeholder("Image")?,

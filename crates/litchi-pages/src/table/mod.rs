@@ -114,6 +114,7 @@ pub mod lock;
 pub mod merge;
 /// Archive-free table values together with sparse cell comments.
 pub mod read {
+    pub use crate::package::table_cells::{BodyTable, BodyTables};
     pub use litchi_iwa_common::table::cell::value::Value;
     pub use litchi_iwa_common::table::read::{
         Builder, CellComment, Comment, CommentAuthor, CommentReply, CommentTimestamp, Result,

@@ -2652,6 +2652,7 @@ fn fingerprint(bytes: &[u8], budget: &mut WireBudget) -> Result<u64, Error> {
     Ok(value)
 }
 
+#[derive(Clone)]
 pub(crate) struct WireBudget {
     limits: WireLimits,
     physical_limits: Limits,

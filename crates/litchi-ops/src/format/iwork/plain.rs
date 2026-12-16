@@ -6,10 +6,10 @@ use std::fmt::{self, Write};
 use litchi_core::text_output::DEFAULT_MAX_TEXT_OUTPUT_BYTES;
 #[cfg(feature = "keynote")]
 use litchi_keynote::slide::table::cells::TableRead;
-#[cfg(feature = "pages")]
-use litchi_pages::table::catalog::{Catalog, Object};
 #[cfg(all(feature = "pages", not(feature = "keynote")))]
 use litchi_pages::table::read::TableRead;
+#[cfg(feature = "pages")]
+use litchi_pages::table::{catalog::Object, read::BodyTables};
 
 use super::LeafError;
 use crate::{Code, Error, Result};
@@ -71,18 +71,18 @@ impl Text {
 /// The native attachment catalog uses absolute UTF-16 offsets, including one
 /// code unit for each section break. Unattached object markers are not tables.
 #[cfg(feature = "pages")]
-pub(crate) struct Anchors {
-    catalog: Catalog,
+pub(crate) struct Anchors<'a> {
+    catalog: BodyTables<'a>,
     next: usize,
     offset: usize,
 }
 
 #[cfg(feature = "pages")]
-impl Anchors {
-    pub(crate) fn new(package: &litchi_pages::Package) -> Result<Self> {
+impl<'a> Anchors<'a> {
+    pub(crate) fn new(package: &'a litchi_pages::Package) -> Result<Self> {
         let catalog = package
-            .body_tables()
-            .map_err(LeafError::PagesTableCatalog)?;
+            .body_table_reader()
+            .map_err(LeafError::PagesTableCells)?;
         Ok(Self {
             catalog,
             next: 0,
@@ -93,7 +93,7 @@ impl Anchors {
     pub(crate) fn visit(
         &mut self,
         body: &str,
-        mut emit: impl FnMut(&str, Option<Object>) -> Result<()>,
+        mut emit: impl FnMut(&str, Option<Object>, &BodyTables<'_>) -> Result<()>,
     ) -> Result<()> {
         let mut start = 0;
         let anchors = self.catalog.anchors();
@@ -109,7 +109,7 @@ impl Anchors {
                             "invalid Pages attachment position",
                         ));
                     }
-                    emit(&body[start..byte], Some(object))?;
+                    emit(&body[start..byte], Some(object), &self.catalog)?;
                     self.next += 1;
                     start = byte + character.len_utf8();
                 }
@@ -117,7 +117,7 @@ impl Anchors {
             }
             self.offset += 1;
         }
-        emit(&body[start..], None)
+        emit(&body[start..], None, &self.catalog)
     }
 
     pub(crate) fn finish(self) -> Result<()> {
@@ -162,15 +162,17 @@ pub(crate) fn page_sections(
         };
         let mut out = Text::default();
         let mut after_table = false;
-        anchors.visit(&section_body(section), |text, object| {
+        anchors.visit(&section_body(section), |text, object, tables| {
             if after_table && !text.is_empty() && !text.starts_with('\n') {
                 out.line()?;
             }
             out.write_str(text).map_err(limit)?;
             after_table = false;
             if let Some(Object::Table(position)) = object {
-                let cells = package
-                    .body_table_cells(position.get())
+                let cells = tables
+                    .table(position)
+                    .ok_or_else(|| Error::new(Code::CorruptFile, "missing Pages body table"))?
+                    .cells()
                     .map_err(LeafError::PagesTableCells)?;
                 let before = out.0.len();
                 out.table(&cells)?;

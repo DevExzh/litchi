@@ -403,6 +403,30 @@ fn native_catalog_preserves_two_table_order_and_dimensions() -> TestResult {
 }
 
 #[test]
+fn body_reader_matches_independent_table_selection() -> TestResult {
+    for source in [
+        NATIVE_MULTI,
+        include_bytes!("../../../test-data/iwork/pages/body-table-cells-native.pages"),
+        include_bytes!("../../../test-data/iwork/pages/body-table-merges-native.pages"),
+        include_bytes!("../../../test-data/iwork/pages/body-table-cross-reference-native.pages"),
+    ] {
+        let package = Package::from_bytes(source)?;
+        let reader = package.body_table_reader()?;
+        let catalog = package.body_tables()?;
+        assert_eq!(reader.anchors(), catalog.anchors());
+        assert!(reader.table(catalog.len()).is_none());
+        for index in (0..catalog.len()).rev() {
+            let table = reader.table(index).ok_or("missing table")?;
+            assert_eq!(table.cells()?, package.body_table_cells(index)?);
+            assert_eq!(table.title()?, package.body_table_title_settings(index)?);
+            assert_eq!(table.merges()?, package.body_table_merges(index)?);
+        }
+        assert_eq!(exact_bytes(&package)?, source);
+    }
+    Ok(())
+}
+
+#[test]
 fn object_positions_distinguish_tables_from_images_charts_and_media() -> TestResult {
     use litchi_pages::{Position, table::catalog::Object};
 

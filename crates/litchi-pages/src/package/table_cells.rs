@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use std::mem::size_of;
 use std::num::NonZeroU64;
 
+use litchi_core::Position;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
 use litchi_iwa_common::table::model::Dimensions;
@@ -34,6 +35,7 @@ use thiserror::Error as ThisError;
 
 use super::{Package, table_lock};
 use crate::selector::BodyTableSelector;
+use crate::table::{catalog::Object, merge, title};
 
 /// Finite resources charged while reading one Pages body-table cell source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -795,21 +797,21 @@ impl FormulaEventRenderBudget for PagesCellReadBudget {
 /// never publishes a native object identifier or a generated dependency
 /// archive.  Unknown identities remain a hard read failure after rendering so
 /// the renderer's compatibility fallback cannot become semantic data.
-struct FormulaNameResolver {
-    table_names: Vec<Box<str>>,
+struct FormulaNameResolver<'names> {
+    table_names: Vec<&'names str>,
     owners: HashMap<[u32; 4], usize>,
     categories: HashMap<[u64; 2], Box<str>>,
     unresolved_table: StateCell<bool>,
     unresolved_category: StateCell<bool>,
 }
 
-impl FormulaNameResolver {
+impl FormulaNameResolver<'_> {
     fn has_unresolved_reference(&self) -> bool {
         self.unresolved_table.get() || self.unresolved_category.get()
     }
 }
 
-impl ReferenceResolver for FormulaNameResolver {
+impl ReferenceResolver for FormulaNameResolver<'_> {
     fn table_prefix(
         &self,
         _id: &litchi_iwa_protos::numbers_formula_codec::FormulaRenderCfuuid,
@@ -859,17 +861,15 @@ impl ReferenceResolver for FormulaNameResolver {
 const FORMULA_OWNER_MESSAGE_KIND: u32 = 4_008;
 const FORMULA_CATEGORY_MESSAGE_KIND: u32 = 6_383;
 
-impl FormulaNameResolver {
+impl<'names> FormulaNameResolver<'names> {
     fn build(
-        package: &Package,
+        targets: &'names [table_lock::BodyTableTarget],
         index: &ObjectIndex<'_>,
         budget: &mut PagesCellReadBudget,
     ) -> Result<Self, Error> {
         // The full rooted catalog is the authority for table display names.
         // A selected table alone is insufficient for a cross-table formula,
         // and no synthetic sheet name is valid for the Pages profile.
-        let targets = table_lock::body_table_catalog_with_budget(package, budget.wire_mut())
-            .map_err(map_lock_error)?;
         Self::from_targets(
             targets
                 .iter()
@@ -879,8 +879,8 @@ impl FormulaNameResolver {
         )
     }
 
-    fn from_targets<'a>(
-        targets: impl ExactSizeIterator<Item = (u64, &'a str)>,
+    fn from_targets(
+        targets: impl ExactSizeIterator<Item = (u64, &'names str)>,
         index: &ObjectIndex<'_>,
         budget: &mut PagesCellReadBudget,
     ) -> Result<Self, Error> {
@@ -914,7 +914,7 @@ impl FormulaNameResolver {
             if table_indices.insert(table_info, index).is_some() {
                 return Err(Error::InvalidSource);
             }
-            table_names.push(Box::<str>::from(name));
+            table_names.push(name);
         }
 
         let mut owners = HashMap::new();
@@ -1199,7 +1199,7 @@ struct PagesCellSink<'sidecars, 'source, 'names> {
     comments: Vec<CellComment>,
     sidecars: &'sidecars SidecarTables,
     index: &'sidecars ObjectIndex<'source>,
-    formula_names: Option<&'names FormulaNameResolver>,
+    formula_names: Option<&'names FormulaNameResolver<'names>>,
     rows: u32,
     columns: u32,
 }
@@ -1210,7 +1210,7 @@ impl<'sidecars, 'source, 'names> PagesCellSink<'sidecars, 'source, 'names> {
         dimensions: Dimensions,
         sidecars: &'sidecars SidecarTables,
         index: &'sidecars ObjectIndex<'source>,
-        formula_names: Option<&'names FormulaNameResolver>,
+        formula_names: Option<&'names FormulaNameResolver<'names>>,
     ) -> Self {
         let table = litchi_iwa_common::table::model::Builder::new(name, dimensions);
         let comments = Vec::new();
@@ -1287,7 +1287,7 @@ impl CellValueSink<PagesCellReadBudget> for PagesCellSink<'_, '_, '_> {
 struct PagesCellSidecarResolver<'index, 'budget, 'source, 'names> {
     index: &'index ObjectIndex<'source>,
     budget: &'budget mut PagesCellReadBudget,
-    formula_names: Option<&'names FormulaNameResolver>,
+    formula_names: Option<&'names FormulaNameResolver<'names>>,
     rows: u32,
     columns: u32,
 }
@@ -2008,7 +2008,119 @@ fn map_common_table_error(error: litchi_iwa_common::table::model::Error) -> Erro
     }
 }
 
+/// A read-only view of the body attachment order and its tables. Resolving
+/// the rooted graph once lets consumers visit several tables in one document.
+pub struct BodyTables<'a> {
+    package: &'a Package,
+    targets: Vec<table_lock::BodyTableTarget>,
+    anchors: Vec<(Position, Object)>,
+    index: ObjectIndex<'a>,
+    budget: table_lock::WireBudget,
+}
+
+/// A selected table borrowed from the immutable [body table reader](BodyTables).
+pub struct BodyTable<'a> {
+    tables: &'a BodyTables<'a>,
+    target: &'a table_lock::BodyTableTarget,
+}
+
+impl BodyTables<'_> {
+    /// Body objects and their absolute UTF-16 offsets in native text order.
+    #[must_use]
+    pub fn anchors(&self) -> &[(Position, Object)] {
+        &self.anchors
+    }
+
+    /// Select the zero-based table occurrence carried by [a table anchor](Object::Table).
+    pub fn table(&self, position: impl Into<Position>) -> Option<BodyTable<'_>> {
+        self.targets
+            .get(position.into().get())
+            .map(|target| BodyTable {
+                tables: self,
+                target,
+            })
+    }
+}
+
+impl BodyTable<'_> {
+    /// Read sparse cells with formula names resolved against the entire body.
+    ///
+    /// # Errors
+    ///
+    /// Returns the cell reader's ownership, data and resource errors.
+    pub fn cells(&self) -> Result<TableRead, Error> {
+        // Each projection starts with all work done to reach this table
+        // already charged, just as an independent selector read would.
+        let mut wire = self.tables.budget.clone();
+        let selected = storage_at_target(self.tables.package, self.target, &mut wire)?;
+        self.tables.package.read_cells(
+            selected,
+            &self.tables.index,
+            wire,
+            Some(&self.tables.targets),
+        )
+    }
+
+    /// Read the table's merged regions.
+    ///
+    /// # Errors
+    ///
+    /// Returns a merge error for invalid ranges, storage or exhausted limits.
+    pub fn merges(&self) -> Result<Vec<merge::Region>, merge::transaction::Error> {
+        super::body_table_merges::read_regions(
+            self.tables.package,
+            self.target,
+            &mut self.tables.budget.clone(),
+        )
+    }
+
+    /// Read the table's title visibility and outline settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns a title error for invalid storage or exhausted limits.
+    pub fn title(&self) -> Result<title::Settings, title::Error> {
+        super::body_table_title::settings_at_target_with_budget(
+            self.tables.package,
+            self.target,
+            &mut self.tables.budget.clone(),
+        )
+    }
+}
+
 impl Package {
+    /// Read the body attachment order, sharing the rooted table lookup across
+    /// cell, merge and title reads. The resulting reader borrows this package.
+    ///
+    /// # Errors
+    ///
+    /// Returns a cell read error for ambiguous objects, invalid attachments
+    /// or exhausted read limits.
+    pub fn body_table_reader(&self) -> Result<BodyTables<'_>, Error> {
+        let mut budget =
+            table_lock::WireBudget::new(self.state.source.limits()).map_err(map_lock_error)?;
+        budget
+            .charge_source_catalog(&self.state.source)
+            .map_err(map_lock_error)?;
+        let mut anchors = Vec::new();
+        let targets = table_lock::body_table_catalog_with_anchors(self, &mut budget, &mut anchors)
+            .map_err(map_lock_error)?;
+        let index = if targets.is_empty() {
+            ObjectIndex {
+                entries: Vec::new(),
+            }
+        } else {
+            ObjectIndex::new(self, &mut budget)?
+        };
+        Ok(BodyTables {
+            package: self,
+            targets,
+            anchors,
+            index,
+            budget,
+        })
+    }
+
     /// Read one rooted Pages body table into the archive-free shared table
     /// model, resolving only the sidecars referenced by its selected cells.
     ///
@@ -2024,14 +2136,33 @@ impl Package {
             table_lock::WireBudget::new(self.state.source.limits()).map_err(map_lock_error)?;
         let selected = selected_body_table_storage(self, selector.into(), &mut wire)?;
         let index = ObjectIndex::new(self, &mut wire)?;
+        self.read_cells(selected, &index, wire, None)
+    }
+
+    fn read_cells<'source>(
+        &'source self,
+        selected: SelectedBodyTableStorage<'source>,
+        index: &ObjectIndex<'source>,
+        wire: table_lock::WireBudget,
+        targets: Option<&[table_lock::BodyTableTarget]>,
+    ) -> Result<TableRead, Error> {
         let mut budget = PagesCellReadBudget::new(wire);
         let selected = CellInput::new(selected);
-        let sidecars = read_sidecars(&index, &selected, &mut budget, &mut HashMap::new())?;
+        let sidecars = read_sidecars(index, &selected, &mut budget, &mut HashMap::new())?;
+        let owned;
         let formula_names = if sidecars
             .list(SidecarKind::Formulas)
             .is_some_and(|list| !list.is_empty())
         {
-            Some(FormulaNameResolver::build(self, &index, &mut budget)?)
+            let targets = match targets {
+                Some(targets) => targets,
+                None => {
+                    owned = table_lock::body_table_catalog_with_budget(self, budget.wire_mut())
+                        .map_err(map_lock_error)?;
+                    &owned
+                },
+            };
+            Some(FormulaNameResolver::build(targets, index, &mut budget)?)
         } else {
             None
         };
@@ -2039,7 +2170,7 @@ impl Package {
             &package_limits(self)?,
             &selected,
             &sidecars,
-            &index,
+            index,
             &mut budget,
             formula_names.as_ref(),
             None,
@@ -2185,15 +2316,15 @@ pub(crate) fn selected_body_table_storage<'source>(
     let target = package
         .resolve_body_table_with_budget(selector, budget)
         .map_err(map_lock_error)?;
-    table_lock::validate_body_table_target(package, &target, budget).map_err(map_lock_error)?;
-    table_storage(package, &target, budget)
+    storage_at_target(package, &target, budget)
 }
 
-fn table_storage<'a>(
-    package: &'a Package,
+fn storage_at_target<'source>(
+    package: &'source Package,
     target: &table_lock::BodyTableTarget,
     budget: &mut table_lock::WireBudget,
-) -> Result<SelectedBodyTableStorage<'a>, Error> {
+) -> Result<SelectedBodyTableStorage<'source>, Error> {
+    table_lock::validate_body_table_target(package, target, budget).map_err(map_lock_error)?;
     let message = model_message(package, target)?;
     storage_from_model(
         message,
@@ -2536,7 +2667,7 @@ mod tests {
         let mut owners = HashMap::new();
         owners.insert([1, 2, 3, 4], 0);
         let resolver = FormulaNameResolver {
-            table_names: vec!["Table 2".into()],
+            table_names: vec!["Table 2"],
             owners,
             categories: HashMap::new(),
             unresolved_table: StateCell::new(false),

@@ -269,7 +269,7 @@ impl Package {
     }
 }
 
-fn read_regions(
+pub(super) fn read_regions(
     package: &Package,
     target: &table_lock::BodyTableTarget,
     budget: &mut table_lock::WireBudget,

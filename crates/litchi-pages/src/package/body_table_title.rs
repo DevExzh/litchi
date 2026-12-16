@@ -517,7 +517,7 @@ fn settings_at_target(
     settings_at_target_with_budget(package, target, &mut budget)
 }
 
-fn settings_at_target_with_budget(
+pub(super) fn settings_at_target_with_budget(
     package: &Package,
     target: &table_lock::BodyTableTarget,
     budget: &mut table_lock::WireBudget,
