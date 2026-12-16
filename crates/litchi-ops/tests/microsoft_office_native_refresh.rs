@@ -797,6 +797,43 @@ fn numbers_scalar_functions_in_arrays_can_refresh_individually() {
 }
 
 #[test]
+fn joined_excel_text_keeps_errors_and_limits() {
+    let name = "xl/worksheets/sheet1.xml";
+    let source = source_bytes("excel/excel-values-formulas-chart.xlsx");
+    for formula in [
+        r#"TEXTJOIN(",",TRUE,"a",1/0)"#,
+        r#"TEXTJOIN(REPT("x",32767),TRUE,"a","b")"#,
+        r#"CONCATENATE(REPT("a",32767),"b")"#,
+        r#"PROPER(1/0)"#,
+        r#"JIS(1/0)"#,
+        r#"ASC(1/0)"#,
+    ] {
+        let bytes = xml_derivative(&source, name, |xml| {
+            xml.replace(
+                "<f>B2*C2</f><v>3.75</v>",
+                &format!(r#"<f>IFERROR({formula},"caught")</f>"#),
+            )
+        });
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let options = Options::new().write_cache(true);
+        let commit = file.refresh(&options).unwrap();
+        assert_eq!(
+            commit.value().fields()[0].status(),
+            Status::Refreshed,
+            "{formula}"
+        );
+        let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        let cell = saved.get("/Sheet1/D2").unwrap();
+        assert_eq!(
+            cell.view().text().unwrap().as_deref(),
+            Some("caught"),
+            "{formula}"
+        );
+        assert!(saved.refresh(&options).unwrap().patch().is_noop());
+    }
+}
+
+#[test]
 fn text_formulas_keep_long_counts_bounded_and_errors_typed() {
     let name = "xl/worksheets/sheet1.xml";
     let source = source_bytes("excel/excel-values-formulas-chart.xlsx");

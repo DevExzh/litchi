@@ -1,6 +1,6 @@
 use crate::engine::{
-    EvalCtx, evaluate_expression, evaluate_intersection, for_each_value_in_expr, is_blank, to_bool,
-    to_text,
+    EvalCtx, evaluate_expression, evaluate_intersection, for_each_value_in_expr, is_blank,
+    logical::logical, to_text,
 };
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
@@ -45,18 +45,18 @@ pub(crate) fn eval_asc(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
     if args.len() != 1 {
         return Ok(CellValue::Error("ASC expects 1 argument".to_string()));
     }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let text = to_text(&value);
-    Ok(CellValue::String(fullwidth_to_halfwidth(&text)))
+    text_inputs(ctx, current_sheet, args, |[value]| {
+        CellValue::String(fullwidth_to_halfwidth(&to_text(&value)))
+    })
 }
 
 pub(crate) fn eval_jis(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() != 1 {
         return Ok(CellValue::Error("JIS expects 1 argument".to_string()));
     }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let text = to_text(&value);
-    Ok(CellValue::String(halfwidth_to_fullwidth(&text)))
+    text_inputs(ctx, current_sheet, args, |[value]| {
+        CellValue::String(halfwidth_to_fullwidth(&to_text(&value)))
+    })
 }
 
 pub(crate) fn eval_proper(
@@ -67,28 +67,29 @@ pub(crate) fn eval_proper(
     if args.len() != 1 {
         return Ok(CellValue::Error("PROPER expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let s = to_text(&v);
-    let mut result = String::with_capacity(s.len());
-    let mut new_word = true;
-    for ch in s.chars() {
-        if ch.is_alphabetic() {
-            if new_word {
-                for upper in ch.to_uppercase() {
-                    result.push(upper);
+    text_inputs(ctx, current_sheet, args, |[v]| {
+        let s = to_text(&v);
+        let mut result = String::with_capacity(s.len());
+        let mut new_word = true;
+        for ch in s.chars() {
+            if ch.is_alphabetic() {
+                if new_word {
+                    for upper in ch.to_uppercase() {
+                        result.push(upper);
+                    }
+                } else {
+                    for lower in ch.to_lowercase() {
+                        result.push(lower);
+                    }
                 }
+                new_word = false;
             } else {
-                for lower in ch.to_lowercase() {
-                    result.push(lower);
-                }
+                new_word = true;
+                result.push(ch);
             }
-            new_word = false;
-        } else {
-            new_word = true;
-            result.push(ch);
         }
-    }
-    Ok(CellValue::String(result))
+        CellValue::String(result)
+    })
 }
 
 pub(crate) fn eval_lenb(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -158,22 +159,41 @@ pub(crate) fn eval_trim(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     Ok(CellValue::String(text))
 }
 
-pub(crate) fn eval_concat(
+/// Keep a bounded result while scanning a range. A repeated separator can
+/// exceed the worksheet limit even when the input cells are short.
+fn join(
     ctx: EvalCtx<'_>,
-    current_sheet: &str,
+    sheet: &str,
     args: &[Expr],
+    delimiter: &str,
+    ignore_empty: bool,
 ) -> Result<CellValue> {
     let mut out = String::new();
+    let mut remaining = MAX_TEXT;
+    let mut first = true;
+    let separator_len = delimiter.chars().count();
     for arg in args {
         let mut error = None;
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if error.is_none() {
-                if matches!(v, CellValue::Error(_)) {
-                    error = Some(v.clone());
-                } else {
-                    out.push_str(&to_text(v));
-                }
+        for_each_value_in_expr(ctx, sheet, arg, |value| {
+            if error.is_some() || (ignore_empty && is_blank(value)) {
+                return Ok(());
             }
+            if matches!(value, CellValue::Error(_)) {
+                error = Some(value.clone());
+                return Ok(());
+            }
+            let text = to_text(value);
+            let count = text.chars().count() + if first { 0 } else { separator_len };
+            if count > remaining {
+                error = Some(CellValue::Error("#VALUE!".into()));
+                return Ok(());
+            }
+            remaining -= count;
+            if !first {
+                out.push_str(delimiter);
+            }
+            out.push_str(&text);
+            first = false;
             Ok(())
         })?;
         if let Some(error) = error {
@@ -181,6 +201,14 @@ pub(crate) fn eval_concat(
         }
     }
     Ok(CellValue::String(out))
+}
+
+pub(crate) fn eval_concat(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+) -> Result<CellValue> {
+    join(ctx, current_sheet, args, "", false)
 }
 
 /// The legacy scalar function takes the cell at the intersection with the
@@ -191,12 +219,19 @@ pub(crate) fn eval_concatenate(
     args: &[Expr],
 ) -> Result<CellValue> {
     let mut out = String::new();
+    let mut remaining = MAX_TEXT;
     for arg in args {
         let value = evaluate_intersection(ctx, current_sheet, arg)?;
         if matches!(value, CellValue::Error(_)) {
             return Ok(value);
         }
-        out.push_str(&to_text(&value));
+        let text = to_text(&value);
+        let count = text.chars().count();
+        if count > remaining {
+            return Ok(CellValue::Error("#VALUE!".into()));
+        }
+        remaining -= count;
+        out.push_str(&text);
     }
     Ok(CellValue::String(out))
 }
@@ -212,25 +247,21 @@ pub(crate) fn eval_textjoin(
                 .to_string(),
         ));
     }
-
-    let delimiter_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let delimiter = to_text(&delimiter_val);
-
-    let ignore_empty_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let ignore_empty = to_bool(&ignore_empty_val);
-
-    let mut parts: Vec<String> = Vec::new();
-    for arg in &args[2..] {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if ignore_empty && is_blank(v) {
-                return Ok(());
-            }
-            parts.push(to_text(v));
-            Ok(())
-        })?;
+    let delimiter = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if matches!(delimiter, CellValue::Error(_)) {
+        return Ok(delimiter);
     }
-
-    Ok(CellValue::String(parts.join(&delimiter)))
+    let ignore_empty = match logical(evaluate_intersection(ctx, current_sheet, &args[1])?) {
+        Ok(value) => value,
+        Err(error) => return Ok(error),
+    };
+    join(
+        ctx,
+        current_sheet,
+        &args[2..],
+        &to_text(&delimiter),
+        ignore_empty,
+    )
 }
 
 pub(crate) fn eval_rept(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -718,6 +749,32 @@ mod tests {
         match result {
             CellValue::String(s) => assert_eq!(s, "hello world"),
             _ => panic!("Expected String"),
+        }
+    }
+
+    #[test]
+    fn text_functions_propagate_errors_and_bound_joined_strings() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::String("a".into()));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Error("#N/A".into()));
+        for (formula, expected) in [
+            ("PROPER(#N/A)", "#N/A"),
+            ("ASC(#N/A)", "#N/A"),
+            ("JIS(#N/A)", "#N/A"),
+            (r#"TEXTJOIN(",",TRUE,A1:A2)"#, "#N/A"),
+            (r#"TEXTJOIN(1/0,TRUE,"a")"#, "#DIV/0!"),
+            (r#"TEXTJOIN(",",#N/A,"a")"#, "#N/A"),
+            (r#"TEXTJOIN("",TRUE,REPT("a",32767),"b")"#, "#VALUE!"),
+            (r#"TEXTJOIN(REPT("-",32767),TRUE,"a","b")"#, "#VALUE!"),
+            (r#"CONCAT(REPT("a",32767),"b")"#, "#VALUE!"),
+            (r#"CONCATENATE(REPT("a",32767),"b")"#, "#VALUE!"),
+        ] {
+            let expr = crate::parser::parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                CellValue::Error(expected.into()),
+                "{formula}"
+            );
         }
     }
 

@@ -5,7 +5,7 @@ use super::{EvalCtx, evaluate_expression, for_each_value_in_expr, to_bool};
 
 /// Scalar logical tests accept TRUE and FALSE as text. Other text is
 /// invalid. A spreadsheet error remains an error in the enclosing formula.
-fn logical(value: CellValue) -> std::result::Result<bool, CellValue> {
+pub(super) fn logical(value: CellValue) -> std::result::Result<bool, CellValue> {
     match value {
         CellValue::Error(_) => Err(value),
         CellValue::String(s) if s.eq_ignore_ascii_case("TRUE") => Ok(true),
