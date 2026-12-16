@@ -909,12 +909,12 @@ where
                     ordinal,
                     parent: depth.checked_sub(1),
                 };
-                let mut probe = Probe::new();
+                // A kind-only walk needs no per-candidate property state.
                 match fast.test {
                     Shortcut::KindOnly => true,
-                    Shortcut::Expr(expr) => self.expr(expr, &candidate, &mut probe)?,
+                    Shortcut::Expr(expr) => self.expr(expr, &candidate, &mut Probe::new())?,
                     Shortcut::Content(compound) => {
-                        self.content_matches(compound, &candidate, &mut probe)?
+                        self.content_matches(compound, &candidate, &mut Probe::new())?
                     },
                     Shortcut::None => {
                         return Err(Error::new(
