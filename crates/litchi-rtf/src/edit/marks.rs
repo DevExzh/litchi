@@ -578,27 +578,34 @@ impl Group {
     /// separate from those stories, including when nested in a result.
     fn skipped_on_import(&self) -> bool {
         (self.starred && (!self.recognized || self.word == b"id"))
+            || self.property_payload()
             || matches!(
                 self.word.as_slice(),
-                b"manager"
-                    | b"category"
-                    | b"buptim"
-                    | b"hlinkbase"
-                    | b"template"
-                    | b"linkval"
-                    | b"hlfr"
+                b"template"
                     | b"xmlclose"
-                    | b"fldtype"
                     | b"filetbl"
                     | b"themedata"
                     | b"listtext"
-                    | b"objname"
-                    | b"objalias"
-                    | b"objtime"
                     | b"objdata"
                     | b"nonshppict"
                     | b"shprslt"
             )
+    }
+
+    fn property_payload(&self) -> bool {
+        matches!(
+            self.word.as_slice(),
+            b"manager"
+                | b"category"
+                | b"buptim"
+                | b"hlinkbase"
+                | b"linkval"
+                | b"hlfr"
+                | b"fldtype"
+                | b"objname"
+                | b"objalias"
+                | b"objtime"
+        )
     }
 
     fn child_scope(&self, owner: Option<&Group>, previous: Option<&Token<'_>>) -> MarkScope {
@@ -1211,6 +1218,9 @@ enum SectionScope {
     Field,
     Object,
     Displayed,
+    // A bare property group in the body can generate a native break
+    // event even though its contents are not laid out as body text.
+    Property,
     // Not a source of section properties or body ordinals. Writer can
     // nevertheless honor a bare section break in an ANSI fallback.
     Fallback,
@@ -1221,6 +1231,9 @@ impl SectionScope {
     fn child(self, group: &Group) -> Self {
         use SectionScope::{Body, Displayed, Fallback, Field, Object, Separate};
         let word = group.word.as_slice();
+        if self == Body && !group.starred && group.property_payload() {
+            return Self::Property;
+        }
         if self == Separate || group.skipped_on_import() {
             return Separate;
         }
@@ -1294,6 +1307,7 @@ impl SectionScope {
 struct SectionSource<'s> {
     breaks: Vec<Range<usize>>,
     unprojected_breaks: Vec<usize>,
+    property_breaks: Vec<usize>,
     controls: Vec<SectionControl<'s>>,
 }
 
@@ -1330,6 +1344,12 @@ impl<'s> SectionSource<'s> {
                 },
                 Token::CloseBrace => {
                     destinations.pop();
+                },
+                Token::Control(ControlWord::Section) if parent == SectionScope::Property => {
+                    if !source.fallbacks.skips(span.start) {
+                        out.property_breaks
+                            .push(out.breaks.len() + out.property_breaks.len());
+                    }
                 },
                 Token::Control(ControlWord::Section)
                     if !matches!(parent, SectionScope::Separate | SectionScope::Body) =>
@@ -1596,7 +1616,20 @@ fn section_region<'a, 's>(
     values: &[SectionValue],
 ) -> Result<&'a [SectionControl<'s>], Error> {
     let breaks = &layout.breaks;
-    let boundaries = package.raw().section_breaks().collect::<Vec<_>>();
+    let mut boundaries = package.raw().section_breaks().collect::<Vec<_>>();
+    // Never discard an event bound to a definition. When all extra
+    // events correspond to property text at their precise ordinals, the
+    // remaining events must still match the physical body boundaries.
+    if boundaries.len() == breaks.len() + layout.property_breaks.len()
+        && !layout.property_breaks.is_empty()
+    {
+        let mut at = 0;
+        boundaries.retain(|boundary| {
+            let property = layout.property_breaks.binary_search(&at).is_ok();
+            at += 1;
+            !property || boundary.next_section.is_some()
+        });
+    }
     if breaks.len() != boundaries.len() {
         return Err(Error::unsupported_source(
             "section source boundaries do not match the main story",

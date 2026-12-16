@@ -1287,3 +1287,34 @@ fn imported_ends_and_incomplete_inline_stories_cannot_shift_a_body_range() {
         }
     }
 }
+
+#[test]
+fn unbound_breaks_in_property_text_do_not_move_a_root_section_reset() {
+    for word in [
+        "manager",
+        "category",
+        "hlinkbase",
+        "hlfr",
+        "buptim",
+        "linkval",
+        "objname",
+        "objalias",
+        "objtime",
+        "fldtype",
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\sectd\cols2 \pard A{{\{word} A\sect B}}X\par\sect\sectd\cols4\pard Tail\par}}"
+        );
+        let doc = Package::parse(&input).unwrap();
+        for (index, previous) in [(0, r"\cols2"), (1, r"\cols4")] {
+            let mut edit = doc.edit();
+            edit.set_section_values(index, &[SectionValue::Columns(3)])
+                .unwrap();
+            assert_eq!(
+                bytes(edit.commit().unwrap().package()),
+                input.replace(previous, r"\cols3"),
+                "{word} {index}"
+            );
+        }
+    }
+}
