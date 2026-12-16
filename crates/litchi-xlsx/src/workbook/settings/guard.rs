@@ -291,6 +291,7 @@ pub(super) fn attribute(
 
 const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 const AC: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac";
+const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const X15: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
 const REVISION: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
 
@@ -341,6 +342,7 @@ fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
     let mut previous = None;
     let mut views = false;
     let mut catalog = false;
+    let mut extension = false;
     let mut tabs = 0usize;
     loop {
         let at = origin
@@ -373,6 +375,19 @@ fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
                 {
                     continue;
                 }
+                // Excel also emits an empty x14 marker in Strict documents.
+                // Admit only that marker directly under a workbook extension.
+                if depth == 3
+                    && extension
+                    && !start
+                    && name == b"workbookPr"
+                    && matches!(binding, ResolveResult::Bound(Namespace(X14)))
+                    && tag
+                        .checked_attributes()
+                        .all(|a| a.is_ok_and(|a| a.key.as_namespace_binding().is_some()))
+                {
+                    continue;
+                }
                 // The x15 workbookPr in a workbook extension carries
                 // chart tracking settings, independent of the date system.
                 if depth == 3
@@ -392,6 +407,12 @@ fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
                     },
                     _ => None,
                 };
+                if depth == 2 {
+                    extension = previous == Some(ORDER.len() - 1)
+                        && start
+                        && name == b"ext"
+                        && uri == namespace;
+                }
                 if depth == 0 {
                     if !start || namespace.is_some() || uri.is_none() || name != b"workbook" {
                         return Err(ambiguous());

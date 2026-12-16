@@ -731,3 +731,30 @@ fn a_palette_and_default_calculation_settings_cost_no_batch_items_at_the_limit()
         assert_eq!(replay.file().dump().unwrap().items(), dump.items());
     }
 }
+
+#[test]
+fn strict_workbook_accepts_empty_x14_marker_without_changing_the_extension() {
+    let input = include_bytes!("../../../../test-data/ooxml/xlsx/SimpleStrict.xlsx");
+    let book = "xl/workbook.xml";
+    let xml = String::from_utf8(member(input, book)).unwrap();
+    assert!(xml.contains("<x14:workbookPr/>"));
+    for eager in [false, true] {
+        let file = open_bytes_owner(input.to_vec(), eager);
+        let updated = file
+            .set("/", Props::new().with(Key::wire("calc.iterate"), true))
+            .unwrap();
+        let saved = updated.to_bytes().unwrap();
+        let expected = xml.replace("<calcPr ", "<calcPr iterate=\"1\" ");
+        assert_eq!(member(&saved, book), expected.as_bytes());
+        let reopened = open_bytes_owner(saved, eager);
+        assert!(
+            reopened
+                .root()
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "calc.iterate" && p.to_string() == "true")
+        );
+    }
+}
