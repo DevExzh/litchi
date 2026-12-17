@@ -37,7 +37,7 @@ fn rank(name: &[u8]) -> Option<usize> {
 // The grid has already been visited by the worksheet readers. Jump directly
 // to the unique matching end tag for replay. A decoy in a comment or CDATA
 // makes the boundary ambiguous, so never choose between multiple candidates.
-fn skip_grid(reader: &mut NsReader<&[u8]>, name: &[u8]) -> Result<()> {
+fn skip_grid(reader: &mut NsReader<&[u8]>, name: &[u8]) -> Result<bool> {
     let mut close = b"</".to_vec();
     close.extend_from_slice(name);
     let input = reader.get_mut();
@@ -46,12 +46,18 @@ fn skip_grid(reader: &mut NsReader<&[u8]>, name: &[u8]) -> Result<()> {
             .get(at + close.len())
             .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
     });
-    let at = matches.next().ok_or_else(ambiguous)?;
-    if matches.next().is_some() {
-        return Err(ambiguous());
+    if let Some(at) = matches.next()
+        && matches.next().is_none()
+    {
+        *input = &input[at..];
+        return Ok(false);
     }
-    *input = &input[at..];
-    Ok(())
+    // Structural traversal consumes the end tag too. It distinguishes
+    // actual markup from literal tag text in comments and CDATA.
+    reader
+        .read_to_end(quick_xml::name::QName(name))
+        .map_err(|_| ambiguous())?;
+    Ok(true)
 }
 
 // Writes inspect the entire physical XML. Replay records competing owners
@@ -65,6 +71,9 @@ fn resolve(xml: &[u8], replay: bool) -> Result<Layout<'_>> {
     let mut seen_views = false;
     let mut view_ext = false;
     let mut in_protection = false;
+    let mut in_properties = false;
+    let mut seen_properties = false;
+    let mut in_filter = false;
     let mut data = false;
     let mut previous = None;
     let ranks = [b"sheetViews".as_slice(), b"sheetProtection", b"pageMargins"].map(rank);
@@ -91,6 +100,46 @@ fn resolve(xml: &[u8], replay: bool) -> Result<Layout<'_>> {
                     },
                     _ => None,
                 };
+                if replay {
+                    match name {
+                        // Editable ranges are part of the protection policy,
+                        // including conditional and extension representations.
+                        b"protectedRanges" | b"protectedRange" => issues.skipped_protection = true,
+                        b"sheetPr" => {
+                            issues.skipped_tab_color |= depth != 1 || seen_properties || uri != ns;
+                            seen_properties = true;
+                            in_properties = depth == 1 && start;
+                        },
+                        b"tabColor" => {
+                            issues.skipped_tab_color |= !in_properties
+                                || depth != 2
+                                || uri != ns
+                                || issues.has_tab_color
+                                || guard::direct(&tag).is_err();
+                            issues.has_tab_color = true;
+                        },
+                        b"autoFilter" => {
+                            issues.skipped_filter |= depth != 1
+                                || uri != ns
+                                || issues.has_filter
+                                || guard::direct(&tag).is_err();
+                            issues.has_filter = true;
+                            in_filter = depth == 1 && start;
+                        },
+                        b"filterColumn" | b"sortState" if in_filter => {
+                            issues.skipped_filter_options = true
+                        },
+                        b"pane" if views => issues.skipped_view_options = true,
+                        b"sheetView" if views => {
+                            issues.skipped_view_options |= tag.checked_attributes().any(|a| {
+                                a.is_ok_and(|a| {
+                                    a.key.as_ref() == b"zoomScale" && a.value.as_ref() != b"100"
+                                })
+                            });
+                        },
+                        _ => {},
+                    }
+                }
                 if depth == 0 {
                     guard::direct(&tag)?;
                     if ns.is_some() || uri.is_none() || !start || name != b"worksheet" {
@@ -130,8 +179,8 @@ fn resolve(xml: &[u8], replay: bool) -> Result<Layout<'_>> {
                                 return Err(ambiguous());
                             }
                             data = true;
-                            if start && replay {
-                                skip_grid(&mut reader, tag.name().as_ref())?;
+                            if start && replay && skip_grid(&mut reader, tag.name().as_ref())? {
+                                continue;
                             }
                         },
                         b"sheetViews" => {
@@ -191,6 +240,8 @@ fn resolve(xml: &[u8], replay: bool) -> Result<Layout<'_>> {
                         issues.skipped_view = true;
                     }
                     in_protection = false;
+                    in_properties = false;
+                    in_filter = false;
                     views = false;
                 }
                 if depth == 0 {
@@ -315,6 +366,9 @@ pub(super) fn project(xml: &[u8]) -> LayoutReplay {
         && !present(b"sheetProtection")
         && !present(b"pageMargins")
         && !present(b"printOptions")
+        && !present(b"protectedRange")
+        && !present(b"tabColor")
+        && !present(b"autoFilter")
     {
         return LayoutReplay::default();
     }
@@ -322,7 +376,9 @@ pub(super) fn project(xml: &[u8]) -> LayoutReplay {
         .and_then(|layout| layout.values(xml, true))
         .unwrap_or_else(|_| LayoutReplay {
             skipped_view: present(b"sheetView"),
-            skipped_protection: present(b"sheetProtection"),
+            skipped_protection: present(b"sheetProtection") || present(b"protectedRange"),
+            skipped_tab_color: present(b"tabColor"),
+            skipped_filter: present(b"autoFilter"),
             skipped_margins: present(b"pageMargins"),
             skipped_print_options: present(b"printOptions"),
             ..Default::default()

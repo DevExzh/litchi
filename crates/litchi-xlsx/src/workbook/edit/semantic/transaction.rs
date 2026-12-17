@@ -4074,6 +4074,11 @@ impl Edit {
         }
         validate_final_sheet_names(&base, &final_order, &added, &rename_by_position)?;
         for (position, after) in &effective_renames {
+            crate::workbook::settings::check_title_rename(
+                &base.inner.defined_names,
+                *position,
+                after.as_str(),
+            )?;
             let before = base
                 .inner
                 .sheets

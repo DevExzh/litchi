@@ -8,6 +8,7 @@ use litchi_sheet::{Column, Row};
 use std::ops::Range;
 
 mod titles;
+pub(crate) use titles::check_title_rename;
 mod worksheet;
 
 /// Explicit view, printing and protection assignments for one worksheet.
@@ -69,6 +70,18 @@ pub struct LayoutReplay {
     pub enable_protection: bool,
     /// Ambiguous or unsupported sheet view.
     pub skipped_view: bool,
+    /// A zoom level or pane configuration without a replay command.
+    pub skipped_view_options: bool,
+    /// A physical tab colour is present.
+    pub has_tab_color: bool,
+    /// Tab colour ownership cannot be resolved unconditionally.
+    pub skipped_tab_color: bool,
+    /// A physical sheet filter is present.
+    pub has_filter: bool,
+    /// Filter ownership cannot be resolved unconditionally.
+    pub skipped_filter: bool,
+    /// Criteria or sort settings that a filter range alone cannot restore.
+    pub skipped_filter_options: bool,
     /// Incomplete, conditional or ambiguous margins.
     pub skipped_margins: bool,
     /// Print options without equivalent layout assignments.
@@ -79,21 +92,49 @@ pub struct LayoutReplay {
     pub skipped_titles: bool,
 }
 
-impl LayoutReplay {
+/// Workbook-scoped physical title index for a sequence of worksheet projections.
+/// A new owner invalidates both successful and failed resolutions.
+#[derive(Default)]
+pub struct LayoutIndex {
+    eager: std::sync::Weak<crate::workbook::Inner>,
+    source: std::sync::Weak<crate::workbook::source::SourceInner>,
+    titles: Option<titles::Table>,
+}
+
+impl LayoutIndex {
+    pub(crate) fn source(
+        &mut self,
+        owner: &std::sync::Arc<crate::workbook::source::SourceInner>,
+        xml: &[u8],
+        count: usize,
+    ) {
+        if !std::ptr::eq(self.source.as_ptr(), std::sync::Arc::as_ptr(owner)) {
+            *self = Self {
+                source: std::sync::Arc::downgrade(owner),
+                titles: titles::Table::for_replay(xml, count).ok(),
+                ..Default::default()
+            };
+        }
+    }
+
     pub(crate) fn project(
+        &self,
         xml: &[u8],
         workbook: &[u8],
-        count: usize,
         sheet: usize,
         name: &str,
-    ) -> Self {
+    ) -> LayoutReplay {
         let mut result = worksheet::project(xml);
-        match titles::project(workbook, count, sheet, name) {
-            Ok(titles) => {
+        match self
+            .titles
+            .as_ref()
+            .and_then(|table| table.project(workbook, sheet, name).ok())
+        {
+            Some(titles) => {
                 result.layout.title_rows = titles.title_rows;
                 result.layout.title_columns = titles.title_columns;
             },
-            Err(_) => result.skipped_titles = true,
+            None => result.skipped_titles = true,
         }
         result
     }
@@ -107,10 +148,22 @@ impl crate::Worksheet {
 
     /// Recover assignable settings and identify blocks omitted from replay.
     pub fn layout_replay(&self) -> Result<LayoutReplay> {
-        Ok(LayoutReplay::project(
+        self.layout_replay_with(&mut LayoutIndex::default())
+    }
+
+    /// Reuse the physical title index while projecting a workbook.
+    pub fn layout_replay_with(&self, index: &mut LayoutIndex) -> Result<LayoutReplay> {
+        let workbook = self.owner.package.main_document_part()?.blob();
+        if !std::ptr::eq(index.eager.as_ptr(), std::sync::Arc::as_ptr(&self.owner)) {
+            *index = LayoutIndex {
+                eager: std::sync::Arc::downgrade(&self.owner),
+                titles: titles::Table::for_replay(workbook, self.owner.sheets.len()).ok(),
+                ..Default::default()
+            };
+        }
+        Ok(index.project(
             crate::workbook::worksheet::xml(self)?,
-            self.owner.package.main_document_part()?.blob(),
-            self.owner.sheets.len(),
+            workbook,
             self.position(),
             self.name(),
         ))

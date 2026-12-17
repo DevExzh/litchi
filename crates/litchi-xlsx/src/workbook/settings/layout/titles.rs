@@ -81,7 +81,9 @@ fn qualifier<'a>(input: &'a str, sheet: &str) -> Result<&'a str> {
         }
         (name.to_owned(), rest)
     };
-    if !crate::sheet::equivalent(&name, sheet) {
+    // Formula references preserve non-ASCII spelling. Catalog lookup also
+    // folds and normalizes Unicode, which can bind a different qualifier.
+    if !name.eq_ignore_ascii_case(sheet) {
         return Err(ambiguous());
     }
     Ok(rest)
@@ -121,7 +123,7 @@ fn formula(sheet: &str, old: SheetLayout, update: SheetLayout) -> String {
 // The catalog is a consumer projection. It resolves alternate content and
 // coalesces repeated names, so it cannot establish physical ownership.
 #[derive(Default)]
-struct Table {
+pub(super) struct Table {
     spans: BTreeMap<usize, Range<usize>>,
     prefix: String,
     insertion: Option<(Range<usize>, String)>,
@@ -136,13 +138,42 @@ fn escape_in(value: &str) -> bool {
     })
 }
 
-impl Table {
-    fn existing(&self, xml: &[u8], index: usize, sheet: &str) -> Result<SheetLayout> {
-        // Literal carriage returns become line feeds in formula text. A
-        // SpreadsheetML escape can also change identity across a rename.
-        if sheet.contains('\r') || escape_in(sheet) {
+fn check_identity(sheet: &str) -> Result<()> {
+    // Literal carriage returns become line feeds in formula text. A
+    // SpreadsheetML escape can also change identity across a rename.
+    if sheet.contains('\r') || escape_in(sheet) {
+        return Err(ambiguous());
+    }
+    Ok(())
+}
+
+/// Unusual tab names remain available to sheets without a title dependency.
+pub(crate) fn check_title_rename(
+    names: &[crate::raw::DefinedName],
+    index: usize,
+    after: &str,
+) -> Result<()> {
+    if check_identity(after).is_ok() {
+        return Ok(());
+    }
+    for entry in names
+        .iter()
+        .filter(|n| n.local_sheet_id == Some(index as u32))
+    {
+        if entry.name.eq_ignore_ascii_case(NAME)
+            || (escape_in(&entry.name)
+                && crate::raw::strings::decode_spreadsheet_text(&entry.name)?
+                    .eq_ignore_ascii_case(NAME))
+        {
             return Err(ambiguous());
         }
+    }
+    Ok(())
+}
+
+impl Table {
+    fn existing(&self, xml: &[u8], index: usize, sheet: &str) -> Result<SheetLayout> {
+        check_identity(sheet)?;
         let Some(span) = self.spans.get(&index) else {
             return Ok(SheetLayout::default());
         };
@@ -154,16 +185,26 @@ impl Table {
     }
 }
 
-pub(super) fn project(xml: &[u8], count: usize, index: usize, sheet: &str) -> Result<SheetLayout> {
-    if memchr::memmem::find(xml, b"definedName").is_none() {
-        return Ok(SheetLayout::default());
+impl Table {
+    pub(super) fn for_replay(xml: &[u8], count: usize) -> Result<Self> {
+        // Every spelling of the built-in starts with _x (in either case)
+        // or uses an XML character reference. Unrelated names are common.
+        if !xml.contains(&b'&')
+            && memchr::memmem::find(xml, b"_x").is_none()
+            && memchr::memmem::find(xml, b"_X").is_none()
+        {
+            return Ok(Self::default());
+        }
+        guard::workbook(xml, count)?;
+        resolve(xml, count)
     }
-    guard::workbook(xml, count)?;
-    let table = resolve(xml, count)?;
-    if !table.spans.contains_key(&index) {
-        return Ok(SheetLayout::default());
+
+    pub(super) fn project(&self, xml: &[u8], index: usize, sheet: &str) -> Result<SheetLayout> {
+        if !self.spans.contains_key(&index) {
+            return Ok(SheetLayout::default());
+        }
+        self.existing(xml, index, sheet)
     }
-    table.existing(xml, index, sheet)
 }
 
 fn resolve(xml: &[u8], count: usize) -> Result<Table> {

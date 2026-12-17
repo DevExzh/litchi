@@ -374,6 +374,14 @@ impl SourceWorksheet {
 
     /// Recover assignable settings and identify blocks omitted from replay.
     pub fn layout_replay(&self) -> Result<crate::workbook::settings::LayoutReplay> {
+        self.layout_replay_with(&mut Default::default())
+    }
+
+    /// Reuse the physical title index while projecting a workbook.
+    pub fn layout_replay_with(
+        &self,
+        index: &mut crate::workbook::settings::LayoutIndex,
+    ) -> Result<crate::workbook::settings::LayoutReplay> {
         self.finish_result(self.blocks().and_then(|blocks| {
             let fetched;
             let workbook = match self.owner._catalog_data.as_ref() {
@@ -383,10 +391,10 @@ impl SourceWorksheet {
                     &fetched
                 },
             };
-            Ok(crate::workbook::settings::LayoutReplay::project(
+            index.source(&self.owner, workbook.as_bytes(), self.owner.sheets.len());
+            Ok(index.project(
                 blocks.xml(),
                 workbook.as_bytes(),
-                self.owner.sheets.len(),
                 self.position(),
                 self.name(),
             ))
