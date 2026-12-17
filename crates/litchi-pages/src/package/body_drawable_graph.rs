@@ -1251,13 +1251,19 @@ pub(crate) fn select_drawable<'a>(
                 }
             },
             DrawableSelector::Shape(_) => {
-                let Some(owned) = shape_storage(payload, Some(false), budget)? else {
+                let Some(ShapeStorage {
+                    identifier: owned, ..
+                }) = shape_storage(payload, Some(false), budget)?
+                else {
                     continue;
                 };
                 storage = Some(owned);
             },
             DrawableSelector::TextBox(_) => {
-                let Some(owned) = shape_storage(payload, Some(true), budget)? else {
+                let Some(ShapeStorage {
+                    identifier: owned, ..
+                }) = shape_storage(payload, Some(true), budget)?
+                else {
                     continue;
                 };
                 storage = Some(owned);
@@ -1291,17 +1297,26 @@ pub(crate) fn select_drawable<'a>(
     Ok(None)
 }
 
-/// Require the same storage and parent links as the text-box selector.
+pub(super) struct ShapeStorage {
+    pub(super) identifier: NonZeroU64,
+    pub(super) text_box: bool,
+}
+
+/// Require the same storage and parent links as the drawable selectors.
 pub(super) fn inline_text_storage(
     payload: &[u8],
     body: NonZeroU64,
     budget: &mut Budget,
-) -> GraphResult<Option<NonZeroU64>> {
-    let Some(storage) = shape_storage(payload, true, budget)? else {
+) -> GraphResult<Option<ShapeStorage>> {
+    let Some(storage) = shape_storage(payload, None, budget)? else {
         return Ok(None);
     };
     let drawable = drawable_payload(
-        DrawableSelector::TextBox(litchi_core::Position::new(0)),
+        if storage.text_box {
+            DrawableSelector::TextBox(litchi_core::Position::new(0))
+        } else {
+            DrawableSelector::Shape(litchi_core::Position::new(0))
+        },
         payload,
         budget,
     )?;
@@ -1355,7 +1370,7 @@ pub(super) fn shape_storage(
     payload: &[u8],
     expected_text_box: Option<bool>,
     budget: &mut Budget,
-) -> GraphResult<Option<NonZeroU64>> {
+) -> GraphResult<Option<ShapeStorage>> {
     let view = budget.parse(payload, 1)?;
     let flag = unique_field(&view, SHAPE_INFO_IS_TEXT_BOX_FIELD, 0)?
         .map(|field| canonical_varint(field.payload()))
@@ -1386,7 +1401,10 @@ pub(super) fn shape_storage(
         None if text_box => {},
         None => return Err(GraphError::InvalidSource),
     }
-    Ok(Some(owned))
+    Ok(Some(ShapeStorage {
+        identifier: owned,
+        text_box,
+    }))
 }
 
 #[cfg(test)]

@@ -509,7 +509,7 @@ struct State {
     object_count: usize,
     semantic_limits: crate::SemanticLimits,
     body_tables: BodyReferenceTables,
-    projection: std::sync::OnceLock<projection::TextProjection>,
+    projection: OnceLock<projection::TextProjection>,
 }
 
 #[derive(Debug, Default)]
@@ -846,7 +846,7 @@ impl Package {
                 object_count,
                 semantic_limits: semantic,
                 body_tables,
-                projection: std::sync::OnceLock::new(),
+                projection: OnceLock::new(),
             }),
         })
     }
@@ -984,7 +984,7 @@ impl Package {
     }
 
     /// Render body text, keeping the original markers and including readable
-    /// inline tables, text boxes, notes and header/footer slots.
+    /// inline tables, shapes with text, text boxes, notes and header/footer slots.
     ///
     /// # Errors
     ///

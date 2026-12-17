@@ -480,7 +480,11 @@ pub(super) fn shape_texts(
         let (shape_index, shape) =
             graph::unique_optional_message(drawable.object, graph::SHAPE_INFO_MESSAGE_TYPE)?
                 .ok_or(Error::InvalidSource)?;
-        let Some(storage) = graph::shape_storage(&shape.data, None, &mut budget)? else {
+        let Some(graph::ShapeStorage {
+            identifier: storage,
+            ..
+        }) = graph::shape_storage(&shape.data, None, &mut budget)?
+        else {
             continue;
         };
         let info = &drawable.object.archive_info.message_infos[shape_index];

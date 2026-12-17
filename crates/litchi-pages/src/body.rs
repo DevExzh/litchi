@@ -14,6 +14,8 @@ pub use litchi_iwa_text::storage::{Run, Storage};
 pub enum Attachment {
     /// An inline text box.
     TextBox(String),
+    /// Text owned by an inline shape, such as a rectangle.
+    Shape(String),
     /// A sparse body table.
     Table(crate::table::read::TableRead),
 }

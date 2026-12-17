@@ -1109,6 +1109,15 @@ fn concurrent_section_text_commits_are_isolated_and_source_remains_immutable() -
 }
 
 #[test]
+fn unattached_replacement_character_is_preserved_in_visible_text() -> TestResult<()> {
+    let bytes = synthetic_package_with_text(["First\u{fffc}\u{0004}Se", "cond東京\u{0004}Third"])?;
+    let package = Package::from_bytes(&bytes)?;
+    let visible = package.with_visible_text_blocks(|blocks| blocks.join("\n"))?;
+    assert!(visible.contains("First\u{fffc}"));
+    Ok(())
+}
+
+#[test]
 fn selectors_spans_reserved_markers_and_dependent_content_are_typed() -> TestResult<()> {
     let bytes = synthetic_package()?;
     let package = Package::from_bytes(&bytes)?;

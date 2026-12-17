@@ -2019,12 +2019,12 @@ pub struct BodyTables<'a> {
 }
 
 /// A selected table borrowed from the immutable [body table reader](BodyTables).
-pub struct BodyTable<'a> {
-    tables: &'a BodyTables<'a>,
+pub struct BodyTable<'a, 'source> {
+    tables: &'a BodyTables<'source>,
     target: &'a table_lock::BodyTableTarget,
 }
 
-impl BodyTables<'_> {
+impl<'source> BodyTables<'source> {
     /// Body objects and their absolute UTF-16 offsets in native text order.
     #[must_use]
     pub fn anchors(&self) -> &[(Position, Object)] {
@@ -2050,7 +2050,7 @@ impl BodyTables<'_> {
     }
 
     /// Select the zero-based table occurrence carried by [a table anchor](Object::Table).
-    pub fn table(&self, position: impl Into<Position>) -> Option<BodyTable<'_>> {
+    pub fn table(&self, position: impl Into<Position>) -> Option<BodyTable<'_, 'source>> {
         self.targets
             .get(position.into().get())
             .map(|target| BodyTable {
@@ -2060,7 +2060,7 @@ impl BodyTables<'_> {
     }
 }
 
-impl BodyTable<'_> {
+impl BodyTable<'_, '_> {
     /// Read sparse cells with formula names resolved against the entire body.
     ///
     /// # Errors
@@ -2125,6 +2125,7 @@ impl Package {
             .map_err(map_lock_error)?;
         let index = if targets.is_empty() {
             ObjectIndex {
+                messages: Default::default(),
                 entries: Vec::new(),
             }
         } else {
@@ -2290,7 +2291,7 @@ fn read_table<'source>(
     sidecars: &SidecarTables,
     index: &ObjectIndex<'source>,
     budget: &mut PagesCellReadBudget,
-    formula_names: Option<&FormulaNameResolver>,
+    formula_names: Option<&FormulaNameResolver<'_>>,
     cache: Option<&mut wire_cells::TileCache<'source>>,
 ) -> Result<TableRead, Error> {
     let dimensions = Dimensions::new(selected.dimensions.rows(), selected.dimensions.columns());

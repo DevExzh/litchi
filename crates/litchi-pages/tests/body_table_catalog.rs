@@ -464,6 +464,16 @@ fn body_reader_pairs_shape_storage_with_its_own_anchor() -> TestResult {
         reader.table(0).ok_or("missing table")?.cells()?,
         package.body_table_cells(0)?
     );
+    let visible = reopened.with_visible_text_blocks(|blocks| blocks.join("\n"))?;
+    assert!(visible.starts_with("First\nStatus 🎯\n"), "{visible:?}");
+    assert!(!visible.contains('\u{fffc}'));
+    assert_eq!(visible.matches("Status 🎯").count(), 1);
+    assert!(reopened.text()?.contains("First"));
+    assert!(matches!(reopened.body_attachments()?,
+        [(0, litchi_pages::body::Attachment::Shape(first)),
+         (1, litchi_pages::body::Attachment::TextBox(second)), ..]
+        if first == "First" && second == "Status 🎯"
+    ));
     let total = reopened.document().text_len() + "First".len() + "Status 🎯".len();
     let limited = |maximum| -> TestResult<Package> {
         let limits = litchi_pages::SemanticLimits::builder()
