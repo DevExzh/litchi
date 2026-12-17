@@ -1,14 +1,134 @@
-//! Check an entire sheet before resolving workbook dependencies. Borrow
-//! lexical values for the check so a late decline leaves no partial grid.
+//! Check an entire sheet before resolving workbook dependencies. Keep the
+//! lexical values together so iteration can release the XML before yielding
+//! the first cell, without allocating an owned cell for every record.
 
 use super::{Address, Envelope, Outline, Scalar, Store, Stored, Text, Value, metadata, row, scan};
 use crate::cell::{Cell, Date, Number};
 use crate::formula::{Cache, Formula, Kind};
-use crate::workbook::source::SourceCell;
+use litchi_sheet::Row;
+
+// The scanner bounds each lexical value to at most 32,767 bytes. Concatenate
+// them in visit order so records need lengths but no pointers or offsets.
+enum Payload {
+    Empty,
+    Bool(bool),
+    Number(u16),
+    Text(u16),
+    Date,
+    Shared(u32),
+    Formula { expression: u16, cached: u16 },
+}
+
+#[derive(Default)]
+struct Values<'a> {
+    records: Vec<(Address, Payload)>,
+    text: String,
+    dates: Vec<&'a str>,
+}
+
+fn append(text: &mut String, value: &str) -> Option<u16> {
+    let len = u16::try_from(value.len()).ok()?;
+    text.try_reserve(value.len()).ok()?;
+    text.push_str(value);
+    Some(len)
+}
+
+impl<'a> Values<'a> {
+    fn push(&mut self, at: Address, value: Scalar<'a>) -> Option<()> {
+        let payload = match value {
+            Scalar::Empty { .. } => Payload::Empty,
+            Scalar::Bool(b) => Payload::Bool(b),
+            Scalar::Number(n) => Payload::Number(append(&mut self.text, n)?),
+            Scalar::Text(t) => Payload::Text(append(&mut self.text, t)?),
+            Scalar::Date(t) => {
+                self.dates.try_reserve(1).ok()?;
+                self.dates.push(t);
+                Payload::Date
+            },
+            Scalar::Shared(index) => Payload::Shared(u32::try_from(index).ok()?),
+            Scalar::Formula { expression, cached } => Payload::Formula {
+                expression: append(&mut self.text, expression)?,
+                cached: append(&mut self.text, cached)?,
+            },
+        };
+        self.records.try_reserve(1).ok()?;
+        self.records.push((at, payload));
+        Some(())
+    }
+
+    fn resolve(self, strings: &[Text]) -> Option<Cells<'_>> {
+        // Dates are the only scalars still needing lexical validation. Do it
+        // after resolving dependencies, before publishing any cells.
+        let mut dates = Vec::new();
+        dates.try_reserve_exact(self.dates.len()).ok()?;
+        for date in self.dates {
+            dates.push(Date::new(date).ok()?);
+        }
+        Some(Cells {
+            records: self.records.into_iter(),
+            text: self.text,
+            offset: 0,
+            dates: dates.into_iter(),
+            strings,
+        })
+    }
+}
+
+pub(crate) struct Cells<'a> {
+    records: std::vec::IntoIter<(Address, Payload)>,
+    text: String,
+    offset: usize,
+    dates: std::vec::IntoIter<Date>,
+    strings: &'a [Text],
+}
+
+impl Cells<'_> {
+    fn take_text(&mut self, len: u16) -> &str {
+        let start = self.offset;
+        self.offset += usize::from(len);
+        &self.text[start..self.offset]
+    }
+}
+
+impl Iterator for Cells<'_> {
+    type Item = (Address, Cell, Option<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (at, payload) = self.records.next()?;
+        let mut shared = None;
+        let cell = match payload {
+            Payload::Empty => Cell::Empty,
+            Payload::Bool(b) => Cell::Value(Value::Bool(b)),
+            Payload::Number(len) => {
+                Cell::Value(Value::Number(Number::from_validated(self.take_text(len))))
+            },
+            Payload::Text(len) => Cell::Value(Value::text(self.take_text(len))),
+            Payload::Date => Cell::Value(Value::Date(
+                self.dates
+                    .next()
+                    .expect("one validated date per date record"),
+            )),
+            Payload::Shared(index) => {
+                let index = index as usize;
+                shared = Some(index);
+                Cell::Value(Value::Text(self.strings[index].clone()))
+            },
+            Payload::Formula { expression, cached } => Cell::Formula(Formula::parsed(
+                self.take_text(expression).to_owned(),
+                Kind::Scalar,
+                Some(Cache::stored(Value::Number(Number::from_validated(
+                    self.take_text(cached),
+                )))),
+            )),
+        };
+        Some((at, cell, shared))
+    }
+}
 
 pub(crate) struct Records<'a> {
-    cells: Vec<(Address, Scalar<'a>, Option<u32>)>,
-    rows: Vec<row::Stored>,
+    values: Values<'a>,
+    styles: Vec<(u32, u32)>,
+    rows: Vec<Row>,
     layout: Store,
     max_shared: Option<usize>,
     pub(crate) max_style: Option<u32>,
@@ -63,7 +183,8 @@ impl<'a> Records<'a> {
             .filter_map(|c| c.properties.style)
             .max();
         let mut max_shared = None;
-        let mut cells = Vec::new();
+        let mut values = Values::default();
+        let mut styles = Vec::new();
         let mut rows = Vec::new();
         scan::<true>(
             &envelope,
@@ -72,27 +193,21 @@ impl<'a> Records<'a> {
                 if let Scalar::Shared(index) = scalar {
                     max_shared = max_shared.max(Some(index));
                 }
-                cells.try_reserve(1).ok()?;
-                cells.push((address, scalar, style));
-                Some(())
+                if let Some(style) = style {
+                    styles.try_reserve(1).ok()?;
+                    styles.push((u32::try_from(values.records.len()).ok()?, style));
+                }
+                values.push(address, scalar)
             },
             |row, _, _| {
                 rows.try_reserve(1).ok()?;
-                rows.push(row::Stored::new(
-                    row,
-                    row::Properties {
-                        height: None,
-                        descent: None,
-                        style: None,
-                        outline: Outline::NONE,
-                        flags: row::Flags::empty(),
-                    },
-                ));
+                rows.push(row);
                 Some(())
             },
         )?;
         Some(Self {
-            cells,
+            values,
+            styles,
             rows,
             layout,
             max_shared,
@@ -108,29 +223,36 @@ impl<'a> Records<'a> {
         self.max_shared.is_none_or(|index| index < strings.len())
     }
 
-    pub(crate) fn into_cells(self, strings: &[Text]) -> Option<Vec<SourceCell>> {
-        let mut cells = Vec::new();
-        cells.try_reserve_exact(self.cells.len()).ok()?;
-        for (address, value, _) in self.cells {
-            cells.push(SourceCell {
-                address,
-                cell: value.cell(strings)?,
-            });
-        }
-        Some(cells)
+    pub(crate) fn into_cells(self, strings: &[Text]) -> Option<Cells<'_>> {
+        self.resolved(strings).then_some(())?;
+        self.values.resolve(strings)
     }
 
     pub(crate) fn into_store(self, strings: &[Text]) -> Option<Store> {
+        self.resolved(strings).then_some(())?;
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(self.rows.len()).ok()?;
+        for row in self.rows {
+            rows.push(row::Stored::new(
+                row,
+                row::Properties {
+                    height: None,
+                    descent: None,
+                    style: None,
+                    outline: Outline::NONE,
+                    flags: row::Flags::empty(),
+                },
+            ));
+        }
+        let values = self.values.resolve(strings)?;
+        let mut styles = self.styles.into_iter().peekable();
         let mut cells = Vec::new();
-        cells.try_reserve_exact(self.cells.len()).ok()?;
-        for (address, value, style) in self.cells {
-            let shared_string = match value {
-                Scalar::Shared(index) => Some(index),
-                _ => None,
-            };
+        cells.try_reserve_exact(values.records.len()).ok()?;
+        for (i, (address, cell, shared_string)) in values.enumerate() {
+            let style = styles.next_if(|&(at, _)| at as usize == i).map(|(_, s)| s);
             cells.push(Stored {
                 address,
-                cell: value.cell(strings)?,
+                cell,
                 style,
                 shared_string,
                 inline_rich: false,
@@ -142,31 +264,13 @@ impl<'a> Records<'a> {
         }
         Store::from_unsorted(
             cells,
-            self.rows,
+            rows,
             self.layout.column_entries().into(),
             self.layout.defaults().cloned(),
             self.layout.merge_ranges().into(),
             self.layout.extents().declared(),
         )
         .ok()
-    }
-}
-
-impl Scalar<'_> {
-    fn cell(self, strings: &[Text]) -> Option<Cell> {
-        Some(match self {
-            Self::Empty { .. } => Cell::Empty,
-            Self::Number(n) => Cell::Value(Value::Number(Number::new(n).ok()?)),
-            Self::Date(text) => Cell::Value(Value::Date(Date::new(text).ok()?)),
-            Self::Bool(b) => Cell::Value(Value::Bool(b)),
-            Self::Text(text) => Cell::Value(Value::text(text)),
-            Self::Shared(index) => Cell::Value(Value::Text(strings.get(index)?.clone())),
-            Self::Formula { expression, cached } => Cell::Formula(Formula::parsed(
-                expression.to_owned(),
-                Kind::Scalar,
-                Some(Cache::stored(Value::Number(Number::new(cached).ok()?))),
-            )),
-        })
     }
 }
 
@@ -207,11 +311,11 @@ mod tests {
             let scan = Records::scan(xml.as_bytes()).unwrap();
             assert_eq!(scan.max_style, Some(2));
             assert!(!scan.resolved(&strings[..1]));
-            let cells = scan.into_cells(&strings).unwrap();
+            let cells: Vec<_> = scan.into_cells(&strings).unwrap().collect();
             assert!(
                 reference
                     .cells(Rect::ALL)
-                    .eq(cells.iter().map(|c| (c.address, &c.cell)))
+                    .eq(cells.iter().map(|(at, cell, _)| (*at, cell)))
             );
             let store = Records::scan(xml.as_bytes())
                 .unwrap()
@@ -220,6 +324,32 @@ mod tests {
             assert_eq!(format!("{store:?}"), format!("{reference:?}"));
             assert!(RowIndex::build_checked(xml.as_bytes(), |_, _| true).is_none());
         }
+    }
+
+    #[test]
+    fn projection_validates_all_dependencies_before_iteration() {
+        let xml = mixed("", false);
+        let read = || Records::scan(xml.as_bytes()).unwrap();
+        let strings = [Text::from("zero"), Text::from("one")];
+        assert!(read().into_cells(&strings[..1]).is_none());
+        let mut invalid = xml.clone();
+        let start = invalid.rfind("2024-02-29").unwrap();
+        invalid.replace_range(start..start + 10, "2023-02-29");
+        assert!(
+            Records::scan(invalid.as_bytes())
+                .unwrap()
+                .into_cells(&strings)
+                .is_none()
+        );
+
+        let mut cells = read().into_cells(&strings).unwrap();
+        let first = cells.next().unwrap();
+        assert_eq!(first.2, Some(1));
+        assert_eq!(
+            cells.nth(798).unwrap().1,
+            Cell::Value(Value::Date(Date::new("2024-02-29").unwrap()))
+        );
+        assert!(cells.next().is_none());
     }
 
     #[test]

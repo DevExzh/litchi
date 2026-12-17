@@ -497,7 +497,7 @@ pub struct StoredCells<'a> {
 
 enum CellRead<'a> {
     Grid(&'a Store),
-    Projected(std::vec::IntoIter<SourceCell>),
+    Projected(Box<raw::worksheet::scalar::read::Cells<'a>>),
 }
 
 impl<'a> Iterator for StoredCells<'a> {
@@ -510,7 +510,7 @@ impl<'a> Iterator for StoredCells<'a> {
                 self.next += 1;
                 Some((at, Cow::Borrowed(cell)))
             },
-            CellRead::Projected(cells) => cells.next().map(|c| (c.address, Cow::Owned(c.cell))),
+            CellRead::Projected(cells) => cells.next().map(|(at, cell, _)| (at, Cow::Owned(cell))),
         }
     }
 }
@@ -1889,7 +1889,7 @@ impl SourceWorksheet {
                     }
                 {
                     if let Some(cells) = records.into_cells(strings) {
-                        return Ok(CellRead::Projected(cells.into_iter()));
+                        return Ok(CellRead::Projected(Box::new(cells)));
                     }
                 } else {
                     grid = records.into_store(strings);
