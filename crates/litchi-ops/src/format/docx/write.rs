@@ -285,12 +285,22 @@ impl Docx {
         limits: &SemanticLimits,
     ) -> Result<Self> {
         if let Some((kind, index)) = direct_note(target, &props) {
-            return self.owner().finish(self.set_note_at(
-                kind,
-                index,
-                &props,
-                limits.max_snapshot_bytes(),
-            ));
+            let result = self.set_note_at(kind, index, &props, limits.max_snapshot_bytes());
+            // Promotion can encounter unreadable parts before discovering
+            // a missing note. Preserve normal lookup errors without trying
+            // a second write or overriding a source or policy refusal.
+            let result = match result {
+                Err(error)
+                    if matches!(
+                        error.code(),
+                        Code::UnsupportedCapability | Code::CorruptFile
+                    ) =>
+                {
+                    self.resolve_targets(target).and(Err(error))
+                },
+                other => other,
+            };
+            return self.owner().finish(result);
         }
         let result = match self.direct_paragraph(target, &props) {
             Some(position) => {
