@@ -359,7 +359,6 @@ fn hyperlink_delimiters_must_be_literal_single_spaces() {
         r#"HYPERLINK "old" \\o \uc0 "Old""#,
         r#"HYPERLINK "old" \\O "Old""#,
         r#"HYPERLINK "old" \\o "Old" \\l "Here""#,
-        r#"HYPERLINK "old" \\l "A" \\l "B""#,
         r#"HYPERLINK "old" \\l "A\u945?""#,
         r#"HYPERLINK old"#,
         "HYPERLINK \"old\"\r\n",
@@ -421,4 +420,17 @@ fn changing_a_single_operand_preserves_the_other_quoted_operands() {
         assert_eq!(bytes, input.replace(old, new).as_bytes());
         check(&open_bytes(bytes).unwrap(), LINK, key, new);
     }
+}
+
+#[test]
+fn duplicate_anchor_switches_have_no_projected_hyperlink() {
+    let input =
+        source(1252, "").replace(r#"HYPERLINK "old""#, r#"HYPERLINK "old" \\l "A" \\l "B""#);
+    let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+    assert!(file.get(LINK).is_err());
+    let error = file
+        .set(LINK, Props::new().with(Key::wire("url"), "new"))
+        .unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::PathNotFound);
+    assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
 }
