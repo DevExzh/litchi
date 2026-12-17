@@ -636,25 +636,11 @@ pub(super) fn set(
         },
         Some(Target::Hyperlink(_)) => {
             admit_keys(props, spec::HYPERLINK_PROPS, false)?;
-            let operand = |key| {
-                let value = text(props, key)?;
-                if value.is_some_and(|s| {
-                    s.contains(['"', '\\'])
-                        || s.chars().any(char::is_control)
-                        || (!s.is_empty() && s.trim().is_empty())
-                }) {
-                    return Err(invalid(
-                        key,
-                        "an RTF hyperlink operand cannot contain quotes, backslashes, control characters or only whitespace",
-                    ));
-                }
-                Ok(value)
-            };
             let patch = litchi_rtf::edit::HyperlinkPatch {
-                url: operand("url")?,
-                anchor: operand("anchor")?,
-                tooltip: operand("tooltip")?,
-                target_frame: operand("tgtFrame")?,
+                url: text(props, "url")?,
+                anchor: text(props, "anchor")?,
+                tooltip: text(props, "tooltip")?,
+                target_frame: text(props, "tgtFrame")?,
             };
             publish(file, targets.len(), limits, |edit| {
                 for &target in targets {

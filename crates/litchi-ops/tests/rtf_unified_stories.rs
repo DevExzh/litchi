@@ -761,7 +761,7 @@ fn hyperlink_operands_and_lock_preserve_the_cached_result() {
                 path,
                 props! {
                     litchi_ops::Key::wire("url") => "https://example.org",
-                    litchi_ops::Key::wire("tooltip") => "Café {abc}",
+                    litchi_ops::Key::wire("tooltip") => "",
                     litchi_ops::Key::wire("anchor") => "Intro",
                     litchi_ops::Key::wire("tgtFrame") => "_blank"
                 },
@@ -776,7 +776,6 @@ fn hyperlink_operands_and_lock_preserve_the_cached_result() {
     assert_eq!(text(&reopened, path), "site");
     for (key, expected) in [
         ("url", "https://example.org"),
-        ("tooltip", "Café {abc}"),
         ("anchor", "Intro"),
         ("tgtFrame", "_blank"),
     ] {
@@ -784,7 +783,7 @@ fn hyperlink_operands_and_lock_preserve_the_cached_result() {
         let err = file
             .set(path, props! {litchi_ops::Key::wire(key) => "bad\"value"})
             .unwrap_err();
-        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.code(), Code::UnsupportedCapability);
     }
     assert_eq!(
         property(&reopened, "/field[1]", "fldLock").as_deref(),

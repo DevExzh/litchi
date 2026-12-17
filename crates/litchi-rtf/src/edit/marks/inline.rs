@@ -234,32 +234,6 @@ impl super::super::Edit {
                 "RTF hyperlink edits require a body link without coordinates or unknown switches",
             ));
         }
-        let url = patch
-            .url
-            .or(link.external_target())
-            .filter(|s| !s.is_empty());
-        let anchor = patch.anchor.or(link.bookmark()).filter(|s| !s.is_empty());
-        if url.is_none() && anchor.is_none() {
-            return Err(Error::invalid_value(
-                "an RTF hyperlink needs an address or bookmark",
-            ));
-        }
-        // Writer suppresses a tip on a framed link and when exporting
-        // an external address with a bookmark as a field instruction.
-        // Changing that layout must not change an untouched screen tip.
-        if patch.tooltip.is_none() && link.screen_tip().is_some_and(|tip| !tip.is_empty()) {
-            let visible = |url: Option<&str>, anchor: Option<&str>, frame: Option<&str>| {
-                frame.is_none_or(str::is_empty)
-                    && (url.is_none_or(str::is_empty) || anchor.is_none_or(str::is_empty))
-            };
-            if visible(link.external_target(), link.bookmark(), link.target_frame())
-                != visible(url, anchor, patch.target_frame.or(link.target_frame()))
-            {
-                return Err(Error::unsupported_source(
-                    "the RTF target change would alter screen tip visibility",
-                ));
-            }
-        }
         let mut edits = Vec::new();
         for (operand, value) in [
             (Operand::Url, patch.url),
@@ -268,11 +242,7 @@ impl super::super::Edit {
             (Operand::Tip, patch.tooltip),
         ] {
             if let Some(value) = value {
-                if value.contains(['"', '\\']) || value.chars().any(char::is_control) {
-                    return Err(Error::invalid_value(
-                        "unsupported quoting in RTF hyperlink operand",
-                    ));
-                }
+                hyperlink::validate(operand, value)?;
                 edits.push((operand, value.to_owned()));
             }
         }
@@ -319,7 +289,14 @@ pub(super) fn field_splices(
                 out,
             )?;
         },
-        Mark::Hyperlink { edits, .. } => hyperlink::splices(source, inst, edits, out)?,
+        Mark::Hyperlink { edits, .. } => {
+            let link = package
+                .fields()
+                .get(field)
+                .and_then(|f| f.hyperlink())
+                .ok_or(Error::unsupported_source("expected an RTF hyperlink field"))?;
+            hyperlink::splices(source, inst, &link, edits, out)?;
+        },
         Mark::FieldInstruction { instruction, .. } => {
             simple_instruction(source, inst)?;
             let skip = if instruction.is_ascii() { "" } else { "\\uc1 " };

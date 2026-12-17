@@ -13,8 +13,6 @@ struct Sequence {
     /// First \u control in the run. The fallback begins after the last.
     start: usize,
     fallback: Range<usize>,
-    /// Decoded bytes of ordinary text sharing the final fallback token.
-    tail: usize,
     /// A skipped control or binary token can still be active in a
     /// restricted destination. Never erase one as literal fallback text.
     has_control: bool,
@@ -43,7 +41,6 @@ impl Fallbacks {
                         iter.next();
                     }
                     let mut end = start;
-                    let mut tail = 0;
                     let mut has_control = false;
                     while owed != 0 {
                         let Some((next, extent)) = iter.peek() else {
@@ -72,7 +69,7 @@ impl Fallbacks {
                                     owed -= 1;
                                 }
                                 if !chars.as_str().is_empty() {
-                                    tail = chars.as_str().len();
+                                    let tail = chars.as_str().len();
                                     // The lexer combines consecutive hex escapes
                                     // into one text token, one scalar per byte.
                                     let raw = input.get((*extent).clone()).unwrap_or_default();
@@ -92,7 +89,6 @@ impl Fallbacks {
                         windows.push(Sequence {
                             start: span.start,
                             fallback: start..end,
-                            tail,
                             has_control,
                         });
                     }
@@ -112,20 +108,6 @@ impl Fallbacks {
         self.sequences_at_or_after(offset)
             .first()
             .is_some_and(|seq| seq.fallback.contains(&offset))
-    }
-
-    pub(super) fn visible_text<'a>(&self, span: &Range<usize>, text: &'a str) -> &'a str {
-        match self.sequences_at_or_after(span.start).first() {
-            Some(seq) if seq.fallback.contains(&span.start) => {
-                if span.end > seq.fallback.end {
-                    text.get(text.len().saturating_sub(seq.tail)..)
-                        .unwrap_or_default()
-                } else {
-                    ""
-                }
-            },
-            _ => text,
-        }
     }
 
     pub(super) fn guard(&self, splices: &[Splice]) -> Result<(), Error> {
@@ -189,13 +171,11 @@ mod tests {
             Sequence {
                 start: 2,
                 fallback: 7..9,
-                tail: 0,
                 has_control: false,
             },
             Sequence {
                 start: 9,
                 fallback: 14..16,
-                tail: 0,
                 has_control: false,
             },
         ]);

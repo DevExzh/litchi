@@ -746,10 +746,6 @@ fn normalized(text: &str) -> String {
 /// RTF-escape `text` for character data: backslash and braces, non-ASCII
 /// as `\uN?`.
 fn escape(text: &str) -> String {
-    escape_with_skip(text, 1)
-}
-
-fn escape_with_skip(text: &str, skip: usize) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for character in text.chars() {
         match character {
@@ -761,12 +757,7 @@ fn escape_with_skip(text: &str, skip: usize) -> String {
                 let mut buffer = [0_u16; 2];
                 for unit in character.encode_utf16(&mut buffer) {
                     let signed = *unit as i16;
-                    out.push_str(&format!("\\u{signed}"));
-                    if skip == 0 {
-                        out.push(' ');
-                    } else {
-                        out.extend(std::iter::repeat_n('?', skip));
-                    }
+                    out.push_str(&format!("\\u{signed}?"));
                 }
             },
         }

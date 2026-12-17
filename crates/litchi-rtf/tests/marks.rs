@@ -352,7 +352,7 @@ fn layout_and_field_changes_share_a_durable_mark_patch() {
         HyperlinkPatch {
             url: Some("https://example.org"),
             anchor: Some("Intro"),
-            tooltip: Some("Tips"),
+            tooltip: None,
             target_frame: Some("_blank"),
         },
     )
@@ -370,7 +370,7 @@ fn layout_and_field_changes_share_a_durable_mark_patch() {
     let replayed = file.apply_durable(&durable).unwrap().into_package();
     assert_eq!(bytes(&replayed), bytes(commit.package()));
     assert!(bytes(&replayed).contains(r#"\pict\picwgoal2880\pichgoal1440\pngblip"#));
-    assert!(bytes(&replayed).contains(r#"\\o "Tips"}"#));
+    assert!(bytes(&replayed).contains(r#"\\l "Intro" \\t "_blank"}"#));
     assert!(bytes(&replayed).contains(r#"\fldlock"#));
 }
 
