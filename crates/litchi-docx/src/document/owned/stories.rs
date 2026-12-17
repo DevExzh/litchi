@@ -1185,6 +1185,46 @@ mod tests {
     }
 
     #[test]
+    fn staged_story_checks_follow_the_snapshot_and_guard_serialization() {
+        let file = Package::new().unwrap();
+        let mut edit = file.edit().unwrap();
+        let oversized = "a".repeat(crate::document::MAX_BLOCK_ATTRIBUTE_BYTES + 1);
+        let story = NewStory::new("Keep").with_run(ascii_font(&oversized));
+        let name = edit
+            .add_header_footer(Role::Header, Kind::Primary, &story)
+            .unwrap();
+        let staged = edit.stage().unwrap().into_package();
+        let mut out = Vec::new();
+        assert!(matches!(
+            staged.write_to(&mut out),
+            Err(crate::Error::BlockReadLimit { .. })
+        ));
+        assert!(out.is_empty());
+
+        // A later edit in a different story cannot hide a failed header.
+        let mut edit = staged.edit().unwrap();
+        edit.add_header_footer(Role::Footer, Kind::Primary, &NewStory::new("Page"))
+            .unwrap();
+        let both = edit.stage().unwrap().into_package();
+        assert!(matches!(
+            both.finish_staged_stories(),
+            Err(crate::Error::BlockReadLimit { .. })
+        ));
+
+        let mut edit = both.edit().unwrap();
+        edit.format_story(&name, None, Some(&|run| *run = ascii_font("Arial")))
+            .unwrap();
+        let checked = edit.commit().unwrap().into_package();
+        assert!(checked.finish_staged_stories().unwrap().is_none());
+        let reopened = Package::from_bytes(&checked.to_bytes().unwrap()).unwrap();
+        assert!(
+            String::from_utf8_lossy(&reopened.part_xml(&name).unwrap().unwrap()).contains("Arial")
+        );
+        assert!(staged.to_bytes().is_err());
+        assert!(both.to_bytes().is_err());
+    }
+
+    #[test]
     fn related_stories_validate_only_the_final_payload_regardless_of_mime_case() {
         let oversized = "a".repeat(crate::document::MAX_BLOCK_ATTRIBUTE_BYTES + 1);
         for role in [Role::Header, Role::Footer] {

@@ -1478,6 +1478,27 @@ impl<P: Clone> Edit<P> {
 }
 
 impl Edit<Package> {
+    /// Stage one step of an atomic group. Later steps can replace an
+    /// intermediate header or footer, so only the final story is checked.
+    /// Continue editing the returned package, then call
+    /// [`Package::finish_staged_stories`] before exposing the group.
+    /// Serializing a staged package also checks its pending stories.
+    ///
+    /// # Errors
+    /// As [`Self::commit`], except for deferred story readback.
+    pub fn stage(self) -> Result<Commit> {
+        let mut package = self.package.clone();
+        let committed = self.into_inner()?.commit()?;
+        let diagnostics = committed.diagnostics();
+        let (_, patch) = committed.into_parts();
+        package.stage_document_patch(&patch)?;
+        Ok(Commit {
+            package,
+            patch,
+            diagnostics,
+        })
+    }
+
     /// Validate the staged document and publish a complete immutable package.
     ///
     /// ```

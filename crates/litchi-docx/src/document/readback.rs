@@ -124,7 +124,7 @@ impl super::Snapshot {
 /// A transaction may replace or remove a part several times. Keep only
 /// identities until the final graph is available. OPC names compare
 /// ignoring ASCII case.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct AffectedParts {
     stories: BTreeSet<String>,
     candidates: BTreeSet<String>,
@@ -169,6 +169,10 @@ fn story_root(xml: &[u8]) -> bool {
 }
 
 impl AffectedParts {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.stories.is_empty() && self.candidates.is_empty() && self.introduced.is_empty()
+    }
+
     pub(crate) fn record(&mut self, change: &super::GraphChange, forward: bool) {
         if forward {
             self.inserted(&change.parts, &change.relationships);
