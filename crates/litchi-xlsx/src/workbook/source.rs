@@ -391,7 +391,7 @@ pub(crate) struct SourceInner {
     // the historical finite-cache behavior and do not pin this payload.
     _catalog_data: Option<PartData>,
     shared_strings_uri: Option<PackURI>,
-    rich_shared_strings: OnceLock<Box<[usize]>>,
+    rich_shared_strings: OnceLock<super::model::RichItems>,
     styles_uri: Option<PackURI>,
     /// Style identity remains part of the owner lineage. The common worksheet
     /// and style caches stay inline so their first reads do not allocate a
@@ -1453,7 +1453,14 @@ impl SourceWorksheet {
                 return Ok(None);
             };
             let data = self.owner.package.part(uri)?.data()?;
-            crate::workbook::model::rich_item(data.as_bytes(), index)
+            let items = match self.owner.rich_shared_strings.get() {
+                Some(items) => items,
+                None => {
+                    let positions = super::model::rich_items(data.as_bytes())?;
+                    self.owner.rich_shared_strings.get_or_init(|| positions)
+                },
+            };
+            items.read(data.as_bytes(), index)
         })();
         self.finish_result(result)
     }
@@ -1482,7 +1489,7 @@ impl SourceWorksheet {
                     self.owner.rich_shared_strings.get_or_init(|| indices)
                 },
             };
-            Ok(indices.binary_search(&index).is_ok())
+            Ok(indices.offset(index).is_some())
         })();
         self.finish_result(result)
     }

@@ -61,6 +61,60 @@ fn implicit_inline_cells_keep_run_boundaries_in_strict_conversions() {
 }
 
 #[test]
+fn indexed_rich_strings_and_readings_allow_a_utf8_byte_order_mark() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let item = r#"<r><rPr><b/></rPr><t>南</t></r><r><t>北</t></r>"#;
+    let reading = r#"<rPh sb="0" eb="2"><t>なんぼく</t></rPh><phoneticPr fontId="0"/>"#;
+    let shared = "/xl/sharedStrings.xml";
+    let worksheet = "/xl/worksheets/sheet1.xml";
+    let source = replace_xlsx_xml(input, shared, "<t>EXCEL_REVISIONS_014</t>", item);
+    let source = replace_xlsx_xml(
+        &source,
+        shared,
+        "<t>Value_014</t>",
+        &format!("{item}{reading}"),
+    );
+    let source = replace_xlsx_xml(
+        &source,
+        worksheet,
+        r#"<c r="B1" t="s"><v>1</v></c>"#,
+        &format!(r#"<c t="inlineStr"><is>{item}</is></c>"#),
+    );
+    let source = replace_xlsx_xml(&source, shared, "<?xml", "\u{feff}<?xml");
+    let source = replace_xlsx_xml(&source, worksheet, "<?xml", "\u{feff}<?xml");
+    let package = litchi_xlsx::Package::from_bytes(&source).unwrap();
+    let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+    for cell in ["B1", "A1", "A1", "B1"] {
+        let rich = sheet.rich_text(cell).unwrap().unwrap();
+        assert_eq!(rich.text(), "南北");
+        assert!(rich.runs()[0].font().unwrap().bold);
+    }
+    let readings = sheet.readings().unwrap();
+    let annotated = readings
+        .get(litchi_xlsx::Address::from_a1("A2").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(annotated.guide.text, "なんぼく");
+    assert_eq!(annotated.rich_text.unwrap().text(), "南北");
+    let result = convert(
+        &source,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let workbook = package.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    for (row, column) in [(0, 0), (0, 1), (1, 0)] {
+        let cell = sheet.get_cell(row, column).unwrap();
+        let rich = &workbook.shared_strings()[cell.shared_string_index().unwrap()];
+        assert_eq!(rich.text, "南北");
+        assert_eq!(rich.runs.len(), 2);
+        assert_eq!(rich.phonetic.is_some(), row == 1);
+    }
+}
+
+#[test]
 fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
     let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
     for target in [FileFormat::Xlsx, FileFormat::Xls] {

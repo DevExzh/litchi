@@ -266,6 +266,7 @@ fn scan(
 ) -> Result<()> {
     use Context as C;
     let xml = process_ooxml(original)?;
+    let origin = litchi_core::xml::ReaderOrigin::of(&xml);
     let mut reader = NsReader::from_reader(xml.as_ref());
     reader.config_mut().expand_empty_elements = true;
     let mut stack = vec![C::Root];
@@ -275,7 +276,9 @@ fn scan(
     let mut item = Item::default();
     let mut place = None;
     loop {
-        let offset = reader.buffer_position() as usize;
+        let offset = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("pronunciation guide position overflow"))?;
         let event = reader
             .read_event()
             .map_err(|e| invalid(format!("malformed pronunciation markup: {e}")))?;

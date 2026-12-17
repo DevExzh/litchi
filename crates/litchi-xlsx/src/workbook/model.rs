@@ -115,6 +115,7 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
+    inline_runs: OnceCell<Box<[(Address, usize)]>>,
     pub(super) scalar_rows: OnceLock<Option<Box<raw::worksheet::scalar::RowIndex>>>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
     /// Exact-source page-break projection identity and bounded cache handle.
@@ -482,7 +483,7 @@ pub(crate) struct Inner {
     pub(super) shared_strings_tolerance: OnceLock<ToleranceReport>,
     /// Ascending indexes of the shared-string items that carry rich-text
     /// runs, scanned on first use.
-    pub(super) rich_shared_strings: OnceLock<Box<[usize]>>,
+    pub(super) rich_shared_strings: OnceLock<RichItems>,
     pub(super) readings: OnceCell<super::readings::Shared>,
     pub(crate) shared_string_lineage: Arc<SharedStringLineage>,
     pub(super) styles_uri: Option<PackURI>,
@@ -761,6 +762,7 @@ impl Workbook {
                     visibility: codec::visibility(sheet.visibility),
                     part_uri,
                     cells: OnceLock::new(),
+                    inline_runs: OnceCell::new(),
                     scalar_rows: OnceLock::new(),
                     web_bindings: OnceCell::new(),
                     page_breaks,
@@ -1799,18 +1801,12 @@ impl Worksheet {
         let Some(index) = entry.shared_string else {
             return Ok(false);
         };
-        Ok(self
-            .owner
-            .rich_shared_strings()?
-            .binary_search(&index)
-            .is_ok())
+        Ok(self.owner.rich_shared_strings()?.offset(index).is_some())
     }
 
-    /// The rich-text runs of the shared string at `at`, each with its run
-    /// properties as stored. `None` for a cell that is not a shared string
-    /// with runs, or whose item a run rewrite cannot keep (phonetic runs,
-    /// nested run-property markup). An inline rich string is read from the
-    /// worksheet part (one scan of it).
+    /// The inline or shared text runs at `at`, with their stored properties.
+    /// Returns `None` for plain cells and for markup a run rewrite cannot
+    /// preserve, such as phonetic runs and nested run properties.
     ///
     /// # Errors
     ///
@@ -1818,41 +1814,37 @@ impl Worksheet {
     /// shared-string part.
     pub fn rich_text<'a>(&self, at: impl Into<At<'a>>) -> Result<Option<crate::RichText>> {
         let address = at.into().resolve()?;
-        let Some(entry) = self.store()?.entry(address) else {
+        let store = self.store()?;
+        let Some(entry) = store.entry(address) else {
             return Ok(None);
         };
         if entry.inline_rich {
-            let part = self.owner.package.get_part(&self.data.part_uri)?;
-            return inline_rich(part.blob(), &address.a1());
+            let xml = self.owner.package.get_part(&self.data.part_uri)?.blob();
+            let positions = self
+                .data
+                .inline_runs
+                .get_or_try_init(|| inline_positions(xml, store))?;
+            // A tolerated duplicate coordinate has the last stored value.
+            let end = positions.partition_point(|p| p.0 <= address);
+            return match positions[..end].last() {
+                Some(&(key, offset)) if key == address => rich_at(xml, offset),
+                _ => Ok(None),
+            };
         }
         let Some(index) = entry.shared_string else {
             return Ok(None);
         };
-        if self
-            .owner
-            .rich_shared_strings()?
-            .binary_search(&index)
-            .is_err()
-        {
+        let Some(offset) = self.owner.rich_shared_strings()?.offset(index) else {
             return Ok(None);
-        }
+        };
         let Some(uri) = self.owner.shared_strings_uri.as_ref() else {
             return Ok(None);
         };
-        rich_item(self.owner.package.get_part(uri)?.blob(), index)
+        rich_at(self.owner.package.get_part(uri)?.blob(), offset)
     }
 
-    /// Read rich text for a bounded set of cells with one requested payload
-    /// pass per physical source part. Shared-string callers retain the
-    /// existing first-use rich-index census before that payload pass.
-    ///
-    /// The scalar [`Self::rich_text`] accessor is intentionally exact for one
-    /// address, but its inline and shared-string readers both start at the
-    /// beginning of their XML member. Transfers ask for a range of cells, so
-    /// restarting that scan for every address turns a rich range into a
-    /// quadratic walk. This helper retains only requested run values: cells
-    /// outside `addresses` are traversed by the XML reader but never parsed
-    /// into a `RichText` value.
+    /// Read requested runs in one inline pass and decode each requested
+    /// shared string at most once, even if several cells refer to it.
     pub(crate) fn rich_text_many(
         &self,
         addresses: &[Address],
@@ -1915,12 +1907,9 @@ impl Worksheet {
         }
 
         if !shared.is_empty() {
-            // The cached rich-index census keeps ordinary shared-string
-            // transfers on the existing no-part-read path. Only when a
-            // requested index is actually rich do we make the one payload
-            // pass that projects its runs.
+            // A transfer of plain items does not need the shared part again.
             let rich_indexes = self.owner.rich_shared_strings()?;
-            shared.retain(|index| rich_indexes.binary_search(index).is_ok());
+            shared.retain(|index| rich_indexes.offset(*index).is_some());
             if shared.is_empty() {
                 return Ok(values);
             }
@@ -1928,7 +1917,7 @@ impl Worksheet {
                 return Ok(values);
             };
             let part = self.owner.package.get_part(uri)?;
-            let items = rich_items_many(part.blob(), &shared)?;
+            let items = rich_indexes.read_many(part.blob(), &shared)?;
             for (address, index) in shared_addresses {
                 if let Some(value) = items.get(&index) {
                     values.insert(address, value.clone());
@@ -2187,21 +2176,18 @@ impl Inner {
     }
 
     /// The ascending indexes of the shared-string items with rich runs.
-    fn rich_shared_strings(&self) -> Result<&[usize]> {
+    fn rich_shared_strings(&self) -> Result<&RichItems> {
         if let Some(indexes) = self.rich_shared_strings.get() {
             return Ok(indexes);
         }
         let indexes = match self.shared_strings_uri.as_ref() {
             Some(uri) => rich_items(self.package.get_part(uri)?.blob())?,
-            None => Box::default(),
+            None => RichItems::default(),
         };
         let _publish_result = self.rich_shared_strings.set(indexes);
-        self.rich_shared_strings
-            .get()
-            .map(AsRef::as_ref)
-            .ok_or_else(|| {
-                invalid("rich shared-string cache initialization did not publish a value")
-            })
+        self.rich_shared_strings.get().ok_or_else(|| {
+            invalid("rich shared-string cache initialization did not publish a value")
+        })
     }
 
     fn style_catalog(&self) -> Result<Option<&raw::styles::Catalog>> {
@@ -2346,158 +2332,112 @@ impl Inner {
     }
 }
 
-/// The ascending indexes of the `si` items of a shared-string part that
-/// hold `r` runs.
-pub(super) fn rich_items(xml: &[u8]) -> Result<Box<[usize]>> {
-    let mut reader = quick_xml::Reader::from_reader(xml);
+/// Sorted source positions of shared items that contain formatted runs.
+/// Positions refer to the exact shared-string part in this snapshot.
+#[derive(Debug, Default)]
+pub(super) struct RichItems(Box<[(usize, usize)]>);
+
+impl RichItems {
+    pub(super) fn read(&self, xml: &[u8], index: usize) -> Result<Option<crate::RichText>> {
+        match self.offset(index) {
+            Some(offset) => rich_at(xml, offset),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) fn offset(&self, index: usize) -> Option<usize> {
+        self.0
+            .binary_search_by_key(&index, |p| p.0)
+            .ok()
+            .map(|i| self.0[i].1)
+    }
+
+    fn read_many(
+        &self,
+        xml: &[u8],
+        wanted: &HashSet<usize>,
+    ) -> Result<HashMap<usize, Option<crate::RichText>>> {
+        let mut values = HashMap::new();
+        values
+            .try_reserve(wanted.len())
+            .map_err(|source| Error::Allocation {
+                resource: "rich shared-string values",
+                source,
+            })?;
+        for &index in wanted {
+            if let Some(offset) = self.offset(index) {
+                values.insert(index, rich_at(xml, offset)?);
+            }
+        }
+        Ok(values)
+    }
+}
+
+pub(super) fn rich_items(xml: &[u8]) -> Result<RichItems> {
+    use quick_xml::events::Event;
+
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
+    let mut reader = quick_xml::NsReader::from_reader(xml);
     let mut depth = 0usize;
-    let mut item = None::<usize>;
+    let mut item = None;
     let mut count = 0usize;
     let mut rich = Vec::new();
     loop {
-        match reader
+        let start = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("shared-string position overflow"))?;
+        let event = reader
             .read_event()
-            .map_err(|error| invalid(format!("malformed shared-string part: {error}")))?
-        {
-            quick_xml::events::Event::Start(element) => {
-                depth += 1;
-                let local = element.local_name();
-                if depth == 2 && local.as_ref() == b"si" {
-                    item = Some(count);
-                    count += 1;
-                } else if depth == 3
-                    && local.as_ref() == b"r"
-                    && let Some(index) = item
-                    && rich.last() != Some(&index)
-                {
-                    rich.try_reserve(1).map_err(|source| Error::Allocation {
-                        resource: "rich shared-string indexes",
-                        source,
-                    })?;
-                    rich.push(index);
-                }
-            },
-            quick_xml::events::Event::Empty(element) => {
+            .map_err(|error| invalid(format!("malformed shared-string part: {error}")))?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
                 if depth == 1 && element.local_name().as_ref() == b"si" {
-                    count += 1;
+                    let (namespace, _) = reader.resolver().resolve_element(element.name());
+                    if raw::namespace::is_spreadsheetml_name(&namespace, element.name(), b"si") {
+                        if !empty {
+                            item = Some((count, start));
+                        }
+                        count += 1;
+                    }
+                } else if depth == 2 && element.local_name().as_ref() == b"r" && item.is_some() {
+                    let (namespace, _) = reader.resolver().resolve_element(element.name());
+                    if raw::namespace::is_spreadsheetml_name(&namespace, element.name(), b"r")
+                        && let Some(position) = item.take()
+                    {
+                        rich.try_reserve(1).map_err(|source| Error::Allocation {
+                            resource: "rich shared-string indexes",
+                            source,
+                        })?;
+                        rich.push(position);
+                    }
+                }
+                if !empty {
+                    depth += 1;
                 }
             },
-            quick_xml::events::Event::End(_) => {
+            Event::End(_) => {
                 if depth == 2 {
                     item = None;
                 }
                 depth = depth.saturating_sub(1);
             },
-            quick_xml::events::Event::Eof => break,
+            Event::Eof => break,
             _ => {},
         }
     }
-    Ok(rich.into_boxed_slice())
+    Ok(RichItems(rich.into_boxed_slice()))
 }
 
-/// The runs of shared-string item `wanted`, each with its `rPr` children
-/// as `(local name, raw attributes)`; `None` when the item has no runs or
-/// holds what a run rewrite would drop (phonetic data, nested `rPr`
-/// markup, text outside the runs).
-pub(crate) fn rich_item(xml: &[u8], wanted: usize) -> Result<Option<crate::RichText>> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::NsReader::from_reader(xml);
-    let mut depth = 0usize;
-    let mut count = 0usize;
-    loop {
-        match reader
-            .read_event()
-            .map_err(|error| invalid(format!("malformed shared-string part: {error}")))?
-        {
-            Event::Start(element) => {
-                depth += 1;
-                if depth == 2 && element.local_name().as_ref() == b"si" {
-                    if count == wanted {
-                        return read_runs(&mut reader, false).map(RunsRead::into_value);
-                    }
-                    count += 1;
-                }
-            },
-            Event::Empty(element) => {
-                if depth == 1 && element.local_name().as_ref() == b"si" {
-                    if count == wanted {
-                        return Ok(None);
-                    }
-                    count += 1;
-                }
-            },
-            Event::End(_) => depth = depth.saturating_sub(1),
-            Event::Eof => return Ok(None),
-            _ => {},
-        }
+fn rich_at(xml: &[u8], offset: usize) -> Result<Option<crate::RichText>> {
+    let item = xml
+        .get(offset..)
+        .ok_or_else(|| invalid("rich text position outside its part"))?;
+    let mut reader = quick_xml::NsReader::from_reader(item);
+    if !matches!(reader.read_event(), Ok(quick_xml::events::Event::Start(_))) {
+        return Err(invalid("missing rich-text item at its indexed position"));
     }
-}
-
-/// Read the requested shared-string items in one XML pass. The item indexes
-/// are the workbook's stable shared-string identities; unrelated items are
-/// skipped without constructing run values.
-pub(crate) fn rich_items_many(
-    xml: &[u8],
-    wanted: &HashSet<usize>,
-) -> Result<HashMap<usize, Option<crate::RichText>>> {
-    let mut values = HashMap::new();
-    values
-        .try_reserve(wanted.len())
-        .map_err(|source| Error::Allocation {
-            resource: "rich shared-string values",
-            source,
-        })?;
-    for &index in wanted {
-        values.insert(index, None);
-    }
-    if wanted.is_empty() {
-        return Ok(values);
-    }
-
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::NsReader::from_reader(xml);
-    let mut depth = 0usize;
-    let mut count = 0usize;
-    loop {
-        match reader
-            .read_event()
-            .map_err(|error| invalid(format!("malformed shared-string part: {error}")))?
-        {
-            Event::Start(element) => {
-                depth += 1;
-                if depth == 2 && element.local_name().as_ref() == b"si" {
-                    let index = count;
-                    count += 1;
-                    if wanted.contains(&index) {
-                        let value = match read_runs(&mut reader, true)? {
-                            RunsRead::Complete(value) => value,
-                            // Scalar lookup returns `None` as soon as it
-                            // sees an unsupported run shape. If the remainder
-                            // is malformed, stop this bulk projection rather
-                            // than turning that established `None` into an
-                            // error while chasing later addresses.
-                            RunsRead::Aborted => return Ok(values),
-                        };
-                        values.insert(index, value);
-                        // A complete read consumes the closing `</si>`.
-                        depth = 1;
-                    }
-                }
-            },
-            Event::Empty(element) => {
-                if depth == 1 && element.local_name().as_ref() == b"si" {
-                    let index = count;
-                    count += 1;
-                    if wanted.contains(&index) {
-                        values.insert(index, None);
-                    }
-                }
-            },
-            Event::End(_) => depth = depth.saturating_sub(1),
-            Event::Eof => return Ok(values),
-            _ => {},
-        }
-    }
+    read_runs(&mut reader, false).map(RunsRead::into_value)
 }
 
 /// The runs of the inline string of cell `a1` in worksheet `xml`.
@@ -2505,9 +2445,11 @@ pub(crate) fn inline_rich(xml: &[u8], a1: &str) -> Result<Option<crate::RichText
     let mut value = None;
     scan_inline_rich(
         xml,
-        false,
-        |key| (key == a1.as_bytes()).then_some(()),
-        |(), rich| value = rich,
+        |_, key| (key == a1.as_bytes()).then_some(()),
+        |(), _, reader| {
+            value = read_runs(reader, false)?.into_value();
+            Ok(InlineAction::Stop)
+        },
     )?;
     Ok(value)
 }
@@ -2530,14 +2472,37 @@ pub(crate) fn inline_rich_many(
     if !wanted.is_empty() {
         scan_inline_rich(
             xml,
-            true,
-            |key| wanted.get(key).copied(),
-            |at, rich| {
-                values.insert(at, rich);
+            |_, key| wanted.get(key).copied(),
+            |at, _, reader| match read_runs(reader, true)? {
+                RunsRead::Complete(rich) => {
+                    values.insert(at, rich);
+                    Ok(InlineAction::Consumed)
+                },
+                RunsRead::Aborted => Ok(InlineAction::Stop),
             },
         )?;
     }
     Ok(values)
+}
+
+fn inline_positions(xml: &[u8], store: &Store) -> Result<Box<[(Address, usize)]>> {
+    let mut positions = Vec::new();
+    scan_inline_rich(
+        xml,
+        |at, key| (store.entry(at)?.inline_rich && key == at.a1().as_bytes()).then_some(at),
+        |at, offset, _| {
+            positions
+                .try_reserve(1)
+                .map_err(|source| Error::Allocation {
+                    resource: "inline rich-text positions",
+                    source,
+                })?;
+            positions.push((at, offset));
+            Ok(InlineAction::Skip)
+        },
+    )?;
+    positions.sort_unstable();
+    Ok(positions.into_boxed_slice())
 }
 
 /// The grid can omit either coordinate. Count empty rows and cells too,
@@ -2567,20 +2532,31 @@ impl TextPosition {
     }
 }
 
+enum InlineAction {
+    Stop,
+    Consumed,
+    Skip,
+}
+
+/// Visit selected inline items with the reader just past the opening tag.
+/// The visitor may consume the item, record its offset or finish the scan.
 fn scan_inline_rich<K>(
     xml: &[u8],
-    many: bool,
-    lookup: impl Fn(&[u8]) -> Option<K>,
-    mut insert: impl FnMut(K, Option<crate::RichText>),
+    lookup: impl Fn(Address, &[u8]) -> Option<K>,
+    mut visit: impl FnMut(K, usize, &mut quick_xml::NsReader<&[u8]>) -> Result<InlineAction>,
 ) -> Result<()> {
     use quick_xml::events::Event;
     use raw::namespace::{is_grid_root, is_spreadsheetml_name};
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
     let mut reader = quick_xml::NsReader::from_reader(xml);
     let mut position = TextPosition::default();
     let mut cell = None;
     let mut depth = 0usize;
     let mut unqualified_root = false;
     loop {
+        let offset = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("inline string position overflow"))?;
         let event = reader
             .read_event()
             .map_err(|error| invalid(format!("malformed worksheet part: {error}")))?;
@@ -2621,25 +2597,24 @@ fn scan_inline_rich<K>(
                         let at = position.cell(decoded.as_deref())?;
                         // Keep exact matching for explicit source references.
                         cell = if let Some(raw) = reference {
-                            lookup(raw.value.as_ref())
+                            lookup(at, raw.value.as_ref())
                         } else {
-                            lookup(at.a1().as_bytes())
+                            lookup(at, at.a1().as_bytes())
                         };
-                    },
-                    (4, b"is") if grid && !empty && cell.is_some() => {
-                        let rich = match read_runs(&mut reader, many)? {
-                            RunsRead::Complete(value) => value,
-                            RunsRead::Aborted => return Ok(()),
-                        };
-                        if let Some(key) = cell.take() {
-                            insert(key, rich);
-                        }
-                        if !many {
-                            return Ok(());
-                        }
-                        continue;
                     },
                     _ => {
+                        if depth == 4
+                            && grid
+                            && !empty
+                            && name == b"is"
+                            && let Some(key) = cell.take()
+                        {
+                            match visit(key, offset, &mut reader)? {
+                                InlineAction::Stop => return Ok(()),
+                                InlineAction::Consumed => continue,
+                                InlineAction::Skip => {},
+                            }
+                        }
                         if !empty {
                             reader
                                 .read_to_end(element.name())
@@ -2944,7 +2919,10 @@ mod rich_item_tests {
 
         let shared = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>outside</t></si><si><r><rPr><b/></rPr><t>inside</t></r></si><si><r><rPr><i/></rPr><t>also outside</t></r></si></sst>"#;
         let requested = HashSet::from([1usize]);
-        let values = super::rich_items_many(shared, &requested).expect("shared values");
+        let values = super::rich_items(shared)
+            .unwrap()
+            .read_many(shared, &requested)
+            .expect("shared values");
         assert_eq!(
             values[&1].as_ref().expect("requested runs").text(),
             "inside"
@@ -2955,15 +2933,44 @@ mod rich_item_tests {
     #[test]
     fn rich_items_lists_the_items_with_runs() {
         let xml = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="4" uniqueCount="4"><si><t>plain</t></si><si><r><rPr><b/></rPr><t>rich</t></r><r><t> text</t></r></si><si/><si><t>x</t><rPh sb="0" eb="1"><t>y</t></rPh></si><si><r><t>z</t></r></si></sst>"#;
-        assert_eq!(&*super::rich_items(xml).unwrap(), &[1, 4]);
+        let items = super::rich_items(xml).unwrap();
+        assert_eq!(items.0.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 4]);
+        for (index, text) in [(4, "z"), (1, "rich text"), (1, "rich text")] {
+            let offset = items.offset(index).unwrap();
+            assert_eq!(super::rich_at(xml, offset).unwrap().unwrap().text(), text);
+        }
         assert!(super::rich_items(b"<sst").is_err());
+    }
+
+    #[test]
+    fn shared_run_positions_ignore_extension_items_and_empty_items() {
+        let xml = br#"<?xml version="1.0"?>
+            <s:sst xmlns:s="http://purl.oclc.org/ooxml/spreadsheetml/main" xmlns:a="urn:extension">
+            <s:si/><a:si><a:r><a:t>extension</a:t></a:r></a:si>
+            <s:si><s:t>plain</s:t><a:r/></s:si>
+            <!-- stored independently of the string index -->
+            <s:si><s:r><s:t>second</s:t></s:r><s:r><s:t> run</s:t></s:r></s:si>
+            <s:si><s:r><s:t>last</s:t></s:r></s:si></s:sst>"#;
+        let items = super::rich_items(xml).unwrap();
+        assert!(items.offset(0).is_none());
+        assert!(items.offset(1).is_none());
+        let selected = items.read_many(xml, &HashSet::from([3, 0, 2])).unwrap();
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[&2].as_ref().unwrap().text(), "second run");
+        assert_eq!(selected[&3].as_ref().unwrap().text(), "last");
     }
 
     #[test]
     fn rich_item_keeps_each_runs_properties() {
         let xml = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>plain</t></si><si><r><rPr><b/><sz val="11"/><color rgb="FFFF0000"/></rPr><t>rich &amp; </t></r><r><t xml:space="preserve">text_x0009_</t></r></si><si><t>x</t><rPh sb="0" eb="1"><t>y</t></rPh></si><si><r><t>a</t></r><rPh sb="0" eb="1"><t>y</t></rPh></si></sst>"#;
-        assert_eq!(super::rich_item(xml, 0).unwrap(), None);
-        let rich = super::rich_item(xml, 1).unwrap().unwrap();
+        let positions = super::rich_items(xml).unwrap();
+        let rich_item = |index| {
+            positions
+                .offset(index)
+                .and_then(|offset| super::rich_at(xml, offset).unwrap())
+        };
+        assert_eq!(rich_item(0), None);
+        let rich = rich_item(1).unwrap();
         assert_eq!(rich.text(), "rich & text\t");
         assert_eq!(rich.runs().len(), 2);
         assert!(rich.runs()[0].is_formatted());
@@ -2971,9 +2978,9 @@ mod rich_item_tests {
         let properties = rich.runs()[0].properties.as_deref().unwrap();
         assert_eq!(&*properties[1].0, "sz");
         assert_eq!(&*properties[1].1, r#"val="11""#);
-        assert_eq!(super::rich_item(xml, 2).unwrap(), None);
-        assert_eq!(super::rich_item(xml, 3).unwrap(), None);
-        assert_eq!(super::rich_item(xml, 9).unwrap(), None);
+        assert_eq!(rich_item(2), None);
+        assert_eq!(rich_item(3), None);
+        assert_eq!(rich_item(9), None);
     }
 
     /// What `read_runs` returns for `document`, whose first tag opens the
@@ -3525,7 +3532,7 @@ mod rich_text_write_tests {
     fn a_rewritten_rich_string_keeps_each_runs_properties() -> crate::Result<()> {
         // A shared-string item with two runs, through the reader.
         let item = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><r><rPr><b/><sz val="11"/></rPr><t>Hello </t></r><r><rPr><i/></rPr><t>world</t></r></si></sst>"#;
-        let mut rich = super::rich_item(item, 0)?.expect("rich item");
+        let mut rich = super::rich_items(item)?.read(item, 0)?.expect("rich item");
         rich.set_run_text(0, "Bye ")?;
         let mut edit = rich_workbook()?.edit()?;
         edit.sheet("Sheet1")?
@@ -3560,7 +3567,7 @@ mod rich_text_write_tests {
         use crate::{Rgb, RichRun};
 
         let item = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><r><rPr><b/><i val="0"/><sz val="11"/><color theme="1" tint="-0.25"/><rFont val="Calibri &amp; Co"/><family val="2"/><scheme val="minor"/></rPr><t>A</t></r><r><t>B</t></r></si></sst>"#;
-        let mut rich = super::rich_item(item, 0)?.expect("rich item");
+        let mut rich = super::rich_items(item)?.read(item, 0)?.expect("rich item");
         let font = rich.runs()[0].font()?;
         assert!(font.bold && !font.italic);
         assert_eq!(font.size, Some(11.0));
