@@ -2556,6 +2556,56 @@ fn lines_refuse_to_repeat_nonempty_extensions() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn plain_shape_text_writes_an_extension_with_content_once() -> Result<()> {
+    let shape_text = |xml: &str, text| {
+        super::xml::stage_shape_texts_with_limits(
+            xml.as_bytes(),
+            &[super::ShapeTextReplacement::new(0_usize.into(), text)],
+            1 << 20,
+            1 << 20,
+            crate::shape::Limits::DEFAULT,
+        )
+    };
+    let ext = r#"<a:extLst><a:ext uri="urn:formatting"><v:bookmark xmlns:v="urn:formatting" name="Start"/></a:ext></a:extLst>"#;
+    let empty_ext = r#"<a:extLst><a:ext uri="urn:formatting"/></a:extLst>"#;
+    let run = with_paragraphs(&format!(
+        r#"<a:p><a:r><a:rPr lang="hu-HU">{ext}</a:rPr><a:t>X</a:t></a:r></a:p>"#
+    ))?;
+    let line = with_paragraphs(&format!(
+        r#"<a:p><a:r><a:rPr lang="hu-HU"><a:ln>{ext}</a:ln></a:rPr><a:t>X</a:t></a:r></a:p>"#
+    ))?;
+    let end = with_paragraphs(&format!(
+        r#"<a:p><a:endParaRPr lang="hu-HU">{ext}</a:endParaRPr></a:p>"#
+    ))?;
+    let plain = with_paragraphs(&format!(
+        r#"<a:p><a:r><a:rPr lang="hu-HU">{empty_ext}</a:rPr><a:t>X</a:t></a:r></a:p>"#
+    ))?;
+    for xml in [&run, &line, &end] {
+        for text in ["First\nLast", "First\u{b}Last"] {
+            let result = shape_text(xml, text);
+            assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        }
+        // One line writes the extension once more at most: the run keeps
+        // it, or a run made from the end mark copies it.
+        let (after, _) = shape_text(xml, "Single")?;
+        let after = String::from_utf8(after.unwrap()).unwrap();
+        assert!(after.contains(">Single<"), "{after}");
+    }
+    let (after, _) = shape_text(&run, "Single")?;
+    let after = String::from_utf8(after.unwrap()).unwrap();
+    assert_eq!(after.matches("<v:bookmark ").count(), 1, "{after}");
+    // An extension entry without content repeats.
+    let (after, _) = shape_text(&plain, "First\nLast")?;
+    let after = String::from_utf8(after.unwrap()).unwrap();
+    assert_eq!(
+        after.matches(r#"<a:ext uri="urn:formatting"/>"#).count(),
+        2,
+        "{after}"
+    );
+    Ok(())
+}
+
 const ENCODED_DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
 
 #[test]

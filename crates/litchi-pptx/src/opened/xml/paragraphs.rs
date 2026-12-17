@@ -55,7 +55,9 @@ impl Output {
 
 /// One paragraph's template. Its first copy is written as read; later
 /// copies leave out comments and processing instructions, which occur once,
-/// and are refused when the copied markup holds an identity. A run made
+/// and are refused when the copied markup holds an identity, or when a second
+/// copy of run properties holding an extension with content would be
+/// written. A run made
 /// from the end-of-paragraph properties is a later copy from the start.
 struct Template {
     before_runs: Vec<u8>,
@@ -66,6 +68,7 @@ struct Template {
     later: Later,
     paragraph_written: bool,
     run_written: bool,
+    run_copied: bool,
     synthesized: bool,
 }
 
@@ -76,6 +79,10 @@ struct Later {
     after_runs: Vec<u8>,
     paragraph_identity: bool,
     run_identity: bool,
+    /// The run properties hold an extension with content, which is written
+    /// once: its meaning is unknown, so it may hold an identity, an asset
+    /// reference or text.
+    run_extension: bool,
 }
 
 /// `fragment` without its comments and processing instructions.
@@ -92,6 +99,15 @@ fn repeated_identity() -> Error {
         "set_text_properties",
         "text with several lines repeats paragraph or run markup that holds an identity, \
          which may occur only once",
+    )
+}
+
+fn repeated_extension() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "text with several lines repeats run properties that hold an extension with content, \
+         which may hold an identity, an asset reference or text that must occur only once",
     )
 }
 
@@ -176,6 +192,7 @@ impl Template {
             child(run_xml, &run_kids, b"rPr").map_or(&[][..], |rpr| &run_xml[rpr.span.clone()]);
         let run_identity =
             super::expanded::holds_identity(&run_tag)? || super::expanded::holds_identity(rpr)?;
+        let run_extension = super::expanded::holds_extension_content(rpr)?;
         let t = qualified(run.prefix(run_xml), "t");
         let mut text_open = vec![b'<'];
         text_open.extend_from_slice(&t);
@@ -200,9 +217,11 @@ impl Template {
                 after_runs: later_after,
                 paragraph_identity,
                 run_identity,
+                run_extension,
             },
             paragraph_written: false,
             run_written: synthesized,
+            run_copied: false,
             synthesized,
         })
     }
@@ -222,6 +241,9 @@ impl Template {
                 output.append(&self.soft_break)?;
             }
             let first_run = !std::mem::replace(&mut self.run_written, true);
+            if self.later.run_extension && std::mem::replace(&mut self.run_copied, true) {
+                return Err(repeated_extension());
+            }
             if !first_run && self.later.run_identity {
                 return Err(if self.synthesized {
                     copied_end_identity()

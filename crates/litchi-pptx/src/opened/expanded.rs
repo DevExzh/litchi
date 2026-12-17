@@ -651,6 +651,33 @@ pub(crate) fn holds_identity(fragment: &[u8]) -> Result<bool> {
     }
 }
 
+/// Whether `fragment` holds an extension entry (an element named `ext`)
+/// with content: what an extension means is unknown, so it may hold an
+/// identity, an asset reference or text that must occur only once.
+pub(crate) fn holds_extension_content(fragment: &[u8]) -> Result<bool> {
+    let mut reader = Reader::from_reader(fragment);
+    // The depth inside the outermost open `ext`, if any.
+    let mut inside: Option<usize> = None;
+    loop {
+        let event = reader.read_event().map_err(|_| malformed())?;
+        match (&event, inside) {
+            (Event::Eof, _) => return Ok(false),
+            (Event::Start(tag), None) if tag.local_name().as_ref() == b"ext" => inside = Some(0),
+            (Event::Start(_), Some(depth)) => {
+                if depth == 0 {
+                    return Ok(true);
+                }
+                inside = Some(depth + 1);
+            },
+            (Event::End(_), Some(0)) => inside = None,
+            (Event::End(_), Some(depth)) => inside = Some(depth - 1),
+            (Event::Text(text), Some(_)) if text.iter().all(u8::is_ascii_whitespace) => {},
+            (_, Some(_)) => return Ok(true),
+            _ => {},
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
