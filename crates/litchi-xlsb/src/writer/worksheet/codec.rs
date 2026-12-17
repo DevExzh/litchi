@@ -518,8 +518,8 @@ impl Worksheet {
         match &cell_data.value {
             CellValue::Empty => self.write_blank_cell(writer, col, cell_data.style)?,
             CellValue::String(s) => {
-                let index = shared_strings.add_cell_string(row, col, s)?;
-                self.write_shared_string_cell(writer, col, index, cell_data.style)?
+                let (index, show) = shared_strings.add_cell_string(row, col, s)?;
+                self.write_shared_string_cell(writer, col, index, cell_data.style, show)?
             },
             CellValue::Int(i) => self.write_number_cell(writer, col, *i as f64, cell_data.style)?,
             CellValue::Float(f) => self.write_number_cell(writer, col, *f, cell_data.style)?,
@@ -682,6 +682,7 @@ impl Worksheet {
         col: u32,
         string_index: u32,
         style: u32,
+        show_phonetic: bool,
     ) -> Result<()> {
         let mut data = [0; 12];
         let mut temp_writer = Encoder::new(&mut data[..], crate::raw::Limits::DEFAULT);
@@ -689,6 +690,7 @@ impl Worksheet {
         // Cell structure (8 bytes) + isst index (4 bytes) = 12 bytes
         Self::write_cell_structure(&mut temp_writer, col, style)?;
         temp_writer.write_u32(string_index)?;
+        data[7] |= u8::from(show_phonetic);
 
         writer.write_record(kind::CELL_ISST, &data)?;
         Ok(())

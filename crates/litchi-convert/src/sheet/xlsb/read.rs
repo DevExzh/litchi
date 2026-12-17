@@ -64,23 +64,6 @@ fn font_details(source: &litchi_xlsb::Workbook, font: &mut Font, index: usize) {
     }
 }
 
-/// Advance only forward through the text. Numeric bounds alone cannot tell
-/// whether a run boundary splits a surrogate pair.
-fn valid_offsets(text: &str, offsets: impl Iterator<Item = u32>) -> bool {
-    let mut chars = text.chars();
-    let mut position = 0u32;
-    for offset in offsets {
-        while position < offset {
-            let Some(c) = chars.next() else { return false };
-            position += c.len_utf16() as u32;
-        }
-        if position != offset {
-            return false;
-        }
-    }
-    true
-}
-
 fn phonetic_text(
     base: &str,
     guide: &PhoneticString,
@@ -96,20 +79,9 @@ fn phonetic_text(
     {
         return Err(Reason::NotYetSupported);
     }
-    let base_offsets = guide.runs.iter().flat_map(|r| {
-        let start = u32::from(r.base_character_index);
-        [start, start + u32::from(r.base_character_count)]
-    });
-    let offsets = guide
-        .runs
-        .iter()
-        .map(|r| u32::from(r.phonetic_character_index));
-    if guide.runs.iter().any(|r| r.base_character_count == 0)
-        || !valid_offsets(base, base_offsets)
-        || !valid_offsets(&guide.text, offsets)
-    {
-        return Err(Reason::UnreadableSource);
-    }
+    guide
+        .validate_ranges(base)
+        .map_err(|_| Reason::UnreadableSource)?;
     let end =
         u32::try_from(guide.text.encode_utf16().count()).map_err(|_| Reason::UnreadableSource)?;
     let runs = guide
@@ -159,10 +131,7 @@ fn formatted_text(
         .runs
         .iter()
         .any(|r| usize::from(r.font_id) >= fonts.len())
-        || !valid_offsets(
-            &rich.text,
-            rich.runs.iter().map(|r| u32::from(r.character_index)),
-        );
+        || (rich.text.as_bytes().iter().any(|&byte| byte >= 0xf0) && rich.text_runs().is_err());
     if !invalid_runs {
         for run in &rich.runs {
             let i = usize::from(run.font_id);

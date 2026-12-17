@@ -109,7 +109,7 @@ fn native_rich_sst_runs_resolve_exact_font_changes() {
 }
 #[test]
 fn building_plain_and_formatted_copies_of_native_text_keeps_distinct_sst_entries() {
-    use litchi_xlsb::builder::{Builder, CellData, CellTextRuns, Worksheet};
+    use litchi_xlsb::builder::{Builder, CellData, CellTextFormat, CellTextFormats, Worksheet};
     use std::sync::Arc;
 
     let original = Package::from_bytes(&native("excel-metadata.xlsb")).unwrap();
@@ -130,10 +130,13 @@ fn building_plain_and_formatted_copies_of_native_text_keeps_distinct_sst_entries
     sheet.set_cell(0, 1, rich.text.clone());
     builder.add_worksheet(sheet);
     builder.add_worksheet(Worksheet::new("Stream"));
-    let changes = Arc::from(rich.runs.clone());
-    let runs = CellTextRuns::from([((0, 0, 1), Arc::clone(&changes)), ((1, 0, 0), changes)]);
+    let changes = CellTextFormat {
+        runs: Arc::from(rich.runs.clone()),
+        ..Default::default()
+    };
+    let runs = CellTextFormats::from([((0, 0, 1), changes.clone()), ((1, 0, 0), changes)]);
     let package = builder
-        .build_with_cells_and_runs(
+        .build_with_cell_text(
             |index| {
                 let cell = CellData {
                     value: CellValue::String(rich.text.clone()),
@@ -158,6 +161,91 @@ fn building_plain_and_formatted_copies_of_native_text_keeps_distinct_sst_entries
     }
     let plain = builder.build().unwrap();
     assert_eq!(plain.workbook().unwrap().shared_strings().len(), 1);
+}
+
+#[test]
+fn pronunciation_is_shared_but_visibility_and_failed_builds_are_local() {
+    use litchi_xlsb::builder::{Builder, CellTextFormat, CellTextFormats, Worksheet};
+    use litchi_xlsb::package::SharedStringRun;
+    use std::sync::Arc;
+
+    let source =
+        Package::from_bytes(include_bytes!("../../../test-data/ooxml/xlsb/51519.xlsb")).unwrap();
+    let book = source.workbook().unwrap();
+    let sample = &book.shared_strings()[1];
+    let mut guide = sample.phonetic.clone().unwrap();
+    let mut builder = Builder::new();
+    let font = book.styles().get_font(usize::from(guide.font_id)).unwrap();
+    guide.font_id = u16::try_from(builder.styles_mut().intern_font(font.clone())).unwrap();
+    let mut sheet = Worksheet::new("Readings");
+    for column in 0..4 {
+        sheet.set_cell(0, column, sample.text.clone());
+    }
+    builder.add_worksheet(sheet);
+    let format = CellTextFormat {
+        phonetic: Some(Arc::new(guide.clone())),
+        ..Default::default()
+    };
+    let formats = CellTextFormats::from([
+        ((0, 0, 1), format.clone()),
+        (
+            (0, 0, 2),
+            CellTextFormat {
+                show_phonetic: true,
+                ..format.clone()
+            },
+        ),
+        (
+            (0, 0, 3),
+            CellTextFormat {
+                runs: Arc::from([SharedStringRun {
+                    character_index: 1,
+                    font_id: 0,
+                }]),
+                ..format
+            },
+        ),
+    ]);
+    let build = |builder: &mut Builder, formats| {
+        builder.build_with_cell_text::<std::iter::Empty<_>>(|_| None, formats)
+    };
+    let bytes = build(&mut builder, formats.clone())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let package = Package::from_bytes(&bytes).unwrap();
+    let result = package.workbook().unwrap();
+    assert_eq!(result.shared_strings().len(), 3);
+    assert!(result.shared_strings()[0].phonetic.is_none());
+    for item in &result.shared_strings()[1..] {
+        assert_eq!(item.phonetic.as_ref(), Some(&guide));
+    }
+    assert_eq!(result.shared_strings()[2].runs[0].character_index, 1);
+    let sheet = result.worksheet(0).unwrap();
+    for (column, expected) in [(0, 0), (1, 1), (2, 1), (3, 2)] {
+        let cell = sheet.get_cell(0, column).unwrap();
+        assert_eq!(cell.shared_string_index(), Some(expected));
+        assert_eq!(cell.show_phonetic(), column == 2);
+    }
+    for bad in 0..4 {
+        let mut invalid = guide.clone();
+        match bad {
+            0 => invalid.font_id = u16::MAX,
+            1 => invalid.runs[1].base_character_index = 0,
+            2 => invalid.runs[1].base_character_count = 0,
+            _ => invalid.text = "音🍁".into(),
+        }
+        let mut changed = formats.clone();
+        changed.get_mut(&(0, 0, 2)).unwrap().phonetic = Some(Arc::new(invalid));
+        assert!(build(&mut builder, changed).is_err());
+        assert!(
+            build(&mut builder, formats.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
 }
 
 #[test]

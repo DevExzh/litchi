@@ -92,10 +92,16 @@ fn invalid_string_runs_do_not_leak_into_a_later_build() {
         ((0, 1, 0), vec![run(0, 0)]),
         ((1, 0, 0), vec![run(0, 0)]),
     ] {
-        let runs = builder::CellTextRuns::from([(at, list.into())]);
+        let runs = builder::CellTextFormats::from([(
+            at,
+            builder::CellTextFormat {
+                runs: list.into(),
+                ..Default::default()
+            },
+        )]);
         assert!(
             builder
-                .build_with_cells_and_runs::<std::iter::Empty<_>>(|_| None, runs)
+                .build_with_cell_text::<std::iter::Empty<_>>(|_| None, runs)
                 .is_err()
         );
         assert!(builder.build().unwrap().to_bytes().unwrap() == original);

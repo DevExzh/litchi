@@ -5,7 +5,9 @@
 use litchi_core::sheet::CellValue;
 use litchi_core::{FileFormat, RGBColor};
 use litchi_xlsb::Package;
-use litchi_xlsb::builder::{Builder, CellData, CellTextRuns, ColumnSpan, Worksheet};
+use litchi_xlsb::builder::{
+    Builder, CellData, CellTextFormat, CellTextFormats, ColumnSpan, Worksheet,
+};
 use litchi_xlsb::cell_values::{BorderLine, Format, Reference};
 use litchi_xlsb::package::SharedStringRun;
 use litchi_xlsb::package::formula::text::BuilderContext;
@@ -513,7 +515,7 @@ fn write_workbook(
         );
     }
     let mut styled = Vec::new();
-    let mut string_runs = CellTextRuns::new();
+    let mut string_runs = CellTextFormats::new();
     let mut run_fonts = HashMap::new();
     let mut encoded_runs = HashMap::new();
     let mut streams = Vec::new();
@@ -693,7 +695,13 @@ fn write_workbook(
             }
             for col in column..=last {
                 if stream || matches!(target.get_cell(row, col), Some(CellValue::String(_))) {
-                    string_runs.insert((sheet_index, row, col), Arc::clone(runs));
+                    string_runs.insert(
+                        (sheet_index, row, col),
+                        CellTextFormat {
+                            runs: Arc::clone(runs),
+                            ..Default::default()
+                        },
+                    );
                     recorder.converted(Category::CharacterFormatting, 1);
                 } else {
                     recorder.degraded(
@@ -926,7 +934,7 @@ fn write_workbook(
         .set_first_tab(workbook.first_visible_sheet)
         .set_active_tab(workbook.active_sheet);
     let mut package = builder
-        .build_with_cells_and_runs(
+        .build_with_cell_text(
             |index| {
                 let (row, column, formulas) = streams[index].take()?;
                 let mut formulas = formulas.into_iter().peekable();

@@ -61,21 +61,21 @@ impl Builder {
     where
         I: Iterator<Item = (u32, u32, CellData)>,
     {
-        self.build_with_cells_and_runs(cells, crate::builder::CellTextRuns::new())
+        self.build_with_cell_text(cells, crate::builder::CellTextFormats::new())
     }
 
-    /// Like [`Self::build_with_cells`], with formatting runs for individual
-    /// string cells in either the draft grid or a row stream. The runs apply
+    /// Like [`Self::build_with_cells`], with runs and guides for individual
+    /// string cells in either the draft grid or a row stream. These apply
     /// only to this build. A plain prefix can precede the first run.
     ///
     /// # Errors
     ///
-    /// In addition to the ordinary build errors, rejects empty or invalid
-    /// run lists, missing fonts and entries without a matching string cell.
-    pub fn build_with_cells_and_runs<I>(
+    /// In addition to the ordinary build errors, rejects empty formats,
+    /// invalid ranges, missing fonts and entries without a matching string cell.
+    pub fn build_with_cell_text<I>(
         &mut self,
         mut cells: impl FnMut(usize) -> Option<(u32, u32, I)>,
-        runs: crate::builder::CellTextRuns,
+        formats: crate::builder::CellTextFormats,
     ) -> Result<crate::Package>
     where
         I: Iterator<Item = (u32, u32, CellData)>,
@@ -84,7 +84,7 @@ impl Builder {
         // not prior successful builds. Keep the previous scratch state only
         // so a failed attempt leaves the builder available for correction.
         let strings =
-            crate::writer::SharedStringsWriter::with_runs(runs, self.styles.font_count())?;
+            crate::writer::SharedStringsWriter::with_formats(formats, self.styles.font_count())?;
         let previous_strings = std::mem::replace(&mut self.shared_strings, strings);
         let result = self.build_package(&mut |index| {
             cells(index).map(|(last_row, last_column, cells)| CellStream {

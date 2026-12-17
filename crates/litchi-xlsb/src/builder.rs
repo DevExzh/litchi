@@ -35,13 +35,19 @@ pub use crate::writer::{
     VerticalAnchor, Worksheet, Wrap,
 };
 
-/// Formatting changes for string cells, keyed by zero-based worksheet
-/// ordinal, row and column. Each run starts at a UTF-16 character boundary
-/// and names a font in the builder's style table. Cells may share a run list.
-pub type CellTextRuns = std::collections::BTreeMap<
-    (usize, u32, u32),
-    std::sync::Arc<[crate::package::SharedStringRun]>,
->;
+/// Formatting and pronunciation for a scalar string cell.
+#[derive(Debug, Clone, Default)]
+pub struct CellTextFormat {
+    /// Changes at UTF-16 boundaries, using fonts in the builder's style table.
+    pub runs: std::sync::Arc<[crate::package::SharedStringRun]>,
+    /// Pronunciation text, base ranges and the font used to display them.
+    pub phonetic: Option<std::sync::Arc<crate::package::PhoneticString>>,
+    /// Visibility is local to the cell, even when another cell shares the text.
+    pub show_phonetic: bool,
+}
+
+/// String formatting keyed by zero-based worksheet ordinal, row and column.
+pub type CellTextFormats = std::collections::BTreeMap<(usize, u32, u32), CellTextFormat>;
 
 /// Shared worksheet-chart authoring values.
 pub mod chart {
