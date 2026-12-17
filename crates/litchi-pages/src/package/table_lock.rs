@@ -907,10 +907,13 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         .fields()
         .filter(|field| field.number() == TABLE_ENTRY_FIELD)
         .count();
-    if entry_count > MAX_BODY_TABLES {
+    // A mixed-content read has already classified its selected anchors.
+    // The edit path still admits every entry against the table ceiling.
+    let selected_count = positions.map_or(entry_count, |set| set.len());
+    if selected_count > MAX_BODY_TABLES {
         return Err(Error::Limit {
             kind: LimitKind::PayloadItems,
-            observed: usize_as_u64(entry_count),
+            observed: usize_as_u64(selected_count),
             maximum: usize_as_u64(MAX_BODY_TABLES),
         });
     }

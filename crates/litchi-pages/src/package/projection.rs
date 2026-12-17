@@ -1,6 +1,8 @@
 //! Read text-bearing attachments in body order, preserving UTF-16 anchors.
+use litchi_numbers_wire::{table_data_list, table_sidecars};
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::num::NonZeroU64;
 
 use super::{
     Package, PackageError, PackageResult, RetainedTextBudget, body_drawable_graph as graph,
@@ -176,18 +178,40 @@ impl Package {
         let index = graph::ObjectIndex::new(self, &mut budget).map_err(graph_error)?;
         let body = graph::resolve_body(&index, &mut budget).map_err(graph_error)?;
         let mut attachments = Vec::new();
-        let mut tables = HashSet::new();
+        let mut models = Vec::new();
+        let mut model_ids = HashSet::new();
         let mut seen = HashSet::new();
         for anchor in &body.anchors {
             let object = index.get(anchor.drawable).map_err(graph_error)?.object;
             let at = anchor.character_index as usize;
-            if !index
+            if let Some((_, info)) = index
                 .selected(object, &[6000, 6003])
                 .map_err(graph_error)?
-                .candidates()
-                .is_empty()
+                .unique()
+                .map_err(|_| invalid())?
             {
-                tables.insert(at);
+                // Resolve only the model edge here. Full table admission and
+                // tile counting are reserved for the selected positions.
+                let view = budget.parse(&info.data, 0).map_err(graph_error)?;
+                let edge = graph::unique_field(&view, 2, 2)
+                    .map_err(graph_error)?
+                    .ok_or_else(invalid)?;
+                let id =
+                    graph::parse_reference(edge.payload(), &mut budget).map_err(graph_error)?;
+                if !model_ids.insert(id) {
+                    return Err(invalid());
+                }
+                let model = index.get(id).map_err(graph_error)?.object;
+                let (_, message) = index
+                    .selected(model, &[6000, 6001])
+                    .map_err(graph_error)?
+                    .unique()
+                    .map_err(|_| invalid())?
+                    .ok_or_else(invalid)?;
+                models
+                    .try_reserve(1)
+                    .map_err(|_| PackageError::Allocation { amount: 1 })?;
+                models.push((at, message.data.as_slice()));
                 continue;
             }
             graph::validate_message_table(object).map_err(graph_error)?;
@@ -239,6 +263,35 @@ impl Package {
             retained.charge(text.len(), 0)?;
             attachments.push((at, from_text(text)));
         }
+        drop(model_ids);
+        let selected = table_sidecars::eligible_tables(
+            models.iter().map(|(_, data)| *data),
+            |id| {
+                let object = index
+                    .get(NonZeroU64::new(id).ok_or_else(invalid)?)
+                    .map_err(graph_error)?
+                    .object;
+                let selection = index
+                    .selected(
+                        object,
+                        &[
+                            table_data_list::TABLE_DATA_LIST_MESSAGE_KIND,
+                            table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND,
+                        ],
+                    )
+                    .map_err(graph_error)?;
+                Ok(selection
+                    .candidates()
+                    .iter()
+                    .map(|m| table_data_list::Message::new(m.type_, &m.data)))
+            },
+            |e| PackageError::from(table_cells::map_common_wire_error(e)),
+        )?;
+        let tables: HashSet<_> = models
+            .into_iter()
+            .zip(selected)
+            .filter_map(|((at, _), include)| include.then_some(at))
+            .collect();
         // The classification pass is complete. Do not keep its graph
         // and identity index alive while projecting the table cells.
         drop(body);

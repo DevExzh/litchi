@@ -572,3 +572,65 @@ fn inline_merges_and_cells_admit_the_same_table_batch() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn shared_segments_leave_only_their_owners_as_body_markers() -> TestResult {
+    use litchi_iwa_core::ArchiveObject;
+    use litchi_iwa_protos::tsp;
+
+    const LIST: &str = "Index/Tables/DataList-1734577.iwa";
+    for count in [1, 2, 64] {
+        let source = shared_body_tables(count)?;
+        let catalog = Catalog::from_bytes(&source, Default::default())?;
+        let component = catalog.iter().find(|entry| entry.name() == LIST).unwrap();
+        let data = SnappyStream::decompress(component.data(), Default::default())?;
+        let mut lists = Archive::parse(data.as_bytes(), Default::default())?;
+        let root = lists.object_mut(1_734_577).unwrap();
+        let mut list = tst::TableDataList::decode(root.messages[0].data.as_slice())?;
+        let segment = tst::TableDataListSegment {
+            list_type: list.list_type,
+            key_range: tsp::Range {
+                location: 0,
+                length: u32::MAX,
+            },
+            entries: std::mem::take(&mut list.entries),
+        };
+        list.segments.push(tsp::Reference {
+            identifier: 8_100_000,
+            ..Default::default()
+        });
+        root.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: 6005,
+                data: list.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        root.archive_info.message_infos[0]
+            .object_references
+            .push(8_100_000);
+        lists.objects.push(ArchiveObject::new(
+            8_100_000,
+            vec![RawMessage {
+                type_: 6011,
+                data: segment.encode_to_vec(),
+            }],
+            Default::default(),
+        )?);
+        let bytes =
+            SnappyStream::compress(&lists.to_bytes(Default::default())?, Default::default())?;
+        let input =
+            catalog.reassemble_to_bytes(&[EntryEdit::new(LIST, &bytes)], Limits::default())?;
+        let package = Package::from_bytes(&input)?;
+        let text = package.text()?;
+        assert_eq!(text.matches('\u{fffc}').count(), count as usize + 1);
+        assert_eq!(text.matches("=(1/0)").count(), usize::from(count == 1));
+        assert!(text.contains("Alpha\t12.5"));
+        let expected = 1 + usize::from(count == 1);
+        assert_eq!(package.body_attachments()?.len(), expected);
+        assert_eq!(package.inline_table_merges()?.len(), expected);
+        assert_eq!(exact_bytes(&package)?, input);
+    }
+    Ok(())
+}

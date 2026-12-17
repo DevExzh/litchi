@@ -1966,7 +1966,7 @@ fn map_author_decode_error(
     }
 }
 
-fn map_common_wire_error(error: litchi_iwa_common::Error) -> Error {
+pub(super) fn map_common_wire_error(error: litchi_iwa_common::Error) -> Error {
     match error {
         litchi_iwa_common::Error::LimitExceeded {
             kind,
@@ -2083,11 +2083,11 @@ pub(super) fn inline_tables(
             target.table_columns,
             budget.wire_mut(),
         )?;
-        inputs.push(CellInput::new(selected));
+        inputs.push((target.anchor_character_index, CellInput::new(selected)));
     }
     let mut remaining = HashMap::new();
     let mut cache = if inputs.len() > 1 {
-        for (kind, id) in inputs.iter().flat_map(CellInput::sidecars) {
+        for (kind, id) in inputs.iter().flat_map(|(_, t)| t.sidecars()) {
             remaining
                 .try_reserve(1)
                 .map_err(|_| Error::Allocation { amount: 1 })?;
@@ -2095,7 +2095,7 @@ pub(super) fn inline_tables(
         }
         Some(
             wire_cells::TileCache::for_references(
-                inputs.iter().flat_map(|t| t.tiles.iter().copied()),
+                inputs.iter().flat_map(|(_, t)| t.tiles.iter().copied()),
             )
             .map_err(map_table_cell_issue)?,
         )
@@ -2103,7 +2103,7 @@ pub(super) fn inline_tables(
         None
     };
     let mut cells = 0usize;
-    for (target, selected) in targets.iter().zip(inputs) {
+    for (anchor, selected) in inputs {
         let sidecars = read_sidecars(&index, &selected, &mut budget, &mut remaining)?;
         if names.is_none()
             && sidecars
@@ -2130,7 +2130,7 @@ pub(super) fn inline_tables(
         )?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
-        visit(target.anchor_character_index, read)?;
+        visit(anchor, read)?;
     }
     Ok(())
 }
