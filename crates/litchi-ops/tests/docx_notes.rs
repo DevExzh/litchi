@@ -226,42 +226,51 @@ fn generated_notes_check_each_assignment_in_isolation() {
         let path = format!("/{kind}s/{kind}[1]");
         let run = "<w:r><w:t>Original</w:t></w:r>";
         let plain = notes(kind, run);
-        let mut cases=vec![
-            (plain.clone(),true,false),
-            (plain.replace("w:","prefix:").replace("xmlns:w=","xmlns:prefix="),true,false),
-            (plain.replace("<w:r><w:t>",&format!("<w:r xmlns:w=\"{W}\"><w:t>")),true,false),
-            (plain.replace("Original","عربي"),true,false),
-            (plain.replace("Original","中文"),true,false),
-            (plain.replace("Original","A &amp; B &#x26;"),true,false),
-            (plain.replace(run,&format!("<w:r><w:t/></w:r>{run}")),true,false),
-            (plain.replace(run,&format!("{run}<w:r><w:t/></w:r>")),true,false),
-            (plain.replace(run,&format!("{run}</w:p><w:p>{run}")),true,false),
-            (plain.replace(run,&format!(r#"<w:bookmarkStart w:id="2" w:name="Here"/>{run}<w:bookmarkEnd w:id="2"/>"#)),true,false),
-            (plain.replace(run,&format!(r#"<w:commentRangeStart w:id="2"/>{run}<w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>"#)),true,false),
-            (plain.replace(run,r#"<w:r><w:rPr><w:rtl/><w:cs/></w:rPr><w:t>עברית</w:t></w:r>"#),true,false),
-            (plain.replace(run,r#"<w:r><w:rPr><w:rtl/><w:cs/></w:rPr><w:t>RTL</w:t></w:r>"#),true,false),
-            (plain.replace(run,&format!("<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>")),false,false),
-            (plain.replace(run,&format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>{run}")),false,false),
-            (plain.replace(run,&format!("<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>")),false,false),
-            (plain.replace(run,&format!("<mc:AlternateContent><mc:Choice Requires=\"w\">{run}</mc:Choice><mc:Fallback>{run}</mc:Fallback></mc:AlternateContent>")),false,false),
-            (plain.replace("Original","<![CDATA[Original]]>"),false,false),
-            (plain.replace("w:id=\"7\"","w:id=\"7\" w:type=\"separator\"").replace("w:id=\"12\"","w:id=\"0\""),false,false),
-            (plain.replace("w:id=\"12\"","w:id=\"7\""),false,false),
-            (plain.replace("w:id=\"7\"","w:id=\"7\" xmlns:id=\"12\""),false,false),
-            (plain.replace("w:id=\"7\"","w:id=\"7\" xmlns:x=\"urn:test\" x:id=\"12\""),false,false),
-            (plain.replace("w:id=\"7\"","w:id=\"7\" xmlns:x=\"urn:&#x61;\""),false,false),
-            (plain.replace(W,&W.replace("word","&#119;ord")),false,false),
-            (plain.replace("w:id=\"7\"","w:id=\"7\" xmlns:type=\"normal\""),false,false),
-            (plain.clone(),false,true),
+        let accepted = [
+            plain.clone(),
+            plain.replace("w:", "prefix:").replace("xmlns:w=", "xmlns:prefix="),
+            plain.replace("<w:r><w:t>", &format!("<w:r xmlns:w=\"{W}\"><w:t>")),
+            plain.replace("Original", "عربي"),
+            plain.replace("Original", "中文"),
+            plain.replace("Original", "A &amp; B &#x26;"),
+            plain.replace(run, &format!("<w:r><w:t/></w:r>{run}")),
+            plain.replace(run, &format!("{run}<w:r><w:t/></w:r>")),
+            plain.replace(run, &format!("{run}</w:p><w:p>{run}")),
+            plain.replace(run, &format!(r#"<w:bookmarkStart w:id="2" w:name="Here"/>{run}<w:bookmarkEnd w:id="2"/>"#)),
+            plain.replace(run, &format!(r#"<w:commentRangeStart w:id="2"/>{run}<w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>"#)),
+            plain.replace(run, r#"<w:r><w:rPr><w:rtl/><w:cs/></w:rPr><w:t>עברית</w:t></w:r>"#),
+            plain.replace(run, r#"<w:r><w:rPr><w:rtl/><w:cs/></w:rPr><w:t>RTL</w:t></w:r>"#),
         ];
-        for wrapper in ["ins", "del", "moveFrom", "moveTo", "hyperlink"] {
-            cases.push((
-                plain.replace(run, &format!("<w:{wrapper}>{run}</w:{wrapper}>")),
-                false,
-                false,
-            ));
-        }
-        for (index, (xml, accept, shared)) in cases.into_iter().enumerate() {
+        let refused = [
+            plain.replace(run, &format!("<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>")),
+            plain.replace(run, &format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>{run}")),
+            plain.replace(run, &format!("<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>")),
+            plain.replace(run, &format!("<mc:AlternateContent><mc:Choice Requires=\"w\">{run}</mc:Choice><mc:Fallback>{run}</mc:Fallback></mc:AlternateContent>")),
+            plain.replace("Original", "<![CDATA[Original]]>"),
+            plain.replace("w:id=\"7\"", "w:id=\"7\" w:type=\"separator\"").replace("w:id=\"12\"", "w:id=\"0\""),
+            plain.replace("w:id=\"12\"", "w:id=\"7\""),
+            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:id=\"12\""),
+            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:x=\"urn:test\" x:id=\"12\""),
+            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:x=\"urn:&#x61;\""),
+            plain.replace(W, &W.replace("word", "&#119;ord")),
+            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:type=\"normal\""),
+            plain.replace(run, r#"<w:r><w:rPr><w:b/><w:b w:val="0"/></w:rPr><w:t>Original</w:t></w:r>"#),
+            plain.replace(run, r#"<w:r><w:rPr><w:b xmlns:w="urn:foreign"/></w:rPr><w:t>Original</w:t></w:r>"#),
+            plain.replace(run, r#"<w:r><w:rPr><w:b xmlns:q="urn:foreign" q:val="0"/></w:rPr><w:t>Original</w:t></w:r>"#),
+        ];
+        let wrapped = ["ins", "del", "moveFrom", "moveTo", "hyperlink"]
+            .map(|tag| plain.replace(run, &format!("<w:{tag}>{run}</w:{tag}>")));
+        let cases = accepted
+            .into_iter()
+            .map(|xml| (xml, true, false))
+            .chain(
+                refused
+                    .into_iter()
+                    .chain(wrapped)
+                    .map(|xml| (xml, false, false)),
+            )
+            .chain([(plain, false, true)]);
+        for (index, (xml, accept, shared)) in cases.enumerate() {
             let input = package(kind, &xml, shared);
             for eager in [false, true] {
                 let file = open(eager, input.clone());
@@ -340,4 +349,56 @@ fn strict_notes_never_publish_unreadable_assignments() {
             }
         }
     }
+}
+
+#[test]
+fn equality_uses_the_visible_text_and_keeps_unwritten_script_defaults() {
+    let kind = "footnote";
+    let path = "/footnote[7]";
+    for eager in [false, true] {
+        let runs = r#"<w:r><w:t/></w:r><w:r><w:rPr><w:b w:val="1"/><w:color w:val="FF0000"/></w:rPr><w:t>Word</w:t></w:r><w:r><w:t/></w:r>"#;
+        let input = package(kind, &notes(kind, runs), false);
+        let file = open(eager, input.clone());
+        assert_eq!(property(&file, path, "bold").as_deref(), Some("true"));
+        assert_eq!(property(&file, path, "color").as_deref(), Some("#FF0000"));
+        let same = file
+            .set(
+                path,
+                props(&[("text", "Word"), ("bold", "true"), ("color", "#FF0000")]),
+            )
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == input);
+
+        let xml = notes(kind, "<w:r><w:t><![CDATA[Word]]></w:t></w:r>");
+        let file = open(eager, package(kind, &xml, false));
+        assert!(file.set(path, props(&[("text", "")])).is_err());
+
+        let xml = notes(
+            kind,
+            "<w:hyperlink><w:r><w:t>Link</w:t></w:r></w:hyperlink>",
+        );
+        let input = package(kind, &xml, false);
+        let file = open(eager, input.clone());
+        let same = file.set(path, props(&[("text", "Link")])).unwrap();
+        assert!(same.to_bytes().unwrap() == input);
+    }
+}
+
+#[test]
+fn setting_the_first_runs_style_also_changes_later_runs() {
+    let xml = notes(
+        "endnote",
+        r#"<w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:r><w:rPr><w:b w:val="0"/><w:bCs w:val="0"/><w:rtl/></w:rPr><w:t>ب</w:t></w:r>"#,
+    );
+    let file = open(false, package("endnote", &xml, false));
+    let changed = file.set("/endnote[7]", props(&[("bold", "true")])).unwrap();
+    let bytes = changed.to_bytes().unwrap();
+    let after = part(&bytes, "word/endnotes.xml");
+    assert!(!after.contains("w:val=\"0\""));
+    assert!(after.contains("<w:bCs"));
+    assert!(after.contains("<w:rtl/>"));
+    let same = open(true, bytes.clone())
+        .set("/endnote[7]", props(&[("bold", "true")]))
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == bytes);
 }
