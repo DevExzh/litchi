@@ -1917,7 +1917,15 @@ fn render_tables<'a>(
     }
     let mut eligible = sidecars::eligible_tables(
         models.iter().map(|t| t.3),
-        |id| budget.messages(id, table_data_list::TABLE_DATA_LIST_MESSAGE_KIND),
+        |id| {
+            // An empty store may encode its unused lists with the proto2
+            // default ID. It has no segment edges. Populated tables still
+            // resolve their required lists through the strict reader below.
+            if id == 0 {
+                return Ok(NativeMessages { messages: &[] });
+            }
+            budget.messages(id, table_data_list::TABLE_DATA_LIST_MESSAGE_KIND)
+        },
         map_common_wire_error,
     )?;
     for (table, include) in models.iter().zip(&mut eligible) {
