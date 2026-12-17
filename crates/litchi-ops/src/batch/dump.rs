@@ -365,13 +365,6 @@ impl Out {
         command: Command,
         exclude: &[&str],
     ) -> Result<Props<'static>> {
-        #[cfg(feature = "xlsx")]
-        if element == ElementKind::Sheet
-            && command == Command::Add
-            && let Some(sheet) = node.as_xlsx()
-        {
-            return sheet.dump_tab(&mut self.warnings);
-        }
         let mut props = Props::new();
         let index = match self.writable.iter().position(|(kind, _)| *kind == element) {
             Some(index) => index,
@@ -1342,6 +1335,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let workbook_start = out.items.len();
     #[cfg(feature = "xlsx")]
     let mut layouts = Vec::new();
+    #[cfg(feature = "xlsx")]
+    let mut layout_index = litchi_xlsx::workbook::settings::LayoutIndex::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1353,6 +1348,17 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             continue;
         }
         sheets += 1;
+        #[cfg(feature = "xlsx")]
+        let props = if let Some(node) = child.as_xlsx() {
+            let (tab, layout, protect) = node.dump_sheet(&mut layout_index, &mut out.warnings)?;
+            if !layout.is_empty() || protect {
+                layouts.push((sheets, layout, protect));
+            }
+            tab
+        } else {
+            out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?
+        };
+        #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
@@ -1362,13 +1368,6 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         if sheet_hidden(&child)? {
             hidden.push(sheets);
-        }
-        #[cfg(feature = "xlsx")]
-        if let Some(node) = child.as_xlsx() {
-            let (layout, protect) = node.dump_layout(&mut out.warnings)?;
-            if !layout.is_empty() || protect {
-                layouts.push((sheets, layout, protect));
-            }
         }
         sheet(out, &child, sheets, separate)?;
     }
@@ -1448,11 +1447,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 "dump skipped the XLSX palette because a new workbook has no theme",
             ));
         }
+        let mut layout_cost = None;
         if let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
             &mut out.items,
             workbook_start,
             &mut settings,
             calculation,
+            &mut layout_cost,
         ) {
             out.warnings.push(warning);
         }
@@ -1465,7 +1466,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 out.set(&path, Props::new().with(crate::Key::wire("protect"), true));
             }
         }
-        if let Some(warning) = crate::format::xlsx::write::dump::plan_layout(&mut out.items, start)
+        if let Some(warning) =
+            crate::format::xlsx::write::dump::plan_layout(&mut out.items, start, layout_cost)
         {
             out.warnings.push(warning);
         }

@@ -141,60 +141,68 @@ impl Xlsx {
 }
 
 impl Node<'_> {
-    /// Only the tab colour and filter accompany the sheet name at creation.
-    /// Read layout and protection once in the physical replay projection.
-    pub(crate) fn dump_tab(&self, warnings: &mut Vec<Error>) -> Result<Props<'static>> {
+    /// Only direct tab properties belong to the sheet creation command.
+    /// Resolve layout first so conditional values cannot leak from a view
+    /// that has already selected a compatibility branch.
+    pub(crate) fn dump_sheet(
+        &self,
+        index: &mut litchi_xlsx::workbook::settings::LayoutIndex,
+        warnings: &mut Vec<Error>,
+    ) -> Result<(Props<'static>, Props<'static>, bool)> {
         let Item::Sheet(sheet) = self.item() else {
-            return Ok(Props::new());
+            return Ok((Props::new(), Props::new(), false));
         };
-        self.file().0.owner.finish(|| {
-            let mut props = Props::new().with(
-                Key::wire("name"),
-                super::node::sheet_name(self.file(), sheet.position).to_owned(),
-            );
+        let mut tab = Props::new().with(
+            Key::wire("name"),
+            super::node::sheet_name(self.file(), sheet.position).to_owned(),
+        );
+        let mut props = Props::new();
+        if !sheet.handle.is_grid() {
+            return Ok((tab, props, false));
+        }
+        let replay = self.file().0.owner.finish(|| {
+            let mut replay = match &sheet.handle {
+                SheetHandle::Eager { sheet, .. } => sheet.layout_replay_with(index)?,
+                SheetHandle::Source { sheet } => sheet.layout_replay_with(index)?,
+            };
             let read = |key| {
                 sheet
                     .handle
                     .sheet_settings(self.file(), sheet.position, Some(key))
             };
-            if let Some(color) = read("tabColor")?.color {
-                let text = color.to_string();
-                let ty = ValueType::Color(crate::value::ColorContext::Spreadsheet);
-                if ty.coerce(&text).is_ok() {
-                    props.push(Key::wire("tabColor"), text);
+            if replay.has_tab_color && !replay.skipped_tab_color {
+                if let Some(color) = read("tabColor")?.color
+                    && let text = color.to_string()
+                    && ValueType::Color(crate::value::ColorContext::Spreadsheet)
+                        .coerce(&text)
+                        .is_ok()
+                {
+                    tab.push(Key::wire("tabColor"), text);
                 } else {
-                    warnings.push(
-                        Error::new(
-                            Code::UnsupportedProperty,
-                            "dump skipped a sheet tab colour that cannot be replayed",
-                        )
-                        .with_property_wire("tabColor"),
-                    );
+                    replay.skipped_tab_color = true;
                 }
             }
-            if let Some(range) = read("autoFilter")?.filter {
-                props.push(Key::wire("autoFilter"), range);
+            if replay.has_filter && !replay.skipped_filter {
+                if let Some(range) = read("autoFilter")?.filter {
+                    tab.push(Key::wire("autoFilter"), range);
+                } else {
+                    replay.skipped_filter = true;
+                }
             }
-            Ok(props)
-        })
-    }
-
-    pub(crate) fn dump_layout(&self, warnings: &mut Vec<Error>) -> Result<(Props<'static>, bool)> {
-        let mut props = Props::new();
-        let Item::Sheet(sheet) = self.item() else {
-            return Ok((props, false));
-        };
-        if !sheet.handle.is_grid() {
-            return Ok((props, false));
-        }
-        let replay = self.file().0.owner.finish(|| {
-            Ok(match &sheet.handle {
-                SheetHandle::Eager { sheet, .. } => sheet.layout_replay()?,
-                SheetHandle::Source { sheet } => sheet.layout_replay()?,
-            })
+            Ok(replay)
         })?;
         for (skipped, block) in [
             (replay.skipped_view, "sheet view"),
+            (
+                replay.skipped_view_options && !replay.skipped_view,
+                "sheet view zoom or pane settings",
+            ),
+            (replay.skipped_tab_color, "sheet tab colour"),
+            (replay.skipped_filter, "sheet filter"),
+            (
+                replay.skipped_filter_options && !replay.skipped_filter,
+                "sheet filter criteria or sorting",
+            ),
             (
                 replay.skipped_protection,
                 "sheet protection, including any credentials and restrictions",
@@ -256,6 +264,6 @@ impl Node<'_> {
                 format!("{}:{}", a.a1(), b.a1()),
             );
         }
-        Ok((props, replay.enable_protection))
+        Ok((tab, props, replay.enable_protection))
     }
 }

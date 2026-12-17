@@ -23,9 +23,21 @@ pub(super) struct Projection {
     /// Number of copies of the early attributes in later workbook images.
     copies: usize,
     renamed: bool,
+    sheet_bytes: Option<usize>,
 }
 
 impl Projection {
+    /// Lower bound for a layout splice on the same populated sheet. The
+    /// package endpoints and part patch both retain the old and new XML.
+    /// The first insertion into a fresh sheet grows the exact-capacity
+    /// source buffer to twice its length. Other part charges are extra.
+    pub(super) fn with_sheet_layout(&self) -> Option<usize> {
+        Some(
+            self.baseline
+                .saturating_add(self.sheet_bytes?.saturating_mul(6)),
+        )
+    }
+
     /// A trailing patch reserves the same capacity for any subset. For
     /// early assignments the dirty workbook contains canonical XML text.
     fn extra(&self, key: &Key<'_>, value: &PropValue<'_>) -> usize {
@@ -162,36 +174,76 @@ impl Sheet {
     }
 }
 
-/// Estimate a complete history with the optional trailing layout commands.
-/// Count individual commands even where replay could coalesce adjacent cells.
-/// Each step may keep both endpoints, both part images and spare buffer
-/// capacity. Include XML growth for cell tags, styles and escaped values.
-pub(super) fn layout_fits(items: &[Item], maximum: usize) -> bool {
-    let mut bytes = 0usize;
+/// A cheap screen for plans that might run out of room. Only lengths
+/// are needed here. The existing formatted-text projection has already
+/// counted escapes. Consecutive scalar cell commands share one snapshot.
+fn needs_check(items: &[Item], maximum: usize) -> bool {
+    let mut bytes = 8192usize;
     let mut remaining = maximum;
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         if item.dump_version.is_some() {
             continue;
         }
-        // Sheet creation also grows the catalog, relationships and part list.
-        bytes = bytes.saturating_add(if item.parent.is_some() { 4096 } else { 256 });
+        bytes = bytes.saturating_add(if item.parent.is_some() { 2048 } else { 256 });
         if let Some(props) = &item.props {
             for (_, value) in props.iter() {
-                let text = match value {
-                    PropValue::Text(text) => encoded_len(text),
-                    PropValue::List(list) => list.iter().map(|s| encoded_len(s)).sum(),
+                let len = match value {
+                    PropValue::Text(t) => t.len(),
+                    PropValue::List(list) => list.iter().map(String::len).sum(),
                     _ => 0,
                 };
-                bytes = bytes.saturating_add(256).saturating_add(text);
+                // Allow for XML entities and SpreadsheetML escapes.
+                bytes = bytes
+                    .saturating_add(256)
+                    .saturating_add(len.saturating_mul(7));
             }
         }
-        let estimate = bytes.saturating_add(8192).saturating_mul(8);
-        let Some(left) = remaining.checked_sub(estimate) else {
-            return false;
+        let scalar = |item: &Item| {
+            item.props
+                .as_ref()
+                .is_some_and(|p| p.len() == 1 && p.get(Key::wire("value")).is_some())
+        };
+        if scalar(item) && items.get(index + 1).is_some_and(scalar) {
+            continue;
+        }
+        let Some(left) = remaining.checked_sub(bytes.saturating_mul(8)) else {
+            return true;
         };
         remaining = left;
     }
-    true
+    false
+}
+
+pub(super) fn layout_exceeds_limit(
+    items: &[Item],
+    start: usize,
+    minimum: Option<usize>,
+    maximum: usize,
+) -> bool {
+    // Title-only commands touch the workbook. A protect-only command
+    // uses a different patch family. Neither incurs this worksheet splice.
+    if minimum.is_some_and(|n| n > maximum)
+        && items[start..].iter().any(|item| {
+            item.path.as_deref() == Some("/sheet[1]")
+                && item.props.as_ref().is_some_and(|props| {
+                    props.iter().any(|(k, _)| {
+                        !matches!(k.as_str(), "printTitleRows" | "printTitleCols" | "protect")
+                    })
+                })
+        })
+    {
+        return true;
+    }
+    if !needs_check(items, maximum) {
+        return false;
+    }
+    // Estimates alone must never discard a policy. Where no lower bound
+    // settles the decision, use the actual default atomic replay charge.
+    crate::create(litchi_core::FileFormat::Xlsx)
+        .and_then(|blank| blank.batch(items, crate::BatchMode::Atomic))
+        .is_err_and(|e| {
+            e.code() == crate::Code::LimitExceeded && e.item().is_some_and(|i| i >= start)
+        })
 }
 
 /// Separate cell edits dominate the cumulative budget. Don't extrapolate
@@ -260,6 +312,7 @@ pub(super) fn project(
             baseline: charge,
             fixed,
             copies: 2 * n,
+            sheet_bytes: (added == 0 && name == "Sheet1").then_some(SHEET + sheet.growth),
             renamed,
         });
     }
@@ -322,6 +375,7 @@ fn trailing(
         baseline: charge,
         fixed: if has_workbook_patch { 0 } else { patch },
         copies: 0,
+        sheet_bytes: None,
         renamed: false,
     }
 }
@@ -462,13 +516,15 @@ mod tests {
             item.props = items[1].props.clone();
         }
         assert!(
-            super::super::plan_calculation(&mut uniform, 0, &mut settings, Props::new()).is_none()
+            super::super::plan_calculation(&mut uniform, 0, &mut settings, Props::new(), &mut None)
+                .is_none()
         );
         assert_eq!(uniform[1].path.as_deref(), Some("/sheet[1]/A1:A100"));
 
         let calc = Props::new().with(Key::wire("calc.iterate"), true);
         assert!(
-            super::super::plan_calculation(&mut items, 0, &mut settings, calc.clone()).is_none()
+            super::super::plan_calculation(&mut items, 0, &mut settings, calc.clone(), &mut None)
+                .is_none()
         );
         assert_eq!(items[0].props.as_ref(), Some(&calc));
     }

@@ -12,14 +12,18 @@ type Item = BatchItem<'static>;
 
 /// Layout is optional. Keep every sheet switch with its restrictions and
 /// leave the original command plan intact when there is no replay budget.
-pub(crate) fn plan_layout(items: &mut Vec<Item>, start: usize) -> Option<Error> {
+pub(crate) fn plan_layout(
+    items: &mut Vec<Item>,
+    start: usize,
+    minimum: Option<usize>,
+) -> Option<Error> {
     if items.len() == start {
         return None;
     }
     let limits = SemanticLimits::default();
     let reason = if items.len() > limits.max_operations() {
         "batch item limit"
-    } else if !budget::layout_fits(items, limits.max_snapshot_bytes()) {
+    } else if budget::layout_exceeds_limit(items, start, minimum, limits.max_snapshot_bytes()) {
         "replay snapshot limit"
     } else {
         return None;
@@ -38,6 +42,7 @@ pub(crate) fn plan_calculation(
     start: usize,
     trailing: &mut Props<'static>,
     mut calculation: Props<'static>,
+    layout_cost: &mut Option<usize>,
 ) -> Option<Error> {
     let limits = SemanticLimits::default();
     let limit = limits.max_operations();
@@ -62,6 +67,10 @@ pub(crate) fn plan_calculation(
     let room = items.len() + usize::from(needs_command) < limit;
     if let Some(cost) = budget::project(&items[start..], trailing, &calculation) {
         let available = limits.max_snapshot_bytes();
+        // Reuse the priced history only when the plan stays unchanged.
+        if !needs_command && cost.baseline <= available {
+            *layout_cost = cost.with_sheet_layout();
+        }
         if cost.baseline > available {
             // This plan was already too large without the optional keys.
             // A shared range may rescue it even with no calculation settings.
