@@ -81,6 +81,12 @@ format crates, for format-specific reading and writing.
 
 ## Table text and formulas
 
+Pages page-layout documents can keep a disabled text body in the file.
+The unified API omits those sections, paragraphs and tables and refuses
+edits to them. To inspect the stored sections directly, check
+`litchi::pages::Package::body_is_enabled()` before interpreting
+`Package::sections()` as flowing text.
+
 `File::text()` and `File::text_to()` include populated cells from Pages body
 tables and Keynote slide tables. Plain text separates values with tabs and
 rows with line feeds. Use the table or worksheet view when the positions of

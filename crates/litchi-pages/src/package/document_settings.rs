@@ -476,6 +476,25 @@ impl Package {
         document_settings(self)
     }
 
+    /// Whether the document uses a flowing text body.
+    ///
+    /// Pages can retain a body storage and section table in page-layout
+    /// documents. The setting controls their visibility. An omitted settings
+    /// reference or body switch leaves the body enabled. The result is
+    /// cached for this immutable snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns a settings error for an invalid reference, malformed settings
+    /// or an exceeded decoding limit.
+    pub fn body_is_enabled(&self) -> Result<bool, Error> {
+        *self.state.body_enabled.get_or_init(|| {
+            optional_settings_facts(self).map(|facts| {
+                facts.is_none_or(|(_, _, settings)| settings.options().body_is_enabled())
+            })
+        })
+    }
+
     /// Placement of all the notes returned by [`Self::body_footnotes`].
     /// Footnotes and both kinds of endnotes use the same anchored objects.
     ///
@@ -635,6 +654,10 @@ fn settings_location(package: &Package) -> Result<SettingsLocation, Error> {
 }
 
 fn settings_facts(package: &Package) -> Result<(&str, u64, Settings), Error> {
+    optional_settings_facts(package)?.ok_or(Error::InvalidSource)
+}
+
+fn optional_settings_facts(package: &Package) -> Result<Option<(&str, u64, Settings)>, Error> {
     let limits = wire_limits(package)?;
     let (_root_component, root) = page_layout::object_location(package, DOCUMENT_IDENTIFIER)
         .map_err(map_page_layout_error)?
@@ -643,7 +666,17 @@ fn settings_facts(package: &Package) -> Result<(&str, u64, Settings), Error> {
         page_layout::unique_message(root, DOCUMENT_MESSAGE_TYPE).map_err(map_page_layout_error)?;
     page_layout::validate_selected_metadata(root, root_message_index)
         .map_err(map_page_layout_error)?;
-    let settings_identifier = strict_settings_reference(&root_message.data, limits)?;
+    let settings_identifier = match strict_settings_reference(&root_message.data, limits) {
+        Err(Error::InvalidSource)
+            if !WireView::parse(&root_message.data, limits)
+                .map_err(map_wire_error)?
+                .fields()
+                .any(|field| field.number() == SETTINGS_REFERENCE_FIELD) =>
+        {
+            return Ok(None);
+        },
+        result => result?,
+    };
     page_layout::validate_reference_metadata(
         root,
         root_message_index,
@@ -659,7 +692,7 @@ fn settings_facts(package: &Package) -> Result<(&str, u64, Settings), Error> {
     page_layout::validate_selected_metadata(object, message_index)
         .map_err(map_page_layout_error)?;
     let settings = strict_settings(&root_message.data, &message.data, limits)?;
-    Ok((component_name, settings_identifier, settings))
+    Ok(Some((component_name, settings_identifier, settings)))
 }
 
 fn strict_settings_reference(payload: &[u8], limits: WireLimits) -> Result<u64, Error> {

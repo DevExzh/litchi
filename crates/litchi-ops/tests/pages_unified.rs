@@ -238,6 +238,68 @@ fn anchored_objects_survive_paragraph_writes_and_go_with_their_paragraph() {
 }
 
 #[test]
+fn page_layout_keeps_stored_body_content_out_of_reads_and_edits() {
+    let package =
+        litchi_pages::Package::open(fixture("pages/body-table-cells-native.pages")).unwrap();
+    let edit = package.edit_document_settings().unwrap();
+    let mut settings = edit.settings();
+    let mut options = settings.options();
+    options.set_body_enabled(Some(false));
+    settings.set_options(options);
+    let layout = edit.set(settings).commit().unwrap().into_package();
+    let bytes = layout.to_bytes().unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+
+    assert!(!layout.sections().is_empty());
+    assert!(!layout.body_tables().unwrap().is_empty());
+    for key in ["sectionCount", "paragraphCount", "tableCount"] {
+        assert_eq!(prop(&file, "/", key).as_deref(), Some("0"));
+    }
+    for path in ["/body", "/body/p[1]", "/section[1]", "/body/tbl[1]"] {
+        assert!(file.get(path).is_err(), "{path}");
+    }
+    for selector in ["p", "section", "tc"] {
+        assert_eq!(file.query(selector).unwrap().count(), 0);
+    }
+    let document = file.document().unwrap();
+    assert_eq!(document.paragraph_count().unwrap(), 0);
+    assert!(document.tables().unwrap().is_empty());
+    assert_eq!(file.text().unwrap(), "");
+    let mut streamed = Vec::new();
+    file.text_to(&mut streamed, Default::default()).unwrap();
+    assert!(streamed.is_empty());
+    document
+        .write_text_to(&mut streamed, Default::default())
+        .unwrap();
+    assert!(streamed.is_empty());
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        assert!(file.to_markdown().unwrap().trim().is_empty());
+    }
+    for path in ["/body/p[1]", "/body/tbl[1]/tr[1]/tc[1]"] {
+        assert!(
+            file.set(path, props! {litchi_ops::Key::wire("text") => "hidden"})
+                .is_err()
+        );
+        assert!(
+            file.edit(|tx| tx.set(path, props! {litchi_ops::Key::wire("text") => "hidden"}))
+                .is_err()
+        );
+    }
+    assert!(file.add("/", NewNode::wire("section")).is_err());
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+
+    let edit = layout.edit_document_settings().unwrap();
+    options.set_body_enabled(Some(true));
+    settings.set_options(options);
+    let restored = edit.set(settings).commit().unwrap();
+    let file = open_bytes(restored.package().to_bytes().unwrap()).unwrap();
+    assert!(file.get("/body/tbl[1]").is_ok());
+    assert!(file.get("/body/p[1]").is_ok());
+}
+
+#[test]
 fn tables_read_cells_and_remove() {
     let file = read("pages/body-table-cells-native.pages");
     let rows = prop(&file, "/body/tbl[1]", "rows").expect("rows");

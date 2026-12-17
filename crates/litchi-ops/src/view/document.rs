@@ -225,17 +225,20 @@ fn pages_error(error: crate::format::iwork::LeafError) -> Error {
 fn pages_paragraphs<'a>(
     handle: &'a crate::format::iwork::Iwork,
     package: &litchi_pages::Package,
-) -> &'a [String] {
-    use crate::format::iwork::pages::{section_text, visible};
+) -> Result<&'a [String]> {
+    use crate::format::iwork::pages::{body_is_enabled, section_text, visible};
 
-    handle.paragraph_texts(|| {
+    if !body_is_enabled(package)? {
+        return Ok(&[]);
+    }
+    Ok(handle.paragraph_texts(|| {
         let mut paragraphs = Vec::new();
         for index in 0..package.sections().len() {
             let text = section_text(package, index);
             paragraphs.extend(text.split('\n').map(|line| visible(line).0));
         }
         paragraphs.into_boxed_slice()
-    })
+    }))
 }
 
 /// Every Pages body table with its values, in catalog order: the tables
@@ -244,6 +247,9 @@ fn pages_paragraphs<'a>(
 fn pages_tables(package: &litchi_pages::Package) -> Result<Vec<Table>> {
     use crate::format::iwork::LeafError;
 
+    if !crate::format::iwork::pages::body_is_enabled(package)? {
+        return Ok(Vec::new());
+    }
     // The leaf returns an empty catalog for a valid body-less or tableless
     // root. Every catalog error describes malformed rooted content or a
     // caller-selected resource failure and must reach the family view.
@@ -447,7 +453,7 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt.paragraph_count(),
             #[cfg(feature = "pages")]
-            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package).len()),
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)?.len()),
         }
     }
 
@@ -516,7 +522,7 @@ impl<'a> DocumentView<'a> {
             },
             #[cfg(feature = "pages")]
             Inner::Pages { handle, package } => {
-                Ok(pages_paragraphs(handle, package).get(index).cloned())
+                Ok(pages_paragraphs(handle, package)?.get(index).cloned())
             },
         }
     }
@@ -572,7 +578,7 @@ impl<'a> DocumentView<'a> {
                 ),
             },
             #[cfg(feature = "pages")]
-            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)?
                 .get(index)
                 .cloned()
                 .map(Paragraph::Pages)),
@@ -839,7 +845,7 @@ impl<'a> DocumentView<'a> {
                 },
             },
             #[cfg(feature = "pages")]
-            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)?
                 .iter()
                 .cloned()
                 .map(Paragraph::Pages)
@@ -986,7 +992,7 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "pages")]
             Inner::Pages { handle, package } => {
                 let tables = pages_tables(package)?;
-                Ok(pages_paragraphs(handle, package)
+                Ok(pages_paragraphs(handle, package)?
                     .iter()
                     .cloned()
                     .map(|paragraph| {

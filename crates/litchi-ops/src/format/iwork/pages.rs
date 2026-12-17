@@ -469,6 +469,35 @@ fn failure(error: LeafError) -> crate::Error {
     leaf_refusal(error, FileFormat::Pages)
 }
 
+/// A Pages page-layout document retains its body storage even when
+/// the application exposes no flowing text, sections or body tables.
+pub(crate) fn body_is_enabled(package: &Package) -> Result<bool> {
+    package
+        .body_is_enabled()
+        .map_err(|error| super::leaf_error(LeafError::PagesSettings(error), FileFormat::Pages))
+}
+
+fn require_body(package: &Package) -> Result<()> {
+    if !body_is_enabled(package)? {
+        return Err(refusal(
+            Code::UnsupportedCapability,
+            "this Pages page-layout document has no enabled text body",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_table_catalog(file: &Iwork) -> Result<()> {
+    if let Some(package) = file.pages()
+        && body_is_enabled(package)?
+    {
+        package.body_tables().map_err(|error| {
+            super::leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)
+        })?;
+    }
+    Ok(())
+}
+
 /// The text of section `index`: the section's own body text when the leaf
 /// can address it, else its rendered plain text.
 pub(crate) fn section_text(package: &Package, index: usize) -> String {
@@ -528,7 +557,9 @@ fn template_of(ordinal: u32) -> Template {
 /// A note selector must distinguish absent notes from an unreadable
 /// placement. The other document elements remain independently readable.
 pub(super) fn check_note_placement(file: &Iwork) -> Result<()> {
-    if let Some(package) = file.pages() {
+    if let Some(package) = file.pages()
+        && body_is_enabled(package)?
+    {
         package
             .body_note_kind()
             .map_err(|error| failure(LeafError::PagesSettings(error)))?;
@@ -572,6 +603,9 @@ pub(crate) fn build(package: &Package) -> Result<(super::Tree, Box<[super::Part]
 /// path, query and view.
 pub(crate) fn build_charts(package: &Package) -> Result<super::Tree> {
     let mut tree = TreeBuilder::new(SPEC.elements, Pages::SINGLETONS);
+    if !body_is_enabled(package)? {
+        return Ok(tree.build());
+    }
     let body = tree.push(ROOT, Kind::Body).done();
     let charts = package.body_chart_arrangements().map_err(|error| {
         leaf_refusal(LeafError::PagesChartArrangement(error), FileFormat::Pages)
@@ -591,6 +625,14 @@ pub(crate) fn build_full(package: &Package) -> Result<(super::Tree, Box<[super::
 
 fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[super::Part]>)> {
     let mut tree = TreeBuilder::new(SPEC.elements, Pages::SINGLETONS);
+    if !body_is_enabled(package)? {
+        tree.root()
+            .prop("sectionCount", count(0))
+            .prop("paragraphCount", count(0))
+            .prop("tableCount", count(0))
+            .done();
+        return Ok((tree.build(), Box::default()));
+    }
     let body = tree.push(ROOT, Kind::Body).done();
     let mut paragraphs = 0_usize;
     let sections = package.sections();
@@ -1090,6 +1132,7 @@ pub(crate) fn set(
     if is_metadata(target) {
         return set_metadata(file, package, props, limits);
     }
+    require_body(package)?;
     if let Some(commit) = direct_comment(file, package, target, props, limits)? {
         return Ok(commit);
     }
@@ -1455,6 +1498,7 @@ pub(crate) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
+    require_body(package)?;
     file.checked_tree()?;
     let parent_node = super::write::node_at::<Pages>(file, parent)?;
     let kind = node.kind_name().to_ascii_lowercase();
@@ -2174,6 +2218,9 @@ pub(crate) fn plan(
     };
     if key.as_str() != "text" || is_metadata(target) {
         return Ok(None);
+    }
+    if let Some(package) = file.pages() {
+        require_body(package)?;
     }
     if let Some(found) = direct_paragraph(file, path.path()) {
         let Some((section, line)) = found else {

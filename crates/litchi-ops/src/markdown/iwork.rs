@@ -88,6 +88,9 @@ fn pages(
 
     use crate::format::iwork::plain::{Anchors, BodyItem, section_body};
 
+    if !crate::format::iwork::pages::body_is_enabled(package)? {
+        return Ok(());
+    }
     let mut anchors = Anchors::new(package)?;
     let mut notes = None;
     for section in package.sections() {

@@ -1326,17 +1326,7 @@ fn ensure_pages_table_path(file: &Iwork, path: &crate::path::PathArg<'_>) -> Res
     {
         return Ok(());
     }
-    match file.owner() {
-        Owner::Pages(package) => package
-            .body_tables()
-            .map(|_| ())
-            .map_err(|error| leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)),
-        #[allow(
-            unreachable_patterns,
-            reason = "other iWork owners are off in a Pages-only build"
-        )]
-        _ => Ok(()),
-    }
+    pages::check_table_catalog(file)
 }
 
 #[cfg(not(feature = "pages"))]
@@ -1357,16 +1347,7 @@ fn ensure_pages_table_query(file: &Iwork, selector: &crate::query::QueryArg<'_>)
                 })
         })
     {
-        match file.owner() {
-            #[cfg(feature = "pages")]
-            Owner::Pages(package) => {
-                package.body_tables().map(|_| ()).map_err(|error| {
-                    leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)
-                })?;
-            },
-            #[cfg(any(feature = "keynote", feature = "numbers"))]
-            _ => {},
-        }
+        pages::check_table_catalog(file)?;
     }
     #[cfg(not(feature = "pages"))]
     let _ = (file, selector);

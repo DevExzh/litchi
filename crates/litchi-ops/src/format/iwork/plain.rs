@@ -174,8 +174,9 @@ pub(crate) fn section_body(section: &litchi_pages::Section) -> std::borrow::Cow<
 pub(crate) fn page_sections(
     package: &litchi_pages::Package,
 ) -> Result<impl Iterator<Item = Result<String>> + '_> {
-    let sections = package.sections();
-    let mut objects = has_attachments(package)
+    let enabled = super::pages::body_is_enabled(package)?;
+    let sections = if enabled { package.sections() } else { &[] };
+    let mut objects = (enabled && has_attachments(package))
         .then(|| Anchors::new(package))
         .transpose()?;
     Ok(sections.iter().enumerate().map(move |(i, section)| {
@@ -231,6 +232,9 @@ pub(crate) fn page_sections(
 
 #[cfg(feature = "pages")]
 pub(crate) fn pages(package: &litchi_pages::Package) -> Result<String> {
+    if !super::pages::body_is_enabled(package)? {
+        return Ok(String::new());
+    }
     if !has_attachments(package) {
         return Ok(package.text().map_err(LeafError::Pages)?);
     }

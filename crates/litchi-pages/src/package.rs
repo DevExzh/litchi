@@ -94,7 +94,7 @@ use std::fs::{Metadata as FileMetadata, OpenOptions};
 use std::io::{Read, Write};
 use std::num::NonZeroU64;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_archive::{ComponentCatalog, SourceCatalog};
@@ -504,6 +504,7 @@ impl fmt::Debug for Package {
 struct State {
     source: SourceCatalog,
     document: Document,
+    body_enabled: OnceLock<Result<bool, document_settings::Error>>,
     metadata: Metadata,
     object_count: usize,
     semantic_limits: crate::SemanticLimits,
@@ -840,6 +841,7 @@ impl Package {
             state: Arc::new(State {
                 source,
                 document,
+                body_enabled: OnceLock::new(),
                 metadata,
                 object_count,
                 semantic_limits: semantic,
@@ -992,7 +994,9 @@ impl Package {
         self.project_text()
     }
 
-    /// Borrow semantic Pages sections in stable source order.
+    /// Borrow the stored sections in source order. Page-layout documents
+    /// can retain inactive sections. Check [the body setting](Self::body_is_enabled)
+    /// before presenting them as flowing text.
     #[must_use]
     pub fn sections(&self) -> &[Section] {
         self.state.document.sections()
@@ -4712,6 +4716,7 @@ mod tests {
     fn package_empty_root_has_no_synthetic_section() -> PackageResult<()> {
         let package = Package::from_bytes(&package_bytes(None, false, false)?)?;
 
+        assert_eq!(package.body_is_enabled(), Ok(true));
         assert!(package.sections().is_empty());
         assert!(package.document_ref().is_empty());
         assert_eq!(package.text()?, "");
