@@ -1421,16 +1421,22 @@ impl SidecarTables {
             Some(CachedValueSource::Boolean(value)) => Some(FormulaCachedValue::Boolean(value)),
             Some(CachedValueSource::Date(value)) => Some(FormulaCachedValue::Date(value)),
             Some(CachedValueSource::Duration(value)) => Some(FormulaCachedValue::Duration(value)),
-            Some(CachedValueSource::Text(key)) => self
-                .string(key)
-                .map(|text| resolver.retain_text(SidecarKind::Strings, key, text))
-                .transpose()?
-                .map(FormulaCachedValue::Text),
-            Some(CachedValueSource::RichText(key)) => self
-                .rich_text_reference(key)
-                .map(|reference| resolver.rich_text(reference))
-                .transpose()?
-                .map(FormulaCachedValue::Text),
+            Some(CachedValueSource::Text(key)) => {
+                let text = self
+                    .string(key)
+                    .ok_or_else(|| resolver.missing(SidecarKind::Strings, key))?;
+                Some(FormulaCachedValue::Text(resolver.retain_text(
+                    SidecarKind::Strings,
+                    key,
+                    text,
+                )?))
+            },
+            Some(CachedValueSource::RichText(key)) => {
+                let reference = self
+                    .rich_text_reference(key)
+                    .ok_or_else(|| resolver.missing(SidecarKind::RichTextPayloads, key))?;
+                Some(FormulaCachedValue::Text(resolver.rich_text(reference)?))
+            },
             Some(CachedValueSource::Error(key)) => {
                 let message = key
                     .and_then(|id| self.formula_error(id).map(|text| (id, text)))
