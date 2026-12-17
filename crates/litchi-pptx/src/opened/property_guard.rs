@@ -287,6 +287,25 @@ pub(super) fn filter_scoped(
 /// namespace scope of the children. A reader that decodes the binding sees
 /// them as members, so an edit to every paragraph or run includes them; a
 /// child in a genuinely foreign namespace stays out.
+/// Whether `kept`, an ordered subsequence of `physical`, leaves out a child
+/// named in `names` (any child when `None`). One merge answers it.
+pub(super) fn leaves_out(
+    xml: &[u8],
+    physical: &[Node],
+    kept: &[Node],
+    names: Option<&[&[u8]]>,
+) -> bool {
+    let mut seen = kept.iter().peekable();
+    physical.iter().any(|kid| {
+        if seen.peek().is_some_and(|kept| kept.span == kid.span) {
+            seen.next();
+            false
+        } else {
+            names.is_none_or(|names| names.contains(&kid.local(xml)))
+        }
+    })
+}
+
 pub(super) fn with_decoded_scoped(
     xml: &[u8],
     physical: &[Node],
@@ -299,19 +318,7 @@ pub(super) fn with_decoded_scoped(
     let Some(scope) = scope else {
         return Ok(kept);
     };
-    // `kept` is an ordered subsequence of `physical`: one merge finds
-    // whether any named child was left out.
-    let mut seen = kept.iter().peekable();
-    let mut missing = false;
-    for kid in physical {
-        if seen.peek().is_some_and(|kept| kept.span == kid.span) {
-            seen.next();
-        } else if named(kid.local(xml)) {
-            missing = true;
-            break;
-        }
-    }
-    if !missing {
+    if !leaves_out(xml, physical, &kept, names) {
         return Ok(kept);
     }
     let mut result = Vec::with_capacity(physical.len());

@@ -2776,7 +2776,14 @@ fn rewrite_scoped_paragraph(
     // A path position counts the runs of its own kind whose binding only
     // decodes to DrawingML as well, as such a reader numbers them: the
     // navigated position is mapped onto them below.
-    let navigated = (run.is_some() && properties.kind_position).then(|| kids.clone());
+    // Only a run-like child left out of the navigated ones can change the
+    // selection: otherwise the position selects among `kids` as it is.
+    const RUN_LIKE: &[&[u8]] = &[b"r", b"br", b"fld"];
+    let navigated = (run.is_some()
+        && properties.kind_position
+        && scope.is_some()
+        && guard::leaves_out(paragraph, &physical, &kids, Some(RUN_LIKE)))
+    .then(|| kids.clone());
     let kids = if navigated.is_some()
         || (run.is_none()
             && !plain
@@ -2788,7 +2795,7 @@ fn rewrite_scoped_paragraph(
             kids,
             scope,
             guard::Namespace::Drawing,
-            Some(&[b"r", b"br", b"fld"]),
+            Some(RUN_LIKE),
         )?
     } else {
         kids
