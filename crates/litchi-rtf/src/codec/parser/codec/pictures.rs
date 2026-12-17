@@ -3,6 +3,7 @@ use super::{
     ParsedBodyStoryEvent, Parser, Token, control_symbol_text,
 };
 
+const HEX_SPACE: u8 = 16;
 const HEX_VALUES: [u8; 256] = {
     let mut values = [u8::MAX; 256];
     let mut slots = values.as_mut_slice();
@@ -12,6 +13,7 @@ const HEX_VALUES: [u8; 256] = {
             b'0'..=b'9' => byte - b'0',
             b'A'..=b'F' => byte - b'A' + 10,
             b'a'..=b'f' => byte - b'a' + 10,
+            b if b.is_ascii_whitespace() => HEX_SPACE,
             _ => u8::MAX,
         };
         slots = rest;
@@ -438,41 +440,79 @@ impl<'a> Parser<'a> {
             .count();
         Self::reserve_picture_payload(data, (digits + usize::from(high_nibble.is_some())) / 2)?;
 
-        for run in text.split_ascii_whitespace() {
-            let mut bytes = run.as_bytes();
-            if let (Some(high), [low, rest @ ..]) = (*high_nibble, bytes) {
-                let low = hex_value(*low);
-                if low > 15 {
-                    return Err(invalid_picture_hex());
-                }
-                data.push((high << 4) | low);
-                *high_nibble = None;
-                bytes = rest;
+        let mut bytes = text.trim_ascii().as_bytes();
+        let contiguous = digits == bytes.len();
+        // Finish a byte split across tokens before pairing adjacent digits.
+        if let (Some(high), [low, rest @ ..]) = (*high_nibble, bytes) {
+            let low = hex_value(*low);
+            if low > 15 {
+                return Err(invalid_picture_hex());
             }
+            data.push((high << 4) | low);
+            *high_nibble = None;
+            bytes = rest;
+        }
+
+        if contiguous {
             let (pairs, tail) = bytes.as_chunks::<2>();
-            // One validity branch per chunk, independent of the mix of digits
-            // and letters in the encoded image.
-            for chunk in pairs.chunks(32) {
-                let mut flags = 0;
-                data.extend(chunk.iter().map(|&[hi, lo]| {
-                    let high = hex_value(hi);
-                    let low = hex_value(lo);
-                    flags |= high | low;
-                    (high << 4) | low
-                }));
-                if flags > 15 {
+            Self::decode_picture_pairs(pairs, data)?;
+            bytes = tail;
+        } else {
+            // Run lengths can vary within a single token. Skip whitespace
+            // only where a pair encounters it, without scanning runs twice.
+            while let [first, second, rest @ ..] = bytes {
+                let high = hex_value(*first);
+                let low = hex_value(*second);
+                if high | low <= 15 {
+                    data.push((high << 4) | low);
+                    bytes = rest;
+                } else if high == HEX_SPACE {
+                    bytes = bytes.trim_ascii_start();
+                } else if low == HEX_SPACE && high <= 15 {
+                    // An odd run ends halfway through this byte.
+                    let [next, tail @ ..] = rest.trim_ascii_start() else {
+                        return Err(invalid_picture_hex());
+                    };
+                    let low = hex_value(*next);
+                    if low > 15 {
+                        return Err(invalid_picture_hex());
+                    }
+                    data.push((high << 4) | low);
+                    bytes = tail;
+                } else {
                     return Err(invalid_picture_hex());
                 }
-            }
-            if let [last] = tail {
-                let high = hex_value(*last);
-                if high > 15 {
-                    return Err(invalid_picture_hex());
-                }
-                *high_nibble = Some(high);
             }
         }
+        if let [last] = bytes {
+            let high = hex_value(*last);
+            if high > 15 {
+                return Err(invalid_picture_hex());
+            }
+            *high_nibble = Some(high);
+        }
         Ok(digits != 0)
+    }
+
+    // Isolate the bulk loop so the compiler can unroll it independently
+    // of the whitespace and nibble handling in decode_picture_hex.
+    #[inline(never)]
+    fn decode_picture_pairs(pairs: &[[u8; 2]], data: &mut Vec<u8>) -> crate::Result<()> {
+        // One validity branch per chunk, independent of the mix of digits
+        // and letters in the encoded image.
+        for chunk in pairs.chunks(32) {
+            let mut flags = 0;
+            data.extend(chunk.iter().map(|&[hi, lo]| {
+                let high = hex_value(hi);
+                let low = hex_value(lo);
+                flags |= high | low;
+                (high << 4) | low
+            }));
+            if flags > 15 {
+                return Err(invalid_picture_hex());
+            }
+        }
+        Ok(())
     }
 
     fn reserve_picture_payload(data: &mut Vec<u8>, additional: usize) -> crate::Result<()> {
@@ -1047,6 +1087,117 @@ mod tests {
             bad.replace_range(offset..offset + 1, "g");
             assert!(matches!(
                 Parser::decode_picture_hex(&bad, &mut Vec::new(), &mut None),
+                Err(crate::Error::MalformedDocument(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn contiguous_and_spaced_hex_share_nibbles_and_validation() {
+        let mut high = None;
+        let mut data = Vec::new();
+        for token in [" A ", "", "\r\n", "bCd", "  E  F0  1 ", "ff "] {
+            Parser::decode_picture_hex(token, &mut data, &mut high).unwrap();
+        }
+        assert_eq!(data, [0xab, 0xcd, 0xef, 0x01, 0xff]);
+        assert_eq!(high, None);
+        for token in [" 00xz ", "00 xz", "\r\n00x\n"] {
+            assert!(matches!(
+                Parser::decode_picture_hex(token, &mut Vec::new(), &mut None),
+                Err(crate::Error::MalformedDocument(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn sparse_picture_separators_keep_nibble_pairs_and_validate_each_block() {
+        for width in [16, 17, 31, 32, 63, 64, 65, 127, 128] {
+            let digits = "ab".repeat(width);
+            let (first, last) = digits.split_at(width);
+            for separator in [" ", "\n", "\t", "\r\n"] {
+                let mut data = Vec::new();
+                let mut high = None;
+                let text = format!("{first}{separator}{last}");
+                Parser::decode_picture_hex(&text, &mut data, &mut high).unwrap();
+                assert_eq!(data, vec![0xab; width]);
+                assert_eq!(high, None);
+            }
+            for bad in ["\0", "\u{b}", "X", "é"] {
+                let text = format!("{first}{bad} {last}");
+                assert!(matches!(
+                    Parser::decode_picture_hex(&text, &mut Vec::new(), &mut None),
+                    Err(crate::Error::MalformedDocument(_))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn uneven_hex_runs_keep_pairs_across_whitespace_and_token_boundaries() {
+        let expected: Vec<_> = (0..=255_u8).cycle().take(1024).collect();
+        let hex: String = expected.iter().map(|b| format!("{b:02X}")).collect();
+        for widths in [[24, 8], [14, 18], [8, 2], [3, 5], [1, 63], [30, 30]] {
+            let mut text = String::new();
+            let mut rest = hex.as_str();
+            for width in widths.into_iter().cycle() {
+                let (part, tail) = rest.split_at(width.min(rest.len()));
+                text.push_str(part);
+                if tail.is_empty() {
+                    break;
+                }
+                text.push_str(" \t\r\n");
+                rest = tail;
+            }
+            for size in [text.len(), 31, 127] {
+                let mut data = Vec::new();
+                let mut high = None;
+                for token in text.as_bytes().chunks(size) {
+                    Parser::decode_picture_hex(
+                        std::str::from_utf8(token).unwrap(),
+                        &mut data,
+                        &mut high,
+                    )
+                    .unwrap();
+                }
+                assert_eq!(data, expected);
+                assert_eq!(high, None);
+            }
+        }
+        for malformed in ["f  G", "1G 23", "a \t\u{b}0", "xx 00", "0 1 2 !"] {
+            assert!(matches!(
+                Parser::decode_picture_hex(malformed, &mut Vec::new(), &mut None),
+                Err(crate::Error::MalformedDocument(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn short_hex_runs_preserve_bytes_carries_and_invalid_digits() {
+        let expected: Vec<_> = (0..=255_u8).cycle().take(4096).collect();
+        let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
+        for width in [1, 2, 3, 8, 31, 64, 127] {
+            let spaced = hex
+                .as_bytes()
+                .chunks(width)
+                .map(|part| std::str::from_utf8(part).unwrap())
+                .collect::<Vec<_>>()
+                .join(" \t\r\n");
+            let mut data = Vec::new();
+            let mut high = None;
+            for token in spaced.as_bytes().chunks(257) {
+                Parser::decode_picture_hex(
+                    std::str::from_utf8(token).unwrap(),
+                    &mut data,
+                    &mut high,
+                )
+                .unwrap();
+            }
+            assert_eq!(data, expected);
+            assert_eq!(high, None);
+        }
+        for bad in ["0q 01", "00 q1", "00 0q", "00 q", "0\u{b} 00"] {
+            assert!(matches!(
+                Parser::decode_picture_hex(bad, &mut Vec::new(), &mut None),
                 Err(crate::Error::MalformedDocument(_))
             ));
         }
