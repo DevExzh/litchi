@@ -365,6 +365,13 @@ impl Out {
         command: Command,
         exclude: &[&str],
     ) -> Result<Props<'static>> {
+        #[cfg(feature = "xlsx")]
+        if element == ElementKind::Sheet
+            && command == Command::Add
+            && let Some(sheet) = node.as_xlsx()
+        {
+            return sheet.dump_tab(&mut self.warnings);
+        }
         let mut props = Props::new();
         let index = match self.writable.iter().position(|(kind, _)| *kind == element) {
             Some(index) => index,
@@ -393,18 +400,7 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
-        #[cfg(feature = "xlsx")]
-        let properties = if element == ElementKind::Sheet
-            && command == Command::Add
-            && let Some(sheet) = node.as_xlsx()
-        {
-            sheet.sheet_dump_props()?
-        } else {
-            node.view().format()?
-        };
-        #[cfg(not(feature = "xlsx"))]
-        let properties = node.view().format()?;
-        for prop in properties {
+        for prop in node.view().format()? {
             let key = prop.key();
             // XLS reads both fields from the source font during dump,
             // including the default font hidden from ordinary projection.

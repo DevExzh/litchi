@@ -141,6 +141,44 @@ impl Xlsx {
 }
 
 impl Node<'_> {
+    /// Only the tab colour and filter accompany the sheet name at creation.
+    /// Read layout and protection once in the physical replay projection.
+    pub(crate) fn dump_tab(&self, warnings: &mut Vec<Error>) -> Result<Props<'static>> {
+        let Item::Sheet(sheet) = self.item() else {
+            return Ok(Props::new());
+        };
+        self.file().0.owner.finish(|| {
+            let mut props = Props::new().with(
+                Key::wire("name"),
+                super::node::sheet_name(self.file(), sheet.position).to_owned(),
+            );
+            let read = |key| {
+                sheet
+                    .handle
+                    .sheet_settings(self.file(), sheet.position, Some(key))
+            };
+            if let Some(color) = read("tabColor")?.color {
+                let text = color.to_string();
+                let ty = ValueType::Color(crate::value::ColorContext::Spreadsheet);
+                if ty.coerce(&text).is_ok() {
+                    props.push(Key::wire("tabColor"), text);
+                } else {
+                    warnings.push(
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "dump skipped a sheet tab colour that cannot be replayed",
+                        )
+                        .with_property_wire("tabColor"),
+                    );
+                }
+            }
+            if let Some(range) = read("autoFilter")?.filter {
+                props.push(Key::wire("autoFilter"), range);
+            }
+            Ok(props)
+        })
+    }
+
     pub(crate) fn dump_layout(&self, warnings: &mut Vec<Error>) -> Result<(Props<'static>, bool)> {
         let mut props = Props::new();
         let Item::Sheet(sheet) = self.item() else {
@@ -166,9 +204,13 @@ impl Node<'_> {
             (replay.skipped_titles, "print titles"),
         ] {
             if skipped {
-                warnings.push(Error::new(Code::UnsupportedProperty,format!(
-                    "dump skipped {block} on sheet {} because it cannot be replayed exactly",self.sheet_position()+1
-                )).with_format(FileFormat::Xlsx));
+                let number = self.sheet_position() + 1;
+                let message = format!(
+                    "dump skipped {block} on sheet {number} because it cannot be replayed exactly"
+                );
+                warnings.push(
+                    Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Xlsx),
+                );
             }
         }
         let value = replay.layout;
