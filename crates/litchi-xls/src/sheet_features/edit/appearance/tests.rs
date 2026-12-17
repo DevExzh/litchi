@@ -845,3 +845,101 @@ fn null_index_placeholders_still_allow_unrelated_defined_names() {
     let saved = edit.commit().unwrap().into_package();
     assert_eq!(saved.reader_ref().unwrap().defined_names().len(), 1);
 }
+
+fn with_stub_index() -> Edit {
+    let mut builder = crate::Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    for row in 0..24 {
+        builder
+            .write_string(sheet, row, 0, &format!("text{row}"))
+            .unwrap();
+    }
+    let mut edit = builder.build().unwrap().edit_sheet_features().unwrap();
+    edit.ensure_ready().unwrap();
+    let g = globals(&edit.stream).unwrap();
+    let sst = g.records[g.first(SST).unwrap()];
+    assert_eq!(u32_at(sst.payload(&edit.stream), 4), 24);
+    // Excel 97 can leave two stale entries even when three or more are required.
+    let mut stub = 8u16.to_le_bytes().to_vec();
+    for (position, offset) in [(0x07a2u32, 12u16), (0x081d, 135)] {
+        stub.extend(position.to_le_bytes());
+        stub.extend(offset.to_le_bytes());
+        stub.extend([0, 0]);
+    }
+    stream::splice(
+        &mut edit.stream,
+        sst.end,
+        sst.end,
+        &stream::record(EXT_SST, &stub).unwrap(),
+    )
+    .unwrap();
+    edit
+}
+
+#[test]
+fn stub_ext_sst_allows_notes_filters_and_defined_names() {
+    use crate::sheet_features::{Area, FeatureSet};
+    let area = Area::new(0, 0, 2, 1);
+    for feature in ["comment", "filter", "name"] {
+        let mut edit = with_stub_index();
+        let g = globals(&edit.stream).unwrap();
+        let sst = g.records[g.first(SST).unwrap()];
+        let mut expected = g.records[g.first(EXT_SST).unwrap()]
+            .payload(&edit.stream)
+            .to_vec();
+        match feature {
+            "comment" => {
+                edit.add_note(0, 1, 1, "x", "hi").unwrap().unwrap();
+            },
+            "filter" => edit.set_auto_filter(0, Some(area)).unwrap(),
+            _ => edit
+                .add_defined_name("Totals", "Data!$A$1:$B$2", None)
+                .unwrap(),
+        }
+        let saved = edit.commit().unwrap().into_package();
+        let reopened = crate::Package::from_bytes(&saved.to_bytes().unwrap()).unwrap();
+        let bytes = reopened.workbook_stream().unwrap();
+        let g = globals(&bytes).unwrap();
+        let delta = (g.records[g.first(SST).unwrap()].start - sst.start) as u32;
+        assert!(delta > 0, "{feature}");
+        for field in [2, 10] {
+            let shifted = u32_at(&expected, field) + delta;
+            expected[field..field + 4].copy_from_slice(&shifted.to_le_bytes());
+        }
+        assert_eq!(
+            g.records[g.first(EXT_SST).unwrap()].payload(&bytes),
+            expected
+        );
+        match feature {
+            "comment" => assert_eq!(
+                reopened.sheet_features(0, FeatureSet::NOTES).unwrap().notes[0].text,
+                "hi"
+            ),
+            "filter" => assert_eq!(
+                reopened
+                    .sheet_features(0, FeatureSet::AUTO_FILTER)
+                    .unwrap()
+                    .auto_filter
+                    .unwrap()
+                    .area,
+                Some(area)
+            ),
+            _ => assert_eq!(reopened.reader_ref().unwrap().defined_names().len(), 1),
+        }
+    }
+}
+
+#[test]
+fn invalid_index_cannot_overflow_an_unrelated_splice() {
+    let mut edit = with_stub_index();
+    let g = globals(&edit.stream).unwrap();
+    let ext = g.records[g.first(EXT_SST).unwrap()];
+    edit.stream[ext.start + 6..ext.start + 10].fill(0xff);
+    let at = g.records[g.first(SST).unwrap()].start;
+    let extra = stream::record(0x7ffa, b"opaque").unwrap();
+    stream::splice(&mut edit.stream, at, at, &extra).unwrap();
+    let after = &edit.stream[ext.start + 4 + extra.len()..ext.end + extra.len()];
+    assert_eq!(u32_at(after, 2), u32::MAX);
+    assert_eq!(u32_at(after, 10), 0x081d + extra.len() as u32);
+    refused_unchanged(&mut edit);
+}

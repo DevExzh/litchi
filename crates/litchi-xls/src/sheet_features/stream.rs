@@ -322,30 +322,19 @@ impl Globals {
 
     /// Only the required ISSTInf prefix indexes strings. Excel 97 can leave
     /// unused entries after it and arbitrary bytes in the reserved words.
-    /// Validate the two coordinates together before relocating any pointer.
-    pub(super) fn ext_sst_buckets(
-        &self,
-        bytes: &[u8],
-        ext: Raw,
-        allow_null: bool,
-    ) -> Result<std::ops::Range<usize>> {
-        let invalid = || {
-            Error::refused(
-                RefusalKind::UnsupportedContent,
-                "edit sheet features",
-                "unrecognized shared string index",
-            )
-        };
-        let sst = self.first(SST).ok_or_else(invalid)?;
+    /// Return the live prefix only when both coordinates of every bucket
+    /// identify a position in the shared string table.
+    pub(super) fn ext_sst_buckets(&self, bytes: &[u8], ext: Raw) -> Option<std::ops::Range<usize>> {
+        let sst = self.first(SST)?;
         let group = &self.records[sst..];
         let payload = group[0].payload(bytes);
         let dsst = u32::from(u16_at(ext.payload(bytes), 0));
         if payload.len() < 8 || dsst == 0 {
-            return Err(invalid());
+            return None;
         }
         let count = u32_at(payload, 4).div_ceil(dsst) as usize;
         if count > (ext.payload(bytes).len() - 2) / 8 {
-            return Err(invalid());
+            return None;
         }
         let first = ext.start + 6;
         let prefix = first..first + count * 8;
@@ -354,22 +343,16 @@ impl Globals {
             // [MS-XLS] 2.5.167: ib - cbOffset identifies the record header.
             let ib = u32_at(bucket, 0) as usize;
             let offset = usize::from(u16_at(bucket, 4));
-            // Some workbooks contain zero placeholders. They cannot be
-            // used as an index for appearance edits, but have no pointer
-            // to relocate when an unrelated edit moves the string table.
-            if allow_null && ib == 0 && offset == 0 {
-                continue;
-            }
-            let start = ib.checked_sub(offset).ok_or_else(invalid)?;
+            let start = ib.checked_sub(offset)?;
             let i = group[..len]
                 .binary_search_by_key(&start, |r| r.start)
-                .map_err(|_| invalid())?;
+                .ok()?;
             // Skip the record header and, in SST, the two string counts.
             if offset < (if i == 0 { 12 } else { 4 }) || ib >= group[i].end {
-                return Err(invalid());
+                return None;
             }
         }
-        Ok(prefix)
+        Some(prefix)
     }
 
     pub(super) fn first(&self, kind: u16) -> Option<usize> {
@@ -560,16 +543,24 @@ pub(super) fn splice(
     }
     if in_globals
         && delta != 0
-        && globals
-            .first(SST)
-            .is_some_and(|i| moved(globals.records[i].start))
         && let Some(index) = globals.first(EXT_SST)
     {
-        let prefix = globals.ext_sst_buckets(stream, globals.records[index], true)?;
-        for field in prefix.step_by(8) {
+        let ext = globals.records[index];
+        // ExtSST is a lookup hint. Excel 97 sometimes stores just two stale
+        // entries. Without a valid prefix, retain the original splice rule
+        // for every stored ib, leaving unrepresentable offsets untouched.
+        let fields = globals
+            .ext_sst_buckets(stream, ext)
+            .unwrap_or(ext.start + 6..ext.end);
+        for field in fields.step_by(8) {
+            if field + 4 > ext.end {
+                break;
+            }
             let value = u32_at(stream, field) as usize;
-            if moved(value) {
-                patches.push((field, shift(value)?));
+            if moved(value)
+                && let Ok(shifted) = shift(value)
+            {
+                patches.push((field, shifted));
             }
         }
     }

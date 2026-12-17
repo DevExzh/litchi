@@ -563,8 +563,10 @@ impl Styles {
         {
             return Err(unsupported("ambiguous global record ownership"));
         }
-        if let Some(ext) = unique(&globals.records, EXT_SST)? {
-            globals.ext_sst_buckets(bytes, ext, false)?;
+        if let Some(ext) = unique(&globals.records, EXT_SST)?
+            && globals.ext_sst_buckets(bytes, ext).is_none()
+        {
+            return Err(unsupported("unrecognized shared string index"));
         }
         Ok(Self {
             formatting,
