@@ -105,6 +105,22 @@ fn annotated(xml: &[u8]) -> bool {
         || memchr::memmem::find(xml, b"phoneticPr").is_some()
 }
 
+fn needs_sheet_scan(xml: &[u8], shared_guides: bool) -> bool {
+    // The sheet's own phoneticPr is common even without inline strings.
+    // It neither marks a cell as visible nor supplies an inline reading.
+    memchr::memmem::find(xml, b"rPh").is_some()
+        || (memchr::memmem::find(xml, b"phoneticPr").is_some()
+            && (memchr::memmem::find(xml, b"<is").is_some()
+                || memchr::memmem::find(xml, b":is").is_some()))
+        || (shared_guides
+            && memchr::memmem::find_iter(xml, b"ph").any(|at| {
+                xml[..at].last().is_some_and(u8::is_ascii_whitespace)
+                    && xml
+                        .get(at + 2)
+                        .is_some_and(|b| *b == b'=' || b.is_ascii_whitespace())
+            }))
+}
+
 impl Worksheet {
     /// Read shared and inline pronunciation guides without including readings
     /// in the scalar values or changing the editability of rich text.
@@ -136,12 +152,7 @@ impl Worksheet {
         let mut inline = BTreeMap::new();
         let mut visible = BTreeSet::new();
         let xml = owner.package.get_part(&self.data.part_uri)?.blob();
-        // A worksheet-level phoneticPr is also common in sheets without
-        // inline strings. It does not describe a cell reading.
-        let inline_guides = memchr::memmem::find(xml, b"rPh").is_some()
-            || (memchr::memmem::find(xml, b"phoneticPr").is_some()
-                && memchr::memmem::find(xml, b"inlineStr").is_some());
-        if inline_guides || (!shared.is_empty() && memchr::memmem::find(xml, b"ph").is_some()) {
+        if needs_sheet_scan(xml, !shared.is_empty()) {
             scan(
                 xml,
                 |where_, item| {
@@ -403,6 +414,44 @@ fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sheet_defaults_do_not_trigger_visibility_scans() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ooxml/xlsx/FormatChoiceTests.xlsx");
+        let book = crate::Package::open(file).unwrap();
+        for index in 0..2usize {
+            let sheet = book.sheet(index).unwrap().unwrap();
+            let xml = sheet.owner.package.get_part(&sheet.data.part_uri).unwrap();
+            assert!(annotated(xml.blob()));
+            assert!(!needs_sheet_scan(xml.blob(), true));
+            let readings = sheet.readings().unwrap();
+            let first = readings
+                .get(Address::from_a1("A1").unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(!first.visible);
+        }
+    }
+
+    #[test]
+    fn visibility_spacing_and_prefixed_inline_readings_still_trigger_scans() {
+        for attribute in [" ph='1'", "\nph\t= 'true'", "\tph\r\n=\"1\""] {
+            let xml = format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <sheetData><row r="1"><c r="A1" t="s"{attribute}><v>0</v></c></row></sheetData>
+                </worksheet>"#
+            );
+            assert!(needs_sheet_scan(xml.as_bytes(), true));
+            let mut visible = BTreeSet::new();
+            scan(xml.as_bytes(), |_, _| {}, &mut visible).unwrap();
+            assert!(visible.contains(&Address::from_a1("A1").unwrap()));
+        }
+        assert!(needs_sheet_scan(
+            br#"<m:is><m:t>x</m:t><m:phoneticPr fontId="2"/></m:is>"#,
+            false
+        ));
+    }
 
     #[test]
     fn inline_reading_and_base_runs_do_not_consume_extension_text() {
