@@ -252,13 +252,94 @@ fn escaped_and_shadowed_namespaces_cannot_redirect_a_replacement() {
         r#"<n:p xmlns:n="urn:oasis:names:tc:opendocument:xmlns:t&#101;xt:1.0">First</n:p>"#,
         r#"<text:p xmlns:text="urn:foreign">Foreign</text:p>"#,
     ] {
-        assert_unsupported_source(
-            &CONTENT.replace("<office:text>", &format!("<office:text>{body}")),
-        );
+        let xml = CONTENT.replace("<office:text>", &format!("<office:text>{body}"));
+        assert_unsupported_source(&xml);
+        let mut edit = package(&xml).edit();
+        edit.insert_paragraph(Position::new(0), "Inserted")
+            .unwrap()
+            .replace_paragraph_at(Position::new(1), "Changed")
+            .unwrap();
+        assert!(matches!(edit.commit(), Err(Error::Refused(error))
+            if error.kind() == RefusalKind::UnsupportedContent));
     }
-    // A reference in a skipped subtree after the target is still checked.
-    assert_unsupported_source(
-        &CONTENT.replace("<text:list>", r#"<text:list xmlns:t="urn:&#116;est">"#),
+}
+
+#[test]
+fn unrelated_namespace_references_do_not_block_removal_and_replacement() {
+    for removed in [
+        r#"<text:p xmlns:foo="https://example.org/data?x=1&amp;y=2">Remove me</text:p>"#,
+        r#"<text:p><a:span xmlns:a="urn:oasis:names:tc:opendocument:xmlns:t&#101;xt:1.0">Remove me</a:span></text:p>"#,
+    ] {
+        let xml = CONTENT.replace("<office:text>", &format!("<office:text>{removed}"));
+        let mut edit = package(&xml).edit();
+        edit.remove_paragraph_at(Position::new(0))
+            .unwrap()
+            .replace_paragraph_at(Position::new(0), "Changed")
+            .unwrap();
+        let changed = content(edit.commit().unwrap().package());
+        assert!(changed.contains(">Changed</text:p>"));
+        assert!(!changed.contains("Remove me"));
+    }
+    let xml = CONTENT.replace("<text:list>", r#"<text:list xmlns:t="urn:&#116;est">"#);
+    let mut edit = package(&xml).edit();
+    edit.replace_paragraph_at(Position::new(0), "Changed")
+        .unwrap();
+    assert_eq!(
+        content(edit.commit().unwrap().package()),
+        xml.replace("Café &amp; 茶", "Changed")
+    );
+}
+
+#[test]
+fn descending_edits_expand_empty_paragraphs_without_rewriting_attributes() {
+    let xml = CONTENT.replace(
+        "<text:p xml:id='first'>Café &amp; 茶</text:p>",
+        "<text:p xml:id='first'  />",
+    );
+    let mut edit = package(&xml).edit();
+    for (index, text) in [
+        (2, "last"),
+        (1, "span"),
+        (0, "one & two"),
+        (2, ""),
+        (0, "a\tb"),
+    ] {
+        edit.replace_paragraph_at(Position::new(index), text)
+            .unwrap();
+    }
+    let commit = edit.commit().unwrap();
+    assert_eq!(commit.results().len(), 5);
+    assert_eq!(
+        content(commit.package()),
+        xml.replace(
+            "<text:p xml:id='first'  />",
+            "<text:p xml:id='first'  >a<text:tab/>b</text:p>"
+        )
+        .replace("Inside", "span")
+        .replace(
+            r#"<t:p xml:id="empty" />"#,
+            r#"<t:p xml:id="empty" ></t:p>"#
+        )
+    );
+}
+
+#[test]
+fn sorted_lookups_report_the_first_staged_error() {
+    let mut edit = package(CONTENT).edit();
+    edit.replace_paragraph_at(Position::new(99), "missing")
+        .unwrap()
+        .replace_paragraph_at(Position::new(3), "field")
+        .unwrap();
+    assert!(
+        matches!(edit.commit(), Err(Error::Core(litchi_core::Error::InvalidFormat(message))) if message.contains("index 99"))
+    );
+    let mut edit = package(CONTENT).edit();
+    edit.replace_paragraph_at(Position::new(3), "field")
+        .unwrap()
+        .replace_paragraph_at(Position::new(0), "bad\0")
+        .unwrap();
+    assert!(
+        matches!(edit.commit(), Err(Error::Refused(error)) if error.kind() == RefusalKind::UnsupportedContent)
     );
 }
 

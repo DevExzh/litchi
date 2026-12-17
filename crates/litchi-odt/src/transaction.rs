@@ -1849,6 +1849,15 @@ impl Edit {
     fn commit_changed(mut self) -> CoreResult<Commit> {
         ensure_editable_envelope(&self.source)?;
         let mut document = self.source.document()?;
+        // Structural operations can flatten a misidentified list or table
+        // before a later replacement has a chance to inspect its binding.
+        if self
+            .operations
+            .iter()
+            .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
+        {
+            crate::package::paragraph_text::check_source(document.transaction_content_xml())?;
+        }
         if let Some(body) = self.body.take() {
             if let Some(bytes) = crate::body::apply_body_edits(&document, *body)? {
                 document =
@@ -1900,9 +1909,10 @@ impl Edit {
                     .take_while(|op| is_document_operation(op))
                     .count();
                 let run = &run[..count];
-                if run
-                    .iter()
-                    .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
+                if operation_index != 0
+                    && run
+                        .iter()
+                        .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
                 {
                     crate::package::paragraph_text::check_source(
                         document.transaction_content_xml(),

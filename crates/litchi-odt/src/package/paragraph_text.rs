@@ -15,16 +15,17 @@ use quick_xml::{
     NsReader,
     events::{BytesStart, Event},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-/// The editable projection uses the lexical namespace resolver. Check the
-/// entire part, including subtrees the paragraph selector skips, before
-/// trusting its indices or writing UTF-8 under the producer's declaration.
+/// Check bindings at the elements that determine paragraph order. Other
+/// namespace declarations (including those on inline spans) are unrelated.
 pub(crate) fn check_source(source: &str) -> Result<()> {
-    let mut reader = quick_xml::Reader::from_str(source);
+    let mut reader = NsReader::from_str(source);
+    let decoder = reader.decoder();
     loop {
-        match reader.read_event().map_err(invalid_xml)? {
+        let (namespace, event) = reader.read_resolved_event().map_err(invalid_xml)?;
+        match event {
             Event::Decl(decl) => {
                 if let Some(encoding) = decl.encoding()
                     && !encoding
@@ -35,26 +36,28 @@ pub(crate) fn check_source(source: &str) -> Result<()> {
                 }
             },
             Event::Start(tag) | Event::Empty(tag) => {
-                for attr in tag.attributes().with_checks(false) {
-                    let attr = attr.map_err(|_| unsupported("invalid content.xml attribute"))?;
-                    if attr.key.as_namespace_binding().is_none() {
-                        continue;
-                    }
-                    if attr.value.contains(&b'&') {
-                        return Err(unsupported(
-                            "namespace references can change paragraph positions",
-                        ));
-                    }
-                    // The projection also recognizes these literal names.
-                    let expected = match attr.key.as_ref() {
-                        b"xmlns:text" => TEXT_NAMESPACE,
-                        b"xmlns:table" => crate::namespace::TABLENS.as_bytes(),
-                        b"xmlns:office" => OFFICE_NAMESPACE,
-                        _ => continue,
-                    };
-                    if attr.value.as_ref() != expected {
-                        return Err(unsupported("an ODT paragraph namespace prefix is rebound"));
-                    }
+                let (prefix, expected): (&[u8], &[u8]) = match tag.local_name().as_ref() {
+                    b"p" | b"numbered-paragraph" | b"list" | b"note-citation" => {
+                        (b"text", TEXT_NAMESPACE)
+                    },
+                    b"table" => (b"table", crate::namespace::TABLENS.as_bytes()),
+                    b"text" => (b"office", OFFICE_NAMESPACE),
+                    _ => continue,
+                };
+                // The editable projection uses lexical URIs and also recognizes
+                // literal qualified names. Neither may disagree with the XML.
+                if !is_bound(&namespace, expected)
+                    && (tag.name().prefix().is_some_and(|p| p.as_ref() == prefix)
+                        || crate::namespace::namespace_matches(
+                            &namespace,
+                            expected,
+                            decoder,
+                            "ODT paragraph",
+                        )?)
+                {
+                    return Err(unsupported(
+                        "a namespace binding makes paragraph selection ambiguous",
+                    ));
                 }
             },
             Event::Eof => return Ok(()),
@@ -65,48 +68,54 @@ pub(crate) fn check_source(source: &str) -> Result<()> {
 
 pub(crate) fn replace<'a>(
     document: &mut Document,
-    replacements: impl Iterator<Item = (usize, &'a str)>,
+    replacements: impl Iterator<Item = (usize, &'a str)> + Clone,
 ) -> Result<()> {
-    let mut pending = replacements.peekable();
+    let source = document.transaction_content_xml();
     let limit =
         usize::try_from(document.transaction_xml_limits().max_bytes()).unwrap_or(usize::MAX);
-    while pending.peek().is_some() {
-        let source = document.transaction_content_xml();
-        let mut cursor = Paragraphs::new(source);
-        let mut changes = BTreeMap::new();
-        let mut size = source.len();
-        // A replacement never changes paragraph order. Validate each request
-        // in staging order, retaining only the last write at each position.
-        while let Some(&(index, text)) = pending.peek() {
-            xml::check_characters(text, "paragraph text")?;
-            if text.contains('\r') {
-                return Err(unsupported("use line feeds for paragraph line breaks"));
-            }
-            let change = cursor.find(index, text, limit)?;
-            // The source proof for expanding a self-closing tag covers one
-            // opening token and requires every byte outside it to match.
-            if change.expand && !changes.is_empty() {
-                break;
-            }
-            pending.next();
-            let expand = change.expand;
-            let delta = change.replacement.len();
-            let removed = change.range.len();
-            if let Some(old) = changes.insert(index, change) {
+
+    // Replacing text cannot change paragraph order. Locate distinct sites in
+    // one forward walk, deferring lookup errors to the original request order.
+    let indices: BTreeSet<_> = replacements.clone().map(|(index, _)| index).collect();
+    let mut cursor = Paragraphs::new(source);
+    let mut sites: BTreeMap<_, _> = indices
+        .into_iter()
+        .map(|index| (index, cursor.find(index)))
+        .collect();
+
+    let mut size = source.len();
+    let mut changes = BTreeMap::<usize, (Site, Change)>::new();
+    for (index, text) in replacements {
+        xml::check_characters(text, "paragraph text")?;
+        if text.contains('\r') {
+            return Err(unsupported("use line feeds for paragraph line breaks"));
+        }
+        let (site, expanded) = match changes.remove(&index) {
+            Some((site, old)) => {
                 size = size - old.replacement.len() + old.range.len();
-            }
-            size = (size - removed)
-                .checked_add(delta)
-                .filter(|&n| n <= limit)
-                .ok_or_else(|| unsupported("replacement exceeds the content.xml byte limit"))?;
-            if expand {
-                break;
-            }
-        }
-        changes.retain(|_, edit| source[edit.range.clone()] != edit.replacement);
-        if !changes.is_empty() {
-            publish(document, changes.into_values(), size, limit)?;
-        }
+                (site, old.expand)
+            },
+            None => {
+                let site = sites
+                    .remove(&index)
+                    .ok_or_else(|| unsupported("missing paragraph site"))??;
+                (site, false)
+            },
+        };
+        let change = site.change(source, text, limit, expanded)?;
+        size = (size - change.range.len())
+            .checked_add(change.replacement.len())
+            .filter(|&n| n <= limit)
+            .ok_or_else(|| unsupported("replacement exceeds the content.xml byte limit"))?;
+        changes.insert(index, (site, change));
+    }
+    changes.retain(|_, (_, edit)| source[edit.range.clone()] != edit.replacement);
+    if !changes.is_empty() {
+        publish(
+            document,
+            changes.into_values().map(|(_, change)| change),
+            size,
+        )?;
     }
     Ok(())
 }
@@ -121,7 +130,6 @@ fn publish(
     document: &mut Document,
     changes: impl Iterator<Item = Change>,
     size: usize,
-    limit: usize,
 ) -> Result<()> {
     let package = document.transaction_package();
     let source = document.transaction_content_xml();
@@ -145,15 +153,8 @@ fn publish(
         offset = range.end;
         let proof = part.checked_range(range.clone(), &source.as_bytes()[range])?;
         if expand {
-            candidate.push_str(&source[offset..]);
-            offset = source.len();
-            publication = XmlSplicePublication::from_source_empty_expansion_candidate_with_limit(
-                part,
-                proof,
-                candidate.as_bytes().to_vec(),
-                limit,
-            )?;
-            break;
+            publication.expand_empty(proof, replacement.into_bytes())?;
+            continue;
         }
         let fragment = if replacement.is_empty() {
             AuthoredXmlFragment::deletion()
@@ -207,11 +208,7 @@ impl<'a> Paragraphs<'a> {
         }
     }
 
-    fn find(&mut self, index: usize, text: &str, limit: usize) -> Result<Change> {
-        // Continue at the preceding closing tag for ascending positions.
-        if index < self.count {
-            *self = Self::new(self.source);
-        }
+    fn find(&mut self, index: usize) -> Result<Site> {
         let source = self.source;
         let offsets = XmlOffsets::new(source);
         let reader = &mut self.reader;
@@ -253,51 +250,26 @@ impl<'a> Paragraphs<'a> {
                 "text:p" | "text:numbered-paragraph" if self.count != index => self.count += 1,
                 "text:p" if self.in_body && is_bound(&namespace, TEXT_NAMESPACE) => {
                     let end = offsets.position(reader.buffer_position())?;
-                    let opening = &source[start..end];
-                    let qualified = xml::tag_name(opening);
                     self.count += 1;
-                    let encoded = encode(qualified, text, limit)?;
-                    if empty {
-                        if text.is_empty() {
-                            return Ok(Change {
-                                range: start..end,
-                                replacement: opening.to_owned(),
-                                expand: false,
-                            });
-                        }
-                        let open = opening
-                            .strip_suffix("/>")
-                            .ok_or_else(|| unsupported("invalid empty paragraph"))?;
-                        return Ok(Change {
-                            range: start..end,
-                            replacement: format!("{open}>{encoded}</{qualified}>"),
-                            expand: true,
-                        });
-                    }
-                    let range = text_range(reader, offsets, end)?;
-                    if !encoded.contains('<') || encoded.starts_with('<') {
-                        return Ok(Change {
-                            range,
-                            replacement: encoded,
-                            expand: false,
-                        });
-                    }
-                    // A mixed fragment starting with character data and ending
-                    // with markup needs a balanced enclosing element for audit.
-                    let finish = offsets.position(reader.buffer_position())?;
-                    let replacement = splice(
-                        &source[start..finish],
-                        range.start - start,
-                        range.end - start,
-                        &encoded,
-                    )?;
-                    return Ok(Change {
-                        range: start..finish,
-                        replacement,
-                        expand: false,
+                    let run = if empty {
+                        None
+                    } else {
+                        // A refused host can still contain a requested note
+                        // or frame paragraph. Leave the cursor at the opening
+                        // on failure so that later sites remain addressable.
+                        let mut probe = reader.clone();
+                        let run = text_range(&mut probe, offsets, end)?;
+                        *reader = probe;
+                        Some(run)
+                    };
+                    return Ok(Site {
+                        paragraph: start..offsets.position(reader.buffer_position())?,
+                        opening_end: end,
+                        run,
                     });
                 },
                 "text:p" | "text:numbered-paragraph" => {
+                    self.count += 1;
                     return Err(unsupported(
                         "expected a text paragraph in the document body",
                     ));
@@ -305,6 +277,58 @@ impl<'a> Paragraphs<'a> {
                 _ => {},
             }
         }
+    }
+}
+
+struct Site {
+    paragraph: Range<usize>,
+    opening_end: usize,
+    run: Option<Range<usize>>,
+}
+
+impl Site {
+    fn change(&self, source: &str, text: &str, limit: usize, expanded: bool) -> Result<Change> {
+        let opening = &source[self.paragraph.start..self.opening_end];
+        let qualified = xml::tag_name(opening);
+        let encoded = encode(qualified, text, limit)?;
+        let Some(range) = &self.run else {
+            // Clearing a never-written empty element is an exact no-op.
+            if text.is_empty() && !expanded {
+                return Ok(Change {
+                    range: self.paragraph.clone(),
+                    replacement: opening.to_owned(),
+                    expand: false,
+                });
+            }
+            let open = opening
+                .strip_suffix("/>")
+                .ok_or_else(|| unsupported("invalid empty paragraph"))?;
+            return Ok(Change {
+                range: self.paragraph.clone(),
+                replacement: format!("{open}>{encoded}</{qualified}>"),
+                expand: true,
+            });
+        };
+        if !encoded.contains('<') || encoded.starts_with('<') {
+            return Ok(Change {
+                range: range.clone(),
+                replacement: encoded,
+                expand: false,
+            });
+        }
+        // A mixed fragment starting with character data needs a balanced
+        // enclosing element for the authored XML audit.
+        let replacement = splice(
+            &source[self.paragraph.clone()],
+            range.start - self.paragraph.start,
+            range.end - self.paragraph.start,
+            &encoded,
+        )?;
+        Ok(Change {
+            range: self.paragraph.clone(),
+            replacement,
+            expand: false,
+        })
     }
 }
 
