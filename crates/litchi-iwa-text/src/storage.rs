@@ -286,7 +286,8 @@ mod tests {
         assert!(std::ptr::eq(clone.runs(), storage.runs()));
         assert_eq!(clone.into_text(), "Shared 🌿");
         let ptr = storage.text().as_ptr();
-        assert_eq!(storage.into_text().as_ptr(), ptr);
+        let text = storage.into_text();
+        assert_eq!(text.as_ptr(), ptr);
     }
 
     #[test]
