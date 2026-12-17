@@ -51,13 +51,115 @@ pub(super) fn verify(before: &Field<'_>, after: &Field<'_>, edits: &[(Operand, S
         })
 }
 
+fn host_name(host: &str) -> bool {
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    host.len() <= 253
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|suffix| suffix.bytes().any(|b| b.is_ascii_alphabetic()))
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+// Restrict the spelling as well as the scheme. In particular, Writer
+// resolves relative paths and treats a file query as part of the name.
+fn absolute_address(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once(':') else {
+        return false;
+    };
+    let suffix = if scheme.eq_ignore_ascii_case("mailto") {
+        let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let Some((mailbox, host)) = address.split_once('@') else {
+            return false;
+        };
+        if mailbox.is_empty()
+            || mailbox.starts_with('.')
+            || mailbox.ends_with('.')
+            || mailbox.contains("..")
+            || !mailbox
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
+            || !host_name(host)
+        {
+            return false;
+        }
+        query
+    } else {
+        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+            return false;
+        }
+        let Some(rest) = rest.strip_prefix("//") else {
+            return false;
+        };
+        let (authority, suffix) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+        let host = match authority.split_once(':') {
+            Some((host, port))
+                if port.bytes().all(|b| b.is_ascii_digit())
+                    && port.parse::<u16>().is_ok_and(|p| p != 0) =>
+            {
+                host
+            },
+            Some(_) => return false,
+            None => authority,
+        };
+        if !host_name(host)
+            || suffix
+                .split('?')
+                .next()
+                .is_some_and(|path| path.split('/').any(|part| matches!(part, "." | "..")))
+        {
+            return false;
+        }
+        suffix
+    };
+    let mut chars = suffix.bytes();
+    while let Some(b) = chars.next() {
+        if b == b'%' {
+            let (Some(hi), Some(lo)) = (chars.next(), chars.next()) else {
+                return false;
+            };
+            let (Some(hi), Some(lo)) = (char::from(hi).to_digit(16), char::from(lo).to_digit(16))
+            else {
+                return false;
+            };
+            // Do not admit encoded control characters, path traversal
+            // segments, backslashes or quotes.
+            if !matches!(
+                hi * 16 + lo,
+                0x20 | 0x23..=0x26 | 0x2b | 0x2f | 0x3a | 0x3d | 0x3f | 0x40
+            ) {
+                return false;
+            }
+        } else if !b.is_ascii_alphanumeric() && !b"-._~:/?@!$&'()*+,;=".contains(&b) {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn validate(operand: Operand, value: &str) -> Result<(), Error> {
     if operand == Operand::Url && value.contains('#') {
         return Err(Error::unsupported_source(
             "use the RTF hyperlink anchor property for a URL fragment",
         ));
     }
-    if value.contains(['"', '\\'])
+    if operand == Operand::Url && !value.is_empty() && !absolute_address(value) {
+        return Err(Error::unsupported_source(
+            "use an absolute HTTP, HTTPS or mailto address for an RTF hyperlink",
+        ));
+    }
+    if (operand == Operand::Anchor && value.len() > 40)
+        || value.contains(['\u{fffe}', '\u{ffff}'])
+        || value.contains(['"', '\\'])
         || value.trim() != value
         || value.contains("  ")
         || value

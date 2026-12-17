@@ -262,14 +262,14 @@ fn flat_row_and_cell_splices_preserve_exact_height_mode_and_siblings() {
 #[test]
 fn link_edits_choose_one_of_two_identical_instructions() {
     use litchi_rtf::edit::HyperlinkPatch;
-    let field = r#"{\field{\*\fldinst HYPERLINK "old"}{\fldrslt{\b label}}}"#;
+    let field = r#"{\field{\*\fldinst HYPERLINK "https://old.example/x"}{\fldrslt{\b label}}}"#;
     let before = format!(r"{{\rtf1\ansi\pard one{field} two{field}\par}}");
     let package = Package::from_bytes(before.as_bytes()).unwrap();
     let mut edit = package.edit();
     edit.set_hyperlink(
         1,
         HyperlinkPatch {
-            url: Some("new"),
+            url: Some("https://new.example/x"),
             ..Default::default()
         },
     )
@@ -279,7 +279,7 @@ fn link_edits_choose_one_of_two_identical_instructions() {
     assert_eq!(
         bytes,
         format!(
-            r#"{{\rtf1\ansi\pard one{field} two{{\field{{\*\fldinst HYPERLINK "new"}}{{\fldrslt{{\b label}}}}}}\par}}"#
+            r#"{{\rtf1\ansi\pard one{field} two{{\field{{\*\fldinst HYPERLINK "https://new.example/x"}}{{\fldrslt{{\b label}}}}}}\par}}"#
         )
     );
 }
@@ -294,14 +294,14 @@ fn opaque_instruction_content_cannot_be_rewritten() {
         r"{\*\vendor\bin3 {}x}",
     ] {
         let before = format!(
-            r#"{{\rtf1\ansi\pard click{{\field{{\*\fldinst HYPERLINK "old"{extra}}}{{\fldrslt label}}}}\par}}"#
+            r#"{{\rtf1\ansi\pard click{{\field{{\*\fldinst HYPERLINK "https://old.example/x"{extra}}}{{\fldrslt label}}}}\par}}"#
         );
         let package = Package::from_bytes(before.as_bytes()).unwrap();
         let mut edit = package.edit();
         edit.set_hyperlink(
             0,
             HyperlinkPatch {
-                url: Some("new"),
+                url: Some("https://new.example/x"),
                 ..Default::default()
             },
         )
@@ -315,7 +315,7 @@ fn opaque_instruction_content_cannot_be_rewritten() {
 fn layout_and_field_changes_share_a_durable_mark_patch() {
     use litchi_rtf::edit::HyperlinkPatch;
     use litchi_rtf::table::TableCellVerticalAlignment;
-    let input = br#"{\rtf1\ansi\sectd\cols2\pard Start{\field{\*\fldinst HYPERLINK "old"}{\fldrslt label}}{\field{\*\fldinst DATE}{\fldrslt 7/7/07}}{\pict\pngblip\picw1\pich1 89504e470d0a1a0a0000000d49484452}end\par
+    let input = br#"{\rtf1\ansi\sectd\cols2\pard Start{\field{\*\fldinst HYPERLINK "https://old.example/x"}{\fldrslt label}}{\field{\*\fldinst DATE}{\fldrslt 7/7/07}}{\pict\pngblip\picw1\pich1 89504e470d0a1a0a0000000d49484452}end\par
 \trowd\cellx1440\cellx2880\pard\intbl One\cell Two\cell\row
 \pard Tail\par}"#;
     let file = Package::from_bytes(input).unwrap();

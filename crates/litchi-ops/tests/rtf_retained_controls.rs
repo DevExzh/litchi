@@ -23,7 +23,7 @@ const EDITS: &[(&str, &str, &str)] = &[
 
 fn source(codepage: u16, extra: &str) -> String {
     format!(
-        r#"{{\rtf1\ansi\ansicpg{codepage}\sectd\cols2\pard Start{extra}{{\field{{\*\fldinst HYPERLINK "old"}}{{\fldrslt{{\b label}}}}}}{{\field{{\*\fldinst DATE}}{{\fldrslt 7/7/07}}}}{{\pict\pngblip\picw20\pich10\picwgoal1440\pichgoal720 89504e470d0a1a0a0000000d49484452}}end\par
+        r#"{{\rtf1\ansi\ansicpg{codepage}\sectd\cols2\pard Start{extra}{{\field{{\*\fldinst HYPERLINK "https://old.example/x"}}{{\fldrslt{{\b label}}}}}}{{\field{{\*\fldinst DATE}}{{\fldrslt 7/7/07}}}}{{\pict\pngblip\picw20\pich10\picwgoal1440\pichgoal720 89504e470d0a1a0a0000000d49484452}}end\par
 \trowd\cellx1440\clvertalt\cellx2880\pard\intbl One\cell Two\cell\row
 \pard Tail\par}}"#
     )
@@ -158,14 +158,17 @@ fn ambiguous_fields_and_layouts_are_refused() {
 #[test]
 fn a_late_refusal_discards_earlier_edits() {
     let before = source(1252, "").replace(
-        r#"HYPERLINK "old""#,
-        r#"HYPERLINK "old"{\*\extra\bin3 {}x}"#,
+        r#"HYPERLINK "https://old.example/x""#,
+        r#"HYPERLINK "https://old.example/x"{\*\extra\bin3 {}x}"#,
     );
     let file = open_bytes(before.as_bytes().to_vec()).unwrap();
     let error = file
         .edit(|edit| {
             edit.set(ROW, Props::new().with(Key::wire("cantSplit"), true))?;
-            edit.set(LINK, Props::new().with(Key::wire("url"), "new"))
+            edit.set(
+                LINK,
+                Props::new().with(Key::wire("url"), "https://new.example/x"),
+            )
         })
         .unwrap_err();
     assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
@@ -226,7 +229,7 @@ fn hyperlink_switch_order_cannot_redirect_an_unrelated_edit() {
         r#"HYPERLINK \\t "_blank" "https://example.net/test""#,
         r#"HYPERLINK \\n "https://example.net/test""#,
     ] {
-        let input = source(1252, "").replace(r#"HYPERLINK "old""#, instruction);
+        let input = source(1252, "").replace(r#"HYPERLINK "https://old.example/x""#, instruction);
         let file = open_bytes(input.as_bytes().to_vec()).unwrap();
         for &(path, key, value) in EDITS.iter().filter(|(path, _, _)| *path == LINK) {
             let err = file
@@ -306,7 +309,7 @@ fn both_axes_refuse_competing_picture_geometry() {
 }
 
 fn assert_link_refused(instruction: &str, key: &'static str, value: &str) {
-    let input = source(1252, "").replace(r#"HYPERLINK "old""#, instruction);
+    let input = source(1252, "").replace(r#"HYPERLINK "https://old.example/x""#, instruction);
     let file = open_bytes(input.as_bytes().to_vec()).unwrap();
     let error = file
         .set(LINK, Props::new().with(Key::wire(key), value))
@@ -334,16 +337,16 @@ fn hyperlink_delimiters_must_be_literal_single_spaces() {
         assert_link_refused(&code, "tooltip", "New");
     }
     for code in [
-        r#"\uc1 HYPERLINK "old""#,
-        r#"HYPERLINK "old" \\o "Old"\uc2"#,
-        r#"HYPERLINK "old" \\o \uc0 "Old""#,
-        r#"HYPERLINK "old" \\O "Old""#,
-        r#"HYPERLINK "old" \\o "Old" \\l "Here""#,
-        r#"HYPERLINK "old" \\l "A\u945?""#,
+        r#"\uc1 HYPERLINK "https://old.example/x""#,
+        r#"HYPERLINK "https://old.example/x" \\o "Old"\uc2"#,
+        r#"HYPERLINK "https://old.example/x" \\o \uc0 "Old""#,
+        r#"HYPERLINK "https://old.example/x" \\O "Old""#,
+        r#"HYPERLINK "https://old.example/x" \\o "Old" \\l "Here""#,
+        r#"HYPERLINK "https://old.example/x" \\l "A\u945?""#,
         r#"HYPERLINK old"#,
         "HYPERLINK \"old\"\r\n",
     ] {
-        assert_link_refused(code, "url", "new");
+        assert_link_refused(code, "url", "https://new.example/x");
     }
 }
 
@@ -360,7 +363,7 @@ fn unsafe_operand_values_and_embedded_fragments_are_refused() {
             r#"one"two"#,
             r"one\two",
         ] {
-            assert_link_refused(r#"HYPERLINK "old""#, key, value);
+            assert_link_refused(r#"HYPERLINK "https://old.example/x""#, key, value);
         }
     }
     for suffix in ["", r#" \\l "Mark""#, r#" \\o "Keep""#] {
@@ -370,10 +373,18 @@ fn unsafe_operand_values_and_embedded_fragments_are_refused() {
     }
     assert_link_refused(r#"HYPERLINK "https://old.example/#Part""#, "tooltip", "New");
     for (key, value) in [("anchor", "mark"), ("tgtFrame", "side")] {
-        assert_link_refused(r#"HYPERLINK "old" \\o "Keep""#, key, value);
+        assert_link_refused(
+            r#"HYPERLINK "https://old.example/x" \\o "Keep""#,
+            key,
+            value,
+        );
     }
     for suffix in [r#" \\l "Mark""#, r#" \\t "Side""#] {
-        assert_link_refused(&format!(r#"HYPERLINK "old"{suffix}"#), "tooltip", "New");
+        assert_link_refused(
+            &format!(r#"HYPERLINK "https://old.example/x"{suffix}"#),
+            "tooltip",
+            "New",
+        );
     }
 }
 
@@ -387,11 +398,16 @@ fn changing_a_single_operand_preserves_the_other_quoted_operands() {
             "Frame",
             "_blank",
         ),
-        (r#" \\o "Keep""#, "url", "old", "https://new.example/x"),
+        (
+            r#" \\o "Keep""#,
+            "url",
+            "https://old.example/x",
+            "https://new.example/x",
+        ),
         (r#" \\o "Keep""#, "tooltip", "Keep", "First page"),
     ] {
-        let code = format!(r#"HYPERLINK "old"{suffix}"#);
-        let input = source(1252, "").replace(r#"HYPERLINK "old""#, &code);
+        let code = format!(r#"HYPERLINK "https://old.example/x"{suffix}"#);
+        let input = source(1252, "").replace(r#"HYPERLINK "https://old.example/x""#, &code);
         let edited = open_bytes(input.as_bytes().to_vec())
             .unwrap()
             .set(LINK, Props::new().with(Key::wire(key), new))
@@ -404,12 +420,17 @@ fn changing_a_single_operand_preserves_the_other_quoted_operands() {
 
 #[test]
 fn duplicate_anchor_switches_have_no_projected_hyperlink() {
-    let input =
-        source(1252, "").replace(r#"HYPERLINK "old""#, r#"HYPERLINK "old" \\l "A" \\l "B""#);
+    let input = source(1252, "").replace(
+        r#"HYPERLINK "https://old.example/x""#,
+        r#"HYPERLINK "https://old.example/x" \\l "A" \\l "B""#,
+    );
     let file = open_bytes(input.as_bytes().to_vec()).unwrap();
     assert!(file.get(LINK).is_err());
     let error = file
-        .set(LINK, Props::new().with(Key::wire("url"), "new"))
+        .set(
+            LINK,
+            Props::new().with(Key::wire("url"), "https://new.example/x"),
+        )
         .unwrap_err();
     assert_eq!(error.code(), litchi_ops::Code::PathNotFound);
     assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
@@ -419,7 +440,12 @@ fn duplicate_anchor_switches_have_no_projected_hyperlink() {
 fn new_setters_do_not_cross_ambiguous_field_ordinals() {
     let template = r#"{\rtf1\ansi\pard A{\field{\*\fldinst @}{\fldrslt left}}B{\field{\*\fldinst HYPERLINK "right"}{\fldrslt right}}\par}"#;
     for (code, path, key, value) in [
-        (r#"HYPERLINK "old" \\l "A" \\l "B""#, LINK, "tooltip", "new"),
+        (
+            r#"HYPERLINK "https://old.example/x" \\l "A" \\l "B""#,
+            LINK,
+            "tooltip",
+            "new",
+        ),
         (
             r"FORMTEXT {\*\formfield{\fftype0{\*\ffname Other}}}",
             "/field[1]",
@@ -546,4 +572,55 @@ fn lock_refuses_recalculated_fields_and_ambiguous_caches() {
             assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
         }
     }
+}
+
+#[test]
+fn hyperlink_urls_are_absolute_web_or_mail_addresses() {
+    for target in [
+        "file:///docs/page.rtf?download=1",
+        "file:///docs/page.rtf%3Fdownload=1",
+        "file:///docs/page.rtf",
+        "page.rtf?download=1",
+        "page.rtf%3Fdownload=1",
+        "//host.example/a",
+        "../page",
+        "ftp://example.org/file",
+        "http:relative",
+        "https:///no-host",
+        "http://:88/x",
+        "https://host.example:65536/a",
+        "https://example.org/a/../b",
+        "https://example.org/%0d",
+        "https://example.org/%",
+        "mailto:",
+        "mailto:invalid",
+    ] {
+        assert_link_refused(r#"HYPERLINK "https://safe.example/x""#, "url", target);
+        assert_link_refused(&format!(r#"HYPERLINK "{target}""#), "tooltip", "New");
+    }
+    for target in [
+        "http://example.org/a",
+        "https://safe.example/base/page.rtf?download=1",
+        "https://safe.example/base/page.rtf%3Fdownload=1",
+        "mailto:fred@example.org?subject=One%20Two",
+    ] {
+        let file = open_bytes(source(1252, "").into_bytes()).unwrap();
+        let changed = file
+            .set(LINK, Props::new().with(Key::wire("url"), target))
+            .unwrap();
+        check(
+            &open_bytes(changed.to_bytes().unwrap()).unwrap(),
+            LINK,
+            "url",
+            target,
+        );
+    }
+    for value in ["tip\u{fffe}", "tip\u{ffff}"] {
+        assert_link_refused(r#"HYPERLINK "https://safe.example/x""#, "tooltip", value);
+    }
+    assert_link_refused(
+        r#"HYPERLINK "https://safe.example/x""#,
+        "anchor",
+        &"A".repeat(41),
+    );
 }

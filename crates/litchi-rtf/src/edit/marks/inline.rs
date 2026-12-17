@@ -197,9 +197,9 @@ pub(super) fn verify_pictures(source: &Package, candidate: &Package, marks: &[Ma
 /// An empty argument removes that operand. At least one target must remain.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyperlinkPatch<'a> {
-    /// External address.
+    /// Absolute HTTP, HTTPS or mailto address without a fragment.
     pub url: Option<&'a str>,
-    /// Bookmark in the target document.
+    /// Bookmark in the target document, up to 40 ASCII characters.
     pub anchor: Option<&'a str>,
     /// Screen tip.
     pub tooltip: Option<&'a str>,
