@@ -675,3 +675,52 @@ fn empty_expansions_share_one_publication_and_keep_source_attributes() {
         .unwrap();
     assert!(rebuild_package_with_xml_splices(&source, vec![invalid], 2 * 1024 * 1024).is_err());
 }
+
+#[test]
+fn boundary_insertions_surround_expansions_and_replacements_in_either_staging_order() {
+    let source =
+        OwnedPackage::from_bytes(raw_package_with_content("boundaries", b"<doc><p/></doc>"))
+            .unwrap();
+    let part = XmlSourcePart::load(&source, "content.xml").unwrap();
+    let start = b"<doc>".len();
+    let end = start + b"<p/>".len();
+    let insert = |publication: &mut XmlSplicePublication, at, markup: &[u8]| {
+        publication.replace(
+            part.checked_range(at..at, b"").unwrap(),
+            AuthoredXmlFragment::markup(markup.to_vec()).unwrap(),
+        )
+    };
+
+    for expand in [false, true] {
+        for insert_first in [false, true] {
+            let mut publication = XmlSplicePublication::new(part.clone());
+            if insert_first {
+                insert(&mut publication, start, b"<before/>").unwrap();
+                insert(&mut publication, end, b"<after/>").unwrap();
+            }
+            let proof = part.checked_range(start..end, b"<p/>").unwrap();
+            let bytes = b"<p>changed</p>".to_vec();
+            if expand {
+                publication.expand_empty(proof, bytes).unwrap();
+            } else {
+                publication
+                    .replace(proof, AuthoredXmlFragment::markup(bytes).unwrap())
+                    .unwrap();
+            }
+            if !insert_first {
+                insert(&mut publication, start, b"<before/>").unwrap();
+                insert(&mut publication, end, b"<after/>").unwrap();
+            }
+            assert!(insert(&mut publication, start, b"<duplicate/>").is_err());
+            assert!(insert(&mut publication, start + 1, b"<inside/>").is_err());
+            let bytes =
+                rebuild_package_with_xml_splices(&source, vec![publication], 2 * 1024 * 1024)
+                    .unwrap();
+            let rebuilt = OwnedPackage::from_bytes(bytes).unwrap();
+            assert_eq!(
+                rebuilt.get_file("content.xml").unwrap(),
+                b"<doc><before/><p>changed</p><after/></doc>"
+            );
+        }
+    }
+}

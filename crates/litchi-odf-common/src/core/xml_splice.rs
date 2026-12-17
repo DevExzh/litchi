@@ -436,6 +436,11 @@ impl XmlSplicePublication {
 
     /// Stage one checked replacement.
     ///
+    /// An insertion at a replaced range's start goes before the replacement.
+    /// An insertion at its end goes after it. This also applies to
+    /// [`Self::expand_empty`], regardless of staging order. Two insertions at
+    /// the same offset conflict, as does an insertion inside a replaced range.
+    ///
     /// # Errors
     ///
     /// Returns an error when the proof came from another package or part, its
@@ -493,10 +498,13 @@ impl XmlSplicePublication {
             }
             return Ok((self.source.path, candidate, self.source.media_type));
         }
-        self.edits.sort_by_key(|edit| edit.range.start);
+        // An insertion consumes no source bytes. At a shared start it must
+        // precede the edit that advances the cursor past that position.
+        self.edits
+            .sort_by_key(|edit| (edit.range.start, edit.range.end));
         let removed = self.edits.iter().try_fold(0usize, |total, edit| {
             total
-                .checked_add(edit.range.end - edit.range.start)
+                .checked_add(edit.range.len())
                 .ok_or_else(|| Error::InvalidFormat("XML splice size overflow".to_string()))
         })?;
         let added = self.edits.iter().try_fold(0usize, |total, edit| {
@@ -520,11 +528,21 @@ impl XmlSplicePublication {
         })?;
         let mut cursor = 0usize;
         for edit in self.edits {
-            output.extend_from_slice(&self.source.bytes[cursor..edit.range.start]);
+            let unchanged = self
+                .source
+                .bytes
+                .get(cursor..edit.range.start)
+                .ok_or_else(|| invalid_error("invalid XML splice order or bounds"))?;
+            output.extend_from_slice(unchanged);
             output.extend_from_slice(&edit.fragment.bytes);
             cursor = edit.range.end;
         }
-        output.extend_from_slice(&self.source.bytes[cursor..]);
+        let tail = self
+            .source
+            .bytes
+            .get(cursor..)
+            .ok_or_else(|| invalid_error("invalid XML splice end"))?;
+        output.extend_from_slice(tail);
         if self.has_expansions {
             verify_source_document(&output, self.source.path())?;
         } else {
@@ -1289,4 +1307,90 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
 
 fn invalid_error(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
+
+    #[test]
+    fn random_splices_match_a_model_of_elements_and_gaps() -> Result<()> {
+        const N: usize = 16;
+        const ELEMENT: &str = "<p/>";
+        let xml = format!("<doc>{}</doc>", ELEMENT.repeat(N));
+        let part = XmlSourcePart {
+            archive: Arc::default(),
+            bytes: Arc::new(xml.into_bytes()),
+            media_type: "text/xml".into(),
+            path: "content.xml".into(),
+        };
+        let offset = |i: usize| "<doc>".len() + i * ELEMENT.len();
+        let mut rng = StdRng::seed_from_u64(0x5eed);
+
+        for _ in 0..256 {
+            let mut publication = XmlSplicePublication::new(part.clone());
+            // Model each element and each gap independently of the order in
+            // which the publication will sort the edits. A covered interior
+            // has neither an element nor an available gap.
+            let mut elements = [Some(ELEMENT); N];
+            let mut gaps = [""; N + 1];
+            for _ in 0..48 {
+                let start = rng.random_range(0..=N);
+                let end = (start + rng.random_range(0..=3)).min(N);
+                let range = offset(start)..offset(end);
+                let proof = part.checked_range(range.clone(), &part.bytes()[range])?;
+                let allowed = if start == end {
+                    gaps[start].is_empty() && (start == N || elements[start].is_some())
+                } else {
+                    elements[start..end].iter().all(|e| *e == Some(ELEMENT))
+                        && gaps[start + 1..end].iter().all(|gap| gap.is_empty())
+                };
+                let (value, result) = if start == end {
+                    let value = "<insert/>";
+                    (
+                        value,
+                        publication.replace(proof, AuthoredXmlFragment::markup(value.as_bytes())?),
+                    )
+                } else if end == start + 1 && rng.random() {
+                    let value = "<p>expanded</p>";
+                    (
+                        value,
+                        publication.expand_empty(proof, value.as_bytes().to_vec()),
+                    )
+                } else if rng.random() {
+                    (
+                        "",
+                        publication.replace(proof, AuthoredXmlFragment::deletion()),
+                    )
+                } else {
+                    let value = "<replacement/>";
+                    (
+                        value,
+                        publication.replace(proof, AuthoredXmlFragment::markup(value.as_bytes())?),
+                    )
+                };
+                assert_eq!(result.is_ok(), allowed, "{start}..{end}: {result:?}");
+                if !allowed {
+                    continue;
+                }
+                if start == end {
+                    gaps[start] = value;
+                } else {
+                    elements[start..end].fill(None);
+                    elements[start] = Some(value);
+                }
+            }
+            let mut expected = String::from("<doc>");
+            for (i, element) in elements.iter().enumerate() {
+                expected.push_str(gaps[i]);
+                expected.push_str(element.unwrap_or_default());
+            }
+            expected.push_str(gaps[N]);
+            expected.push_str("</doc>");
+            let (_, bytes, _) = publication.assemble()?;
+            assert_eq!(bytes, expected.as_bytes());
+        }
+        Ok(())
+    }
 }
