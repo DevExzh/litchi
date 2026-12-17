@@ -1,0 +1,463 @@
+//! Write the nonvisual identity, transform and outline of a slide drawing.
+
+use litchi_core::Position;
+use litchi_pptx::opened::{
+    DrawingFormat, ShapePropertiesReplacement, TextAssignment, TextProperties, TextTarget,
+};
+
+use super::node::Item;
+use super::spec::{DrawingKey, Kind};
+use super::structure::{bound, error};
+use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
+use super::{Nav, Pptx};
+use crate::node::spec::PropSpec;
+use crate::path::navigate::ElementKind as _;
+use crate::registry::{Access, Constraint, Entry, Operation};
+use crate::target::TargetArg;
+use crate::transaction::{LimitKind, SemanticLimits};
+use crate::value::Scalar;
+use crate::{Code, Props, Result};
+
+#[derive(Clone, Copy)]
+enum Field {
+    Name,
+    Alt,
+    Axis(usize),
+    Drawing(DrawingKey),
+}
+
+const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
+    use super::spec::const_eq as eq;
+    let key = spec.name;
+    let bounds = matches!(
+        kind,
+        Kind::Group
+            | Kind::Connector
+            | Kind::Ole
+            | Kind::SmartArt
+            | Kind::Table
+            | Kind::Audio
+            | Kind::Video
+            | Kind::Media
+    );
+    // A table's size is the sum of its grid columns and row heights, and a
+    // diagram's size comes from its cached drawing; PowerPoint recomputes the
+    // frame extent from those, so only their position is editable here.
+    let sized = bounds && !matches!(kind, Kind::Table | Kind::SmartArt);
+    let field = if eq(key, "name") && !matches!(kind, Kind::Table | Kind::Picture) {
+        Field::Name
+    } else if eq(key, "alt") && !matches!(kind, Kind::Picture) {
+        Field::Alt
+    } else if bounds && eq(key, "x") {
+        Field::Axis(0)
+    } else if bounds && eq(key, "y") {
+        Field::Axis(1)
+    } else if sized && eq(key, "width") {
+        Field::Axis(2)
+    } else if sized && eq(key, "height") {
+        Field::Axis(3)
+    } else if matches!(kind, Kind::Group | Kind::Connector) && eq(key, "rotation") {
+        Field::Drawing(DrawingKey::Rotation)
+    } else if matches!(kind, Kind::Group | Kind::Connector) && eq(key, "flipH") {
+        Field::Drawing(DrawingKey::FlipH)
+    } else if matches!(kind, Kind::Group | Kind::Connector) && eq(key, "flipV") {
+        Field::Drawing(DrawingKey::FlipV)
+    } else if matches!(kind, Kind::Connector) {
+        Field::Drawing(if eq(key, "color") {
+            DrawingKey::Line
+        } else if eq(key, "lineWidth") {
+            DrawingKey::LineWidth
+        } else if eq(key, "lineDash") {
+            DrawingKey::LineDash
+        } else if eq(key, "lineJoin") {
+            DrawingKey::LineJoin
+        } else if eq(key, "miterLimit") {
+            DrawingKey::MiterLimit
+        } else if eq(key, "headEnd") {
+            DrawingKey::HeadEnd
+        } else if eq(key, "tailEnd") {
+            DrawingKey::TailEnd
+        } else {
+            return None;
+        })
+    } else {
+        return None;
+    };
+    Some(Entry {
+        spec,
+        access: if spec.access.add {
+            Access::SetAndAdd(field)
+        } else {
+            Access::Set(field)
+        },
+        constraint: match field {
+            Field::Name => Constraint::NotEmpty,
+            Field::Drawing(key) => super::spec::drawing_constraint(key),
+            Field::Axis(_) => super::spec::bounds_constraint(
+                key,
+                if matches!(kind, Kind::Connector) {
+                    0
+                } else {
+                    1
+                },
+            ),
+            _ => Constraint::None,
+        },
+        clear: matches!(field, Field::Alt),
+    })
+}
+
+pub(super) const TARGET_BYTES: usize = size_of::<(usize, Position, Option<(i64, i64, i64, i64)>)>();
+pub(super) fn owns(kind: Kind, name: &str) -> bool {
+    matches!(
+        kind,
+        Kind::Shape
+            | Kind::Placeholder
+            | Kind::Group
+            | Kind::Connector
+            | Kind::Table
+            | Kind::SmartArt
+            | Kind::Ole
+            | Kind::Chart
+            | Kind::Video
+            | Kind::Audio
+            | Kind::Media
+    ) && kind
+        .spec()
+        .prop(name)
+        .is_some_and(|(_, p)| entry(kind, *p).is_some())
+}
+
+pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -> [PropSpec; N] {
+    let mut result = [props[0]; N];
+    let mut i = 0;
+    while i < N {
+        result[i] = match entry(kind, props[i]) {
+            Some(e) => e.readable(),
+            None => props[i],
+        };
+        i += 1;
+    }
+    result
+}
+
+impl Pptx {
+    pub(super) fn try_set_frame(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        total: &SemanticLimits,
+        request: &super::write::request::Request,
+    ) -> Result<Option<Commit>> {
+        let limits = &request.limits(super::write::request::Owner::Frame, total);
+        let canonical = |name: &str| Kind::VOCABULARY.canonical(name).and_then(Kind::from_name);
+        let kind = if let Some(path) = target.path() {
+            path.path()
+                .steps()
+                .last()
+                .and_then(|step| canonical(step.name()))
+        } else if let Some(query) = target.query().and_then(|q| q.query()) {
+            let mut kinds = query
+                .alternatives()
+                .iter()
+                .map(|alt| alt.subject().element().name().and_then(canonical));
+            let first = kinds.next().flatten();
+            first.filter(|k| kinds.all(|other| other == Some(*k)))
+        } else {
+            None
+        };
+        let Some(kind) = kind else {
+            return Ok(None);
+        };
+        if !matches!(
+            kind,
+            Kind::Shape
+                | Kind::Placeholder
+                | Kind::Group
+                | Kind::Connector
+                | Kind::Table
+                | Kind::SmartArt
+                | Kind::Ole
+                | Kind::Chart
+                | Kind::Video
+                | Kind::Audio
+                | Kind::Media
+        ) {
+            return Ok(None);
+        }
+        if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Chart)
+            && !props.iter().any(|(key, _)| {
+                key.as_str().eq_ignore_ascii_case("name")
+                    || key.as_str().eq_ignore_ascii_case("alt")
+            })
+        {
+            return Ok(None);
+        }
+        let table = kind.spec().props;
+        let mut name = None;
+        let mut alt = None;
+        let mut axes = [None; 4];
+        let mut drawing = DrawingFormat::default();
+        let mut rest = Props::new();
+        let mut seen = 0_u128;
+        for (key, value) in props.iter() {
+            let Some((index, field)) = table
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.name.eq_ignore_ascii_case(key.as_str()))
+                .and_then(|(i, p)| entry(kind, *p).map(|field| (i, field)))
+            else {
+                rest.push(key.reborrow(), value.reborrow());
+                continue;
+            };
+            let bit = 1_u128
+                .checked_shl(index as u32)
+                .ok_or_else(|| error(Code::InternalError, "too many frame properties"))?;
+            if seen & bit != 0 {
+                return Err(
+                    error(Code::InvalidValue, "a frame property was assigned twice")
+                        .with_property_wire(field.spec.name),
+                );
+            }
+            seen |= bit;
+            field.prepare(Operation::Set, value, |field, v| {
+                match (field, v) {
+                    (Field::Name | Field::Alt, Some(Scalar::Text(v))) => {
+                        super::write::validate_text(v)?;
+                        if v.len() > 65_536 {
+                            return Err(error(
+                                Code::InvalidValue,
+                                "drawing name or description exceeds 64 KiB",
+                            ));
+                        }
+                        bound(LimitKind::StagedBytes, v.len(), limits.max_staged_bytes())?;
+                        if matches!(field, Field::Name) {
+                            name = Some(v.to_owned());
+                        } else {
+                            alt = Some(Some(v.to_owned()));
+                        }
+                    },
+                    (Field::Alt, None) => alt = Some(None),
+                    (Field::Axis(i), Some(Scalar::Length(v))) => axes[i] = Some(v.emu()),
+                    (Field::Drawing(k), v) => k.stage(&mut drawing, v)?,
+                    _ => return Err(error(Code::InvalidValue, "invalid drawing property")),
+                }
+                Ok(())
+            })?;
+        }
+        if seen == 0 {
+            return Ok(None);
+        }
+        // The generic shape writer accepts names, coordinates and text
+        // color before checking the drawing kind. Preserve the distinction
+        // between an unavailable frame operation and an unsupported key.
+        let frame_only = matches!(
+            kind,
+            Kind::Group | Kind::Connector | Kind::Ole | Kind::Media | Kind::Audio | Kind::Video
+        );
+        let shape_operation = frame_only
+            && (name.is_some()
+                || axes.iter().any(Option::is_some)
+                || (kind == Kind::Connector && drawing.line_fill.is_some()));
+        let unavailable = |e: litchi_pptx::Error| {
+            if shape_operation
+                && e.refusal().is_some_and(|reason| {
+                    reason.kind() == litchi_core::edit::RefusalKind::UnsupportedProperty
+                })
+            {
+                error(
+                    Code::UnsupportedCapability,
+                    "the drawing does not have an unambiguous frame for this operation",
+                )
+            } else {
+                crate::Error::from(e)
+            }
+        };
+
+        let mut targets = Vec::new();
+        let mut selected = std::collections::HashSet::new();
+        let independent_transforms = matches!(kind, Kind::Group)
+            && (axes.iter().any(Option::is_some)
+                || drawing.rotation.is_some()
+                || drawing.flip_h.is_some()
+                || drawing.flip_v.is_some());
+        let mut ancestors = std::collections::HashSet::new();
+        let geometry = |handle: &litchi_pptx::shape::owned::Handle| {
+            let b = handle.view().bounds().ok_or_else(|| {
+                error(Code::UnsupportedCapability, "the frame has no local bounds")
+            })?;
+            super::node::local_geometry(handle, (b.x(), b.y(), b.width(), b.height()), &axes)
+        };
+        let mut collect = |node: super::Node<'_>| -> Result<()> {
+            let Item::Tree(tree) = node.item() else {
+                return Err(error(
+                    Code::UnsupportedCapability,
+                    "this target has no editable drawing frame",
+                ));
+            };
+            let slide = tree.container.slide().ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "frame editing requires a slide drawing",
+                )
+            })? as usize;
+            let shape = tree.handle.position();
+            let local = axes
+                .iter()
+                .any(Option::is_some)
+                .then(|| geometry(&tree.handle))
+                .transpose()?;
+            if selected.insert((slide, shape.get())) {
+                if independent_transforms {
+                    if ancestors.contains(&(slide, shape.get())) {
+                        return Err(error(
+                            Code::InvalidValue,
+                            "a selection cannot transform both a group and its ancestor",
+                        ));
+                    }
+                    let mut parent = tree.handle.parent();
+                    while let Some(group) = parent {
+                        let identity = (slide, group.position().get());
+                        if selected.contains(&identity) {
+                            return Err(error(
+                                Code::InvalidValue,
+                                "a selection cannot transform both a group and its ancestor",
+                            ));
+                        }
+                        if !ancestors.insert(identity) {
+                            break;
+                        }
+                        parent = group.parent();
+                    }
+                }
+                let count = targets.len() + 1;
+                bound(
+                    LimitKind::ExpandedTargets,
+                    count,
+                    limits.max_expanded_targets(),
+                )?;
+                let charge = TARGET_BYTES
+                    + name.as_ref().map_or(0, String::len)
+                    + alt.as_ref().and_then(Option::as_ref).map_or(0, String::len);
+                bound(
+                    LimitKind::StagedBytes,
+                    count.saturating_mul(charge),
+                    limits.max_staged_bytes(),
+                )?;
+                targets.push((slide, shape, local));
+            }
+            Ok(())
+        };
+        let unreadable = |err: crate::Error| {
+            // A duplicate nonvisual record can stop the scene reader
+            // before there is a handle for the guarded lookup.
+            if (frame_only || matches!(kind, Kind::Shape | Kind::Placeholder))
+                && !shape_operation
+                && (name.is_some() || alt.is_some())
+                && matches!(
+                    std::error::Error::source(&err)
+                        .and_then(|e| e.downcast_ref::<litchi_pptx::Error>()),
+                    Some(litchi_pptx::Error::Invalid(_))
+                )
+            {
+                error(
+                    Code::UnsupportedProperty,
+                    "this property has no readable drawing owner",
+                )
+            } else {
+                err
+            }
+        };
+        let nav = Nav::new(self);
+        if let Some(path) = target.path() {
+            let target = crate::path::resolve::get(&nav, path).map_err(unreadable)?;
+            collect(target)?;
+        } else if let Some(query) = target.query() {
+            let walk = crate::query::run(nav, query).map_err(unreadable)?;
+            if !walk.plan().diagnostics().is_empty() {
+                return Err(error(
+                    Code::InvalidSelector,
+                    "mutation selector contains an unsupported predicate",
+                ));
+            }
+            for node in walk {
+                collect(node.map_err(unreadable)?)?;
+            }
+        }
+        if targets.is_empty() {
+            return Err(error(
+                Code::ZeroMatches,
+                "mutation selector matched no drawing",
+            ));
+        }
+        let first = if rest.is_empty() {
+            None
+        } else {
+            Some(self.set_admitted(target.clone(), rest, total, request)?)
+        };
+        let file = first.as_ref().map_or(self, |c| &c.after);
+        let source = file.editable_owner_for_write()?;
+        let base = super::smartart::eager(&source, file.0.ooxml_limits)?;
+        let limits = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(first.as_ref().map_or(0, Commit::snapshot_bytes)),
+        );
+        let mut native =
+            base.edit_with_options(opened_edit_options(native_snapshot_budget(&limits)))?;
+        let count = targets.len();
+        for (slide, shape, local) in targets {
+            if let Some(name) = &name {
+                native
+                    .set_shape_name(slide, shape.get(), name)
+                    .map_err(unavailable)?;
+            }
+            if let Some(alt) = &alt {
+                native.set_shape_description(slide, shape.get(), alt.as_deref())?;
+            }
+            if let Some(mut local) = local {
+                if first.is_some() {
+                    let scene = file.slide_scene(slide)?.ok_or_else(|| {
+                        error(Code::InternalError, "the selected slide is missing")
+                    })?;
+                    let handle = scene
+                        .shape(shape)
+                        .map_err(|e| crate::Error::new(Code::InternalError, e.to_string()))?
+                        .ok_or_else(|| {
+                            error(Code::InternalError, "the selected shape is missing")
+                        })?;
+                    local = geometry(&handle)?;
+                }
+                native
+                    .set_shape_properties(
+                        slide,
+                        &[ShapePropertiesReplacement::new(shape).with_bounds(local)],
+                    )
+                    .map_err(unavailable)?;
+            }
+            if drawing != DrawingFormat::default() {
+                native
+                    .set_text_properties(
+                        Position::new(slide),
+                        &[TextAssignment::new(
+                            TextTarget::Shape { shape },
+                            TextProperties::default().with_drawing_format(drawing),
+                        )],
+                    )
+                    .map_err(unavailable)?;
+            }
+        }
+        let mut next = file.commit_native(source, native)?;
+        next.operations = count;
+        Ok(Some(match first {
+            None => next,
+            Some(first) => Commit::new(
+                next.after,
+                first.source,
+                next.target,
+                Proof::Combined(vec![first.proof, next.proof].into_boxed_slice()),
+                first.operations.saturating_add(next.operations),
+            ),
+        }))
+    }
+}

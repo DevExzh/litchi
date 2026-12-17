@@ -15,7 +15,7 @@ use litchi_drawingml::color::{
 use litchi_drawingml::text::body::{
     Body, Paragraph, ParagraphProperties, Run, RunKind, RunProperties, Spacing,
 };
-use litchi_drawingml::text::{Alignment, Caps, Strike, Underline};
+use litchi_drawingml::text::{Alignment, Strike, Underline};
 use litchi_pptx::shape::owned::Handle as ShapeHandle;
 use litchi_pptx::table::{Properties as TableProperties, Table};
 
@@ -115,7 +115,43 @@ pub(crate) fn cell_value(
         properties.margins[index].map(|emu| Value::Length(crate::value::Length::from_emu(emu)))
     };
     match key {
-        CellKey::Colspan | CellKey::Rowspan | CellKey::Hmerge | CellKey::Vmerge => None,
+        CellKey::TextDirection => {
+            let direction = properties.direction?;
+            Some(Value::Token(match direction {
+                litchi_drawingml::text::Direction::Horizontal => "horizontal",
+                litchi_drawingml::text::Direction::Vertical => "vertical90",
+                litchi_drawingml::text::Direction::Vertical270 => "vertical270",
+                litchi_drawingml::text::Direction::WordArtVertical => "stacked",
+                _ => direction.token(),
+            }))
+        },
+        CellKey::BorderAll => {
+            let first = properties.borders[0]?;
+            properties.borders[..4]
+                .iter()
+                .all(|b| *b == Some(first))
+                .then_some(())?;
+            super::borders::display(first).map(|s| Value::Text(Cow::Owned(s)))
+        },
+        CellKey::BorderLeft
+        | CellKey::BorderRight
+        | CellKey::BorderTop
+        | CellKey::BorderBottom
+        | CellKey::BorderDown
+        | CellKey::BorderUp => super::borders::display(
+            properties.borders[key as usize - CellKey::BorderLeft as usize]?,
+        )
+        .map(|s| Value::Text(Cow::Owned(s))),
+        CellKey::Baseline => None,
+        CellKey::Colspan
+        | CellKey::Rowspan
+        | CellKey::Hmerge
+        | CellKey::Vmerge
+        | CellKey::Direction
+        | CellKey::Wrap
+        | CellKey::LineSpacing
+        | CellKey::SpaceBefore
+        | CellKey::SpaceAfter => None,
         CellKey::Fill => match properties.fill? {
             CellFill::Rgb(rgb) => Some(Value::Color(Color::rgb(rgb.0[0], rgb.0[1], rgb.0[2]))),
             CellFill::Scheme(scheme) => Some(Value::Color(Color::scheme(scheme_of(scheme)))),
@@ -151,19 +187,44 @@ pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
 // Shape-level text facts
 // ---------------------------------------------------------------------------
 
-/// What a shape's text says at shape level (`ShapeToNode`): the first text
-/// run's character properties, unless the runs disagree on size, colour,
-/// bold or italic; the first paragraph's mark properties when it has no
-/// run; and the first paragraph's properties.
+/// Display the first text run and first paragraph using the established
+/// PowerPoint projection. This is independent of the wider set of fields,
+/// breaks and paragraph marks targeted by a formatting write.
 pub(crate) struct Facts<'a> {
+    paragraphs: &'a [Paragraph],
     first: Option<&'a RunProperties>,
-    /// The first paragraph's `a:endParaRPr`, for a shape without runs.
-    end: Option<&'a RunProperties>,
     mixed_size: bool,
     mixed_color: bool,
     mixed_bold: bool,
     mixed_italic: bool,
-    paragraph: Option<&'a ParagraphProperties>,
+}
+
+/// A broadcast edits every run, break and field. A paragraph without any
+/// runs targets its paragraph mark, even if the edit would create that mark.
+pub(super) fn character_targets(
+    paragraph: &Paragraph,
+) -> impl Iterator<Item = Option<&RunProperties>> {
+    let mark = paragraph
+        .runs
+        .is_empty()
+        .then_some(paragraph.end_properties.as_deref());
+    paragraph
+        .runs
+        .iter()
+        .map(|run| Some(&run.properties))
+        .chain(mark)
+}
+
+pub(super) fn uniform_character<'a>(
+    paragraphs: impl IntoIterator<Item = &'a Paragraph>,
+    key: RunKey,
+) -> Option<Value<'a>> {
+    let mut targets = paragraphs.into_iter().flat_map(character_targets);
+    let first = targets.next()??;
+    let reported = run_value(first, key)?;
+    targets
+        .all(|target| target.is_some_and(|props| run_value(props, key).as_ref() == Some(&reported)))
+        .then_some(reported)
 }
 
 impl<'a> Facts<'a> {
@@ -185,78 +246,52 @@ impl<'a> Facts<'a> {
                 mixed_italic |= run.italic != first.italic;
             }
         }
-        let paragraph = body.paragraphs.first();
         Self {
+            paragraphs: &body.paragraphs,
             first,
-            end: if first.is_none() {
-                paragraph.and_then(|paragraph| paragraph.end_properties.as_deref())
-            } else {
-                None
-            },
             mixed_size,
             mixed_color,
             mixed_bold,
             mixed_italic,
-            paragraph: paragraph.map(|paragraph| &paragraph.properties),
         }
     }
 
-    /// The value of a shape key read from the text.
     pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
-        if let Some(paragraph) = self.paragraph {
-            let paragraph_key = match key {
-                ShapeKey::List => Some(ParagraphKey::List),
-                ShapeKey::Align => Some(ParagraphKey::Align),
-                ShapeKey::LineSpacing => Some(ParagraphKey::LineSpacing),
-                ShapeKey::SpaceBefore => Some(ParagraphKey::SpaceBefore),
-                ShapeKey::SpaceAfter => Some(ParagraphKey::SpaceAfter),
-                ShapeKey::Indent => Some(ParagraphKey::Indent),
-                ShapeKey::MarginLeft => Some(ParagraphKey::MarginLeft),
-                ShapeKey::MarginRight => Some(ParagraphKey::MarginRight),
-                ShapeKey::Direction => Some(ParagraphKey::Direction),
-                _ => None,
-            };
-            if let Some(paragraph_key) = paragraph_key {
-                return paragraph_properties_value(paragraph, paragraph_key);
-            }
-        }
-        if let Some(first) = self.first {
-            return match key {
-                ShapeKey::Font | ShapeKey::FontLatin => run_value(first, RunKey::FontLatin),
-                ShapeKey::FontEa => run_value(first, RunKey::FontEa),
-                ShapeKey::FontCs => run_value(first, RunKey::FontCs),
-                ShapeKey::Size if !self.mixed_size => run_value(first, RunKey::Size),
-                ShapeKey::Bold if !self.mixed_bold => run_value(first, RunKey::Bold),
-                ShapeKey::Italic if !self.mixed_italic => run_value(first, RunKey::Italic),
-                ShapeKey::Cap => run_value(first, RunKey::Cap),
-                ShapeKey::Underline => run_value(first, RunKey::Underline),
-                ShapeKey::Strike => run_value(first, RunKey::Strike),
-                ShapeKey::Highlight => run_value(first, RunKey::Highlight),
-                ShapeKey::Spacing => run_value(first, RunKey::Spacing),
-                ShapeKey::Color if !self.mixed_color => run_value(first, RunKey::Color),
-                _ => None,
-            };
-        }
-        let end = self.end?;
+        let paragraph = |key| paragraph_properties_value(&self.paragraphs.first()?.properties, key);
+        let character = |key| {
+            let props = self
+                .first
+                .or_else(|| self.paragraphs.first()?.end_properties.as_deref())?;
+            run_value(props, key)
+        };
         match key {
-            ShapeKey::Font | ShapeKey::FontLatin => run_value(end, RunKey::FontLatin),
-            ShapeKey::FontEa => run_value(end, RunKey::FontEa),
-            ShapeKey::FontCs => run_value(end, RunKey::FontCs),
-            ShapeKey::Size => run_value(end, RunKey::Size),
-            ShapeKey::Bold => run_value(end, RunKey::Bold),
-            ShapeKey::Italic => run_value(end, RunKey::Italic),
-            ShapeKey::Cap => run_value(end, RunKey::Cap),
-            ShapeKey::Underline => run_value(end, RunKey::Underline),
-            ShapeKey::Strike => run_value(end, RunKey::Strike),
-            ShapeKey::Color => run_value(end, RunKey::Color),
+            ShapeKey::List => paragraph(ParagraphKey::List),
+            ShapeKey::Align => paragraph(ParagraphKey::Align),
+            ShapeKey::LineSpacing => paragraph(ParagraphKey::LineSpacing),
+            ShapeKey::SpaceBefore => paragraph(ParagraphKey::SpaceBefore),
+            ShapeKey::SpaceAfter => paragraph(ParagraphKey::SpaceAfter),
+            ShapeKey::Indent => paragraph(ParagraphKey::Indent),
+            ShapeKey::MarginLeft => paragraph(ParagraphKey::MarginLeft),
+            ShapeKey::MarginRight => paragraph(ParagraphKey::MarginRight),
+            ShapeKey::Direction => paragraph(ParagraphKey::Direction),
+            ShapeKey::Font | ShapeKey::FontLatin => character(RunKey::FontLatin),
+            ShapeKey::FontEa => character(RunKey::FontEa),
+            ShapeKey::FontCs => character(RunKey::FontCs),
+            ShapeKey::Size if !self.mixed_size => character(RunKey::Size),
+            ShapeKey::Bold if !self.mixed_bold => character(RunKey::Bold),
+            ShapeKey::Italic if !self.mixed_italic => character(RunKey::Italic),
+            ShapeKey::Cap => character(RunKey::Cap),
+            ShapeKey::Underline => character(RunKey::Underline),
+            ShapeKey::Strike => character(RunKey::Strike),
+            ShapeKey::Highlight => run_value(self.first?, RunKey::Highlight),
+            ShapeKey::Spacing => run_value(self.first?, RunKey::Spacing),
+            ShapeKey::Color if !self.mixed_color => character(RunKey::Color),
+            ShapeKey::Lang => uniform_character(self.paragraphs, RunKey::Lang),
+            ShapeKey::Kern => uniform_character(self.paragraphs, RunKey::Kern),
             _ => None,
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Paragraph and run values
-// ---------------------------------------------------------------------------
 
 /// The value of a paragraph key.
 pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Option<Value<'_>> {
@@ -273,7 +308,7 @@ pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Optio
     paragraph_properties_value(&paragraph.properties, key)
 }
 
-fn paragraph_properties_value(
+pub(super) fn paragraph_properties_value(
     properties: &ParagraphProperties,
     key: ParagraphKey,
 ) -> Option<Value<'static>> {
@@ -340,6 +375,18 @@ fn paragraph_properties_value(
 }
 
 /// OfficeCLI reads exact spacing (`a:spcPts`) only.
+pub(super) fn uniform_paragraph_value(body: &Body, key: ParagraphKey) -> Option<Value<'static>> {
+    uniform_paragraph(&body.paragraphs, key)
+}
+
+fn uniform_paragraph(paragraphs: &[Paragraph], key: ParagraphKey) -> Option<Value<'static>> {
+    let mut paragraphs = paragraphs.iter();
+    let reported = paragraph_properties_value(&paragraphs.next()?.properties, key)?;
+    paragraphs
+        .all(|p| paragraph_properties_value(&p.properties, key).as_ref() == Some(&reported))
+        .then_some(reported)
+}
+
 fn points_spacing(spacing: Option<Spacing>) -> Option<Value<'static>> {
     match spacing? {
         Spacing::Points(points) => Some(centipoints(i64::from(points))),
@@ -375,26 +422,22 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
         RunKey::Spacing => properties
             .spacing
             .and_then(|spacing| Value::number(f64::from(spacing.get()) / 100.0)),
-        RunKey::Baseline => properties
-            .baseline
-            .filter(|baseline| *baseline != 0)
-            .map(|baseline| {
-                Value::Text(Cow::Owned(format!(
-                    "{}%",
-                    decimal(f64::from(baseline) / 1_000.0, 2)
-                )))
-            }),
+        RunKey::Baseline => properties.baseline.filter(|v| *v != 0).map(|baseline| {
+            Value::Text(Cow::Owned(format!(
+                "{}%",
+                decimal(f64::from(baseline) / 1_000.0, 2)
+            )))
+        }),
         RunKey::Color => properties.color().and_then(drawing_color).map(Value::Color),
         RunKey::Highlight => properties
             .highlight
             .as_ref()
             .and_then(drawing_color)
             .map(Value::Color),
-        RunKey::Cap => properties.caps.and_then(|caps| match caps {
-            Caps::All => Some(Value::Token("all")),
-            Caps::Small => Some(Value::Token("small")),
-            Caps::None => None,
-        }),
+        RunKey::Cap => properties
+            .caps
+            .filter(|caps| *caps != litchi_drawingml::text::Caps::None)
+            .map(|caps| Value::Token(caps.token())),
         RunKey::Kern => properties
             .kerning
             .map(|kerning| Value::Int(i64::from(kerning.get()))),

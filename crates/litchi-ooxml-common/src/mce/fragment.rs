@@ -98,10 +98,12 @@ impl InScopeNamespaces {
         // element between them declares anything, so the root's own
         // declarations are the complete in-scope set and the structural walk
         // below is not needed.
+        // Producers also declare prefixes on extension elements; those
+        // declarations go out of scope where such an element ends, so an
+        // element that closes before `offset` leaves the root's set intact.
         if let Some(root) = root_start_tag_end(document)?
             && root <= offset
-            && let Some(between) = document.get(root..offset)
-            && memmem::find(between, b"xmlns").is_none()
+            && declarations_closed(document, root, offset, limits)
         {
             return Self::from_tracker(&root_tracker(document, limits)?, limits);
         }
@@ -298,6 +300,100 @@ fn root_start_tag_end(document: &[u8]) -> R<Option<usize>> {
     }
 }
 
+/// Whether every start tag between `root` and `offset` that could declare a
+/// namespace belongs to an element that ends before `offset`.
+///
+/// Without comments, CDATA sections and processing instructions in that
+/// range, every `<` there starts a tag, since neither character data nor an
+/// attribute value holds a raw `<`; so the nearest `<` before an `xmlns`
+/// occurrence starts the tag holding it, or the occurrence is character
+/// data. Any doubt, including malformed markup, answers `false`, and the
+/// caller walks the document instead.
+fn declarations_closed(document: &[u8], root: usize, offset: usize, limits: &Limits) -> bool {
+    let Some(range) = document.get(root..offset) else {
+        return false;
+    };
+    if memmem::find(range, b"xmlns").is_none() {
+        return true;
+    }
+    if memmem::find(range, b"<!").is_some() || memmem::find(range, b"<?").is_some() {
+        return false;
+    }
+    let mut from = root;
+    loop {
+        let Some(head) = document.get(from..offset) else {
+            return false;
+        };
+        let Some(found) = memmem::find(head, b"xmlns") else {
+            return true;
+        };
+        let at = from.saturating_add(found);
+        let Some(open) = document
+            .get(from..at)
+            .and_then(|before| memchr::memrchr(b'<', before))
+            .map(|relative| from.saturating_add(relative))
+        else {
+            from = at.saturating_add(b"xmlns".len());
+            continue;
+        };
+        match element_end(document, open, at, limits) {
+            Some(Markup::Before) => from = at.saturating_add(b"xmlns".len()),
+            Some(Markup::Element(end)) if end <= offset => from = end,
+            _ => return false,
+        }
+    }
+}
+
+/// Where the markup holding an `xmlns` occurrence leaves its scope.
+enum Markup {
+    /// The tag at the `<` ends before the occurrence, which is character data.
+    Before,
+    /// The occurrence is in this element's start tag; its declarations go out
+    /// of scope at this offset, the end of the element.
+    Element(usize),
+}
+
+/// Classify the tag starting at `open` against the occurrence at `at`.
+/// `None` for an end tag holding it, malformed markup or overly deep content.
+fn element_end(document: &[u8], open: usize, at: usize, limits: &Limits) -> Option<Markup> {
+    let mut reader = Reader::from_reader(document.get(open..)?);
+    reader.config_mut().trim_text(false);
+    let end = |reader: &Reader<&[u8]>| {
+        usize::try_from(reader.buffer_position())
+            .ok()
+            .and_then(|end| open.checked_add(end))
+    };
+    let start = reader.read_event().ok()?;
+    let tag = end(&reader)?;
+    if tag <= at {
+        return Some(Markup::Before);
+    }
+    match start {
+        Event::Empty(_) => return Some(Markup::Element(tag)),
+        Event::Start(_) => {},
+        _ => return None,
+    }
+    let mut depth = 1usize;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(_) => {
+                depth = depth.checked_add(1)?;
+                if depth > limits.max_depth {
+                    return None;
+                }
+            },
+            Event::End(_) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(Markup::Element(end(&reader)?));
+                }
+            },
+            Event::Eof => return None,
+            _ => {},
+        }
+    }
+}
+
 /// A tracker holding only the document root's own declarations.
 fn root_tracker(document: &[u8], limits: &Limits) -> R<BindingTracker> {
     let mut reader = Reader::from_reader(document);
@@ -449,5 +545,59 @@ mod limit_lower_bound_tests {
                 maximum: 10,
             }
         ));
+    }
+}
+
+#[cfg(test)]
+mod closed_declaration_tests {
+    use super::{InScopeNamespaces, Limits, walked_tracker};
+
+    /// The in-scope set at every start tag equals the full walk's.
+    fn agrees_with_the_walk(document: &str) {
+        let limits = Limits::default();
+        let bytes = document.as_bytes();
+        for (offset, _) in document.match_indices('<') {
+            if bytes
+                .get(offset + 1)
+                .is_some_and(|byte| matches!(byte, b'/' | b'!' | b'?'))
+            {
+                continue;
+            }
+            let walked = walked_tracker(bytes, offset, &limits)
+                .and_then(|tracker| InScopeNamespaces::from_tracker(&tracker, &limits))
+                .expect("walk");
+            let fast = InScopeNamespaces::at_offset(bytes, offset, &limits).expect("fast path");
+            assert_eq!(fast, walked, "offset {offset} of {document}");
+        }
+    }
+
+    #[test]
+    fn closed_extension_declarations_leave_the_root_bindings() {
+        agrees_with_the_walk(
+            r#"<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><p:ext><a14:x xmlns:a14="urn:14"><a14:y/></a14:x></p:ext><a:tbl><a:tr><a:tc/></a:tr></a:tbl></p:sld>"#,
+        );
+        agrees_with_the_walk(
+            r#"<p:sld xmlns:p="urn:p"><p:e xmlns:q="urn:q"/><p:f>xmlns text</p:f><p:g a="xmlns"/><p:h/></p:sld>"#,
+        );
+    }
+
+    #[test]
+    fn open_declaring_ancestors_and_redeclarations_are_walked() {
+        agrees_with_the_walk(
+            r#"<p:sld xmlns:p="urn:p"><p:frame xmlns:a="urn:a"><a:tbl><a:tr xmlns:a="urn:b"><a:tc/></a:tr><a:tr><a:tc/></a:tr></a:tbl></p:frame><p:after/></p:sld>"#,
+        );
+        agrees_with_the_walk(
+            r#"<r xmlns:x="urn:a"><m xmlns:x="urn:b"><i xmlns:x="urn:a"><k/></i><j/></m><l/></r>"#,
+        );
+    }
+
+    #[test]
+    fn comments_cdata_and_instructions_are_walked() {
+        agrees_with_the_walk(
+            r#"<r xmlns:x="urn:a"><![CDATA[<b xmlns><!--]]><c xmlns:z="urn:z"> --><d/></c><e/></r>"#,
+        );
+        agrees_with_the_walk(
+            r#"<r><!-- <f xmlns:y="urn:y"> --><g xmlns:y="urn:y"><h/></g><?pi <i xmlns:w="urn:w"?><j/></r>"#,
+        );
     }
 }

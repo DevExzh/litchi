@@ -75,6 +75,7 @@ impl Pptx {
         let slide = slide_parent(self, &parent, "placeholders require a slide parent")?;
         end_only(&node, "placeholder insertion supports end placement")?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Placeholder, node.props(), limits)?;
         let mut kind = None;
         let mut text = None;
         let mut assigned = 0_u8;
@@ -122,15 +123,11 @@ impl Pptx {
         let scene = self
             .slide_scene(slide as usize)?
             .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
-        // The new shape's canonical path is its `shape[K]` ordinal, as
-        // OfficeCLI returns it and as queries print placeholders.
-        let mut ordinal = 0_usize;
         let mut title = false;
         for handle in scene.roots() {
             if steps::tree_kind(&handle) != Some(Kind::Shape) {
                 continue;
             }
-            ordinal += 1;
             if let Some(placeholder) = handle.view().placeholder() {
                 title |= matches!(placeholder.kind(), Some("title" | "ctrTitle"));
             }
@@ -154,14 +151,29 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let _ = edit.add_placeholder(slide as usize, kind, text.as_deref().unwrap_or(""))?;
+        let (inserted, id) =
+            edit.add_placeholder_located(slide as usize, kind, text.as_deref().unwrap_or(""))?;
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
+        let published = after
+            .slide_scene(slide as usize)?
+            .ok_or_else(|| error(Code::PathNotFound, "the slide is missing"))?;
+        let handle = published
+            .roots()
+            .find(|s| s.position() == inserted)
+            .ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the inserted placeholder is not a direct shape",
+                )
+            })?;
+        let ordinal = steps::ordinal(&handle, Kind::Shape) as usize;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide as usize))),
             Step::new("shape").with(Predicate::Index(Position::new(ordinal))),
         ]);
+        after.verify_inserted_drawing(&path, Kind::Shape, id, 0)?;
         Ok((
             Commit::new(
                 after,

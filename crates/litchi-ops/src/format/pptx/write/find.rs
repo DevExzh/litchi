@@ -219,11 +219,15 @@ impl Pptx {
                 unreachable!("a group was just pushed")
             };
             if let Some(text) = &change.text {
+                // The formatting applies to the replacement, so the text it
+                // replaces must keep no markup a run split would refuse,
+                // even where the replacement is empty and nothing is split.
+                let mut replaced = litchi_pptx::opened::TextProperties::default().with_text(text);
+                if properties.is_some() {
+                    replaced = replaced.with_plain_run_markup();
+                }
                 edits.try_reserve(1).map_err(allocation)?;
-                edits.push(TextAssignment::new(
-                    change.target(None),
-                    litchi_pptx::opened::TextProperties::default().with_text(text),
-                ));
+                edits.push(TextAssignment::new(change.target(None), replaced));
             }
             if let Some(properties) = properties {
                 for mark in change.marks.iter().rev() {

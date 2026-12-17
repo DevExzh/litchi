@@ -15,12 +15,12 @@ use std::{
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::{SeenNames, first_wins};
+use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml_name::{is_ncname, is_qualified_name};
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesRef, Event},
     name::{Namespace, ResolveResult},
-    reader::NsReader,
 };
 
 use crate::Result;
@@ -1818,7 +1818,7 @@ fn validate_payload_root(
     limits: EditOptions,
     allow_inherited_namespace: bool,
 ) -> Result<()> {
-    let mut reader = NsReader::from_reader(payload);
+    let mut reader = NsReader::strict(payload);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader
@@ -1939,7 +1939,7 @@ fn validate_payload_namespace_grammar(
     limits: EditOptions,
     allow_inherited_namespace: bool,
 ) -> Result<()> {
-    let mut reader = NsReader::from_reader(payload);
+    let mut reader = NsReader::strict(payload);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader.config_mut().check_comments = true;
@@ -2133,7 +2133,7 @@ fn payload_expanded_end_name<R: std::io::BufRead>(
 
 fn payload_resolved_namespace<R: std::io::BufRead>(
     resolved: &ResolveResult<'_>,
-    reader: &NsReader<R>,
+    _reader: &NsReader<R>,
     element: Option<&quick_xml::events::BytesStart<'_>>,
     limits: EditOptions,
     allow_inherited_namespace: bool,
@@ -2141,7 +2141,7 @@ fn payload_resolved_namespace<R: std::io::BufRead>(
     match resolved {
         ResolveResult::Unbound => Ok(None),
         ResolveResult::Bound(Namespace(value)) => {
-            let value = payload_decode_namespace(value, reader, limits)?;
+            let value = payload_decode_namespace(value, limits)?;
             Ok(Some(value))
         },
         ResolveResult::Unknown(prefix)
@@ -2167,17 +2167,8 @@ fn payload_resolved_namespace<R: std::io::BufRead>(
     }
 }
 
-fn payload_decode_namespace<R: std::io::BufRead>(
-    value: &[u8],
-    reader: &NsReader<R>,
-    limits: EditOptions,
-) -> Result<Box<str>> {
-    let decoded = reader
-        .decoder()
-        .decode(value)
-        .map_err(|error| xml_error(error.to_string()))?;
-    let unescaped =
-        quick_xml::escape::unescape(&decoded).map_err(|error| xml_error(error.to_string()))?;
+fn payload_decode_namespace(value: &[u8], limits: EditOptions) -> Result<Box<str>> {
+    let unescaped = std::str::from_utf8(value).map_err(|e| xml_error(e.to_string()))?;
     if unescaped.len() > limits.max_scalar_bytes {
         return Err(limit(
             LimitKind::ScalarBytes,
@@ -2185,8 +2176,8 @@ fn payload_decode_namespace<R: std::io::BufRead>(
             limits.max_scalar_bytes,
         ));
     }
-    super::validate_xml_characters(&unescaped, "ink action namespace")?;
-    Ok(unescaped.into_owned().into_boxed_str())
+    super::validate_xml_characters(unescaped, "ink action namespace")?;
+    Ok(unescaped.into())
 }
 
 fn validate_payload_attributes_with_namespaces<R: std::io::BufRead>(
@@ -2260,7 +2251,7 @@ fn validate_payload_attributes_with_namespaces<R: std::io::BufRead>(
         let namespace = match resolved {
             ResolveResult::Unbound => None,
             ResolveResult::Bound(Namespace(value)) => {
-                Some(payload_decode_namespace(value, reader, limits)?)
+                Some(payload_decode_namespace(value, limits)?)
             },
             ResolveResult::Unknown(prefix)
                 if allow_inherited_namespace

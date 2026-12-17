@@ -36,13 +36,17 @@ pub(super) struct ThemeItem {
 
 impl Pptx {
     /// The presentation theme, or `None` when the deck has none.
-    pub(super) fn presentation_theme(&self) -> Result<Option<Theme>> {
-        self.finish(|| match &self.0.owner {
-            PptxOwner::Source(presentation) => {
-                self.check_owner()?;
-                Ok(presentation.theme()?)
-            },
-            PptxOwner::Eager(package) => Ok(package.theme()?),
+    pub(super) fn presentation_theme(&self) -> Result<Option<&Arc<Theme>>> {
+        self.finish(|| {
+            self.check_owner()?;
+            if self.0.theme.get().is_none() {
+                let theme = match &self.0.owner {
+                    PptxOwner::Source(presentation) => presentation.theme()?,
+                    PptxOwner::Eager(package) => package.theme()?,
+                };
+                let _ = self.0.theme.set(theme.map(Arc::new));
+            }
+            Ok(self.0.theme.get().and_then(Option::as_ref))
         })
     }
 }
@@ -97,17 +101,22 @@ fn typed_rgb(value: &Rgb) -> crate::value::Color {
     crate::value::Color::rgb(value.red(), value.green(), value.blue())
 }
 
+fn reported_rgb(color: &Color) -> Option<&Rgb> {
+    match color {
+        Color::Rgb(rgb) => Some(rgb),
+        Color::System { last, .. } | Color::UnknownSystem { last, .. } => last.as_ref(),
+    }
+}
+
 /// The value of the theme property at `index` (OfficeCLI's readback: a
 /// system color reads as its last computed RGB; empty typefaces are not
 /// reported).
 pub(super) fn value(theme: &Theme, index: usize) -> Option<Value<'_>> {
     let key = ThemeKey::at(index)?;
     if let Some(slot) = slot(key) {
-        return match theme.colors.color(slot)? {
-            Color::Rgb(rgb) => Some(Value::Color(typed_rgb(rgb))),
-            Color::System { last, .. } => last.as_ref().map(typed_rgb).map(Value::Color),
-            Color::UnknownSystem { last, .. } => last.as_ref().map(typed_rgb).map(Value::Color),
-        };
+        return reported_rgb(theme.colors.color(slot)?)
+            .map(typed_rgb)
+            .map(Value::Color);
     }
     if let Some((major, script)) = typeface(key) {
         let face = if major {
@@ -162,6 +171,63 @@ fn leaf_error(error: impl std::fmt::Display) -> crate::Error {
 }
 
 impl Pptx {
+    /// Project the root theme vocabulary onto the same native theme transaction.
+    pub(super) fn try_set_root_theme(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        total: &SemanticLimits,
+        request: &super::write::request::Request,
+    ) -> Result<Option<Commit>> {
+        let limits = &request.limits(super::write::request::Owner::Theme, total);
+        if !crate::format::metadata::is_root(target) {
+            return Ok(None);
+        }
+        let mut theme = Props::new();
+        let mut rest = Props::new();
+        for (key, value) in props.iter() {
+            if let Some((_, slot)) = super::spec::ROOT_THEME
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(key.as_str()))
+            {
+                theme.push(
+                    crate::Key::wire(super::spec::THEME_PROPS[*slot as usize].name),
+                    value.reborrow(),
+                );
+            } else {
+                rest.push(key.reborrow(), value.reborrow());
+            }
+        }
+        if theme.is_empty() {
+            return Ok(None);
+        }
+        let first = if rest.is_empty() {
+            None
+        } else {
+            Some(self.set_admitted(target.clone(), rest, total, request)?)
+        };
+        let file = first.as_ref().map_or(self, |c| &c.after);
+        let remaining = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(first.as_ref().map_or(0, Commit::snapshot_bytes)),
+        );
+        let theme_path = TargetArg::parse("/theme")?;
+        let next = file
+            .try_set_theme(&theme_path, &theme, &remaining)?
+            .ok_or_else(|| error(Code::PathNotFound, "the presentation has no theme"))?;
+        Ok(Some(match first {
+            Some(first) => Commit::new(
+                next.after,
+                first.source,
+                next.target,
+                Proof::Combined(vec![first.proof, next.proof].into_boxed_slice()),
+                first.operations.saturating_add(next.operations),
+            ),
+            None => next,
+        }))
+    }
+
     /// A `set` on `/theme`; `None` for other targets.
     pub(super) fn try_set_theme(
         &self,
@@ -176,14 +242,10 @@ impl Pptx {
         if steps.len() != 1 || !steps[0].name().eq_ignore_ascii_case("theme") {
             return Ok(None);
         }
-        // Resolve the path for its diagnostics (a predicate, a missing theme).
-        let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
-        let super::node::Item::Theme(item) = node.item() else {
-            return Ok(None);
-        };
+        if !steps[0].predicates().is_empty() {
+            crate::path::resolve::get(&super::Nav::new(self), path)?;
+        }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let theme = Arc::clone(&item.theme);
-        drop(node);
         let mut colors: Vec<(Slot, Color)> = Vec::new();
         let mut faces: Vec<(bool, Writing, String)> = Vec::new();
         let mut name = None;
@@ -213,7 +275,8 @@ impl Pptx {
                         unreachable!("theme color coercion")
                     };
                     let hex = rgb_hex(&color)?;
-                    colors.push((slot, Color::rgb(&hex).map_err(leaf_error)?));
+                    let next = Color::rgb(&hex).map_err(leaf_error)?;
+                    colors.push((slot, next));
                 } else if let Some((major, script)) = typeface(key) {
                     let text = match value {
                         Some(Scalar::Text(text)) => text,
@@ -239,6 +302,12 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let theme = native
+            .theme_for_update()?
+            .ok_or_else(|| error(Code::PathNotFound, "the presentation has no theme"))?;
+        colors.retain(|(slot, next)| {
+            theme.colors.color(*slot).and_then(reported_rgb) != reported_rgb(next)
+        });
         if !colors.is_empty() || name.is_some() {
             let next = palette(&theme.colors, name.as_deref(), &colors);
             native

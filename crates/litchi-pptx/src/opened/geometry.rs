@@ -14,7 +14,6 @@ use litchi_core::Position;
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::coordinate::{Coordinate, Extent};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -124,13 +123,9 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
     if replacements.is_empty() {
         return Ok(None);
     }
-    for &(_, bounds) in replacements {
-        validate_requested_bounds(bounds)?;
-    }
-
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     refuse_rewritten_scene(&scene)?;
-    let scanned = scan_geometry(xml)?;
+    let scanned = scan_geometry::<true>(xml)?;
 
     let mut selected = HashSet::new();
     selected
@@ -167,18 +162,46 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
             crate::shape::Shape::Auto(_)
                 | crate::shape::Shape::Chart(_)
                 | crate::shape::Shape::Picture(_)
+                | crate::shape::Shape::Table(_)
+                | crate::shape::Shape::Diagram(_)
+                | crate::shape::Shape::Ole(_)
+                | crate::shape::Shape::Group(_)
+                | crate::shape::Shape::Connector(_)
         ) {
             return Err(Error::Invalid(
-                "opened-presentation geometry authoring supports ordinary p:sp shapes, pictures and chart frames only".into(),
+                "this drawing does not support local bounds".into(),
             ));
         }
+        validate_bounds_domain(
+            requested,
+            !matches!(shape, crate::shape::Shape::Connector(_)),
+        )
+        .map_err(|_| {
+            Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "set_shape_properties",
+                "the requested bounds are outside the DrawingML range",
+            )
+        })?;
         let span = shape.common().span()?.range(xml.len())?;
+        super::property_guard::bounds(xml, span.clone())?;
         let record = find_record(&scanned, &span)?;
         let current = checked_transform(record, true)?.ok_or_else(|| {
             Error::Invalid("opened-presentation selected shape has no direct geometry".into())
         })?;
         validate_typed_transform(shape)?;
         let current_bounds = (current.x, current.y, current.width, current.height);
+        if matches!(
+            shape,
+            crate::shape::Shape::Table(_) | crate::shape::Shape::Diagram(_)
+        ) && (current.width, current.height) != (requested.2, requested.3)
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_shape_properties",
+                "resizing a table or diagram requires resizing its contents",
+            ));
+        }
         selected_values.push((position, requested));
         if current_bounds == requested {
             continue;
@@ -229,7 +252,9 @@ pub(crate) fn geometry_skeleton_with_limits(
 ) -> Result<Vec<u8>> {
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     refuse_rewritten_scene(&scene)?;
-    let scanned = scan_geometry(xml)?;
+    // The wire grammar masks only integer EMUs on its original
+    // shape kinds. Native edits may handle additional local transforms.
+    let scanned = scan_geometry::<false>(xml)?;
     let mut edits = Vec::new();
     edits
         .try_reserve_exact(scene.len().saturating_mul(4))
@@ -286,16 +311,6 @@ pub(crate) fn geometry_skeleton_with_limits(
     emit_replacements(xml, &edits, usize::MAX)
 }
 
-fn validate_requested_bounds((x, y, width, height): (i64, i64, i64, i64)) -> Result<()> {
-    if width <= 0 || height <= 0 {
-        return Err(Error::Invalid(
-            "opened-presentation geometry extents must be positive".into(),
-        ));
-    }
-    validate_bounds_domain((x, y, width, height), true)?;
-    Ok(())
-}
-
 fn validate_bounds_domain(
     (x, y, width, height): (i64, i64, i64, i64),
     positive_extents: bool,
@@ -323,7 +338,13 @@ fn validate_bounds_domain(
 fn validate_typed_transform(shape: crate::shape::Shape<'_>) -> Result<()> {
     // A graphic frame's transform has no rotation or flips: its bounds are
     // its whole typed geometry.
-    if matches!(shape, crate::shape::Shape::Chart(_)) {
+    if matches!(
+        shape,
+        crate::shape::Shape::Chart(_)
+            | crate::shape::Shape::Table(_)
+            | crate::shape::Shape::Diagram(_)
+            | crate::shape::Shape::Ole(_)
+    ) {
         return match shape.common().bounds() {
             Some(_) => Ok(()),
             None => Err(Error::Invalid(
@@ -490,7 +511,7 @@ fn same_shape_identity(before: &crate::shape::Scene<'_>, after: &crate::shape::S
         })
 }
 
-fn scan_geometry(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
+fn scan_geometry<const EDIT: bool>(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let origin = ReaderOrigin::of(xml);
@@ -507,7 +528,7 @@ fn scan_geometry(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
             .map_err(|_| malformed_geometry_xml())?;
         let classified = match &event {
             Event::Start(element) | Event::Empty(element) => {
-                Some(classify_element(&namespace, element, &stack))
+                Some(classify_element::<EDIT>(&namespace, element, &stack))
             },
             _ => None,
         };
@@ -526,7 +547,7 @@ fn scan_geometry(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
                 let kind = classified.ok_or_else(|| {
                     Error::Invalid("opened-presentation geometry event lost its kind".into())
                 })?;
-                let shape = start_element(
+                let shape = start_element::<EDIT>(
                     &mut shapes,
                     &stack,
                     kind,
@@ -546,7 +567,7 @@ fn scan_geometry(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
                 let kind = classified.ok_or_else(|| {
                     Error::Invalid("opened-presentation geometry event lost its kind".into())
                 })?;
-                let shape = start_element(
+                let shape = start_element::<EDIT>(
                     &mut shapes,
                     &stack,
                     kind,
@@ -586,7 +607,7 @@ fn scan_geometry(xml: &[u8]) -> Result<Vec<ShapeGeometry>> {
     Ok(shapes)
 }
 
-fn start_element(
+fn start_element<const EDIT: bool>(
     shapes: &mut Vec<ShapeGeometry>,
     stack: &[ElementFrame],
     kind: ElementKind,
@@ -648,7 +669,9 @@ fn start_element(
                 if transform.off_seen {
                     record.malformed = true;
                 } else {
-                    let pair = parse_coordinate_pair(element, xml, start, end, b"x", b"y", decoder);
+                    let pair = parse_coordinate_pair::<EDIT>(
+                        element, xml, start, end, b"x", b"y", decoder,
+                    );
                     match pair {
                         Ok(pair) => {
                             transform.off_seen = true;
@@ -672,8 +695,9 @@ fn start_element(
                 if transform.ext_seen {
                     record.malformed = true;
                 } else {
-                    let pair =
-                        parse_coordinate_pair(element, xml, start, end, b"cx", b"cy", decoder);
+                    let pair = parse_coordinate_pair::<EDIT>(
+                        element, xml, start, end, b"cx", b"cy", decoder,
+                    );
                     match pair {
                         Ok(pair) => {
                             transform.ext_seen = true;
@@ -711,7 +735,7 @@ impl TransformGeometry {
     }
 }
 
-fn parse_coordinate_pair(
+fn parse_coordinate_pair<const EDIT: bool>(
     element: &BytesStart<'_>,
     xml: &[u8],
     start: usize,
@@ -723,8 +747,8 @@ fn parse_coordinate_pair(
     let raw = xml.get(start..end).ok_or_else(|| {
         Error::Invalid("opened-presentation geometry start tag is outside the owner".into())
     })?;
-    let first = parse_coordinate(element, raw, start, first_name, decoder)?;
-    let second = parse_coordinate(element, raw, start, second_name, decoder)?;
+    let first = parse_coordinate::<EDIT>(element, raw, start, first_name, decoder)?;
+    let second = parse_coordinate::<EDIT>(element, raw, start, second_name, decoder)?;
     Ok(CoordinatePair {
         first: first.0,
         second: second.0,
@@ -741,7 +765,7 @@ struct CoordinatePair {
     second_span: Range<usize>,
 }
 
-fn parse_coordinate(
+fn parse_coordinate<const EDIT: bool>(
     element: &BytesStart<'_>,
     raw: &[u8],
     tag_start: usize,
@@ -758,12 +782,18 @@ fn parse_coordinate(
                 ));
             }
             let value = attribute
-                .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
                 .map_err(|_| malformed_geometry_xml())?
                 .into_owned();
-            let parsed = value.parse::<i64>().map_err(|_| {
-                Error::Invalid("opened-presentation geometry coordinate is not an i64".into())
-            })?;
+            let parsed = if EDIT {
+                crate::shape::transform_coordinate(name, &value).map_err(|_| {
+                    Error::Invalid("invalid opened-presentation geometry coordinate".into())
+                })?
+            } else {
+                value.parse::<i64>().map_err(|_| {
+                    Error::Invalid("opened-presentation geometry coordinate is not an i64".into())
+                })?
+            };
             decoded = Some(parsed);
         }
     }
@@ -869,13 +899,16 @@ fn find_record<'a>(scanned: &'a [ShapeGeometry], span: &Range<usize>) -> Result<
     }
 }
 
-fn classify_element(
+fn classify_element<const EDIT: bool>(
     namespace: &ResolveResult<'_>,
     element: &BytesStart<'_>,
     stack: &[ElementFrame],
 ) -> ElementKind {
     let local = element.local_name();
-    if is_pml(namespace) && matches!(local.as_ref(), b"sp" | b"graphicFrame" | b"pic") {
+    if is_pml(namespace)
+        && (matches!(local.as_ref(), b"sp" | b"graphicFrame" | b"pic")
+            || EDIT && matches!(local.as_ref(), b"cxnSp" | b"grpSp"))
+    {
         ElementKind::Shape
     } else if is_pml(namespace)
         && local.as_ref() == b"xfrm"
@@ -886,7 +919,7 @@ fn classify_element(
         // A graphic frame's own transform (`p:graphicFrame/p:xfrm`).
         ElementKind::Transform
     } else if is_pml(namespace)
-        && local.as_ref() == b"spPr"
+        && (local.as_ref() == b"spPr" || EDIT && local.as_ref() == b"grpSpPr")
         && stack
             .last()
             .is_some_and(|frame| frame.kind == ElementKind::Shape && frame.shape.is_some())
@@ -1090,6 +1123,21 @@ mod tests {
         assert!(String::from_utf8_lossy(&skeleton).contains(r#"<d:ext cy="1" cx="1"/>"#));
         assert!(String::from_utf8_lossy(&skeleton).contains(r#"rot="900000"#));
         assert!(String::from_utf8_lossy(&skeleton).contains(r#"data-keep=" yes "#));
+    }
+
+    #[test]
+    fn native_offset_units_do_not_expand_the_durable_geometry_grammar() {
+        let source = replace_bytes(fixture(PML, DML), r#"x="10""#, r#"x="1in""#);
+        assert_eq!(geometry_skeleton(&source).unwrap(), source);
+        let changed = rewrite_shape_bounds(
+            &source,
+            Position::new(0),
+            (10, 20, 30, 40),
+            source.len() + 100,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(changed, fixture(PML, DML));
     }
 
     #[test]

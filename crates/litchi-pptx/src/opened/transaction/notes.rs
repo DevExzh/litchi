@@ -295,6 +295,61 @@ mod tests {
     }
 
     #[test]
+    fn end_marks_may_bind_the_paragraph_prefix_only_to_its_namespace() {
+        const STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+        let attempt = |declaration: &str, body: &str| {
+            let xml = format!(
+                r#"<root xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"{declaration}><p:sp>{body}</p:sp></root>"#
+            );
+            let start = xml.find("<p:sp>").unwrap();
+            let end = xml.find("</p:sp>").unwrap() + "</p:sp>".len();
+            insert_run_into_empty_text(xml.as_bytes(), start..end)
+                .map(|inserted| inserted.map(|(output, _)| String::from_utf8(output).unwrap()))
+        };
+        let a = format!(r#" xmlns:a="{A}""#);
+        let strict = format!(r#" xmlns:a="{STRICT}""#);
+        for (declaration, body) in [
+            (
+                a.clone(),
+                format!(
+                    r#"<p:txBody><a:p><w:endParaRPr xmlns:w="{A}" xmlns:a="{STRICT}"/></a:p></p:txBody>"#
+                ),
+            ),
+            (
+                strict.clone(),
+                format!(r#"<p:txBody><a:p><a:endParaRPr xmlns:a="{A}"/></a:p></p:txBody>"#),
+            ),
+            (
+                String::new(),
+                format!(
+                    r#"<p:txBody><p xmlns="{A}"><endParaRPr xmlns="{STRICT}" sz="1200"><latin typeface="X"/></endParaRPr></p></p:txBody>"#
+                ),
+            ),
+        ] {
+            let result = attempt(&declaration, &body);
+            assert!(
+                matches!(result, Err(crate::Error::Refused(_))),
+                "{body}: {result:?}"
+            );
+        }
+        for (declaration, body, run) in [
+            (
+                a.clone(),
+                format!(r#"<p:txBody><a:p><a:endParaRPr xmlns:a="{A}"/></a:p></p:txBody>"#),
+                format!(r#"<a:r><a:rPr xmlns:a="{A}"/><a:t></a:t></a:r>"#),
+            ),
+            (
+                strict.clone(),
+                format!(r#"<p:txBody><a:p><a:endParaRPr xmlns:a="{STRICT}"/></a:p></p:txBody>"#),
+                format!(r#"<a:r><a:rPr xmlns:a="{STRICT}"/><a:t></a:t></a:r>"#),
+            ),
+        ] {
+            let output = attempt(&declaration, &body).unwrap().unwrap();
+            assert!(output.contains(&run), "{output}");
+        }
+    }
+
+    #[test]
     fn a_body_with_any_text_element_is_left_alone() {
         let a = format!(r#" xmlns:a="{A}""#);
         assert!(

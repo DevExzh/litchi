@@ -63,6 +63,7 @@ pub mod source_backed;
 /// Read-only, bounded OPC package validation.
 pub mod validation;
 pub mod xml_attributes;
+pub mod xml_namespace;
 pub mod xml_splice;
 
 // Re-export commonly used types

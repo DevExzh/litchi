@@ -15,9 +15,10 @@
 //! read back as a complete shape scene with unchanged shape identities.
 
 use litchi_core::Position;
+use quick_xml::name::NamespaceResolver;
 
 use super::{
-    Node, Splices, TextProperties, child, children, invalid, is_run, qualified, rewrite_cell_frame,
+    Node, Splices, TextProperties, child, invalid, is_run, qualified, rewrite_cell_frame,
     rewrite_paragraph, rewrite_rpr, rewrite_run, root,
 };
 use crate::{Error, Result};
@@ -95,10 +96,10 @@ fn validate(change: &Change<'_>, max_text_bytes: usize) -> Result<()> {
         Change::InsertRun { properties, .. } => (properties, true),
         Change::RemoveParagraph { .. } | Change::RemoveRun { .. } => return Ok(()),
     };
-    if properties.has_cell_properties()
-        || properties.shape_fill.is_some()
-        || properties.geometry.is_some()
-        || (run && properties.align.is_some())
+    if properties.frame != super::TextFrameFormat::default()
+        || properties.has_cell_properties()
+        || properties.has_shape_properties()
+        || (run && properties.has_paragraph_properties())
     {
         return Err(Error::Invalid(
             if run {
@@ -139,15 +140,6 @@ fn validate(change: &Change<'_>, max_text_bytes: usize) -> Result<()> {
     Ok(())
 }
 
-/// The `DrawingML` prefix of a text body: that of its `bodyPr` or first
-/// paragraph.
-fn body_prefix(body: &[u8], kids: &[Node]) -> Result<Vec<u8>> {
-    child(body, kids, b"bodyPr")
-        .or_else(|| child(body, kids, b"p"))
-        .map(|node| node.prefix(body).to_vec())
-        .ok_or_else(|| invalid("the text body has no drawing children"))
-}
-
 /// The markup of a new paragraph: its alignment, then one text run per line
 /// (line breaks between them), or, for empty text, the end-of-paragraph
 /// properties carrying the character formatting (as `PowerPoint` sizes an
@@ -162,6 +154,12 @@ fn new_paragraph(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u
     let text = properties.text.filter(|text| !text.is_empty());
     let formatting = TextProperties {
         text,
+        // The explicit mark below carries all character properties once.
+        character: if text.is_some() {
+            properties.character
+        } else {
+            Default::default()
+        },
         ..*properties
     };
     let mut paragraph = if formatting.is_empty() {
@@ -200,12 +198,18 @@ fn new_run(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
 }
 
 /// Apply `change` to the bytes of one text body element.
-fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
+fn change_body(
+    body: &[u8],
+    change: &Change<'_>,
+    inherited: &NamespaceResolver,
+    inserted: &mut Option<Position>,
+) -> Result<Vec<u8>> {
     let node = root(body)?;
     if node.empty {
         return Err(invalid("an empty text body holds no paragraphs"));
     }
-    let kids = children(body, &node)?;
+    let kids = super::drawing_children(body, &node, Some(inherited))?;
+    let scope = super::element_scope(body, &node, inherited)?;
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
     let out_of_bounds = |index: usize, len: usize| Error::IndexOutOfBounds { index, len };
     let mut splices = Splices::new();
@@ -217,13 +221,23 @@ fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
             if position > paragraphs.len() {
                 return Err(out_of_bounds(position, paragraphs.len()));
             }
-            let prefix = body_prefix(body, &kids)?;
+            let sibling = super::DrawingSibling::new(
+                body,
+                child(body, &kids, b"bodyPr").or_else(|| paragraphs.first().copied()),
+                properties.strict,
+            );
             let at = match (paragraphs.get(position), paragraphs.last()) {
                 (Some(next), _) => next.span.start,
                 (None, Some(last)) => last.span.end,
                 (None, None) => node.close_start,
             };
-            splices.insert(at, new_paragraph(&prefix, properties)?);
+            *inserted = Some(Position::new(
+                paragraphs.iter().take_while(|p| p.span.start < at).count(),
+            ));
+            splices.insert(
+                at,
+                sibling.bind(new_paragraph(sibling.prefix, properties)?)?,
+            );
         },
         Change::RemoveParagraph { paragraph } => {
             let target = paragraphs
@@ -247,7 +261,8 @@ fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
                 .get(paragraph)
                 .ok_or_else(|| out_of_bounds(paragraph, paragraphs.len()))?;
             let element = &body[target.span.clone()];
-            let replaced = insert_run(element, position, properties)?;
+            let (replaced, path) = insert_run(element, position, properties, &scope)?;
+            *inserted = Some(path);
             splices.replace(target.span.clone(), replaced);
         },
         Change::RemoveRun { paragraph, run } => {
@@ -256,7 +271,7 @@ fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
                 .ok_or_else(|| out_of_bounds(paragraph, paragraphs.len()))?;
             let element = &body[target.span.clone()];
             let local = root(element)?;
-            let inner = children(element, &local)?;
+            let inner = super::drawing_children(element, &local, Some(&scope))?;
             let runs: Vec<&Node> = inner
                 .iter()
                 .filter(|kid| is_run(kid.local(element)))
@@ -277,7 +292,8 @@ fn insert_run(
     paragraph: &[u8],
     position: usize,
     properties: &TextProperties<'_>,
-) -> Result<Vec<u8>> {
+    inherited: &NamespaceResolver,
+) -> Result<(Vec<u8>, Position)> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
     let run = new_run(&prefix, properties)?;
@@ -295,9 +311,9 @@ fn insert_run(
         output.extend_from_slice(b"</");
         output.extend_from_slice(node.qname(paragraph));
         output.push(b'>');
-        return Ok(output);
+        return Ok((output, Position::new(0)));
     }
-    let kids = children(paragraph, &node)?;
+    let kids = super::drawing_children(paragraph, &node, Some(inherited))?;
     let runs: Vec<&Node> = kids
         .iter()
         .filter(|kid| is_run(kid.local(paragraph)))
@@ -323,7 +339,12 @@ fn insert_run(
     };
     let mut splices = Splices::new();
     splices.insert(at, run);
-    splices.apply(paragraph)
+    let ordinal = runs
+        .iter()
+        .take_while(|node| node.span.start < at)
+        .filter(|node| node.local(paragraph) == b"r")
+        .count();
+    Ok((splices.apply(paragraph)?, Position::new(ordinal)))
 }
 
 pub(crate) fn stage_text_structure_with_limits(
@@ -333,7 +354,21 @@ pub(crate) fn stage_text_structure_with_limits(
     max_text_bytes: usize,
     max_output_bytes: usize,
     shape_limits: crate::shape::Limits,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<Position>)> {
+    super::expanded::refuse_unwritten_namespace_forms(xml, change.operation())?;
+    let mut inserted = None;
+    let mut strict_change;
+    let change = if super::strict_part(xml)? {
+        strict_change = *change;
+        if let Change::InsertParagraph { properties, .. } | Change::InsertRun { properties, .. } =
+            &mut strict_change
+        {
+            properties.strict = true;
+        }
+        &strict_change
+    } else {
+        change
+    };
     let operation = change.operation();
     validate(change, max_text_bytes)?;
     let original = crate::shape::Scene::read(xml, shape_limits)?;
@@ -346,6 +381,19 @@ pub(crate) fn stage_text_structure_with_limits(
     }
     let shape = original.at(body.shape().get())?;
     let span = shape.common().span()?.range(xml.len())?;
+    crate::namespace::positions::check(
+        xml,
+        span.clone(),
+        if matches!(
+            change,
+            Change::InsertRun { .. } | Change::InsertParagraph { .. }
+        ) {
+            crate::namespace::positions::Selection::InsertText
+        } else {
+            crate::namespace::positions::Selection::Text
+        },
+        operation,
+    )?;
     let is_table = matches!(shape, crate::shape::Shape::Table(_));
     let element = &xml[span.clone()];
     let replacement = match body {
@@ -357,22 +405,30 @@ pub(crate) fn stage_text_structure_with_limits(
                     "a table cell body requires a table graphic frame",
                 ));
             }
-            rewrite_cell_frame(element, row.get(), column.get(), |cell| {
-                let node = root(cell)?;
-                if node.empty {
-                    return Err(invalid("an empty a:tc has no text body"));
-                }
-                let kids = children(cell, &node)?;
-                let text = child(cell, &kids, b"txBody").ok_or(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedTarget,
-                    operation,
-                    "the table cell has no text body",
-                ))?;
-                let rewritten = change_body(&cell[text.span.clone()], change)?;
-                let mut splices = Splices::new();
-                splices.replace(text.span.clone(), rewritten);
-                splices.apply(cell)
-            })?
+            rewrite_cell_frame(
+                xml,
+                span.clone(),
+                row.get(),
+                column.get(),
+                |cell, inherited| {
+                    let node = root(cell)?;
+                    if node.empty {
+                        return Err(invalid("an empty a:tc has no text body"));
+                    }
+                    let kids = super::drawing_children(cell, &node, Some(inherited))?;
+                    let text = child(cell, &kids, b"txBody").ok_or(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedTarget,
+                        operation,
+                        "the table cell has no text body",
+                    ))?;
+                    let scope = super::element_scope(cell, &node, inherited)?;
+                    let rewritten =
+                        change_body(&cell[text.span.clone()], change, &scope, &mut inserted)?;
+                    let mut splices = Splices::new();
+                    splices.replace(text.span.clone(), rewritten);
+                    splices.apply(cell)
+                },
+            )?
         },
         TextBody::Shape { .. } | TextBody::Notes { .. } => {
             if is_table {
@@ -383,13 +439,16 @@ pub(crate) fn stage_text_structure_with_limits(
                 ));
             }
             let node = root(element)?;
-            let kids = children(element, &node)?;
+            let inherited = crate::table::shape::navigation_scope(xml, span.start)?;
+            let kids = super::shape_children(element, &node, &inherited)?;
             let text = child(element, &kids, b"txBody").ok_or(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,
                 operation,
                 "the shape has no text body",
             ))?;
-            let rewritten = change_body(&element[text.span.clone()], change)?;
+            let scope = super::element_scope(element, &node, &inherited)?;
+            let rewritten =
+                change_body(&element[text.span.clone()], change, &scope, &mut inserted)?;
             let mut splices = Splices::new();
             splices.replace(text.span.clone(), rewritten);
             splices.apply(element)?
@@ -426,5 +485,5 @@ pub(crate) fn stage_text_structure_with_limits(
             ));
         }
     }
-    Ok(candidate)
+    Ok((candidate, inserted))
 }

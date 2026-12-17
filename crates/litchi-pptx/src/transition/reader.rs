@@ -369,11 +369,13 @@ impl Draft {
     }
 
     fn finish_raw(&mut self, role: Role, bytes: &[u8], limit: usize) -> Result<()> {
-        let retained = self.retained.checked_add(bytes.len()).ok_or(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
-            observed: usize::MAX,
-            maximum: limit,
-        })?;
+        let Some(retained) = self.retained.checked_add(bytes.len()) else {
+            return Err(Error::Limit {
+                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
+                observed: usize::MAX,
+                maximum: limit,
+            });
+        };
         if retained > limit {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
@@ -1048,11 +1050,13 @@ fn reject_duplicate(seen: &mut bool, attribute: &str) -> Result<()> {
 }
 
 fn count_node(nodes: usize, limit: usize) -> Result<usize> {
-    let nodes = nodes.checked_add(1).ok_or(Error::Limit {
-        kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
-        observed: usize::MAX,
-        maximum: limit,
-    })?;
+    let Some(nodes) = nodes.checked_add(1) else {
+        return Err(Error::Limit {
+            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
+            observed: usize::MAX,
+            maximum: limit,
+        });
+    };
     if nodes > limit {
         Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
@@ -1065,11 +1069,13 @@ fn count_node(nodes: usize, limit: usize) -> Result<usize> {
 }
 
 fn enter_depth(depth: usize, limit: usize) -> Result<usize> {
-    let depth = depth.checked_add(1).ok_or(Error::Limit {
-        kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),
-        observed: usize::MAX,
-        maximum: limit,
-    })?;
+    let Some(depth) = depth.checked_add(1) else {
+        return Err(Error::Limit {
+            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),
+            observed: usize::MAX,
+            maximum: limit,
+        });
+    };
     if depth > limit {
         Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),

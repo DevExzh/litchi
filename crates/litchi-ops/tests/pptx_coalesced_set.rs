@@ -269,6 +269,56 @@ fn atomic_batch_coalesces_one_thousand_distinct_shapes_with_per_item_changes() {
 }
 
 #[test]
+fn reported_values_share_a_batch_and_recheck_after_an_overlapping_change() {
+    let bytes = fixture(2);
+    for eager in [false, true] {
+        let source = open(&bytes, eager);
+        let original = source
+            .get("/slide[1]/shape[1]")
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|prop| prop.key() == "x")
+            .unwrap()
+            .to_string();
+        let restore = || {
+            shape_item(
+                1,
+                Props::new().with(litchi_ops::Key::wire("x"), original.clone()),
+            )
+        };
+        let commit = source
+            .batch(
+                [
+                    restore(),
+                    shape_item(
+                        2,
+                        Props::new().with(litchi_ops::Key::wire("text"), "updated"),
+                    ),
+                    shape_item(1, Props::new().with(litchi_ops::Key::wire("x"), "1in")),
+                    restore(),
+                ],
+                BatchMode::Atomic,
+            )
+            .unwrap();
+        assert_eq!(commit.diagnostics().operations(), 4);
+        assert_eq!(commit.diagnostics().commits(), 2);
+        let changed: Vec<_> = commit
+            .value()
+            .iter()
+            .map(|item| match item {
+                ItemResult::Applied(applied) => applied.changed,
+                other => panic!("unexpected batch result: {other:?}"),
+            })
+            .collect();
+        assert_eq!(changed, [false, true, true, true]);
+        assert_eq!(length(commit.file(), 1, "x"), 0);
+        assert_eq!(text(commit.file(), 2), "updated");
+    }
+}
+
+#[test]
 fn mixed_shape_batch_coalesces_geometry_and_text_and_reports_noops() {
     let bytes = fixture(4);
     for eager in [false, true] {

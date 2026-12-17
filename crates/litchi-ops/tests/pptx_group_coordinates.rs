@@ -166,6 +166,17 @@ fn nested_group_maps_compose_from_the_innermost_group_out() {
         geometry(&file, "/slide[5]/group[1]/group[1]/shape[1]"),
         [2_400_300, 4_800_600, 685_800, 228_600]
     );
+    let selection = litchi_core::selector::Query::parse("group")
+        .unwrap()
+        .with_scope(litchi_core::selector::Scope::Path(Box::new(
+            litchi_core::selector::Path::parse("/slide[5]").unwrap(),
+        )));
+    assert_eq!(
+        file.set(selection, props! {Key::wire("x")=>"1in"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
 }
 
 #[test]
@@ -229,4 +240,110 @@ fn member_position_in_a_zero_width_group_is_refused() {
         .set(MEMBER, props! { Key::wire("y") => "4in" })
         .unwrap();
     assert_eq!(emu(&updated, MEMBER, "y"), 3_657_600);
+}
+
+#[test]
+fn group_and_connector_edits_preserve_the_child_coordinate_system() {
+    use litchi_ops::props::wire_entries;
+    let bytes = scaled();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let group = "/slide[5]/group[1]";
+        let connector = "/slide[5]/group[1]/connector[1]";
+        let changed = file
+            .set(
+                group,
+                wire_entries(
+                    &[
+                        "name=Grouped diagram",
+                        "width=6in",
+                        "rotation=10",
+                        "flipV=true",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let changed = changed
+            .set(
+                connector,
+                wire_entries(
+                    &[
+                        "name=Leader",
+                        "alt=Points to title",
+                        "color=336699",
+                        "lineDash=dash",
+                        "lineWidth=2pt",
+                        "lineJoin=miter:700000",
+                        "headEnd=oval",
+                        "tailEnd=arrow",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let reopened = open(&changed.to_bytes().unwrap(), eager);
+        assert_eq!(emu(&reopened, group, "width"), 5_486_400);
+        for (path, key, wanted) in [
+            (group, "rotation", "10"),
+            (group, "flipV", "true"),
+            (group, "name", "Grouped diagram"),
+            (connector, "alt", "Points to title"),
+            (connector, "color", "#336699"),
+            (connector, "headEnd", "oval"),
+            (connector, "tailEnd", "arrow"),
+            (connector, "lineDash", "dash"),
+            (connector, "lineJoin", "miter"),
+            (connector, "miterLimit", "700000"),
+        ] {
+            let value = reopened
+                .get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .map(|p| p.value().to_string());
+            assert_eq!(value.as_deref(), Some(wanted), "{key}");
+        }
+        assert!(slide_xml(&reopened).contains("chExt"));
+        assert_eq!(
+            changed
+                .set(
+                    connector,
+                    wire_entries(&["name=Other", "lineJoin=bevel", "miterLimit=100000"][..])
+                )
+                .err()
+                .unwrap()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn a_scoped_frame_edit_reads_back_every_selected_name() {
+    use litchi_core::selector::{Query, Scope};
+    use litchi_ops::props::wire_entries;
+    let file = open(&scaled(), false);
+    let query = Query::parse("shape")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(
+            litchi_core::selector::Path::parse("/slide[5]/group[1]")
+                .unwrap()
+                .into_owned(),
+        )));
+    let revised = file.set(query, wire_entries(&["name=Member"][..])).unwrap();
+    for i in [1, 2] {
+        let node = revised
+            .get(format!("/slide[5]/group[1]/shape[{i}]").as_str())
+            .unwrap();
+        assert_eq!(
+            node.view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "name")
+                .map(|p| p.value().to_string())
+                .as_deref(),
+            Some("Member")
+        );
+    }
 }

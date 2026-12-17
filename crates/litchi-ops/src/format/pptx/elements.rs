@@ -35,7 +35,7 @@ pub(super) fn walk_children(file: &Pptx, parent: &Item, kinds: KindSet<Kind>) ->
         && let Some(theme) = file.presentation_theme()?
     {
         out.push(Item::Theme(super::theme::ThemeItem {
-            theme: Arc::new(theme),
+            theme: Arc::clone(theme),
         }));
     }
     // `media` names both kinds; a walk that wants it lists each picture once.

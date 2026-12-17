@@ -32,10 +32,8 @@ pub(super) fn xml(spec: &Spec, workbook_rel: &str) -> Result<Vec<u8>> {
             Event::Empty(element)
                 if Some(depth) == series_depth && element.name().as_ref() == b"c:idx" =>
             {
-                index = element
-                    .try_get_attribute("val")
-                    .map_err(|e| Error::Xml(e.to_string()))?
-                    .and_then(|a| std::str::from_utf8(&a.value).ok()?.parse::<usize>().ok());
+                index = litchi_drawingml::lexical::attribute(&element, b"val", element.decoder())?
+                    .and_then(|v| litchi_drawingml::lexical::integer::<usize>(&v).ok());
             },
             Event::Start(element)
                 if Some(depth) == series_depth && element.name().as_ref() == b"c:tx" =>

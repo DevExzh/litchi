@@ -281,14 +281,24 @@ fn pptx_chart_noops_and_refusals_leave_the_input_unchanged() {
         .code(),
         Code::UnsupportedCapability
     );
+    let renamed = file
+        .set(
+            "/slide[1]/chart[1]",
+            props! { litchi_ops::Key::wire("name") => "Renamed" },
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&renamed, false), "/slide[1]/chart[1]", "name").as_deref(),
+        Some("Renamed")
+    );
     assert_eq!(
         file.set(
             "/slide[1]/chart[1]",
-            props! { litchi_ops::Key::wire("name") => "Renamed" }
+            props! { litchi_ops::Key::wire("name") => "" }
         )
         .unwrap_err()
         .code(),
-        Code::UnsupportedProperty
+        Code::InvalidValue
     );
     assert_eq!(
         file.set(

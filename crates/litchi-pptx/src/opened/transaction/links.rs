@@ -12,12 +12,16 @@
 use std::ops::Range;
 
 use litchi_core::Position;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::relationship_type as rt;
+
+use quick_xml::name::NamespaceResolver;
 
 use super::{Edit, invalid};
 use crate::Result;
 use crate::hyperlinks::link::{Element, REL, STRICT_REL, ShapeLinks};
 use crate::hyperlinks::{Link, Target};
+use crate::opened::expanded;
 
 const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
@@ -27,7 +31,15 @@ const STRICT_SLIDE_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relati
 #[derive(Clone, Copy)]
 enum Scope {
     Shape,
-    Run { paragraph: usize, run: usize },
+    Run {
+        paragraph: usize,
+        run: usize,
+    },
+    /// A run by its position among the paragraph's text runs.
+    TextRun {
+        paragraph: usize,
+        run: usize,
+    },
 }
 
 fn escape_attribute(value: &str) -> String {
@@ -54,7 +66,424 @@ fn valid_text(value: &str) -> bool {
         })
 }
 
-/// Close an empty element's start tag around `content`.
+/// What an existing click holds besides the action this verb writes.
+struct ClickContent {
+    /// The end of the click's start tag.
+    open_end: usize,
+    /// Whether the click is an empty element.
+    empty: bool,
+    /// Attributes and children the verb does not write, such as a sound,
+    /// a target frame, an identity or an extension.
+    extra: bool,
+    /// Content whose removal would lose more than the action: an extension,
+    /// an identity or an unrecognized attribute or child.
+    opaque: bool,
+}
+
+/// The attributes of `a:hlinkClick` (`CT_Hyperlink`) besides its
+/// relationship, action and tooltip.
+const CLICK_ATTRIBUTES: &[&[u8]] = &[
+    b"invalidUrl",
+    b"tgtFrame",
+    b"history",
+    b"highlightClick",
+    b"endSnd",
+];
+
+const OPERATION: &str = "set_hyperlink";
+
+/// Whether `name` is an attribute this verb writes, by its expanded name:
+/// the relationship id, the action or the tooltip.
+fn is_written(name: &expanded::Name) -> bool {
+    name.attribute
+        && match &name.space {
+            expanded::Space::None => matches!(name.local.as_slice(), b"action" | b"tooltip"),
+            expanded::Space::Uri(uri) => {
+                name.local == b"id" && (uri == REL.as_bytes() || uri == STRICT_REL.as_bytes())
+            },
+            expanded::Space::Unknown(_) => false,
+        }
+}
+
+/// The attributes the verb writes on a click.
+struct Written {
+    id: String,
+    action: Option<String>,
+    tooltip: Option<String>,
+    strict: bool,
+}
+
+impl Written {
+    fn relationship(&self) -> &'static str {
+        if self.strict { STRICT_REL } else { REL }
+    }
+
+    fn drawing(&self) -> &'static str {
+        if self.strict { STRICT_DML } else { DML }
+    }
+
+    /// The written attributes, the relationship id under `prefix`.
+    fn attributes(&self, prefix: &str) -> String {
+        let mut out = format!(" {prefix}:id=\"{}\"", escape_attribute(&self.id));
+        if let Some(action) = &self.action {
+            out.push_str(&format!(" action=\"{}\"", escape_attribute(action)));
+        }
+        if let Some(tooltip) = &self.tooltip {
+            out.push_str(&format!(" tooltip=\"{}\"", escape_attribute(tooltip)));
+        }
+        out
+    }
+
+    /// The expanded names of the written attributes, sorted.
+    fn names(&self) -> Vec<expanded::Name> {
+        let mut out = vec![expanded::Name {
+            attribute: true,
+            space: expanded::Space::Uri(self.relationship().as_bytes().to_vec()),
+            local: b"id".to_vec(),
+        }];
+        for (present, local) in [
+            (self.action.is_some(), "action"),
+            (self.tooltip.is_some(), "tooltip"),
+        ] {
+            if present {
+                out.push(expanded::Name {
+                    attribute: true,
+                    space: expanded::Space::None,
+                    local: local.as_bytes().to_vec(),
+                });
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A new click where `scope` is in effect. Its DrawingML prefix is
+    /// `prefix` where the scope binds it to DrawingML as spelled, else a
+    /// prefix the click declares; it declares its relationship prefix.
+    fn new_click(&self, scope: &NamespaceResolver, prefix: Option<&[u8]>) -> Result<Vec<u8>> {
+        let (prefix, declare) = match prefix {
+            Some(prefix)
+                if !prefix.is_empty()
+                    && prefix != b"r"
+                    && expanded::binds_as_spelled(scope, prefix, self.drawing().as_bytes()) =>
+            {
+                (
+                    String::from_utf8(prefix.to_vec())
+                        .map_err(|_| invalid("the DrawingML prefix is not UTF-8"))?,
+                    false,
+                )
+            },
+            _ => ("a".to_owned(), true),
+        };
+        let mut out = format!("<{prefix}:hlinkClick");
+        if declare {
+            out.push_str(&format!(" xmlns:{prefix}=\"{}\"", self.drawing()));
+        }
+        out.push_str(&format!(" xmlns:r=\"{}\"", self.relationship()));
+        out.push_str(&self.attributes("r"));
+        out.push_str("/>");
+        let out = out.into_bytes();
+        // Read the click where it goes: a DrawingML click with exactly the
+        // written attributes.
+        let mut names = expanded::names(&out, scope)?;
+        let element = names.remove(0);
+        names.sort();
+        if !element.in_space(self.drawing().as_bytes())
+            || element.local != b"hlinkClick"
+            || names != self.names()
+        {
+            return Err(expanded::changed(OPERATION));
+        }
+        reads_back(&out, scope, self)?;
+        Ok(out)
+    }
+}
+
+fn click_content(click: &[u8], scope: &NamespaceResolver) -> Result<ClickContent> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(click);
+    reader.config_mut().check_end_names = true;
+    let malformed = |_| invalid("an existing click is malformed");
+    let (start, empty) = match reader.read_event().map_err(malformed)? {
+        Event::Start(start) => (start.into_owned(), false),
+        Event::Empty(start) => (start.into_owned(), true),
+        _ => return Err(invalid("an existing click is malformed")),
+    };
+    let open_end = usize::try_from(reader.buffer_position())
+        .map_err(|_| invalid("an existing click is too long"))?;
+    let mut extra = false;
+    let mut opaque = false;
+    let tag_scope = expanded::inside(&click[..open_end], scope)?;
+    for attribute in start.checked_attributes() {
+        let attribute = attribute.map_err(|_| invalid("an existing click is malformed"))?;
+        let key = attribute.key.as_ref();
+        if key == b"xmlns" || key.starts_with(b"xmlns:") {
+            continue;
+        }
+        let (resolved, local) = tag_scope.resolve_attribute(attribute.key);
+        let unprefixed = matches!(resolved, quick_xml::name::ResolveResult::Unbound);
+        let name = expanded::Name {
+            attribute: true,
+            space: match resolved {
+                quick_xml::name::ResolveResult::Unbound => expanded::Space::None,
+                quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(uri)) => {
+                    expanded::Space::Uri(
+                        litchi_opc::xml_namespace::decoded_uri(uri, reader.decoder())
+                            .map_err(|error| crate::Error::Xml(error.to_string()))?
+                            .as_bytes()
+                            .to_vec(),
+                    )
+                },
+                quick_xml::name::ResolveResult::Unknown(prefix) => expanded::Space::Unknown(prefix),
+            },
+            local: local.as_ref().to_vec(),
+        };
+        if is_written(&name) {
+            continue;
+        }
+        extra = true;
+        opaque |= !(unprefixed && CLICK_ATTRIBUTES.contains(&local.as_ref()));
+    }
+    if !empty {
+        let mut depth = 0usize;
+        loop {
+            match reader.read_event().map_err(malformed)? {
+                Event::Start(child) => {
+                    extra = true;
+                    opaque |= depth > 0 || !kept_child(&child, true)?;
+                    depth += 1;
+                },
+                Event::Empty(child) => {
+                    extra = true;
+                    opaque |= depth > 0 || !kept_child(&child, false)?;
+                },
+                Event::End(_) => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                },
+                Event::Text(text) => {
+                    if !text.iter().all(u8::is_ascii_whitespace) {
+                        extra = true;
+                        opaque = true;
+                    }
+                },
+                Event::Eof => return Err(invalid("an existing click is malformed")),
+                _ => {
+                    extra = true;
+                    opaque = true;
+                },
+            }
+        }
+    }
+    Ok(ClickContent {
+        open_end,
+        empty,
+        extra,
+        opaque,
+    })
+}
+
+/// Whether a direct child of a click carries nothing removing the click
+/// would lose: a sound, or an extension list with only namespace
+/// declarations (its content, if any, is checked as the click's).
+fn kept_child(child: &quick_xml::events::BytesStart<'_>, _open: bool) -> Result<bool> {
+    match child.local_name().as_ref() {
+        b"snd" => Ok(true),
+        b"extLst" => {
+            for attribute in child.checked_attributes() {
+                let attribute = attribute.map_err(|_| invalid("an existing click is malformed"))?;
+                let key = attribute.key.as_ref();
+                if key != b"xmlns" && !key.starts_with(b"xmlns:") {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        },
+        _ => Ok(false),
+    }
+}
+
+/// Refuse to remove `click`, where `scope` is in effect, when it holds an
+/// extension, an identity or other content that removing the action would
+/// lose.
+fn removable(click: &[u8], scope: &NamespaceResolver) -> Result<()> {
+    if click_content(click, scope)?.opaque {
+        return Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            OPERATION,
+            "an existing click holds an extension, an identity or other content that removing \
+             it would lose",
+        ));
+    }
+    Ok(())
+}
+
+/// The existing `click`, where `scope` is in effect, with the written
+/// attributes in place of its own, keeping its other attributes, its
+/// namespace declarations and its children; `None` when it holds nothing
+/// else, so a new click replaces it. The relationship id takes a prefix
+/// already bound to the relationship namespace, or one the click does not
+/// use, which it declares.
+fn retarget(click: &[u8], scope: &NamespaceResolver, written: &Written) -> Result<Option<Vec<u8>>> {
+    let content = click_content(click, scope)?;
+    if !content.extra {
+        return Ok(None);
+    }
+    let tag = &click[..content.open_end];
+    let tag_scope = expanded::inside(tag, scope)?;
+    let mut reader = quick_xml::Reader::from_reader(tag);
+    let (quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start)) = reader
+        .read_event()
+        .map_err(|_| invalid("an existing click is malformed"))?
+    else {
+        return Err(invalid("an existing click is malformed"));
+    };
+    let mut out = b"<".to_vec();
+    out.extend_from_slice(start.name().as_ref());
+    for attribute in start.checked_attributes() {
+        let attribute = attribute.map_err(|_| invalid("an existing click is malformed"))?;
+        let key = attribute.key.as_ref();
+        if !(key == b"xmlns" || key.starts_with(b"xmlns:")) {
+            let names = expanded::names(&[b"<x ", key, b"=\"\"/>"].concat(), &tag_scope)?;
+            if names.get(1).is_some_and(is_written) {
+                continue;
+            }
+        }
+        let raw = attribute.value.as_ref();
+        let quote = if raw.contains(&b'"') { b'\'' } else { b'"' };
+        out.push(b' ');
+        out.extend_from_slice(key);
+        out.push(b'=');
+        out.push(quote);
+        out.extend_from_slice(raw);
+        out.push(quote);
+    }
+    let relationship = written.relationship().as_bytes();
+    let used = expanded::prefixes(click)?;
+    // A reader finds the relationship id only through a binding spelled as
+    // the relationship namespace; one spelled with character references is
+    // passed over, and a literal declaration is written instead.
+    let bound = std::iter::once(b"r".to_vec())
+        .chain(used.iter().cloned())
+        .find(|prefix| expanded::binds_as_spelled(&tag_scope, prefix, relationship));
+    let prefix = match bound {
+        Some(prefix) => {
+            String::from_utf8(prefix).map_err(|_| invalid("a relationship prefix is not UTF-8"))?
+        },
+        None => {
+            let prefix = std::iter::once("r".to_owned())
+                .chain((1..).map(|n| format!("r{n}")))
+                .find(|prefix| {
+                    // A new prefix must not shadow a binding in scope, which
+                    // content of the click may use in a qualified value, nor
+                    // be spelled anywhere in the click.
+                    let spelled = [prefix.as_bytes(), b":"].concat();
+                    !used.contains(prefix.as_bytes())
+                        && !expanded::binds(&tag_scope, prefix.as_bytes())
+                        && memchr::memmem::find(click, &spelled).is_none()
+                })
+                .unwrap_or_else(|| "r".to_owned());
+            out.extend_from_slice(
+                format!(" xmlns:{prefix}=\"{}\"", written.relationship()).as_bytes(),
+            );
+            prefix
+        },
+    };
+    out.extend_from_slice(written.attributes(&prefix).as_bytes());
+    out.extend_from_slice(if content.empty { b"/>" } else { b">" });
+    out.extend_from_slice(&click[content.open_end..]);
+    // Read both clicks where they sit: everything but the written
+    // attributes of the click itself keeps its expanded name, and those
+    // are written once. Descendants keep every name, an attribute spelled
+    // like a written one included.
+    let split =
+        |fragment: &[u8], open_end: usize| -> Result<(Vec<expanded::Name>, Vec<expanded::Name>)> {
+            let mut tag = fragment[..open_end].to_vec();
+            if !tag.ends_with(b"/>") {
+                tag.pop();
+                tag.extend_from_slice(b"/>");
+            }
+            let own = expanded::names(&tag, scope)?.len();
+            let mut names = expanded::names(fragment, scope)?;
+            let rest = names.split_off(own.min(names.len()));
+            Ok((names, rest))
+        };
+    let (own_before, rest_before) = split(click, content.open_end)?;
+    let (own_after, rest_after) = split(&out, expanded::start_tag_end(&out)?)?;
+    let kept = |names: &[expanded::Name]| -> Vec<expanded::Name> {
+        names
+            .iter()
+            .filter(|name| !is_written(name))
+            .cloned()
+            .collect()
+    };
+    let mut written_names: Vec<expanded::Name> = own_after
+        .iter()
+        .filter(|name| is_written(name))
+        .cloned()
+        .collect();
+    written_names.sort();
+    if kept(&own_before) != kept(&own_after)
+        || rest_before != rest_after
+        || written_names != written.names()
+    {
+        return Err(expanded::changed(OPERATION));
+    }
+    reads_back(&out, scope, written)?;
+    Ok(Some(out))
+}
+
+/// Check that a reader resolving `click`, where `scope` is in effect, finds
+/// the written relationship id, action and tooltip: the id through a
+/// binding spelled as the relationship namespace, as the reader matches it.
+fn reads_back(click: &[u8], scope: &NamespaceResolver, written: &Written) -> Result<()> {
+    use quick_xml::name::{Namespace, ResolveResult};
+    let end = expanded::start_tag_end(click)?;
+    let tag_scope = expanded::inside(&click[..end], scope)?;
+    let mut reader = quick_xml::Reader::from_reader(&click[..end]);
+    let (quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start)) = reader
+        .read_event()
+        .map_err(|_| invalid("a written click is malformed"))?
+    else {
+        return Err(invalid("a written click is malformed"));
+    };
+    let (mut id, mut action, mut tooltip) = (Vec::new(), None, None);
+    for attribute in start.checked_attributes() {
+        let attribute = attribute.map_err(|_| invalid("a written click is malformed"))?;
+        let key = attribute.key.as_ref();
+        if key == b"xmlns" || key.starts_with(b"xmlns:") {
+            continue;
+        }
+        let value = attribute
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
+            .map_err(|_| invalid("a written click is malformed"))?
+            .into_owned();
+        match tag_scope.resolve_attribute(attribute.key) {
+            (ResolveResult::Bound(Namespace(uri)), local)
+                if local.as_ref() == b"id"
+                    && (uri == REL.as_bytes() || uri == STRICT_REL.as_bytes()) =>
+            {
+                id.push(value);
+            },
+            (ResolveResult::Unbound, local) if local.as_ref() == b"action" => action = Some(value),
+            (ResolveResult::Unbound, local) if local.as_ref() == b"tooltip" => {
+                tooltip = Some(value);
+            },
+            _ => {},
+        }
+    }
+    if id != [written.id.clone()] || action != written.action || tooltip != written.tooltip {
+        return Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            OPERATION,
+            "the written hyperlink would not read back as its target and tooltip",
+        ));
+    }
+    Ok(())
+}
+
 fn expand(tag: &[u8], element: &Element, content: &[u8]) -> Result<Vec<u8>> {
     let open = tag
         .strip_suffix(b"/>")
@@ -138,6 +567,33 @@ impl Edit {
         )
     }
 
+    /// [`Self::set_run_hyperlink`] for the run at a zero-based position
+    /// among the text runs (`a:r`) of the paragraph: line breaks and fields
+    /// do not count towards the position.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_run_hyperlink`], with a missing text run in place of
+    /// a missing run.
+    pub fn set_text_run_hyperlink<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        paragraph: Position,
+        text_run: Position,
+        link: Option<&Link>,
+    ) -> Result<bool> {
+        self.write_clicks(
+            slide.into(),
+            shape.into(),
+            Scope::TextRun {
+                paragraph: paragraph.get(),
+                run: text_run.get(),
+            },
+            link,
+        )
+    }
+
     fn write_clicks(
         &mut self,
         slide: crate::slide::Selector<'_>,
@@ -159,6 +615,7 @@ impl Edit {
         let selected = self.resolve_slide(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
         crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
+        expanded::refuse_unwritten_namespace_forms(owner.blob(), "set_hyperlink")?;
         let xml = owner.blob().to_vec();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(&xml, shape_limits)?;
@@ -183,7 +640,20 @@ impl Edit {
         }
         let span = shape.common().span()?.range(xml.len())?;
         let fragment = shape.common().self_contained_xml()?;
-        let links = ShapeLinks::scan(&fragment)?;
+        let removal = link.is_none();
+        // The run, by its position among the paragraph's run-like children.
+        let (links, target) = match scope {
+            Scope::Shape => (ShapeLinks::scan_for_edit(&fragment, None, removal)?, None),
+            Scope::Run { paragraph, run } => (
+                ShapeLinks::scan_for_edit(&fragment, Some((paragraph, run)), removal)?,
+                Some((paragraph, run)),
+            ),
+            Scope::TextRun { paragraph, run } => {
+                let (links, run) =
+                    ShapeLinks::scan_for_text_run_edit(&fragment, paragraph, run, removal)?;
+                (links, Some((paragraph, run)))
+            },
+        };
         let delta = fragment
             .len()
             .checked_sub(span.len())
@@ -201,8 +671,8 @@ impl Edit {
         // The elements the verb writes and the runs that lack properties.
         let mut targets: Vec<&Element> = Vec::new();
         let mut bare: Vec<(usize, &[u8])> = Vec::new();
-        match scope {
-            Scope::Shape => {
+        match target {
+            None => {
                 if let Some(non_visual) = &links.non_visual {
                     targets.push(non_visual);
                 }
@@ -213,7 +683,7 @@ impl Edit {
                     }
                 }
             },
-            Scope::Run { paragraph, run } => {
+            Some((paragraph, run)) => {
                 let slot = links
                     .paragraphs
                     .get(paragraph)
@@ -251,7 +721,7 @@ impl Edit {
 
         // The new click, with its relationship staged on a candidate.
         let mut candidate = self.working.clone();
-        let click = match link {
+        let written = match link {
             None => None,
             Some(link) => {
                 let part = candidate.get_part_mut(&selected.part_name)?;
@@ -274,54 +744,63 @@ impl Edit {
                         };
                         (
                             part.relate_to(&reference, reltype),
-                            Some("ppaction://hlinksldjump"),
+                            Some("ppaction://hlinksldjump".to_owned()),
                         )
                     },
-                    Target::Action(action) => (String::new(), Some(action.as_str())),
+                    Target::Action(action) => (String::new(), Some(action.clone())),
                 };
-                let (prefix, declare) = match links.drawing_prefix.as_deref() {
-                    Some(prefix) if !prefix.is_empty() => (
-                        String::from_utf8(prefix.to_vec())
-                            .map_err(|_| invalid("the DrawingML prefix is not UTF-8"))?,
-                        false,
-                    ),
-                    _ => ("a".to_owned(), true),
-                };
-                let mut out = format!("<{prefix}:hlinkClick");
-                if declare {
-                    out.push_str(&format!(
-                        " xmlns:{prefix}=\"{}\"",
-                        if links.strict { STRICT_DML } else { DML }
-                    ));
-                }
-                out.push_str(&format!(
-                    " xmlns:r=\"{}\" r:id=\"{}\"",
-                    if links.strict { STRICT_REL } else { REL },
-                    escape_attribute(&id)
-                ));
-                if let Some(action) = action {
-                    out.push_str(&format!(" action=\"{}\"", escape_attribute(action)));
-                }
-                if let Some(tooltip) = link.tooltip.as_deref().filter(|tip| !tip.is_empty()) {
-                    out.push_str(&format!(" tooltip=\"{}\"", escape_attribute(tooltip)));
-                }
-                out.push_str("/>");
-                Some(out.into_bytes())
+                Some(Written {
+                    id,
+                    action,
+                    tooltip: link.tooltip.clone().filter(|tip| !tip.is_empty()),
+                    strict: links.strict,
+                })
             },
+        };
+        let drawing_prefix = links.drawing_prefix.as_deref();
+
+        // Every click is read and written where it sits: the scopes in
+        // effect at each place the verb writes, found in one pass.
+        let mut places = Vec::new();
+        for element in &targets {
+            if element.empty {
+                places.push(element.tag.start);
+            } else {
+                places.extend(element.clicks.iter().map(|span| span.start));
+                places.extend(element.insertion());
+            }
+        }
+        places.extend(bare.iter().map(|(at, _)| *at));
+        let scopes = expanded::scopes_at(&fragment, &places)?;
+        let scope_at = |position: usize| -> Result<&NamespaceResolver> {
+            places
+                .iter()
+                .position(|&place| place == position)
+                .map(|index| &scopes[index])
+                .ok_or_else(|| invalid("a hyperlink edit has no scope"))
         };
 
         let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
         for element in targets {
             let tag = &fragment[element.tag.clone()];
-            match (&click, element.empty) {
-                (Some(click), true) => {
-                    edits.push((element.tag.clone(), expand(tag, element, click)?));
+            match (&written, element.empty) {
+                (Some(written), true) => {
+                    let inner = expanded::inside(tag, scope_at(element.tag.start)?)?;
+                    let click = written.new_click(&inner, drawing_prefix)?;
+                    edits.push((element.tag.clone(), expand(tag, element, &click)?));
                 },
-                (Some(click), false) => match element.clicks.split_first() {
-                    // Replace the first click in place, drop any others.
+                (Some(written), false) => match element.clicks.split_first() {
+                    // Update the first click in place, drop any others.
                     Some((first, rest)) => {
-                        edits.push((first.clone(), click.clone()));
+                        let scope = scope_at(first.start)?;
+                        let existing = &fragment[first.clone()];
+                        let updated = match retarget(existing, scope, written)? {
+                            Some(updated) => updated,
+                            None => written.new_click(scope, drawing_prefix)?,
+                        };
+                        edits.push((first.clone(), updated));
                         for span in rest {
+                            removable(&fragment[span.clone()], scope_at(span.start)?)?;
                             edits.push((span.clone(), Vec::new()));
                         }
                     },
@@ -329,25 +808,28 @@ impl Edit {
                         let at = element
                             .insertion()
                             .ok_or_else(|| invalid("an element has no end tag"))?;
-                        edits.push((at..at, click.clone()));
+                        let click = written.new_click(scope_at(at)?, drawing_prefix)?;
+                        edits.push((at..at, click));
                     },
                 },
                 (None, _) => {
                     for span in &element.clicks {
+                        removable(&fragment[span.clone()], scope_at(span.start)?)?;
                         edits.push((span.clone(), Vec::new()));
                     }
                 },
             }
         }
-        if let Some(click) = &click {
+        if let Some(written) = &written {
             for (at, prefix) in bare {
                 let name = if prefix.is_empty() {
                     "rPr".to_owned()
                 } else {
                     format!("{}:rPr", String::from_utf8_lossy(prefix))
                 };
+                let click = written.new_click(scope_at(at)?, drawing_prefix)?;
                 let mut content = format!("<{name}>").into_bytes();
-                content.extend_from_slice(click);
+                content.extend_from_slice(&click);
                 content.extend_from_slice(format!("</{name}>").as_bytes());
                 edits.push((at..at, content));
             }
@@ -381,16 +863,16 @@ impl Edit {
             return Err(invalid("the hyperlink edit moved the shape"));
         }
         let read = ShapeLinks::scan(&staged_shape.common().self_contained_xml()?)?;
-        let present = match scope {
-            Scope::Shape => read.shape_click.is_some(),
-            Scope::Run { paragraph, run } => read
+        let present = match target {
+            None => read.shape_click.is_some(),
+            Some((paragraph, run)) => read
                 .paragraphs
                 .get(paragraph)
                 .and_then(|runs| runs.get(run))
                 .and_then(|slot| slot.properties.as_ref())
                 .is_some_and(|properties| !properties.clicks.is_empty()),
         };
-        if present != click.is_some() {
+        if present != written.is_some() {
             return Err(invalid("the hyperlink edit did not round-trip"));
         }
         candidate.get_part_mut(&selected.part_name)?.set_blob(out);
