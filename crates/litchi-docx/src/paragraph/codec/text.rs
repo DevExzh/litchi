@@ -128,7 +128,16 @@ where
     // `extract_word_text_base_oracle`, the production loop before the change
     // with quick-xml's own resolver, pins the output.
     let mut reader = Reader::from_reader(xml_bytes);
-    let mut tracker = BindingTracker::with_bindings(bindings.iter().map(|(prefix, uri)| {
+    // A retained cell has already been identified as a Word element.
+    // Only inherited aliases for Word can contribute text. Avoid copying
+    // the document's unrelated declarations into every cell, but still
+    // process all declarations within the fragment, including rebinding.
+    let inherited = bindings.iter().filter(|(_, uri)| {
+        !PARAGRAPHS
+            || !ROOT_ONLY
+            || crate::namespace::is_wordprocessing_namespace(&ResolveResult::Bound(Namespace(uri)))
+    });
+    let mut tracker = BindingTracker::with_bindings(inherited.map(|(prefix, uri)| {
         (
             prefix.as_deref().map_or(
                 quick_xml::name::PrefixDeclaration::Default,
