@@ -136,15 +136,6 @@ impl MutableDocument {
         }
     }
 
-    /// Replace one paragraph's content with plain text at a checked position.
-    pub(crate) fn replace_paragraph_at(
-        &mut self,
-        position: litchi_core::Position,
-        text: &str,
-    ) -> Result<()> {
-        self.replace_semantic_paragraph(position.get(), text)
-    }
-
     pub(crate) fn replace_semantic_paragraph(&mut self, index: usize, text: &str) -> Result<()> {
         let element_index = nth_element_index(
             &self.elements,

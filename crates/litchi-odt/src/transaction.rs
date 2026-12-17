@@ -51,7 +51,7 @@ use litchi_odf_common::XmlStreamLimits;
 
 type FamilyResult<T> = Result<T, PackageError>;
 
-const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DURABLE_TRANSFER_EXPANSION_BYTES: usize = MAX_PACKAGE_BYTES;
 const MAX_OPERATIONS: usize = 1_024;
 /// Body edits compile to one splice publication, so one edit admits more of
@@ -1849,6 +1849,15 @@ impl Edit {
     fn commit_changed(mut self) -> CoreResult<Commit> {
         ensure_editable_envelope(&self.source)?;
         let mut document = self.source.document()?;
+        // Structural operations can flatten a misidentified list or table
+        // before a later replacement has a chance to inspect its binding.
+        if self
+            .operations
+            .iter()
+            .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
+        {
+            crate::package::paragraph_text::check_namespaces(document.transaction_content_xml())?;
+        }
         if let Some(body) = self.body.take() {
             if let Some(bytes) = crate::body::apply_body_edits(&document, *body)? {
                 document =
@@ -1893,21 +1902,62 @@ impl Edit {
                 audit_changed_xml_is_compact(&before_operation, document.transaction_package())?;
                 continue;
             }
-            if matches!(operation, Operation::Document { .. }) {
-                let mut mutable = MutableDocument::from_document(document)?;
-                while let Some(Operation::Document { apply, .. }) =
-                    self.operations.get(operation_index)
+            if is_document_operation(operation) {
+                let run = &self.operations[operation_index..];
+                let count = run
+                    .iter()
+                    .take_while(|op| is_document_operation(op))
+                    .count();
+                let run = &run[..count];
+                if run
+                    .iter()
+                    .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
                 {
-                    results.push(apply(&mut mutable)?);
-                    operation_index += 1;
+                    let xml = document.transaction_content_xml();
+                    if operation_index != 0 {
+                        crate::package::paragraph_text::check_namespaces(xml)?;
+                    }
+                    crate::package::paragraph_text::check_encoding(xml)?;
                 }
-                document = Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
-                audit_changed_xml_is_compact(&before_operation, document.transaction_package())?;
+                if run
+                    .iter()
+                    .all(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
+                {
+                    let replacements = run.iter().map(|op| match op {
+                        Operation::ReplaceParagraphAt { index, text } => (*index, text.as_str()),
+                        _ => unreachable!("checked paragraph run"),
+                    });
+                    crate::package::paragraph_text::replace(&mut document, replacements)?;
+                    results.extend((0..count).map(|_| OperationResult::Unit));
+                } else {
+                    // Keep authored runs and hyperlinks in the same model until
+                    // the last structural verb. Reopening would flatten them.
+                    let mut mutable = MutableDocument::from_document(document)?;
+                    for step in run {
+                        results.push(match step {
+                            Operation::Document { apply, .. } => apply(&mut mutable)?,
+                            Operation::ReplaceParagraphAt { index, text } => {
+                                mutable.replace_semantic_paragraph(*index, text)?;
+                                OperationResult::Unit
+                            },
+                            _ => unreachable!("checked document run"),
+                        });
+                    }
+                    document =
+                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    audit_changed_xml_is_compact(
+                        &before_operation,
+                        document.transaction_package(),
+                    )?;
+                }
+                operation_index += count;
                 continue;
             }
             let result = match operation {
                 Operation::Noop => OperationResult::Unit,
-                Operation::Document { .. } => unreachable!("document operations run above"),
+                Operation::Document { .. } | Operation::ReplaceParagraphAt { .. } => {
+                    unreachable!("document operations run above")
+                },
                 Operation::Body { count } => {
                     // One result per staged body edit; the edits were applied
                     // together before this loop.
@@ -2582,10 +2632,9 @@ impl Edit {
                     apply_annotation_operation(&mut document, operation)?
                 },
             };
-            // The paragraph mover publishes several individually audited,
-            // source-provenance XML splices. A reordered producer document can
-            // retain formatting whitespace and therefore need not reduce to
-            // the single maximal splice recognized by this fallback audit.
+            // These verbs already publish checked XML splices. Producer
+            // whitespace and partial tags in a maximal byte diff need not
+            // pass a second compactness check on the entire source part.
             if !matches!(
                 operation,
                 Operation::MovePlainParagraph { .. } | Operation::TransferPlainParagraphs(_)
@@ -2600,6 +2649,13 @@ impl Edit {
         // by `after`, so the commit never returns an unparsed candidate.
         Ok(Commit::new(self.source, after, results, self.operations))
     }
+}
+
+fn is_document_operation(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        Operation::Document { .. } | Operation::ReplaceParagraphAt { .. }
+    )
 }
 
 fn is_model_content_operation(operation: &Operation) -> bool {
@@ -3025,6 +3081,10 @@ enum Operation {
         count: usize,
     },
     InsertParagraph {
+        index: usize,
+        text: String,
+    },
+    ReplaceParagraphAt {
         index: usize,
         text: String,
     },
@@ -4174,9 +4234,7 @@ impl DurablePatch {
         let restoring = operations
             .iter()
             .all(|operation| matches!(operation, Operation::RestoreSnapshot))
-            || operations
-                .iter()
-                .any(|operation| matches!(operation, Operation::Document { .. }));
+            || operations.iter().any(is_document_operation);
         if restoring {
             let target_blob = forward_blobs
                 .insert(patch.after.as_bytes())
@@ -4760,6 +4818,7 @@ fn semantic_patch_operation(
         Operation::RestoreSnapshot
         | Operation::Annotation(_)
         | Operation::Body { .. }
+        | Operation::ReplaceParagraphAt { .. }
         | Operation::Document { .. } => {
             return Err(CoreError::Refused(litchi_core::edit::Refusal::new(
                 litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -6497,6 +6556,7 @@ fn operation_effects(operations: &[Operation]) -> (Vec<String>, Vec<String>) {
             Operation::Noop => {},
             // A structural document verb may rewrite any part.
             Operation::Document { scope, .. } => writes.push(scope.to_string()),
+            Operation::ReplaceParagraphAt { .. } => writes.push("/package".to_string()),
             Operation::Body { .. } => writes.push("/body".to_string()),
             Operation::Annotation(_) => writes.push("/body/annotations".to_string()),
             Operation::InsertParagraph { index, .. } | Operation::RemoveParagraph { index } => {

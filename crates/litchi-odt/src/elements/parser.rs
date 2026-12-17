@@ -851,7 +851,7 @@ impl CellProjection {
 
 // Most documents already spell the canonical names. Only aliases and
 // default namespaces need a freshly prefixed name.
-fn canonical_element_name<'a>(
+pub(crate) fn canonical_element_name<'a>(
     namespace: &ResolveResult<'_>,
     qualified_name: &'a [u8],
 ) -> Result<Cow<'a, str>> {

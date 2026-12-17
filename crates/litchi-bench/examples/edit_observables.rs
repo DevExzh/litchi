@@ -37,6 +37,18 @@ fn published(
     fs::write(out, &bytes)?;
     println!("metadata {:?} text {:?}", file.metadata(), file.text());
     println!("repairs {:?}", file.tolerance_report());
+    match file.dump() {
+        Ok(dump) => {
+            println!("dump {dump:?}");
+            for warning in dump.warnings() {
+                failure(warning);
+            }
+        },
+        Err(error) => {
+            print!("dump ");
+            failure(&error);
+        },
+    }
     let original = source.to_bytes()?;
     let undo = patch.inverse().apply(file)?;
     assert_eq!(undo.to_bytes()?, original);
@@ -61,6 +73,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_snapshot_bytes(args.next().ok_or("missing snapshot limit")?.parse()?)?
         .max_operations(args.next().ok_or("missing operation limit")?.parse()?)?
         .max_staged_bytes(args.next().ok_or("missing staged limit")?.parse()?)?
+        .max_expanded_targets(
+            args.next()
+                .ok_or("missing expanded target limit")?
+                .parse()?,
+        )?
         .build()?;
     let options = EditOptions::new().semantic_limits(limits);
     for owner in [SourceMode::Auto, SourceMode::Eager] {

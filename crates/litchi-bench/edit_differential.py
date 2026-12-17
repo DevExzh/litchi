@@ -1,6 +1,6 @@
 """Compare OOXML edits across two directories containing litchi and edit_observables.
 
-Build litchi-cli and the litchi-bench example against each revision with the
+Build litchi-cli and the same edit_observables example against each revision with the
 same features. Pass both directories and a scratch directory outside the repo.
 Each case uses the same input and output paths on both runs. Failure output
 includes the seed, commands, and first differing result for reproduction.
@@ -8,7 +8,6 @@ includes the seed, commands, and first differing result for reproduction.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from difflib import unified_diff
 import json
 from pathlib import Path
 from random import Random
@@ -28,6 +27,9 @@ class Case:
     snapshots: int = 1 << 28
     operations: int = 10000
     staged: int = 1 << 24
+    expanded: int = 1 << 16
+    target_count: int | None = None
+    dump_warning: bool | None = None
 
 
 def put(path: str, **values: object) -> Command:
@@ -54,13 +56,18 @@ def fixtures(root: Path) -> None:
         types = src.read("[Content_Types].xml").decode()
         rels = src.read("word/_rels/document.xml.rels").decode()
     table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
-    for name in ("mixed", "protected", "plain", "multi"):
+    for name in ("mixed", "protected", "plain", "multi", "warning"):
         blocks = []
         for i in range(1, 9):
             extra = "<w:r><w:t>more</w:t></w:r>" if name == "multi" else ""
             blocks.append(f"<w:p><w:r><w:t>p{i}</w:t></w:r>{extra}</w:p>")
             if name != "plain":
-                blocks.append(table)
+                if name == "warning" and i == 1:
+                    # A dump keeps the cell text and warns about the unreadable alignment.
+                    props = '<w:tcPr><w:vAlign w:val="unknown"/></w:tcPr>'
+                    blocks.append(table.replace("<w:tc>", "<w:tc>" + props))
+                else:
+                    blocks.append(table)
         parts = {
             "word/document.xml": f'<w:document xmlns:w="{g.WORD}"><w:body>{"".join(blocks)}'
                                  '<w:sectPr/></w:body></w:document>',
@@ -109,6 +116,12 @@ def fixtures(root: Path) -> None:
 
 def cases() -> list[Case]:
     cases = [Case("full.xlsx", [put("/Sheet1/A1", bold=True), put("/Sheet1/B1", bold="bad")])]
+    for limit in (11, 12):
+        cases.append(Case("normal.xlsx", [put("/Sheet1/A1:C4", bold=True)],
+                          expanded=limit, target_count=12))
+    for name in ("warning", "plain"):
+        cases.append(Case(name + ".docx", [put("/body/p[1]", text="dump me")],
+                          dump_warning=name == "warning"))
     for i in range(6):
         # Exercise each failure at the beginning, middle and end. A second,
         # different failure must never mask an earlier deferred one.
@@ -189,35 +202,64 @@ def compare(root: Path, binaries: tuple[Path, Path], case: Case) -> tuple[int, s
         for binary in binaries:
             probe = subprocess.run(
                 [binary / "edit_observables", source, batch, folder,
-                 str(case.snapshots), str(case.operations), str(case.staged)],
-                capture_output=True, text=True, timeout=120, check=True,
+                 str(case.snapshots), str(case.operations), str(case.staged), str(case.expanded)],
+                capture_output=True, timeout=120, check=True,
             )
-            archives = {}
+            outputs = {"probe.stdout": probe.stdout, "probe.stderr": probe.stderr}
             for path in folder.iterdir():
                 if path != batch:
-                    archives[path.name] = path.read_bytes()
+                    outputs[path.name] = path.read_bytes()
                     path.unlink()
+            if case.target_count is not None:
+                admitted = case.target_count <= case.expanded
+                if not admitted and b"ExpandedTargets limit exceeded" not in probe.stdout:
+                    raise AssertionError((case, probe.stdout))
+                for owner in ("Auto", "Eager"):
+                    for mode in ("Atomic", "edit"):
+                        if (f"{owner}-{mode}" in outputs) != admitted:
+                            raise AssertionError((case, owner, mode, probe.stdout))
             # The CLI has its own default limits. Reuse the same destination
             # across revisions so that all JSON fields compare literally.
             cli = subprocess.run(
                 [binary / "litchi", "batch", source, "--input", batch, "--out", output, "--json"],
-                capture_output=True, text=True, timeout=120,
+                capture_output=True, timeout=120,
             )
-            if cli.returncode < 0:
+            if cli.returncode < 0 or case.dump_warning is not None or case.target_count is not None:
                 cli.check_returncode()
+            outputs["batch.stdout"] = cli.stdout
+            outputs["batch.stderr"] = cli.stderr
             if output.exists():
-                archives["cli"] = output.read_bytes()
+                outputs["cli"] = output.read_bytes()
+                dump = subprocess.run([binary / "litchi", "dump", output],
+                                      capture_output=True, timeout=120, check=True)
+                outputs["dump.stdout"] = dump.stdout
+                outputs["dump.stderr"] = dump.stderr
+                if case.dump_warning is not None:
+                    # Warnings belong on stderr. The batch must remain readable on stdout.
+                    items = json.loads(dump.stdout)
+                    if not isinstance(items, list) or not items or bool(dump.stderr) != case.dump_warning:
+                        raise AssertionError((case, dump.stdout, dump.stderr))
+                    if case.dump_warning:
+                        kept_cell = any(
+                            item.get("parent") == "/body/tbl[1]/tr[1]/tc[1]/p[1]"
+                            and item.get("props", {}).get("text") == "cell" for item in items
+                        )
+                        if not kept_cell or b"warning[unsupported_property]" not in dump.stderr:
+                            raise AssertionError((case, dump.stdout, dump.stderr))
                 output.unlink()
             elif cli.returncode == 0:
                 raise AssertionError("successful CLI batch omitted its output")
-            details = f"{probe.stdout}{probe.stderr}CLI {cli.returncode}\n{cli.stdout}{cli.stderr}"
-            results.append((details, archives, cli.returncode))
-        (before, old, _), (after, new, rc) = results
-        differences = [key for key in old.keys() | new.keys() if old.get(key) != new.get(key)]
-        diff = ""
-        if differences or before != after:
-            diff = f"{case!r}\narchive differences: {sorted(differences)}\n"
-            diff += "\n".join(unified_diff(before.splitlines(), after.splitlines(), n=1))[:4096]
+            results.append((outputs, cli.returncode))
+        (old, old_rc), (new, rc) = results
+        differences = sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
+        if not differences and old_rc == rc:
+            return rc, ""
+        diff = f"{case!r}\nbatch exit {old_rc} -> {rc}, differences: {differences}"
+        for key in differences:
+            if key in old and key in new:
+                a, b = old[key], new[key]
+                pos = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                diff += f"\n{key} byte {pos}: {a[pos:pos+128]!r} -> {b[pos:pos+128]!r}"
         return rc, diff
 
 

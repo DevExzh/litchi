@@ -338,6 +338,10 @@ pub(crate) fn check_text(text: &str, field: &str) -> Result<()> {
             super::MAX_TEXT_BYTES
         )));
     }
+    check_characters(text, field)
+}
+
+pub(crate) fn check_characters(text: &str, field: &str) -> Result<()> {
     if let Some(character) = text
         .chars()
         .find(|c| matches!(*c as u32, 0..=0x8 | 0xb | 0xc | 0xe..=0x1f | 0xfffe | 0xffff))
@@ -355,20 +359,23 @@ pub(crate) fn check_text(text: &str, field: &str) -> Result<()> {
 /// published markup keeps every character (ODF collapses white space in
 /// character data).
 pub(crate) fn encode_text(out: &mut String, prefixes: &Prefixes, text: &str) {
-    let text_prefix = prefixes.prefix(Ns::Text);
+    encode_text_with_prefix(out, prefixes.prefix(Ns::Text), text);
+}
+
+pub(crate) fn encode_text_with_prefix(out: &mut String, text_prefix: &str, text: &str) {
     let mut chars = text.chars().peekable();
-    let mut at_start = true;
+    let mut after_text = false;
     while let Some(character) = chars.next() {
         match character {
             ' ' => {
-                // One space survives collapsing unless it starts the content
-                // or follows another space.
+                // A literal space between controls would form a whitespace-only
+                // XML node. Only leave one literal next to character data.
                 let mut count = 1usize;
                 while chars.peek() == Some(&' ') {
                     chars.next();
                     count += 1;
                 }
-                let literal = usize::from(!at_start && chars.peek().is_some());
+                let literal = usize::from(after_text && chars.peek().is_some());
                 if literal == 1 {
                     out.push(' ');
                 }
@@ -403,7 +410,7 @@ pub(crate) fn encode_text(out: &mut String, prefixes: &Prefixes, text: &str) {
                 escape_into(out, other.encode_utf8(&mut buffer));
             },
         }
-        at_start = false;
+        after_text = !matches!(character, '\t' | '\n' | '\r');
     }
 }
 
