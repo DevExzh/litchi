@@ -154,9 +154,12 @@ flow. For vertical text, use `tbRl` in Transitional files and `rl` in
 Strict files.
 
 A DOCX dump checks whether the default template can replay table text,
-fonts and language tags. It also checks the 253-byte style identifier
-limit for new tables. The dump warns and omits an unwritable property
-while keeping the remaining content.
+fonts and language tags. The complete font or language tag must fit the
+4 MiB XML token limit after escaping. For example, `font.latin` writes
+the same value into both the ASCII and high ANSI attributes. New tables
+also have a 253-byte style identifier limit. A regular dump warns and
+omits an unwritable property while keeping the remaining content. A strict
+dump returns `UnsupportedProperty` for that omission.
 
 These properties can share a layout assignment. Use separate commands
 in an atomic batch to change text, style or borders as well. A preceding
