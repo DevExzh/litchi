@@ -359,11 +359,13 @@ impl Pptx {
             .map_err(super::write::native_error)?;
         match owner {
             Owner::Shape(_) => native.set_shape_hyperlink(slide as usize, shape, link)?,
-            Owner::Run(text) => native.set_run_hyperlink(
+            // `run[N]` counts text runs alone, so the run is selected the
+            // same way.
+            Owner::Run(text) => native.set_text_run_hyperlink(
                 slide as usize,
                 shape,
                 Position::new(text.paragraph as usize),
-                Position::new(text.run as usize),
+                Position::new(text.ordinal as usize),
                 link,
             )?,
         };
@@ -552,6 +554,23 @@ fn is_click_key(key: &str) -> bool {
     key.eq_ignore_ascii_case("link") || key.eq_ignore_ascii_case("tooltip")
 }
 
+/// Whether `after` is `before`'s paragraph with no run other than the one
+/// `after` names changed.
+fn only_run_changed(before: &TextItem, after: &TextItem) -> bool {
+    let (Some(old), Some(new)) = (before.paragraph(), after.paragraph()) else {
+        return false;
+    };
+    before.paragraph == after.paragraph
+        && before.run == after.run
+        && old.runs.len() == new.runs.len()
+        && old
+            .runs
+            .iter()
+            .zip(&new.runs)
+            .enumerate()
+            .all(|(index, (old, new))| index == after.run as usize || old == new)
+}
+
 impl Pptx {
     /// A `set` of `link` or `tooltip` on a shape, run, picture or group;
     /// `None` for other targets and payloads. The other
@@ -573,9 +592,9 @@ impl Pptx {
         if target.path().is_none() || !props.iter().any(|(key, _)| is_click_key(key.as_str())) {
             return Ok(None);
         }
-        if self.click_owner(target)?.is_none() {
+        let Some(before) = self.click_owner(target)? else {
             return Ok(None);
-        }
+        };
         let mut click = ClickInput::default();
         let mut rest = Props::with_capacity(props.len());
         for (key, value) in props.iter() {
@@ -646,6 +665,27 @@ impl Pptx {
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let second = file.write_link(&owner, link.as_ref(), true, &second_limits)?;
+        if let (Some(first), Owner::Run(_)) = (&first, &owner) {
+            // Both writers must reach the run the path names: every other
+            // run of its paragraph is left as it was by each of them.
+            let linked = second
+                .after
+                .click_owner(target)?
+                .ok_or_else(|| error(Code::InternalError, "the click target moved"))?;
+            let reached = |from: &Owner, to: &Owner| match (from, to) {
+                (Owner::Run(from), Owner::Run(to)) => only_run_changed(from, to),
+                _ => false,
+            };
+            if (!first.proof.is_noop() && !reached(&before, &owner))
+                || (!second.proof.is_noop() && !reached(&owner, &linked))
+            {
+                return Err(error(
+                    Code::UnsupportedCapability,
+                    "the run's text or formatting and its hyperlink would be written on different \
+                     elements; set them in separate commands",
+                ));
+            }
+        }
         Ok(Some(match first {
             None => second,
             Some(first) => {

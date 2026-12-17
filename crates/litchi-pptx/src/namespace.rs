@@ -1,12 +1,13 @@
 //! `PresentationML` namespace and relationship decoding helpers.
 
+pub(crate) mod positions;
 pub(crate) mod reader;
 
 use litchi_ooxml_common::xml::unqualified_attribute_value;
+pub(crate) use litchi_opc::xml_namespace::NsReader;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use crate::{Error, Result};
 

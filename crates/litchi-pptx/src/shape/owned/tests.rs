@@ -167,3 +167,74 @@ fn retained_types_are_small_send_and_sync() {
     assert_eq!(size_of::<Scene>(), size_of::<usize>());
     assert_eq!(size_of::<Handle>(), 2 * size_of::<usize>());
 }
+#[test]
+fn a_scene_keeps_records_within_a_small_margin_of_its_shapes() {
+    // One shape with a long text body keeps a record array for one shape.
+    let text = "x".repeat(256 * 1024);
+    let sparse = Scene::read(
+        tree(&format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="7" name="long"/></p:nvSpPr><p:txBody><a:p xmlns:a="urn:x"><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"#
+        )),
+        Limits::DEFAULT,
+    )
+    .unwrap();
+    assert_eq!(sparse.len(), 1);
+    assert!(
+        sparse.data.records.capacity() < 16,
+        "{}",
+        sparse.data.records.capacity()
+    );
+    // Markup after the shapes leaves part of a dense tree's reservation
+    // unused; the retained records follow the shapes read.
+    for count in [64, 65, 200, 500] {
+        let shapes: String = (0..count).map(|i| shape(&format!("s{i}"))).collect();
+        let trailing = format!("{shapes}<!--{}-->", "c".repeat(1024 * 1024));
+        let mut scene = Scene::read(tree(&trailing), Limits::DEFAULT).unwrap();
+        assert_eq!(scene.len(), count);
+        let capacity = scene.data.records.capacity();
+        assert!(
+            (count..=count + count / 32 + 16).contains(&capacity),
+            "{count}: {capacity}"
+        );
+        let before = scene.retained_bytes();
+        // An unshared scene releases what its records do not use.
+        assert!(scene.trim_capacity());
+        assert_eq!(scene.data.records.capacity(), count);
+        assert!(scene.retained_bytes() <= before);
+        let shared = scene.clone();
+        assert!(!scene.trim_capacity());
+        drop(shared);
+    }
+    // So do shapes larger after the first ones.
+    let uneven: String = (0..2000)
+        .map(|i| {
+            let pad = if i < 64 { 100 } else { 230 };
+            shape(&format!("s{i}{}", "x".repeat(pad)))
+        })
+        .collect();
+    let scene = Scene::read(tree(&uneven), Limits::DEFAULT).unwrap();
+    assert_eq!(scene.len(), 2000);
+    let capacity = scene.data.records.capacity();
+    assert!(capacity <= 2000 + 2000 / 32 + 16, "{capacity}");
+}
+
+#[test]
+fn only_declarations_spelled_with_references_need_the_standalone_check() {
+    for (xml, expected) in [
+        (
+            r#"<p:sp xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>"#,
+            false,
+        ),
+        (r#"<p:sp><a:t>xmlns and &amp; in text</a:t></p:sp>"#, false),
+        (r#"<p:sp xmlns:g="urn:a&#x62;"/>"#, true),
+        (r#"<p:sp xmlns:g = 'urn:&#98;'/>"#, true),
+        (r#"<p:sp xmlns="urn:&#98;"/>"#, true),
+        (r#"<p:sp xmlns:g="urn:b" title="&amp;"/>"#, false),
+    ] {
+        assert_eq!(
+            declares_through_references(xml.as_bytes()),
+            expected,
+            "{xml}"
+        );
+    }
+}

@@ -340,3 +340,40 @@ fn table_name_and_style_switches_are_set() {
         assert_eq!(set.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn moving_and_resizing_a_table_uses_the_staged_grid() {
+    for eager in [true, false] {
+        let file = open(&fixture(), eager);
+        let resized = file
+            .set(
+                TABLE,
+                props! { litchi_ops::Key::wire("colWidths") => "1in,1in" },
+            )
+            .unwrap();
+        let expected = resized
+            .set(TABLE, props! { litchi_ops::Key::wire("x") => "1in" })
+            .unwrap();
+        let combined = file.set(TABLE, props! { litchi_ops::Key::wire("x") => "1in", litchi_ops::Key::wire("colWidths") => "1in,1in" }).unwrap();
+        for key in ["x", "width", "colWidths"] {
+            assert_eq!(prop(&combined, TABLE, key), prop(&expected, TABLE, key));
+        }
+    }
+}
+
+#[test]
+fn oversized_table_sums_identify_the_requested_dimension() {
+    let file = open(&fixture(), false);
+    for (target, key) in [("tr", "height"), ("col", "width")] {
+        let path = format!("{TABLE}/{target}[1]");
+        let failure = file
+            .set(
+                path.as_str(),
+                props! { litchi_ops::Key::wire(key) => "27273042316900emu" },
+            )
+            .err()
+            .unwrap();
+        assert_eq!(failure.code(), Code::InvalidValue);
+        assert_eq!(failure.property_wire(), Some(key));
+    }
+}

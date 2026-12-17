@@ -263,3 +263,549 @@ fn edit_closure_composes_text_writes_atomically() {
         assert_eq!(prop(&file, RUN, "bold"), None);
     }
 }
+
+#[test]
+fn paragraph_character_and_frame_properties_survive_reopen() {
+    use litchi_ops::props::wire_entries;
+
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let updated = file
+            .set(
+                "/slide[1]/shape[1]",
+                wire_entries(
+                    &[
+                        "font.ea=Noto Sans",
+                        "font.cs=Amiri",
+                        "highlight=FFC000",
+                        "cap=small",
+                        "spacing=-0.25",
+                        "kern=1200",
+                        "lang=ar-SA",
+                        "indent=-3pt",
+                        "marginLeft=12pt",
+                        "marginRight=4pt",
+                        "list=numbered",
+                        "direction=rtl",
+                        "lineSpacing=1.25x",
+                        "spaceBefore=6pt",
+                        "spaceAfter=3pt",
+                        "autoFit=normal",
+                        "fontScale=75%",
+                        "lnSpcReduction=20%",
+                        "textDirection=vertical270",
+                        "valign=center",
+                        "wrap=false",
+                        "columns=2",
+                        "margin=1pt,2pt,3pt,4pt",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let updated = updated
+            .set(RUN, wire_entries(&["baseline=-12.345%"][..]))
+            .unwrap();
+        let updated = updated
+            .set(CELL, wire_entries(&["direction=rtl", "spaceAfter=4pt"][..]))
+            .unwrap();
+        let reloaded = reopen(&updated, eager);
+        for f in [&updated, &reloaded] {
+            for (key, expected) in [
+                ("font.ea", "Noto Sans"),
+                ("font.cs", "Amiri"),
+                ("highlight", "#FFC000"),
+                ("cap", "small"),
+                ("spacing", "-0.25"),
+                ("kern", "1200"),
+                ("lang", "ar-SA"),
+                ("baseline", "-12.35%"),
+            ] {
+                assert_eq!(prop(f, RUN, key).as_deref(), Some(expected), "{key}");
+            }
+            for (key, expected) in [
+                ("indent", "-3pt"),
+                ("marginLeft", "12pt"),
+                ("marginRight", "4pt"),
+                ("list", "numbered"),
+                ("direction", "rtl"),
+                ("lineSpacing", "1.25x"),
+                ("spaceBefore", "6pt"),
+                ("spaceAfter", "3pt"),
+            ] {
+                assert_eq!(prop(f, PARAGRAPH, key).as_deref(), Some(expected), "{key}");
+            }
+            for (key, expected) in [
+                ("autoFit", "normal"),
+                ("fontScale", "75%"),
+                ("lnSpcReduction", "20%"),
+                ("textDirection", "vertical270"),
+                ("valign", "center"),
+                ("wrap", "false"),
+                ("columns", "2"),
+                ("margin", "1pt,2pt,3pt,4pt"),
+            ] {
+                assert_eq!(
+                    prop(f, "/slide[1]/shape[1]", key).as_deref(),
+                    Some(expected),
+                    "{key}"
+                );
+            }
+            for (key, expected) in [
+                ("direction", "rtl"),
+                ("spaceAfter", "4pt"),
+                ("wrap", "true"),
+            ] {
+                assert_eq!(prop(f, CELL, key).as_deref(), Some(expected), "{key}");
+            }
+        }
+        let before = file.to_bytes().unwrap();
+        let error = file
+            .set(CELL, wire_entries(&["spaceAfter=4pt", "wrap=false"][..]))
+            .expect_err("table cell wrapping is read-only");
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(file.to_bytes().unwrap(), before);
+        for bad in [
+            &["autoFit=shape", "fontScale=70%"][..],
+            &["fontScale=101%"],
+            &["fontScale=0.9%"],
+            &["list=unknown"],
+            &["margin=1pt,2pt,3pt"],
+            &["columns=17"],
+            &["spacing=4001"],
+            &["kern=-1"],
+            &["indent=999in"],
+            &["lineSpacing=133x"],
+            &["font=Arial", "font.ea=Calibri"],
+        ] {
+            let target = "/slide[1]/shape[1]";
+            let error = file
+                .set(target, wire_entries(bad))
+                .expect_err("invalid assignment");
+            assert_eq!(error.code(), Code::InvalidValue, "{bad:?} {error}");
+            assert_eq!(file.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn table_style_and_root_theme_use_named_properties() {
+    use litchi_ops::props::wire_entries;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let f = file
+            .set(
+                "/",
+                wire_entries(
+                    &[
+                        "theme.color.accent1=336699",
+                        "theme.font.major.latin=Georgia",
+                        "title=Deck",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let f = f
+            .set(
+                "/slide[1]/table[1]",
+                wire_entries(&["style=medium2-accent1", "firstRow=true", "x=1in"][..]),
+            )
+            .unwrap();
+        let f = reopen(&f, eager);
+        assert_eq!(prop(&f, "/theme", "accent1").as_deref(), Some("#336699"));
+        assert_eq!(
+            prop(&f, "/", "theme.font.major.latin").as_deref(),
+            Some("Georgia")
+        );
+        assert_eq!(prop(&f, "/", "title").as_deref(), Some("Deck"));
+        assert_eq!(prop(&f, "/slide[1]/table[1]", "style"), None);
+        let pkg =
+            litchi_opc::OpcPackage::from_bytes(&f.to_bytes().unwrap(), Default::default()).unwrap();
+        let slide = pkg
+            .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+            .unwrap();
+        assert!(
+            std::str::from_utf8(slide.blob())
+                .unwrap()
+                .contains("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}")
+        );
+        assert_eq!(
+            prop(&f, "/slide[1]/table[1]", "x").as_deref(),
+            Some("2.54cm")
+        );
+        // The grid sets a table's size, so its frame extent is not writable.
+        assert_eq!(
+            f.set("/slide[1]/table[1]", wire_entries(&["width=4in"][..]))
+                .err()
+                .unwrap()
+                .code(),
+            Code::UnsupportedProperty
+        );
+        for (path, bad) in [
+            ("/", "theme.color.lt1=accent2"),
+            ("/slide[1]/table[1]", "style=missing"),
+        ] {
+            assert_eq!(
+                f.set(path, wire_entries(&[bad][..])).err().unwrap().code(),
+                Code::InvalidValue
+            );
+        }
+    }
+}
+
+#[test]
+fn drawing_names_and_text_properties_commit_together() {
+    use litchi_ops::props::wire_entries;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let revised = file
+            .edit(|tx| {
+                tx.set(
+                    "/slide[1]/shape[1]",
+                    wire_entries(&["name=Title box", "alt=A heading"][..]),
+                )?;
+                tx.set(
+                    "/slide[1]/shape[1]",
+                    wire_entries(&["spaceBefore=8pt", "direction=rtl"][..]),
+                )?;
+                tx.set(RUN, wire_entries(&["highlight=33AAFF"][..]))?;
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let reopened = reopen(&revised, eager);
+        assert_eq!(
+            prop(&reopened, "/slide[1]/shape[1]", "name").as_deref(),
+            Some("Title box")
+        );
+        assert_eq!(
+            prop(&reopened, PARAGRAPH, "spaceBefore").as_deref(),
+            Some("8pt")
+        );
+        assert_eq!(
+            prop(&reopened, RUN, "highlight").as_deref(),
+            Some("#33AAFF")
+        );
+        let before = file.to_bytes().unwrap();
+        assert!(
+            file.edit(|tx| {
+                tx.set("/slide[1]/shape[1]", wire_entries(&["name=Title box"][..]))?;
+                tx.set(PARAGRAPH, wire_entries(&["level=30"][..]))?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(before, file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn root_theme_edit_preserves_an_unreadable_supplemental_typeface() {
+    use std::io::{Cursor, Read};
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/sample.pptx");
+    for eager in [false, true] {
+        let file = open(bytes, eager);
+        assert_eq!(file.get("/theme").err().unwrap().code(), Code::InvalidValue);
+        let edited = file
+            .set(
+                "/",
+                props! {litchi_ops::Key::wire("theme.font.major.latin")=>"Georgia"},
+            )
+            .unwrap();
+        assert_eq!(
+            reopen(&edited, eager).get("/theme").err().unwrap().code(),
+            Code::InvalidValue
+        );
+        let mut zip = zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap())).unwrap();
+        let mut theme = String::new();
+        zip.by_name("ppt/theme/theme1.xml")
+            .unwrap()
+            .read_to_string(&mut theme)
+            .unwrap();
+        assert!(theme.contains(r#"<a:latin typeface="Georgia""#));
+        assert!(theme.contains("script=\"Grek\" typeface=\"\""));
+    }
+}
+
+#[test]
+fn setting_the_existing_frame_name_is_a_noop() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/pptx/shapes.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let commit = file
+            .edit(|edit| {
+                edit.set(
+                    "/slide[1]/shape[1]",
+                    props! {
+                        litchi_ops::Key::wire("name") => "TextBox 3"
+                    },
+                )
+            })
+            .unwrap();
+        assert!(!commit.diagnostics().changed());
+        assert!(commit.patch().is_noop());
+    }
+}
+
+#[test]
+fn invalid_frame_coordinates_name_the_offending_axis() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/pptx/shapes.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for (axis, value) in [
+            ("x", "27273042316901emu"),
+            ("y", "-27273042329601emu"),
+            ("width", "27273042316901emu"),
+        ] {
+            let error = file
+                .set(
+                    "/slide[1]/connector[1]",
+                    props! { litchi_ops::Key::wire(axis) => value },
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(axis));
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn list_categories_preserve_numbering_punctuation_and_character_glyphs_on_reapplication() {
+    for (scheme, category) in [
+        ("arabicParenR", "numbered"),
+        ("romanLcParenBoth", "romanLc"),
+        ("○", "bullet"),
+        ("➤", "arrow"),
+    ] {
+        let source = open(&fixture(), false);
+        let edited = source
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("list") => scheme },
+            )
+            .unwrap();
+        let reopened = reopen(&edited, false);
+        let value = prop(&reopened, PARAGRAPH, "list").unwrap();
+        assert_eq!(value, category);
+        let bytes = reopened.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let xml = package
+            .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+            .unwrap()
+            .blob();
+        assert!(std::str::from_utf8(xml).unwrap().contains(scheme));
+        let again = reopened
+            .set(
+                "/slide[1]/shape[1]",
+                props! {litchi_ops::Key::wire("list") => category},
+            )
+            .unwrap();
+        assert!(again.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn cell_borders_orientation_and_baseline_round_trip() {
+    use litchi_ops::props::wire_entries;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let changed = file
+            .set(
+                CELL,
+                wire_entries(
+                    &[
+                        "border=2pt dash FF0000",
+                        "textDirection=vertical270",
+                        "baseline=30%",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let changed = reopen(&changed, eager);
+        for (k, v) in [
+            ("border.all", "2pt dash #FF0000"),
+            ("border.left", "2pt dash #FF0000"),
+            ("border.right", "2pt dash #FF0000"),
+            ("border.top", "2pt dash #FF0000"),
+            ("border.bottom", "2pt dash #FF0000"),
+            ("textDirection", "vertical270"),
+            ("baseline", "30%"),
+        ] {
+            assert_eq!(prop(&changed, CELL, k).as_deref(), Some(v), "{k}");
+        }
+        for diagonal in ["border.tl2br=single;8;0000FF", "border.tr2bl=none"] {
+            let error = changed
+                .set(CELL, wire_entries(&[diagonal][..]))
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+        }
+        let mixed = changed
+            .set(CELL, wire_entries(&["border.top=1pt dot 000000"][..]))
+            .unwrap();
+        assert_eq!(prop(&mixed, CELL, "border.all"), None);
+        let cleared = mixed
+            .set(
+                CELL,
+                props! {litchi_ops::Key::wire("border.top") => PropValue::Null},
+            )
+            .unwrap();
+        assert_eq!(prop(&reopen(&cleared, eager), CELL, "border.top"), None);
+        for bad in [
+            &["border.all=none", "border.left=none"][..],
+            &["border.top=2000pt solid FF0000"],
+            &["border.bottom=1pt dash FF0000 extra"],
+        ] {
+            let before = changed.to_bytes().unwrap();
+            assert_eq!(
+                changed.set(CELL, wire_entries(bad)).unwrap_err().code(),
+                Code::InvalidValue
+            );
+            assert_eq!(changed.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn table_grid_dimensions_update_cells_and_frame_together() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[1]/table[1]";
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let changed = file
+            .set(
+                table,
+                wire_entries(
+                    &[
+                        "colWidths=1in;2in",
+                        "rowHeight=1in",
+                        "alt=Quarterly results",
+                        "border.horizontal=2pt solid 00FF00",
+                        "border.vertical=single;8;0000FF",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let changed = reopen(&changed, eager);
+        for (key, value) in [
+            ("width", "7.62cm"),
+            ("height", "5.08cm"),
+            ("rowHeight", "2.54cm"),
+            ("colWidths", "2.54cm,5.08cm"),
+            ("alt", "Quarterly results"),
+            ("border.horizontal", "2pt solid #00FF00"),
+            ("border.vertical", "1pt solid #0000FF"),
+        ] {
+            assert_eq!(prop(&changed, table, key).as_deref(), Some(value), "{key}");
+        }
+        assert_eq!(
+            prop(&changed, "/slide[1]/table[1]/tr[2]", "height").as_deref(),
+            Some("2.54cm")
+        );
+        assert_eq!(
+            prop(&changed, "/slide[1]/table[1]/col[2]", "width").as_deref(),
+            Some("5.08cm")
+        );
+        for (key, val) in [
+            ("border.top", "2pt solid #00FF00"),
+            ("border.right", "1pt solid #0000FF"),
+        ] {
+            assert_eq!(prop(&changed, CELL, key).as_deref(), Some(val));
+        }
+        assert_eq!(prop(&changed, CELL, "border.left"), None);
+        let same = changed
+            .edit(|e| {
+                e.set(
+                    table,
+                    wire_entries(&["colWidths=1in,2in", "rowHeight=1in"][..]),
+                )
+            })
+            .unwrap();
+        assert!(!same.diagnostics().changed());
+        for props in [
+            &["rowHeight=1in", "colWidths=1in"][..],
+            &["colWidths=1in,-2in"],
+            &["rowHeight=0"],
+        ] {
+            assert_eq!(
+                file.set(table, wire_entries(props)).unwrap_err().code(),
+                Code::InvalidValue
+            );
+        }
+    }
+}
+
+#[test]
+fn table_dividers_do_not_partially_apply_when_an_axis_has_no_divider() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[1]/table[1]";
+    let file = open(&fixture(), false)
+        .remove("/slide[1]/table[1]/tr[2]")
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    let error = file
+        .set(
+            table,
+            wire_entries(&["border.vertical=2pt solid FF0000", "border.horizontal=none"][..]),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("border.horizontal"));
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn connector_extents_accept_the_advertised_drawingml_range() {
+    use litchi_ops::props::wire_entries;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/pptx/shapes.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for (key, wire) in [("width", "2147483648emu"), ("height", "27273042316900emu")] {
+            let property = format!("{key}={wire}");
+            let changed = file
+                .set(
+                    "/slide[1]/connector[1]",
+                    wire_entries(&[property.as_str()][..]),
+                )
+                .unwrap();
+            let saved = reopen(&changed, eager);
+            assert_ne!(
+                prop(&saved, "/slide[1]/connector[1]", key),
+                prop(&file, "/slide[1]/connector[1]", key)
+            );
+        }
+    }
+}
+
+#[test]
+fn placeholder_extents_edit_the_local_shape_transform() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/poi/test-data/slideshow/45545_Comment.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    let target = "/slide[1]/placeholder[1]";
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let before = prop(&file, target, "width");
+        let changed = file
+            .edit(|edit| {
+                edit.set(
+                    target,
+                    props! {
+                        litchi_ops::Key::wire("width") => "2147483648emu",
+                        litchi_ops::Key::wire("height") => "27273042316900emu"
+                    },
+                )
+            })
+            .unwrap();
+        assert!(changed.diagnostics().changed());
+        assert_ne!(
+            prop(&reopen(changed.file(), eager), target, "width"),
+            before
+        );
+    }
+}

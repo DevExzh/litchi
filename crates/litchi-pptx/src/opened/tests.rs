@@ -6257,3 +6257,43 @@ fn transferred_namespace_references_select_original_route_even_on_unselected_sib
     }
     Ok(())
 }
+
+#[test]
+fn transfers_keep_their_original_placement_and_text_boxes_precede_the_extension() -> Result<()> {
+    for extension in [
+        "<p:extLst/>",
+        r#"<x:extLst xmlns:x="http://schemas.openxmlformats.org/presentationml/2006/ma&#105;n"/>"#,
+    ] {
+        let mut source = opened_plain_slide_package()?;
+        // Force the namespace-preserving transfer route.
+        rewrite_slide_xml(&mut source, 0, |s| {
+            s.replacen("<p:sld ", r#"<p:sld xmlns:q="urn:&#97;" "#, 1)
+        })?;
+        let mut destination = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut destination, 0, |s| {
+            s.replace("</p:spTree>", &format!("{extension}</p:spTree>"))
+        })?;
+        let before = destination.opened_presentation()?;
+        let mut edit = before.edit();
+        edit.transfer_shape(&source.opened_presentation()?, 0usize, 0usize, 0usize)?;
+        edit.add_text_box(0usize, "New", (1, 2, 90000, 190000))?;
+        let (after, patch) = edit.commit()?.into_parts();
+        let part = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
+        let expected = after.opc.get_part(&part)?.blob();
+        let xml = std::str::from_utf8(expected).unwrap();
+        // Compaction keeps the namespace binding as spelled.
+        let boundary = xml.find(extension).unwrap();
+        assert!(xml[..boundary].contains(">New<"));
+        assert!(xml[boundary..].contains("<p:sp>"));
+        let decoded = Patch::from_bytes(&patch.to_bytes()?, Limits::default())?;
+        let inverse = Patch::from_bytes(&patch.inverse().to_bytes()?, Limits::default())?;
+        let replay = destination.apply(&decoded)?.into_package();
+        assert_eq!(replay.opc.get_part(&part)?.blob(), expected);
+        let reverted = replay.apply(&inverse)?.into_package();
+        assert_eq!(
+            reverted.opc.get_part(&part)?.blob(),
+            destination.opc.get_part(&part)?.blob()
+        );
+    }
+    Ok(())
+}

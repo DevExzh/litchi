@@ -5,13 +5,13 @@ use super::super::{
     invalid, is_presentationml_name, limit, relationship_value, validate_root,
 };
 use super::model::{Anchor, BlackWhiteMode};
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use std::ops::Range;
 
 const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
@@ -924,7 +924,7 @@ enum InsertionRootPhase {
 /// Find a safe insertion point immediately before the owning `p:spTree`
 /// close tag. Content parts are valid group-shape children in this location.
 pub(crate) fn shape_tree_insertion(source: &[u8]) -> Result<usize> {
-    let mut reader = NsReader::from_reader(source);
+    let mut reader = NsReader::strict(source);
     let origin = ReaderOrigin::of(source);
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
@@ -1064,7 +1064,7 @@ pub(crate) fn replace_spans(
 /// anchor locator. Prefixes, quoting and escaped values are lexical choices;
 /// comments and foreign attributes are not relationship references.
 pub(crate) fn contains_relationship_reference(xml: &[u8], relationship_id: &str) -> Result<bool> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     loop {
         match reader
             .read_event()

@@ -155,6 +155,7 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        let request = super::write::request::Request::for_add(Kind::Media, node.props(), limits)?;
         let mut src = None;
         let mut poster = None;
         let mut name = None;
@@ -219,12 +220,12 @@ impl Pptx {
             )
             .with_property_wire("src"));
         }
-        let data = super::picture::read_source(&src, limits.max_staged_bytes())?;
-        let image = super::picture::read_source(
-            &poster,
-            limits.max_staged_bytes().saturating_sub(data.len()),
-        )
-        .map_err(|error| error.with_property_wire("poster"))?;
+        let available = request
+            .limits(super::write::request::Owner::Payload, limits)
+            .max_staged_bytes();
+        let data = super::picture::read_source(&src, available)?;
+        let image = super::picture::read_source(&poster, available.saturating_sub(data.len()))
+            .map_err(|error| error.with_property_wire("poster"))?;
         let (image_type, image_extension) = super::picture::classify(&image).ok_or_else(|| {
             error(
                 Code::UnsupportedCapability,
@@ -263,7 +264,7 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        native.add_media(
+        let id = native.add_media(
             slide,
             kind,
             &MediaFile {
@@ -282,10 +283,24 @@ impl Pptx {
         let (target, patch) = native.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
+        let published = after
+            .slide_scene(slide)?
+            .ok_or_else(|| error(Code::PathNotFound, "the media slide is missing"))?;
+        let (ordinal, _) = select(published.roots(), element)?
+            .into_iter()
+            .find(|(_, handle)| handle.view().id() == Some(id))
+            .ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the inserted media is not visible in its collection",
+                )
+            })?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new(element.name_static()).with(Predicate::Index(Position::new(ordinal))),
+            Step::new(element.name_static())
+                .with(Predicate::Index(Position::new(ordinal as usize))),
         ]);
+        after.verify_inserted_drawing(&path, element, id, 0)?;
         Ok((
             Commit::new(
                 after,

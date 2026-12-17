@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::{ExecutionContext, ExecutionError, Reservation, Resource, SourceVersion};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
@@ -24,7 +25,6 @@ use litchi_opc::{
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use sha2::{Digest, Sha256};
 
 use super::source::{SourceBackedPresentation, SourceBackedPresentationEditor};
@@ -2548,7 +2548,7 @@ fn direct_embedded_images(
     dialect: Dialect,
     execution_context: Option<&ExecutionContext>,
 ) -> Result<DirectSlideGraphics> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().check_end_names = true;
     let mut depth = 0usize;
@@ -2702,8 +2702,14 @@ fn direct_embedded_images(
                         }
                         if attribute.key.prefix().is_none() && key == b"uri" && !uri_seen {
                             uri_seen = true;
-                            chart_uri_matches =
-                                attribute.value.as_ref() == expected_chart_namespace;
+                            chart_uri_matches = attribute
+                                .decoded_and_normalized_value(
+                                    XmlVersion::Explicit1_0,
+                                    element.decoder(),
+                                )
+                                .map_err(|e| Error::Xml(e.to_string()))?
+                                .as_bytes()
+                                == expected_chart_namespace;
                         } else {
                             return refusal(
                                 SlideCopyRefusal::UnknownSemanticSurface,
@@ -2771,14 +2777,14 @@ fn direct_embedded_images(
                                     "source slide chart host has an invalid relationship attribute",
                                 );
                             }
-                            let relationship_id = std::str::from_utf8(attribute.value.as_ref())
-                                .map_err(|_| {
-                                    Error::Invalid(
-                                        "source slide chart relationship ID is not UTF-8".into(),
-                                    )
-                                })?;
+                            let relationship_id = attribute
+                                .decoded_and_normalized_value(
+                                    XmlVersion::Explicit1_0,
+                                    element.decoder(),
+                                )
+                                .map_err(|e| Error::Xml(e.to_string()))?;
                             chart_relationship_id = Some(clone_string(
-                                relationship_id,
+                                &relationship_id,
                                 "source-backed validated chart relationship ID",
                             )?);
                             let mut key_copy = Vec::new();
@@ -2932,17 +2938,14 @@ fn direct_embedded_images(
                                             "source slide picture has multiple or empty image IDs",
                                         );
                                     }
-                                    let relationship_id = std::str::from_utf8(
-                                        attribute.value.as_ref(),
-                                    )
-                                    .map_err(|_| {
-                                        Error::Invalid(
-                                            "source slide image relationship ID is not UTF-8"
-                                                .into(),
+                                    let relationship_id = attribute
+                                        .decoded_and_normalized_value(
+                                            XmlVersion::Explicit1_0,
+                                            element.decoder(),
                                         )
-                                    })?;
+                                        .map_err(|e| Error::Xml(e.to_string()))?;
                                     blip_relationship_id = Some(clone_string(
-                                        relationship_id,
+                                        &relationship_id,
                                         "source-backed validated image relationship ID",
                                     )?);
                                     let mut key_copy = Vec::new();
@@ -3339,7 +3342,7 @@ fn stage_inserted_source_xml(
         .checked_sub(source_bytes.len())
         .ok_or_else(|| invalid("source XML insertion length underflow"))?;
     let mut boundaries = Vec::new();
-    let mut reader = NsReader::from_reader(source_bytes);
+    let mut reader = NsReader::strict(source_bytes);
     let origin = ReaderOrigin::of(source_bytes);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
@@ -4953,7 +4956,7 @@ fn relationship_list(
     entry_name: &[u8],
     execution_context: Option<&ExecutionContext>,
 ) -> Result<Vec<String>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().check_end_names = true;
     let mut depth = 0usize;
     let mut list_depth = None;
@@ -5169,7 +5172,7 @@ fn validate_xml_with_policy(
     context: &'static str,
     execution_context: Option<&ExecutionContext>,
 ) -> Result<Dialect> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().check_end_names = true;
     let mut depth = 0usize;
     let mut nodes = 0usize;
@@ -5597,7 +5600,7 @@ fn validate_xml_with_policy(
 /// The PresentationML dialect of a document element named `root`, without
 /// checking the rest of the XML (lenient slide-removal reads).
 fn root_dialect(xml: &[u8], root: &[u8], context: &'static str) -> Result<Dialect> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     loop {
         let (namespace, event) = reader
             .read_resolved_event()
@@ -5747,7 +5750,7 @@ fn slide_elements(
     xml: &[u8],
     execution_context: Option<&ExecutionContext>,
 ) -> Result<Vec<SlideElement>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().check_end_names = true;
     let mut depth = 0usize;
     let mut list_depth = None;

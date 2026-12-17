@@ -43,6 +43,23 @@ impl TextBoxCache {
             .is_some_and(|index| index.physical_ok)
     }
 
+    /// The cache entry for the emitted XML proves a single direct auto
+    /// shape was appended with this ID. A cache miss requires a scene read.
+    pub(crate) fn inserted_location(
+        &self,
+        xml: &Arc<Vec<u8>>,
+        id: u32,
+    ) -> Option<(litchi_core::Position, litchi_core::Position)> {
+        let entry = self.get(&Arc::downgrade(xml))?;
+        if !entry.clean || id.checked_add(1)? != entry.next_id {
+            return None;
+        }
+        Some((
+            litchi_core::Position::new(entry.shapes.checked_sub(1)?),
+            litchi_core::Position::new(entry.direct_auto_shapes.checked_sub(1)?),
+        ))
+    }
+
     pub(crate) fn counts(&self, key: &Arc<Vec<u8>>) -> Option<(usize, usize)> {
         let index = self.get(&Arc::downgrade(key))?;
         index

@@ -442,6 +442,26 @@ fn non_numeric_transform_coordinate_is_degraded_not_fatal() {
 }
 
 #[test]
+fn unknown_transform_coordinate_unit_is_degraded_not_fatal() {
+    let slide = patched_part(SLIDE1, |xml| {
+        xml.replace(
+            r#"<a:off x="595961" y="2674961"/>"#,
+            r#"<a:off x="12px" y="2674961"/>"#,
+        )
+    });
+    let package = deck_with_slide(slide);
+    let (_, report) = first_slide_geometry(&package);
+    assert_eq!(
+        located(&report),
+        [(
+            Defect::Shape(ShapeDefect::MalformedTransform),
+            7,
+            Some(SLIDE1)
+        )]
+    );
+}
+
+#[test]
 fn ill_formed_shape_xml_stays_fatal() {
     let slide = patched_part(SLIDE1, |xml| {
         xml.replace(

@@ -156,6 +156,16 @@ impl SemanticLimits {
         self.snapshot_bytes
     }
 
+    /// The portion of the staging budget available after accounting for
+    /// the retained fields in the same request. The remainder can be zero.
+    #[cfg(feature = "pptx")]
+    pub(crate) const fn with_staged_budget(self, staged_bytes: usize) -> Self {
+        Self {
+            staged_bytes,
+            ..self
+        }
+    }
+
     /// Copy these semantic limits with only the native snapshot ceiling
     /// reduced to the transaction's remaining budget.  The coordinator keeps
     /// its full edit profile separately; this view is passed to one leaf so

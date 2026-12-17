@@ -8,7 +8,8 @@ pub(crate) const MAX_SCRIPT_COUNT: usize = 64;
 const MAX_SCRIPT_CHARS: usize = 16;
 const MAX_UNKNOWN_SYSTEM_TOKEN_CHARS: usize = 256;
 
-/// A validated DrawingML script code used by a theme font face.
+/// A script binding from a theme font face. New bindings use alphanumeric
+/// codes. Existing theme parts can contain unrecognized string values.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ScriptCode(String);
 
@@ -27,6 +28,11 @@ impl ScriptCode {
         {
             return Err(invalid("theme script code is invalid"));
         }
+        Ok(Self(value))
+    }
+
+    pub(super) fn from_source(value: String) -> Result<Self> {
+        validate_label("theme script", &value)?;
         Ok(Self(value))
     }
 
@@ -491,6 +497,16 @@ pub(crate) fn validate_name(kind: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+// An explicitly empty color-scheme label or supplemental typeface is a
+// valid string in DrawingML. Keep the normal size and XML character limits.
+pub(super) fn validate_label(kind: &str, value: &str) -> Result<()> {
+    if value.is_empty() {
+        Ok(())
+    } else {
+        validate_name(kind, value)
+    }
+}
+
 pub(crate) fn validate_xml_text(kind: &str, value: &str) -> Result<()> {
     if let Some(character) = value.chars().find(|character| !is_xml_1_0(*character)) {
         return Err(invalid(format!(
@@ -510,6 +526,15 @@ fn is_xml_1_0(character: char) -> bool {
 
 pub(crate) fn validate_palette(value: &Palette) -> Result<()> {
     validate_name("color palette", value.name())?;
+    validate_slots(value)
+}
+
+pub(super) fn retained_palette(value: &Palette) -> Result<()> {
+    validate_label("color palette", value.name())?;
+    validate_slots(value)
+}
+
+fn validate_slots(value: &Palette) -> Result<()> {
     if value.values.len() != Slot::ALL.len()
         || Slot::ALL.iter().any(|slot| value.color(*slot).is_none())
     {
@@ -539,6 +564,21 @@ pub(crate) fn validate_palette(value: &Palette) -> Result<()> {
 }
 
 pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
+    check_faces(value, |kind, script| {
+        ScriptCode::new(script.code.as_str())
+            .map_err(|_| invalid(format!("invalid {kind} script code")))?;
+        validate_name("script typeface", &script.typeface)
+    })
+}
+
+pub(super) fn retained_fonts(value: &FontSet) -> Result<()> {
+    check_faces(value, |_, script| {
+        validate_label("theme script", script.code.as_str())?;
+        validate_label("script typeface", &script.typeface)
+    })
+}
+
+fn check_faces(value: &FontSet, check: impl Fn(&str, &Script) -> Result<()>) -> Result<()> {
     validate_name("font set", value.name())?;
     for (kind, face) in [("major", value.major()), ("minor", value.minor())] {
         validate_name(kind, &face.latin)?;
@@ -558,9 +598,7 @@ pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
             return Err(invalid(format!("{kind} font has too many script entries")));
         }
         for script in &face.scripts {
-            ScriptCode::new(script.code.as_str())
-                .map_err(|_| invalid(format!("invalid {kind} script code")))?;
-            validate_name("script typeface", &script.typeface)?;
+            check(kind, script)?;
         }
     }
     Ok(())

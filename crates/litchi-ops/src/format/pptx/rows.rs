@@ -69,13 +69,100 @@ enum Change {
     },
 }
 
+// Office's built-in table style references, in the OfficeCLI vocabulary.
+const TABLE_STYLES: &[(&str, &str)] = &[
+    ("medium1", "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}"),
+    ("medium2", "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}"),
+    ("medium3", "{8EC20E35-A176-4012-BC5E-935CFFF8708E}"),
+    ("medium4", "{D7AC3CCA-C797-4891-BE02-D94E43425B78}"),
+    ("light1", "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}"),
+    ("light2", "{7E9639D4-E3E2-4D34-9284-5A2195B3D0D7}"),
+    ("light3", "{616DA210-FB5B-4158-B5E0-FEB733F419BA}"),
+    ("dark1", "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}"),
+    ("dark2", "{5202B0CA-FC54-4496-8BCA-5EF66A818D29}"),
+    ("none", "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"),
+    ("light1-accent1", "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}"),
+    ("light1-accent2", "{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}"),
+    ("light1-accent3", "{C083E6E3-FA7D-4D7B-A595-EF9225AFEA82}"),
+    ("light1-accent4", "{D27102A9-8310-4765-A935-A1911B00CA55}"),
+    ("light1-accent5", "{5FD0F851-EC5A-4D38-B0AD-8093EC10F338}"),
+    ("light1-accent6", "{68D230F3-CF80-4859-8CE7-A43EE81993B5}"),
+    ("light2-accent1", "{69012ECD-51FC-41F1-AA8D-1B2483CD663E}"),
+    ("light2-accent2", "{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}"),
+    ("light2-accent3", "{F2DE63D5-997A-4646-A377-4702673A728D}"),
+    ("light2-accent4", "{17292A2E-F333-43FB-9621-5CBBE7FDCDCB}"),
+    ("light2-accent5", "{5A111915-BE36-4E01-A7E5-04B1672EAD32}"),
+    ("light2-accent6", "{912C8C85-51F0-491E-9774-3900AFEF0FD7}"),
+    ("light3-accent1", "{BC89EF96-8CEA-46FF-86C4-4CE0E7609802}"),
+    ("light3-accent2", "{5DA37D80-6434-44D0-A028-1B22A696006F}"),
+    ("light3-accent3", "{8799B23B-EC83-4686-B30A-512413B5E67A}"),
+    ("light3-accent4", "{ED083AE6-46FA-4A59-8FB0-9F97EB10719F}"),
+    ("light3-accent5", "{BDBED569-4797-4DF1-A0F4-6AAB3CD982D8}"),
+    ("light3-accent6", "{E8B1032C-EA38-4F05-BA0D-38AFFFC7BED3}"),
+    ("medium1-accent1", "{B301B821-A1FF-4177-AEE7-76D212191A09}"),
+    ("medium1-accent2", "{9DCAF9ED-07DC-4A11-8D7F-57B35C25682E}"),
+    ("medium1-accent3", "{1FECB4D8-DB02-4DC6-A0A2-4F2EBAE1DC90}"),
+    ("medium1-accent4", "{1E171933-4619-4E11-9A3F-F7608DF75F80}"),
+    ("medium1-accent5", "{FABFCF23-3B69-468F-B69F-88F6DE6A72F2}"),
+    ("medium1-accent6", "{10A1B5D5-9B99-4C35-A422-299274C87663}"),
+    ("medium2-accent1", "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"),
+    ("medium2-accent2", "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}"),
+    ("medium2-accent3", "{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}"),
+    ("medium2-accent4", "{00A15C55-8517-42AA-B614-E9B94910E393}"),
+    ("medium2-accent5", "{7DF18680-E054-41AD-8BC1-D1AEF772440D}"),
+    ("medium2-accent6", "{93296810-A885-4BE3-A3E7-6D5BEEA58F35}"),
+    ("medium3-accent1", "{6E25E649-3F16-4E02-A733-19D2CDBF48F0}"),
+    ("medium3-accent2", "{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}"),
+    ("medium3-accent3", "{EB344D84-9AFB-497E-A393-DC336BA19D2E}"),
+    ("medium3-accent4", "{EB9631B5-78F2-41C9-869B-9F39066F8104}"),
+    ("medium3-accent5", "{74C1A8A3-306A-4EB7-A6B1-4F7E0EB9C5D6}"),
+    ("medium3-accent6", "{2A488322-F2BA-4B5B-9748-0D474271808F}"),
+    ("medium4-accent1", "{69CF1AB2-1976-4502-BF36-3FF5EA218861}"),
+    ("medium4-accent2", "{8A107856-5554-42FB-B03E-39F5DBC370BA}"),
+    ("medium4-accent3", "{0505E3EF-67EA-436B-97B2-0124C06EBD24}"),
+    ("medium4-accent4", "{C4B1156A-380E-4F78-BDF5-A606A8083BF9}"),
+    ("medium4-accent5", "{22838BEF-8BB2-4498-84A7-C5851F593DF1}"),
+    ("medium4-accent6", "{16D9F66E-5EB9-4882-86FB-DCBF35E3C3E4}"),
+    ("dark1-accent1", "{125E5076-3810-47DD-B79F-674D7AD40C01}"),
+    ("dark1-accent2", "{37CE84F3-28C3-443E-9E96-99CF82512B78}"),
+    ("dark1-accent3", "{D03447BB-5D67-496B-8E87-E561075AD55C}"),
+    ("dark1-accent4", "{E929F9F4-4A8F-4326-A1B4-22849713DDAB}"),
+    ("dark1-accent5", "{8FD4443E-F989-4FC4-A0C8-D5A2AF1F390B}"),
+    ("dark1-accent6", "{AF606853-7671-496A-8E4F-DF71F8EC918B}"),
+    ("dark2-accent1", "{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}"),
+    ("dark2-accent3", "{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}"),
+    ("dark2-accent5", "{46F890A9-2807-4EBB-B81D-B2AA78EC7F39}"),
+];
+
+fn style_id(name: &str) -> Result<String> {
+    if let Some((_, guid)) = TABLE_STYLES
+        .iter()
+        .find(|(n, g)| n.eq_ignore_ascii_case(name) || g.eq_ignore_ascii_case(name))
+    {
+        return Ok((*guid).to_owned());
+    }
+    Err(error(
+        Code::InvalidValue,
+        "unknown named PowerPoint table style",
+    ))
+}
+
+pub(super) fn dimension_error(error: litchi_pptx::Error, property: &'static str) -> crate::Error {
+    let error = super::write::native_error(error);
+    if error.code() == Code::InvalidValue {
+        error.with_property_wire(property)
+    } else {
+        error
+    }
+}
+
 impl Pptx {
     fn change_rows(
         &self,
         table: &TreeItem,
         change: Change,
         limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    ) -> Result<(Commit, Option<Position>)> {
         let slide = slide_table(table)?;
         let shape = table.handle.position().get();
         let source = if matches!(&change, Change::Height { .. }) {
@@ -87,6 +174,7 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let mut inserted = None;
         match change {
             Change::Insert {
                 position,
@@ -94,18 +182,34 @@ impl Pptx {
                 texts,
             } => {
                 let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                native.insert_table_row(slide, shape, Position::new(position), height, &texts)?;
+                inserted = Some(
+                    native
+                        .insert_table_row_located(
+                            slide,
+                            shape,
+                            Position::new(position),
+                            height,
+                            &texts,
+                        )
+                        .map_err(|e| dimension_error(e, "height"))?,
+                );
             },
             Change::Height { row, height } => {
-                native.set_table_row_height(slide, shape, Position::new(row), height)?;
+                native
+                    .set_table_row_height(slide, shape, Position::new(row), height)
+                    .map_err(|e| dimension_error(e, "height"))?;
             },
             Change::Remove { row } => native.remove_table_row(slide, shape, Position::new(row))?,
         }
-        self.commit_native(source, native)
+        self.commit_native(source, native).map(|c| (c, inserted))
     }
 
-    /// Publish a native table edit over `source`.
-    fn commit_native(&self, source: Editable, native: litchi_pptx::opened::Edit) -> Result<Commit> {
+    /// Publish a native drawing edit over `source`.
+    pub(super) fn commit_native(
+        &self,
+        source: Editable,
+        native: litchi_pptx::opened::Edit,
+    ) -> Result<Commit> {
         let (target, patch) = native.commit()?.into_parts();
         let target = Arc::new(target);
         let after = if patch.is_noop() {
@@ -129,6 +233,7 @@ impl Pptx {
         target: &TargetArg<'_>,
         props: &Props<'_>,
         limits: &SemanticLimits,
+        payload_limit: usize,
     ) -> Result<Option<Commit>> {
         let Some(path) = target.path() else {
             return Ok(None);
@@ -149,6 +254,10 @@ impl Pptx {
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let mut name = None;
+        let mut dividers = [None; 2];
+        let mut widths = None;
+        let mut height = None;
+        let mut style = None;
         let mut switches = [None::<bool>; TABLE_SWITCHES.len()];
         let mut seen = 0_u32;
         for (key, value) in props.iter() {
@@ -166,6 +275,43 @@ impl Pptx {
             seen |= bit;
             entry.prepare(Operation::Set, value, |setter, value| {
                 match (setter, value) {
+                    (TableSetter::HorizontalBorder | TableSetter::VerticalBorder, value) => {
+                        dividers[usize::from(matches!(setter, TableSetter::VerticalBorder))] =
+                            Some(value.map(super::borders::parse).transpose()?);
+                    },
+                    (TableSetter::ColWidths, Some(Scalar::Text(value))) => {
+                        let count = value.split([',', ';']).count();
+                        bound(
+                            LimitKind::ExpandedTargets,
+                            count,
+                            limits.max_expanded_targets(),
+                        )?;
+                        bound(
+                            LimitKind::StagedBytes,
+                            count.saturating_mul(size_of::<i64>()),
+                            limits.max_staged_bytes(),
+                        )?;
+                        let widths_in_emu = value
+                            .split([',', ';'])
+                            .map(|w| {
+                                crate::value::Length::parse_in(
+                                    w.trim(),
+                                    crate::value::LengthContext::Emu,
+                                )
+                                .map(|v| v.emu())
+                                .map_err(|_| {
+                                    error(Code::InvalidValue, "expected a list of column widths")
+                                })
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        widths = Some(widths_in_emu);
+                    },
+                    (TableSetter::RowHeight, Some(Scalar::Length(value))) => {
+                        height = Some(value.emu())
+                    },
+                    (TableSetter::Style, Some(Scalar::Text(value))) => {
+                        style = Some(style_id(value)?)
+                    },
                     (TableSetter::Name, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("name"))?;
                         name = Some(value.to_owned());
@@ -178,7 +324,13 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        if name.is_none() && switches.iter().all(Option::is_none) {
+        if style.is_none()
+            && name.is_none()
+            && dividers.iter().all(Option::is_none)
+            && widths.is_none()
+            && height.is_none()
+            && switches.iter().all(Option::is_none)
+        {
             return Err(error(Code::MissingProperty, "nothing to set"));
         }
         let slide = slide_table(&table)?;
@@ -188,11 +340,43 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        if dividers.iter().any(Option::is_some) {
+            let grid = table
+                .table_grid()?
+                .ok_or_else(|| error(Code::UnsupportedCapability, "the table has no grid"))?;
+            super::borders::set_dividers(
+                &mut native,
+                slide,
+                table.handle.position(),
+                &grid,
+                dividers,
+                &limits.with_staged_budget(payload_limit),
+            )?;
+        }
+        if let Some(widths) = &widths {
+            native
+                .set_table_column_widths(slide, shape, widths)
+                .map_err(|e| crate::Error::from(e).with_property_wire("colWidths"))?;
+        }
+        if let Some(height) = height {
+            let rows = table.table_grid()?.map_or(0, |grid| grid.len());
+            bound(
+                LimitKind::ExpandedTargets,
+                rows,
+                limits.max_expanded_targets(),
+            )?;
+            native
+                .set_table_row_heights(slide, shape, height)
+                .map_err(|e| crate::Error::from(e).with_property_wire("rowHeight"))?;
+        }
         if let Some(name) = &name {
             native.set_shape_name(slide, shape, name)?;
         }
-        if switches.iter().any(Option::is_some) {
+        if style.is_some() || switches.iter().any(Option::is_some) {
             native.set_table_properties(slide, shape, |properties| {
+                if let Some(style) = style {
+                    properties.style_id = Some(style);
+                }
                 for (key, on) in TABLE_SWITCHES.iter().zip(switches) {
                     let Some(on) = on else {
                         continue;
@@ -278,7 +462,8 @@ impl Pptx {
         };
         let mut height = None;
         let mut texts: Vec<String> = Vec::new();
-        let mut staged = 0_usize;
+        let mut staged = size_of::<i64>();
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let mut seen = 0_u32;
         for (key, value) in node.props().iter() {
             let (index, entry) = ROW_WRITE_TABLE
@@ -330,7 +515,7 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        let commit = self.change_rows(
+        let (commit, inserted) = self.change_rows(
             &table,
             Change::Insert {
                 position,
@@ -339,7 +524,9 @@ impl Pptx {
             },
             limits,
         )?;
-        let text = format!("{parent_path}/tr[{}]", position + 1);
+        let inserted = inserted
+            .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
+        let text = format!("{parent_path}/tr[{}]", inserted.get() + 1);
         let path = Path::parse(&text)
             .map(Path::into_owned)
             .map_err(|_| error(Code::InternalError, "the row path does not parse"))?;
@@ -380,7 +567,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// A `remove` of a row path; `None` for other targets.
@@ -400,7 +587,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// The row a path target names.
@@ -452,10 +639,12 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Table, node.props(), limits)?;
         let mut rows = None;
         let mut cols = None;
         let mut data: Option<String> = None;
         let mut name = None;
+        let mut style = None;
         let mut frame = [None; 4];
         let mut seen = 0_u32;
         for (key, value) in node.props().iter() {
@@ -476,13 +665,11 @@ impl Pptx {
                     (TableSetter::Rows, Some(Scalar::Int(value))) => rows = Some(value),
                     (TableSetter::Cols, Some(Scalar::Int(value))) => cols = Some(value),
                     (TableSetter::Data, Some(Scalar::Text(value))) => {
-                        bound(
-                            LimitKind::StagedBytes,
-                            value.len(),
-                            limits.max_staged_bytes(),
-                        )?;
                         validate_text(value).map_err(|e| e.with_property_wire("data"))?;
                         data = Some(value.to_owned());
+                    },
+                    (TableSetter::Style, Some(Scalar::Text(value))) => {
+                        style = Some(style_id(value)?)
                     },
                     (TableSetter::Name, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("name"))?;
@@ -552,15 +739,24 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        edit.add_table(slide, &cells, bounds)?;
-        // The new table is the last shape of the slide in pre-order.
-        edit.set_shape_name(slide, scene.len(), &name)?;
+        let id = edit.add_table(slide, &cells, bounds)?;
+        let (position, ordinal) =
+            edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Table)?;
+        if let Some(style) = style {
+            edit.set_table_properties(slide, position.get(), |p| p.style_id = Some(style))?;
+        }
+        edit.set_shape_name(slide, position.get(), &name)?;
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
-        let path = Path::parse(&format!("/slide[{}]/table[{}]", slide + 1, ordinal + 1))
-            .map(Path::into_owned)
-            .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
+        let path = Path::parse(&format!(
+            "/slide[{}]/table[{}]",
+            slide + 1,
+            ordinal.get() + 1
+        ))
+        .map(Path::into_owned)
+        .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
+        after.verify_inserted_drawing(&path, Kind::Table, id, 0)?;
         Ok((
             Commit::new(
                 after,

@@ -106,7 +106,7 @@ fn scoped_selector_batches_and_failed_properties_are_atomic() {
             source
                 .set(
                     FIRST,
-                    props! { litchi_ops::Key::wire("text") => "partial", litchi_ops::Key::wire("highlight") => "FFFF00" }
+                    props! { litchi_ops::Key::wire("text") => "partial", litchi_ops::Key::wire("zorder") => 2 }
                 )
                 .unwrap_err()
                 .code(),
@@ -193,10 +193,7 @@ fn transactions_replay_inverse_poison_and_detect_net_noop() {
                 FIRST,
                 props! { litchi_ops::Key::wire("text") => "discarded" },
             )?;
-            let _ = edit.set(
-                FIRST,
-                props! { litchi_ops::Key::wire("highlight") => "FFFF00" },
-            );
+            let _ = edit.set(FIRST, props! { litchi_ops::Key::wire("zorder") => 2 });
             Ok(())
         });
         assert!(poisoned.is_err());

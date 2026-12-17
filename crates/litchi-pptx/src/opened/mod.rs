@@ -12,6 +12,7 @@ mod chunks;
 pub(crate) mod copy_plan;
 pub(crate) mod cross_copy_plan;
 mod enclosed_removal;
+pub(crate) mod expanded;
 mod geometry;
 mod group_bounds;
 mod insert;
@@ -30,6 +31,8 @@ mod xml;
 
 #[cfg(all(test, feature = "equation"))]
 mod equation_edit_tests;
+#[cfg(test)]
+mod link_edit_tests;
 #[cfg(test)]
 mod mce_retention_tests;
 #[cfg(all(test, feature = "equation"))]
@@ -85,15 +88,20 @@ impl EditOptions {
     }
 }
 pub(crate) use append::TextBoxCache;
+pub(crate) use text_format::guard as property_guard;
 pub use text_format::{
-    CellFill, CellMargin, MAX_FONT_SIZE, MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, Rgb, ShapeFill,
-    TextAssignment, TextBody, TextProperties, TextTarget,
+    CellFill, CellMargin, CharacterFormat, DrawingFormat, ListStyle, MAX_FONT_SIZE,
+    MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, ParagraphFormat, Rgb, ShapeFill, TextAssignment, TextBody,
+    TextFrameFormat, TextProperties, TextTarget,
 };
 pub(crate) use text_format::{
     TextChange, stage_text_properties_with_limits, stage_text_property_chunks_with_limits,
     stage_text_structure_with_limits,
 };
-pub use transaction::{Commit, Diagnostics, Edit, MediaFile, ModernCommentChange, SmartArtParts};
+pub(crate) use transaction::inserted_location;
+pub use transaction::{
+    Commit, Diagnostics, Edit, InsertedKind, MediaFile, ModernCommentChange, SmartArtParts,
+};
 
 pub(crate) use chunks::{
     ChunkAdmission, admit_shape_property_chunks, admit_shape_text_chunks,

@@ -122,6 +122,13 @@ fn bold_then_remove_replays_on_existing_and_generated_decks() {
                 "paragraphs" | "list" | "runs" | "reference" | "control"
             ),
         );
+        if name == "reference" {
+            // A namespace declared with a character reference is refused
+            // before any text edit.
+            let mut edit = open(&input).edit().unwrap();
+            assert!(stage(&mut edit, "set_text_properties").is_err());
+            continue;
+        }
         check_removal(name, &input, false);
     }
 }

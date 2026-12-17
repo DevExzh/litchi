@@ -165,6 +165,7 @@ impl Pptx {
             masters: OnceLock::new(),
             related: super::owner::Related::default(),
             scenes: Arc::clone(&self.0.scenes),
+            theme: OnceLock::new(),
             metadata_package: OnceLock::new(),
             promotion: OnceLock::new(),
             revision: None,

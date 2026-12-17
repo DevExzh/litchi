@@ -103,7 +103,7 @@ impl Pptx {
         table: &TreeItem,
         change: Change,
         limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    ) -> Result<(Commit, Option<Position>)> {
         let slide = slide_table(table)?;
         let shape = table.handle.position().get();
         let source = if matches!(&change, Change::Width { .. }) {
@@ -115,15 +115,30 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let mut inserted = None;
         match change {
             Change::Width { column, width } => {
-                native.set_table_column_width(slide, shape, Position::new(column), width)?;
+                native
+                    .set_table_column_width(slide, shape, Position::new(column), width)
+                    .map_err(|e| super::rows::dimension_error(e, "width"))?;
             },
             Change::Insert {
                 position,
                 width,
                 text,
-            } => native.insert_table_column(slide, shape, Position::new(position), width, &text)?,
+            } => {
+                inserted = Some(
+                    native
+                        .insert_table_column_located(
+                            slide,
+                            shape,
+                            Position::new(position),
+                            width,
+                            &text,
+                        )
+                        .map_err(|e| super::rows::dimension_error(e, "width"))?,
+                )
+            },
             Change::Remove { column } => {
                 native.remove_table_column(slide, shape, Position::new(column))?;
             },
@@ -135,12 +150,15 @@ impl Pptx {
         } else {
             self.adopt_eager(Arc::clone(&target))
         };
-        Ok(Commit::new(
-            after,
-            source,
-            Editable::Eager(target),
-            Proof::Eager(patch),
-            1,
+        Ok((
+            Commit::new(
+                after,
+                source,
+                Editable::Eager(target),
+                Proof::Eager(patch),
+                1,
+            ),
+            inserted,
         ))
     }
 
@@ -185,6 +203,8 @@ impl Pptx {
                 "the column position is past the last column",
             ));
         }
+        let geometry = size_of::<i64>();
+        bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
         let mut width = None;
         let mut text = String::new();
         let mut seen = 0_u8;
@@ -209,7 +229,8 @@ impl Pptx {
                     (ColumnSetter::Text, Some(Scalar::Text(value))) => {
                         bound(
                             LimitKind::StagedBytes,
-                            value.len().saturating_mul(text_cells(&table)?),
+                            geometry
+                                .saturating_add(value.len().saturating_mul(text_cells(&table)?)),
                             limits.max_staged_bytes(),
                         )?;
                         super::write::validate_text(value)?;
@@ -221,7 +242,7 @@ impl Pptx {
             })?;
         }
         let slide = slide_table(&table)?;
-        let commit = self.change_columns(
+        let (commit, inserted) = self.change_columns(
             &table,
             Change::Insert {
                 position,
@@ -230,10 +251,12 @@ impl Pptx {
             },
             limits,
         )?;
+        let inserted = inserted
+            .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("table").with(Predicate::Index(Position::new(table.ordinal as usize))),
-            Step::new("col").with(Predicate::Index(Position::new(position))),
+            Step::new("col").with(Predicate::Index(inserted)),
         ]);
         Ok((commit, path))
     }
@@ -272,7 +295,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// A `remove` of a column path; `None` for other targets.
@@ -292,7 +315,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// The column a path target names.
@@ -315,5 +338,5 @@ impl Pptx {
 
 /// The number of rows of a table: the cells a column's seed text fills.
 fn text_cells(table: &TreeItem) -> Result<usize> {
-    Ok(super::text::table_shape(&table.handle)?.0.max(1))
+    Ok(table.table_shape()?.0.max(1))
 }

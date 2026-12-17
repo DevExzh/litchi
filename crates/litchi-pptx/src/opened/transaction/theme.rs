@@ -34,6 +34,20 @@ impl Edit {
         crate::shape::theme::load(working, name.as_str()).map(Some)
     }
 
+    /// Read the scheme values and opaque producer bindings needed to
+    /// edit the presentation theme without altering unrelated slots.
+    ///
+    /// # Errors
+    /// Returns an error if the theme cannot be safely edited.
+    pub fn theme_for_update(&mut self) -> Result<Option<Theme>> {
+        self.ensure_ready()?;
+        let working = self.working_ref()?;
+        let Some(name) = crate::shape::theme::presentation_theme(working)? else {
+            return Ok(None);
+        };
+        crate::shape::theme::package::load_for_edit(working, name.as_str()).map(Some)
+    }
+
     /// Replace the presentation theme's color scheme (`a:clrScheme`),
     /// keeping the rest of the theme part byte for byte. Returns whether
     /// anything changed; a palette naming the same colors (in any slot
@@ -61,7 +75,7 @@ impl Edit {
     pub fn set_theme_colors(&mut self, colors: &Palette) -> Result<bool> {
         self.ensure_ready()?;
         let name = self.theme_name()?;
-        let current = crate::shape::theme::load(&self.working, name.as_str())?;
+        let current = crate::shape::theme::package::load_for_edit(&self.working, name.as_str())?;
         if same_palette(&current.colors, colors) {
             return Ok(false);
         }
@@ -90,7 +104,9 @@ impl Edit {
     pub fn set_theme_fonts(&mut self, fonts: &FontSet) -> Result<bool> {
         self.ensure_ready()?;
         let name = self.theme_name()?;
-        if crate::shape::theme::load(&self.working, name.as_str())?.fonts == *fonts {
+        if crate::shape::theme::package::load_for_edit(&self.working, name.as_str())?.fonts
+            == *fonts
+        {
             return Ok(false);
         }
         let before = self.working.get_part(&name)?.blob_arc();

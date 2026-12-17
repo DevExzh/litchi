@@ -10,9 +10,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use litchi_drawingml::lexical::escape_attribute;
 use litchi_opc::{BlobPart, PackURI};
-use quick_xml::Reader;
-use quick_xml::events::Event;
 
 use super::{
     Edit, available_transfer_name, conformance_image_relationship, invalid,
@@ -23,32 +22,26 @@ use crate::{Error, Result};
 /// The largest description written, in bytes.
 const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
 
-/// The start-tag span of the first element named `local` in `fragment`.
-pub(super) fn first_start_tag(fragment: &[u8], local: &[u8]) -> Result<Option<Range<usize>>> {
-    let mut reader = Reader::from_reader(fragment);
-    loop {
-        let before = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        let event = reader
-            .read_event()
-            .map_err(|_| invalid("opened-presentation shape XML is malformed"))?;
-        let after = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        match event {
-            Event::Start(element) | Event::Empty(element)
-                if element.local_name().as_ref() == local =>
-            {
-                return Ok(Some(before..after));
-            },
-            Event::Eof => return Ok(None),
-            _ => {},
-        }
-    }
-}
-
 /// The first attribute whose local name is `local` (any prefix) of a raw
 /// start tag: its value span, its qualified name and its whole span.
+#[cfg(feature = "equation")]
 pub(super) fn attribute_value(
     tag: &[u8],
     local: &[u8],
+) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
+    attribute_matching(tag, |key| key.rsplit(|b| *b == b':').next() == Some(local))
+}
+
+pub(super) fn unqualified_attribute(
+    tag: &[u8],
+    name: &[u8],
+) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
+    attribute_matching(tag, |key| key == name)
+}
+
+fn attribute_matching(
+    tag: &[u8],
+    matches: impl Fn(&[u8]) -> bool,
 ) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
     let mut at = 1;
     while at < tag.len() && !tag[at].is_ascii_whitespace() && tag[at] != b'>' && tag[at] != b'/' {
@@ -88,32 +81,11 @@ pub(super) fn attribute_value(
         if at >= tag.len() {
             return None;
         }
-        let name = key
-            .iter()
-            .position(|byte| *byte == b':')
-            .map_or(&key[..], |colon| &key[colon + 1..]);
-        if name == local {
+        if matches(&key) {
             return Some((value..at, key, start..at + 1));
         }
         at += 1;
     }
-}
-
-fn escape_attribute(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\t' => out.push_str("&#9;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 impl Edit {
@@ -193,14 +165,18 @@ impl Edit {
                 "an SVG picture's image is not replaced",
             ));
         }
-        let tag = first_start_tag(fragment, b"blip")?
-            .ok_or_else(|| invalid("the picture has no a:blip"))?;
-        let (value, _, _) = attribute_value(&fragment[tag.clone()], b"embed")
+        let (tag, embed) = crate::opened::property_guard::picture_embed(xml, span.clone())?;
+        let tag = tag.start - span.start..tag.end - span.start;
+        let (value, _, _) = unqualified_attribute(&fragment[tag.clone()], &embed)
             .ok_or_else(|| invalid("the picture's image is not embedded"))?;
         let value = tag.start + value.start..tag.start + value.end;
-        let old_id = std::str::from_utf8(&fragment[value.clone()])
-            .map_err(|_| invalid("the picture's relationship ID is not UTF-8"))?
-            .to_owned();
+        let old_id = quick_xml::events::attributes::Attribute::from((
+            b"".as_slice(),
+            &fragment[value.clone()],
+        ))
+        .normalized_value(quick_xml::XmlVersion::Explicit1_0)
+        .map_err(|_| invalid("invalid picture relationship ID"))?
+        .into_owned();
         let old_target = owner
             .rels()
             .get(&old_id)
@@ -249,6 +225,14 @@ impl Edit {
                 .zip(staged.iter())
                 .any(|(left, right)| left.id() != right.id())
         {
+            return Err(invalid("the picture image edit did not round-trip"));
+        }
+        // The published picture must display the new relationship.
+        let published = staged.shape(key)?.common().span()?.range(next.len())?;
+        let (tag, embed) = crate::opened::property_guard::picture_embed(&next, published)?;
+        if unqualified_attribute(&next[tag.clone()], &embed).is_none_or(|(value, _, _)| {
+            &next[tag.start + value.start..tag.start + value.end] != new_id.as_bytes()
+        }) {
             return Err(invalid("the picture image edit did not round-trip"));
         }
         let retained =
@@ -312,13 +296,18 @@ impl Edit {
         if target.description()?.as_deref() == description {
             return Ok(false);
         }
-        let span = target.common().span()?.range(xml.len())?;
-        let tag = first_start_tag(&xml[span.clone()], b"cNvPr")?
-            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?;
-        let tag = span.start + tag.start..span.start + tag.end;
+        let tag = target
+            .common()
+            .non_visual_span()
+            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?
+            .range(xml.len())?;
+        crate::opened::property_guard::identity(
+            xml,
+            target.common().span()?.range(xml.len())?,
+            tag.clone(),
+        )?;
         let raw = &xml[tag.clone()];
-        let current =
-            attribute_value(raw, b"descr").filter(|(_, key, _)| key.as_slice() == b"descr");
+        let current = unqualified_attribute(raw, b"descr");
         let rewritten = match (current, description) {
             (Some((value, _, _)), Some(description)) => {
                 let mut out = raw[..value.start].to_vec();
@@ -406,43 +395,49 @@ impl Edit {
             ));
         }
         let target = scene.shape(key)?;
-        let span = target.common().span()?.range(xml.len())?;
-        let tag = first_start_tag(&xml[span.clone()], b"cNvPr")?
-            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?;
-        let tag = span.start + tag.start..span.start + tag.end;
+        if target.name() == Some(name) {
+            return Ok(false);
+        }
+        let tag = target
+            .common()
+            .non_visual_span()
+            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?
+            .range(xml.len())?;
+        crate::opened::property_guard::identity(
+            xml,
+            target.common().span()?.range(xml.len())?,
+            tag.clone(),
+        )?;
         let raw = &xml[tag.clone()];
         let escaped = escape_attribute(name);
-        let rewritten =
-            match attribute_value(raw, b"name").filter(|(_, key, _)| key.as_slice() == b"name") {
-                Some((value, _, _)) => {
-                    if &raw[value.clone()] == escaped.as_bytes() {
-                        return Ok(false);
-                    }
-                    let mut out = raw[..value.start].to_vec();
-                    out.extend_from_slice(escaped.as_bytes());
-                    out.extend_from_slice(&raw[value.end..]);
-                    out
-                },
-                None => {
-                    let close = if raw.ends_with(b"/>") {
-                        raw.len() - 2
-                    } else {
-                        raw.len() - 1
-                    };
-                    let mut out = raw[..close].to_vec();
-                    out.extend_from_slice(b" name=\"");
-                    out.extend_from_slice(escaped.as_bytes());
-                    out.push(b'"');
-                    out.extend_from_slice(&raw[close..]);
-                    out
-                },
-            };
+        let rewritten = match unqualified_attribute(raw, b"name") {
+            Some((value, _, _)) => {
+                let mut out = raw[..value.start].to_vec();
+                out.extend_from_slice(escaped.as_bytes());
+                out.extend_from_slice(&raw[value.end..]);
+                out
+            },
+            None => {
+                let close = if raw.ends_with(b"/>") {
+                    raw.len() - 2
+                } else {
+                    raw.len() - 1
+                };
+                let mut out = raw[..close].to_vec();
+                out.extend_from_slice(b" name=\"");
+                out.extend_from_slice(escaped.as_bytes());
+                out.push(b'"');
+                out.extend_from_slice(&raw[close..]);
+                out
+            },
+        };
         let mut next = Vec::with_capacity(xml.len() + rewritten.len());
         next.extend_from_slice(&xml[..tag.start]);
         next.extend_from_slice(&rewritten);
         next.extend_from_slice(&xml[tag.end..]);
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         if staged.len() != scene.len()
+            || staged.shape(key)?.name() != Some(name)
             || scene
                 .iter()
                 .zip(staged.iter())
