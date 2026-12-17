@@ -52,6 +52,9 @@ pub(in crate::sheet) fn read_with_drawings(
     binary_drawings: bool,
 ) -> Result<ReadWorkbook> {
     let mut drawing_hosts = Vec::new();
+    for record in package.legacy_content_omissions() {
+        crate::sheet::upgrade::record_loss(record, recorder)?;
+    }
     if target == FileFormat::Xlsb {
         for _ in 0..package.legacy_pivot_table_count() {
             recorder.dropped(

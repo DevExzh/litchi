@@ -26,6 +26,112 @@ fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 #[test]
+fn legacy_excel_exports_report_cached_formulas_names_and_removed_chart_tabs() {
+    use litchi_convert::Location;
+    let files: [(&[u8], u32, u32, u32); 3] = [
+        (
+            include_bytes!("../../../test-data/govdocs1/xls/107188.xls"),
+            4,
+            9,
+            0,
+        ),
+        (
+            include_bytes!("../../../test-data/govdocs1/xls/600796.xls"),
+            74,
+            0,
+            4,
+        ),
+        (
+            include_bytes!("../../../test-data/govdocs1/xls/618148.xls"),
+            5,
+            0,
+            0,
+        ),
+    ];
+    for (source, formula_count, name_count, chart_count) in files {
+        for target in [
+            FileFormat::Xlsx,
+            FileFormat::Xlsb,
+            #[cfg(feature = "ods")]
+            FileFormat::Ods,
+        ] {
+            let result = convert(source, target, &Options::new()).unwrap();
+            let counted = |category, reason| {
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .filter_map(|finding| {
+                        if finding.category != category || finding.reason != reason {
+                            return None;
+                        }
+                        let Location::BiffRecords {
+                            offset,
+                            record_type,
+                            count,
+                            ..
+                        } = finding.location
+                        else {
+                            return None;
+                        };
+                        if category == Category::Charts {
+                            assert_eq!(record_type, Some(0x0085));
+                            assert!(matches!(offset, 2175 | 2200 | 2241 | 2266));
+                        }
+                        Some(count)
+                    })
+                    .sum::<u32>()
+            };
+            assert_eq!(
+                counted(Category::Formulas, Reason::CachedValueOnly),
+                formula_count
+            );
+            assert_eq!(
+                counted(Category::DefinedNames, Reason::NotYetSupported),
+                name_count
+            );
+            assert_eq!(
+                counted(Category::Charts, Reason::NotYetSupported),
+                chart_count
+            );
+            let capped = Options::new().limits(litchi_convert::Limits::new().max_findings(0));
+            let limited = convert(source, target, &capped).unwrap();
+            assert!(limited.report.findings().is_empty());
+            assert!(limited.report.omitted_findings() > 0);
+            assert!(limited.output == result.output);
+            assert!(matches!(
+                convert(source, target, &capped.on_loss(OnLoss::Fail)),
+                Err(Error::LossRefused { finding }) if matches!(finding.location, Location::BiffRecords{..})
+            ));
+        }
+    }
+}
+
+#[test]
+fn legacy_formula_loss_outlives_the_readers_repair_sample() {
+    let original = include_bytes!("../../../test-data/govdocs1/xls/618148.xls");
+    // Insert short NUMBER records after the BIFF4 BOF. These fill the
+    // bounded repair list before the sheet's formula records are tallied.
+    let header = 4 + usize::from(u16::from_le_bytes([original[2], original[3]]));
+    let mut input = original[..header].to_vec();
+    for _ in 0..=litchi_xls::ToleranceReport::RECORD_LIMIT {
+        input.extend_from_slice(&[0x03, 0x02, 0x00, 0x00]);
+    }
+    input.extend_from_slice(&original[header..]);
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let report = source.workbook().tolerance_report().unwrap();
+    assert!(report.unrecorded() > 0);
+    assert_eq!(report.count(litchi_xls::biff4::Defect::FormulaText), 0);
+    assert!(source.to_bytes().unwrap() == input);
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(matches!(
+        convert(&input, FileFormat::Xlsx, &strict),
+        Err(Error::LossRefused { finding }) if finding.category == Category::Formulas
+            && matches!(finding.location, litchi_convert::Location::BiffRecords { count: 5, .. })
+    ));
+}
+
+#[test]
 fn excel_calculation_modes_survive_every_workbook_pair() {
     use litchi_xls::CalculationMode as Binary;
     use litchi_xlsb::calc::Mode as Package;
