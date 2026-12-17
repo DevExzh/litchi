@@ -1,12 +1,16 @@
 //! Resolve a note for mutation in the original part. The visible catalog may
 //! have selected a compatibility branch or discarded ignorable markup.
 
-use super::{Edit, Error, NoteKind, Package, Refusal, Result, Tree, not_found, part_scan};
+use super::{Edit, Error, NoteKind, Package, Refusal, Result, not_found, part_scan};
+use crate::namespace::{NamespaceBindings, NamespaceCapture};
+use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::PackURI;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
+use std::ops::Range;
+use std::sync::Arc;
 
 pub(super) const fn complex() -> Error {
     Error::Refused {
@@ -18,31 +22,38 @@ pub(super) const fn complex() -> Error {
 impl Edit<Package> {
     /// Only the main part may own this payload. Include the package root,
     /// other stories, and the relationships staged by the same edit.
-    pub(super) fn note_target(&self, kind: NoteKind) -> Result<(String, Vec<u8>)> {
-        let (name, xml) = self.notes_part(kind)?;
+    pub(super) fn note_target(&self, kind: NoteKind) -> Result<(String, Arc<Vec<u8>>)> {
+        let (name, _) = self
+            .related_part(kind.relationship(self.is_strict()?))?
+            .ok_or_else(not_found)?;
+        let xml = self.part_payload(&name)?.ok_or_else(not_found)?;
         let package = self.package.opc_package();
         let main = package.main_document_part().map_err(crate::Error::from)?;
         let mut incoming = 0;
         let mut owners = 0;
-        let suffix = format!("/{}", kind.part_root());
         let mut count = |owner: Option<&str>, ty: &str, target: &str| {
-            if owner == Some(main.partname().as_str()) && ty.ends_with(&suffix) {
+            if owner == Some(main.partname().as_str()) && kind.matches_relationship(ty) {
                 owners += 1;
             }
             if target.eq_ignore_ascii_case(&name) {
                 incoming += 1;
             }
         };
-        let mut existing = |owner, rels: &litchi_opc::Relationships| {
+        let mut existing = |owner, rels: &litchi_opc::Relationships| -> Result<()> {
             for rel in rels.iter().filter(|rel| !rel.is_external()) {
-                if let Ok(target) = rel.target_partname() {
-                    count(owner, rel.reltype(), target.as_str());
+                match rel.target_partname() {
+                    Ok(target) => count(owner, rel.reltype(), target.as_str()),
+                    // An invalid notes URI can still alias this part in
+                    // a reader that decodes escaped path segments.
+                    Err(_) if kind.matches_relationship(rel.reltype()) => return Err(complex()),
+                    Err(_) => {},
                 }
             }
+            Ok(())
         };
-        existing(None, package.rels());
+        existing(None, package.rels())?;
         for part in package.iter_parts() {
-            existing(Some(part.partname().as_str()), part.rels());
+            existing(Some(part.partname().as_str()), part.rels())?;
         }
         self.inner_ref(|edit| {
             let mut staged = |owner: &str, rel: &crate::document::TransferRelationship| {
@@ -76,77 +87,27 @@ impl Edit<Package> {
     }
 }
 
-pub(super) struct Target {
-    pub tree: Tree,
-    pub note: usize,
-    pub runs: Vec<usize>,
+/// A physical run, including the namespace context for a property splice.
+/// Text-only writes need no per-run namespace snapshots.
+#[derive(Default)]
+pub(super) struct TextRun {
+    pub range: Range<usize>,
+    pub open_end: usize,
+    pub properties: Option<Range<usize>>,
+    pub bindings: Option<NamespaceBindings>,
+    pub characters: Range<usize>,
+    pub paragraph_style: Option<Arc<str>>,
 }
 
-impl Target {
-    pub(super) fn resolve(xml: &[u8], kind: NoteKind, id: u32, strict: bool) -> Result<Self> {
-        let tree = part_scan::scan(xml, 5).map_err(Error::Document)?;
-        let note = {
-            let mut matches = tree.children(0).filter(|&at| {
-                tree.elements[at]
-                    .attribute(b"id")
-                    .and_then(|v| v.trim().parse::<i64>().ok())
-                    == Some(i64::from(id))
-            });
-            let note = matches.next().ok_or_else(not_found)?;
-            if matches.next().is_some()
-                || id == 0
-                || super::find_note(&tree, kind, id) != Some(note)
-            {
-                return Err(complex());
-            }
-            note
-        };
-        let ordinal = tree.children(0).take_while(|&i| i != note).count();
-        check_markup(xml, kind, strict, ordinal)?;
-        let mut runs = Vec::new();
-        for p in tree.children(note) {
-            if !tree.elements[p].is(b"p") {
-                return Err(complex());
-            }
-            for at in tree.children(p) {
-                match tree.elements[at].local.as_ref() {
-                    b"pPr" | b"proofErr" | b"bookmarkStart" | b"bookmarkEnd"
-                    | b"commentRangeStart" | b"commentRangeEnd" => continue,
-                    b"r" => {},
-                    _ => return Err(complex()),
-                }
-                let mut marker = false;
-                let mut content = false;
-                for child in tree.children(at) {
-                    match tree.elements[child].local.as_ref() {
-                        b"rPr" => {
-                            if tree.child(at, b"rPr") != Some(child) {
-                                return Err(complex());
-                            }
-                            let mut seen = std::collections::BTreeSet::new();
-                            for index in tree.children(child) {
-                                let key = tree.elements[index].local.as_ref();
-                                if formatting(key) && !seen.insert(key) {
-                                    return Err(complex());
-                                }
-                            }
-                        },
-                        b"t" | b"br" | b"tab" | b"cr" => content = true,
-                        b"commentReference" => marker = true,
-                        local if local == kind.mark().as_bytes() => marker = true,
-                        _ => return Err(complex()),
-                    }
-                }
-                if marker && content {
-                    return Err(complex());
-                }
-                if !marker {
-                    runs.push(at);
-                }
-            }
-        }
-        Ok(Self { tree, note, runs })
-    }
+#[derive(Default)]
+pub(super) struct Target {
+    pub runs: Vec<TextRun>,
+    pub text: String,
+    pub note: Range<usize>,
+    pub paragraph: Option<Range<usize>>,
+    pub close: Option<usize>,
+    pub rich: bool,
+    pub lossy: bool,
 }
 
 fn formatting(name: &[u8]) -> bool {
@@ -165,94 +126,272 @@ fn formatting(name: &[u8]) -> bool {
     )
 }
 
-fn direct(kind: NoteKind, depth: usize, name: &[u8]) -> bool {
-    match depth {
-        0 => name == kind.part_root().as_bytes(),
-        1 => name == kind.local_name().as_bytes(),
-        _ => match name {
-            b"r" => depth == 3,
-            b"t" => depth == 4,
-            b"ins" | b"del" | b"moveFrom" | b"moveTo" | b"sdt" | b"rPrChange" | b"pPrChange"
-            | b"delInstrText" | b"delText" | b"footnote" | b"endnote" => false,
-            _ => !part_scan::FIELD_MARKUP.contains(&name),
-        },
+#[derive(Default)]
+struct Scan {
+    target: Target,
+    run: TextRun,
+    scopes: NamespaceCapture,
+    reference: bool,
+    marker: bool,
+    seen: Vec<Vec<u8>>,
+    in_properties: bool,
+    paragraph_properties: bool,
+    paragraph_style: Option<Arc<str>>,
+}
+
+impl Scan {
+    fn start(
+        &mut self,
+        kind: NoteKind,
+        depth: usize,
+        tag: &BytesStart<'_>,
+        resolver: &quick_xml::name::NamespaceResolver,
+        range: Range<usize>,
+        empty: bool,
+    ) -> Result<()> {
+        let local = tag.local_name();
+        let name = local.as_ref();
+        if part_scan::FIELD_MARKUP.contains(&name)
+            || matches!(
+                name,
+                b"ins"
+                    | b"del"
+                    | b"moveFrom"
+                    | b"moveTo"
+                    | b"sdt"
+                    | b"rPrChange"
+                    | b"pPrChange"
+                    | b"delInstrText"
+                    | b"delText"
+                    | b"footnote"
+                    | b"endnote"
+            )
+        {
+            self.target.rich = true;
+        }
+        if self.paragraph_properties {
+            if depth == 4 && name == b"pStyle" {
+                self.paragraph_style =
+                    crate::namespace::word_attribute_value(tag, b"val", tag.decoder(), resolver)?
+                        .map(Arc::from);
+                self.target.lossy |= self.paragraph_style.as_deref() != Some(kind.text_style());
+            } else {
+                self.target.lossy = true;
+            }
+            if matches!(name, b"r" | b"t") {
+                self.target.rich = true;
+            }
+            return Ok(());
+        }
+        match (depth, name) {
+            (2, b"p") => {
+                self.paragraph_style = None;
+                self.target.lossy |= self.target.paragraph.is_some();
+                if self.target.paragraph.is_none() {
+                    self.target.paragraph = Some(range);
+                }
+            },
+            (3, b"r") => {
+                self.run = TextRun {
+                    range: range.clone(),
+                    open_end: range.end,
+                    ..TextRun::default()
+                };
+                self.marker = false;
+                self.in_properties = false;
+                self.seen.clear();
+            },
+            (3, b"pPr") => self.paragraph_properties = !empty,
+            (
+                3,
+                b"proofErr" | b"bookmarkStart" | b"bookmarkEnd" | b"commentRangeStart"
+                | b"commentRangeEnd",
+            ) => self.target.lossy = true,
+            (4, b"rPr") => {
+                if self.run.properties.replace(range).is_some() {
+                    return Err(complex());
+                }
+                self.in_properties = !empty;
+            },
+            (4, b"t" | b"tab" | b"lastRenderedPageBreak") => {},
+            (4, b"br") => self.target.lossy |= tag.attributes().next().is_some(),
+            (4, b"cr" | b"noBreakHyphen" | b"softHyphen") => self.target.lossy = true,
+            (4, b"commentReference") => {
+                self.marker = true;
+                self.target.lossy = true;
+            },
+            (4, mark) if mark == kind.mark().as_bytes() => {
+                self.marker = true;
+                self.target.lossy |= self.reference || !self.target.runs.is_empty();
+                self.reference = true;
+            },
+            (5, _) if self.in_properties && formatting(name) => {
+                if self.seen.iter().any(|key| key == name) {
+                    return Err(complex());
+                }
+                self.seen.push(name.to_vec());
+            },
+
+            (2..=4, _) => self.target.rich = true,
+            (_, b"r" | b"t") => self.target.rich = true,
+            _ => {},
+        }
+        Ok(())
+    }
+
+    fn finish_run(&mut self, xml: &[u8], end: usize) -> Result<()> {
+        self.run.range.end = end;
+        let bytes = &xml[self.run.range.clone()];
+        if self.marker {
+            // A tab that separates the mark from its text belongs to the
+            // reference. A mark sharing a run with visible text is ambiguous.
+            let visible = part_scan::run_text(bytes, &[])?;
+            if !visible.is_empty() || bytes.windows(9).any(|s| s == b"<![CDATA[") {
+                return Err(complex());
+            }
+            self.target.lossy |= bytes
+                .windows(3)
+                .any(|w| w == b"tab" || w == b":br" || w == b":cr");
+        } else {
+            let content = part_scan::note_text(bytes)?;
+            if !content.is_empty() {
+                let start = self.target.text.len();
+                self.target.text.push_str(&content);
+                self.run.characters = start..self.target.text.len();
+                self.target.runs.push(std::mem::take(&mut self.run));
+            }
+        }
+        Ok(())
     }
 }
 
-// The splice index stores local names. Prove its interpretation against
-// expanded names on the part root, every note's identity and the target
-// subtree. Reject character references in all declarations before editing.
-fn check_markup(xml: &[u8], kind: NoteKind, strict: bool, ordinal: usize) -> Result<()> {
-    let namespace = if strict {
-        super::STRICT_WORD_NAMESPACE
-    } else {
-        super::WORD_NAMESPACE
-    };
-    let word = |binding: ResolveResult<'_>| matches!(binding, ResolveResult::Bound(Namespace(uri)) if uri == namespace.as_bytes());
-    let mut reader = NsReader::from_reader(xml);
-    let mut depth = 0;
-    let mut child = 0;
-    let mut selected = false;
-    loop {
-        let event = reader.read_event().map_err(|_| complex())?;
-        let empty = matches!(event, Event::Empty(_));
-        match event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let local = tag.local_name();
-                let name = local.as_ref();
-                if depth == 1 {
-                    selected = child == ordinal;
-                    child += 1;
-                }
-                if (depth <= 1 || selected)
-                    && (!word(reader.resolver().resolve_element(tag.name()).0)
-                        || !direct(kind, depth, name))
-                {
-                    return Err(complex());
-                }
-                let mut identities = [false; 2];
-                for attr in tag.checked_attributes() {
-                    let attr = attr.map_err(|_| complex())?;
-                    let key = attr.key.as_ref();
-                    if key == b"xmlns" || key.starts_with(b"xmlns:") {
-                        // The catalog accepts local-name ids. A declaration
-                        // must never be able to redirect a positional edit.
-                        if attr.value.contains(&b'&')
-                            || (depth == 1 && matches!(key, b"xmlns:id" | b"xmlns:type"))
-                        {
-                            return Err(complex());
-                        }
-                        continue;
-                    }
-                    let mut check = selected && formatting(name);
-                    if depth == 1 {
-                        let index = match attr.key.local_name().as_ref() {
-                            b"id" => 0,
-                            b"type" => 1,
-                            _ => continue,
-                        };
-                        if std::mem::replace(&mut identities[index], true) {
-                            return Err(complex());
-                        }
-                        check = true;
-                    }
-                    if check && !word(reader.resolver().resolve_attribute(attr.key).0) {
+impl Target {
+    /// Resolve and index only the selected direct note. Walk the rest of
+    /// the part for duplicate identities (including hidden branches) and
+    /// escaped namespace bindings, without retaining its elements.
+    pub(super) fn resolve(xml: &[u8], kind: NoteKind, id: u32, details: bool) -> Result<Self> {
+        let origin = ReaderOrigin::of(xml);
+        let mut reader = NsReader::from_reader(xml);
+        let mut scan = Scan::default();
+        let mut selected = false;
+        let mut depth = 0usize;
+        let mut nodes = 0usize;
+        let mut namespace = None;
+        let offset = |position| origin.offset(position).ok_or_else(complex);
+        loop {
+            let start = offset(reader.buffer_position())?;
+            let event = reader.read_event().map_err(|_| complex())?;
+            let end = offset(reader.buffer_position())?;
+            let empty = matches!(event, Event::Empty(_));
+            match event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    nodes += 1;
+                    if depth >= 256 || nodes > 1_000_000 {
                         return Err(complex());
                     }
-                }
-                if !empty {
-                    depth += 1;
-                }
-            },
-            Event::End(_) => {
-                depth -= 1;
-                if depth == 1 {
-                    selected = false;
-                }
-            },
-            Event::CData(_) if selected => return Err(complex()),
-            Event::Eof => return Ok(()),
-            _ => {},
+                    let local = tag.local_name();
+                    let name = local.as_ref();
+                    let resolver = reader.resolver();
+                    let resolved = resolver.resolve_element(tag.name()).0;
+                    let word = crate::namespace::is_wordprocessing_namespace(&resolved);
+                    if depth == 0 {
+                        if namespace.is_some() || !word || name != kind.part_root().as_bytes() {
+                            return Err(complex());
+                        }
+                        namespace = Some(
+                            if matches!(resolved, ResolveResult::Bound(Namespace(uri)) if uri==super::WORD_NAMESPACE.as_bytes())
+                            {
+                                super::WORD_NAMESPACE.as_bytes()
+                            } else {
+                                super::STRICT_WORD_NAMESPACE.as_bytes()
+                            },
+                        );
+                    }
+                    let same = |binding: ResolveResult<'_>| matches!(binding,ResolveResult::Bound(Namespace(uri)) if Some(uri)==namespace);
+                    if tag.attributes_raw().contains(&b'&') || (selected && formatting(name)) {
+                        for attr in tag.checked_attributes() {
+                            let attr = attr.map_err(|_| complex())?;
+                            let key = attr.key.as_ref();
+                            if key == b"xmlns" || key.starts_with(b"xmlns:") {
+                                if attr.value.contains(&b'&') {
+                                    return Err(complex());
+                                }
+                            } else if selected
+                                && formatting(name)
+                                && !same(resolver.resolve_attribute(attr.key).0)
+                            {
+                                return Err(complex());
+                            }
+                        }
+                    }
+                    if name == kind.local_name().as_bytes() && word {
+                        let (identity, ty) = crate::footnote::note_metadata(&tag, |key| {
+                            crate::namespace::is_wordprocessing_namespace(
+                                &resolver.resolve_attribute(key).0,
+                            )
+                        })?;
+                        if identity == Some(id) {
+                            if depth != 1
+                                || scan.target.note.end != 0
+                                || !ty.is_normal()
+                                || !same(resolved)
+                            {
+                                return Err(complex());
+                            }
+                            scan.target.note = start..end;
+                            selected = !empty;
+                        }
+                    } else if selected {
+                        if !same(resolved) {
+                            return Err(complex());
+                        }
+                        // Once an unsupported wrapper is seen, its nested
+                        // content cannot contribute direct replacement spans.
+                        if !scan.target.rich {
+                            scan.start(kind, depth, &tag, resolver, start..end, empty)?;
+                            if details && depth == 3 && name == b"r" {
+                                scan.run.bindings = Some(scan.scopes.capture(resolver)?);
+                                scan.run.paragraph_style = scan.paragraph_style.clone();
+                            }
+                        }
+                    }
+                    if !empty {
+                        depth += 1;
+                    }
+                },
+                Event::End(tag) => {
+                    depth = depth.checked_sub(1).ok_or_else(complex)?;
+                    if !selected {
+                        continue;
+                    }
+                    match (depth, tag.local_name().as_ref()) {
+                        (1, _) => {
+                            selected = false;
+                            scan.target.note.end = end;
+                        },
+                        (2, b"p") => {
+                            scan.target.close.get_or_insert(start);
+                        },
+                        (3, b"pPr") => scan.paragraph_properties = false,
+                        (3, b"r") if !scan.target.rich => scan.finish_run(xml, end)?,
+                        (4, b"rPr") => {
+                            scan.in_properties = false;
+                            if let Some(p) = &mut scan.run.properties {
+                                p.end = end;
+                            }
+                        },
+                        _ => {},
+                    }
+                },
+                Event::DocType(_) => return Err(complex()),
+                Event::Eof => break,
+                _ => {},
+            }
         }
+        if depth != 0 || scan.target.note.end == 0 {
+            return Err(not_found());
+        }
+        scan.target.lossy |= !scan.reference;
+        Ok(scan.target)
     }
 }

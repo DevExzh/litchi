@@ -1455,7 +1455,7 @@ impl SemanticTextParser {
 }
 
 /// Text emitted by a run-control element in the Word namespace.
-fn word_control_character(local: &[u8]) -> Option<char> {
+pub(crate) fn word_control_character(local: &[u8]) -> Option<char> {
     match local {
         b"tab" => Some('\t'),
         b"br" | b"cr" => Some('\n'),

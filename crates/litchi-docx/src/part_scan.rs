@@ -547,6 +547,16 @@ pub(crate) const FIELD_MARKUP: &[&[u8]] = &[b"fldChar", b"instrText", b"fldSimpl
 /// hold an element named in `skip` and alternate-content fallbacks: the text
 /// OfficeCLI reads from a header, footer or note.
 pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
+    collect_runs::<false>(xml, skip)
+}
+
+/// A note's reference mark run, including any spacing in that run, belongs
+/// to the mark. All other character-producing children belong to its text.
+pub(crate) fn note_text(xml: &[u8]) -> Result<String> {
+    collect_runs::<true>(xml, &[b"footnoteRef", b"endnoteRef", b"commentReference"])
+}
+
+fn collect_runs<const NOTE: bool>(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
     let mut reader = Reader::from_reader(xml);
     let mut text = String::new();
     let mut run = String::new();
@@ -558,6 +568,15 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        if NOTE
+            && in_run > 0
+            && fallback == 0
+            && let Event::Start(element) | Event::Empty(element) = &event
+            && let Some(character) =
+                crate::paragraph::word_control_character(element.local_name().as_ref())
+        {
+            run.push(character);
+        }
         match event {
             Event::Start(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback += 1,
@@ -590,6 +609,12 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
                 let decoded = content
                     .xml10_content()
                     .map_err(|error| Error::Xml(error.to_string()))?;
+                run.push_str(&decoded);
+            },
+            Event::CData(data) if NOTE && in_text => {
+                let decoded = data
+                    .xml10_content()
+                    .map_err(|e| Error::Xml(e.to_string()))?;
                 run.push_str(&decoded);
             },
             Event::GeneralRef(reference) if in_text => {

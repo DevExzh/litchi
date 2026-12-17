@@ -1131,7 +1131,14 @@ impl Package {
             relationships
                 .iter()
                 .find(|relationship| {
-                    !relationship.is_external() && relationship.reltype().ends_with(suffix)
+                    !relationship.is_external()
+                        && match suffix {
+                            "/footnotes" => crate::document::NoteKind::Footnote
+                                .matches_relationship(relationship.reltype()),
+                            "/endnotes" => crate::document::NoteKind::Endnote
+                                .matches_relationship(relationship.reltype()),
+                            _ => relationship.reltype().ends_with(suffix),
+                        }
                 })
                 .map(litchi_opc::rel::Relationship::target_partname)
                 .transpose()

@@ -35,7 +35,8 @@ pub use model::{
 pub(crate) use codec::{
     DirectNumbering, extract_word_paragraph_text, extract_word_text,
     extract_word_text_with_bindings, for_each_word_text_chunk, is_fragment_word_name,
-    semantic_text_raw_xml_limit, write_text_to, write_text_to_with_operation_check,
+    semantic_text_raw_xml_limit, word_control_character, write_text_to,
+    write_text_to_with_operation_check,
 };
 
 pub use codec::RunLocation;

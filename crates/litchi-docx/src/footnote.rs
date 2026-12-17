@@ -27,6 +27,8 @@ enum NoteXmlData {
     Shared {
         slice: XmlSlice,
         namespaces: NamespaceBindings,
+        // Keep the physical owner when compatibility projection changed it.
+        original: Option<Arc<Vec<u8>>>,
     },
 }
 
@@ -160,12 +162,14 @@ impl Note {
         length: u32,
         note_type: NoteType,
         namespaces: NamespaceBindings,
+        original: Option<Arc<Vec<u8>>>,
     ) -> Self {
         Self {
             id,
             xml_data: NoteXmlData::Shared {
                 slice: XmlSlice::new(source, start, length),
                 namespaces,
+                original,
             },
             note_type,
         }
@@ -185,14 +189,38 @@ impl Note {
         self.note_type
     }
 
-    /// The note's text as OfficeCLI reads it: the text of its runs' `w:t`
-    /// elements, concatenated, without the run holding the reference mark.
+    pub(crate) fn original_part(&self) -> Option<Arc<Vec<u8>>> {
+        match &self.xml_data {
+            NoteXmlData::Shared {
+                original, slice, ..
+            } => Some(original.clone().unwrap_or_else(|| slice.arc())),
+            NoteXmlData::Owned(_) => None,
+        }
+    }
+
+    /// The note's text, including tabs, line breaks and hyphens, without
+    /// the run holding the automatic reference mark.
     ///
     /// # Errors
     ///
     /// Returns an error for XML that is not well-formed.
     pub fn run_text(&self) -> Result<String> {
-        crate::part_scan::run_text(self.xml_bytes(), &[b"footnoteRef", b"endnoteRef"])
+        crate::part_scan::note_text(self.xml_bytes())
+    }
+
+    /// Direct formatting of the first run that contributes note text.
+    ///
+    /// # Errors
+    /// Returns an error for malformed paragraph or run content.
+    pub fn first_text_properties(&self) -> Result<Option<crate::properties::Run>> {
+        for paragraph in self.paragraphs()? {
+            for run in paragraph.addressable_runs()? {
+                if !crate::part_scan::note_text(run.xml_bytes())?.is_empty() {
+                    return run.direct_properties().map(Some);
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Get the XML bytes of this note.
@@ -376,15 +404,15 @@ impl Note {
         capabilities.understand_namespace(crate::revision::WORD_2023_DATE_UTC_NAMESPACE);
         // Retained run views understand symEx even when producers mark it ignorable.
         capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
-        let source = match litchi_ooxml_common::mce::process_markup_compatibility(
+        let (source, original) = match litchi_ooxml_common::mce::process_markup_compatibility(
             blob,
             &capabilities,
             &litchi_ooxml_common::mce::Limits::default(),
         )?
         .xml
         {
-            std::borrow::Cow::Borrowed(_) => shared(),
-            std::borrow::Cow::Owned(value) => Arc::new(value),
+            std::borrow::Cow::Borrowed(_) => (shared(), None),
+            std::borrow::Cow::Owned(value) => (Arc::new(value), Some(shared())),
         };
         let mut notes = Vec::new();
         scan_word_element_ranges_with_context(
@@ -396,9 +424,9 @@ impl Note {
                 let end_index = start_index
                     .checked_add(length as usize)
                     .ok_or_else(|| Error::InvalidFormat("Word note range overflow".to_string()))?;
-                let (id, note_type) = parse_note_metadata(&source[start_index..end_index])?;
+                let (id, note_type) =
+                    parse_note_metadata(&source[start_index..end_index], &namespaces)?;
                 if let Some(id) = id
-                    && id > 0
                     && note_type.is_normal()
                 {
                     notes.push(Note::from_arc_range(
@@ -408,6 +436,7 @@ impl Note {
                         length,
                         note_type,
                         namespaces,
+                        original.clone(),
                     ));
                 }
                 Ok(())
@@ -417,7 +446,10 @@ impl Note {
     }
 }
 
-fn parse_note_metadata(xml_bytes: &[u8]) -> Result<(Option<u32>, NoteType)> {
+fn parse_note_metadata(
+    xml_bytes: &[u8],
+    namespaces: &NamespaceBindings,
+) -> Result<(Option<u32>, NoteType)> {
     let mut reader = Reader::from_reader(xml_bytes);
     let element = loop {
         match reader.read_event() {
@@ -432,23 +464,53 @@ fn parse_note_metadata(xml_bytes: &[u8]) -> Result<(Option<u32>, NoteType)> {
         }
     };
 
+    note_metadata(&element, |key| {
+        let Some(prefix) = key.prefix() else {
+            return false;
+        };
+        namespaces.iter().any(|(name, uri)| {
+            name.as_deref() == Some(prefix.as_ref())
+                && matches!(
+                    uri.as_slice(),
+                    crate::namespace::WORDPROCESSINGML_NAMESPACE
+                        | crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE
+                )
+        })
+    })
+}
+
+/// Read only Word-qualified identity attributes. The catalog supplies its
+/// captured scope and the physical scanner supplies its live resolver.
+pub(crate) fn note_metadata(
+    element: &quick_xml::events::BytesStart<'_>,
+    word: impl Fn(quick_xml::name::QName<'_>) -> bool,
+) -> Result<(Option<u32>, NoteType)> {
     let mut id = None;
-    let mut note_type = NoteType::Normal;
-    for attribute in element.checked_attributes() {
-        let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
-        match attribute.key.local_name().as_ref() {
-            b"id" => {
-                id = atoi_simd::parse::<u32, false, false>(attribute.value.as_ref()).ok();
-            },
-            b"type" => {
-                let value = std::str::from_utf8(attribute.value.as_ref())
-                    .map_err(|error| Error::Xml(error.to_string()))?;
-                note_type = NoteType::from_xml(value);
-            },
-            _ => {},
+    let mut kind = None;
+    for attr in element.checked_attributes() {
+        let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+        let local = attr.key.local_name();
+        if !matches!(local.as_ref(), b"id" | b"type")
+            || attr.key.as_ref().starts_with(b"xmlns:")
+            || !word(attr.key)
+        {
+            continue;
+        }
+        let value = attr
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, element.decoder())
+            .map_err(|e| Error::Xml(e.to_string()))?;
+        let duplicate = if local.as_ref() == b"id" {
+            id.replace(value.trim().parse::<u32>().ok()).is_some()
+        } else {
+            kind.replace(NoteType::from_xml(value.trim())).is_some()
+        };
+        if duplicate {
+            return Err(Error::InvalidFormat(
+                "duplicate Word note identity attribute".into(),
+            ));
         }
     }
-    Ok((id, note_type))
+    Ok((id.flatten(), kind.unwrap_or(NoteType::Normal)))
 }
 
 #[cfg(test)]

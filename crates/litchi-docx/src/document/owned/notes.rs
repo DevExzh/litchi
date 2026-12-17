@@ -76,7 +76,7 @@ impl NoteKind {
         }
     }
 
-    fn relationship(self, strict: bool) -> &'static str {
+    pub(crate) fn relationship(self, strict: bool) -> &'static str {
         match (self, strict) {
             (Self::Footnote, false) => litchi_opc::constants::relationship_type::FOOTNOTES,
             (Self::Endnote, false) => litchi_opc::constants::relationship_type::ENDNOTES,
@@ -87,6 +87,10 @@ impl NoteKind {
                 "http://purl.oclc.org/ooxml/officeDocument/relationships/endnotes"
             },
         }
+    }
+
+    pub(crate) fn matches_relationship(self, ty: &str) -> bool {
+        ty == self.relationship(false) || ty == self.relationship(true)
     }
 
     const fn content_type(self) -> &'static str {
@@ -226,106 +230,82 @@ impl Edit<Package> {
         Ok(id)
     }
 
-    /// Replace the text of note `id` of `kind`, as OfficeCLI does: its
-    /// first run that is not the reference mark holds `text` (keeping its
-    /// properties), and its other such runs are removed.
+    /// Replace the text of a normal note, retaining the first content
+    /// run's formatting and leaving reference and empty runs untouched.
+    /// Line endings are normalized to line feeds and tabs remain tabs.
     ///
     /// # Errors
     ///
-    /// Returns [`Refusal::BlockNotFound`] for an unknown note,
-    /// [`Refusal::ComplexContent`] for a note holding a field, and
-    /// [`Refusal::InvalidPropertyValue`] for text XML cannot carry.
+    /// Returns a typed refusal for an ambiguous or shared target, content
+    /// that cannot be replaced in full, or text XML cannot carry.
     pub fn set_note_text(&mut self, kind: NoteKind, id: u32, text: &str) -> Result<&mut Self> {
         let (name, xml) = self.note_target(kind)?;
-        let guard::Target { tree, note, runs } =
-            guard::Target::resolve(&xml, kind, id, self.is_strict()?)?;
-        let element = &tree.elements[note];
+        let target = guard::Target::resolve(&xml, kind, id, false)?;
         if text.contains(['\u{fffe}', '\u{ffff}']) {
             return Err(invalid_value());
         }
-        if part_scan::run_text(
-            &xml[element.start..element.end],
-            &[b"footnoteRef", b"endnoteRef"],
-        )? == text
-        {
-            return Ok(self);
-        }
-        let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
-        let mut first_content = true;
-        let paragraphs: Vec<usize> = tree
-            .children(note)
-            .filter(|child| tree.elements[*child].is(b"p"))
-            .collect();
-        for run in runs {
-            let element = &tree.elements[run];
-            if first_content {
-                first_content = false;
-                let properties = tree.child(run, b"rPr").map(|child| {
-                    let rpr = &tree.elements[child];
-                    xml[rpr.start..rpr.end].to_vec()
-                });
-                edits.push((element.start, element.end, {
-                    let mut markup = text_run(&element.prefix, properties.as_deref(), text)?;
-                    // A run can introduce the prefix of its own properties.
-                    if !element.declarations.is_empty() {
-                        let end = markup
-                            .iter()
-                            .position(|byte| *byte == b'>')
-                            .ok_or_else(guard::complex)?;
-                        let mut tag = xml[element.start..element.tag_end].to_vec();
-                        if element.empty {
-                            tag.remove(tag.len() - 2);
-                        }
-                        markup.splice(..=end, tag);
-                    }
-                    markup
-                }));
-            } else {
-                edits.push((element.start, element.end, Vec::new()));
+        let normalized;
+        let text = if text.contains('\r') {
+            normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            &normalized
+        } else {
+            text
+        };
+        if target.rich {
+            // An equal write on an otherwise non-replaceable note is safe
+            // only after proving the physical note identity.
+            if part_scan::note_text(&xml[target.note])? == text {
+                return Ok(self);
             }
-        }
-        if first_content {
-            let paragraph = *paragraphs.first().ok_or_else(not_found)?;
-            let element = &tree.elements[paragraph];
-            let markup = text_run(&element.prefix, None, text)?;
-            if element.empty {
-                let mut replacement = xml[element.start..element.tag_end - 2].to_vec();
-                replacement.push(b'>');
-                replacement.extend_from_slice(&markup);
-                replacement.extend_from_slice(
-                    format!("</{}>", qualified(&element.prefix, "p")).as_bytes(),
-                );
-                edits.push((element.start, element.end, replacement));
-            } else {
-                edits.push((element.close, element.close, markup));
-            }
-        }
-        edits.sort_by_key(|(start, end, _)| (*start, *end != *start));
-        let mut output = Vec::with_capacity(xml.len());
-        let mut cursor = 0usize;
-        for (start, end, bytes) in edits {
-            output.extend_from_slice(&xml[cursor..start]);
-            output.extend_from_slice(&bytes);
-            cursor = end;
-        }
-        output.extend_from_slice(&xml[cursor..]);
-        // Native text runs also support break and tab controls. The facade
-        // separately checks its concatenated w:t view before publishing.
-        let expected: String = text
-            .chars()
-            .filter(|ch| !matches!(ch, '\t' | '\r' | '\n'))
-            .collect();
-        let after = guard::Target::resolve(&output, kind, id, self.is_strict()?)?;
-        let updated = &after.tree.elements[after.note];
-        if part_scan::run_text(
-            &output[updated.start..updated.end],
-            &[b"footnoteRef", b"endnoteRef"],
-        )? != expected
-        {
             return Err(guard::complex());
         }
-        self.replace_part(&name, output)?;
-        Ok(self)
+        if target.text == text {
+            return Ok(self);
+        }
+        let mut output = Vec::with_capacity(xml.len());
+        let mut cursor = 0;
+        if let Some(first) = target.runs.first() {
+            let open = &xml[first.range.start..first.open_end];
+            let properties = first.properties.clone().map(|range| &xml[range]);
+            let mut replacement = text_run(tag_prefix(open), properties, text)?;
+            // A run may bind its own prefix or the prefixes of its properties.
+            if open.windows(5).any(|w| w == b"xmlns") {
+                let end = replacement
+                    .iter()
+                    .position(|&b| b == b'>')
+                    .ok_or_else(guard::complex)?;
+                replacement.splice(..=end, open.iter().copied());
+            }
+            for (index, run) in target.runs.iter().enumerate() {
+                output.extend_from_slice(&xml[cursor..run.range.start]);
+                if index == 0 {
+                    output.extend_from_slice(&replacement);
+                }
+                cursor = run.range.end;
+            }
+        } else {
+            let p = target.paragraph.ok_or_else(not_found)?;
+            let open = &xml[p.clone()];
+            let prefix = tag_prefix(open);
+            let markup = text_run(prefix, None, text)?;
+            if open.ends_with(b"/>") {
+                output.extend_from_slice(&xml[..p.end - 2]);
+                output.push(b'>');
+                output.extend_from_slice(&markup);
+                output.extend_from_slice(format!("</{}>", qualified(prefix, "p")).as_bytes());
+                cursor = p.end;
+            } else {
+                cursor = target.close.ok_or_else(guard::complex)?;
+                output.extend_from_slice(&xml[..cursor]);
+                output.extend_from_slice(&markup);
+            }
+        }
+        output.extend_from_slice(&xml[cursor..]);
+        let end = output.len() - (xml.len() - target.note.end);
+        if part_scan::note_text(&output[target.note.start..end])? != text {
+            return Err(guard::complex());
+        }
+        self.replace_part(&name, output)
     }
 
     /// Remove note `id` of `kind` and every main-story run holding its
@@ -429,4 +409,15 @@ const fn not_found() -> Error {
         position: 0,
         reason: Refusal::BlockNotFound,
     }
+}
+
+/// Prefix of a validated start tag, excluding the colon.
+fn tag_prefix(tag: &[u8]) -> &[u8] {
+    let name = tag[1..]
+        .split(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
+        .next()
+        .unwrap_or_default();
+    name.iter()
+        .position(|&b| b == b':')
+        .map_or(&[], |at| &name[..at])
 }
