@@ -161,6 +161,14 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &cell_props();
 /// array, or a data table before replacing its record group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
+    Bold,
+    Italic,
+    Strike,
+    Underline,
+    FontName,
+    FontSize,
+    FontColor,
+    NumberFormat,
     Locked,
     FormulaHidden,
     Value,
@@ -200,7 +208,7 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 17, 1> = Table::new(
+pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 25, 1> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -220,6 +228,20 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 17, 1> = Table::new(
             constraint: Constraint::None,
             clear: false,
         },
+        format_entry("font.bold", CellSetter::Bold, false),
+        format_entry("font.italic", CellSetter::Italic, false),
+        format_entry("strike", CellSetter::Strike, false),
+        format_entry("underline", CellSetter::Underline, true),
+        format_entry("font.name", CellSetter::FontName, false),
+        Entry {
+            constraint: Constraint::Length {
+                min: crate::value::Length::from_twips(20),
+                max: crate::value::Length::from_twips(8191),
+            },
+            ..format_entry("font.size", CellSetter::FontSize, false)
+        },
+        format_entry("font.color", CellSetter::FontColor, false),
+        format_entry("numberformat", CellSetter::NumberFormat, true),
         format_entry("alignment.horizontal", CellSetter::Horizontal, false),
         format_entry("alignment.vertical", CellSetter::Vertical, false),
         format_entry("alignment.wrapText", CellSetter::WrapText, false),
@@ -371,6 +393,19 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &[
     SHARED_WORKBOOK_PROPS[10],
 ];
 
+pub(super) const WORKBOOK_WRITE_TABLE: Table<(), 1, 0> = Table::new(
+    [Entry {
+        spec: SHARED_WORKBOOK_PROPS[10],
+        access: Access::Set(()),
+        constraint: Constraint::None,
+        clear: false,
+    }],
+    [],
+);
+
+static WORKBOOK_CAPABILITIES: [PropSpec; WORKBOOK_PROPS.len()] =
+    merged(WORKBOOK_PROPS, &WORKBOOK_WRITE_TABLE.readable());
+
 /// Row and column layout read through the eager reader's `Row` and `ColInfo`
 /// projection (a source-backed workbook materializes it on first use).
 pub(crate) use workbook::{COLUMN_PROPS, ROW_PROPS};
@@ -495,6 +530,7 @@ static COLUMN_CAPABILITY_PROPS: [PropSpec; 5] = merged(COLUMN_PROPS, COLUMN_WRIT
 /// from the read table.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
     match element {
+        "workbook" => Some(&WORKBOOK_CAPABILITIES),
         "namedrange" => Some(&NAME_CAPABILITIES),
         "cell" => Some(CELL_CAPABILITY_PROPS),
         "sheet" => Some(SHEET_CAPABILITY_PROPS),
@@ -707,6 +743,7 @@ check_format_spec!(SPEC);
 /// Elements whose properties the unified XLS writer sets (the worksheet
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
+    "workbook",
     "chart",
     "axis",
     "namedrange",
@@ -805,8 +842,8 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "set",
         "cell",
         "non-scalar-properties",
-        "XLS font and number-format setters",
-        "alignment, border line styles, palette fill colors and cell protection are writable in a formatting operation. Changing protection on an XF with a formatting extension requires copying that extension. Font, border colors, number format, rotation and reading order have no setter",
+        "XLS extended cell formatting",
+        "font and number format changes require stored cells with ordinary XFs, plain text for font changes, and room for private resources. Colors must match the workbook palette. Border colors, rotation and reading order have no setter",
     ),
     operation_gap(
         "set",

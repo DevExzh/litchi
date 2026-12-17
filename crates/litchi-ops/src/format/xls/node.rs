@@ -581,7 +581,7 @@ pub(crate) struct CellProps<'a> {
 }
 
 /// The formatting tables of a file's cells.
-fn styles(file: &Xls) -> Result<super::style::Styles<'_>> {
+pub(super) fn styles(file: &Xls) -> Result<super::style::Styles<'_>> {
     Ok(match file.owner().source_workbook() {
         Some(source) => super::style::Styles::Source {
             formatting: source.formatting()?,

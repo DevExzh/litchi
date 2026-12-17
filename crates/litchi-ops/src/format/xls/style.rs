@@ -271,3 +271,75 @@ pub(crate) fn rgb(value: Option<Scalar<'_>>) -> Option<XlsColor> {
         _ => None,
     }
 }
+
+/// Batch replay starts from a fresh file with the standard BIFF8 palette.
+pub(crate) fn default_palette_color(color: Color) -> bool {
+    rgb(Some(Scalar::Color(color)))
+        .is_some_and(|rgb| Palette::default().palette_colors().contains(&rgb))
+}
+
+/// The format ID is raw metadata, hidden from ordinary property iteration.
+/// A dump can still use it to recover the display code for a built-in XF.
+pub(crate) fn builtin_format(format: &mut crate::node::Format<'_>) -> Option<&'static str> {
+    let index = super::spec::CELL_PROPS
+        .iter()
+        .position(|p| p.name == "numFmtId")?;
+    let Value::Int(id) = format.get(index)? else {
+        return None;
+    };
+    litchi_sheet::number_format::builtin(u32::try_from(id).ok()?)
+}
+
+impl super::Node<'_> {
+    /// Ordinary cell projection omits the face and size of font zero.
+    /// Replay starts with the writer's default font, so compare the actual
+    /// source font against that default even when no other attributes remain.
+    pub(crate) fn dump_font(
+        &self,
+        props: &mut crate::Props<'static>,
+        warnings: &mut Vec<crate::Error>,
+        path: &str,
+    ) -> crate::Result<()> {
+        use crate::value::{Length, LengthStyle};
+        use crate::{Code, Error, Key};
+        use litchi_xls::sheet_features::edit::FontChange;
+        use litchi_xls::writer::formatting::Font as DefaultFont;
+        use std::sync::LazyLock;
+
+        static FRESH: LazyLock<DefaultFont> = LazyLock::new(DefaultFont::default);
+        self.file().finish(|| {
+            let super::node::CellState::Stored(cell) = self.cell_state()? else {
+                return Ok(());
+            };
+            let styles = super::node::styles(self.file())?;
+            let index = styles.formatting().resolved_cell_format(cell.xf)
+                .map_or(0, litchi_xls::ExtendedFormat::font_index);
+            let Some(font) = styles.font(index) else {
+                return Ok(());
+            };
+            let mut warn = |key: &'static str| {
+                warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("dump skipped {key} at {path} because it cannot be written to an XLS font"),
+                    )
+                        .with_property_wire(key)
+                        .with_format(litchi_core::FileFormat::Xls),
+                );
+            };
+            let height = font.height_twips();
+            if !(20..=8191).contains(&height) {
+                warn("font.size");
+            } else if height != FRESH.height {
+                let size = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
+                props.push(Key::wire("font.size"), size.to_string());
+            }
+            if !FontChange::is_valid_name(font.name()) {
+                warn("font.name");
+            } else if font.name() != FRESH.name {
+                props.push(Key::wire("font.name"), font.name().to_owned());
+            }
+            Ok(())
+        })
+    }
+}

@@ -27,6 +27,7 @@ mod structural;
 mod tabs;
 
 pub use format::FormatChange;
+pub(crate) use format::apply as apply_format;
 
 use crate::records::{BoundSheetRecord, Encoding, SheetType};
 use crate::workbook::{KeptCells, ValidationWorkbook};

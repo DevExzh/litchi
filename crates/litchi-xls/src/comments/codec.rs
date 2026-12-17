@@ -583,6 +583,29 @@ fn parse_obj(data: &[u8]) -> Result<Option<CommentObject>> {
     }))
 }
 
+/// Visit the font references owned by a text object without requiring a
+/// corresponding Note. Drawing text and comments share the TXO grammar.
+pub(crate) fn visit_txo_fonts<'a>(
+    data: &[u8],
+    continuations: impl Iterator<Item = &'a [u8]>,
+    mut visit: impl FnMut(u16),
+) -> Result<()> {
+    let mut txo = parse_txo(data, 0)?;
+    if txo.character_count == 0 {
+        visit(txo.properties.font_when_empty());
+        return Ok(());
+    }
+    for segment in continuations {
+        if feed_txo_continue(&mut txo, segment)? {
+            for run in parse_txo_runs(&txo.run_bytes, txo.character_count as u16)? {
+                visit(run.font_index());
+            }
+            return Ok(());
+        }
+    }
+    invalid("incomplete TXO formatting runs".into())
+}
+
 fn parse_txo(data: &[u8], object_id: u16) -> Result<PendingTxo> {
     if data.len() < 18 {
         return invalid(format!("TXO payload is too short: {}", data.len()));

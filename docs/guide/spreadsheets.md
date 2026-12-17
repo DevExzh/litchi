@@ -60,6 +60,38 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## XLS cell formats and dates
+
+Write the cell value or formula first. A separate `set` on a stored BIFF8
+cell or a range of stored cells can combine `font.name`, `font.size`,
+`font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
+`numberformat` with alignment, fill, border and protection settings.
+Include the top-left cell when formatting a merged region.
+Use `null` to clear an underline or restore the General number format.
+
+Font sizes use points in increments of 0.05, from 1 through 409.55.
+Colors must match the workbook palette. Font names and number format codes
+can contain up to 31 and 255 UTF-16 code units respectively. Font changes
+require plain text for string cells. Edits refuse ambiguous records and
+extended styles. Number formats accept up to four sections. Close quoted
+literals and use recognized bracket directives such as `[Red]` or `[h]`.
+
+You can format worksheet cells in a workbook that also contains chart
+sheets. A chart sheet has no editable cells. Adding a workbook font is
+refused if it could change text in a chart sheet or embedded chart, or if
+the chart’s font references cannot be read reliably.
+
+An XLS dump preserves the typeface and size of stored cells, including
+those that use the source workbook’s default font. It includes built-in
+number formats unless the workbook supplies its own code for that ID.
+When a font name or format code cannot be written, or a color is outside
+the standard palette, the dump omits that property and records a warning
+in `Dump::warnings`.
+
+Set `workbook.date1904` on `/` to switch the date system in a workbook
+with a stored date setting. Serial numbers stay the same, so displayed
+dates can change.
+
 ## XLSX workbook settings
 
 Use `set` on `/` to change these settings together. Submit other document

@@ -111,7 +111,7 @@ fn set_bits(value: u32, shift: u32, width: u32, field: u32) -> u32 {
 }
 
 /// Apply `change` to a 20-byte XF payload.
-pub(super) fn apply(
+pub(crate) fn apply(
     payload: &[u8],
     change: &FormatChange,
     palette: &Palette,
