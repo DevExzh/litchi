@@ -2201,7 +2201,10 @@ fn a_split_repeats_only_recognized_formatting() -> Result<()> {
         r#"<a:r><a:rPr lang="fr-CA"><a:effectDag><a:cont><a:future name="ONE"/></a:cont></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#,
         r#"<a:r><a:rPr lang="fr-CA"><a:solidFill><a:srgbClr val="112233"/><a:future/></a:solidFill></a:rPr><a:t>alpha</a:t></a:r>"#,
         r#"<a:r><a:rPr lang="fr-CA"><a:latin typeface="X" r:unknown="ONE"/></a:rPr><a:t>alpha</a:t></a:r>"#,
-        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><a:ext uri="urn:x"/></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><a:ext uri="urn:x"><v:x xmlns:v="urn:vendor"/></a:ext></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><a:ext uri="urn:x" v:k="1" xmlns:v="urn:vendor"/></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><v:ext xmlns:v="urn:vendor" uri="urn:x"/></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="fr-CA"><a:extLst><a:ext uri="urn:x">text</a:ext></a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#,
     ] {
         assert_eq!(
             refusal(stage(
@@ -2211,6 +2214,19 @@ fn a_split_repeats_only_recognized_formatting() -> Result<()> {
             litchi_core::edit::RefusalKind::UnsupportedContent,
             "{run}"
         );
+    }
+    // An extension entry with only its `uri` and no content carries
+    // nothing, and is repeated however it is spelled empty.
+    for ext in [
+        r#"<a:ext uri="urn:x"/>"#,
+        r#"<a:ext uri="urn:x"></a:ext>"#,
+        r#"<a:ext uri="urn:x"> &#32; </a:ext>"#,
+    ] {
+        let run = format!(
+            r#"<a:r><a:rPr lang="fr-CA"><a:extLst>{ext}</a:extLst></a:rPr><a:t>alpha</a:t></a:r>"#
+        );
+        let after = stage(&paragraph(&run)?, &[TextAssignment::new(span(2), bold)])?;
+        assert_eq!(after.matches(ext).count(), 2, "{after}");
     }
     // Character data sections are decoded text, and a property block bound
     // through a reference is recognized formatting.

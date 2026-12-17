@@ -462,14 +462,14 @@ fn repeatable_at(
         };
         let name = kid.local(xml);
         let recognized = if name == b"extLst" {
-            // An empty extension list carries nothing; an extension may, and
-            // so may an attribute of the list, such as an identity.
-            // Comments and processing instructions in it are kept once.
+            // An empty extension list carries nothing, nor does a DrawingML
+            // extension with only its `uri` and no content; an extension
+            // with content may, and so may another attribute, such as an
+            // identity. Comments and processing instructions in either are
+            // kept once.
             extensible(local)
                 && declarations_only(xml, kid)?
-                && (kid.empty
-                    || (children(xml, kid)?.is_empty()
-                        && markup_gap(xml, kid.open_end..kid.close_start, once).is_ok()))
+                && (kid.empty || empty_extensions(xml, kid, scope.as_deref(), prefix, once)?)
         } else {
             repeatable_child(local, name)
         };
@@ -481,6 +481,57 @@ fn repeatable_at(
         }
     }
     Ok(())
+}
+
+/// Whether every child of the extension list `list` is a DrawingML `ext`
+/// whose only attribute, besides namespace declarations, is an unprefixed
+/// `uri`, and which holds nothing but whitespace, comments and processing
+/// instructions; so is the content between them.
+fn empty_extensions(
+    xml: &[u8],
+    list: &Node,
+    inherited: Option<&NamespaceResolver>,
+    prefix: &[u8],
+    once: &mut Vec<Range<usize>>,
+) -> Result<bool> {
+    let scope = child_scope(xml, list, inherited)?;
+    let mut kept = Vec::new();
+    let mut cursor = list.open_end;
+    for ext in children(xml, list)? {
+        let drawing = match scope.as_deref() {
+            Some(scope) => {
+                member(xml, &ext, scope, Drawing)? || decoded_member(xml, &ext, scope, Drawing)?
+            },
+            None => ext.prefix(xml) == prefix,
+        };
+        if !drawing || ext.local(xml) != b"ext" {
+            return Ok(false);
+        }
+        let mut uri = 0usize;
+        for attr in tag(xml, &ext)?.checked_attributes() {
+            let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+            match attr.key.as_ref() {
+                b"uri" => uri += 1,
+                key if key == b"xmlns" || key.starts_with(b"xmlns:") => {},
+                _ => return Ok(false),
+            }
+        }
+        if uri != 1 || markup_gap(xml, cursor..ext.span.start, &mut kept).is_err() {
+            return Ok(false);
+        }
+        if !ext.empty
+            && (!children(xml, &ext)?.is_empty()
+                || markup_gap(xml, ext.open_end..ext.close_start, &mut kept).is_err())
+        {
+            return Ok(false);
+        }
+        cursor = ext.span.end;
+    }
+    if markup_gap(xml, cursor..list.close_start, &mut kept).is_err() {
+        return Ok(false);
+    }
+    once.extend(kept);
+    Ok(true)
 }
 
 /// Check that `xml[gap]`, the content between two children, is only
