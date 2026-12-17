@@ -263,6 +263,39 @@ fn set_indentation(paragraph: &mut direct::Paragraph, key: LevelKey, value: Opti
 }
 
 impl Docx {
+    /// A direct text write needs an owning package anyway. Read the
+    /// visible catalog there so navigation and the guarded physical splice
+    /// share a single inflation of the notes part.
+    pub(in super::super) fn set_note_at(
+        &self,
+        kind: NoteKind,
+        index: Position,
+        props: &Props<'_>,
+        budget: usize,
+    ) -> Result<Self> {
+        let editor = self.edit_for_write_with_snapshot_budget(budget)?;
+        let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
+        let WorkEdit::Eager(eager) = &mut edit else {
+            return Err(refusal("note edits require an owning package"));
+        };
+        for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
+            let text = stage(&assignment, Operation::Set, |_, value| {
+                Ok(text_of(value).unwrap_or_default())
+            })?;
+            eager
+                .set_note_text_at(kind, index, &text)
+                .map_err(|failure| {
+                    let result = Error::from(failure);
+                    if result.code() == Code::NotFound {
+                        error(Code::PathNotFound, "the note is gone")
+                    } else {
+                        result
+                    }
+                })?;
+        }
+        edit.commit_file(self)
+    }
+
     /// `set` on part elements: `Err(editor)` hands the editor back when the
     /// targets are not part elements.
     pub(in super::super) fn try_set_parts(

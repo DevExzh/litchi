@@ -230,8 +230,8 @@ impl Edit<Package> {
         Ok(id)
     }
 
-    /// Replace the text of a normal note, retaining the first content
-    /// run's formatting and leaving reference and empty runs untouched.
+    /// Replace the text of a normal note, retaining the first visible
+    /// content run's formatting and leaving reference and empty runs untouched.
     /// Line endings are normalized to line feeds and tabs remain tabs.
     ///
     /// # Errors
@@ -240,6 +240,40 @@ impl Edit<Package> {
     /// that cannot be replaced in full, or text XML cannot carry.
     pub fn set_note_text(&mut self, kind: NoteKind, id: u32, text: &str) -> Result<&mut Self> {
         let (name, xml) = self.note_target(kind)?;
+        self.replace_note_in(kind, id, text, name, xml)
+    }
+
+    /// Replace text by zero-based position in the visible note catalog.
+    /// The catalog and the physical guard use the same staged part payload.
+    ///
+    /// # Errors
+    /// Returns a typed refusal for a missing or ambiguous target or text
+    /// that cannot be written exactly, as [`Self::set_note_text`] does.
+    pub fn set_note_text_at(
+        &mut self,
+        kind: NoteKind,
+        position: Position,
+        text: &str,
+    ) -> Result<&mut Self> {
+        use crate::footnote::Note;
+        let (name, xml) = self.note_target(kind)?;
+        let notes = match kind {
+            NoteKind::Footnote => Note::footnotes_from_xml(xml.clone())?,
+            NoteKind::Endnote => Note::endnotes_from_xml(xml.clone())?,
+        };
+        let id = notes.get(position.get()).ok_or_else(not_found)?.id();
+        drop(notes);
+        self.replace_note_in(kind, id, text, name, xml)
+    }
+
+    fn replace_note_in(
+        &mut self,
+        kind: NoteKind,
+        id: u32,
+        text: &str,
+        name: String,
+        xml: std::sync::Arc<Vec<u8>>,
+    ) -> Result<&mut Self> {
         let target = guard::Target::resolve(&xml, kind, id, false)?;
         if text.contains(['\u{fffe}', '\u{ffff}']) {
             return Err(invalid_value());
@@ -259,12 +293,13 @@ impl Edit<Package> {
             }
             return Err(guard::complex());
         }
+        let equal = target.text == text && !target.other_controls;
         let source = if text.is_empty() {
             0
         } else {
-            self.replacement_source(&target)?
+            self.replacement_source(&target, equal)?
         };
-        if source == 0 && target.text == text && !target.other_controls {
+        if equal {
             return Ok(self);
         }
         let mut output = Vec::with_capacity(xml.len());

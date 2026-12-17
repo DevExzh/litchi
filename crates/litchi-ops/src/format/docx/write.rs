@@ -217,6 +217,32 @@ pub(super) enum WorkEdit {
     Source(Box<litchi_docx::document::Edit<source_backed::Package>>),
 }
 
+/// An unambiguous positional note text assignment. Raw identities,
+/// predicates and queries still go through general navigation.
+fn direct_note(
+    target: &TargetArg<'_>,
+    props: &Props<'_>,
+) -> Option<(litchi_docx::document::NoteKind, Position)> {
+    use litchi_docx::document::NoteKind;
+    let path = target.path()?.path();
+    let [container, note] = path.steps() else {
+        return None;
+    };
+    let kind = match (container.name(), note.name()) {
+        ("footnotes", "footnote") => NoteKind::Footnote,
+        ("endnotes", "endnote") => NoteKind::Endnote,
+        _ => return None,
+    };
+    if !path.is_absolute()
+        || !container.predicates().is_empty()
+        || props.len() != 1
+        || props.get(Key::wire("text")).is_none()
+    {
+        return None;
+    }
+    Some((kind, note.index()?))
+}
+
 impl Docx {
     #[cfg(test)]
     pub(crate) fn set<'p, 'v>(
@@ -258,6 +284,14 @@ impl Docx {
         props: Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Self> {
+        if let Some((kind, index)) = direct_note(target, &props) {
+            return self.owner().finish(self.set_note_at(
+                kind,
+                index,
+                &props,
+                limits.max_snapshot_bytes(),
+            ));
+        }
         let result = match self.direct_paragraph(target, &props) {
             Some(position) => {
                 self.set_paragraph_text(position, &props, limits.max_snapshot_bytes())

@@ -261,7 +261,7 @@ impl RunStyles {
 impl Edit<Package> {
     /// Choose the earliest visible source. Unstyled insertions inherit the
     /// first paragraph. Visibility must also account for staged style edits.
-    pub(super) fn replacement_source(&self, target: &Target) -> Result<usize> {
+    pub(super) fn replacement_source(&self, target: &Target, equal: bool) -> Result<usize> {
         let styles = self
             .related_part(super::super::styles::styles_relationship(self.is_strict()?))?
             .map(|(name, _)| self.part_payload(&name)?.ok_or_else(complex))
@@ -301,11 +301,17 @@ impl Edit<Package> {
                         .hidden
                 },
             };
-            if !hidden {
+            if equal {
+                // A match with the flattened text cannot prove equality
+                // if any of its characters are invisible.
+                if hidden {
+                    return Err(complex());
+                }
+            } else if !hidden {
                 return Ok(index);
             }
         }
-        Err(complex())
+        if equal { Ok(0) } else { Err(complex()) }
     }
 }
 
@@ -314,8 +320,8 @@ impl Edit<Package> {
 // text in complex-script ranges needs the extra bold, italic and size slots.
 fn complex_character(c: char) -> bool {
     matches!(u32::from(c),
-        0x0590..=0x109f | 0x1780..=0x18af | 0x1900..=0x1cff |
-        0xa800..=0xabff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff |
+        0x0590..=0x109f | 0x1780..=0x18af | 0x1900..=0x1c7f | 0x1cc0..=0x1cff |
+        0xa800..=0xa95f | 0xa980..=0xaaff | 0xabc0..=0xabff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff |
         0x10800..=0x11fff | 0x1e800..=0x1eeff)
 }
 

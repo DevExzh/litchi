@@ -728,3 +728,44 @@ fn ordinary_script_and_punctuation_assignments_are_byte_exact() {
         }
     }
 }
+
+#[test]
+fn positional_and_identity_setters_use_the_same_guarded_payload() {
+    for kind in ["footnote", "endnote"] {
+        let xml = notes(kind, "<w:r><w:t>Original</w:t></w:r>");
+        let input = package(kind, &xml, false);
+        for eager in [false, true] {
+            let file = open(eager, input.clone());
+            let update = || props(&[("text", "Second")]);
+            let by_index = file
+                .set(format!("/{kind}s/{kind}[2]").as_str(), update())
+                .unwrap();
+            let by_id = file.set(format!("/{kind}[12]").as_str(), update()).unwrap();
+            assert!(by_index.to_bytes().unwrap() == by_id.to_bytes().unwrap());
+            let missing = file
+                .set(format!("/{kind}s/{kind}[3]").as_str(), update())
+                .unwrap_err();
+            assert_eq!(missing.code(), litchi_ops::Code::PathNotFound);
+        }
+    }
+}
+
+#[test]
+fn equality_cannot_disguise_a_hidden_suffix() {
+    let xml = notes(
+        "footnote",
+        "<w:r><w:t>Visible</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>Secret</w:t></w:r>",
+    );
+    let bytes = package("footnote", &xml, false);
+    let file = open(false, bytes.clone());
+    assert!(
+        file.set("/footnote[7]", props(&[("text", "VisibleSecret")]))
+            .is_err()
+    );
+    assert!(file.to_bytes().unwrap() == bytes);
+    let changed = file.set("/footnote[7]", props(&[("text", "New")])).unwrap();
+    assert_eq!(
+        property(&changed, "/footnote[7]", "text").as_deref(),
+        Some("New")
+    );
+}
