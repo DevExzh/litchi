@@ -931,6 +931,7 @@ fn fill(fill: &litchi_xls::CellFill) -> Fill {
         P::LightUp => Pattern::LightUp,
         P::LightGrid => Pattern::LightGrid,
         P::LightTrellis => Pattern::LightTrellis,
+        P::Gray0625 => Pattern::Gray0625,
         _ => Pattern::Gray125,
     };
     if pattern == Pattern::None {
@@ -1356,12 +1357,57 @@ fn read_sheet(
         ]);
         model.center_horizontally = setup.is_horizontally_centered();
         model.center_vertically = setup.is_vertically_centered();
+        model.print_gridlines = setup.print_gridlines();
+        model.print_headings = setup.print_headers();
         model.header = Some(setup.header().to_owned()).filter(|text| !text.is_empty());
         model.footer = Some(setup.footer().to_owned()).filter(|text| !text.is_empty());
-        if setup.header_footer().is_some_and(|extra| {
-            !extra.even_header().is_empty() || !extra.first_header().is_empty()
-        }) {
-            recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        if let Some(extra) = setup.header_footer() {
+            for (text, field) in [
+                (extra.even_header(), "HeaderFooter.evenHeader"),
+                (extra.even_footer(), "HeaderFooter.evenFooter"),
+                (extra.first_header(), "HeaderFooter.firstHeader"),
+                (extra.first_footer(), "HeaderFooter.firstFooter"),
+            ] {
+                if !text.is_empty() {
+                    recorder.unmapped(Category::HeadersFooters, location, field)?;
+                }
+            }
+        }
+        for (present, field) in [
+            (
+                print.starting_page_number().is_some(),
+                "Setup.firstPageNumber",
+            ),
+            (
+                print.print_order() == litchi_xls::PrintOrder::OverThenDown,
+                "Setup.pageOrder",
+            ),
+            (print.is_black_and_white(), "Setup.blackAndWhite"),
+            (print.is_draft_quality(), "Setup.draft"),
+            (
+                print.comments() != litchi_xls::PrintComments::None,
+                "Setup.cellComments",
+            ),
+            (
+                print.errors() != litchi_xls::PrintErrors::Displayed,
+                "Setup.errors",
+            ),
+            (
+                print.copies().is_some_and(|count| count > 1),
+                "Setup.copies",
+            ),
+            (
+                print.horizontal_resolution_dpi().is_some_and(|dpi| dpi > 0),
+                "Setup.horizontalDpi",
+            ),
+            (
+                print.vertical_resolution_dpi().is_some_and(|dpi| dpi > 0),
+                "Setup.verticalDpi",
+            ),
+        ] {
+            if present {
+                recorder.unmapped(Category::PrintSettings, location, field)?;
+            }
         }
     }
     let protection = worksheet.protection();

@@ -1695,3 +1695,83 @@ fn worksheet_extension_findings_have_a_stable_order() {
         );
     }
 }
+
+#[test]
+fn biff_print_flags_survive_and_unmapped_options_identify_the_sheet() {
+    use litchi_convert::{Error, Location, OnLoss, convert_file};
+    let path = fixture("microsoft-office/excel/excel-interaction-print.xls");
+    let input = std::fs::read(&path).unwrap();
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let setup = source
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap()
+        .page_setup()
+        .unwrap();
+    assert!(setup.print_headers() && setup.print_gridlines());
+    assert_eq!(setup.print_setup().starting_page_number(), Some(3));
+    let result = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = open(&result.output);
+    let sheet = xml(&output, "/xl/worksheets/sheet1.xml");
+    assert!(sheet.contains("headings=\"1\""));
+    assert!(sheet.contains("gridLines=\"1\""));
+    for name in [
+        "Setup.firstPageNumber",
+        "Setup.pageOrder",
+        "Setup.cellComments",
+    ] {
+        assert!(result.report.findings_in(Category::PrintSettings).any(|finding| {
+            finding.location == Location::Sheet { sheet: 0 }
+                && matches!(&finding.reason, Reason::UnmappedSourceItem { name: actual } if actual == name)
+        }), "{name}: {:?}",result.report.findings());
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("sheet.xlsx");
+    std::fs::write(&destination, b"original").unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(matches!(
+        convert_file(path, &destination, &strict),
+        Err(Error::LossRefused { .. })
+    ));
+    assert_eq!(std::fs::read(destination).unwrap(), b"original");
+}
+
+#[test]
+fn fine_gray_fill_keeps_its_density() {
+    use litchi_xls::writer::book::{self, Book, Cell, Fill, Pattern, Sheet, Value, Xf};
+    let mut source = Book::default();
+    source.styles.fills.push(Fill {
+        pattern: Pattern::Gray0625,
+        ..Fill::default()
+    });
+    source.styles.cell_xfs.push(Xf {
+        fill: 1,
+        ..Xf::default()
+    });
+    let mut sheet = Sheet::new("Patterns");
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 1,
+        value: Value::Number(10.0),
+        formula: None,
+    });
+    source.sheets.push(sheet);
+    let input = book::write(&source).unwrap().package.to_bytes().unwrap();
+    let result = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = open(&result.output);
+    assert!(xml(&output, "/xl/styles.xml").contains("patternType=\"gray0625\""));
+    let back = convert(&result.output, FileFormat::Xls, &Options::new()).unwrap();
+    let package = litchi_xls::Package::from_bytes(&back.output).unwrap();
+    assert!(
+        package
+            .reader_ref()
+            .unwrap()
+            .extended_formats()
+            .iter()
+            .any(|xf| xf.is_cell_format()
+                && xf.fill().pattern() == litchi_xls::FillPattern::Gray0625)
+    );
+}

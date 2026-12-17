@@ -652,7 +652,7 @@ pub enum Reason {
     },
     /// An explicit source item is outside the verified conversion subset.
     UnmappedSourceItem {
-        /// Qualified element, attribute or RTF control with its source context.
+        /// Source field, element, attribute or RTF control with its context.
         name: String,
     },
     /// A top-level compound-file stream or storage was left out of the output.
@@ -1042,6 +1042,22 @@ impl<'options> Recorder<'options> {
         reason: Reason,
     ) -> Result<()> {
         self.loss(Finding::dropped(category, location, reason))
+    }
+
+    /// Records an explicit source property omitted from the target.
+    pub(crate) fn unmapped(
+        &mut self,
+        category: Category,
+        location: Location,
+        name: &str,
+    ) -> Result<()> {
+        self.dropped(
+            category,
+            location,
+            Reason::UnmappedSourceItem {
+                name: name.to_owned(),
+            },
+        )
     }
 
     /// Ends the conversion with its output.
