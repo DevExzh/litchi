@@ -55,7 +55,8 @@ impl Output {
 
 /// One paragraph's template. Its first copy is written as read; later
 /// copies leave out comments and processing instructions, which occur once,
-/// and are refused when the copied markup holds an identity.
+/// and are refused when the copied markup holds an identity. A run made
+/// from the end-of-paragraph properties is a later copy from the start.
 struct Template {
     before_runs: Vec<u8>,
     run_open: Vec<u8>,
@@ -65,6 +66,7 @@ struct Template {
     later: Later,
     paragraph_written: bool,
     run_written: bool,
+    synthesized: bool,
 }
 
 /// The template parts every copy after the first writes.
@@ -89,6 +91,15 @@ fn repeated_identity() -> Error {
         litchi_core::edit::RefusalKind::UnsupportedContent,
         "set_text_properties",
         "text with several lines repeats paragraph or run markup that holds an identity, \
+         which may occur only once",
+    )
+}
+
+fn copied_end_identity() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "the new text run would copy end-of-paragraph properties that hold an identity, \
          which may occur only once",
     )
 }
@@ -133,6 +144,10 @@ impl Template {
         // Keep namespace declarations on the run as well as those on the
         // paragraph. The run's property subtree can use either scope.
         let empty;
+        // A run synthesized from the end-of-paragraph properties copies
+        // them while the end mark keeps them, so even its first copy is a
+        // later one: comments and identities stay on the end mark alone.
+        let synthesized = child(xml, &kids, b"r").is_none();
         let (run_xml, run) = if let Some(run) = child(xml, &kids, b"r") {
             (xml, run.clone())
         } else {
@@ -171,7 +186,8 @@ impl Template {
                 run_identity,
             },
             paragraph_written: false,
-            run_written: false,
+            run_written: synthesized,
+            synthesized,
         })
     }
 
@@ -191,7 +207,11 @@ impl Template {
             }
             let first_run = !std::mem::replace(&mut self.run_written, true);
             if !first_run && self.later.run_identity {
-                return Err(repeated_identity());
+                return Err(if self.synthesized {
+                    copied_end_identity()
+                } else {
+                    repeated_identity()
+                });
             }
             output.append(if first_run {
                 &self.run_open

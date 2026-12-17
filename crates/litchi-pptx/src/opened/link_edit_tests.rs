@@ -379,5 +379,30 @@ fn shape_text_lines_keep_template_comments_once_and_refuse_repeated_identities()
         let after = slide(&edit.commit()?.into_package());
         assert_eq!(after.matches("Once22").count(), 1, "{after}");
     }
+
+    // A run made for an empty paragraph from its end-of-paragraph
+    // properties is a copy of the end mark, which keeps them: a comment
+    // stays on the end mark alone, and an identity refuses the copy.
+    let package = deck(r#"<a:p><a:endParaRPr lang="de-DE"><!--OnceMarker--></a:endParaRPr></a:p>"#);
+    let mut edit = package.edit()?;
+    edit.set_shape_text(0_usize, 0_usize, "Fresh")?;
+    let after = slide(&edit.commit()?.into_package());
+    assert!(
+        after.contains(r#"<a:p><a:r><a:rPr lang="de-DE"></a:rPr><a:t>Fresh</a:t></a:r><a:endParaRPr lang="de-DE"><!--OnceMarker--></a:endParaRPr></a:p>"#),
+        "{after}"
+    );
+    for paragraph in [
+        r#"<a:p><a:endParaRPr lang="de-DE"><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></a:ext></a:extLst></a:endParaRPr></a:p>"#,
+        r#"<a:p><a:br/><a:endParaRPr lang="de-DE"><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></a:ext></a:extLst></a:endParaRPr></a:p>"#,
+        r#"<a:p><u:endParaRPr xmlns:u="http://schemas.openxmlformats.org/drawingml/2006/main" lang="de-DE"><a:extLst><a:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></a:ext></a:extLst></u:endParaRPr></a:p>"#,
+    ] {
+        let package = deck(paragraph);
+        let mut edit = package.edit()?;
+        let error = edit
+            .set_shape_text(0_usize, 0_usize, "Fresh")
+            .and_then(|_| edit.commit().map(drop))
+            .unwrap_err();
+        assert!(matches!(error, Error::Refused(_)), "{error}");
+    }
     Ok(())
 }
