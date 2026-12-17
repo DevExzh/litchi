@@ -9,6 +9,7 @@ use litchi_sheet::Row;
 
 // The scanner bounds each lexical value to at most 32,767 bytes. Concatenate
 // them in visit order so records need lengths but no pointers or offsets.
+#[derive(Clone, Copy)]
 enum Payload {
     Empty,
     Bool(bool),
@@ -76,7 +77,8 @@ impl<'a> Values<'a> {
             dates.push(Date::new(date).ok()?);
         }
         Some(Cells {
-            records: self.records.into_iter(),
+            records: self.records,
+            position: 0,
             text: self.text,
             offset: 0,
             dates: dates.into_iter(),
@@ -88,13 +90,34 @@ impl<'a> Values<'a> {
 }
 
 pub(crate) struct Cells<'a> {
-    records: std::vec::IntoIter<(Address, Payload)>,
+    records: Vec<(Address, Payload)>,
+    position: usize,
     text: String,
     offset: usize,
     dates: std::vec::IntoIter<Date>,
     shared: std::vec::IntoIter<usize>,
     formulas: std::vec::IntoIter<(u16, u16)>,
     strings: &'a [Text],
+}
+
+// Dropping a large mapping at its full size raises glibc's mmap threshold.
+// The caller's growing result can then leave earlier allocations resident
+// across sheets. Shrink these temporary buffers before releasing them.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn release_buffer<T>(buffer: &mut Vec<T>) {
+    let keep = (64 * 1024) / size_of::<T>().max(1);
+    if buffer.capacity() > keep {
+        buffer.clear();
+        buffer.shrink_to(keep);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+impl Drop for Cells<'_> {
+    fn drop(&mut self) {
+        release_buffer(&mut self.records);
+        release_buffer(&mut std::mem::take(&mut self.text).into_bytes());
+    }
 }
 
 impl Cells<'_> {
@@ -109,7 +132,8 @@ impl Iterator for Cells<'_> {
     type Item = (Address, Cell, Option<usize>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (at, payload) = self.records.next()?;
+        let &(at, payload) = self.records.get(self.position)?;
+        self.position += 1;
         let mut shared = None;
         let cell = match payload {
             Payload::Empty => Cell::Empty,
