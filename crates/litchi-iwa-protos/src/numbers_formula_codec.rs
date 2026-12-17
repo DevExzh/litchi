@@ -2402,6 +2402,37 @@ fn formula_decimal128_parts(value: f64) -> Result<(u64, u64), DecodeError> {
     Ok((encoded as u64, (encoded >> 64) as u64))
 }
 
+/// Numbers can keep trailing decimal zeros in the coefficient. For example,
+/// the literal 100 is stored as 100 × 10^0, while our writer emits 1 × 10^2.
+/// Compare the exact decimals so rounding to binary64 cannot mask a mismatch.
+fn matches_formula_decimal(value: f64, low: u64, high: u64) -> bool {
+    let Ok((expected_low, expected_high)) = formula_decimal128_parts(value) else {
+        return false;
+    };
+    if (low, high) == (expected_low, expected_high) {
+        return true;
+    }
+    const SIGN: u128 = 1 << DECIMAL128_SIGN_BIT;
+    const COEFFICIENT: u128 = (1 << DECIMAL128_COEFFICIENT_BITS) - 1;
+    let actual = u128::from(low) | (u128::from(high) << 64);
+    let expected = u128::from(expected_low) | (u128::from(expected_high) << 64);
+    let mut coefficient = actual & COEFFICIENT;
+    let mut biased = (actual & !SIGN) >> DECIMAL128_COEFFICIENT_BITS;
+    // Finite decimal128 has at most 34 digits and biased exponents 0..=12287.
+    if (actual ^ expected) & SIGN != 0 || coefficient >= 10_u128.pow(34) || biased > 12_287 {
+        return false;
+    }
+    if coefficient == 0 {
+        return expected & COEFFICIENT == 0;
+    }
+    while coefficient.is_multiple_of(10) {
+        coefficient /= 10;
+        biased += 1;
+    }
+    coefficient == expected & COEFFICIENT
+        && biased == (expected & !SIGN) >> DECIMAL128_COEFFICIENT_BITS
+}
+
 fn cfuuid_len(uid: FormulaWriteOwnerUid) -> Result<usize, DecodeError> {
     [
         uid.lower as u32,
@@ -5469,13 +5500,9 @@ fn decode_node<V: FormulaVisitor + ?Sized>(
     // shape, while a resolved writer archive fails strict scalar validation.
     let decimal_shape_valid = match (fields.decimal_low, fields.decimal_high) {
         (None, None) => true,
-        (Some(low), Some(high)) => {
-            fields
-                .number
-                .map(f64::from_bits)
-                .and_then(|value| formula_decimal128_parts(value).ok())
-                == Some((low, high))
-        },
+        (Some(low), Some(high)) => fields
+            .number
+            .is_some_and(|bits| matches_formula_decimal(f64::from_bits(bits), low, high)),
         _ => false,
     };
     if resolution.is_none() {
@@ -9042,6 +9069,81 @@ mod tests {
                         | FormulaWriteNode::Binary(BinaryOperator::Concatenate)
                 ))
             );
+        }
+    }
+
+    #[test]
+    fn native_number_scales_are_equivalent_only_for_exact_decimal_values() {
+        let (context, external) = resolved_context();
+        let complete = [
+            ResolvedFormulaWriteOwner::new(
+                FormulaWriteOwnerUid::from_halves(1, 1),
+                context.internal_owner,
+                context.rows,
+                context.columns,
+            ),
+            external[0],
+        ];
+        let registry = read_registry(&complete);
+        let number = |value: f64, coefficient: u128, exponent: i32, sign: bool| {
+            let encoded =
+                coefficient | (((exponent + 6176) as u128) << 113) | (u128::from(sign) << 127);
+            formula(&[node(17, |node| {
+                fixed64(node, 4, value.to_bits());
+                varint(node, 42, encoded as u64);
+                varint(node, 43, (encoded >> 64) as u64);
+            })])
+        };
+        for (value, coefficient, exponent, sign) in [
+            (100.0, 100, 0, false),
+            (100.0, 1, 2, false),
+            (1.2, 1200, -3, false),
+            (0.75, 75 * 10_u128.pow(32), -34, false),
+            (0.0, 0, -2, false),
+            (-0.0, 0, -1, true),
+        ] {
+            let wire = number(value, coefficient, exponent, sign);
+            inspect_formula_archive(&wire, self::context(), options(&wire)).unwrap();
+            let mut facts = ResolvedReadFacts::default();
+            decode_resolved_formula_archive_with_visitor(
+                &wire,
+                context,
+                &registry,
+                broad_write_options(),
+                &mut facts,
+            )
+            .unwrap();
+            assert_eq!(
+                facts.nodes,
+                vec![FormulaNode::Number {
+                    bits: value.to_bits()
+                }]
+            );
+        }
+        for (value, coefficient, exponent, sign) in [
+            (100.0, 101, 0, false),
+            (100.0, 100, 1, false),
+            (100.0, 100, 0, true),
+            // This extra digit would disappear in a binary64 comparison.
+            (1.0, 10_u128.pow(20) + 1, -20, false),
+            (1.0, 10_u128.pow(34), -34, false),
+            (0.0, 0, 0, true),
+            (-0.0, 0, 0, false),
+            (0.0, 1, -6176, false),
+            (0.0, 0, 6112, false),
+        ] {
+            let wire = number(value, coefficient, exponent, sign);
+            let mut facts = ResolvedReadFacts::default();
+            let error = decode_resolved_formula_archive_with_visitor(
+                &wire,
+                context,
+                &registry,
+                broad_write_options(),
+                &mut facts,
+            )
+            .unwrap_err();
+            assert_eq!(reason(error), InvalidReason::InvalidScalar);
+            assert!(facts.nodes.is_empty());
         }
     }
 
