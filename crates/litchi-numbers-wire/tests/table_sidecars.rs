@@ -1030,3 +1030,124 @@ fn materialization_resolves_present_rich_text_and_formula_sidecars() {
     );
     assert_eq!(resolver.formula_calls, [(5, number_formula().len())]);
 }
+
+fn inline_model(strings: u64) -> Vec<u8> {
+    field_bytes(4, &field_bytes(4, &reference(strings)))
+}
+
+#[test]
+fn document_tables_require_private_segments_with_bounded_fan_in() {
+    use litchi_numbers_wire::table_sidecars::eligible_tables;
+    let roots = [
+        vec![11, 12],
+        vec![12],
+        vec![],
+        (20..28).collect(),
+        // The narrow owner shares only the last reference of a wide list.
+        (100..1124).collect(),
+        vec![1123],
+        vec![40],
+    ]
+    .map(|ids| list_root_with_segments(SidecarKind::Strings, &[], &ids));
+    let mut owners = [0, 1, 2, 2, 3, 4, 5, 6, 6];
+    let mut expected = [false, false, true, true, true, false, false, false, false];
+    for _ in 0..2 {
+        let models = owners.map(inline_model);
+        let mut visits = 0;
+        let admitted = eligible_tables(
+            models.iter().map(Vec::as_slice),
+            |id| {
+                visits += 1;
+                Ok([Message::new(
+                    TABLE_DATA_LIST_MESSAGE_KIND,
+                    &roots[id as usize],
+                )])
+            },
+            std::convert::identity,
+        )
+        .unwrap();
+        assert_eq!(admitted, expected);
+        assert_eq!(visits, roots.len());
+        owners.reverse();
+        expected.reverse();
+    }
+}
+
+#[test]
+fn document_segment_limit_spans_all_selected_roles() {
+    use litchi_numbers_wire::table_sidecars::eligible_tables;
+    let strings = list_root_with_segments(SidecarKind::Strings, &[], &[10, 11, 12, 13]);
+    let formulas = list_root_with_segments(SidecarKind::Formulas, &[], &[14, 15, 16, 17, 18]);
+    let mut store = field_bytes(4, &reference(1));
+    store.extend(field_bytes(6, &reference(1)));
+    let model = field_bytes(4, &store);
+    let admitted = eligible_tables(
+        [model.as_slice()],
+        |_| {
+            Ok([
+                Message::new(TABLE_DATA_LIST_MESSAGE_KIND, &strings),
+                Message::new(TABLE_DATA_LIST_MESSAGE_KIND, &formulas),
+            ])
+        },
+        std::convert::identity,
+    )
+    .unwrap();
+    assert_eq!(admitted, [false]);
+}
+
+#[test]
+fn a_shared_segmented_root_is_inspected_once_across_a_large_batch() {
+    use litchi_numbers_wire::table_sidecars::eligible_tables;
+    let model = inline_model(5);
+    let root = list_root_with_segments(SidecarKind::Strings, &[], &[7]);
+    for count in [64, 256, 1024, 4096] {
+        let mut visits = 0;
+        let admitted = eligible_tables(
+            std::iter::repeat_n(model.as_slice(), count),
+            |_| {
+                visits += 1;
+                Ok([Message::new(TABLE_DATA_LIST_MESSAGE_KIND, &root)])
+            },
+            std::convert::identity,
+        )
+        .unwrap();
+        assert_eq!(visits, 1);
+        assert_eq!(admitted, vec![false; count]);
+    }
+}
+
+#[test]
+fn admission_skips_inline_values_and_finds_late_segment_edges() {
+    use litchi_numbers_wire::table_sidecars::eligible_tables;
+    let models = [inline_model(1), inline_model(2), inline_model(3)];
+    for count in [64, 256, 1024] {
+        // A reference-shaped value inside an entry must remain opaque.
+        let decoy = field_bytes(4, &reference(11));
+        let mut root = list_root_with_segments(SidecarKind::Strings, &[], &[5]);
+        for _ in 0..count {
+            root.extend(field_bytes(3, &decoy));
+        }
+        root.extend(field_bytes(4, &reference(7)));
+        let other = list_root_with_segments(SidecarKind::Strings, &[], &[7]);
+        let private = list_root_with_segments(SidecarKind::Strings, &[], &[11]);
+        let check = |data: &[u8]| {
+            eligible_tables(
+                models.iter().map(Vec::as_slice),
+                |id| {
+                    Ok([Message::new(
+                        TABLE_DATA_LIST_MESSAGE_KIND,
+                        match id {
+                            1 => data,
+                            2 => &other,
+                            _ => &private,
+                        },
+                    )])
+                },
+                std::convert::identity,
+            )
+        };
+        assert_eq!(check(&root).unwrap(), [false, false, true]);
+        root.extend([0x1a, 0x80]);
+        assert!(check(&root).is_err());
+    }
+}

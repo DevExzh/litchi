@@ -9,6 +9,8 @@ pub mod chart_area;
 pub mod frt;
 
 mod codec;
+mod fonts;
+pub(crate) use fonts::visit_fonts;
 mod inventory;
 pub(crate) mod model;
 mod package;

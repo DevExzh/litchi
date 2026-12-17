@@ -301,14 +301,21 @@ class PagesReadTests(unittest.TestCase):
             ["Pages borrowed body 😀\nFirst section marker.", "Second section marker — end."],
         )
 
-    def test_tables_are_not_exposed(self) -> None:
-        # The fixture holds two native tables (its receipt lists "Alpha",
-        # "Beta", "Café", "北京" cells). The Python Document exposes no table,
-        # and text() carries one U+FFFC object placeholder per table.
+    def test_body_tables_and_their_text_follow_anchor_order(self) -> None:
         document = L.Document.open(fixture(self.TABLES))
-        self.assertEqual(document.tables(), [])
+        tables = document.tables()
+        self.assertEqual([table.row_count() for table in tables], [5, 3])
         self.assertEqual(
-            document.text(), "Pages hidden-axis native oracle — 2026-09-05\n￼\n￼"
+            [cell.text() for cell in tables[0].rows()[1].cells()],
+            ["Alpha", "12.5", "true", "北京"],
+        )
+        self.assertEqual(tables[0].rows()[3].cells()[1].text(), "=SUM(B2:B3)")
+        self.assertEqual(
+            document.text(),
+            "Pages hidden-axis native oracle — 2026-09-05\n\ufffc\n"
+            "Label\tValue\tFlag\tNote\nAlpha\t12.5\tTRUE\t北京\n"
+            "Beta\t-7\tFALSE\tCafé\nTotal\t5.5\nTail\t0\n\ufffc\n"
+            "2026-09-09\t1h 30m\n=(1/0)",
         )
         self.assertEqual(L.Document.open(fixture(self.BASIC)).tables(), [])
 
@@ -422,13 +429,13 @@ class KeynoteReadTests(unittest.TestCase):
         self.assertEqual(slide_texts(presentation), [self.TEXT])
         self.assertEqual(presentation.text(), self.TEXT)
 
-    def test_table_cells_are_not_in_slide_text(self) -> None:
-        # The slide holds a native table whose receipt lists A1 "Buffa
-        # discovery" and A2 "Café 北京"; slide text leaves table cells out.
+    def test_slide_text_includes_table_values_and_the_cached_result(self) -> None:
         presentation = L.Presentation.open(fixture(self.TABLE))
         self.assertEqual(presentation.slide_count(), 1)
-        self.assertEqual(slide_texts(presentation), [self.TEXT])
-        self.assertNotIn("Buffa discovery", presentation.text())
+        title, body = self.TEXT.split("\n", 1)
+        expected = f"{title}\nBuffa discovery\n\nCafé 北京\t12.5\tTRUE\t13.5\n{body}"
+        self.assertEqual(slide_texts(presentation), [expected])
+        self.assertEqual(presentation.text(), expected)
 
 
 # ---------------------------------------------------------------------------

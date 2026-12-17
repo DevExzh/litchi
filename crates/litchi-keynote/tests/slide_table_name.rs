@@ -1634,3 +1634,40 @@ fn finite_limits_refuse_before_publication_and_preserve_source() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn empty_tile_stores_allow_optional_row_and_size_settings() -> TestResult {
+    let source = synthetic_package(false, false)?;
+    let expected = Package::from_bytes(&source)?.text()?;
+    for (wide, size) in [
+        (Some(false), None),
+        (Some(true), None),
+        (None, Some(256)),
+        (Some(true), Some(256)),
+    ] {
+        let bytes = rewrite_model_storage(&source, |store| {
+            assert!(store.tiles.tiles.is_empty());
+            store.tiles.should_use_wide_rows = wide;
+            store.tiles.tile_size = size;
+        })?;
+        let package = Package::from_bytes(&bytes)?;
+        assert_eq!(package.text()?, expected);
+        assert!(package.slides()?[0].text_content().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_tile_stores_preserve_slide_selection_and_metadata_edits() -> TestResult {
+    let source = synthetic_package(false, false)?;
+    let package = Package::from_bytes(&source)?;
+    assert_eq!(package.slides()?.len(), 1);
+    assert!(package.slides()?[0].text_content().is_empty());
+    let before = package.text()?;
+    let changed = package
+        .edit_slide_table_name("Tables", TableSelector::index(0))?
+        .set(SlideTableName::new("Empty grid")?)
+        .commit()?;
+    assert_eq!(changed.package().text()?, before);
+    Ok(())
+}

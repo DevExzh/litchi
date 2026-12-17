@@ -231,7 +231,7 @@ pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
 /// `caps` (bool): paragraph, run, style in doc, docx, odm, odt, oth, rtf.
 pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
-/// `caption` (string, read only): slicer, table in docx, xlsb, xlsx.
+/// `caption` (string): slicer, table in docx, xlsb, xlsx.
 pub const CAPTION: PropKey<Text> = PropKey::new("caption");
 
 /// `catTitle` (string): chart in docx, pptx, xlsb, xlsx.
@@ -249,7 +249,7 @@ pub const CATEGORY_COUNT: PropKey<i64> = PropKey::new("categoryCount");
 /// `cellCount` (int, read only): row in pages.
 pub const CELL_COUNT: PropKey<i64> = PropKey::new("cellCount");
 
-/// `cellSpacing` (int, read only): row, table in docx.
+/// `cellSpacing` (int): row, table in docx.
 pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
 
 /// `cells` (int, read only): row in odm, odt, oth.
@@ -276,7 +276,7 @@ pub const CITATION: PropKey<Text> = PropKey::new("citation");
 /// `clear` (bool): cell, range in ods, xls, xlsb, xlsx.
 pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 
-/// `colBandSize` (int, read only): table in docx.
+/// `colBandSize` (int): table in docx.
 pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
 /// `colSpan` (int, read only): tc in odp.
@@ -1143,7 +1143,7 @@ pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 /// `row` (int): rowbreak in ods, xls, xlsb, xlsx.
 pub const ROW: PropKey<i64> = PropKey::new("row");
 
-/// `rowBandSize` (int, read only): table in docx.
+/// `rowBandSize` (int): table in docx.
 pub const ROW_BAND_SIZE: PropKey<i64> = PropKey::new("rowBandSize");
 
 /// `rowCount` (int): table in numbers.
@@ -1981,6 +1981,23 @@ pub mod break_ {
     pub const TYPE: PropKey<tokens::break_::Type> = PropKey::new("type");
 }
 
+/// The `calc.*` properties.
+pub mod calc {
+    use super::*;
+
+    /// `calc.fullPrecision` (bool): workbook in xlsx.
+    pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
+
+    /// `calc.iterate` (bool): workbook in xlsx.
+    pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
+
+    /// `calc.iterateCount` (int): workbook in xlsx.
+    pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
+
+    /// `calc.iterateDelta` (number): workbook in xlsx.
+    pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
+}
+
 /// The `cell.*` properties.
 pub mod cell {
     use super::*;
@@ -2125,7 +2142,7 @@ pub mod cell {
     /// Declared by doc, docx, odm, odt, oth, pages, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
-    /// `textDirection` (enum, read only), scoped to the `cell` element.
+    /// `textDirection` (enum), scoped to the `cell` element.
     /// Declared by docx.
     pub const TEXT_DIRECTION: PropKey<tokens::cell::TextDirection> = PropKey::new("textDirection");
 
@@ -8334,15 +8351,15 @@ pub mod table {
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
-    /// `caption` (string, read only), scoped to the `table` element.
+    /// `caption` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const CAPTION: PropKey<Text> = PropKey::new("caption");
 
-    /// `cellSpacing` (int, read only), scoped to the `table` element.
+    /// `cellSpacing` (int), scoped to the `table` element.
     /// Declared by docx.
     pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
 
-    /// `colBandSize` (int, read only), scoped to the `table` element.
+    /// `colBandSize` (int), scoped to the `table` element.
     /// Declared by docx.
     pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
@@ -8366,7 +8383,7 @@ pub mod table {
     /// Declared by docx, keynote, pages, pptx.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
-    /// `description` (string, read only), scoped to the `table` element.
+    /// `description` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
@@ -8394,7 +8411,7 @@ pub mod table {
     /// Declared by keynote, odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
-    /// `indent` (string, read only), scoped to the `table` element.
+    /// `indent` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const INDENT: PropKey<Text> = PropKey::new("indent");
 
@@ -8426,7 +8443,7 @@ pub mod table {
     /// Declared by keynote.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
-    /// `rowBandSize` (int, read only), scoped to the `table` element.
+    /// `rowBandSize` (int), scoped to the `table` element.
     /// Declared by docx.
     pub const ROW_BAND_SIZE: PropKey<i64> = PropKey::new("rowBandSize");
 
@@ -8765,22 +8782,22 @@ pub mod theme {
     pub mod color {
         use super::*;
 
-        /// `theme.color.accent1` (color): presentation in pptx.
+        /// `theme.color.accent1` (color): presentation, workbook in pptx, xlsx.
         pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
 
-        /// `theme.color.accent2` (color): presentation in pptx.
+        /// `theme.color.accent2` (color): presentation, workbook in pptx, xlsx.
         pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
 
-        /// `theme.color.accent3` (color): presentation in pptx.
+        /// `theme.color.accent3` (color): presentation, workbook in pptx, xlsx.
         pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
 
-        /// `theme.color.accent4` (color): presentation in pptx.
+        /// `theme.color.accent4` (color): presentation, workbook in pptx, xlsx.
         pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
 
-        /// `theme.color.accent5` (color): presentation in pptx.
+        /// `theme.color.accent5` (color): presentation, workbook in pptx, xlsx.
         pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
 
-        /// `theme.color.accent6` (color): presentation in pptx.
+        /// `theme.color.accent6` (color): presentation, workbook in pptx, xlsx.
         pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
 
         /// `theme.color.dk1` (color): presentation in pptx.
@@ -8789,10 +8806,10 @@ pub mod theme {
         /// `theme.color.dk2` (color): presentation in pptx.
         pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
 
-        /// `theme.color.folHlink` (color): presentation in pptx.
+        /// `theme.color.folHlink` (color): presentation, workbook in pptx, xlsx.
         pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
 
-        /// `theme.color.hlink` (color): presentation in pptx.
+        /// `theme.color.hlink` (color): presentation, workbook in pptx, xlsx.
         pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
 
         /// `theme.color.lt1` (color): presentation in pptx.
@@ -9129,6 +9146,22 @@ pub mod workbook {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
+    /// `calc.fullPrecision` (bool), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
+
+    /// `calc.iterate` (bool), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
+
+    /// `calc.iterateCount` (int), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
+
+    /// `calc.iterateDelta` (number), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
+
     /// `calc.mode` (enum), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const MODE: PropKey<tokens::workbook::CalcMode> = PropKey::new("calc.mode");
@@ -9164,6 +9197,38 @@ pub mod workbook {
     /// `extended.words` (int), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `theme.color.accent1` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
+
+    /// `theme.color.accent2` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
+
+    /// `theme.color.accent3` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
+
+    /// `theme.color.accent4` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
+
+    /// `theme.color.accent5` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
+
+    /// `theme.color.accent6` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
+
+    /// `theme.color.folHlink` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
+
+    /// `theme.color.hlink` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
 }
 
 pub mod doc {

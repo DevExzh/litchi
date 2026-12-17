@@ -1088,20 +1088,31 @@ impl Edit {
         })
     }
 
-    /// Replace one paragraph's content with plain text at a checked position.
+    /// Replace one paragraph's text at a checked position.
     ///
-    /// Staged: the operation applies when [`Edit::commit`] runs, in staging
-    /// order, and reports its errors there.
+    /// Positions follow the editable paragraph order, excluding headings
+    /// and the contents of tables and lists. [`Edit::commit`] applies
+    /// replacements in staging order. A transaction consisting only of
+    /// these replacements preserves surrounding XML and refuses fields
+    /// or multiple text runs that cannot be replaced unambiguously.
+    ///
+    /// Replacement refuses documents that use character references in
+    /// namespace declarations for ODF paragraphs, lists, tables, note
+    /// citations or the text body. This check includes elements inside
+    /// excluded subtrees and elements scheduled for removal. Use literal
+    /// namespace URIs, for example `text` instead of `t&#x65;xt` in the URI.
+    ///
+    /// Mixed transactions can rebuild the body from the paragraph model.
+    /// Markup outside that model, including hyperlinks, can be lost. Use
+    /// a replacement-only transaction when surrounding XML must be preserved.
     pub fn replace_paragraph_at(
         &mut self,
         position: Position,
         text: impl Into<String>,
     ) -> FamilyResult<&mut Self> {
-        let text: String = text.into();
-        self.document_operation(move |document| {
-            document
-                .replace_paragraph_at(position, &text)
-                .map(|_| OperationResult::Unit)
+        self.push(super::Operation::ReplaceParagraphAt {
+            index: position.get(),
+            text: text.into(),
         })
     }
 

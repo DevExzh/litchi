@@ -151,6 +151,45 @@ pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
     Ok(records)
 }
 
+/// Validate a chart tab's extent independently of its worksheet neighbors.
+/// Its cached series data must never participate in worksheet cell lookup.
+pub(super) fn chart_sheet_end(stream: &[u8], start: usize) -> Result<usize> {
+    // A chart sheet may own embedded charts. Validate the inner boundaries
+    // even for edits which reuse existing fonts and skip the font scan.
+    let invalid = || {
+        Error::refused(
+            RefusalKind::UnsupportedContent,
+            "edit sheet features",
+            "invalid BIFF8 chart sheet boundaries",
+        )
+    };
+    let mut depth = 0;
+    let mut at = start;
+    loop {
+        let (kind, end) = header(stream, at).map_err(|_| invalid())?;
+        let payload = &stream[at + 4..end];
+        match kind {
+            BOF if depth < 2
+                && payload.len() == 16
+                && u16_at(payload, 0) == 0x0600
+                && u16_at(payload, 2) == 0x0020 =>
+            {
+                depth += 1
+            },
+            EOF if depth > 0 && payload.is_empty() => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(end);
+                }
+            },
+            BOF | EOF => return Err(invalid()),
+            _ if depth == 0 => return Err(invalid()),
+            _ => {},
+        }
+        at = end;
+    }
+}
+
 /// The drawing projection only examines a block starting at MSODRAWING.
 /// Validate the complete framing without retaining the cell table. Leave
 /// missing Dimensions and any drawing to the normal worksheet parser.
@@ -279,6 +318,41 @@ impl Globals {
             ));
         }
         Ok(bound.position)
+    }
+
+    /// Only the required ISSTInf prefix indexes strings. Excel 97 can leave
+    /// unused entries after it and arbitrary bytes in the reserved words.
+    /// Return the live prefix only when both coordinates of every bucket
+    /// identify a position in the shared string table.
+    pub(super) fn ext_sst_buckets(&self, bytes: &[u8], ext: Raw) -> Option<std::ops::Range<usize>> {
+        let sst = self.first(SST)?;
+        let group = &self.records[sst..];
+        let payload = group[0].payload(bytes);
+        let dsst = u32::from(u16_at(ext.payload(bytes), 0));
+        if payload.len() < 8 || dsst == 0 {
+            return None;
+        }
+        let count = u32_at(payload, 4).div_ceil(dsst) as usize;
+        if count > (ext.payload(bytes).len() - 2) / 8 {
+            return None;
+        }
+        let first = ext.start + 6;
+        let prefix = first..first + count * 8;
+        let len = 1 + group[1..].iter().take_while(|r| r.kind == CONTINUE).count();
+        for bucket in bytes[prefix.clone()].chunks_exact(8) {
+            // [MS-XLS] 2.5.167: ib - cbOffset identifies the record header.
+            let ib = u32_at(bucket, 0) as usize;
+            let offset = usize::from(u16_at(bucket, 4));
+            let start = ib.checked_sub(offset)?;
+            let i = group[..len]
+                .binary_search_by_key(&start, |r| r.start)
+                .ok()?;
+            // Skip the record header and, in SST, the two string counts.
+            if offset < (if i == 0 { 12 } else { 4 }) || ib >= group[i].end {
+                return None;
+            }
+        }
+        Some(prefix)
     }
 
     pub(super) fn first(&self, kind: u16) -> Option<usize> {
@@ -467,23 +541,26 @@ pub(super) fn splice(
             }
         }
     }
-    if in_globals {
-        if let Some(index) = globals.first(EXT_SST) {
-            let record = globals.records[index];
-            let payload = record.payload(stream);
-            for field in (2..payload.len()).step_by(8) {
-                if field + 4 > payload.len() {
-                    break;
-                }
-                let value = u32::from_le_bytes([
-                    payload[field],
-                    payload[field + 1],
-                    payload[field + 2],
-                    payload[field + 3],
-                ]) as usize;
-                if moved(value) {
-                    patches.push((record.start + 4 + field, shift(value)?));
-                }
+    if in_globals
+        && delta != 0
+        && let Some(index) = globals.first(EXT_SST)
+    {
+        let ext = globals.records[index];
+        // ExtSST is a lookup hint. Excel 97 sometimes stores just two stale
+        // entries. Without a valid prefix, retain the original splice rule
+        // for every stored ib, leaving unrepresentable offsets untouched.
+        let fields = globals
+            .ext_sst_buckets(stream, ext)
+            .unwrap_or(ext.start + 6..ext.end);
+        for field in fields.step_by(8) {
+            if field + 4 > ext.end {
+                break;
+            }
+            let value = u32_at(stream, field) as usize;
+            if moved(value)
+                && let Ok(shifted) = shift(value)
+            {
+                patches.push((field, shifted));
             }
         }
     }

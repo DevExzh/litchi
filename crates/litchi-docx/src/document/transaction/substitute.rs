@@ -617,6 +617,7 @@ pub(crate) fn substitute_part<F: FnMut(&mut properties::Run)>(
     current: &[u8],
     replacements: &[Replacement],
     mut format: F,
+    check: &mut crate::document::BlockReadback,
 ) -> Result<(Option<Vec<u8>>, Outcome)> {
     if story.part.is_none() {
         return Err(refused(0, Refusal::StoryReference));
@@ -638,6 +639,9 @@ pub(crate) fn substitute_part<F: FnMut(&mut properties::Run)>(
     let after = replace_ranges(&story.xml, &splices)?;
     expected.sort_by_key(|(paragraph, _)| *paragraph);
     read_back_part(story, &after, &expected)?;
+    for (start, end, bytes) in splices {
+        check.record(&current[start..end], &bytes);
+    }
     Ok((Some(after), plan.outcome))
 }
 
@@ -1093,7 +1097,7 @@ impl Edit {
             });
         }
         self.replacement_text_bytes = text_bytes;
-        self.projected = candidate;
+        self.stage_ranges(candidate, &ranges);
         Ok(plan.outcome)
     }
 }

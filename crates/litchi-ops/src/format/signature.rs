@@ -96,6 +96,10 @@ impl Signature {
 /// the signed one. [`Deref`] reaches the state.
 pub(crate) struct Opened<S> {
     signature: Signature,
+    /// An intermediate handle of an atomic edit. This belongs to the
+    /// handle, never to the state shared with the input file.
+    #[cfg(feature = "docx")]
+    pub(crate) grouped: bool,
     state: Arc<S>,
     /// Exact archive passed to the byte opener. Its source-backed path holds
     /// a `ReadAt` and has no eager `OpcPackage` to supply `exact_source_shared`.
@@ -128,11 +132,15 @@ impl<S> Opened<S> {
         feature = "xlsb"
     ))]
     pub(crate) fn committed(&self, state: S) -> Arc<Self> {
-        Self::from_parts_with_origin(
-            self.signature.after_commit(),
-            Arc::new(state),
-            self.origin.clone(),
-        )
+        Arc::new(Self {
+            signature: self.signature.after_commit(),
+            state: Arc::new(state),
+            origin: self.origin.clone(),
+            #[cfg(feature = "docx")]
+            grouped: self.grouped,
+            #[cfg(feature = "conversion")]
+            conversion_input: std::sync::OnceLock::new(),
+        })
     }
 
     /// The handle of a `state` that revises this one without publishing a
@@ -149,10 +157,24 @@ impl<S> Opened<S> {
     ) -> Arc<Self> {
         Arc::new(Self {
             signature,
+            #[cfg(feature = "docx")]
+            grouped: false,
             state,
             #[cfg(feature = "conversion")]
             conversion_input: std::sync::OnceLock::new(),
             origin,
+        })
+    }
+
+    #[cfg(feature = "docx")]
+    pub(crate) fn with_group(&self, grouped: bool) -> Arc<Self> {
+        Arc::new(Self {
+            signature: self.signature,
+            grouped,
+            state: Arc::clone(&self.state),
+            #[cfg(feature = "conversion")]
+            conversion_input: self.conversion_input.clone(),
+            origin: self.origin.clone(),
         })
     }
 
@@ -222,6 +244,8 @@ impl<S> Opened<S> {
     pub(crate) fn with_origin(&self, origin: Option<Arc<Path>>) -> Arc<Self> {
         Arc::new(Self {
             signature: self.signature,
+            #[cfg(feature = "docx")]
+            grouped: self.grouped,
             state: Arc::clone(&self.state),
             #[cfg(feature = "conversion")]
             conversion_input: self.conversion_input.clone(),

@@ -144,6 +144,91 @@ pub(crate) enum Error {
     Verification,
 }
 
+fn codec_limit(kind: LimitKind, observed: usize, maximum: usize) -> Error {
+    Error::Limit {
+        kind,
+        observed: observed as u64,
+        maximum: maximum as u64,
+    }
+}
+pub(super) fn storage_failure(error: storage_codec::DecodeError) -> Error {
+    use storage_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => {
+            codec_limit(LimitKind::InputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::References { observed, maximum }) => {
+            codec_limit(LimitKind::References, observed, maximum)
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => {
+            codec_limit(LimitKind::OutputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => {
+            codec_limit(LimitKind::WireFields, observed, maximum)
+        },
+        Some(DecodeLimit::Work { observed, maximum }) => {
+            codec_limit(LimitKind::WireWork, observed, maximum)
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => {
+            codec_limit(LimitKind::WireNesting, observed as usize, maximum as usize)
+        },
+        Some(DecodeLimit::Allocation { requested }) => Error::Allocation(requested),
+        Some(DecodeLimit::Retained { observed, maximum }) => {
+            codec_limit(LimitKind::Retained, observed, maximum)
+        },
+        _ => Error::Codec,
+    }
+}
+fn model_failure(error: table_model_discovery_codec::DecodeError) -> Error {
+    use table_model_discovery_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => {
+            codec_limit(LimitKind::InputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => {
+            codec_limit(LimitKind::WireFields, observed, maximum)
+        },
+        Some(DecodeLimit::Work { observed, maximum }) => {
+            codec_limit(LimitKind::WireWork, observed, maximum)
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => {
+            codec_limit(LimitKind::OutputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Output { observed, maximum }) => {
+            codec_limit(LimitKind::OutputBytes, observed, maximum)
+        },
+        Some(DecodeLimit::Allocations { observed, maximum }) => {
+            codec_limit(LimitKind::Allocations, observed, maximum)
+        },
+        Some(DecodeLimit::Retained { observed, maximum }) => {
+            codec_limit(LimitKind::Retained, observed, maximum)
+        },
+        Some(DecodeLimit::Scratch { observed, maximum }) => {
+            codec_limit(LimitKind::Scratch, observed, maximum)
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => {
+            codec_limit(LimitKind::WireNesting, observed as usize, maximum as usize)
+        },
+        _ => Error::Codec,
+    }
+}
+fn info_failure(error: table_info_codec::DecodeError) -> Error {
+    use table_info_codec::WireResourceLimit;
+    match error.wire_resource_limit() {
+        Some(WireResourceLimit::Bytes { observed, maximum }) => codec_limit(
+            LimitKind::InputBytes,
+            observed.unwrap_or(usize::MAX),
+            maximum.unwrap_or(0),
+        ),
+        Some(WireResourceLimit::Nesting { observed, maximum }) => codec_limit(
+            LimitKind::WireNesting,
+            observed.unwrap_or(u32::MAX) as usize,
+            maximum.unwrap_or(0) as usize,
+        ),
+        _ => Error::Codec,
+    }
+}
+
 pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 /// One source/candidate operation ledger.  The name owner carries this value
@@ -286,6 +371,17 @@ impl Budget {
         )
     }
 
+    // The focused proof has a one-table allowance. Full presentations
+    // retain that per-message ceiling in residual(), with a separate
+    // hard aggregate bound for all the models and sidecars combined.
+    pub(super) fn for_tables(&mut self, count: usize) {
+        let per_table = self.max_fields;
+        self.max_fields = per_table
+            .saturating_mul(count.max(1))
+            .min(WireLimits::MAX_FIELDS);
+        self.max_work = self.max_work.saturating_mul(self.max_fields / per_table);
+    }
+
     pub(crate) fn fields(&mut self, amount: usize) -> Result<()> {
         Self::add(
             &mut self.fields,
@@ -297,6 +393,10 @@ impl Budget {
 
     pub(crate) fn work(&mut self, amount: usize) -> Result<()> {
         Self::add(&mut self.work, amount, self.max_work, LimitKind::WireWork)
+    }
+
+    pub(super) fn reference_count(&self) -> usize {
+        self.references
     }
 
     pub(crate) fn references(&mut self, amount: usize) -> Result<()> {
@@ -1215,6 +1315,7 @@ pub(crate) struct Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootedTableName {
     pub(crate) table_info_identifier: u64,
+    pub(super) model: (u64, usize),
     pub(crate) name: Box<str>,
 }
 
@@ -1230,11 +1331,8 @@ pub(crate) fn rooted_table_name_catalog(
     package: &Package,
     budget: &mut Budget,
 ) -> Result<Vec<RootedTableName>> {
-    let maximum = package.semantic_limits().max_slides();
-    let mut names = Vec::new();
-    let mut seen_table_info = HashSet::new();
-
-    for slide_position in 0..maximum {
+    let mut routes = Vec::new();
+    for slide_position in 0..package.semantic_limits().max_slides() {
         let Some(record) = package
             .slide_record_at(slide_position)
             .map_err(read_error)?
@@ -1248,8 +1346,8 @@ pub(crate) fn rooted_table_name_catalog(
             unique_message(slide_object, SLIDE_MESSAGE_TYPE, budget)?;
         let limits = budget.residual(package)?;
         let owned =
-            repeated_references(slide_payload, SLIDE_OWNED_DRAWABLES_FIELD, limits, budget)?;
-        let z_order = repeated_references(slide_payload, SLIDE_Z_ORDER_FIELD, limits, budget)?;
+            discovery_references(slide_payload, SLIDE_OWNED_DRAWABLES_FIELD, limits, budget)?;
+        let z_order = discovery_references(slide_payload, SLIDE_Z_ORDER_FIELD, limits, budget)?;
         budget.references(
             owned
                 .len()
@@ -1258,8 +1356,16 @@ pub(crate) fn rooted_table_name_catalog(
         )?;
         reject_duplicates(&owned, budget)?;
         reject_duplicates(&z_order, budget)?;
-        validate_slide_metadata(slide_object, slide_message_index, &owned, &z_order, budget)?;
+        validate_slide_metadata(
+            slide_object,
+            slide_message_index,
+            &owned,
+            &z_order,
+            SlideMetadata::Discovery,
+            budget,
+        )?;
 
+        let owned: HashSet<_> = owned.into_iter().collect();
         for table_info_identifier in z_order {
             let info_location = locate_object(package, table_info_identifier)?;
             let info_object = object_at(package, &info_location)?;
@@ -1281,74 +1387,163 @@ pub(crate) fn rooted_table_name_catalog(
             if info_count != 1 || has_role_alias {
                 return Err(Error::UnsupportedDependency);
             }
-            if owned
-                .iter()
-                .filter(|id| **id == table_info_identifier)
-                .count()
-                != 1
+            if !owned.contains(&table_info_identifier) {
+                return Err(Error::InvalidSource);
+            }
+            routes.try_reserve(1).map_err(|_| Error::Allocation(1))?;
+            routes.push((record.slide_identifier, table_info_identifier));
+        }
+    }
+    rooted_tables(package, budget, &routes, false)
+}
+
+// A TileStorage envelope may carry optional settings without any tiles.
+pub(super) fn empty_tiles(
+    model: &[u8],
+    package: &Package,
+    budget: &mut Budget,
+    visitor: &mut dyn storage_codec::StorageVisitor,
+) -> Result<bool> {
+    use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
+    let mut nested = model;
+    for number in [MODEL_STORAGE_FIELD, 3] {
+        // Unknown protobuf groups are legal on the model. Select only the
+        // immediate DataStore and TileStorage envelopes, even when a group
+        // contains a field with the same number.
+        let limits = budget.residual(package)?;
+        let raw = RawWireLimits::new(
+            limits.max_input_bytes(),
+            limits.max_fields(),
+            limits.max_nesting(),
+            limits.max_rewrite_work().min(RawWireLimits::MAX_WORK),
+        )
+        .map_err(|_| Error::Wire)?;
+        let mut fields = RawWireFields::new(nested, raw);
+        let mut selected = None;
+        while let Some(field) = fields.next().map_err(|_| Error::Wire)? {
+            if field.number() == number
+                && (field.wire_type() != 2
+                    || !field.key_is_canonical()
+                    || !field.length_is_canonical()
+                    || selected.replace(field.payload()).is_some())
             {
                 return Err(Error::InvalidSource);
             }
-            let (info_message_index, info_payload) =
-                unique_message(info_object, TABLE_INFO_MESSAGE_TYPE, budget)?;
-            let info = decode_table_info(info_payload, package, budget)?;
-            if table_parent(info_payload, limits, budget)? != record.slide_identifier {
-                return Err(Error::InvalidSource);
-            }
-            let model_identifier = info.table_model().identifier().get();
-            validate_table_info_metadata(
+        }
+        budget.fields(fields.fields())?;
+        budget.work(fields.work())?;
+        nested = selected.ok_or(Error::InvalidSource)?;
+    }
+    // The only references decoded in this envelope are the tile routes.
+    let options = budget.storage_codec_options(package)?;
+    let (_, report) = storage_codec::decode_tile_storage_with_visitor(nested, options, visitor)
+        .map_err(storage_failure)?;
+    budget.storage_codec_report(report)?;
+    Ok(report.references() == 0)
+}
+
+// Full-show reads already resolved both slide lists and every group in
+// the semantic walk. Reuse those routes instead of walking the graph again.
+pub(super) fn rooted_tables(
+    package: &Package,
+    budget: &mut Budget,
+    routes: &[(u64, u64)],
+    read_cells: bool,
+) -> Result<Vec<RootedTableName>> {
+    let mut names = Vec::new();
+    let mut seen_table_info = HashSet::new();
+    let mut seen_models = HashSet::new();
+    let slots = routes.len();
+    budget.allocations(slots.checked_mul(2).ok_or(Error::InvalidSource)?)?;
+    budget.retained(
+        slots
+            .checked_mul(size_of::<RootedTableName>() + size_of::<u64>())
+            .ok_or(Error::InvalidSource)?,
+    )?;
+    names
+        .try_reserve_exact(routes.len())
+        .map_err(|_| Error::Allocation(routes.len()))?;
+    seen_table_info
+        .try_reserve(routes.len())
+        .map_err(|_| Error::Allocation(routes.len()))?;
+    if read_cells {
+        seen_models
+            .try_reserve(routes.len())
+            .map_err(|_| Error::Allocation(routes.len()))?;
+    }
+    for &(parent, table_info_identifier) in routes {
+        let info_location = locate_object(package, table_info_identifier)?;
+        let info_object = object_at(package, &info_location)?;
+        if info_object.messages.iter().any(|message| {
+            ROLE_MESSAGE_TYPES.contains(&message.type_) && message.type_ != TABLE_INFO_MESSAGE_TYPE
+        }) {
+            return Err(Error::UnsupportedDependency);
+        }
+        budget.references(2)?; // Parent and table model.
+        let (info_message_index, info_payload) =
+            unique_message(info_object, TABLE_INFO_MESSAGE_TYPE, budget)?;
+        let info = decode_table_info_for_read(info_payload, package, budget)?;
+        if info.parent().map(|id| id.get()) != Some(parent) {
+            return Err(Error::InvalidSource);
+        }
+        let model_identifier = info.table_model().identifier().get();
+        validate_table_info_metadata(
+            package,
+            info_object,
+            info_message_index,
+            model_identifier,
+            (parent, SlideMetadata::Discovery),
+            budget,
+        )?;
+        let model_location = locate_object(package, model_identifier)?;
+        let model_object = object_at(package, &model_location)?;
+        let model_count = model_object
+            .messages
+            .iter()
+            .filter(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
+            .count();
+        let has_model_role_alias = model_object.messages.iter().any(|message| {
+            ROLE_MESSAGE_TYPES.contains(&message.type_) && message.type_ != TABLE_MODEL_MESSAGE_TYPE
+        });
+        if model_count != 1 || has_model_role_alias {
+            return Err(Error::UnsupportedDependency);
+        }
+        let (model_message_index, model_payload) =
+            unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
+        if read_cells && !seen_models.insert(model_identifier) {
+            return Err(Error::InvalidSource);
+        }
+        if read_cells {
+            validate_storage_declarations(
                 package,
-                info_object,
-                info_message_index,
-                model_identifier,
+                model_object,
+                model_message_index,
+                model_payload,
                 budget,
             )?;
-            let model_location = locate_object(package, model_identifier)?;
-            let model_object = object_at(package, &model_location)?;
-            let model_count = model_object
-                .messages
-                .iter()
-                .filter(|message| message.type_ == TABLE_MODEL_MESSAGE_TYPE)
-                .count();
-            let has_model_role_alias = model_object.messages.iter().any(|message| {
-                ROLE_MESSAGE_TYPES.contains(&message.type_)
-                    && message.type_ != TABLE_MODEL_MESSAGE_TYPE
-            });
-            if model_count != 1 || has_model_role_alias {
-                return Err(Error::UnsupportedDependency);
-            }
-            let (_model_message_index, model_payload) =
-                unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
-            let options = budget.model_codec_options(package, model_payload)?;
-            let (model, report) =
-                table_model_discovery_codec::decode_table_model_with_report(model_payload, options)
-                    .map_err(|_| Error::Codec)?;
-            budget.codec_report(report)?;
-            budget.allocations(1)?;
-            budget.retained(size_of::<u64>())?;
-            seen_table_info
-                .try_reserve(1)
-                .map_err(|_| Error::Allocation(1))?;
-            if !seen_table_info.insert(table_info_identifier) {
-                return Err(Error::UnsupportedDependency);
-            }
-            budget.allocations(1)?;
-            budget.retained(size_of::<RootedTableName>())?;
-            let name = model.table_name();
-            budget.allocations(1)?;
-            budget.retained(name.len())?;
-            budget.work(name.len())?;
-            let mut owned_name = String::new();
-            owned_name
-                .try_reserve_exact(name.len())
-                .map_err(|_| Error::Allocation(name.len()))?;
-            owned_name.push_str(name);
-            names.try_reserve(1).map_err(|_| Error::Allocation(1))?;
-            names.push(RootedTableName {
-                table_info_identifier,
-                name: owned_name.into_boxed_str(),
-            });
         }
+        let options = budget.model_codec_options(package, model_payload)?;
+        let (model, report) =
+            table_model_discovery_codec::decode_table_model_with_report(model_payload, options)
+                .map_err(model_failure)?;
+        budget.codec_report(report)?;
+        if !seen_table_info.insert(table_info_identifier) {
+            return Err(Error::UnsupportedDependency);
+        }
+        let name = model.table_name();
+        budget.allocations(1)?;
+        budget.retained(name.len())?;
+        budget.work(name.len())?;
+        let mut owned_name = String::new();
+        owned_name
+            .try_reserve_exact(name.len())
+            .map_err(|_| Error::Allocation(name.len()))?;
+        owned_name.push_str(name);
+        names.push(RootedTableName {
+            table_info_identifier,
+            model: (model_identifier, model_message_index),
+            name: owned_name.into_boxed_str(),
+        });
     }
 
     Ok(names)
@@ -1368,10 +1563,33 @@ pub(crate) fn select_table(
     table_selector: TableSelector,
     budget: &mut Budget,
 ) -> Result<Target> {
+    select_physical_table(
+        package,
+        slide_selector,
+        table_selector,
+        budget,
+        SlideMetadata::EditTarget,
+    )
+}
+
+pub(super) fn select_physical_table(
+    package: &Package,
+    slide_selector: SlideSelector<'_>,
+    table_selector: TableSelector,
+    budget: &mut Budget,
+    usage: SlideMetadata,
+) -> Result<Target> {
     let catalog = physical_catalog(package)?;
     budget.input(package.source_bytes().len())?;
     budget.inventory(package, catalog)?;
-    select_table_after_inventory(package, slide_selector, table_selector, budget, false)
+    select_table_after_inventory(
+        package,
+        slide_selector,
+        table_selector,
+        budget,
+        false,
+        usage,
+    )
 }
 
 /// Resolve one slide of an exact source: its position and its slide
@@ -1409,7 +1627,14 @@ pub(crate) fn select_table_from_components(
         return Err(Error::UnsupportedSource);
     }
     budget.inventory_components(package)?;
-    select_table_after_inventory(package, slide_selector, table_selector, budget, true)
+    select_table_after_inventory(
+        package,
+        slide_selector,
+        table_selector,
+        budget,
+        true,
+        SlideMetadata::Discovery,
+    )
 }
 
 fn select_table_after_inventory(
@@ -1418,6 +1643,7 @@ fn select_table_after_inventory(
     table_selector: TableSelector,
     budget: &mut Budget,
     metadata_slide_names: bool,
+    usage: SlideMetadata,
 ) -> Result<Target> {
     let slide_position = if metadata_slide_names {
         resolve_slide_position_from_components(package, slide_selector, budget)?
@@ -1443,8 +1669,16 @@ fn select_table_after_inventory(
     )?;
     reject_duplicates(&owned, budget)?;
     reject_duplicates(&z_order, budget)?;
-    validate_slide_metadata(slide_object, slide_message_index, &owned, &z_order, budget)?;
+    validate_slide_metadata(
+        slide_object,
+        slide_message_index,
+        &owned,
+        &z_order,
+        SlideMetadata::EditTarget,
+        budget,
+    )?;
 
+    let owned: HashSet<_> = owned.into_iter().collect();
     let mut candidates = Vec::new();
     budget.allocations(z_order.len())?;
     candidates
@@ -1465,17 +1699,33 @@ fn select_table_after_inventory(
             if has_role_alias {
                 return Err(Error::UnsupportedDependency);
             }
+            if usage == SlideMetadata::EditTarget {
+                // Text extraction can ignore opaque extensions in a local
+                // reference. The mutation proof still requires the ordinary
+                // wire reader to understand adjacent storage references.
+                for shape in info_object
+                    .messages
+                    .iter()
+                    .filter(|m| m.type_ == super::SHAPE_INFO_MESSAGE_TYPE)
+                {
+                    budget.work(shape.data.len())?;
+                    let view = WireView::parse(&shape.data, limits).map_err(|_| Error::Wire)?;
+                    for field in view.fields().filter(|f| f.number() == 4) {
+                        super::validate_reference_payload(
+                            field.payload(),
+                            limits,
+                            "Keynote shape storage",
+                        )
+                        .map_err(|_| Error::InvalidSource)?;
+                    }
+                }
+            }
             continue;
         }
         if info_count != 1 || has_role_alias {
             return Err(Error::UnsupportedDependency);
         }
-        if owned
-            .iter()
-            .filter(|id| **id == table_info_identifier)
-            .count()
-            != 1
-        {
+        if !owned.contains(&table_info_identifier) {
             return Err(Error::InvalidSource);
         }
         let (info_message_index, info_payload) =
@@ -1491,6 +1741,7 @@ fn select_table_after_inventory(
             info_object,
             info_message_index,
             model_identifier,
+            (parent, usage),
             budget,
         )?;
         let model_location = locate_object(package, model_identifier)?;
@@ -1537,9 +1788,14 @@ fn select_table_after_inventory(
         .ok_or(Error::InvalidSource)?;
     let storage = validate_model_storage(
         package,
+        &mut StorageChecks {
+            messages: &Default::default(),
+            roles: &mut HashMap::new(),
+        },
         model.identifier,
         model_message_index,
         model_payload,
+        usage,
         budget,
     )?;
     ensure_unique_table_owner(
@@ -1731,7 +1987,7 @@ pub(crate) fn admit_physical_table(
         model_options,
         &mut collector,
     )
-    .map_err(|_| Error::Codec)?;
+    .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     let model = model_and_store.model();
     let store = model_and_store.data_store();
@@ -1760,7 +2016,7 @@ pub(crate) fn admit_physical_table(
     let row_storage_options = budget.storage_codec_options(package)?;
     let (row_storage, row_storage_report) =
         storage_codec::decode_header_storage_with_report(store.row_headers(), row_storage_options)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(row_storage_report)?;
     if row_storage.bucket_hash_function() == 0 {
         return Err(Error::InvalidSource);
@@ -3487,7 +3743,7 @@ fn decode_tile_storage(
 ) -> Result<(u32, Option<bool>)> {
     let options = budget.storage_codec_options(package)?;
     let (snapshot, report) = storage_codec::decode_tile_storage_with_report(payload, options)
-        .map_err(|_| Error::Codec)?;
+        .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     Ok((
         snapshot.tile_size().ok_or(Error::InvalidSource)?,
@@ -3538,7 +3794,7 @@ fn validate_tile_storage(
         let options = budget.storage_codec_options(package)?;
         let (tile, report) =
             storage_codec::decode_tile_with_visitor(tile_payload, options, &mut rows)
-                .map_err(|_| Error::Codec)?;
+                .map_err(storage_failure)?;
         budget.storage_codec_report(report)?;
         if tile.max_column() >= target.columns
             || tile.max_row() >= target.rows
@@ -3611,7 +3867,7 @@ fn validate_row_headers(
             options,
             &mut headers,
         )
-        .map_err(|_| Error::Codec)?;
+        .map_err(storage_failure)?;
         budget.storage_codec_report(report)?;
         if bucket.bucket_hash_function() != expected_hash {
             return Err(Error::InvalidSource);
@@ -3654,7 +3910,7 @@ fn validate_column_headers(
     let options = budget.storage_codec_options(package)?;
     let (bucket, report) =
         storage_codec::decode_header_storage_bucket_with_visitor(payload, options, &mut headers)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     if bucket.bucket_hash_function() == 0 {
         return Err(Error::InvalidSource);
@@ -3964,7 +4220,7 @@ fn validate_mutable_root_aliases(
                         options,
                         &mut collector,
                     )
-                    .map_err(|_| Error::Codec)?;
+                    .map_err(storage_failure)?;
                 budget.storage_codec_report(report)?;
                 let store = projection.data_store();
                 let optional_alias = [
@@ -4559,7 +4815,7 @@ fn validate_data_list_state(
     let mut collector = PhysicalListPresenceCollector::default();
     let (snapshot, report) =
         storage_codec::decode_table_data_list_with_visitor(payload, options, &mut collector)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     if snapshot.list_type() != expected_list_type || collector.has_segments {
         return Err(Error::UnsupportedDependency);
@@ -4902,7 +5158,7 @@ fn validate_comment_storage(
     let mut collector = PhysicalCommentStorageCollector::new();
     let (snapshot, report) =
         storage_codec::decode_table_data_list_with_visitor(payload, options, &mut collector)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     // TST's comment-storage root is list type 10. It is intentionally kept
     // opaque during row movement; BNC cell references travel with their raw
@@ -5945,6 +6201,25 @@ fn repeated_references(
     limits: WireLimits,
     budget: &mut Budget,
 ) -> Result<Vec<u64>> {
+    decode_references(payload, number, limits, budget, SlideMetadata::EditTarget)
+}
+
+fn discovery_references(
+    payload: &[u8],
+    number: u32,
+    limits: WireLimits,
+    budget: &mut Budget,
+) -> Result<Vec<u64>> {
+    decode_references(payload, number, limits, budget, SlideMetadata::Discovery)
+}
+
+fn decode_references(
+    payload: &[u8],
+    number: u32,
+    limits: WireLimits,
+    budget: &mut Budget,
+    usage: SlideMetadata,
+) -> Result<Vec<u64>> {
     budget.input(payload.len())?;
     let fields = WireView::parse(payload, limits).map_err(|_| Error::Wire)?;
     let all_fields = fields.fields().count();
@@ -5967,7 +6242,15 @@ fn repeated_references(
         if field.wire_type() != 2 {
             return Err(Error::InvalidSource);
         }
-        values.push(strict_reference(field.payload(), limits, budget)?);
+        let id = match usage {
+            SlideMetadata::Discovery => {
+                budget.work(field.payload().len())?;
+                super::drawable_projection::local_reference(field.payload(), limits)
+                    .map_err(|_| Error::InvalidSource)?
+            },
+            SlideMetadata::EditTarget => strict_reference(field.payload(), limits, budget)?,
+        };
+        values.push(id);
     }
     Ok(values)
 }
@@ -6046,11 +6329,18 @@ fn reject_duplicates(values: &[u64], budget: &mut Budget) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SlideMetadata {
+    Discovery,
+    EditTarget,
+}
+
 fn validate_slide_metadata(
     object: &ArchiveObject,
     message_index: usize,
     owned: &[u64],
     z_order: &[u64],
+    usage: SlideMetadata,
     budget: &mut Budget,
 ) -> Result<()> {
     validate_message_header(object, message_index)?;
@@ -6059,13 +6349,18 @@ fn validate_slide_metadata(
         .message_infos
         .get(message_index)
         .ok_or(Error::InvalidSource)?;
-    if info.object_references.is_empty() {
-        return Err(Error::InvalidSource);
+    // Discovery follows only the drawable lists. A slide may also declare
+    // style, placeholder, template and guide references, independently of
+    // either list. Focused edits still require the complete supported shape.
+    if usage == SlideMetadata::EditTarget {
+        if info.object_references.is_empty() {
+            return Err(Error::InvalidSource);
+        }
+        if !info.data_references.is_empty() {
+            return Err(Error::UnsupportedDependency);
+        }
+        reject_duplicates(&info.object_references, budget)?;
     }
-    if !info.data_references.is_empty() {
-        return Err(Error::UnsupportedDependency);
-    }
-    reject_duplicates(&info.object_references, budget)?;
     budget.fields(info.field_infos.len())?;
     budget.references(
         info.object_references
@@ -6113,11 +6408,13 @@ fn validate_slide_metadata(
                 return Err(Error::InvalidSource);
             }
             saw_z_order = true;
-        } else if !field.object_references.is_empty() || !field.data_references.is_empty() {
+        } else if usage == SlideMetadata::EditTarget
+            && (!field.object_references.is_empty() || !field.data_references.is_empty())
+        {
             return Err(Error::UnsupportedTopology);
         }
     }
-    if saw_owned != saw_z_order {
+    if usage == SlideMetadata::EditTarget && saw_owned != saw_z_order {
         return Err(Error::InvalidSource);
     }
     for identifier in info.object_references.iter() {
@@ -6125,21 +6422,7 @@ fn validate_slide_metadata(
             *count = count.checked_add(1).ok_or(Error::InvalidSource)?;
         }
     }
-    if owned.iter().chain(z_order).any(|identifier| {
-        info.object_references
-            .iter()
-            .filter(|id| *id == identifier)
-            .count()
-            != 1
-    }) {
-        return Err(Error::InvalidSource);
-    }
-    for identifier in owned.iter().chain(z_order) {
-        if let Some(count) = expected.get_mut(identifier) {
-            *count = count.checked_add(1).ok_or(Error::InvalidSource)?;
-        }
-    }
-    if expected.values().any(|count| *count == 0 || *count > 3) {
+    if expected.values().any(|count| *count != 1) {
         return Err(Error::InvalidSource);
     }
     Ok(())
@@ -6150,6 +6433,7 @@ fn validate_table_info_metadata(
     object: &ArchiveObject,
     message_index: usize,
     model: u64,
+    (parent, usage): (u64, SlideMetadata),
     budget: &mut Budget,
 ) -> Result<()> {
     validate_message_header(object, message_index)?;
@@ -6190,6 +6474,7 @@ fn validate_table_info_metadata(
         locate_object(package, *identifier)?;
     }
     let mut saw_model = false;
+    let mut saw_parent = false;
     for field in &info.field_infos {
         budget.references(
             field
@@ -6198,6 +6483,18 @@ fn validate_table_info_metadata(
                 .checked_add(field.data_references.len())
                 .ok_or(Error::InvalidSource)?,
         )?;
+        if field.path.as_slice() == [1, 2] {
+            if (usage == SlideMetadata::EditTarget && !aggregate_references.contains(&parent))
+                || saw_parent
+                || !is_message_reference_field(field)
+                || !field.data_references.is_empty()
+                || field.object_references != [parent]
+            {
+                return Err(Error::InvalidSource);
+            }
+            saw_parent = true;
+            continue;
+        }
         if !field.data_references.is_empty() {
             return Err(Error::UnsupportedDependency);
         }
@@ -6242,6 +6539,23 @@ fn decode_table_info(
     package: &Package,
     budget: &mut Budget,
 ) -> Result<table_info_codec::TableInfoSnapshot> {
+    decode_info(payload, package, budget, SlideMetadata::EditTarget)
+}
+
+fn decode_table_info_for_read(
+    payload: &[u8],
+    package: &Package,
+    budget: &mut Budget,
+) -> Result<table_info_codec::TableInfoSnapshot> {
+    decode_info(payload, package, budget, SlideMetadata::Discovery)
+}
+
+fn decode_info(
+    payload: &[u8],
+    package: &Package,
+    budget: &mut Budget,
+    usage: SlideMetadata,
+) -> Result<table_info_codec::TableInfoSnapshot> {
     let limits = budget.residual(package)?;
     budget.input(payload.len())?;
     let options = table_info_codec::DecodeOptions::new(
@@ -6254,9 +6568,27 @@ fn decode_table_info(
     .with_max_allocations(budget.remaining_allocations()?)
     .with_max_retained_bytes(budget.remaining_retained()?)
     .with_max_scratch_bytes(budget.remaining_scratch()?);
-    let snapshot =
-        table_info_codec::decode_table_info(payload, options).map_err(|_| Error::Codec)?;
+    let snapshot = match usage {
+        SlideMetadata::Discovery => {
+            table_info_codec::decode_table_info_with_parent(payload, options)
+        },
+        SlideMetadata::EditTarget => table_info_codec::decode_table_info(payload, options),
+    }
+    .map_err(info_failure)?;
     let view = WireView::parse(payload, limits).map_err(|_| Error::Wire)?;
+    // The table-info codec validates the selected parent but only
+    // projects the model identifier. Check locality on the model edge too.
+    if usage == SlideMetadata::Discovery {
+        let model = view
+            .fields()
+            .find(|f| f.number() == TABLE_MODEL_FIELD)
+            .ok_or(Error::InvalidSource)?;
+        let id = super::drawable_projection::local_reference(model.payload(), limits)
+            .map_err(|_| Error::InvalidSource)?;
+        if id != snapshot.table_model().identifier().get() {
+            return Err(Error::InvalidSource);
+        }
+    }
     budget.fields(view.fields().count())?;
     budget.work(payload.len())?;
     Ok(snapshot)
@@ -6270,7 +6602,7 @@ fn validate_model_payload(
     let options = budget.model_codec_options(package, payload)?;
     let (snapshot, report) =
         table_model_discovery_codec::decode_table_model_with_report(payload, options)
-            .map_err(|_| Error::Codec)?;
+            .map_err(model_failure)?;
     budget.codec_report(report)?;
     Ok((snapshot.rows(), snapshot.columns()))
 }
@@ -6292,26 +6624,181 @@ impl table_dimension_codec::StorageVisitor for RowStorageCollector {
     }
 }
 
-fn validate_model_storage(
+// The metadata is optional on reads, including on an empty table. A
+// present route must describe exactly the local payload edge(s) in order.
+// Only the bounded set of schema paths below can trigger a wire walk.
+fn validate_storage_declarations(
     package: &Package,
+    object: &ArchiveObject,
+    index: usize,
+    payload: &[u8],
+    budget: &mut Budget,
+) -> Result<()> {
+    let info = object
+        .archive_info
+        .message_infos
+        .get(index)
+        .ok_or(Error::InvalidSource)?;
+    budget.fields(info.field_infos.len())?;
+    let mut seen = 0u32;
+    let mut declared = HashSet::new();
+    for field in &info.field_infos {
+        let number = match field.path.as_slice() {
+            [MODEL_STORAGE_FIELD, 1, 2] => 1,
+            [MODEL_STORAGE_FIELD, 3, 1, 2] => 3,
+            [MODEL_STORAGE_FIELD, n @ (2 | 4..=6 | 11..=13 | 15..=22)] => *n,
+            _ => continue,
+        };
+        // Native archives also describe how to handle an unknown field
+        // without declaring an edge, including absent optional sidecars.
+        if field.unknown_field_rule.is_some()
+            && field.object_references.is_empty()
+            && field.data_references.is_empty()
+        {
+            continue;
+        }
+        if seen & (1 << number) != 0
+            || !is_message_reference_field(field)
+            || !field.data_references.is_empty()
+            || field.object_references.is_empty()
+        {
+            return Err(Error::InvalidSource);
+        }
+        seen |= 1 << number;
+        let ids = &field.object_references;
+        budget.references(ids.len())?;
+        budget.retained(ids.len().saturating_mul(size_of::<u64>()))?;
+        declared
+            .try_reserve(ids.len())
+            .map_err(|_| Error::Allocation(ids.len()))?;
+        let mut expected = ids.iter().copied();
+        check_storage_edge(
+            package,
+            payload,
+            field.path.as_slice(),
+            number,
+            &mut expected,
+            budget,
+        )?;
+        if expected.next().is_some() {
+            return Err(Error::InvalidSource);
+        }
+        declared.extend(ids.iter().copied());
+    }
+    if !declared.is_empty() {
+        budget.work(info.object_references.len())?;
+        for id in &info.object_references {
+            declared.remove(id);
+        }
+        if !declared.is_empty() {
+            return Err(Error::InvalidSource);
+        }
+    }
+    Ok(())
+}
+
+fn check_storage_edge(
+    package: &Package,
+    payload: &[u8],
+    path: &[u32],
+    role: u32,
+    expected: &mut impl Iterator<Item = u64>,
+    budget: &mut Budget,
+) -> Result<()> {
+    use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
+    let limits = budget.residual(package)?;
+    let Some((&number, rest)) = path.split_first() else {
+        let id = super::drawable_projection::local_reference(payload, limits)
+            .map_err(|_| Error::InvalidSource)?;
+        if expected.next() != Some(id) {
+            return Err(Error::InvalidSource);
+        }
+        return Ok(());
+    };
+    let raw = RawWireLimits::new(
+        limits.max_input_bytes(),
+        limits.max_fields(),
+        limits.max_nesting(),
+        limits.max_rewrite_work().min(RawWireLimits::MAX_WORK),
+    )
+    .map_err(|_| Error::Wire)?;
+    let mut fields = RawWireFields::new(payload, raw);
+    let mut found = false;
+    while let Some(field) = fields.next().map_err(|_| Error::Wire)? {
+        if field.number() != number {
+            continue;
+        }
+        if field.wire_type() != 2
+            || !field.key_is_canonical()
+            || !field.length_is_canonical()
+            || (found && !matches!((role, path), (1, [2]) | (3, [1, 2])))
+        {
+            return Err(Error::InvalidSource);
+        }
+        found = true;
+        check_storage_edge(package, field.payload(), rest, role, expected, budget)?;
+    }
+    budget.fields(fields.fields())?;
+    budget.work(fields.work())?;
+    if !found {
+        return Err(Error::InvalidSource);
+    }
+    Ok(())
+}
+
+// A native sidecar may be shared by many models. Validate every physical
+// message header once, but check the requested role on every edge.
+pub(super) struct StorageChecks<'index, 'source> {
+    pub(super) messages: &'index litchi_iwa_core::archive::MessageIndex<'source>,
+    pub(super) roles: &'index mut HashMap<u64, bool>,
+}
+
+fn validate_model_storage<'a>(
+    package: &'a Package,
+    checked: &mut StorageChecks<'_, 'a>,
     model_identifier: u64,
     model_message_index: usize,
     payload: &[u8],
+    usage: SlideMetadata,
     budget: &mut Budget,
 ) -> Result<Vec<StorageRoute>> {
+    if usage == SlideMetadata::Discovery {
+        let object = object_at(package, &locate_object(package, model_identifier)?)?;
+        validate_storage_declarations(package, object, model_message_index, payload, budget)?;
+    }
     let model_options = budget.storage_codec_options(package)?;
     let (model, model_report) =
         table_dimension_codec::decode_table_model_with_report(payload, model_options)
-            .map_err(|_| Error::Codec)?;
+            .map_err(storage_failure)?;
     budget.storage_codec_report(model_report)?;
     let store_options = budget.storage_codec_options(package)?;
     let (store, store_report) = table_dimension_codec::decode_data_store_with_report(
         model.base_data_store(),
         store_options,
     )
-    .map_err(|_| Error::Codec)?;
+    .map_err(storage_failure)?;
     budget.storage_codec_report(store_report)?;
 
+    validate_storage_routes::<true>(
+        package,
+        checked,
+        model_identifier,
+        model_message_index,
+        store,
+        usage,
+        budget,
+    )
+}
+
+pub(super) fn validate_storage_routes<'a, const RETAIN: bool>(
+    package: &'a Package,
+    checked: &mut StorageChecks<'_, 'a>,
+    model_identifier: u64,
+    model_message_index: usize,
+    store: table_dimension_codec::DataStoreSnapshot<'_>,
+    usage: SlideMetadata,
+    budget: &mut Budget,
+) -> Result<Vec<StorageRoute>> {
     let row_limits = budget.residual(package)?;
     let row_view = WireView::parse(store.row_headers(), row_limits).map_err(|_| Error::Wire)?;
     let row_reference_count = row_view
@@ -6339,7 +6826,7 @@ fn validate_model_storage(
         row_options,
         &mut rows,
     )
-    .map_err(|_| Error::Codec)?;
+    .map_err(storage_failure)?;
     budget.storage_codec_report(row_report)?;
     if rows.identifiers.is_empty() || rows.identifiers.len() != row_reference_count {
         return Err(Error::UnsupportedDependency);
@@ -6350,60 +6837,93 @@ fn validate_model_storage(
         .len()
         .checked_add(5)
         .ok_or(Error::InvalidSource)?;
-    budget.allocations(route_count.checked_mul(2).ok_or(Error::InvalidSource)?)?;
-    budget.retained(
-        route_count
-            .checked_mul(size_of::<StorageRoute>())
-            .ok_or(Error::InvalidSource)?,
-    )?;
+    // The focused operation needs physical routes for package metadata.
+    // A full presentation only needs the proof of each storage edge.
     let mut routes = Vec::new();
-    routes
-        .try_reserve_exact(route_count)
-        .map_err(|_| Error::Allocation(route_count))?;
-    let mut seen = HashSet::new();
+    budget.allocations(route_count)?;
+    if RETAIN {
+        budget.allocations(route_count)?;
+        budget.retained(
+            route_count
+                .checked_mul(size_of::<StorageRoute>())
+                .ok_or(Error::InvalidSource)?,
+        )?;
+        routes
+            .try_reserve_exact(route_count)
+            .map_err(|_| Error::Allocation(route_count))?;
+    }
+    let mut seen = HashMap::new();
     seen.try_reserve(route_count)
         .map_err(|_| Error::Allocation(route_count))?;
     let mut push_route = |identifier: u64, kind: StorageRouteKind| -> Result<()> {
-        if identifier == 0 || !seen.insert(identifier) {
+        if identifier == 0 || seen.insert(identifier, kind).is_some() {
             return Err(Error::UnsupportedDependency);
         }
-        let location = locate_object(package, identifier)?;
-        ensure_unique_identity(package, identifier, budget)?;
-        if kind.is_bucket() {
-            let object = object_at(package, &location)?;
-            let (message_index, _) = unique_message(object, HEADER_BUCKET_MESSAGE_TYPE, budget)?;
-            let info = object
-                .archive_info
-                .message_infos
-                .get(message_index)
-                .ok_or(Error::InvalidSource)?;
-            if !info.object_references.is_empty()
-                || !info.data_references.is_empty()
-                || !info.field_infos.is_empty()
-            {
+        let bucket = checked.roles.get(&identifier).copied();
+        if let Some(bucket) = bucket {
+            if bucket != kind.is_bucket() {
                 return Err(Error::UnsupportedDependency);
             }
-        } else {
+            if !RETAIN {
+                return Ok(());
+            }
+        }
+        let location = locate_object(package, identifier)?;
+        if bucket.is_none() {
+            if usage == SlideMetadata::EditTarget {
+                ensure_unique_identity(package, identifier, budget)?;
+            } else {
+                // The package index already proved uniqueness. Charge the
+                // indexed lookup rather than a full census for each model.
+                budget.work(1)?;
+                budget.payload_objects(1)?;
+            }
             let object = object_at(package, &location)?;
             if object.messages.len() != object.archive_info.message_infos.len() {
                 return Err(Error::InvalidSource);
             }
             budget.payload_messages(object.messages.len())?;
-            for index in 0..object.messages.len() {
+            for (index, message) in object.messages.iter().enumerate() {
                 budget.work(
-                    object.messages[index]
+                    message
                         .data
                         .len()
                         .checked_add(1)
                         .ok_or(Error::InvalidSource)?,
                 )?;
                 validate_message_header(object, index)?;
-                if ROLE_MESSAGE_TYPES.contains(&object.messages[index].type_) {
+                if ROLE_MESSAGE_TYPES.contains(&message.type_)
+                    && !(kind.is_bucket() && message.type_ == HEADER_BUCKET_MESSAGE_TYPE)
+                {
                     return Err(Error::UnsupportedDependency);
                 }
             }
+            let selection = checked
+                .messages
+                .select(identifier, &object.messages, &[HEADER_BUCKET_MESSAGE_TYPE])
+                .map_err(|_| Error::Allocation(1))?;
+            if kind.is_bucket() {
+                let (index, _) = selection
+                    .unique()
+                    .map_err(|_| Error::UnsupportedDependency)?
+                    .ok_or(Error::InvalidSource)?;
+                let info = &object.archive_info.message_infos[index];
+                if !info.object_references.is_empty()
+                    || !info.data_references.is_empty()
+                    || !info.field_infos.is_empty()
+                {
+                    return Err(Error::UnsupportedDependency);
+                }
+            }
+            checked
+                .roles
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation(1))?;
+            checked.roles.insert(identifier, kind.is_bucket());
         }
-        routes.push(StorageRoute { location, kind });
+        if RETAIN {
+            routes.push(StorageRoute { location, kind });
+        }
         Ok(())
     };
     for identifier in rows.identifiers {
@@ -6434,7 +6954,8 @@ fn validate_model_storage(
         package,
         model_identifier,
         model_message_index,
-        &routes,
+        &seen,
+        usage,
         budget,
     )?;
     Ok(routes)
@@ -6444,7 +6965,8 @@ fn validate_model_storage_metadata(
     package: &Package,
     model_identifier: u64,
     model_message_index: usize,
-    routes: &[StorageRoute],
+    routes: &HashMap<u64, StorageRouteKind>,
+    usage: SlideMetadata,
     budget: &mut Budget,
 ) -> Result<()> {
     let model = object_at(package, &locate_object(package, model_identifier)?)?;
@@ -6486,8 +7008,8 @@ fn validate_model_storage_metadata(
             return Err(Error::UnsupportedDependency);
         }
     }
-    for route in routes {
-        if !aggregate_references.contains(&route.location.identifier) {
+    for identifier in routes.keys() {
+        if !aggregate_references.contains(identifier) {
             return Err(Error::UnsupportedDependency);
         }
     }
@@ -6495,10 +7017,7 @@ fn validate_model_storage_metadata(
     // focused edits. Prove that every such aggregate edge resolves to one
     // physical object so an opaque/dangling dependency cannot hide there.
     for identifier in &info.object_references {
-        if routes
-            .iter()
-            .all(|route| route.location.identifier != *identifier)
-        {
+        if !routes.contains_key(identifier) {
             locate_object(package, *identifier)?;
         }
     }
@@ -6517,6 +7036,31 @@ fn validate_model_storage_metadata(
         if !field.data_references.is_empty() {
             return Err(Error::UnsupportedDependency);
         }
+        // A declaration for a selected path must agree even if it
+        // names an unrelated object that also occurs in the aggregate.
+        if usage == SlideMetadata::Discovery
+            && matches!(
+                field.path.as_slice(),
+                MODEL_ROW_BUCKET_PATH
+                    | MODEL_COLUMN_BUCKET_PATH
+                    | MODEL_STRING_TABLE_PATH
+                    | MODEL_STYLE_TABLE_PATH
+                    | MODEL_FORMULA_TABLE_PATH
+                    | MODEL_FORMAT_TABLE_PRE_BNC_PATH
+            )
+        {
+            if !is_message_reference_field(field) || field.object_references.is_empty() {
+                return Err(Error::InvalidSource);
+            }
+            for id in &field.object_references {
+                if routes.get(id).map(|kind| kind.path()) != Some(field.path.as_slice())
+                    || !seen_fields.insert(*id)
+                {
+                    return Err(Error::InvalidSource);
+                }
+            }
+            continue;
+        }
         if field.object_references.is_empty() {
             continue;
         }
@@ -6528,9 +7072,9 @@ fn validate_model_storage_metadata(
             return Err(Error::UnsupportedDependency);
         }
         let mut selected_route = None;
-        for route in routes {
-            if field.object_references.contains(&route.location.identifier)
-                && selected_route.replace(route).is_some()
+        for id in &field.object_references {
+            if let Some(kind) = routes.get(id)
+                && selected_route.replace(kind).is_some()
             {
                 return Err(Error::UnsupportedDependency);
             }
@@ -6548,16 +7092,17 @@ fn validate_model_storage_metadata(
             return Err(Error::UnsupportedDependency);
         };
         if !is_message_reference_field(field)
-            || field.path.as_slice() != route.kind.path()
+            || field.path.as_slice() != route.path()
             || !seen_fields.insert(*identifier)
         {
             return Err(Error::UnsupportedDependency);
         }
     }
-    if !seen_fields.is_empty()
-        && routes
-            .iter()
-            .any(|route| !seen_fields.contains(&route.location.identifier))
+    // Read-only discovery accepts partial field metadata. The payload
+    // and its aggregate references above remain authoritative.
+    if usage == SlideMetadata::EditTarget
+        && !seen_fields.is_empty()
+        && routes.keys().any(|id| !seen_fields.contains(id))
     {
         return Err(Error::UnsupportedDependency);
     }
@@ -6569,18 +7114,12 @@ pub(crate) fn ensure_unique_identity(
     identifier: u64,
     budget: &mut Budget,
 ) -> Result<()> {
-    let mut count = 0usize;
-    for component in package.state.source.components().iter() {
-        budget.components(1)?;
-        for object in &component.archive().objects {
-            budget.payload_objects(1)?;
-            budget.work(1)?;
-            if object.archive_info.identifier == Some(identifier) {
-                count = count.checked_add(1).ok_or(Error::InvalidSource)?;
-            }
-        }
-    }
-    if count == 1 {
+    // The package object index rejects duplicates at ingress. Keep the
+    // original inventory charges without re-scanning every object per edge.
+    budget.components(package.state.source.components().len())?;
+    budget.payload_objects(package.state.total_objects)?;
+    budget.work(package.state.total_objects)?;
+    if package.object(identifier).is_some() {
         Ok(())
     } else {
         Err(Error::UnsupportedDependency)
@@ -7251,13 +7790,11 @@ fn validate_global_inbound_references(
     model_targets
         .try_reserve(storage.len())
         .map_err(|_| Error::Allocation(storage.len()))?;
+    // Storage validation has already proved exactly one aggregate
+    // occurrence per route. Count additional field occurrences in one pass.
     for route in storage {
-        let expected = reference_occurrence_count(model_info, route.location.identifier)?;
-        if expected == 0 {
-            return Err(Error::UnsupportedDependency);
-        }
         if model_targets
-            .insert(route.location.identifier, expected)
+            .insert(route.location.identifier, 1usize)
             .is_some()
         {
             return Err(Error::UnsupportedDependency);
@@ -7276,18 +7813,14 @@ fn validate_global_inbound_references(
         .try_reserve(model_info.field_infos.len())
         .map_err(|_| Error::Allocation(model_info.field_infos.len()))?;
     for (field_index, field) in model_info.field_infos.iter().enumerate() {
-        if let [identifier] = field.object_references.as_slice()
-            && let Some(route) = storage
-                .iter()
-                .find(|route| route.location.identifier == *identifier)
-            && field.path.as_slice() == route.kind.path()
-        {
-            model_route_fields.insert(field_index);
+        for id in &field.object_references {
+            if let Some(count) = model_targets.get_mut(id) {
+                *count = count.checked_add(1).ok_or(Error::InvalidSource)?;
+                model_route_fields.insert(field_index);
+            }
         }
     }
-    if model_targets.is_empty()
-        || (!model_route_fields.is_empty() && model_route_fields.len() != storage.len())
-    {
+    if model_targets.is_empty() {
         return Err(Error::UnsupportedDependency);
     }
     let mut model_edges = HashMap::new();

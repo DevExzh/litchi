@@ -1742,3 +1742,44 @@ fn adding_notes_fills_empty_storage_and_preserves_existing_notes_on_refusal() {
         before
     );
 }
+
+#[test]
+fn reference_limits_survive_table_and_sidecar_decoding() {
+    use litchi_keynote::{OpenOptions as KeynoteOptions, SemanticLimits};
+    for filename in [
+        "slide-table-merges-native.key",
+        "slide-table-read-native.key",
+        "table-discovery.key",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/iwork/keynote")
+            .join(filename);
+        let bytes = std::fs::read(path).unwrap();
+        for limit in (29..=58).chain(60..=73).chain(128..=157) {
+            let options = litchi_ops::OpenOptions::new().keynote_options(
+                KeynoteOptions::new().semantic_limits(
+                    SemanticLimits::builder()
+                        .max_references(limit)
+                        .unwrap()
+                        .build()
+                        .unwrap(),
+                ),
+            );
+            let file = litchi_ops::open_bytes_with(bytes.clone(), &options).unwrap();
+            assert_eq!(
+                file.text().unwrap_err().code(),
+                Code::LimitExceeded,
+                "{filename} {limit}"
+            );
+            assert_eq!(
+                file.query("slide").err().unwrap().code(),
+                Code::LimitExceeded
+            );
+            #[cfg(feature = "markdown")]
+            {
+                use litchi_ops::markdown::ToMarkdown;
+                assert_eq!(file.to_markdown().unwrap_err().code(), Code::LimitExceeded);
+            }
+        }
+    }
+}

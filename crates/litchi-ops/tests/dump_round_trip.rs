@@ -291,7 +291,7 @@ fn workbook_dumps_leave_out_the_formatted_display() {
                 props! { litchi_ops::Key::wire("value") => 1.5 },
             )
             .unwrap();
-        let file = if format == FileFormat::Xlsx {
+        let file = if matches!(format, FileFormat::Xlsx | FileFormat::Xls) {
             file.set(
                 "/sheet[1]/A1",
                 props! { litchi_ops::Key::wire("numberformat") => "0.00" },

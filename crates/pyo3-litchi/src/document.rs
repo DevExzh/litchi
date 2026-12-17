@@ -139,10 +139,10 @@ impl Document {
             .collect())
     }
 
-    /// Get all tables in the document
+    /// Get the readable tables in the document
     ///
-    /// The binding currently exposes no Pages table objects, so this list is
-    /// empty for `.pages` files.
+    /// Pages tables follow their anchors in the body story. Tables with
+    /// shared list segments or more than eight segment references are omitted.
     ///
     /// Returns:
     ///     List of Table objects
@@ -152,7 +152,21 @@ impl Document {
                 .document()
                 .and_then(|document| document.tables())
                 .map_err(|error| Failure::read(&error)),
-            Source::Pages(_) => Ok(Vec::new()),
+            Source::Pages(file) => {
+                use litchi::pages::body::Attachment;
+                let attachments = iwork::pages(file)?
+                    .body_attachments()
+                    .map_err(iwork::pages_failure)?;
+                Ok(attachments
+                    .iter()
+                    .filter_map(|(_, item)| match item {
+                        Attachment::Table(table) => {
+                            Some(word::Table::Pages(Box::new(table.clone())))
+                        },
+                        _ => None,
+                    })
+                    .collect())
+            },
         })?;
         Ok(tables.into_iter().map(|inner| Table { inner }).collect())
     }
@@ -319,6 +333,18 @@ impl Table {
     /// Returns:
     ///     List of TableRow objects
     fn rows(&self) -> PyResult<Vec<TableRow>> {
+        if let word::Table::Pages(table) = &self.inner {
+            // A sparse table can declare a much larger grid than it stores.
+            let rows = u64::from(table.row_count());
+            let columns = u64::from(table.column_count()).max(1);
+            if rows * columns > litchi::common::DEFAULT_MAX_TEXT_OUTPUT_CELLS {
+                return Err(Failure::new(
+                    litchi::Code::LimitExceeded,
+                    "Pages table exceeds the cell limit",
+                )
+                .into());
+            }
+        }
         let rows = self.inner.rows().map_err(to_py_err)?;
         Ok(rows.into_iter().map(|inner| TableRow { inner }).collect())
     }

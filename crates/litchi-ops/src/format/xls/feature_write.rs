@@ -449,6 +449,42 @@ impl Xls {
         }
     }
 
+    pub(super) fn set_appearance(
+        &self,
+        targets: &[(usize, litchi_xls::cell_values::Reference)],
+        change: &sf::edit::CellAppearance,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let (commit, ()) = publish!(self, limits, |edit| {
+            edit.set_cell_appearance(targets, change).map_err(native)?;
+        });
+        Ok(commit)
+    }
+
+    pub(super) fn set_workbook(
+        &self,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let admitted = admit(&super::spec::WORKBOOK_WRITE_TABLE, Operation::Set, props)?;
+        let [((), _, Arg::Bool(enabled))] = admitted.as_slice() else {
+            return Err(invalid(
+                "workbook.date1904",
+                "the date system requires a boolean",
+            ));
+        };
+        if limits.max_staged_bytes() < 1 {
+            return Err(error(
+                Code::LimitExceeded,
+                "the date system exceeds the staging budget",
+            ));
+        }
+        let (commit, ()) = publish!(self, limits, |edit| {
+            edit.set_date_1904(*enabled).map_err(native)?;
+        });
+        Ok(commit)
+    }
+
     /// The feature a path names; `None` for other targets.
     fn feature_target<'f>(&'f self, target: &TargetArg<'_>) -> Result<Option<Node<'f>>> {
         let Some(path) = target.path() else {

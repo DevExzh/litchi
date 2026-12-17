@@ -119,7 +119,18 @@ pub fn decode_varint<R: Read>(reader: &mut R) -> io::Result<u64> {
 ///
 /// Returns [`DecodeError::Truncated`] when no terminating byte is available,
 /// or [`DecodeError::Overflow`] when the representation exceeds `u64`.
+#[inline]
 pub fn decode_varint_from_bytes(data: &[u8]) -> Result<(u64, usize), DecodeError> {
+    // Most keys, sizes, and metadata flags fit in one byte.
+    if let Some(&first) = data.first()
+        && first < 0x80
+    {
+        return Ok((u64::from(first), 1));
+    }
+    decode_long_varint(data)
+}
+
+fn decode_long_varint(data: &[u8]) -> Result<(u64, usize), DecodeError> {
     let mut value = 0u64;
 
     for (index, &byte) in data.iter().enumerate().take(MAX_BYTES) {

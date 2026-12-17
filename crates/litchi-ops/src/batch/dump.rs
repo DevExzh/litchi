@@ -395,6 +395,14 @@ impl Out {
         let mut dropped: Vec<&'static str> = Vec::new();
         for prop in node.view().format()? {
             let key = prop.key();
+            // XLS reads both fields from the source font during dump,
+            // including the default font hidden from ordinary projection.
+            if self.format == FileFormat::Xls
+                && element == ElementKind::Cell
+                && matches!(key, "font.name" | "font.size")
+            {
+                continue;
+            }
             if exclude.contains(&key) {
                 continue;
             }
@@ -419,6 +427,33 @@ impl Out {
             if !allowed {
                 continue;
             }
+            #[cfg(feature = "xls")]
+            if self.format == FileFormat::Xls
+                && element == ElementKind::Cell
+                && key == "numberformat"
+                && let Value::Text(code) = prop.value()
+                && !litchi_xls::NumberFormat::is_valid_code(code)
+            {
+                dropped.push(key);
+                continue;
+            }
+            #[cfg(feature = "xls")]
+            if self.format == FileFormat::Xls
+                && element == ElementKind::Cell
+                && matches!(key, "font.color" | "fill" | "fillBg")
+                && let Value::Color(color) = prop.value()
+                && !crate::format::xls::default_palette_color(*color)
+            {
+                self.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("dump skipped {key} at {} because the color is absent from the default XLS palette", node.positional_path()),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Xls),
+                );
+                continue;
+            }
             let value = match prop.value() {
                 Value::Bool(value) => PropValue::Bool(*value),
                 Value::Int(value) => PropValue::Int(*value),
@@ -440,6 +475,21 @@ impl Out {
                     PropValue::Text(Cow::Owned(text))
                 },
             };
+            #[cfg(feature = "docx")]
+            if self.format == FileFormat::Docx {
+                // The table add already supplies automatic width.
+                if element == ElementKind::Table
+                    && key == "width"
+                    && value.as_text() == Some("auto")
+                {
+                    continue;
+                }
+                if !crate::format::docx::setters::replayable_property(&props, element, key, &value)
+                {
+                    dropped.push(key);
+                    continue;
+                }
+            }
             props.push(crate::Key::wire(key), value);
         }
         for key in dropped {
@@ -1281,6 +1331,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 // Workbooks: sheets, cells and row layout.
 
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
+    #[cfg(feature = "xlsx")]
+    let workbook_start = out.items.len();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1299,11 +1351,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             out.add("/", ElementKind::Sheet, props);
         }
-        if child
-            .view()
-            .format()?
-            .any(|prop| prop.key() == "hidden" && matches!(prop.value(), Value::Bool(true)))
-        {
+        if sheet_hidden(&child)? {
             hidden.push(sheets);
         }
         sheet(out, &child, sheets, separate)?;
@@ -1324,12 +1372,22 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             Props::new().with(crate::Key::wire("hidden"), true),
         );
     }
+    if format == FileFormat::Xls {
+        let settings = out.props(root, ElementKind::Workbook, Command::Set, &[])?;
+        out.set("/", settings);
+    }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
-        for prop in root.view().format()? {
+        let (properties, palette) = root
+            .as_xlsx()
+            .ok_or_else(|| refused(file))?
+            .workbook_dump_props()?;
+        let mut calculation = Props::new();
+        let defaults = litchi_xlsx::calculation_properties::Properties::new();
+        for prop in properties {
             let key = prop.key();
             if crate::format::xlsx::WORKBOOK_WRITE_TABLE
                 .lookup(key)
@@ -1352,11 +1410,50 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 Value::Bool(b) => PropValue::Bool(*b),
                 _ => PropValue::Text(Cow::Owned(prop.to_string())),
             };
+            let implicit = match (key, prop.value()) {
+                ("calc.iterate", Value::Bool(v)) => *v == defaults.iterative_calculation(),
+                ("calc.iterateCount", Value::Int(v)) => *v == i64::from(defaults.iteration_count()),
+                ("calc.iterateDelta", Value::Number(v)) => *v == defaults.iteration_delta(),
+                ("calc.fullPrecision", Value::Bool(v)) => *v == defaults.full_precision(),
+                _ => false,
+            };
+            if implicit {
+                continue;
+            }
+            if key.starts_with("calc.") {
+                calculation.push(crate::Key::wire(key), value);
+                continue;
+            }
             settings.push(crate::Key::wire(key), value);
+        }
+        if palette {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped the XLSX palette because a new workbook has no theme",
+            ));
+        }
+        if let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
+            &mut out.items,
+            workbook_start,
+            &mut settings,
+            calculation,
+        ) {
+            out.warnings.push(warning);
         }
         out.set("/", settings);
     }
     Ok(())
+}
+
+fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = child.as_xlsx() {
+        return node.dump_hidden();
+    }
+    Ok(child
+        .view()
+        .format()?
+        .any(|prop| prop.key() == "hidden" && matches!(prop.value(), Value::Bool(true))))
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
@@ -1389,17 +1486,49 @@ fn last_step(node: &Node<'_>) -> String {
     path.rsplit('/').next().unwrap_or_default().to_owned()
 }
 
-fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
-    let path = format!("/sheet[{sheet}]/{}", last_step(cell));
+/// A cell's type and formula, plus the built-in number format an XLS cell
+/// must carry explicitly when the dump writes values and formats separately.
+type CellContent = (Option<String>, Option<String>, Option<&'static str>);
+
+fn cell_content(cell: &Node<'_>, separate: bool) -> Result<CellContent> {
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = cell.as_xlsx() {
+        let (kind, formula) = node.dump_content()?;
+        return Ok((kind, formula, None));
+    }
     let mut kind = None;
     let mut formula = None;
-    for prop in cell.view().format()? {
+    #[cfg_attr(not(feature = "xls"), allow(unused_mut))]
+    let mut format = cell.view().format()?;
+    #[cfg(feature = "xls")]
+    let mut builtin = if separate {
+        crate::format::xls::builtin_format(&mut format)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "xls"))]
+    let builtin = {
+        let _ = separate;
+        None
+    };
+    for prop in &mut format {
         match prop.key() {
             "type" => kind = Some(prop.to_string()),
             "formula" => formula = Some(prop.to_string()),
+            // An explicit FORMAT owns its ID even if write admission later
+            // drops the code. Substituting the built-in could change its meaning.
+            #[cfg(feature = "xls")]
+            "numberformat" => builtin = None,
             _ => {},
         }
     }
+    Ok((kind, formula, builtin))
+}
+
+fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
+    let path = format!("/sheet[{sheet}]/{}", last_step(cell));
+    #[cfg_attr(not(feature = "xls"), allow(unused_variables))]
+    let (kind, formula, builtin) = cell_content(cell, separate)?;
     // A cell reads `display` as its value formatted by its number format,
     // which the value and format items already rebuild. Writing `display`
     // sets a hyperlink's display text instead, so the dump never carries it.
@@ -1411,6 +1540,13 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             "value", "formula", "type", "clear", "display", "link", "tooltip",
         ],
     )?;
+    #[cfg(feature = "xls")]
+    if let Some(xls) = cell.as_xls() {
+        if let Some(code) = builtin {
+            props.push(crate::Key::wire("numberformat"), code);
+        }
+        xls.dump_font(&mut props, &mut out.warnings, &path)?;
+    }
     if props
         .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)
@@ -1429,6 +1565,9 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         content.push(crate::Key::wire("formula"), formula);
     } else if !text.is_empty() {
         let value = match kind.as_deref() {
+            Some("Date") if separate => text
+                .parse::<f64>()
+                .map_or_else(|_| PropValue::from(text.clone()), PropValue::Number),
             Some("Number" | "number" | "float" | "currency" | "percentage") => text
                 .parse::<f64>()
                 .map_or_else(|_| PropValue::from(text.clone()), PropValue::Number),
@@ -1442,6 +1581,11 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         content.push(crate::Key::wire("value"), value);
     }
     if separate {
+        if content.is_empty() && !props.is_empty() {
+            // A formatting-only BIFF8 Blank needs a physical record before
+            // the following font or number format assignment.
+            content.push(crate::Key::wire("value"), PropValue::Null);
+        }
         out.set(&path, content);
         out.set(&path, props);
     } else {

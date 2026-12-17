@@ -13,7 +13,8 @@ use std::collections::HashSet;
 use std::fmt;
 use std::num::NonZeroU64;
 
-use litchi_iwa_common::table::cell::value::{FiniteF64, Value};
+use litchi_iwa_common::table::cell::value::{FiniteF64, FormulaCachedValue, Value};
+use litchi_iwa_common::table::model::{At, Cell};
 use litchi_iwa_common::table::read::{CellComment, Comment, CommentTimestamp};
 use litchi_iwa_protos::comment_storage_codec;
 use litchi_iwa_protos::numbers_formula_codec;
@@ -23,6 +24,9 @@ use crate::cell_value::{CellValueSource, ValueSource};
 use crate::formula_envelope;
 use crate::formula_render::{self, FormulaEventRenderBudget, ReferenceResolver};
 use crate::table_data_list::{self, Message, RootOrSegment};
+
+mod projection;
+pub use projection::eligible_tables;
 
 /// Native type number for `TSD.CommentStorageArchive` messages.
 pub const COMMENT_STORAGE_MESSAGE_KIND: u32 = 3_056;
@@ -142,7 +146,7 @@ impl SidecarValue {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SidecarList {
     kind: SidecarKind,
-    entries: Box<[(u32, SidecarValue)]>,
+    entries: std::sync::Arc<[(u32, SidecarValue)]>,
 }
 
 impl SidecarList {
@@ -167,7 +171,7 @@ impl SidecarList {
         }
         Ok(Self {
             kind,
-            entries: entries.into_boxed_slice(),
+            entries: entries.into(),
         })
     }
 
@@ -217,6 +221,25 @@ fn value_matches_kind(value: &SidecarValue, kind: SidecarKind) -> bool {
                 SidecarValue::Reference(_)
             )
     )
+}
+
+/// Package-scoped, validated native values. The list role is part of its
+/// key because one native object may carry several distinct list types.
+#[derive(Default)]
+pub struct DecodedSidecars {
+    /// Lists shared by different models.
+    pub lists: std::collections::HashMap<(u64, SidecarKind), SidecarList>,
+    /// Payload identities mapped to validated text storage identities.
+    pub payloads: std::collections::HashMap<u64, u64>,
+    /// Decoded storage shared by rich text cells.
+    pub text: std::collections::HashMap<u64, std::sync::Arc<str>>,
+    /// Direct comments and replies share a storage namespace.
+    pub comments: std::collections::HashMap<u64, std::sync::Arc<CommentStorage>>,
+    /// Authors referenced by either messages or replies.
+    pub authors: std::collections::HashMap<
+        u64,
+        std::sync::Arc<litchi_iwa_common::table::read::CommentAuthor>,
+    >,
 }
 
 /// The five selected sidecar maps needed by a semantic table projection.
@@ -1380,6 +1403,39 @@ pub trait CellSidecarResolver {
 }
 
 impl SidecarTables {
+    /// Resolve a stored cell, preserving the formula and its typed result independently.
+    pub fn materialize_stored_cell<R: CellSidecarResolver>(
+        &self,
+        source: crate::table_cells::CellSource<'_>,
+        resolver: &mut R,
+    ) -> Result<(Cell, Option<Comment>), R::Error> {
+        use crate::cell_value::CachedValueSource as Cache;
+        let at = At::new(source.row(), source.column());
+        let (value, comment) =
+            self.materialize_cell(source.value(), source.row(), source.column(), resolver)?;
+        let cache = match source.cache {
+            Some(Cache::Number(n)) => FormulaCachedValue::Number(n),
+            Some(Cache::Date(n)) => FormulaCachedValue::Date(n),
+            Some(Cache::Duration(n)) => FormulaCachedValue::Duration(n),
+            Some(Cache::Boolean(b)) => FormulaCachedValue::Boolean(b),
+            Some(Cache::Text(key)) => {
+                let text = self
+                    .string(key)
+                    .ok_or_else(|| resolver.missing(SidecarKind::Strings, key))?;
+                FormulaCachedValue::Text(resolver.retain_text(SidecarKind::Strings, key, text)?)
+            },
+            Some(Cache::RichText(key)) => {
+                let reference = self
+                    .rich_text_reference(key)
+                    .ok_or_else(|| resolver.missing(SidecarKind::RichTextPayloads, key))?;
+                FormulaCachedValue::Text(resolver.rich_text(reference)?)
+            },
+            // The scalar cache vocabulary has no error kind. Keep the formula.
+            Some(Cache::Error(_)) | None => return Ok((Cell::new(at, value), comment)),
+        };
+        Ok((Cell::with_formula_cache(at, value, cache), comment))
+    }
+
     /// Resolve one source-classified cell into a common value and optional
     /// comment using the adapter hooks.
     pub fn materialize_cell<Resolver>(
@@ -1462,9 +1518,6 @@ where
 }
 
 /// Construct one common cell-comment record for a selected position.
-pub fn positioned_comment(
-    position: litchi_iwa_common::table::coordinate::At,
-    comment: Comment,
-) -> CellComment {
+pub fn positioned_comment(position: At, comment: Comment) -> CellComment {
     CellComment::new(position, comment)
 }

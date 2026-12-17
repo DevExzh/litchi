@@ -493,7 +493,7 @@ fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc
     Ok((target, Arc::from(text.text())))
 }
 
-fn storage_message(
+pub(super) fn storage_message(
     object: &litchi_iwa_core::ArchiveObject,
 ) -> Result<(usize, &litchi_iwa_core::RawMessage), Error> {
     let mut found = None;
@@ -505,7 +505,10 @@ fn storage_message(
     found.ok_or(Error::InvalidSource)
 }
 
-fn text_limits(package: &Package, payload: usize) -> Result<litchi_iwa_text_wire::Limits, Error> {
+pub(super) fn text_limits(
+    package: &Package,
+    payload: usize,
+) -> Result<litchi_iwa_text_wire::Limits, Error> {
     let limits = super::storage_rewrite_limits(package.state.source.limits())
         .map_err(|_| Error::InvalidSource)?;
     litchi_iwa_text_wire::Limits::new(

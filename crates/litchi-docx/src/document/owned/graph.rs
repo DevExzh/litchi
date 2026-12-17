@@ -153,6 +153,15 @@ impl Edit<Package> {
     ///
     /// Returns a package-graph error for a missing part.
     pub fn replace_part(&mut self, name: &str, payload: Vec<u8>) -> Result<&mut Self> {
+        self.replace_part_with_splices(name, payload, None)
+    }
+
+    pub(super) fn replace_part_with_splices(
+        &mut self,
+        name: &str,
+        payload: Vec<u8>,
+        story_splices: Option<crate::document::BlockReadback>,
+    ) -> Result<&mut Self> {
         let before = self
             .part_payload(name)?
             .ok_or_else(|| crate::Error::PartNotFound(name.to_owned()))?;
@@ -164,6 +173,7 @@ impl Edit<Package> {
                 relationships: Arc::new([]),
                 parts: Arc::new([]),
                 replaced: Arc::new([ReplacedPart {
+                    story_splices,
                     name: name.to_owned(),
                     before,
                     after: Arc::new(payload),

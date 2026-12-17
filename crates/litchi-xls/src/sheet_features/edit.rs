@@ -34,10 +34,13 @@ pub use objects::{
     PictureSpec as Picture, ShapeGeometry, ShapeSpec as Shape,
 };
 
+mod appearance;
+pub use appearance::{CellAppearance, FontChange};
 mod choices;
 mod links;
 mod names;
 mod priority;
+mod settings;
 
 #[path = "objects.rs"]
 mod objects;

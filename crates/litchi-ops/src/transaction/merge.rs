@@ -163,8 +163,7 @@ impl Edit {
                 .try_reserve(steps.len())
                 .map_err(|source| Error::Allocation { source })?;
             for step in steps {
-                self.current = step.after.clone();
-                self.steps.push(step);
+                self.retain_step(step);
             }
             self.snapshot_bytes = bytes;
             self.operations += 1;

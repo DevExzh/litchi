@@ -10,8 +10,8 @@ use super::{
 use crate::document::{ElementPath, ElementStep, Error, Snapshot};
 use crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE;
 use crate::properties::{
-    Margins, Merge, TableJustification, TableLayout, Twips, VerticalJc, Width, parse_cell,
-    parse_table,
+    Margins, Merge, TableJustification, TableLayout, TextDirection, Twips, VerticalJc, Width,
+    parse_cell, parse_table,
 };
 
 const CELL_ORDER: &[&str] = &[
@@ -62,22 +62,60 @@ pub struct TableLayoutUpdate {
     pub right: Option<Twips>,
 }
 
-fn assign<T: Copy + Eq>(
-    changes: &mut Vec<Change>,
-    name: &'static str,
-    slot: &mut Option<T>,
-    requested: Option<T>,
-    plan: impl FnOnce(T) -> Plan,
-) {
-    if let Some(new) = requested
-        && *slot != requested
-    {
-        changes.push(Change {
-            local: name,
-            plan: Some(plan(new)),
-            holds: None,
-        });
-        *slot = requested;
+/// Direct table or cell properties applied together in one edit.
+///
+/// Unspecified values remain unchanged. Only `text_direction` and the
+/// cell fields of `layout` apply to cells. All other fields apply to tables.
+#[derive(Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TablePropertyUpdate {
+    /// Alignment, layout algorithm and padding.
+    pub layout: TableLayoutUpdate,
+    /// Preferred table width in twips or fiftieths of a percent, or automatic.
+    pub width: Option<Width>,
+    /// Indent from the leading margin, in twips.
+    pub indent: Option<Twips>,
+    /// Space between cells, in twips.
+    pub cell_spacing: Option<Twips>,
+    /// Rows per band of a banded style.
+    pub row_band_size: Option<u32>,
+    /// Columns per band of a banded style.
+    pub column_band_size: Option<u32>,
+    /// Nonempty accessible table caption.
+    pub caption: Option<String>,
+    /// Nonempty accessible table description.
+    pub description: Option<String>,
+    /// Direction of text flow in a cell.
+    pub text_direction: Option<TextDirection>,
+}
+
+impl std::fmt::Debug for TablePropertyUpdate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TablePropertyUpdate")
+            .finish_non_exhaustive()
+    }
+}
+
+impl guard::Target {
+    fn assign<T: Copy + Eq>(
+        &self,
+        changes: &mut Vec<Change>,
+        name: &'static str,
+        slot: &mut Option<T>,
+        requested: Option<T>,
+        plan: impl FnOnce(T) -> Plan,
+    ) {
+        if let Some(new) = requested
+            && (*slot != requested || self.rounded.contains(&name))
+        {
+            changes.push(Change {
+                local: name,
+                plan: Some(plan(new)),
+                holds: None,
+            });
+            *slot = requested;
+        }
     }
 }
 
@@ -101,6 +139,7 @@ impl TableLayoutUpdate {
 
     fn padding(
         &self,
+        target: &guard::Target,
         changes: &mut Vec<Change>,
         name: &'static str,
         margins: &mut Option<Margins>,
@@ -116,12 +155,13 @@ impl TableLayoutUpdate {
         let mut sides = Vec::new();
         let mut side = |local, slot: &mut Option<Width>, requested: Option<Twips>| {
             if let Some(twips) = requested {
-                assign(&mut sides, local, slot, Some(Width::Twips(twips)), |_| {
-                    leaf([
-                        value("w", Kind::Exact, twips.table_width_value(strict)),
-                        value("type", Kind::Exact, "dxa".into()),
-                    ])
-                });
+                target.assign(
+                    &mut sides,
+                    local,
+                    slot,
+                    Some(Width::Twips(twips)),
+                    |width| width_plan(width, strict),
+                );
             }
         };
         side("top", &mut m.top, self.top);
@@ -151,12 +191,47 @@ impl TableLayoutUpdate {
         }
         Ok(())
     }
+}
+
+fn width_plan(width: Width, strict: bool) -> Plan {
+    let (kind, raw) = match width {
+        Width::Auto => ("auto", Twips(0).table_width_value(strict)),
+        Width::Twips(twips) => ("dxa", twips.table_width_value(strict)),
+        Width::Percent(n) if strict => ("pct", format!("{}.{:02}%", n / 50, (n % 50) * 2)),
+        Width::Percent(n) => ("pct", n.to_string()),
+        Width::Nil => unreachable!("nil is not an assignable table width"),
+    };
+    leaf([
+        value("w", Kind::Exact, raw),
+        value("type", Kind::Exact, kind.into()),
+    ])
+}
+
+impl TablePropertyUpdate {
+    /// Check the physical size of a caption or description before writing it.
+    ///
+    /// # Errors
+    /// Returns a block limit error when the escaped attribute is too large.
+    pub fn validate_alternative_text_size(value: &str) -> crate::Result<()> {
+        super::validate_block_attribute(value, None)
+    }
+
+    fn has_table_properties(&self) -> bool {
+        self.width.is_some()
+            || self.indent.is_some()
+            || self.cell_spacing.is_some()
+            || self.row_band_size.is_some()
+            || self.column_band_size.is_some()
+            || self.caption.is_some()
+            || self.description.is_some()
+    }
 
     pub(crate) fn rewrite(
         &self,
         document: &Snapshot,
         path: &ElementPath,
     ) -> crate::document::Result<Option<Vec<u8>>> {
+        let layout = &self.layout;
         let operation = if matches!(path.steps().last(), Some(ElementStep::Cell(_))) {
             "cell layout edit"
         } else {
@@ -175,7 +250,7 @@ impl TableLayoutUpdate {
         };
         let target = guard::resolve(document, path, self)
             .map_err(|guard::Unsupported(message)| unsupported(message))?;
-        let xml = &document.xml_bytes()[target.range];
+        let xml = &document.xml_bytes()[target.range.clone()];
         let scope = &target.scope;
         let strict = document.word_namespace().as_bytes() == STRICT_WORDPROCESSINGML_NAMESPACE;
         let invalid_margins = |reason| {
@@ -186,10 +261,13 @@ impl TableLayoutUpdate {
         };
         let mut changes = Vec::new();
         let output = if target.cell {
-            if self.justification.is_some() || self.layout.is_some() {
+            if self.has_table_properties()
+                || layout.justification.is_some()
+                || layout.layout.is_some()
+            {
                 return Err(refused(
                     Refusal::UnmodelledProperty,
-                    "horizontal alignment and sizing apply only to tables",
+                    "table properties cannot be applied to a cell",
                 ));
             }
             let mut expected = parse_cell(xml, scope)
@@ -204,13 +282,32 @@ impl TableLayoutUpdate {
                     "the cell continues a horizontal or vertical merge",
                 ));
             }
-            self.padding(&mut changes, "tcMar", &mut expected.margins, strict)
+            layout
+                .padding(
+                    &target,
+                    &mut changes,
+                    "tcMar",
+                    &mut expected.margins,
+                    strict,
+                )
                 .map_err(invalid_margins)?;
-            assign(
+            if let Some(direction) = self.text_direction {
+                let plan = super::direction_plan(direction, strict).map_err(|reason| {
+                    refused(reason, "Strict cell text direction requires a Strict token")
+                })?;
+                target.assign(
+                    &mut changes,
+                    "textDirection",
+                    &mut expected.text_direction,
+                    Some(direction),
+                    |_| plan,
+                );
+            }
+            target.assign(
                 &mut changes,
                 "vAlign",
                 &mut expected.vertical_align,
-                self.vertical_align,
+                layout.vertical_align,
                 |v| single_value(Kind::Exact, v.as_str().into()),
             );
             if changes.is_empty() {
@@ -234,15 +331,15 @@ impl TableLayoutUpdate {
             }
             bytes
         } else {
-            if self.vertical_align.is_some() {
+            if layout.vertical_align.is_some() || self.text_direction.is_some() {
                 return Err(refused(
                     Refusal::UnmodelledProperty,
-                    "vertical alignment applies only to cells",
+                    "vertical alignment and text direction apply only to cells",
                 ));
             }
             if strict
                 && matches!(
-                    self.justification,
+                    layout.justification,
                     Some(TableJustification::Left | TableJustification::Right)
                 )
             {
@@ -256,27 +353,105 @@ impl TableLayoutUpdate {
             if expected.invalid_properties().next().is_some() {
                 return Err(unsupported("a direct table property is invalid"));
             }
-            assign(
+            if matches!(
+                self.width,
+                Some(Width::Nil | Width::Twips(Twips(..0)) | Width::Percent(..0))
+            ) || self.cell_spacing.is_some_and(|v| v.0 < 0)
+            {
+                return Err(unsupported(
+                    "table width and cell spacing must be nonnegative or automatic",
+                ));
+            }
+            for (local, slot, requested) in [
+                (
+                    "tblStyleRowBandSize",
+                    &mut expected.row_band_size,
+                    self.row_band_size,
+                ),
+                (
+                    "tblStyleColBandSize",
+                    &mut expected.column_band_size,
+                    self.column_band_size,
+                ),
+            ] {
+                target.assign(&mut changes, local, slot, requested, |n| {
+                    single_value(Kind::Integer, n.to_string())
+                });
+            }
+            target.assign(&mut changes, "tblW", &mut expected.width, self.width, |v| {
+                width_plan(v, strict)
+            });
+            target.assign(
                 &mut changes,
                 "jc",
                 &mut expected.justification,
-                self.justification,
+                layout.justification,
                 |v| single_value(Kind::Exact, v.as_str().into()),
             );
-            assign(
+            for (local, slot, requested) in [
+                (
+                    "tblCellSpacing",
+                    &mut expected.cell_spacing,
+                    self.cell_spacing,
+                ),
+                ("tblInd", &mut expected.indent, self.indent),
+            ] {
+                target.assign(
+                    &mut changes,
+                    local,
+                    slot,
+                    requested.map(Width::Twips),
+                    |v| width_plan(v, strict),
+                );
+            }
+            target.assign(
                 &mut changes,
                 "tblLayout",
                 &mut expected.layout,
-                self.layout,
+                layout.layout,
                 |v| leaf([value("type", Kind::Exact, v.as_str().into())]),
             );
-            self.padding(
-                &mut changes,
-                "tblCellMar",
-                &mut expected.cell_margins,
-                strict,
-            )
-            .map_err(invalid_margins)?;
+            layout
+                .padding(
+                    &target,
+                    &mut changes,
+                    "tblCellMar",
+                    &mut expected.cell_margins,
+                    strict,
+                )
+                .map_err(invalid_margins)?;
+            for (local, slot, requested) in [
+                ("tblCaption", &mut expected.caption, &self.caption),
+                (
+                    "tblDescription",
+                    &mut expected.description,
+                    &self.description,
+                ),
+            ] {
+                if let Some(text) = requested {
+                    if text.is_empty() {
+                        return Err(unsupported("table alternative text cannot be empty"));
+                    }
+                    if text.chars().any(
+                        |c| !matches!(c, '\t' | '\r' | '\n' | ' '..='\u{fffd}' | '\u{10000}'..),
+                    ) {
+                        return Err(unsupported(
+                            "table alternative text contains a character forbidden in XML",
+                        ));
+                    }
+                    if slot != requested {
+                        // Check the physical attribute here. The transaction
+                        // checks the projection of the finished document.
+                        Self::validate_alternative_text_size(text)?;
+                        changes.push(Change {
+                            local,
+                            plan: Some(single_value(Kind::Exact, text.clone())),
+                            holds: None,
+                        });
+                        slot.clone_from(requested);
+                    }
+                }
+            }
             if changes.is_empty() {
                 return Ok(None);
             }

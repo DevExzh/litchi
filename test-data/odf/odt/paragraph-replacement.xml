@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3">
+  <office:scripts><office:script script:language="sample">Échantillon</office:script></office:scripts>
+  <office:body><office:text>
+    <text:p xml:id='first'>Café &amp; 茶</text:p>
+    <text:h text:outline-level="1">Heading</text:h>
+    <table:table table:name="Values"><table:table-row><table:table-cell><text:p>Cell</text:p></table:table-cell></table:table-row></table:table>
+    <text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list>
+    <text:section text:name="Story" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+      <t:p><t:bookmark-start t:name="Here"/><t:span t:style-name='Emphasis'>Inside</t:span><t:bookmark-end t:name="Here"/></t:p>
+      <t:p xml:id="empty" />
+    </text:section>
+    <text:p>Due <text:date text:date-value="2025-04-06" text:fixed="true">April 6</text:date>.</text:p>
+    <text:p>Two <text:span>runs</text:span></text:p>
+  </office:text></office:body>
+</office:document-content>

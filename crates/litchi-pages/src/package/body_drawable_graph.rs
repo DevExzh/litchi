@@ -149,6 +149,11 @@ impl Budget {
             });
         }
         let view = WireView::parse(payload, self.limits).map_err(map_wire_error)?;
+        self.charge_fields(payload, view.len())?;
+        Ok(view)
+    }
+
+    fn charge_fields(&mut self, payload: &[u8], fields: usize) -> GraphResult<()> {
         Self::add(
             &mut self.input,
             payload.len(),
@@ -157,12 +162,34 @@ impl Budget {
         )?;
         Self::add(
             &mut self.fields,
-            view.len(),
+            fields,
             self.max_fields,
             GraphLimit::WireFields,
         )?;
-        self.work(payload.len().saturating_add(view.len()))?;
-        Ok(view)
+        self.work(payload.len().saturating_add(fields))?;
+        Ok(())
+    }
+
+    // Admission needs just the model edge. Validate its framing and
+    // count the envelope without allocating a WireView for every table.
+    pub(super) fn table_model(&mut self, payload: &[u8]) -> GraphResult<NonZeroU64> {
+        let mut reference = None;
+        let mut fields = 0;
+        litchi_iwa_common::wire::visit_wire_fields(payload, self.limits, |field| {
+            fields += 1;
+            if field.number() == 2 {
+                field.validate_canonical_framing(payload)?;
+                if field.wire_type() != 2 || reference.replace(field.payload(payload)?).is_some() {
+                    return Err(litchi_iwa_common::Error::InvalidFormat(
+                        "invalid Pages table model edge".into(),
+                    ));
+                }
+            }
+            Ok(())
+        })
+        .map_err(map_wire_error)?;
+        self.charge_fields(payload, fields)?;
+        parse_reference(reference.ok_or(GraphError::InvalidSource)?, self)
     }
 
     /// The wire limits a codec call may use for one payload.
@@ -181,39 +208,65 @@ pub(crate) struct Located<'a> {
 /// Identifier → object index over every component, built once per operation.
 pub(crate) struct ObjectIndex<'a> {
     package: &'a Package,
-    objects: HashMap<u64, (usize, usize)>,
+    objects: Vec<(u64, u32, u32)>,
+    messages: litchi_iwa_core::archive::MessageIndex<'a>,
 }
 
 impl<'a> ObjectIndex<'a> {
     pub(crate) fn new(package: &'a Package, budget: &mut Budget) -> GraphResult<Self> {
         budget.work(package.state.object_count)?;
-        let mut objects = HashMap::new();
+        let mut objects = Vec::new();
         objects
-            .try_reserve(package.state.object_count)
+            .try_reserve_exact(package.state.object_count)
             .map_err(|_| GraphError::Allocation {
                 amount: package.state.object_count,
             })?;
         for (component_index, component) in package.state.source.components().iter().enumerate() {
+            let component_index =
+                u32::try_from(component_index).map_err(|_| GraphError::InvalidSource)?;
             for (object_index, object) in component.archive().objects.iter().enumerate() {
-                let Some(identifier) = object.archive_info.identifier else {
-                    continue;
-                };
-                if objects
-                    .insert(identifier, (component_index, object_index))
-                    .is_some()
-                {
-                    return Err(GraphError::InvalidSource);
+                if let Some(identifier) = object.archive_info.identifier {
+                    objects.push((
+                        identifier,
+                        component_index,
+                        u32::try_from(object_index).map_err(|_| GraphError::InvalidSource)?,
+                    ));
                 }
             }
         }
-        Ok(Self { package, objects })
+        objects.sort_unstable_by_key(|entry| entry.0);
+        if objects.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(GraphError::InvalidSource);
+        }
+        Ok(Self {
+            package,
+            objects,
+            messages: Default::default(),
+        })
+    }
+
+    pub(crate) fn selected(
+        &self,
+        object: &'a ArchiveObject,
+        kinds: &[u32],
+    ) -> GraphResult<litchi_iwa_core::archive::MessageSelection<'a>> {
+        let id = object
+            .archive_info
+            .identifier
+            .ok_or(GraphError::InvalidSource)?;
+        self.messages
+            .select(id, &object.messages, kinds)
+            .map_err(|_| GraphError::Allocation { amount: 1 })
     }
 
     pub(crate) fn get(&self, identifier: NonZeroU64) -> GraphResult<Located<'a>> {
-        let &(component_index, object_index) = self
+        let pos = self
             .objects
-            .get(&identifier.get())
-            .ok_or(GraphError::InvalidSource)?;
+            .binary_search_by_key(&identifier.get(), |entry| entry.0)
+            .map_err(|_| GraphError::InvalidSource)?;
+        let (_, component_index, object_index) = self.objects[pos];
+        let component_index = component_index as usize;
+        let object_index = object_index as usize;
         let component = self
             .package
             .state
@@ -334,19 +387,22 @@ pub(crate) fn resolve_body(index: &ObjectIndex<'_>, budget: &mut Budget) -> Grap
             amount: entries.len(),
         })?;
     let mut drawables = std::collections::HashSet::new();
+    let mut classifications = HashMap::new();
     for (character_index, attachment) in entries {
-        let located = index.get(attachment)?;
-        let Some((attachment_message, message)) =
-            unique_optional_message(located.object, DRAWABLE_ATTACHMENT_MESSAGE_TYPE)?
-        else {
+        budget.work(1)?;
+        let classified = if let Some(&cached) = classifications.get(&attachment) {
+            cached
+        } else {
+            let classified = classify_attachment(index, attachment, budget)?;
+            classifications
+                .try_reserve(1)
+                .map_err(|_| GraphError::Allocation { amount: 1 })?;
+            classifications.insert(attachment, classified);
+            classified
+        };
+        let Some((attachment_message, drawable)) = classified else {
             continue;
         };
-        validate_message_metadata(located.object, attachment_message)?;
-        let attachment_view = budget.parse(message.data.as_slice(), 2)?;
-        let Some(field) = unique_field(&attachment_view, ATTACHMENT_DRAWABLE_FIELD, 2)? else {
-            continue;
-        };
-        let drawable = parse_reference(field.payload(), budget)?;
         if drawable.get() == ROOT_OBJECT_IDENTIFIER
             || drawable == body
             || drawable == attachment
@@ -362,6 +418,27 @@ pub(crate) fn resolve_body(index: &ObjectIndex<'_>, budget: &mut Budget) -> Grap
         });
     }
     Ok(Body { root, anchors })
+}
+
+fn classify_attachment(
+    index: &ObjectIndex<'_>,
+    attachment: NonZeroU64,
+    budget: &mut Budget,
+) -> GraphResult<Option<(usize, NonZeroU64)>> {
+    let object = index.get(attachment)?.object;
+    budget.work(object.messages.len())?;
+    validate_message_table(object)?;
+    let selected = index.selected(object, &[DRAWABLE_ATTACHMENT_MESSAGE_TYPE])?;
+    let Some((position, message)) = selected.unique().map_err(|_| GraphError::InvalidSource)?
+    else {
+        return Ok(None);
+    };
+    validate_message_metadata(object, position)?;
+    let view = budget.parse(&message.data, 2)?;
+    let Some(field) = unique_field(&view, ATTACHMENT_DRAWABLE_FIELD, 2)? else {
+        return Ok(None);
+    };
+    Ok(Some((position, parse_reference(field.payload(), budget)?)))
 }
 
 /// The document root's drawable z-order object.
@@ -509,16 +586,10 @@ pub(crate) fn unique_field<'a>(
     Ok(found)
 }
 
-/// The single message of `message_type` in `object`, if any, after checking
-/// the object's message table.
-pub(crate) fn unique_optional_message(
-    object: &ArchiveObject,
-    message_type: u32,
-) -> GraphResult<Option<(usize, &RawMessage)>> {
+pub(crate) fn validate_message_table(object: &ArchiveObject) -> GraphResult<()> {
     if object.messages.len() != object.archive_info.message_infos.len() {
         return Err(GraphError::InvalidSource);
     }
-    let mut selected = None;
     for (index, message) in object.messages.iter().enumerate() {
         let info = &object.archive_info.message_infos[index];
         if info.type_ != message.type_
@@ -526,6 +597,19 @@ pub(crate) fn unique_optional_message(
         {
             return Err(GraphError::InvalidSource);
         }
+    }
+    Ok(())
+}
+
+/// The single message of `message_type` in `object`, if any, after checking
+/// the object's message table.
+pub(crate) fn unique_optional_message(
+    object: &ArchiveObject,
+    message_type: u32,
+) -> GraphResult<Option<(usize, &RawMessage)>> {
+    validate_message_table(object)?;
+    let mut selected = None;
+    for (index, message) in object.messages.iter().enumerate() {
         if message.type_ == message_type && selected.replace((index, message)).is_some() {
             return Err(GraphError::InvalidSource);
         }
@@ -1090,7 +1174,7 @@ pub(crate) fn map_core_error(error: litchi_iwa_core::Error) -> GraphError {
 
 const IMAGE_MESSAGE_TYPE: u32 = 3_005;
 const MOVIE_MESSAGE_TYPE: u32 = 3_007;
-const SHAPE_INFO_MESSAGE_TYPE: u32 = 2_011;
+pub(super) const SHAPE_INFO_MESSAGE_TYPE: u32 = 2_011;
 const WRAPPED_DRAWABLE_FIELD: u32 = 1;
 const DRAWABLE_PARENT_FIELD: u32 = 2;
 const DRAWABLE_PENCIL_ANNOTATIONS_FIELD: u32 = 9;
@@ -1205,6 +1289,28 @@ pub(crate) fn select_drawable<'a>(
         }));
     }
     Ok(None)
+}
+
+/// Require the same storage and parent links as the text-box selector.
+pub(super) fn inline_text_storage(
+    payload: &[u8],
+    body: NonZeroU64,
+    budget: &mut Budget,
+) -> GraphResult<Option<NonZeroU64>> {
+    let Some(storage) = shape_storage(payload, true, budget)? else {
+        return Ok(None);
+    };
+    let drawable = drawable_payload(
+        DrawableSelector::TextBox(litchi_core::Position::new(0)),
+        payload,
+        budget,
+    )?;
+    let view = budget.parse(drawable, 3)?;
+    let parent = unique_field(&view, DRAWABLE_PARENT_FIELD, 2)?.ok_or(GraphError::InvalidSource)?;
+    if parse_reference(parent.payload(), budget)? != body {
+        return Err(GraphError::InvalidSource);
+    }
+    Ok(Some(storage))
 }
 
 /// The `TSD.DrawableArchive` of a drawable message: field 1 of an

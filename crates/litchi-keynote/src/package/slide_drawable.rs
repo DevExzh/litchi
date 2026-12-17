@@ -262,7 +262,7 @@ impl Drawable {
         self.geometry
     }
 
-    /// The plain text of the drawable's own text storage, if it has one.
+    /// The drawable's own text, or the text of a group's children in order.
     #[must_use]
     pub fn text(&self) -> Option<&str> {
         self.text.as_deref()
@@ -3082,7 +3082,20 @@ impl Package {
     ) -> Result<Box<[Drawable]>, Error> {
         let selected = select_slide(self, slide.into())?;
         let inventory = read_inventory(self, selected.identifier, read_limits(self)?)?;
-        Ok(public_list(&inventory))
+        let mut list = public_list(&inventory);
+        let slide = self
+            .slides()
+            .map_err(map_read_error)?
+            .get(selected.position.get())
+            .ok_or(Error::InvalidSource)?;
+        for (position, text) in slide.grouped_text() {
+            let group = list
+                .get_mut(position)
+                .filter(|d| d.kind == Kind::Group)
+                .ok_or(Error::InvalidSource)?;
+            group.text = Some(text);
+        }
+        Ok(list)
     }
 
     fn text_storage_of(
@@ -3650,6 +3663,10 @@ impl Package {
 }
 
 fn public_list(inventory: &SlideDrawables) -> Box<[Drawable]> {
+    let mut positions = HashMap::with_capacity(inventory.z_order.len());
+    for (position, id) in inventory.z_order.iter().enumerate() {
+        positions.entry(*id).or_insert(Position::new(position));
+    }
     inventory
         .items
         .iter()
@@ -3661,11 +3678,7 @@ fn public_list(inventory: &SlideDrawables) -> Box<[Drawable]> {
             text: item.text.clone(),
             name: item.name.clone(),
             locked: item.locked,
-            z_position: inventory
-                .z_order
-                .iter()
-                .position(|identifier| *identifier == item.identifier)
-                .map(Position::new),
+            z_position: positions.get(&item.identifier).copied(),
         })
         .collect()
 }

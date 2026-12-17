@@ -379,7 +379,7 @@ fn rewrite_sections(
     if replacements.is_empty() {
         return Ok(before.clone());
     }
-    let xml = super::review::splice(before, replacements, budget)?;
+    let xml = super::main_part::splice(before, replacements, budget)?;
     let inventory = Inventory::parse(&xml, limits)?;
     for (selector, size, margins, columns, start) in expected {
         if !inventory.section(selector).is_some_and(|s| {

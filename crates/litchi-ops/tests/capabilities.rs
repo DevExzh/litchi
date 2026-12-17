@@ -514,8 +514,18 @@ fn ordinary_reports_hide_native_selection_fields() {
                 assert!(property.add(), "{} {}", element.name(), property.name());
             } else if matches!(
                 (element.name(), property.name()),
-                ("table", "align" | "layout")
-                    | ("cell", "valign")
+                (
+                    "table",
+                    "align"
+                        | "layout"
+                        | "width"
+                        | "indent"
+                        | "cellSpacing"
+                        | "rowBandSize"
+                        | "colBandSize"
+                        | "caption"
+                        | "description"
+                ) | ("cell", "valign" | "textDirection")
                     | (
                         "table" | "cell",
                         "padding.top" | "padding.bottom" | "padding.left" | "padding.right"

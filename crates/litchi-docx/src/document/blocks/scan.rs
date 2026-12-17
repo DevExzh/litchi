@@ -1,6 +1,7 @@
 //! One bounded pass that records the direct block children of a container.
 
 use super::{BlockEntry, BlockIndex, BlockKind, ContainerRoot, Element};
+use crate::document::MAX_BLOCK_ATTRIBUTE_BYTES;
 use crate::error::{Error, Result};
 use crate::namespace::{NamespaceBindings, NamespaceCapture, is_wordprocessing_namespace};
 use crate::parts::memo::RawPositions;
@@ -632,11 +633,11 @@ pub(super) fn validate_element(
     }
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|_| Error::Xml("malformed block attribute".into()))?;
-        if attribute.value.len() > 1024 * 1024 {
+        if attribute.value.len() > MAX_BLOCK_ATTRIBUTE_BYTES {
             return Err(Error::BlockReadLimit {
                 resource: "attribute bytes",
                 actual: attribute.value.len(),
-                maximum: 1024 * 1024,
+                maximum: MAX_BLOCK_ATTRIBUTE_BYTES,
             });
         }
         if matches!(

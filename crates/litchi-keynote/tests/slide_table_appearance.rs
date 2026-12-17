@@ -1758,3 +1758,930 @@ fn reference_payload(identifier: u64) -> Vec<u8> {
     append_varint_field(&mut payload, 1, identifier).expect("Vec cannot fail");
     payload
 }
+
+const NATIVE_CELLS: &[u8] =
+    include_bytes!("../../../test-data/iwork/keynote/slide-table-read-native.key");
+
+#[test]
+fn table_reads_validate_partial_storage_declarations_without_allowing_edits() -> TestResult {
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    let with_field = |ids: &[u64]| {
+        replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+            let model = archive.object_mut(2_653_184).unwrap();
+            let info = &mut model.archive_info.message_infos[0];
+            info.field_infos.push(field_reference(vec![4, 4], ids));
+            Ok(())
+        })
+    };
+    let source = with_field(&[2_653_156])?;
+    let package = Package::from_bytes(&source)?;
+    assert_eq!(package.text()?, expected);
+    assert!(package.slide_table_cells(0usize, 0usize)?.cell_count() > 0);
+    assert!(
+        package
+            .edit_slide_table_name(0usize, TableSelector::index(0))
+            .is_err()
+    );
+    assert_eq!(exact_bytes(&package)?, source);
+    // An empty declaration or a different route in the same aggregate
+    // cannot stand in for the string table.
+    for ids in [&[][..], &[2_653_157], &[2_653_156, 2_653_156]] {
+        let package = Package::from_bytes(&with_field(ids)?)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> TestResult {
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    let slide = rewrite_object_message(
+        NATIVE_CELLS,
+        "Index/Slide-2652150.iwa",
+        2_652_150,
+        |message| {
+            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            payload.owned_drawables.last_mut().unwrap().deprecated_type = Some(6000);
+            payload
+                .drawables_z_order
+                .last_mut()
+                .unwrap()
+                .deprecated_is_external = Some(false);
+            message.data = payload.encode_to_vec();
+            Ok(())
+        },
+    )?;
+    let bytes = rewrite_object_message(&slide, MODEL_MEMBER, 2_653_181, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.super_.parent.as_mut().unwrap().deprecated_is_external = Some(false);
+        info.table_model.deprecated_type = Some(6001);
+        info.table_model.deprecated_is_external = Some(false);
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&bytes)?;
+    assert_eq!(package.text()?, expected);
+    assert_eq!(exact_bytes(&package)?, bytes);
+    // Editing still requires the canonical one-field reference.
+    assert!(
+        package
+            .edit_slide_table_name(0usize, TableSelector::index(0))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn table_admission_rejects_a_model_edge_to_the_table_info() -> TestResult {
+    let bytes = rewrite_object_message(NATIVE_CELLS, MODEL_MEMBER, 2_653_181, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.table_model.identifier = 2_653_181;
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&bytes)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn external_table_model_cannot_resolve_to_an_unrelated_local_object() -> TestResult {
+    let bytes = rewrite_object_message(NATIVE_CELLS, MODEL_MEMBER, 2_653_181, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.table_model.deprecated_is_external = Some(true);
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&bytes)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn slide_text_accepts_independent_reference_declarations_but_checks_ownership() -> TestResult {
+    let member = "Index/Slide-2652150.iwa";
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    assert!(expected.contains("Café 北京"));
+    let data = replace_member_archive(NATIVE_CELLS, member, |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        let payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+        let info = &mut slide.archive_info.message_infos[0];
+        for (field, target) in [
+            (1, payload.style),
+            (5, payload.title_placeholder.unwrap()),
+            (6, payload.body_placeholder.unwrap()),
+            (17, payload.template_slide.unwrap()),
+            (36, payload.user_defined_guide_storage.unwrap()),
+        ] {
+            assert!(info.object_references.contains(&target.identifier));
+            info.field_infos
+                .push(field_reference(vec![field], &[target.identifier]));
+        }
+        let owned: Vec<_> = payload
+            .owned_drawables
+            .iter()
+            .map(|r| r.identifier)
+            .collect();
+        info.field_infos.push(field_reference(vec![7], &owned));
+        Ok(())
+    })?;
+    assert_eq!(Package::from_bytes(&data)?.text()?, expected);
+
+    let incomplete = replace_member_archive(&data, member, |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        let fields = &mut slide.archive_info.message_infos[0].field_infos;
+        fields.last_mut().unwrap().object_references.pop();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&incomplete)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn table_ownership_is_checked_even_without_an_owned_table() -> TestResult {
+    for (remove_owned, remove_order, declare) in [
+        (true, false, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        let member = "Index/Slide-2652150.iwa";
+        let bytes = replace_member_archive(NATIVE_CELLS, member, |archive| {
+            let slide = archive.object_mut(2_652_150).unwrap();
+            let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+            for (field, list, remove) in [
+                (7, &mut payload.owned_drawables, remove_owned),
+                (42, &mut payload.drawables_z_order, remove_order),
+            ] {
+                if declare {
+                    let ids: Vec<_> = list.iter().map(|r| r.identifier).collect();
+                    slide.archive_info.message_infos[0]
+                        .field_infos
+                        .push(field_reference(vec![field], &ids));
+                }
+                if remove {
+                    assert_eq!(list.pop().unwrap().identifier, 2_653_181);
+                }
+            }
+            slide.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: SLIDE_MESSAGE_TYPE,
+                    data: payload.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&bytes)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+        assert!(package.slides().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn populated_tile_storage_requires_a_nonzero_stride() -> TestResult {
+    for size in [None, Some(0)] {
+        let data = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+            let model = archive
+                .objects
+                .iter_mut()
+                .find(|o| o.messages[0].type_ == TABLE_MODEL_MESSAGE_TYPE)
+                .unwrap();
+            let mut payload = tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+            assert!(!payload.base_data_store.tiles.tiles.is_empty());
+            payload.base_data_store.tiles.tile_size = size;
+            model.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: TABLE_MODEL_MESSAGE_TYPE,
+                    data: payload.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            Ok(())
+        })?;
+        assert!(matches!(
+            Package::from_bytes(&data)?.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_tile_is_a_corrupt_table_not_an_empty_slide() -> TestResult {
+    let data = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+        let model = archive
+            .objects
+            .iter_mut()
+            .find(|o| o.messages[0].type_ == TABLE_MODEL_MESSAGE_TYPE)
+            .unwrap();
+        let mut payload = tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+        payload.base_data_store.tiles.tiles[0].tile = reference(999_999_999);
+        model.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: TABLE_MODEL_MESSAGE_TYPE,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&data)?;
+    assert!(matches!(
+        package.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    assert!(package.slides().is_err());
+    Ok(())
+}
+
+#[test]
+fn repeated_non_table_references_spend_the_budget_before_target_lookup() -> TestResult {
+    use litchi_keynote::{ReadError, SemanticLimitKind};
+    let basic = include_bytes!("../../../test-data/iwork/keynote/basic.key");
+    let limits = SemanticLimits::builder().max_references(16)?.build()?;
+    for count in [4_096, 8_192, 16_384] {
+        for metadata in [false, true] {
+            let bytes = replace_member_archive(basic, "Index/Slide-2652150.iwa", |archive| {
+                let target = 9_999_901;
+                let slide = archive.object_mut(2_652_150).unwrap();
+                if metadata {
+                    slide.archive_info.message_infos[0]
+                        .field_infos
+                        .push(field_reference(vec![42], &vec![target; count]));
+                } else {
+                    let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+                    payload
+                        .drawables_z_order
+                        .extend(std::iter::repeat_n(reference(target), count));
+                    slide.replace_message_preserving_header(
+                        0,
+                        RawMessage {
+                            type_: SLIDE_MESSAGE_TYPE,
+                            data: payload.encode_to_vec(),
+                        },
+                        Default::default(),
+                    )?;
+                }
+                let messages = (0..count)
+                    .map(|_| RawMessage {
+                        type_: 8888,
+                        data: Vec::new(),
+                    })
+                    .collect();
+                archive
+                    .objects
+                    .push(ArchiveObject::new(target, messages, Default::default())?);
+                Ok(())
+            })?;
+            let limited = Package::from_bytes_with_options(
+                &bytes,
+                OpenOptions::new().semantic_limits(limits),
+            )?;
+            assert!(matches!(
+                limited.text(),
+                Err(ReadError::SemanticLimit { kind: SemanticLimitKind::References, observed, .. }) if observed >= count
+            ));
+            let package = Package::from_bytes(&bytes)?;
+            assert!(matches!(package.text(), Err(ReadError::InvalidFormat(_))));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_drawable_fails_even_if_no_table_info_survives() -> TestResult {
+    let missing = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+        archive
+            .objects
+            .retain(|o| o.archive_info.identifier != Some(2_653_181));
+        Ok(())
+    })?;
+    let bytes =
+        rewrite_object_message(&missing, "Index/Slide-2652150.iwa", 2_652_150, |message| {
+            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            payload.owned_drawables.pop();
+            message.data = payload.encode_to_vec();
+            Ok(())
+        })?;
+    for data in [missing, bytes] {
+        let package = Package::from_bytes(&data)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+    }
+    Ok(())
+}
+
+fn nested_table_fixture() -> TestResult<Vec<u8>> {
+    let slide_member = "Index/Slide-2652150.iwa";
+    let slide = 2_652_150;
+    let table = 2_653_181;
+    let group = 5_000_001;
+    let nested = 5_000_002;
+    let data = replace_member_archive(NATIVE_CELLS, slide_member, |archive| {
+        let owner = archive.object_mut(slide).unwrap();
+        let mut payload = kn::SlideArchive::decode(owner.messages[0].data.as_slice())?;
+        for item in payload
+            .owned_drawables
+            .iter_mut()
+            .chain(&mut payload.drawables_z_order)
+        {
+            if item.identifier == table {
+                item.identifier = group;
+            }
+        }
+        owner.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: SLIDE_MESSAGE_TYPE,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        let info = &mut owner.archive_info.message_infos[0];
+        for id in info.object_references.iter_mut().chain(
+            info.field_infos
+                .iter_mut()
+                .flat_map(|f| &mut f.object_references),
+        ) {
+            if *id == table {
+                *id = group;
+            }
+        }
+        for (id, parent, ids) in [
+            (group, slide, vec![5_100_000, nested, 5_100_002]),
+            (nested, group, vec![5_100_004, table]),
+        ] {
+            let payload = tsd::GroupArchive {
+                super_: tsd::DrawableArchive {
+                    parent: Some(reference(parent)),
+                    ..Default::default()
+                },
+                children: ids.iter().copied().map(reference).collect(),
+                ..Default::default()
+            };
+            archive
+                .objects
+                .push(object(id, 3_008, payload.encode_to_vec(), &ids)?);
+        }
+        for (id, name) in [
+            (5_100_000, "Before"),
+            (5_100_002, "After"),
+            (5_100_004, "Inside"),
+        ] {
+            let shape = tswp::ShapeInfoArchive {
+                owned_storage: Some(reference(id + 1)),
+                ..Default::default()
+            };
+            let text = tswp::StorageArchive {
+                text: vec![name.to_owned()],
+                ..Default::default()
+            };
+            archive.objects.push(object(
+                id,
+                SHAPE_INFO_MESSAGE_TYPE,
+                shape.encode_to_vec(),
+                &[id + 1],
+            )?);
+            archive
+                .objects
+                .push(object(id + 1, 2_001, text.encode_to_vec(), &[])?);
+        }
+        Ok(())
+    })?;
+    let data = rewrite_object_message(&data, MODEL_MEMBER, table, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.super_.parent = Some(reference(nested));
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    Ok(data)
+}
+
+#[test]
+fn nested_group_keeps_table_between_text_children() -> TestResult {
+    let data = nested_table_fixture()?;
+    let package = Package::from_bytes(&data)?;
+    let text = package.text()?;
+    assert!(text.contains("Before\nInside\nBuffa discovery"), "{text}");
+    assert!(
+        text.contains("Café 北京\t12.5\tTRUE\t13.5\nAfter"),
+        "{text}"
+    );
+    assert_eq!(text.matches("Café 北京").count(), 1);
+    Ok(())
+}
+
+#[test]
+fn slide_and_group_declarations_must_agree_before_rendering_children() -> TestResult {
+    let source = nested_table_fixture()?;
+    let member = "Index/Slide-2652150.iwa";
+    let orphan = replace_member_archive(&source, member, |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+        let ids: Vec<_> = payload
+            .owned_drawables
+            .iter()
+            .map(|r| r.identifier)
+            .collect();
+        for field in [7, 42] {
+            slide.archive_info.message_infos[0]
+                .field_infos
+                .push(field_reference(vec![field], &ids));
+        }
+        assert_eq!(payload.owned_drawables.pop().unwrap().identifier, 5_000_001);
+        slide.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: SLIDE_MESSAGE_TYPE,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&orphan)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    for group in [5_000_001, 5_000_002] {
+        for aggregate in [true, false] {
+            let bytes = replace_member_archive(&source, member, |archive| {
+                let info = &mut archive
+                    .object_mut(group)
+                    .unwrap()
+                    .archive_info
+                    .message_infos[0];
+                if aggregate {
+                    info.object_references.pop();
+                } else {
+                    let mut ids = info.object_references.clone();
+                    ids.pop();
+                    info.field_infos.push(field_reference(vec![2], &ids));
+                }
+                Ok(())
+            })?;
+            assert!(matches!(
+                Package::from_bytes(&bytes)?.text(),
+                Err(litchi_keynote::ReadError::InvalidFormat(_))
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn removing_all_slide_ownership_metadata_does_not_hide_table_edges() -> TestResult {
+    let data = replace_member_archive(NATIVE_CELLS, "Index/Slide-2652150.iwa", |archive| {
+        let slide = archive.object_mut(2_652_150).unwrap();
+        slide.archive_info.message_infos[0]
+            .object_references
+            .clear();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&data)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn grouped_text_requires_consistent_local_storage_and_parent_edges() -> TestResult {
+    let source = nested_table_fixture()?;
+    let member = "Index/Slide-2652150.iwa";
+    for mode in [
+        "local",
+        "parent",
+        "external",
+        "stale",
+        "empty",
+        "aggregate",
+        "duplicate",
+        "parent field",
+    ] {
+        let bytes = replace_member_archive(&source, member, |archive| {
+            let child = archive.object_mut(5_100_004).unwrap();
+            let mut shape = tswp::ShapeInfoArchive::decode(child.messages[0].data.as_slice())?;
+            let parent = if mode == "parent" {
+                5_000_001
+            } else {
+                5_000_002
+            };
+            shape.super_.super_.parent = Some(reference(parent));
+            shape.owned_storage.as_mut().unwrap().deprecated_is_external = Some(mode == "external");
+            child.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: SHAPE_INFO_MESSAGE_TYPE,
+                    data: shape.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            let info = &mut child.archive_info.message_infos[0];
+            if mode == "aggregate" {
+                info.object_references = vec![5_100_003];
+            }
+            let ids: &[u64] = match mode {
+                "stale" => &[5_100_003],
+                "empty" => &[],
+                _ => &[5_100_005],
+            };
+            info.field_infos.push(field_reference(vec![4], ids));
+            if mode == "duplicate" {
+                info.field_infos.push(field_reference(vec![4], ids));
+            }
+            if mode == "parent field" {
+                info.field_infos
+                    .push(field_reference(vec![1, 1, 2], &[5_000_001]));
+            }
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&bytes)?;
+        if mode == "local" {
+            assert!(package.text()?.contains("Inside"));
+        } else {
+            assert!(
+                matches!(
+                    package.text(),
+                    Err(litchi_keynote::ReadError::InvalidFormat(_))
+                ),
+                "{mode}"
+            );
+            assert!(package.slides().is_err(), "{mode}");
+        }
+    }
+    Ok(())
+}
+
+fn shared_group_storage(count: usize, noise: usize) -> TestResult<Vec<u8>> {
+    let source = nested_table_fixture()?;
+    replace_member_archive(&source, "Index/Slide-2652150.iwa", |archive| {
+        let parent = 5_000_002;
+        let storage = 8_000_001;
+        let ids: Vec<_> = (9_000_000..).take(count).collect();
+        let group = archive.object_mut(parent).unwrap();
+        let mut payload = tsd::GroupArchive::decode(group.messages[0].data.as_slice())?;
+        payload.children.extend(ids.iter().copied().map(reference));
+        group.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: 3_008,
+                data: payload.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        group.archive_info.message_infos[0]
+            .object_references
+            .extend_from_slice(&ids);
+        let mut shape = tswp::ShapeInfoArchive {
+            owned_storage: Some(reference(storage)),
+            ..Default::default()
+        };
+        shape.super_.super_.parent = Some(reference(parent));
+        for id in ids {
+            archive.objects.push(object(
+                id,
+                SHAPE_INFO_MESSAGE_TYPE,
+                shape.encode_to_vec(),
+                &[storage],
+            )?);
+        }
+        let mut messages: Vec<_> = (0..noise)
+            .map(|_| RawMessage {
+                type_: 8888,
+                data: vec![],
+            })
+            .collect();
+        messages.push(RawMessage {
+            type_: 2001,
+            data: tswp::StorageArchive {
+                text: vec!["Z".into()],
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        });
+        archive
+            .objects
+            .push(ArchiveObject::new(storage, messages, Default::default())?);
+        Ok(())
+    })
+}
+
+#[test]
+fn thousands_of_grouped_shapes_reuse_one_validated_storage() -> TestResult {
+    for count in [4096, 8192, 16384] {
+        let bytes = shared_group_storage(count, count)?;
+        let package = Package::from_bytes(&bytes)?;
+        assert_eq!(
+            package.text()?.lines().filter(|line| *line == "Z").count(),
+            count
+        );
+        let mut values = package.slides()?[0]
+            .text_storages()
+            .iter()
+            .filter(|v| v.text() == "Z");
+        let first = values.next().unwrap();
+        assert!(
+            values
+                .all(|v| std::ptr::eq(first.text(), v.text())
+                    && std::ptr::eq(first.runs(), v.runs()))
+        );
+        assert_eq!(exact_bytes(&package)?, bytes);
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_group_storage_charges_every_text_occurrence() -> TestResult {
+    use litchi_keynote::{ReadError, SemanticLimitKind};
+    let bytes = shared_group_storage(512, 1)?;
+    for (kind, limits) in [
+        (
+            SemanticLimitKind::TextStorages,
+            SemanticLimits::builder().max_text_storages(511)?,
+        ),
+        (
+            SemanticLimitKind::TextFragments,
+            SemanticLimits::builder().max_text_fragments(511)?,
+        ),
+        (
+            SemanticLimitKind::TextBytes,
+            SemanticLimits::builder().max_text_bytes(511)?,
+        ),
+    ] {
+        let package = Package::from_bytes_with_options(
+            &bytes,
+            OpenOptions::new().semantic_limits(limits.build()?),
+        )?;
+        for _ in 0..2 {
+            assert!(
+                matches!(
+                    package.text(),
+                    Err(ReadError::SemanticLimit { kind: observed, maximum: 511, .. }) if observed == kind
+                ),
+                "{kind:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn external_placeholder_is_not_resolved_through_a_matching_local_id() -> TestResult {
+    let data = rewrite_object_message(
+        NATIVE_CELLS,
+        "Index/Slide-2652150.iwa",
+        2_652_150,
+        |message| {
+            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            payload
+                .title_placeholder
+                .as_mut()
+                .unwrap()
+                .deprecated_is_external = Some(true);
+            message.data = payload.encode_to_vec();
+            Ok(())
+        },
+    )?;
+    let package = Package::from_bytes(&data)?;
+    assert!(matches!(
+        package.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn reading_opaque_storage_extensions_does_not_widen_table_edits() -> TestResult {
+    use litchi_iwa_common::{WireLimits, wire::WireView};
+    let source = rewrite_object_message(
+        NATIVE_CELLS,
+        "Index/Slide-2652150.iwa",
+        2_652_163,
+        |message| {
+            let limits = WireLimits::default();
+            let view = WireView::parse(&message.data, limits)?;
+            let mut bytes = Vec::new();
+            for field in view.fields() {
+                if field.number() == 4 {
+                    let mut reference = field.payload().to_vec();
+                    reference.extend_from_slice(&[0x2b, 0x08, 9, 0x2c]);
+                    append_length_delimited_field(&mut bytes, 4, &reference, limits)?;
+                } else {
+                    bytes.extend_from_slice(field.raw());
+                }
+            }
+            message.data = bytes;
+            Ok(())
+        },
+    )?;
+    let package = Package::from_bytes(&source)?;
+    assert_eq!(package.text()?, Package::from_bytes(NATIVE_CELLS)?.text()?);
+    assert!(package.edit_slide_table_name(0usize, 0usize).is_err());
+    assert_eq!(exact_bytes(&package)?, source);
+    Ok(())
+}
+
+#[test]
+fn declared_tile_and_optional_storage_edges_must_match_even_without_cells() -> TestResult {
+    for (empty, route) in [
+        (false, vec![4, 3, 1, 2]),
+        (false, vec![4, 17]),
+        (true, vec![4, 4]),
+        (true, vec![4, 17]),
+    ] {
+        let source = replace_member_archive(NATIVE_CELLS, MODEL_MEMBER, |archive| {
+            let model = archive.object_mut(2_653_184).unwrap();
+            if empty {
+                let mut payload =
+                    tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+                payload.base_data_store.tiles.tiles.clear();
+                payload.base_data_store.tiles.tile_size = None;
+                payload.base_data_store.row_tile_tree = Default::default();
+                model.replace_message_preserving_header(
+                    0,
+                    RawMessage {
+                        type_: TABLE_MODEL_MESSAGE_TYPE,
+                        data: payload.encode_to_vec(),
+                    },
+                    Default::default(),
+                )?;
+            }
+            let info = &mut model.archive_info.message_infos[0];
+            info.field_infos.push(field_reference(route, &[2_653_162]));
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&source)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_keynote::ReadError::InvalidFormat(_))
+        ));
+        assert!(package.slide_table_cells(0usize, 0usize).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_group_and_table_declarations_must_match_the_single_local_parent() -> TestResult {
+    let source = nested_table_fixture()?;
+    let expected = Package::from_bytes(&source)?.text()?;
+    for (member, id, parent) in [
+        ("Index/Slide-2652150.iwa", 5_000_002, 5_000_001),
+        (MODEL_MEMBER, 2_653_181, 5_000_002),
+    ] {
+        for mode in ["correct", "wrong", "duplicate", "wrong type", "empty"] {
+            let bytes = replace_member_archive(&source, member, |archive| {
+                let info = &mut archive.object_mut(id).unwrap().archive_info.message_infos[0];
+                let mut field = field_reference(vec![1, 2], &[parent]);
+                match mode {
+                    "wrong" => field.object_references[0] = 5_100_000,
+                    "duplicate" => info.field_infos.push(field.clone()),
+                    "wrong type" => field.r#type = Some(FieldType::Message),
+                    "empty" => field.object_references.clear(),
+                    _ => {},
+                }
+                info.field_infos.push(field);
+                Ok(())
+            })?;
+            let package = Package::from_bytes(&bytes)?;
+            if mode == "correct" {
+                assert_eq!(package.text()?, expected);
+            } else {
+                assert!(
+                    matches!(
+                        package.text(),
+                        Err(litchi_keynote::ReadError::InvalidFormat(_))
+                    ),
+                    "{id} {mode}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_navigator_entries_share_slide_decoding_and_charge_every_copy() -> TestResult {
+    let source = nested_table_fixture()?;
+    let expected = Package::from_bytes(&source)?.slides()?[0].plain_text();
+    for n in [128, 512, 2048] {
+        let repeated = rewrite_object_message(&source, DOCUMENT_MEMBER, 2_652_385, |message| {
+            let mut show = kn::ShowArchive::decode(message.data.as_slice())?;
+            show.slide_tree.slides = vec![reference(2_652_149); n];
+            message.data = show.encode_to_vec();
+            Ok(())
+        })?;
+        let repeated =
+            rewrite_object_message(&repeated, "Index/Slide-2652150.iwa", 2_652_150, |message| {
+                for _ in 0..n {
+                    append_varint_field(&mut message.data, 999, 1)?;
+                }
+                Ok(())
+            })?;
+        let package = Package::from_bytes(&repeated)?;
+        assert_eq!(package.slides()?.len(), n);
+        for (index, slide) in package.slides()?.iter().enumerate() {
+            assert_eq!(slide.index(), index);
+            assert_eq!(slide.plain_text(), expected);
+        }
+        let limits = SemanticLimits::builder()
+            .max_text_storages(n - 1)?
+            .build()?;
+        let limited = Package::from_bytes_with_options(
+            &repeated,
+            OpenOptions::new().semantic_limits(limits),
+        )?;
+        assert!(limited.text().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_lists_leave_the_original_slide_text_and_package_intact() -> TestResult {
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    for width in [1u64, 8, 9, 64] {
+        let input = replace_member_archive(NATIVE_CELLS, "Index/Tables/DataList.iwa", |archive| {
+            let root = archive.object_mut(2_653_156).unwrap();
+            let mut list = tst::TableDataList::decode(root.messages[0].data.as_slice())?;
+            let mut entries = std::mem::take(&mut list.entries);
+            let ids = 8_200_000..8_200_000 + width;
+            list.segments = ids
+                .clone()
+                .map(|identifier| tsp::Reference {
+                    identifier,
+                    ..Default::default()
+                })
+                .collect();
+            root.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: 6005,
+                    data: list.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            root.archive_info.message_infos[0]
+                .object_references
+                .extend(ids.clone());
+            for id in ids {
+                let segment = tst::TableDataListSegment {
+                    list_type: list.list_type,
+                    key_range: tsp::Range {
+                        location: 0,
+                        length: u32::MAX,
+                    },
+                    entries: std::mem::take(&mut entries),
+                };
+                archive
+                    .objects
+                    .push(object(id, 6011, segment.encode_to_vec(), &[])?);
+            }
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&input)?;
+        let text = package.text()?;
+        if width <= 8 {
+            assert_eq!(text, expected);
+        } else {
+            assert_eq!(
+                text,
+                "Litchi native Keynote fixture\nBuffa lazy-view migration verification\n2026-08-07"
+            );
+        }
+        // This profile fits the slide and model edges, but not the
+        // table catalog. Omitted tables never consume the catalog budget.
+        let options = OpenOptions::new()
+            .semantic_limits(SemanticLimits::builder().max_references(32)?.build()?);
+        let limited = Package::from_bytes_with_options(&input, options)?;
+        if width > 8 {
+            assert_eq!(limited.text()?, text);
+        } else {
+            assert!(matches!(
+                limited.text(),
+                Err(litchi_keynote::ReadError::SemanticLimit { .. })
+            ));
+        }
+        assert_eq!(package.to_bytes()?, input);
+    }
+    Ok(())
+}

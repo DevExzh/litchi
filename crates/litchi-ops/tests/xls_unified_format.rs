@@ -4,6 +4,7 @@
 
 use std::ops::Deref;
 
+use litchi_core::FileFormat;
 use litchi_ops::{Code, File, OpenOptions, Props, SourceMode, props};
 
 fn fixture() -> Vec<u8> {
@@ -231,7 +232,7 @@ fn unsupported_and_invalid_formatting_is_typed_and_atomic() {
         let error = owner.set("/Data/A1", properties).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
     }
-    for key in ["font.bold", "numberformat"] {
+    for key in ["font.outline", "alignment.readingOrder"] {
         let error = owner
             .set(
                 "/Data/A1",
@@ -287,5 +288,749 @@ fn hyperlink_cell_keeps_its_stored_protection_when_the_parent_differs() {
             .as_deref(),
             Some("false")
         );
+    }
+}
+
+#[test]
+fn workbook_date_system_is_reversible_and_replays_after_the_cells() {
+    use litchi_ops::{BatchMode, Key, create};
+    let key = Key::wire("workbook.date1904");
+    let bytes = fixture();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let change = Props::new().with(key.clone(), true);
+        let commit = owner
+            .edit(|tx| {
+                tx.set("/", change.clone())?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        let reopened = open_owner(&saved, eager);
+        assert_eq!(
+            property(&reopened, "/", key.as_str()).as_deref(),
+            Some("true")
+        );
+        assert_eq!(text(&reopened, "/Data/A1"), "1.5");
+        assert_eq!(
+            reopened
+                .set("/", change.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let dump = reopened.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            property(replay.file(), "/", key.as_str()).as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            reopened
+                .set("/", Props::new().with(key.clone(), "invalid"))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        assert!(
+            owner
+                .set("/", change.with(Key::wire("title"), "mixed"))
+                .is_err()
+        );
+        assert_eq!(owner.to_bytes().unwrap(), bytes);
+    }
+}
+
+fn appearance(size: &str, name: &str, format: &str, underline: &str) -> Props<'static> {
+    use litchi_ops::Key;
+    Props::new()
+        .with(Key::wire("font.bold"), true)
+        .with(Key::wire("font.italic"), true)
+        .with(Key::wire("strike"), true)
+        .with(Key::wire("underline"), underline.to_owned())
+        .with(Key::wire("font.color"), "#FF0000")
+        .with(Key::wire("font.size"), size.to_owned())
+        .with(Key::wire("font.name"), name.to_owned())
+        .with(Key::wire("numberformat"), format.to_owned())
+        .with(Key::wire("alignment.horizontal"), "center")
+}
+
+fn rendered(file: &File, path: &str, name: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|prop| prop.key() == name)
+        .map(|prop| prop.to_string())
+}
+
+#[test]
+fn font_and_number_format_keep_neighbors_and_replay() {
+    use litchi_ops::{BatchMode, Key, PropValue, create};
+    let bytes = fixture();
+    for eager in [true, false] {
+        let owner = open_owner(&bytes, eager);
+        let props = appearance("13.5pt", "Liberation Serif", "0.000", "double");
+        let commit = owner
+            .edit(|tx| {
+                tx.set("/Data/A1:A2", props.clone())?;
+                Ok(())
+            })
+            .unwrap();
+        let after = commit.file();
+        let saved = after.to_bytes().unwrap();
+        let reopened = open_owner(&saved, eager);
+        for file in [after, &*reopened] {
+            for path in ["/Data/A1", "/Data/A2"] {
+                for (k, v) in props.iter() {
+                    assert_eq!(
+                        rendered(file, path, k.as_str()),
+                        Some(v.to_string()),
+                        "{path} {k:?}"
+                    );
+                }
+            }
+            assert_eq!(property(file, "/Data/A3", "font.bold"), None);
+            assert_eq!(property(file, "/Data/A3", "numberformat"), None);
+            assert_eq!(text(file, "/Data/A1"), "1.5");
+            assert_eq!(text(file, "/Data/A2"), "text");
+            assert_eq!(
+                property(file, "/Data/A1", "display").as_deref(),
+                Some("1.500")
+            );
+        }
+        assert_eq!(
+            reopened
+                .set("/Data/A1", props.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        assert_eq!(
+            commit.patch().apply(&owner).unwrap().to_bytes().unwrap(),
+            saved
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let changed = after
+            .set(
+                "/Data/A1",
+                Props::new()
+                    .with(Key::wire("font.bold"), false)
+                    .with(Key::wire("underline"), PropValue::Null)
+                    .with(Key::wire("numberformat"), PropValue::Null),
+            )
+            .unwrap();
+        for key in ["font.bold", "underline", "numberformat"] {
+            assert_eq!(property(&changed, "/Data/A1", key), None);
+            assert!(property(&changed, "/Data/A2", key).is_some());
+        }
+        assert_eq!(
+            property(&changed, "/Data/A1", "font.italic").as_deref(),
+            Some("true")
+        );
+        let dump = reopened.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for (k, v) in props.iter() {
+            assert_eq!(
+                rendered(replay.file(), "/Data/A1", k.as_str()),
+                Some(v.to_string()),
+                "{k:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_or_inexact_styles_fail_atomically() {
+    use litchi_ops::Key;
+    let source = fixture();
+    let file = open_owner(&source, true);
+    for (key, bad) in [
+        ("font.size", "0.5pt"),
+        ("font.size", "410pt"),
+        ("font.size", "12.01pt"),
+        ("font.name", "  "),
+        ("font.name", &"😀".repeat(16)),
+        ("font.color", "#123456"),
+        ("font.bold", "perhaps"),
+        ("strike", "sometimes"),
+        ("font.italic", "maybe"),
+        ("underline", "thick"),
+        ("numberformat", &"0".repeat(256)),
+    ] {
+        let e = file
+            .set(
+                "/Data/A1",
+                Props::new()
+                    .with(Key::wire("alignment.indent"), 1)
+                    .with(Key::wire(key), bad.to_owned()),
+            )
+            .unwrap_err();
+        assert_eq!(e.code(), Code::InvalidValue, "{key} {e}");
+    }
+    let properties = Props::new().with(Key::wire("font.bold"), true);
+    let error = file.set("/Data/A1:B1", properties.clone()).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+    assert!(
+        file.set("/Data/A1", properties.with(Key::wire("value"), 2))
+            .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn generated_cell_appearances_and_dates_round_trip() {
+    use litchi_ops::{BatchMode, Key, create};
+    for i in 0..24 {
+        let mut builder = litchi_xls::Builder::new();
+        let sheet = builder.add_worksheet(&format!("Input{i}")).unwrap();
+        builder.write_number(sheet, i, 0, i as f64 + 1.25).unwrap();
+        builder.write_number(sheet, i, 1, 3.5).unwrap();
+        let bytes = builder.build().unwrap().to_bytes().unwrap();
+        let file = open_owner(&bytes, i % 2 == 0);
+        let path = format!("/sheet[1]/A{}", i + 1);
+        let neighbor = format!("/sheet[1]/B{}", i + 1);
+        let size = format!("{}pt", 8 + i);
+        let name = format!("新字体{i}");
+        let code = if i % 3 == 0 {
+            "yyyy-mm-dd".to_owned()
+        } else {
+            format!("0.{}", "0".repeat((i % 8 + 1) as usize))
+        };
+        let line = ["single", "double", "singleAccounting", "doubleAccounting"][i as usize % 4];
+        let props = appearance(&size, &name, &code, line);
+        let output = file
+            .set(path.as_str(), props.clone())
+            .unwrap()
+            .set("/", Props::new().with(Key::wire("workbook.date1904"), true))
+            .unwrap();
+        let saved = output.to_bytes().unwrap();
+        let reopened = open_owner(&saved, i % 2 != 0);
+        let dump = reopened.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for f in [&*reopened, replay.file()] {
+            assert_eq!(
+                rendered(f, "/", "workbook.date1904").as_deref(),
+                Some("true")
+            );
+            for (k, v) in props.iter() {
+                assert_eq!(
+                    rendered(f, &path, k.as_str()),
+                    Some(v.to_string()),
+                    "{i} {k:?}"
+                );
+            }
+            assert_eq!(property(f, &neighbor, "font.name"), None);
+            assert_eq!(property(f, &neighbor, "numberformat"), None);
+            assert_eq!(text(f, &path), (i as f64 + 1.25).to_string());
+        }
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn styled_blanks_replay_and_scalar_edits_keep_the_new_xf() {
+    use litchi_ops::{BatchMode, Key, PropValue, create};
+    let path = "/sheet[1]/A1";
+    let styled = create(FileFormat::Xls)
+        .unwrap()
+        .set(path, Props::new().with(Key::wire("value"), PropValue::Null))
+        .unwrap()
+        .set(path, appearance("12pt", "Liberation Sans", "0.0", "single"))
+        .unwrap();
+    let dump = styled.dump().unwrap();
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    let changed = replay
+        .file()
+        .set(path, Props::new().with(Key::wire("value"), 4))
+        .unwrap();
+    assert_eq!(
+        rendered(&changed, path, "font.name").as_deref(),
+        Some("Liberation Sans")
+    );
+    assert_eq!(rendered(&changed, path, "display").as_deref(), Some("4.0"));
+}
+
+#[test]
+fn other_indexed_sheets_allow_font_edits_and_replay() {
+    use litchi_ops::{BatchMode, Key, create};
+    let simple = include_bytes!("../../../test-data/ole/xls/Simple.xls");
+    let legacy =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-legacy-sheets.xls");
+    for eager in [false, true] {
+        let original = open_owner(simple, eager);
+        let updated = original
+            .set(
+                "/sheet[1]/A1",
+                Props::new().with(Key::wire("font.bold"), true),
+            )
+            .unwrap();
+        let saved = open_owner(&updated.to_bytes().unwrap(), !eager);
+        assert_eq!(
+            property(&saved, "/sheet[1]/A1", "font.bold").as_deref(),
+            Some("true")
+        );
+        let original = open_owner(legacy, eager);
+        let dump = original.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+        assert_eq!(
+            rendered(replay.file(), "/sheet[2]/A1", "font.name").as_deref(),
+            Some("Aptos Narrow")
+        );
+        assert_eq!(
+            rendered(replay.file(), "/sheet[2]/A1", "font.size").as_deref(),
+            Some("12pt")
+        );
+        for path in ["/sheet[2]/A1", "/sheet[2]/B2"] {
+            assert_eq!(text(replay.file(), path), text(&original, path));
+            assert_eq!(
+                property(replay.file(), path, "font.color"),
+                property(&original, path, "font.color")
+            );
+        }
+    }
+}
+
+fn appearance_book() -> litchi_xls::writer::book::Book {
+    use litchi_xls::writer::book::{Book, Cell, Sheet, Value};
+    let mut sheet = Sheet::new("Data");
+    for (column, value) in [(0, Value::Number(12.5)), (1, Value::Blank)] {
+        sheet.cells.push(Cell {
+            row: 0,
+            column,
+            xf: 0,
+            value,
+            formula: None,
+        });
+    }
+    Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    }
+}
+
+#[test]
+fn merged_formatting_requires_the_displayed_anchor() {
+    use litchi_ops::Key;
+    use litchi_xls::writer::book::{Range, write};
+    let mut book = appearance_book();
+    book.sheets[0].merges.push(Range::new(0, 0, 0, 1));
+    let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+    let props = Props::new()
+        .with(Key::wire("font.italic"), true)
+        .with(Key::wire("font.color"), "#FF0000");
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        assert_eq!(
+            property(&file, "/Data/B1", "empty").as_deref(),
+            Some("true")
+        );
+        let err = file.set("/Data/B1", props.clone()).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        for path in ["/Data/A1", "/Data/A1:B1"] {
+            let result = file.set(path, props.clone()).unwrap();
+            let reopened = open_owner(&result.to_bytes().unwrap(), !eager);
+            assert_eq!(
+                property(&reopened, "/Data/A1", "font.italic").as_deref(),
+                Some("true")
+            );
+            assert_eq!(
+                property(&reopened, "/Data/A1", "font.color").as_deref(),
+                Some("#FF0000")
+            );
+            assert_eq!(text(&reopened, "/Data/A1"), "12.5");
+        }
+    }
+}
+
+#[test]
+fn custom_font_color_warns_and_keeps_other_assignments_replayable() {
+    use litchi_ops::{BatchMode, Key, create};
+    let mut book = appearance_book();
+    let mut palette = [litchi_core::RGBColor::new(0, 0, 0); 56];
+    palette[2] = litchi_core::RGBColor::new(0x12, 0x34, 0x56);
+    book.palette = Some(palette);
+    let bytes = litchi_xls::writer::book::write(&book)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let path = "/Data/A1";
+    for eager in [true, false] {
+        let file = open_owner(&bytes, eager)
+            .set(
+                path,
+                Props::new()
+                    .with(Key::wire("font.color"), "#123456")
+                    .with(Key::wire("font.italic"), true),
+            )
+            .unwrap();
+        assert_eq!(
+            property(&file, path, "font.color").as_deref(),
+            Some("#123456")
+        );
+        let dump = file.dump().unwrap();
+        let warning = dump
+            .warnings()
+            .iter()
+            .find(|w| w.property_wire() == Some("font.color"))
+            .unwrap();
+        assert_eq!(warning.code(), Code::UnsupportedProperty);
+        assert!(warning.message().contains("A1"));
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            rendered(replay.file(), path, "font.italic").as_deref(),
+            Some("true")
+        );
+        assert_ne!(
+            rendered(replay.file(), path, "font.color").as_deref(),
+            Some("#123456")
+        );
+        assert_eq!(text(replay.file(), path), "12.5");
+    }
+}
+
+#[test]
+fn replay_keeps_the_date_type_and_display_of_a_builtin_format() {
+    use litchi_ops::{BatchMode, Key, create};
+    let bytes =
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/1900DateWindowing.xls");
+    let path = "/sheet[1]/A1";
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager)
+            .set("/", Props::new().with(Key::wire("workbook.date1904"), true))
+            .unwrap();
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let saved = open_owner(&replay.file().to_bytes().unwrap(), !eager);
+        for book in [&file, &*saved] {
+            assert_eq!(property(book, path, "type").as_deref(), Some("Date"));
+            assert_eq!(property(book, path, "display").as_deref(), Some("1/2/2004"));
+            assert_eq!(text(book, path), "36526");
+            assert_eq!(
+                property(book, "/", "workbook.date1904").as_deref(),
+                Some("true")
+            );
+        }
+        assert_eq!(saved.dump().unwrap().items(), dump.items());
+    }
+}
+
+#[test]
+fn an_explicit_format_takes_precedence_over_its_builtin_id_in_a_dump() {
+    use litchi_ops::{BatchMode, create};
+    let mut book = appearance_book();
+    book.styles.number_formats.push((5, "0.000".into()));
+    book.styles.cell_xfs[0].number_format = 5;
+    let bytes = litchi_xls::writer::book::write(&book)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let source = open_owner(&bytes, true);
+    let dump = source.dump().unwrap();
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for file in [&*source, replay.file()] {
+        assert_eq!(
+            property(file, "/Data/A1", "display").as_deref(),
+            Some("12.500")
+        );
+        assert_eq!(
+            property(file, "/Data/A1", "numberformat").as_deref(),
+            Some("0.000")
+        );
+    }
+}
+
+#[test]
+fn font_size_must_fit_exactly_before_emu_rounding() {
+    use litchi_ops::{Key, PropValue};
+    let bytes = fixture();
+    let file = open_owner(&bytes, true);
+    let path = "/Data/A1";
+    for value in [
+        PropValue::from("0.99999pt"),
+        "1.00001pt".into(),
+        "1.04999pt".into(),
+        "409.55001pt".into(),
+        "1.00000000000000000001pt".into(),
+        "10.0001e-1pt".into(),
+        0.99999.into(),
+        1.00001.into(),
+        409.55001.into(),
+    ] {
+        let err = file
+            .set(
+                path,
+                Props::new()
+                    .with(Key::wire("strike"), true)
+                    .with(Key::wire("font.size"), value),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("font.size"));
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+    for (value, expected) in [
+        ("1pt", "1pt"),
+        ("409.55000PT", "409.55pt"),
+        ("105e-2", "1.05pt"),
+    ] {
+        let changed = file
+            .set(path, Props::new().with(Key::wire("font.size"), value))
+            .unwrap();
+        assert_eq!(
+            rendered(&changed, path, "font.size").as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn malformed_codes_fail_atomically_and_dumps_report_unwritable_source_codes() {
+    use litchi_ops::{BatchMode, Key, create};
+    let bytes = fixture();
+    let source = open_owner(&bytes, true);
+    for code in [
+        "[foo]",
+        "0.0[Red",
+        "0.00;[Red](0.0);0;;@",
+        "\"",
+        "0\"kg",
+        "0_",
+    ] {
+        let err = source
+            .set(
+                "/Data/A1",
+                Props::new()
+                    .with(Key::wire("font.bold"), true)
+                    .with(Key::wire("numberformat"), code),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("numberformat"));
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+    }
+    let mut book = appearance_book();
+    book.styles.number_formats.push((164, "[foo]".into()));
+    book.styles.cell_xfs[0].number_format = 164;
+    let bytes = litchi_xls::writer::book::write(&book)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let dump = open_owner(&bytes, true).dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.property_wire() == Some("numberformat"))
+    );
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(text(replay.file(), "/Data/A1"), "12.5");
+}
+
+#[test]
+fn dropped_explicit_formats_do_not_reactivate_builtin_currency() {
+    use litchi_ops::{BatchMode, Key, create};
+    for id in [5, 8] {
+        let mut book = appearance_book();
+        book.styles.number_formats.push((id, "[foo]0".into()));
+        book.styles.cell_xfs[0].number_format = id;
+        book.sheets[0].cells[0].value = litchi_xls::writer::book::Value::Number(45250.0);
+        let bytes = litchi_xls::writer::book::write(&book)
+            .unwrap()
+            .package
+            .to_bytes()
+            .unwrap();
+        for eager in [true, false] {
+            let source = open_owner(&bytes, eager);
+            let dump = source.dump().unwrap();
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|warning| warning.property_wire() == Some("numberformat"))
+            );
+            assert!(dump.items().iter().all(|item| {
+                item.props
+                    .as_ref()
+                    .is_none_or(|props| props.get(Key::wire("numberformat")).is_none())
+            }));
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            for file in [&*source, replay.file()] {
+                assert_eq!(
+                    property(file, "/Data/A1", "display").as_deref(),
+                    Some("45250")
+                );
+            }
+            assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+        }
+    }
+}
+
+#[test]
+fn replay_preserves_nonstandard_font_zero_even_without_a_font_assignment() {
+    use litchi_ops::{BatchMode, Key, create};
+    use litchi_xls::writer::book::{Color, write};
+
+    for custom_color in [false, true] {
+        let mut book = appearance_book();
+        book.styles.fonts[0].name = "Georgia".into();
+        book.styles.fonts[0].height = 265;
+        if custom_color {
+            book.styles.fonts[0].color = Color::Indexed(10);
+            book.palette = Some([litchi_core::RGBColor::new(0x12, 0x34, 0x56); 56]);
+        }
+        let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+        let path = "/Data/A1";
+        for eager in [true, false] {
+            let file = open_owner(&bytes, eager);
+            let resize = file
+                .set(path, Props::new().with(Key::wire("font.size"), "16pt"))
+                .unwrap()
+                .set(path, Props::new().with(Key::wire("font.size"), "13.25pt"))
+                .unwrap();
+            let clear = file
+                .set(path, Props::new().with(Key::wire("font.bold"), true))
+                .unwrap()
+                .set(path, Props::new().with(Key::wire("font.bold"), false))
+                .unwrap();
+            let numeric = file
+                .set(path, Props::new().with(Key::wire("numberformat"), "0.000"))
+                .unwrap();
+            for original in [&*file, &resize, &clear, &numeric] {
+                let dump = original.dump().unwrap();
+                assert_eq!(
+                    dump.warnings()
+                        .iter()
+                        .any(|w| w.property_wire() == Some("font.color")),
+                    custom_color
+                );
+                let replay = create(FileFormat::Xls)
+                    .unwrap()
+                    .batch(dump.items(), BatchMode::Atomic)
+                    .unwrap();
+                let saved = open_owner(&replay.file().to_bytes().unwrap(), !eager);
+                assert_eq!(
+                    rendered(&saved, path, "font.name").as_deref(),
+                    Some("Georgia")
+                );
+                assert_eq!(
+                    rendered(&saved, path, "font.size").as_deref(),
+                    Some("13.25pt")
+                );
+                assert_eq!(
+                    rendered(&saved, path, "display"),
+                    rendered(original, path, "display")
+                );
+                assert_eq!(saved.dump().unwrap().items(), dump.items());
+            }
+        }
+    }
+}
+
+#[test]
+fn dump_omits_unwritable_names_and_keeps_the_rest_of_the_font() {
+    use litchi_ops::{BatchMode, Key, create};
+    use litchi_xls::writer::book::{Font, write};
+
+    for name in ["A".repeat(32), "  ".into(), "a\0c".into(), "🗓".repeat(16)] {
+        let mut book = appearance_book();
+        book.styles.fonts.push(Font {
+            name,
+            height: 265,
+            italic: true,
+            ..Font::default()
+        });
+        book.styles.cell_xfs[0].font = 1;
+        let bytes = write(&book).unwrap().package.to_bytes().unwrap();
+        for eager in [true, false] {
+            let source = open_owner(&bytes, eager);
+            let dump = source.dump().unwrap();
+            let warning = dump
+                .warnings()
+                .iter()
+                .find(|w| w.property_wire() == Some("font.name"))
+                .unwrap();
+            assert_eq!(warning.code(), Code::UnsupportedProperty);
+            assert!(warning.message().contains("A1"));
+            assert!(dump.items().iter().all(|item| {
+                item.props
+                    .as_ref()
+                    .is_none_or(|p| p.get(Key::wire("font.name")).is_none())
+            }));
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            let saved = open_owner(&replay.file().to_bytes().unwrap(), !eager);
+            assert_eq!(
+                rendered(&saved, "/Data/A1", "font.italic").as_deref(),
+                Some("true")
+            );
+            assert_eq!(
+                rendered(&saved, "/Data/A1", "font.size").as_deref(),
+                Some("13.25pt")
+            );
+            assert_eq!(text(&saved, "/Data/A1"), "12.5");
+            assert_eq!(saved.dump().unwrap().items(), dump.items());
+        }
     }
 }

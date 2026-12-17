@@ -37,6 +37,7 @@ use litchi_xlsx::style::Format as CellFormat;
 use litchi_xlsx::style::cell_format::{
     Border, Color as StyleColor, Fill, Horizontal, Reading, Script, Side, Underline, Vertical,
 };
+use litchi_xlsx::workbook::settings::{Calculation, theme};
 use litchi_xlsx::workbook::worksheet::TablePart;
 use litchi_xlsx::{self as xlsx, Address, Rect};
 
@@ -1156,10 +1157,54 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn props_for(&self, requested: Option<&str>) -> Result<Format<'_>> {
-        self.file.0.owner.finish(|| self.props_unfenced(requested))
+        self.file
+            .0
+            .owner
+            .finish(|| self.props_unfenced(requested, true))
     }
 
-    fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
+    /// Avoid a second projection of all sheet settings just for visibility.
+    pub(crate) fn dump_hidden(&self) -> Result<bool> {
+        self.file.0.owner.finish(|| {
+            Ok(matches!(&self.item, Item::Sheet(sheet) if sheet.handle.visibility().is_hidden()))
+        })
+    }
+
+    /// Read the two fields needed to encode a cell assignment without
+    /// projecting formatting, hyperlinks or rich text a second time.
+    pub(crate) fn dump_content(&self) -> Result<(Option<String>, Option<String>)> {
+        self.file.0.owner.finish(|| {
+            let Item::Cell(item) = &self.item else {
+                return Ok((None, None));
+            };
+            Ok(match item.state()? {
+                CellState::Stored(cell) => {
+                    let formula = match cell {
+                        xlsx::Cell::Formula(f) => Some(f.text().to_owned()),
+                        _ => None,
+                    };
+                    (Some(cell_type(cell).to_owned()), formula)
+                },
+                CellState::Stub => (Some("Number".to_owned()), None),
+                _ => (None, None),
+            })
+        })
+    }
+
+    /// A dump targets a blank workbook, so only the presence of a theme
+    /// matters. Neither the theme data nor the colour slots are needed.
+    pub(crate) fn workbook_dump_props(&self) -> Result<(Format<'_>, bool)> {
+        self.file.0.owner.finish(|| {
+            let theme = match &self.file.0.owner {
+                XlsxOwner::Source(w) => w.has_theme(),
+                XlsxOwner::Eager(p) => p.has_theme(),
+            }
+            .unwrap_or(false);
+            Ok((self.props_unfenced(None, false)?, theme))
+        })
+    }
+
+    fn props_unfenced(&self, requested: Option<&str>, include_theme: bool) -> Result<Format<'_>> {
         let file = self.file;
         let (table, props) = match &self.item {
             Item::Workbook => {
@@ -1185,7 +1230,39 @@ impl<'f> Node<'f> {
                     xlsx::calculation_properties::Mode::Manual => "manual",
                     xlsx::calculation_properties::Mode::AutomaticExceptTables => "autoExceptTables",
                 });
-                (WORKBOOK_PROPS, Props::Workbook(file, first, mode))
+                let calculation = if requested.is_none_or(|k| {
+                    matches!(
+                        k,
+                        "calc.iterate"
+                            | "calc.iterateCount"
+                            | "calc.iterateDelta"
+                            | "calc.fullPrecision"
+                    )
+                }) {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.calculation_settings()?,
+                        XlsxOwner::Eager(p) => p.calculation_settings()?,
+                    }
+                } else {
+                    Calculation::default()
+                };
+                let colors =
+                    if include_theme && requested.is_none_or(|k| k.starts_with("theme.color.")) {
+                        // A damaged optional theme must not hide independent
+                        // workbook properties. The enclosing source fence still
+                        // reports a changed source. Writers load the part strictly.
+                        match &file.0.owner {
+                            XlsxOwner::Source(w) => w.theme_colors(),
+                            XlsxOwner::Eager(p) => p.theme_colors(),
+                        }
+                        .unwrap_or_default()
+                    } else {
+                        theme::Colors::default()
+                    };
+                (
+                    WORKBOOK_PROPS,
+                    Props::Workbook(file, first, mode, calculation, colors),
+                )
             },
             Item::Sheet(sheet) => (
                 SHEET_PROPS,
@@ -1641,7 +1718,13 @@ pub(super) fn raw_value(cell: &xlsx::Cell) -> Value<'_> {
 
 /// The `format` source of an XLSX node: the leaf values a node's keys read.
 pub(crate) enum Props<'a> {
-    Workbook(&'a Xlsx, Option<u32>, Option<&'static str>),
+    Workbook(
+        &'a Xlsx,
+        Option<u32>,
+        Option<&'static str>,
+        Calculation,
+        theme::Colors,
+    ),
     Sheet {
         settings: Box<super::spec::print::Settings>,
         name: &'a str,
@@ -1704,10 +1787,21 @@ impl<'a> Props<'a> {
     /// range, a table's column list, a timestamp).
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Workbook(file, first, mode) => match WORKBOOK_PROPS.get(index)?.name {
-                "firstSheet" => first.map(|n| Value::Int(n.into())),
-                "calc.mode" => mode.map(Value::Token),
-                _ => workbook_value(file, WorkbookKey::at(index)?),
+            Self::Workbook(file, first, mode, calc, ref colors) => {
+                match WORKBOOK_PROPS.get(index)?.name {
+                    "firstSheet" => first.map(|n| Value::Int(n.into())),
+                    "calc.mode" => mode.map(Value::Token),
+                    "calc.iterate" => calc.iterate.map(Value::Bool),
+                    "calc.iterateCount" => calc.count.map(|n| Value::Int(n.into())),
+                    "calc.iterateDelta" => calc.delta.and_then(Value::number),
+                    "calc.fullPrecision" => calc.full_precision.map(Value::Bool),
+                    key if key.starts_with("theme.color.") => {
+                        let name = key.strip_prefix("theme.color.")?;
+                        let i = theme::SLOTS.iter().position(|&k| k == name)?;
+                        colors[i].map(|[r, g, b]| Value::Color(Color::rgb(r, g, b)))
+                    },
+                    _ => workbook_value(file, WorkbookKey::at(index)?),
+                }
             },
             Self::Sheet { ref settings, .. } if index >= 3 => settings.value(index),
             Self::Sheet {

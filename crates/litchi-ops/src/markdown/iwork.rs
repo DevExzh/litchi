@@ -1,5 +1,4 @@
-//! Markdown from the same body text and placeholder projections as the
-//! iWork tree, without materializing navigation nodes or drawable inventories.
+//! Markdown from the rooted iWork text, table and attachment projections.
 
 use std::borrow::Cow;
 
@@ -47,44 +46,120 @@ fn front_matter(handle: &Iwork, options: &MarkdownOptions) -> Result<String> {
     }
 }
 
-/// Every body paragraph, escaped, one Markdown paragraph each; an empty
-/// paragraph is a blank line in Markdown and is skipped. Body tables cannot
-/// be placed among the paragraphs yet, so a document holding one is refused
-/// rather than converted without it.
 #[cfg(feature = "pages")]
 fn pages(
     package: &litchi_pages::Package,
     markdown: &mut String,
     options: &MarkdownOptions,
 ) -> Result<()> {
-    use crate::format::iwork::pages;
-    let tables = package
-        .body_tables()
-        .map_err(|error| leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages))?;
-    if !tables.is_empty() {
-        return Err(Error::new(
-            Code::UnsupportedElement,
-            "Markdown output of Pages body tables is not supported yet",
-        ));
-    }
-    for (index, section) in package.sections().iter().enumerate() {
-        let value = package
-            .section_text(index)
-            .map(Cow::Borrowed)
-            .unwrap_or_else(|_| Cow::Owned(section.plain_text()));
-        for paragraph in value.split('\n') {
-            let shown = if paragraph.contains(pages::is_anchor) {
-                Cow::Owned(pages::visible(paragraph).0)
-            } else {
-                Cow::Borrowed(paragraph)
+    use litchi_pages::body::Attachment;
+    use litchi_pages::header_footer::Kind;
+    let error = |e| leaf_error(LeafError::Pages(e), FileFormat::Pages);
+    let mut attachments = package.body_attachments().map_err(error)?.iter().peekable();
+    let mut merges = package
+        .inline_table_merges()
+        .map_err(|error| {
+            use litchi_pages::table::merge::transaction::Error as MergeError;
+            let code = match error {
+                MergeError::Limit { .. } => Code::LimitExceeded,
+                MergeError::Allocation { .. } => Code::InternalError,
+                _ => Code::CorruptFile,
             };
-            if !shown.trim().is_empty() {
-                markdown.push_str(&iwork_text(&shown, options));
-                markdown.push_str("\n\n");
+            Error::new(code, error.to_string())
+        })?
+        .into_iter();
+    let regions = package.header_footer_regions().map_err(error)?;
+    let mut regions = regions.iter().peekable();
+    let mut utf16 = 0;
+    let notes = package.body_footnotes().map_err(error)?;
+    let mut next_note = 0;
+    for (index, section) in package.sections().iter().enumerate() {
+        let mut footers = Vec::new();
+        while let Some(region) = regions.next_if(|r| r.section_position().get() == index) {
+            if !region.is_empty() {
+                match region.kind() {
+                    Kind::Header => paragraph(markdown, region.text(), options),
+                    Kind::Footer => footers.push(region.text()),
+                }
             }
         }
+        let value = section
+            .body_text()
+            .map(Cow::Borrowed)
+            .unwrap_or_else(|| Cow::Owned(section.plain_text()));
+        for line in value.split('\n') {
+            let mut start = 0;
+            let mut inline = false;
+            for (byte, ch) in line.char_indices() {
+                let at = utf16;
+                utf16 += ch.len_utf16();
+                if ch == '\u{fffc}' {
+                    if inline {
+                        markdown.push_str(&iwork_text(&line[start..byte], options));
+                        markdown.push_str("\n\n");
+                        inline = false;
+                    } else {
+                        paragraph(markdown, &line[start..byte], options);
+                    }
+                    start = byte + ch.len_utf8();
+                    if let Some((_, attachment)) =
+                        attachments.next_if(|(position, _)| *position == at)
+                    {
+                        match attachment {
+                            Attachment::TextBox(text) => paragraph(markdown, text, options),
+                            Attachment::Table(table) => {
+                                paragraph(markdown, table.table().name(), options);
+                                let regions =
+                                    merges.next().ok_or_else(super::workbook::missing_merges)?;
+                                super::workbook::pages_table(markdown, options, table, &regions)?;
+                            },
+                            _ => {},
+                        }
+                    }
+                } else if ch == '\u{e}'
+                    && notes
+                        .get(next_note)
+                        .is_some_and(|note| note.position.utf16_index() as usize == at)
+                {
+                    markdown.push_str(&iwork_text(&line[start..byte], options));
+                    start = byte + ch.len_utf8();
+                    inline = true;
+                    next_note += 1;
+                    markdown.push_str(&format!("[^fn-{next_note}]"));
+                }
+            }
+            if inline {
+                markdown.push_str(&iwork_text(&line[start..], options));
+                markdown.push_str("\n\n");
+            } else {
+                paragraph(markdown, &line[start..], options);
+            }
+            // One UTF-16 unit for the paragraph or section separator.
+            utf16 += 1;
+        }
+        for footer in footers {
+            paragraph(markdown, footer, options);
+        }
+    }
+    if attachments.next().is_some() || next_note != notes.len() {
+        return Err(Error::new(
+            Code::CorruptFile,
+            "Pages attachment position is outside its body text",
+        ));
+    }
+    for (index, note) in notes.into_iter().enumerate() {
+        markdown.push_str(&format!("[^fn-{}]: ", index + 1));
+        markdown.push_str(&iwork_text(&note.text, options).replace('\n', "\n    "));
+        markdown.push_str("\n\n");
     }
     Ok(())
+}
+
+fn paragraph(markdown: &mut String, value: &str, options: &MarkdownOptions) {
+    if !value.trim().is_empty() {
+        markdown.push_str(&iwork_text(value, options));
+        markdown.push_str("\n\n");
+    }
 }
 
 /// One `# Slide N <title>` section per slide, its body text below, slides
@@ -95,20 +170,16 @@ fn keynote(
     markdown: &mut String,
     options: &MarkdownOptions,
 ) -> Result<()> {
-    let count = package
+    let slides = package
         .slides()
-        .map_err(|error| leaf_error(LeafError::Keynote(error), FileFormat::Keynote))?
-        .len();
-    for index in 1..=count {
+        .map_err(|error| leaf_error(LeafError::Keynote(error), FileFormat::Keynote))?;
+    for (position, slide) in slides.iter().enumerate() {
+        let index = position + 1;
         if index > 1 {
             markdown.push_str("\n---\n\n");
         }
-        // As in the slide tree, a placeholder the leaf cannot address
-        // has no text node.
-        let title = package.slide_title(index - 1).ok().flatten();
-        let body = package.slide_body(index - 1).ok().flatten();
-        match title
-            .as_deref()
+        match slide
+            .title()
             .map(str::trim)
             .filter(|title| !title.is_empty())
         {
@@ -120,9 +191,11 @@ fn keynote(
             },
             None => markdown.push_str(&format!("# Slide {index}\n\n")),
         }
-        if let Some(body) = body.as_deref().filter(|body| !body.trim().is_empty()) {
-            markdown.push_str(&iwork_text(body, options));
-            markdown.push_str("\n\n");
+        for storage in slide.text_storages() {
+            paragraph(markdown, storage.text(), options);
+        }
+        for table in slide.text_content() {
+            paragraph(markdown, table, options);
         }
     }
     Ok(())

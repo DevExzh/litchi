@@ -60,6 +60,38 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## XLS cell formats and dates
+
+Write the cell value or formula first. A separate `set` on a stored BIFF8
+cell or a range of stored cells can combine `font.name`, `font.size`,
+`font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
+`numberformat` with alignment, fill, border and protection settings.
+Include the top-left cell when formatting a merged region.
+Use `null` to clear an underline or restore the General number format.
+
+Font sizes use points in increments of 0.05, from 1 through 409.55.
+Colors must match the workbook palette. Font names and number format codes
+can contain up to 31 and 255 UTF-16 code units respectively. Font changes
+require plain text for string cells. Edits refuse ambiguous records and
+extended styles. Number formats accept up to four sections. Close quoted
+literals and use recognized bracket directives such as `[Red]` or `[h]`.
+
+You can format worksheet cells in a workbook that also contains chart
+sheets. A chart sheet has no editable cells. Adding a workbook font is
+refused if it could change text in a chart sheet or embedded chart, or if
+the chart’s font references cannot be read reliably.
+
+An XLS dump preserves the typeface and size of stored cells, including
+those that use the source workbook’s default font. It includes built-in
+number formats unless the workbook supplies its own code for that ID.
+When a font name or format code cannot be written, or a color is outside
+the standard palette, the dump omits that property and records a warning
+in `Dump::warnings`.
+
+Set `workbook.date1904` on `/` to switch the date system in a workbook
+with a stored date setting. Serial numbers stay the same, so displayed
+dates can change.
+
 ## XLSX workbook settings
 
 Use `set` on `/` to change these settings together. Submit other document
@@ -70,6 +102,12 @@ properties such as `title` in a separate set in the same transaction.
 | `workbook.date1904` | Boolean. Changes the date system while keeping stored cell numbers, so displayed dates can change. |
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
 | `calc.mode` | `auto`, `manual` or `autoExceptTables` |
+| `calc.iterate` | Boolean. Enables iterative calculation. |
+| `calc.iterateCount` | Maximum iterations from 1 through 32767 |
+| `calc.iterateDelta` | Finite, non-negative convergence threshold |
+| `calc.fullPrecision` | Boolean. Set to false to calculate with displayed precision. |
+| `theme.color.accent1` through `theme.color.accent6` | Opaque RGB colour such as `#1177AA` |
+| `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
 | `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
@@ -77,8 +115,31 @@ properties such as `title` in a separate set in the same transaction.
 Workbook settings require a single direct view when views are present.
 Edits refuse ambiguous markup and shared property parts. For Strict
 workbooks, the application-properties part must already exist to set
-`extended.*` statistics. A batch dump restores these settings after
-creating the sheets.
+`extended.*` statistics. Setting the iteration count or threshold leaves
+`calc.iterate` unchanged.
+
+Editing a theme requires an existing, uniquely owned theme whose eight
+slots use direct RGB colours without transforms. Changing a slot changes
+the colour displayed everywhere it is referenced, including in cell styles,
+charts, drawings and `&K` header and footer codes. The references stay intact.
+
+A new XLSX workbook has no theme. A batch dump checks for a theme part
+without opening it and warns when it skips the palette. Read the workbook
+properties directly to inspect its colours.
+
+The dump omits default iteration and precision values. When these are the
+only workbook settings to restore, their command goes immediately after
+the dump header, while the workbook is still empty. Otherwise they share
+the final workbook command with settings such as `calc.mode` or `firstSheet`
+after all tabs exist. The dump can also combine repeated font assignments
+into one range command to reduce snapshot size.
+
+Check `dump.warnings()` before replay. If adding settings would exceed
+the default 10,000-item limit or the estimated snapshot budget, the dump
+can omit some or all iteration and precision settings with a warning.
+It keeps `calc.mode`. The snapshot estimate covers some formatted text
+edits. For other edits, including formulas and fills, replay can reach
+the actual snapshot limit without an advance warning.
 
 ## XLSX cell selection
 
