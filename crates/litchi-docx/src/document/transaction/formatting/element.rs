@@ -951,7 +951,6 @@ impl Edit {
             Some(layout) => self.projected.with_spliced_layout(xml, layout),
             None => self.projected.with_rewritten_xml(xml)?,
         };
-        candidate.check_block_attributes(after)?;
         let readback = locate(&candidate, path.steps())?;
         if candidate.xml_bytes().get(readback.start..readback.end) != Some(after.as_slice()) {
             return Err(invalid("element replacement failed exact readback"));
@@ -992,7 +991,6 @@ impl Edit {
             offset,
             xml,
         )?)?;
-        candidate.check_block_attributes(xml)?;
         let (after, _) = container_children(&candidate, container)?;
         let inserted = after
             .children

@@ -3064,3 +3064,114 @@ fn block_attributes_follow_changes_to_the_compatibility_trigger() {
     );
     assert!(layout_value(&first, run, "font.ascii").as_deref() == Some(text.as_str()));
 }
+
+const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+#[test]
+fn block_attributes_recheck_the_entire_body_when_the_last_uri_is_removed() {
+    use litchi_ops::Key;
+    let font = ">".repeat(262_145);
+    let run = "/body/p[1]/r[1]";
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, "");
+        let prepared = file
+            .set(
+                TABLE_PATH,
+                props! {Key::wire("caption") => COMPATIBILITY_URI},
+            )
+            .unwrap()
+            .set(run, props! {Key::wire("font.ascii") => font.as_str()})
+            .unwrap();
+        let before = prepared.to_bytes().unwrap();
+        let reopened =
+            litchi_ops::open_bytes_with(before.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        assert!(layout_value(&reopened, run, "font.ascii").as_deref() == Some(font.as_str()));
+        let err = reopened
+            .set(TABLE_PATH, props! {Key::wire("caption") => "Done"})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::LimitExceeded);
+        let commands = serde_json::json!([
+            {"command":"set","path":TABLE_PATH,"props":{"caption":COMPATIBILITY_URI}},
+            {"command":"set","path":run,"props":{"font.ascii":font}},
+            {"command":"set","path":TABLE_PATH,"props":{"caption":"Done"}}
+        ])
+        .to_string();
+        assert_eq!(
+            file.batch(items(&commands), BatchMode::Atomic)
+                .unwrap_err()
+                .code(),
+            Code::LimitExceeded
+        );
+        assert_eq!(before, reopened.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn block_attributes_recheck_plain_text_cell_and_deferred_paragraph_edits() {
+    use litchi_ops::Key;
+    let tab = "x".repeat(1_048_571) + "\tZ";
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, "")
+            .set(
+                TABLE_PATH,
+                props! {Key::wire("description") => tab.as_str()},
+            )
+            .unwrap();
+        let before = file.to_bytes().unwrap();
+        let file =
+            litchi_ops::open_bytes_with(before.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        assert!(layout_value(&file, TABLE_PATH, "description").as_deref() == Some(tab.as_str()));
+        for path in ["/body/p[2]", "/body/p[2]/r[1]", "/body/tbl[1]/tr[1]/tc[1]"] {
+            let err = file
+                .set(path, props! {Key::wire("text") => COMPATIBILITY_URI})
+                .unwrap_err();
+            assert_eq!(err.code(), Code::LimitExceeded, "{path}");
+            let commands = serde_json::json!([
+                {"command":"set","path":"/body/p[1]","props":{"text":"prefix"}},
+                {"command":"set","path":path,"props":{"text":COMPATIBILITY_URI}}
+            ])
+            .to_string();
+            assert_eq!(
+                file.batch(items(&commands), BatchMode::Atomic)
+                    .unwrap_err()
+                    .code(),
+                Code::LimitExceeded
+            );
+        }
+        assert_eq!(before, file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn block_attributes_check_added_and_replaced_header_and_footer_stories() {
+    use litchi_ops::Key;
+    let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+    let oversized = "x".repeat(1_048_577);
+    for kind in ["header", "footer"] {
+        let add = |font: &str| {
+            blank.add(
+                "/",
+                NewNode::wire(kind)
+                    .prop(Key::wire("text"), "Page")
+                    .prop(Key::wire("font"), font.to_owned()),
+            )
+        };
+        assert_eq!(add(&oversized).err().unwrap().code(), Code::LimitExceeded);
+        let source = add("Before").unwrap().file;
+        let path = format!("/{kind}[1]");
+        let error = source
+            .set(
+                path.as_str(),
+                props! {Key::wire("font")=>oversized.as_str()},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        let run = format!("{path}/p[1]/r[1]");
+        assert_eq!(
+            layout_value(&source, &run, "font.latin").as_deref(),
+            Some("Before")
+        );
+    }
+}

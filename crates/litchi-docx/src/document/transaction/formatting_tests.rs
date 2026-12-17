@@ -2491,27 +2491,26 @@ fn formatting_staging_limits_are_typed_and_atomic() {
 }
 
 #[test]
-fn direct_string_attributes_respect_the_block_limit_on_insert_and_replace() {
+fn direct_string_attributes_respect_the_block_limit_at_publication() {
     let base = snapshot(
         r#"<w:p><w:r><w:rPr><w:rStyle w:val="Existing"/></w:rPr><w:t>Retained</w:t></w:r></w:p>"#,
     );
-    let mut edit = base.edit();
     let first = Position::new(0);
     for property in ["style", "font", "language"] {
-        let result = edit.format_run(first, first, |run| {
+        let mut edit = base.edit();
+        edit.format_run(first, first, |run| {
             let long = Some("\"".repeat(174_763));
             match property {
                 "style" => run.style = long,
                 "font" => run.fonts.get_or_insert_default().ascii = long,
                 _ => run.language.get_or_insert_default().latin = long,
             }
-        });
+        })
+        .unwrap();
         assert!(matches!(
-            result,
+            edit.commit(),
             Err(Error::Document(crate::Error::BlockReadLimit { .. }))
         ));
-        assert_eq!(edit.projected().xml_bytes(), base.xml_bytes());
-        assert!(edit.operations.is_empty());
     }
 }
 

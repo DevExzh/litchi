@@ -343,6 +343,21 @@ impl Package {
             for (change, forward) in &graph_changes {
                 apply_graph_change(opc, change, *forward)
                     .map_err(|error| Error::InvalidFormat(error.to_string()))?;
+                if *forward {
+                    for part in change.parts.iter() {
+                        crate::document::readback::story(&part.content_type, &[], &part.blob)?;
+                    }
+                }
+                for part in change.replaced.iter() {
+                    let name = litchi_opc::PackURI::new(part.name.clone()).map_err(Error::Uri)?;
+                    let changed = opc.get_part(&name)?;
+                    let before = if *forward { &part.before } else { &part.after };
+                    crate::document::readback::story(
+                        changed.content_type(),
+                        before,
+                        &changed.blob_arc(),
+                    )?;
+                }
             }
             if let Some((graph, insert, expected_digest)) = graph_transition {
                 apply_transfer_graph(opc, &graph, insert)

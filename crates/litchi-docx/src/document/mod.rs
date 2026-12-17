@@ -38,6 +38,7 @@ mod model;
 mod owned;
 mod package;
 pub mod raw;
+pub(crate) mod readback;
 #[cfg(test)]
 mod tests;
 mod transaction;

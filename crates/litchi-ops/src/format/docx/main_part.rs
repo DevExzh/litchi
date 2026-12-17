@@ -69,6 +69,7 @@ impl Docx {
             }
             .into());
         }
+        source.validate_replacement(&after)?;
         let next = match self.owner() {
             DocxOwner::Source(package)
                 if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
