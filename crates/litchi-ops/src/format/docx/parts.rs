@@ -391,22 +391,37 @@ fn note_node<'f>(docx: &'f Docx, kind: Kind, index: usize) -> Node<'f> {
 }
 
 impl<'f> Node<'f> {
-    /// One automatic reference run becomes one note addition at the same
-    /// position during dump. Native note ids need not be consecutive.
-    pub(crate) fn referenced_note(&self) -> Result<Option<crate::node::Node<'f>>> {
+    /// References in a run with no other content can be rebuilt in order.
+    /// Each unsupported occurrence still has an entry for a dump warning.
+    pub(crate) fn referenced_notes(&self) -> Result<Vec<Option<crate::node::Node<'f>>>> {
         use litchi_docx::RunContent;
         let Value::Run(run) = &self.value else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        let (kind, id) = match run.contents().map_err(Error::from)?.as_slice() {
-            [RunContent::FootnoteReference(id)] => (Kind::Footnote, *id),
-            [RunContent::EndnoteReference(id)] => (Kind::Endnote, *id),
-            _ => return Ok(None),
-        };
-        Ok(notes(self.docx, note_kind(kind))?
-            .iter()
-            .position(|note| note.id() == id)
-            .map(|index| crate::node::Node::Docx(note_node(self.docx, kind, index))))
+        let contents = run.contents().map_err(Error::from)?;
+        let standalone = contents.iter().all(|part| match part {
+            RunContent::FootnoteReference(_) | RunContent::EndnoteReference(_) => true,
+            RunContent::Text(text) => text.is_empty(),
+            _ => false,
+        });
+        let mut result = Vec::new();
+        for content in contents {
+            let (kind, id) = match content {
+                RunContent::FootnoteReference(id) => (Kind::Footnote, id),
+                RunContent::EndnoteReference(id) => (Kind::Endnote, id),
+                _ => continue,
+            };
+            let key = note_kind(kind);
+            let catalog = notes(self.docx, key)?;
+            let node = catalog
+                .iter()
+                .enumerate()
+                .find(|(_, note)| note.id() == id)
+                .filter(|(_, note)| standalone && note.can_replay(key))
+                .map(|(index, _)| crate::node::Node::Docx(note_node(self.docx, kind, index)));
+            result.push(node);
+        }
+        Ok(result)
     }
 }
 
@@ -1590,22 +1605,10 @@ pub(super) fn props<'a>(docx: &'a Docx, value: PartValue) -> Result<PartProps<'a
             let Some(note) = notes.get(index as usize) else {
                 return Ok(PartProps::None);
             };
-            let mut run = None;
-            'paragraphs: for paragraph in note.paragraphs().map_err(Error::from)? {
-                for candidate in paragraph.addressable_runs().map_err(Error::from)? {
-                    let holds_text = candidate
-                        .contents()
-                        .map_err(Error::from)?
-                        .iter()
-                        .any(|content| matches!(content, litchi_docx::RunContent::Text(value) if !value.is_empty()));
-                    if holds_text {
-                        run = Some(Box::new(
-                            candidate.direct_properties().map_err(Error::from)?,
-                        ));
-                        break 'paragraphs;
-                    }
-                }
-            }
+            let run = note
+                .first_text_properties()
+                .map_err(Error::from)?
+                .map(Box::new);
             PartProps::Note {
                 id: note.id(),
                 text: note.run_text().map_err(Error::from)?,

@@ -1097,14 +1097,42 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 #[cfg(feature = "docx")]
                 if let Node::Docx(run) = &child
                     && kind == ElementKind::Run
-                    && text.is_empty()
-                    && let Some(note) = run.referenced_note()?
                 {
-                    let (add, rest) = out.split(&note, note.kind(), &["id"])?;
-                    out.add(path, note.kind(), add);
-                    out.set(&format!("/{}[last()]", note.kind().as_str()), rest);
-                    runs += 1;
-                    continue;
+                    let mut added = false;
+                    for note in run.referenced_notes()? {
+                        let Some(note) = note else {
+                            out.warnings.push(Error::new(Code::UnsupportedElement, format!(
+                                "dump skipped a DOCX note at {} because its reference, content or formatting cannot be replayed exactly",
+                                child.positional_path()
+                            )));
+                            continue;
+                        };
+                        let before = out.warnings.len();
+                        let (mut add, mut rest) = out.split(&note, note.kind(), &["id"])?;
+                        if before != out.warnings.len() {
+                            out.skip(&note);
+                            continue;
+                        }
+                        // Batch additions with line feeds are restricted
+                        // to runs and paragraphs. The note setter can
+                        // restore the breaks once the reference exists.
+                        if crate::batch::has_text_controls(&add) {
+                            let key = crate::Key::wire("text");
+                            let Some(content) = add.get(key.clone()) else {
+                                out.skip(&note);
+                                continue;
+                            };
+                            rest.push(key.clone(), content.clone());
+                            add = Props::new().with(key, "");
+                        }
+                        out.add(path, note.kind(), add);
+                        out.set(&format!("/{}[last()]", note.kind().as_str()), rest);
+                        runs += 1;
+                        added = true;
+                    }
+                    if added {
+                        continue;
+                    }
                 }
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);

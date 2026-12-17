@@ -312,6 +312,11 @@ impl Docx {
             self.set_part(eager, value, props)?;
         }
         let commit = edit.commit(self)?;
+        // The native text splice has already checked the complete changed
+        // fragment. Only formatting needs the public property projection.
+        if props.iter().all(|(key, _)| key.as_str() == "text") {
+            return Ok(Ok(commit));
+        }
         for node in nodes {
             if let Value::Part(value @ PartValue::Note(kind, index)) = node.value {
                 let current = super::notes(self, kind)?.get(index as usize);
@@ -435,13 +440,7 @@ impl Docx {
                         Ok(())
                     })?;
                 }
-                // An equal assignment need not replace even a rich note.
-                // CDATA is absent from the text projection, so an apparent
-                // match cannot establish equality in that case.
-                if let Some(text) = text
-                    && (note.run_text().map_err(Error::from)? != text
-                        || note.xml_bytes().windows(9).any(|s| s == b"<![CDATA["))
-                {
+                if let Some(text) = text {
                     eager.set_note_text(kind, id, &text).map_err(Error::from)?;
                 }
                 if run != direct::Run::default() {
