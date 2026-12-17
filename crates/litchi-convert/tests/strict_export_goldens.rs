@@ -465,6 +465,7 @@ fn native_strings_follow_xml_line_end_normalization() {
         let lf = native("\n");
         assert_eq!(fingerprint(&native("\r")), fingerprint(&lf));
         assert_eq!(fingerprint(&native("\r\n")), fingerprint(&lf));
+        assert_eq!(fingerprint(&native("<![CDATA[\r\n]]>")), fingerprint(&lf));
         assert_ne!(fingerprint(&native("&#13;")), fingerprint(&lf));
     }
 }

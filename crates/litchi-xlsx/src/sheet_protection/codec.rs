@@ -362,9 +362,16 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                     .ok_or_else(|| invalid("unexpected XML end element"))?;
             },
             Event::CData(_) => {
-                return Err(invalid(
-                    "CDATA is not allowed in worksheet protection metadata",
-                ));
+                if depth < 2
+                    || sheet_protection_depth.is_some()
+                    || core_collection.is_some()
+                    || extension_depth.is_some()
+                    || x14_collection.is_some()
+                {
+                    return Err(invalid(
+                        "CDATA is not allowed in worksheet protection metadata",
+                    ));
+                }
             },
             Event::DocType(_) | Event::PI(_) => {
                 return Err(invalid("DTD and processing instructions are rejected"));
