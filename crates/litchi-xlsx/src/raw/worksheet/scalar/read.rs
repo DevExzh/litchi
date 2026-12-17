@@ -182,8 +182,24 @@ pub(crate) struct Records<'a> {
     pub(crate) max_style: Option<u32>,
 }
 
+// A known dangling reference always needs the repairing parser. Inspect
+// only the final cell, without loading a table just for this probe.
+fn trailing_stale_string(tail: &[u8], count: usize) -> bool {
+    const SHARED: &[u8] = br#" t="s"><v>"#;
+    let Some(end) = tail.strip_suffix(b"</v></c></row>") else {
+        return false;
+    };
+    let Some(start) = memchr::memmem::rfind(end, SHARED) else {
+        return false;
+    };
+    std::str::from_utf8(&end[start + SHARED.len()..])
+        .ok()
+        .and_then(|digits| digits.parse::<usize>().ok())
+        .is_some_and(|index| index >= count)
+}
+
 impl<'a> Records<'a> {
-    pub(crate) fn scan(xml: &'a [u8]) -> Option<Self> {
+    pub(crate) fn scan(xml: &'a [u8], known_strings: Option<usize>) -> Option<Self> {
         if xml.len() < 16 * 1024 || xml.len() > crate::raw::web::MAX_XML_BYTES {
             return None;
         }
@@ -222,6 +238,7 @@ impl<'a> Records<'a> {
         if memchr::memmem::find(tail, br#" t="e">"#).is_some()
             || memchr::memmem::find(tail, br#" t="str">"#).is_some()
             || memchr::memmem::find(tail, b"<f ").is_some()
+            || known_strings.is_some_and(|count| trailing_stale_string(tail, count))
         {
             return None;
         }
@@ -360,7 +377,7 @@ mod tests {
             let xml = mixed("", producer);
             let reference =
                 parse_with_repairs(xml.as_bytes(), || Ok(Some(&strings)), Repairs::Apply).unwrap();
-            let scan = Records::scan(xml.as_bytes()).unwrap();
+            let scan = Records::scan(xml.as_bytes(), None).unwrap();
             assert_eq!(scan.max_style, Some(2));
             assert!(!scan.resolved(&strings[..1]));
             let cells: Vec<_> = scan.into_cells(&strings).unwrap().collect();
@@ -369,7 +386,7 @@ mod tests {
                     .cells(Rect::ALL)
                     .eq(cells.iter().map(|(at, cell, _)| (*at, cell)))
             );
-            let store = Records::scan(xml.as_bytes())
+            let store = Records::scan(xml.as_bytes(), None)
                 .unwrap()
                 .into_store(&strings)
                 .unwrap();
@@ -381,14 +398,14 @@ mod tests {
     #[test]
     fn projection_validates_all_dependencies_before_iteration() {
         let xml = mixed("", false);
-        let read = || Records::scan(xml.as_bytes()).unwrap();
+        let read = || Records::scan(xml.as_bytes(), None).unwrap();
         let strings = [Text::from("zero"), Text::from("one")];
         assert!(read().into_cells(&strings[..1]).is_none());
         let mut invalid = xml.clone();
         let start = invalid.rfind("2024-02-29").unwrap();
         invalid.replace_range(start..start + 10, "2023-02-29");
         assert!(
-            Records::scan(invalid.as_bytes())
+            Records::scan(invalid.as_bytes(), None)
                 .unwrap()
                 .into_cells(&strings)
                 .is_none()
@@ -402,6 +419,20 @@ mod tests {
             Cell::Value(Value::Date(Date::new("2024-02-29").unwrap()))
         );
         assert!(cells.next().is_none());
+    }
+
+    #[test]
+    fn trailing_shared_string_probe_uses_only_known_bounds() {
+        let xml = mixed(
+            r#"<row r="101"><c r="A101" t="s"><v>002</v></c></row>"#,
+            false,
+        );
+        for count in [Some(0), Some(2)] {
+            assert!(Records::scan(xml.as_bytes(), count).is_none());
+        }
+        for count in [None, Some(3)] {
+            assert!(Records::scan(xml.as_bytes(), count).is_some());
+        }
     }
 
     #[test]
@@ -419,7 +450,7 @@ mod tests {
             r#"<c r="B102"/>"#,
         ] {
             let xml = mixed(&format!(r#"<row r="101">{last}</row>"#), false);
-            assert!(Records::scan(xml.as_bytes()).is_none(), "{last}");
+            assert!(Records::scan(xml.as_bytes(), None).is_none(), "{last}");
         }
     }
 }

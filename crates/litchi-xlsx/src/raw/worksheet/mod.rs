@@ -480,7 +480,11 @@ where
     parse_with_repairs(content, strings, Repairs::Refuse)
 }
 
-pub(crate) fn parse_with_repairs<'a, F>(content: &[u8], strings: F, repairs: Repairs) -> Result<Store>
+pub(crate) fn parse_with_repairs<'a, F>(
+    content: &[u8],
+    strings: F,
+    repairs: Repairs,
+) -> Result<Store>
 where
     F: FnOnce() -> Result<Option<&'a [Text]>>,
 {

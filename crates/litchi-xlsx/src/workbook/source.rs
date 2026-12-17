@@ -1886,7 +1886,16 @@ impl SourceWorksheet {
                 cached.as_bytes()
             };
             let mut grid = None;
-            if let Some(records) = raw::worksheet::scalar::read::Records::scan(xml) {
+            let known_strings = match self.owner.shared_strings_uri {
+                None => Some(0),
+                Some(_) => self
+                    .owner
+                    .dependencies
+                    .get()
+                    .and_then(|state| state.shared_strings.get())
+                    .map(|strings| strings.len()),
+            };
+            if let Some(records) = raw::worksheet::scalar::read::Records::scan(xml, known_strings) {
                 let strings = if records.needs_strings() {
                     self.owner.shared_strings()?.unwrap_or_default()
                 } else {
