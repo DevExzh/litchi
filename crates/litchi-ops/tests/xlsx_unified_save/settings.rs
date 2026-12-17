@@ -1127,3 +1127,19 @@ fn optional_layout_cannot_exhaust_a_previously_replayable_snapshot() {
     assert_eq!(commands.items(), original.items());
     blank.batch(commands.items(), BatchMode::Atomic).unwrap();
 }
+
+#[test]
+fn formatted_text_with_room_for_layout_keeps_the_assignment() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let book = alternating_fonts(&blank, 1024)
+        .set(
+            "/sheet[1]",
+            Props::new().with(Key::wire("gridlines"), false),
+        )
+        .unwrap();
+    let dump = book.dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let props = dump.items().last().unwrap().props.as_ref().unwrap();
+    assert!(props.get(Key::wire("gridlines")).is_some());
+    blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+}

@@ -533,13 +533,23 @@ fn titles_require_one_exact_qualifier_and_a_replayable_sheet_identity() {
         file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "A:B"))
             .is_err()
     );
-    let renamed = create(FileFormat::Xlsx)
-        .unwrap()
-        .set(TAB, Props::new().with(Key::wire("printTitleRows"), "1:2"))
-        .unwrap()
-        .set(TAB, Props::new().with(Key::wire("name"), "_x005F_x000A_"))
-        .unwrap();
-    assert!(!text(&replay(&renamed, &["print titles"]), BOOK).contains("Print_Titles"));
+    let escaped = modify(
+        &blank_with(
+            "<sheetData/>",
+            "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>'_x005F_x000A_'!$1:$2</definedName></definedNames>",
+        ),
+        |parts| {
+            let book = parts.get_mut(BOOK).unwrap();
+            *book = book.replace("Sheet1", "_x005F_x000A_");
+        },
+    );
+    assert!(
+        !text(
+            &replay(&open_bytes_owner(escaped, false), &["print titles"]),
+            BOOK
+        )
+        .contains("Print_Titles")
+    );
 }
 
 #[test]
@@ -565,4 +575,144 @@ fn replay_preserves_character_references_in_sheet_names() {
             reopened.dump().unwrap().items()
         );
     }
+}
+
+#[test]
+fn unusable_title_identities_are_atomic_in_either_order() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let titles = Props::new().with(Key::wire("printTitleRows"), "3:4");
+    for name in ["A\rB", "_x005F_x000A_", "_x00AB_"] {
+        let rename = Props::new().with(Key::wire("name"), name);
+        let before = blank.set(TAB, titles.clone()).unwrap();
+        let original = before.to_bytes().unwrap();
+        assert!(before.set(TAB, rename.clone()).is_err());
+        assert_eq!(before.to_bytes().unwrap(), original);
+        let named = blank.set(TAB, rename.clone()).unwrap();
+        assert!(named.set(TAB, titles.clone()).is_err());
+        for steps in [
+            [item(TAB, rename.clone()), item(TAB, titles.clone())],
+            [item(TAB, titles.clone()), item(TAB, rename)],
+        ] {
+            assert!(blank.batch(&steps, BatchMode::Atomic).is_err());
+        }
+    }
+}
+
+#[test]
+fn formula_qualifiers_only_fold_ascii() {
+    for (sheet, qualifier, accepted) in [
+        ("Data", "data", true),
+        ("ß", "ß", true),
+        ("é", "é", true),
+        ("ß", "SS", false),
+        ("é", "e\u{301}", false),
+        ("Σ", "ς", false),
+        ("É", "é", false),
+    ] {
+        let names = format!(
+            "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>'{qualifier}'!$1:$2</definedName></definedNames>"
+        );
+        let bytes = modify(&blank_with("<sheetData/>", &names), |parts| {
+            let book = parts.get_mut(BOOK).unwrap();
+            *book = book.replace("Sheet1", sheet);
+        });
+        for eager in [false, true] {
+            let file = open_bytes_owner(bytes.clone(), eager);
+            let changed = file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "C:E"));
+            assert_eq!(changed.is_ok(), accepted, "{sheet} {qualifier}");
+            let warnings = if accepted {
+                &[][..]
+            } else {
+                &["print titles"][..]
+            };
+            assert_eq!(
+                text(&replay(&file, warnings), BOOK).contains("Print_Titles"),
+                accepted
+            );
+        }
+    }
+}
+
+#[test]
+fn editable_ranges_prevent_partial_protection_replay() {
+    let ranges = r#"<protectedRanges><protectedRange name="Input" sqref="A1"/></protectedRanges>"#;
+    let extension = r#"<extLst><ext uri="{2CEEF56B-AD31-424D-93B8-A0C2F11007F4}"><x14:protectedRanges xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:protectedRange name="Input"><xm:sqref>A1</xm:sqref></x14:protectedRange></x14:protectedRanges></ext></extLst>"#;
+    for exceptions in [
+        ranges.to_owned(),
+        ranges.replace("sqref=", "password='CAFE' sqref="),
+        format!(
+            "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006' xmlns:f='urn:future'><mc:Choice Requires='f'>{ranges}</mc:Choice><mc:Fallback/></mc:AlternateContent>"
+        ),
+        extension.to_owned(),
+    ] {
+        let body = format!(
+            "<sheetViews><sheetView workbookViewId='0' showGridLines='0'/></sheetViews><sheetData/><sheetProtection sheet='1' sort='0'/>{exceptions}"
+        );
+        for eager in [false, true] {
+            let file = open_bytes_owner(blank_with(&body, ""), eager);
+            let sheet = text(&replay(&file, &["protection"]), GRID);
+            assert!(!sheet.contains("sheetProtection"), "{sheet}");
+            assert!(sheet.contains("showGridLines=\"0\""));
+        }
+    }
+}
+
+#[test]
+fn closing_tag_text_does_not_change_the_eager_dump() {
+    for contents in [
+        "<!-- </sheetData> -->",
+        "<row r='1'><c r='A1' t='inlineStr'><is><t><![CDATA[</sheetData>]]></t></is></c></row>",
+    ] {
+        let data = blank_with(
+            &format!(
+                "<sheetViews><sheetView workbookViewId='0' showGridLines='0'/></sheetViews><sheetData>{contents}</sheetData><sheetProtection sheet='1'/><pageMargins left='.5' right='.5' top='1' bottom='1' header='.2' footer='.3'/>"
+            ),
+            "",
+        );
+        let eager = open_bytes_owner(data.clone(), true);
+        let source = open_bytes_owner(data, false);
+        assert_eq!(
+            eager.dump().unwrap().items(),
+            source.dump().unwrap().items()
+        );
+        let sheet = text(&replay(&eager, &[]), GRID);
+        assert!(
+            sheet.contains("showGridLines=\"0\"")
+                && sheet.contains("left=\"0.5\"")
+                && sheet.contains("sheetProtection")
+        );
+    }
+}
+
+#[test]
+fn coalesced_numeric_cells_keep_protection() {
+    use std::fmt::Write as _;
+    for count in [345, 400, 1000] {
+        let mut body = String::from("<sheetData>");
+        for i in 1..=count {
+            write!(body, "<row r='{i}'><c r='A{i}'><v>{i}</v></c></row>").unwrap();
+        }
+        body.push_str("</sheetData><sheetProtection sheet='1' sort='0'/>");
+        let file = open_bytes_owner(blank_with(&body, ""), false);
+        let sheet = text(&replay(&file, &[]), GRID);
+        assert!(sheet.contains("sheet=\"1\"") && sheet.contains("sort=\"0\""));
+    }
+}
+
+#[test]
+fn dump_warns_for_conditional_tabs_and_unrepresented_view_options() {
+    let alt = |body: &str| {
+        format!(
+            "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006' xmlns:f='urn:future'><mc:Choice Requires='f'/><mc:Fallback>{body}</mc:Fallback></mc:AlternateContent>"
+        )
+    };
+    let view = "<sheetViews><sheetView workbookViewId='0' zoomScale='133'><pane ySplit='1' state='frozen' topLeftCell='A2'/></sheetView></sheetViews>";
+    let body = format!(
+        "{}{view}<sheetData/>{}",
+        alt("<sheetPr><tabColor rgb='FF112233'/></sheetPr>"),
+        alt("<autoFilter ref='A1:B8'/>")
+    );
+    let file = open_bytes_owner(blank_with(&body, ""), false);
+    let sheet = text(&replay(&file, &["tab colour", "pane", "filter"]), GRID);
+    assert!(!sheet.contains("tabColor") && !sheet.contains("autoFilter"));
 }
