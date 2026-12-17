@@ -585,6 +585,7 @@ pub(crate) struct RunText {
 }
 
 impl RunText {
+    #[inline]
     pub(crate) fn push<const NOTE: bool>(
         &mut self,
         event: &Event<'_>,

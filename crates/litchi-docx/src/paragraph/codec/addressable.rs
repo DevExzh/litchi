@@ -147,6 +147,27 @@ impl Paragraph {
         Ok(runs)
     }
 
+    /// Keep the paragraph's addressability and namespace checks, but
+    /// materialize properties only for the first run with note content.
+    pub(crate) fn first_note_properties(&self) -> Result<Option<crate::properties::Run>> {
+        let xml = self.xml_bytes();
+        for candidate in self
+            .run_candidates::<false>()?
+            .iter()
+            .filter(|c| c.addressable)
+        {
+            let run = &xml[candidate.start..candidate.end];
+            if !crate::part_scan::note_text(run)?.is_empty() {
+                return crate::properties::parse_run(
+                    run,
+                    candidate.namespaces.as_deref().unwrap_or_default(),
+                )
+                .map(Some);
+            }
+        }
+        Ok(None)
+    }
+
     /// Locate an addressable run in this paragraph's own markup. Returns `None`
     /// for a missing run or a wrapper whose edit ownership is ambiguous.
     ///

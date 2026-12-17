@@ -214,10 +214,8 @@ impl Note {
     /// Returns an error for malformed paragraph or run content.
     pub fn first_text_properties(&self) -> Result<Option<crate::properties::Run>> {
         for paragraph in self.paragraphs()? {
-            for run in paragraph.addressable_runs()? {
-                if !crate::part_scan::note_text(run.xml_bytes())?.is_empty() {
-                    return run.direct_properties().map(Some);
-                }
+            if let Some(properties) = paragraph.first_note_properties()? {
+                return Ok(Some(properties));
             }
         }
         Ok(None)
