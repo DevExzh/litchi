@@ -279,6 +279,26 @@ fn chains_are_bounded_and_forward_chains_resolve_in_order() {
 }
 
 #[test]
+fn local_and_cross_sheet_ranges_keep_distinct_cached_values() {
+    let file = corpus("microsoft-office/excel/excel-values-formulas-chart.xlsx")
+        .set(
+            "/Sheet2/D3",
+            props! { litchi_ops::Key::wire("formula") =>
+            "SUM(Sheet1!B2:B5,B2:B3,Sheet1!D6,ROW(),COLUMN())" },
+        )
+        .expect("add a total on the second worksheet");
+    // Sheet1 has quantities 3, 5, 2 and 4. At B2 and B3 on Sheet2,
+    // the local range has a label and a reference to the amount total.
+    let total = file
+        .evaluate("/Sheet2/D3", &Options::new().recalculate(true))
+        .expect("evaluate both sheets");
+    assert_eq!(
+        total.value(),
+        &Value::Number(14.0 + 49.75 + 49.75 + 3.0 + 4.0)
+    );
+}
+
+#[test]
 fn shared_unresolved_inputs_stay_within_the_workbook_read_budget() {
     let file = corpus("poi/test-data/spreadsheet/15228.xls");
     // Thousands of cells depend on the same unresolved names. Revisiting

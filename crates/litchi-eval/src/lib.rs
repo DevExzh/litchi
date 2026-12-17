@@ -387,7 +387,8 @@ pub struct FormulaEvaluator<'a, W: WorkbookTrait + ?Sized> {
 struct At<'e, 'w, W: WorkbookTrait + ?Sized> {
     evaluator: &'e FormulaEvaluator<'w, W>,
     session: &'e EvalSession,
-    position: (String, u32, u32),
+    sheet_name: &'e str,
+    position: CellRef,
     is_array: bool,
 }
 
@@ -406,12 +407,29 @@ where
     SheetError: From<W::Error>,
 {
     fn get_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
+        // A range on the formula's own sheet can reuse its resolved index
+        // for every cell, including cells whose results are already cached.
+        if sheet_name == self.sheet_name {
+            return self.evaluator.value_at(
+                self.session,
+                sheet_name,
+                CellRef {
+                    row,
+                    col,
+                    ..self.position
+                },
+            );
+        }
         self.evaluator
             .get_cell_value_in(self.session, sheet_name, row, col)
     }
 
     fn current_position(&self) -> Option<(String, u32, u32)> {
-        Some(self.position.clone())
+        Some((
+            self.sheet_name.to_owned(),
+            self.position.row,
+            self.position.col,
+        ))
     }
 
     fn requires_scalar(&self) -> bool {
@@ -625,7 +643,10 @@ where
             row,
             col,
         };
+        self.value_at(session, sheet_name, key)
+    }
 
+    fn value_at(&self, session: &EvalSession, sheet_name: &str, key: CellRef) -> Result<CellValue> {
         let circular = || CellValue::Error("Circular reference detected".to_string());
         let index = match self.status(session, key) {
             CellStatus::Done(value) => return value.ok_or(UNSUPPORTED_FORMULA),
@@ -641,7 +662,7 @@ where
         };
 
         let result = self
-            .stored(sheet_name, row, col)
+            .stored(sheet_name, key.row, key.col)
             .and_then(|stored| match stored {
                 // Prefer the cached result embedded in the file.
                 CellValue::Formula {
@@ -653,7 +674,7 @@ where
                 // than a hard failure.
                 CellValue::Formula {
                     formula, is_array, ..
-                } => self.evaluate_formula(session, sheet_name, row, col, &formula, is_array),
+                } => self.evaluate_formula(session, sheet_name, key, &formula, is_array),
                 other => Ok(other),
             });
         let value = match result {
@@ -1036,8 +1057,7 @@ where
         &self,
         session: &EvalSession,
         sheet_name: &str,
-        row: u32,
-        col: u32,
+        position: CellRef,
         expr: &str,
         is_array: bool,
     ) -> Result<CellValue> {
@@ -1064,7 +1084,8 @@ where
             let at = At {
                 evaluator: self,
                 session,
-                position: (sheet_name.to_owned(), row, col),
+                sheet_name,
+                position,
                 is_array,
             };
             // A formula that points to an empty cell yields numeric zero.
