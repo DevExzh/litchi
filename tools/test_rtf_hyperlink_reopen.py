@@ -108,6 +108,20 @@ def cases():
     yield f'"{URL}"' + r' \\o "Old"', "tooltip", "", True
     yield f'"{URL}"' + r' \\l "Mark"', "anchor", "New", True
     yield f'"{URL}"' + r' \\l "Mark" \\t "Frame"', "anchor", "New", True
+    for address in (
+        "page.rtf?download=1", "page.rtf%3Fdownload=1", "../page.rtf",
+        "file:///docs/page.rtf?download=1", "file:///docs/page.rtf%3Fdownload=1",
+        "file:///docs/page.rtf", "ftp://example.org/doc", "//example.org/doc",
+    ):
+        yield f'"{URL}"', "url", address, False
+    for address in (
+        "http://example.org/doc", "mailto:fred@example.org?subject=One%20Two",
+        "https://safe.example/page.rtf?download=1", "https://safe.example/page.rtf%3Fdownload=1",
+    ):
+        yield f'"{URL}"', "url", address, True
+    yield f'"{URL}"', "anchor", "A" * 41, False
+    for invalid in ("\ufffe", "\uffff"):
+        yield f'"{URL}"', "tooltip", "T" + invalid, False
 
 
 @unittest.skipUnless(CLI and OFFICE, "requires the Litchi CLI and LibreOffice")
@@ -163,3 +177,42 @@ class HyperlinkReopen(unittest.TestCase):
                         self.assertEqual(expected["url"], address)
                         expected[key] = value or None
                     self.assertEqual(exported_link(after.with_suffix(".docx")), expected)
+
+
+    def test_fixed_clock_fields_and_recalculated_fields(self):
+        cli, office = CLI, OFFICE
+        if cli is None or office is None:
+            self.skipTest("requires the Litchi CLI and LibreOffice")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            fixed = {"DATE": "7/7/07", "TIME": "23:51:32"}
+            for name in (*fixed, "PAGE", "NUMPAGES", "SECTIONPAGES", "CREATEDATE",
+                         "SAVEDATE", "PRINTDATE", "UNKNOWN"):
+                with self.subTest(field=name):
+                    path = folder / f"{name}.rtf"
+                    source = (r"{\rtf1\ansi\lang1033\pard A{\field{\*\fldinst " + name
+                              + r"}{\fldrslt " + fixed.get(name, "7") + r"}}B\par}")
+                    path.write_text(source, encoding="ascii")
+                    result = subprocess.run(
+                        [cli, "--json", "set", path, "/field[1]", "--prop", "fldLock=true"],
+                        capture_output=True, timeout=120,
+                    )
+                    if name in fixed:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(b"unsupported_capability", result.stdout + result.stderr)
+                        self.assertEqual(path.read_text(encoding="ascii"), source)
+            subprocess.run(
+                [office, "--headless", "-env:UserInstallation=" + (folder / "profile").as_uri(),
+                 "--convert-to", "docx", "--outdir", folder, *folder.glob("*.rtf")],
+                check=True, capture_output=True, timeout=120,
+            )
+            for name, value in fixed.items():
+                with self.subTest(export=name), ZipFile(folder / f"{name}.docx") as doc:
+                    tree = ET.fromstring(doc.read("word/document.xml"))
+                    locks = [node.get(WORD + "fldLock") for node in tree.iter(WORD + "fldChar")
+                             if node.get(WORD + "fldCharType") == "begin"]
+                    self.assertEqual(locks, ["true"])
+                    text = "".join(node.text or "" for node in tree.iter(WORD + "t"))
+                    self.assertEqual(text, "A" + value + "B")

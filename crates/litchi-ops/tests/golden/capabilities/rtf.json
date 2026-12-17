@@ -2156,11 +2156,20 @@
     {
       "subject": "operation",
       "verb": "set",
+      "element": "field",
+      "context": "native-field-editor",
+      "code": "unsupported_capability",
+      "followUp": "follow-up: native RTF field instruction editor",
+      "reason": "field locks require a plain body DATE or TIME with a valid M/d/yy or 24-hour HH:mm:ss cache, default or US English language settings and no simultaneous instruction change"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
       "element": "hyperlink",
       "context": "native-field-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses require plain ASCII without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Screen tips cannot accompany an anchor or frame. Cached results are read-only"
+      "reason": "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses must be absolute ASCII HTTP, HTTPS or mailto URLs without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Anchors are limited to 40 characters. Screen tips cannot accompany an anchor or frame. Cached results are read-only"
     },
     {
       "subject": "operation",

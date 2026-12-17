@@ -1354,7 +1354,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 35] = [
     operation_gap(
         "get",
         "metadata",
@@ -1518,10 +1518,17 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
     ),
     operation_gap(
         "set",
+        "field",
+        "native-field-editor",
+        FIELD_EDITOR,
+        "field locks require a plain body DATE or TIME with a valid M/d/yy or 24-hour HH:mm:ss cache, default or US English language settings and no simultaneous instruction change",
+    ),
+    operation_gap(
+        "set",
         "hyperlink",
         "native-field-editor",
         FIELD_EDITOR,
-        "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses require plain ASCII without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Screen tips cannot accompany an anchor or frame. Cached results are read-only",
+        "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses must be absolute ASCII HTTP, HTTPS or mailto URLs without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Anchors are limited to 40 characters. Screen tips cannot accompany an anchor or frame. Cached results are read-only",
     ),
     operation_gap(
         "add",
