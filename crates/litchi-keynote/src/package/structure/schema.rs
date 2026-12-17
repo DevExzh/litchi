@@ -48,7 +48,7 @@ const fn message(number: u32, index: u16) -> Field {
 }
 
 /// The reference-bearing messages: (name, fields sorted by number).
-pub(super) static MESSAGES: [(&str, &[Field]); 120] = [
+pub(super) static MESSAGES: [(&str, &[Field]); 121] = [
     (
         "KN.DocumentArchive",
         &[reference(2), message(3, 1), reference(4)],
@@ -596,7 +596,14 @@ pub(super) static MESSAGES: [(&str, &[Field]); 120] = [
         &[message(1, 69)],
     ),
     ("TSCH.ReferenceLineNonStyleArchive", &[message(1, 22)]),
-    ("TSWP.TextStylePresetArchive", &[reference(2), reference(3)]),
+    (
+        "TSWP.DropCapStyleArchive",
+        &[message(1, 22), message(11, 68), message(12, 120)],
+    ),
+    (
+        "TSWP.DropCapStylePropertiesArchive",
+        &[message(3, 69), message(5, 24)],
+    ),
 ];
 
 /// The [`MESSAGES`] index of an admitted native message type.

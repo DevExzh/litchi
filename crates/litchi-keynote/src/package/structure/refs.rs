@@ -252,6 +252,67 @@ mod tests {
     }
 
     #[test]
+    fn native_drop_caps_refer_to_their_owning_stylesheet() {
+        let package = super::super::test_support::fixture("basic.key");
+        let objects = || {
+            package
+                .state
+                .source
+                .components()
+                .iter()
+                .flat_map(|component| &component.archive().objects)
+        };
+        let stylesheet = objects()
+            .find(|object| object.messages.iter().any(|message| message.type_ == 401))
+            .and_then(|object| object.archive_info.identifier)
+            .expect("native stylesheet");
+        let mut count = 0;
+        for object in objects() {
+            for message in &object.messages {
+                if message.type_ == 10_024 {
+                    let refs =
+                        object_references(message.type_, &message.data, WireLimits::default())
+                            .expect("native drop cap");
+                    assert!(refs.contains(&stylesheet));
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!(count, 7);
+    }
+
+    #[test]
+    fn drop_cap_refs_include_the_stylesheet_parent_and_image_fill() {
+        // The style's superclass contains object references even when the
+        // archive header has no outgoing object list.
+        let style = |sheet, data| {
+            let mut base = field(2, b"dropcap-style-0");
+            base.extend(field(3, &reference(7)));
+            base.extend(field(5, &reference(sheet)));
+            let mut payload = field(1, &base);
+            payload.extend(field(12, &field(5, &field(3, &field(6, &reference(data))))));
+            payload
+        };
+        let limits = WireLimits::default();
+        let original = style(11, 11);
+        assert_eq!(
+            object_references(10_024, &original, limits),
+            Ok(vec![7, 11])
+        );
+        let rewritten = rewrite(
+            10_024,
+            &original,
+            limits,
+            &mut |kind, id| match (kind, id) {
+                (RefKind::Object, 11) => Some(300),
+                (RefKind::Data, 11) => Some(500),
+                _ => None,
+            },
+        );
+        assert_eq!(rewritten, Ok(Some(style(300, 500))));
+    }
+
+    #[test]
     fn corpus_header_references_are_found_and_rewrites_round_trip() {
         let limits = WireLimits::default();
         let mut walked_messages = 0usize;
