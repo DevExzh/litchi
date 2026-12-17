@@ -402,3 +402,53 @@ fn setting_the_first_runs_style_also_changes_later_runs() {
         .unwrap();
     assert!(same.to_bytes().unwrap() == bytes);
 }
+
+#[test]
+fn ordered_note_updates_invert_and_replay_across_body_edits() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let input = package(
+        "footnote",
+        &notes("footnote", "<w:r><w:t>First</w:t></w:r>"),
+        false,
+    );
+    let commands: Vec<BatchItem<'_>> = serde_json::from_str(r##"[
+        {"command":"set","path":"/footnote[7]","props":{"bold":true,"size":"12pt"}},
+        {"command":"set","path":"/body/p[1]/r[1]","props":{"text":"Updated"}},
+        {"command":"set","path":"/footnotes/footnote[1]","props":{"text":"Second","color":"#A03020"}},
+        {"command":"add","parent":"/body/p[1]","type":"endnote","props":{"text":"End"}},
+        {"command":"set","path":"/endnote[1]","props":{"italic":true,"underline":"double"}}
+    ]"##).unwrap();
+    for eager in [false, true] {
+        let file = open(eager, input.clone());
+        let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        assert!(commit.patch().apply(&file).unwrap().to_bytes().unwrap() == bytes);
+        assert!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == input
+        );
+        let reopened = open(eager, bytes);
+        for (path, key, expected) in [
+            ("/footnote[7]", "text", "Second"),
+            ("/footnote[7]", "bold", "true"),
+            ("/footnote[7]", "size", "12pt"),
+            ("/footnote[7]", "color", "#A03020"),
+            ("/endnote[1]", "italic", "true"),
+            ("/endnote[1]", "underline", "double"),
+        ] {
+            assert_eq!(property(&reopened, path, key).as_deref(), Some(expected));
+        }
+        let dump = reopened.dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(dump.items(), replay.file().dump().unwrap().items());
+    }
+}
