@@ -1877,7 +1877,7 @@ impl Package {
 /// budget. Retain only the rendered text, never a dense cell rectangle.
 pub(super) fn presentation_tables(
     package: &Package,
-    routes: &[(u64, u64)],
+    routes: &[(u64, u64, u64)],
     semantic: &mut super::SemanticBudget,
 ) -> super::ReadResult<HashMap<u64, String>> {
     if routes.is_empty() {
@@ -1897,24 +1897,37 @@ pub(super) fn presentation_tables(
 
 fn render_tables<'a>(
     package: &'a Package,
-    routes: &[(u64, u64)],
+    routes: &[(u64, u64, u64)],
     budget: &mut ReadBudget<'a>,
 ) -> Result<HashMap<u64, String>, Error> {
-    let mut cache = wire_cells::TileCache::default();
-    let rooted =
-        core::rooted_tables(package, &mut budget.budget, routes, true).map_err(map_core_error)?;
+    // The drawable walk already read the model edge. Inspect the list
+    // envelopes before decoding any table names, stores or tile routes.
     let mut models = Vec::new();
     models
-        .try_reserve_exact(rooted.len())
+        .try_reserve_exact(routes.len())
         .map_err(|_| Error::Allocation {
-            amount: rooted.len(),
+            amount: routes.len(),
         })?;
-    for table in &rooted {
-        let (model, slot) = table.model;
+    let mut seen = std::collections::HashSet::new();
+    seen.try_reserve(routes.len())
+        .map_err(|_| Error::Allocation {
+            amount: routes.len(),
+        })?;
+    for &(_, id, model) in routes {
+        if !seen.insert(model) {
+            return Err(Error::InvalidSource);
+        }
         let object = package.object(model).ok_or(Error::InvalidSource)?;
-        let payload = &object.messages.get(slot).ok_or(Error::InvalidSource)?.data;
-        models.push((table.table_info_identifier, model, slot, payload.as_slice()));
+        let (slot, message) = budget
+            .selected_messages
+            .select(model, &object.messages, &[6001])
+            .map_err(|_| Error::Allocation { amount: 1 })?
+            .unique()
+            .map_err(|_| Error::UnsupportedDependency)?
+            .ok_or(Error::InvalidSource)?;
+        models.push((id, model, slot, message.data.as_slice()));
     }
+    drop(seen);
     let mut eligible = sidecars::eligible_tables(
         models.iter().map(|t| t.3),
         |id| {
@@ -1928,6 +1941,24 @@ fn render_tables<'a>(
         },
         map_common_wire_error,
     )?;
+    if !eligible.iter().any(|&include| include) {
+        budget
+            .budget
+            .references(routes.len().saturating_mul(2))
+            .map_err(map_core_error)?;
+        return Ok(HashMap::new());
+    }
+    // Names outside the eligible set may still be referenced by formulas.
+    let mut catalog = Vec::new();
+    catalog
+        .try_reserve_exact(routes.len())
+        .map_err(|_| Error::Allocation {
+            amount: routes.len(),
+        })?;
+    catalog.extend(routes.iter().map(|&(parent, id, _)| (parent, id)));
+    let rooted =
+        core::rooted_tables(package, &mut budget.budget, &catalog, true).map_err(map_core_error)?;
+    let mut cache = wire_cells::TileCache::default();
     for (table, include) in models.iter().zip(&mut eligible) {
         if *include
             && core::empty_tiles(table.3, package, &mut budget.budget, &mut cache)

@@ -17,7 +17,7 @@ use super::{
 const TABLE: u32 = 6_000;
 
 pub(super) enum Drawable<'a> {
-    Table,
+    Table(u64),
     Group(Vec<u64>),
     Movie(&'a [u8]),
     Placeholder(&'a [u8]),
@@ -34,17 +34,19 @@ pub(super) enum GroupText {
     Table(u64),
 }
 
-struct Slide {
-    owned: Vec<u64>,
+pub(super) struct SlideDrawables {
+    pub(super) owned: Vec<u64>,
+    pub(super) movies: usize,
+    pub(super) tables: usize,
     references: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Drawables<'a> {
-    slides: HashMap<u64, Slide>,
+    slides: HashMap<u64, SlideDrawables>,
     objects: HashMap<u64, Drawable<'a>>,
     groups: HashMap<u64, Vec<GroupText>>,
-    pub(super) tables: Vec<(u64, u64)>,
+    pub(super) tables: Vec<(u64, u64, u64)>,
 }
 
 fn invalid() -> ReadError {
@@ -104,18 +106,22 @@ impl<'a> Drawables<'a> {
                 validate_aggregate(info, &owned, budget, path)?;
             }
             let mut has_group = false;
+            let mut movies = 0;
+            let mut tables = 0;
             let previous_table_count = graph.tables.len();
             for &child in &owned {
                 let object = claim(package, &mut seen, id, child)?;
                 let mut kind = classify(object, id, false, limits, budget, path)?;
                 let in_order = ordered.remove(&child);
-                if !in_order && matches!(kind, Drawable::Table | Drawable::Group(_)) {
+                if !in_order && matches!(kind, Drawable::Table(_) | Drawable::Group(_)) {
                     return Err(invalid());
                 }
                 match &mut kind {
-                    Drawable::Table => {
+                    Drawable::Movie(_) => movies += 1,
+                    Drawable::Table(model) => {
+                        tables += 1;
                         graph.tables.try_reserve(1).map_err(|_| allocation(1))?;
-                        graph.tables.push((id, child));
+                        graph.tables.push((id, child, *model));
                     },
                     Drawable::Group(children) => {
                         has_group = true;
@@ -146,8 +152,10 @@ impl<'a> Drawables<'a> {
             graph.slides.try_reserve(1).map_err(|_| allocation(1))?;
             graph.slides.insert(
                 id,
-                Slide {
+                SlideDrawables {
                     owned,
+                    movies,
+                    tables,
                     references: budget.references - before,
                 },
             );
@@ -179,9 +187,9 @@ impl<'a> Drawables<'a> {
                     stack.push((child, children.into_iter()));
                     continue;
                 },
-                Drawable::Table => {
+                Drawable::Table(model) => {
                     self.tables.try_reserve(1).map_err(|_| allocation(1))?;
-                    self.tables.push((*parent, child));
+                    self.tables.push((*parent, child, model));
                     items.try_reserve(1).map_err(|_| allocation(1))?;
                     items.push(GroupText::Table(child));
                     continue;
@@ -217,11 +225,8 @@ impl<'a> Drawables<'a> {
         self.groups.get(&id).map(Vec::as_slice).ok_or_else(invalid)
     }
 
-    pub(super) fn owned(&self, id: u64) -> ReadResult<&[u64]> {
-        self.slides
-            .get(&id)
-            .map(|slide| slide.owned.as_slice())
-            .ok_or_else(invalid)
+    pub(super) fn slide(&self, id: u64) -> ReadResult<&SlideDrawables> {
+        self.slides.get(&id).ok_or_else(invalid)
     }
 
     pub(super) fn get(&self, id: u64) -> ReadResult<&Drawable<'a>> {
@@ -384,11 +389,30 @@ fn classify<'a>(
             SHAPE_INFO_MESSAGE_TYPE => Drawable::Shape(data),
             MOVIE_MESSAGE_TYPE => Drawable::Movie(data),
             TABLE => {
-                // A drawable-only comment host has no TableInfo model edge.
-                let view = WireView::parse(data, limits)
-                    .map_err(|e| map_wire_preflight_error(e, "Keynote table", path))?;
-                if view.len() == 1
-                    && view.fields().any(|f| f.number() == 1 && f.wire_type() == 2)
+                // Inspect the model edge without constructing a field array
+                // for every table. A drawable-only comment host has no model.
+                let mut fields = 0;
+                let mut has_drawable = false;
+                let mut model = None;
+                litchi_iwa_common::wire::visit_wire_fields(data, limits, |field| {
+                    fields += 1;
+                    match (field.number(), field.wire_type()) {
+                        (1, 2) => has_drawable = true,
+                        (2, 2) if model.is_none() => {
+                            model = Some(local_reference(field.payload(data)?, limits)?)
+                        },
+                        (2, _) => {
+                            return Err(litchi_iwa_common::Error::InvalidFormat(
+                                "invalid Keynote table model edge".into(),
+                            ));
+                        },
+                        _ => {},
+                    }
+                    Ok(())
+                })
+                .map_err(|e| map_wire_preflight_error(e, "Keynote table", path))?;
+                if fields == 1
+                    && has_drawable
                     && !metadata(object, TABLE)?
                         .field_infos
                         .iter()
@@ -396,7 +420,7 @@ fn classify<'a>(
                 {
                     continue;
                 }
-                Drawable::Table
+                Drawable::Table(model.ok_or_else(invalid)?)
             },
             GROUP_MESSAGE_TYPE => {
                 let view = WireView::parse(data, limits)

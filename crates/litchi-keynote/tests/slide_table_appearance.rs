@@ -1835,6 +1835,21 @@ fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> Tes
 }
 
 #[test]
+fn table_admission_rejects_a_model_edge_to_the_table_info() -> TestResult {
+    let bytes = rewrite_object_message(NATIVE_CELLS, MODEL_MEMBER, 2_653_181, |message| {
+        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        info.table_model.identifier = 2_653_181;
+        message.data = info.encode_to_vec();
+        Ok(())
+    })?;
+    assert!(matches!(
+        Package::from_bytes(&bytes)?.text(),
+        Err(litchi_keynote::ReadError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn external_table_model_cannot_resolve_to_an_unrelated_local_object() -> TestResult {
     let bytes = rewrite_object_message(NATIVE_CELLS, MODEL_MEMBER, 2_653_181, |message| {
         let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
@@ -2652,6 +2667,19 @@ fn wide_lists_leave_the_original_slide_text_and_package_intact() -> TestResult {
                 text,
                 "Litchi native Keynote fixture\nBuffa lazy-view migration verification\n2026-08-07"
             );
+        }
+        // This profile fits the slide and model edges, but not the
+        // table catalog. Omitted tables never consume the catalog budget.
+        let options = OpenOptions::new()
+            .semantic_limits(SemanticLimits::builder().max_references(32)?.build()?);
+        let limited = Package::from_bytes_with_options(&input, options)?;
+        if width > 8 {
+            assert_eq!(limited.text()?, text);
+        } else {
+            assert!(matches!(
+                limited.text(),
+                Err(litchi_keynote::ReadError::SemanticLimit { .. })
+            ));
         }
         assert_eq!(package.to_bytes()?, input);
     }

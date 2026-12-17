@@ -1507,10 +1507,11 @@ impl Package {
             "Keynote slide build reference",
             SemanticPath::Slide { index },
         )?;
-        let owned_drawables =
-            drawables.owned(object.archive_info.identifier.ok_or_else(|| {
+        let slide =
+            drawables.slide(object.archive_info.identifier.ok_or_else(|| {
                 ReadError::InvalidFormat("Keynote slide has no identifier".into())
             })?)?;
+        let owned_drawables = &slide.owned;
         let mut builder = Slide::builder(index);
         builder.set_skipped(is_skipped);
         builder
@@ -1520,13 +1521,15 @@ impl Package {
                 amount: preflight.builds,
             })?;
         builder
-            .try_reserve_movies(owned_drawables.len())
+            .try_reserve_movies(slide.movies)
             .map_err(|_error| ReadError::Allocation {
                 resource: "Keynote semantic movies",
-                amount: owned_drawables.len(),
+                amount: slide.movies,
             })?;
+        // Movies and top-level tables never contribute a text storage.
         let storage_capacity = owned_drawables
             .len()
+            .saturating_sub(slide.movies + slide.tables)
             .saturating_add(1)
             .min(budget.remaining_text_storages());
         builder
@@ -1611,7 +1614,7 @@ impl Package {
                     budget.charge_references(references, path)?;
                     builder.push_movie(movie);
                 },
-                Drawable::Table => {
+                Drawable::Table(_) => {
                     if let Some(text) = text.table(drawable_identifier) {
                         budget.charge_text(text.len(), path)?;
                         builder.push_text(text.to_owned());
