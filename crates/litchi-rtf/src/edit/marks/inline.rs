@@ -43,7 +43,7 @@ impl Source<'_> {
 
 impl super::super::Edit {
     /// Change the displayed size of an inline picture in twips. A missing
-    /// dimension requires an existing positive goal. Grouped, scaled and
+    /// dimension must already have a goal of at least 23 twips. Grouped, scaled and
     /// cropped pictures are unsupported.
     ///
     /// # Errors
@@ -76,11 +76,17 @@ impl super::super::Edit {
                 "RTF picture dimensions must be between 1 and 31680 twips",
             ));
         }
-        if width.or(current.goal_width).is_none_or(|n| n <= 0)
-            || height.or(current.goal_height).is_none_or(|n| n <= 0)
+        // Writer clamps smaller goals on import, even on the other axis.
+        const MIN_DISPLAY_TWIPS: i32 = 23;
+        if width
+            .or(current.goal_width)
+            .is_none_or(|n| n < MIN_DISPLAY_TWIPS)
+            || height
+                .or(current.goal_height)
+                .is_none_or(|n| n < MIN_DISPLAY_TWIPS)
         {
             return Err(Error::unsupported_source(
-                "RTF picture edits require two positive display dimensions",
+                "RTF picture edits require both display dimensions to be at least 23 twips",
             ));
         }
         self.stage_mark(Mark::Picture {
@@ -105,6 +111,9 @@ fn check_picture_layout(source: &Source<'_>, group: &Group) -> Result<(), Error>
     for token in source.tokens.get(range).ok_or_else(unsupported)? {
         let seen = match token {
             Token::OpenBrace | Token::CloseBrace => return Err(unsupported()),
+            // A tab can make Writer skip a hex picture and expose the
+            // next one at its ordinal. Binary tokens remain opaque.
+            Token::Text(text) if text.contains('\t') => return Err(unsupported()),
             Token::Control(ControlWord::PictureWidth(_)) => &mut dimensions[0],
             Token::Control(ControlWord::PictureHeight(_)) => &mut dimensions[1],
             Token::Control(ControlWord::PictureGoalWidth(_)) => &mut dimensions[2],
@@ -257,6 +266,14 @@ pub(super) fn field_splices(
     change: &Mark,
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
+    // A malformed HYPERLINK or a field owned by a different story can
+    // make the same ordinal identify a different link in another reader.
+    if package.fields().iter().take(field).any(|prior| {
+        prior.owner != crate::field::FieldOwner::Body
+            || prior.field_type == crate::field::FieldType::Unknown
+    }) {
+        return Err(Error::unsupported_source("ambiguous preceding RTF field"));
+    }
     let group = source.body_group(b"field", package.fields().len(), field)?;
     if source
         .groups_named(b"field")

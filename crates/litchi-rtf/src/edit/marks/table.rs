@@ -113,6 +113,10 @@ impl Rows {
             match token {
                 Token::OpenBrace => depth += 1,
                 Token::CloseBrace => depth = depth.saturating_sub(1),
+                Token::Control(ControlWord::TableCellMerge(..)) => return Err(refuse()),
+                Token::Control(ControlWord::TableNestingLevel(Some(level))) if *level > 1 => {
+                    return Err(refuse());
+                },
                 Token::Control(ControlWord::TableRowDefaults) => {
                     if depth != 1 || current.is_some() {
                         return Err(refuse());

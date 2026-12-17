@@ -1451,7 +1451,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "cell",
         "native-source-closure",
         TABLE_EDITOR,
-        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat row with explicit cell boundaries",
+        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat, unmerged row with explicit cell boundaries",
     ),
     operation_gap(
         "add",
@@ -1472,7 +1472,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "table",
         "native-table-structure",
         TABLE_EDITOR,
-        "table dimensions are read-only. Row layout requires flat definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary",
+        "table dimensions are read-only. Row layout requires flat, unmerged definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary",
     ),
     operation_gap(
         "add",
@@ -1542,7 +1542,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "picture",
         "native-picture-properties",
         PICTURE_EDITOR,
-        "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, positive display goals, 100% scale and no cropping",
+        "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, both display goals of at least 23 twips, 100% scale, no cropping and no tabs in hex data",
     ),
     operation_gap(
         "remove",

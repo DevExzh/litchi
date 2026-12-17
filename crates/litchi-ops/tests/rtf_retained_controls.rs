@@ -434,3 +434,62 @@ fn duplicate_anchor_switches_have_no_projected_hyperlink() {
     assert_eq!(error.code(), litchi_ops::Code::PathNotFound);
     assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
 }
+
+#[test]
+fn new_setters_do_not_cross_ambiguous_field_ordinals() {
+    let template = r#"{\rtf1\ansi\pard A{\field{\*\fldinst @}{\fldrslt left}}B{\field{\*\fldinst HYPERLINK "right"}{\fldrslt right}}\par}"#;
+    for (code, path, key, value) in [
+        (r#"HYPERLINK "old" \\l "A" \\l "B""#, LINK, "tooltip", "new"),
+        (
+            r"FORMTEXT {\*\formfield{\fftype0{\*\ffname Other}}}",
+            FIELD,
+            "fldLock",
+            "true",
+        ),
+    ] {
+        let input = template.replace('@', code);
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let error = file
+            .set(path, Props::new().with(Key::wire(key), value))
+            .unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn picture_edits_refuse_clamped_sizes_and_tabs_in_hex_data() {
+    let original = source(1252, "");
+    for (input, width) in [
+        (original.replace("89504e", "89\t504e"), "2in"),
+        (original.clone(), "1pt"),
+        (original.clone(), "1.1pt"),
+    ] {
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let err = file
+            .set(PICTURE, Props::new().with(Key::wire("width"), width))
+            .unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+    let file = open_bytes(original.into_bytes()).unwrap();
+    let edited = file
+        .set(PICTURE, Props::new().with(Key::wire("width"), "1.15pt"))
+        .unwrap();
+    assert!(String::from_utf8_lossy(&edited.to_bytes().unwrap()).contains(r"\picwgoal23"));
+}
+
+#[test]
+fn merged_and_nested_table_definitions_cannot_be_edited_as_flat_cells() {
+    for controls in [r"\clmgf", r"\clvmgf", r"\itap2"] {
+        let input = source(1252, "").replace(r"\trowd", &format!(r"\trowd{controls}"));
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for (path, key, value) in [(ROW, "header", "true"), (CELL, "valign", "bottom")] {
+            let err = file
+                .set(path, Props::new().with(Key::wire(key), value))
+                .unwrap_err();
+            assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        }
+    }
+}

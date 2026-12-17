@@ -2070,7 +2070,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat row with explicit cell boundaries"
+      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat, unmerged row with explicit cell boundaries"
     },
     {
       "subject": "operation",
@@ -2097,7 +2097,7 @@
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table dimensions are read-only. Row layout requires flat definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary"
+      "reason": "table dimensions are read-only. Row layout requires flat, unmerged definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary"
     },
     {
       "subject": "operation",
@@ -2187,7 +2187,7 @@
       "context": "native-picture-properties",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF picture insertion",
-      "reason": "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, positive display goals, 100% scale and no cropping"
+      "reason": "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, both display goals of at least 23 twips, 100% scale, no cropping and no tabs in hex data"
     },
     {
       "subject": "operation",
