@@ -75,13 +75,27 @@ impl Docx {
     }
 
     /// [`Self::commit_metadata`] for a transaction, which keeps a
-    /// main-document patch per step: a metadata step's is the handle's own
-    /// editor committed empty (the main document is unchanged), and the
-    /// coordinator compares the endpoints' core properties to see the change.
+    /// main-document pair per step. Metadata leaves that pair unchanged.
+    /// The coordinator compares the properties of the package endpoints.
     pub(super) fn set_metadata(&self, props: &Props<'_>, snapshot_budget: usize) -> Result<Commit> {
         let file = self.commit_metadata(props)?;
-        let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
-        let (patch, diagnostics) = WorkEdit::from(editor)?.commit_patch(self)?;
+        let editor = WorkEdit::from(self.edit_with_snapshot_budget(snapshot_budget)?)?;
+        // Keep the admitted main part for both endpoints without committing
+        // an empty body edit in the middle of an atomic group. Managed XML
+        // must retain its native owner. The native commit also supplies the
+        // precise error when the pair exceeds the remaining snapshot budget.
+        if self.0.grouped {
+            let snapshot = match &editor {
+                WorkEdit::Eager(edit) => edit.source()?,
+                WorkEdit::Source(edit) => edit.source()?,
+            };
+            if snapshot.xml_bytes().len() <= snapshot_budget / 2
+                && let Ok(xml) = snapshot.shared_xml()
+            {
+                return Ok(Commit::from_main(file, xml.clone(), xml, 0));
+            }
+        }
+        let (patch, diagnostics) = editor.commit_patch(self)?;
         Ok(Commit::from_parts(file, patch, diagnostics))
     }
 }

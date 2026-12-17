@@ -4252,9 +4252,12 @@ fn changed(steps: &[Step]) -> Result<bool> {
         (Leaf::Pptx(first), Leaf::Pptx(last)) => Ok(!first.source.same_content(&last.target)?),
         #[cfg(feature = "docx")]
         (Leaf::Docx(first_patch), Leaf::Docx(last_patch)) => {
-            // A template merge can change only a header or other story
-            // part: a package-graph change is a change.
-            Ok(first_patch.before() != last_patch.after()
+            // Story and metadata edits often share the exact main part.
+            // Its identity proves equality only for that part. The graph
+            // and metadata still participate in the transaction verdict.
+            let before = first_patch.before();
+            let after = last_patch.after();
+            Ok((!std::ptr::eq(before, after) && before != after)
                 || steps.iter().any(|step| match &step.leaf {
                     Leaf::Docx(patch) => patch.changed_graph(),
                     #[allow(unreachable_patterns)]

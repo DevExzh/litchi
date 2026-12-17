@@ -3298,3 +3298,74 @@ fn story_group_closure_and_best_effort_have_distinct_validation_boundaries() {
     assert_eq!(error.item(), Some(0));
     assert_eq!(layout_value(&file, run, "font.latin"), None);
 }
+
+#[test]
+fn story_group_metadata_retains_snapshot_charge_and_validates_the_last_story() {
+    for eager in [false, true] {
+        let file = open(eager);
+        let meta = items(r#"[{"command":"set","path":"/metadata","props":{"title":"New title"}}]"#);
+        let ordinary = file.batch(&meta, BatchMode::BestEffort).unwrap();
+        let grouped = file.batch(&meta, BatchMode::Atomic).unwrap();
+        assert_eq!(ordinary.diagnostics(), grouped.diagnostics());
+        assert_eq!(
+            ordinary.file().to_bytes().unwrap(),
+            grouped.file().to_bytes().unwrap()
+        );
+        assert_eq!(
+            grouped
+                .patch()
+                .inverse()
+                .apply(grouped.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes()
+        );
+        let charge = grouped.diagnostics().snapshot_bytes();
+        assert_eq!(charge, 2 * XML.len());
+        let limits = SemanticLimits::builder()
+            .max_snapshot_bytes(charge - 1)
+            .unwrap()
+            .build()
+            .unwrap();
+        let error = file
+            .batch_with_options(
+                &meta,
+                BatchMode::Atomic,
+                litchi_ops::EditOptions::new().semantic_limits(limits),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert_eq!(file.to_bytes().unwrap(), bytes());
+    }
+
+    let file = story_group_file("header", true, true);
+    let original = file.to_bytes().unwrap();
+    let commands = serde_json::json!([
+        {"command":"set","path":"/header[1]","props":{"font":"x".repeat(1_048_577)}},
+        {"command":"set","path":"/metadata","props":{"title":"New title"}},
+        {"command":"set","path":"/header[1]","props":{"font":"Arial"}}
+    ])
+    .to_string();
+    let commands = items(&commands);
+    let error = file.batch(&commands[..2], BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded);
+    assert_eq!(error.item(), Some(0));
+    assert_eq!(file.to_bytes().unwrap(), original);
+    let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+    let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        layout_value(&saved, "/header[1]/p[1]/r[1]", "font.latin").as_deref(),
+        Some("Arial")
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&saved)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+}
