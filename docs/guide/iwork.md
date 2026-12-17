@@ -112,6 +112,12 @@ seconds. This keeps edits targeted at the same cells when the display
 changes. Use `cell[cachedValue=6]` to find formulas with a saved numeric
 result of 6.
 
+For Pages, Keynote and Numbers cells, an integer assigned to `value` must
+survive conversion to binary64 and back to the decimal stored in the file.
+The same rule applies to a Numbers `cachedValue`. A value that would round,
+such as `9007199254740993`, returns `invalid_value`. Use a text cell for
+long identifiers.
+
 Litchi converts a Numbers decimal cell to the nearest binary64 value in
 one rounding step. When setting `formula` through `File::set`, use a
 decimal value that matches the stored number's shortest spelling

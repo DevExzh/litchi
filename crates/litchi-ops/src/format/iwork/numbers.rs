@@ -1129,7 +1129,7 @@ pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
                 Some(Scalar::Text(text)) => Some(Input::text(text).map_err(staging)?),
                 Some(Scalar::Bool(value)) => Some(Input::boolean(value)),
                 Some(Scalar::Int(value)) => {
-                    let number = value as f64;
+                    let number = super::write::cell_integer(value)?;
                     Some(Input::number(number).map_err(|_| non_finite())?)
                 },
                 Some(Scalar::Number(value)) => {
@@ -1180,7 +1180,7 @@ fn cached_value(value: &PropValue<'_>) -> Result<CachedValue> {
             },
             Some(Scalar::Bool(value)) => Ok(CachedValue::boolean(value)),
             Some(Scalar::Int(value)) => {
-                let value = value as f64;
+                let value = super::write::cell_integer(value)?;
                 CachedValue::number(value).map_err(|error| edit_error(EditError::Formula(error)))
             },
             Some(Scalar::Number(value)) => {

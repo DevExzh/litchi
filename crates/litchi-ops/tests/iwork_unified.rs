@@ -47,6 +47,56 @@ fn reopen(file: &File) -> File {
     open_bytes(file.to_bytes().expect("publish")).expect("reopen")
 }
 
+#[test]
+fn integer_cells_preserve_the_requested_decimal() {
+    for (fixture, cell) in [
+        #[cfg(feature = "pages")]
+        (
+            "pages/body-table-catalog-native.pages",
+            "/body/tbl[1]/tr[2]/tc[2]",
+        ),
+        #[cfg(feature = "keynote")]
+        (
+            "keynote/slide-table-read-native.key",
+            "/slide[1]/table[1]/tr[2]/tc[2]",
+        ),
+        #[cfg(feature = "numbers")]
+        ("numbers/basic.numbers", "/sheet[1]/table[1]/B3"),
+    ] {
+        let file = read(fixture);
+        let before = file.to_bytes().unwrap();
+        let set = |value: i64| file.set(cell, props! { litchi_ops::Key::wire("value") => value });
+        for value in [
+            (1_i64 << 53) + 1,
+            -(1_i64 << 53) - 1,
+            1 << 60,
+            i64::MAX,
+            i64::MIN,
+        ] {
+            assert_eq!(
+                set(value).unwrap_err().code(),
+                Code::InvalidValue,
+                "{fixture}: {value}"
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+        for value in [
+            1_i64 << 53,
+            (1 << 53) + 2,
+            -1_000_000_000_000_000_000,
+            1_000_000_000_000_000_100,
+        ] {
+            let edited = reopen(&set(value).unwrap());
+            let shown = text(&edited, cell).unwrap();
+            assert_eq!(
+                shown.parse::<f64>().unwrap().to_string(),
+                value.to_string(),
+                "{fixture}"
+            );
+        }
+    }
+}
+
 #[cfg(feature = "pages")]
 mod pages {
     use super::*;
@@ -286,6 +336,22 @@ mod keynote {
 #[cfg(feature = "numbers")]
 mod numbers {
     use super::*;
+
+    #[test]
+    fn a_rounded_integer_cannot_pass_as_a_matching_formula_cache() {
+        let original = read("numbers/formula-budget-native.numbers");
+        let before = original.to_bytes().unwrap();
+        let formula = litchi_ops::Key::wire("formula");
+        let cache = litchi_ops::Key::wire("cachedValue");
+        let error = original
+            .set(
+                "/sheet[1]/table[1]/C3",
+                props! { formula => "=9007199254740992", cache => 9_007_199_254_740_993_i64 },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(original.to_bytes().unwrap(), before);
+    }
 
     #[test]
     fn reads_sheets_tables_and_cells() {
