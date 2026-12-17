@@ -140,6 +140,11 @@ document out as such a batch: replaying it onto
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
+Atomic DOCX batches and `File::edit` check affected headers and footers
+when the group finishes. A later command can correct an earlier value
+if the target is still addressable. A failed final check discards the
+whole group. Best-effort batches check each item independently.
+
 On a direct DOCX body table, set `width` to `auto`, a nonnegative number
 of twips or a percentage in increments of 0.02%. Trailing zeros are
 optional, so `50.020%` and `50.02%` set the same width. Use signed twips
