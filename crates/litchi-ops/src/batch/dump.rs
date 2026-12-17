@@ -700,7 +700,8 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc)?;
         }
-        // Other resources and stories (numbering, headers, notes,
+        // DOCX notes are rebuilt at their inline reference.
+        // Other resources and stories (numbering, headers,
         // comments) are not rebuilt; the created document has its own.
     }
     Ok(())
@@ -1092,6 +1093,18 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         any = true;
         match child.kind() {
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
+                #[cfg(feature = "docx")]
+                if let Node::Docx(run) = &child
+                    && kind == ElementKind::Run
+                    && text(&child)?.is_empty()
+                    && let Some(note) = run.referenced_note()?
+                {
+                    let (add, rest) = out.split(&note, note.kind(), &["id"])?;
+                    out.add(path, note.kind(), add);
+                    out.set(&format!("/{}[last()]", note.kind().as_str()), rest);
+                    runs += 1;
+                    continue;
+                }
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);
                 let rest = out.known_styles(&child, rest, &doc.styles);

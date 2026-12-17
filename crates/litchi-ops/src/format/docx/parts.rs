@@ -390,6 +390,26 @@ fn note_node<'f>(docx: &'f Docx, kind: Kind, index: usize) -> Node<'f> {
     )
 }
 
+impl<'f> Node<'f> {
+    /// One automatic reference run becomes one note addition at the same
+    /// position during dump. Native note ids need not be consecutive.
+    pub(crate) fn referenced_note(&self) -> Result<Option<crate::node::Node<'f>>> {
+        use litchi_docx::RunContent;
+        let Value::Run(run) = &self.value else {
+            return Ok(None);
+        };
+        let (kind, id) = match run.contents().map_err(Error::from)?.as_slice() {
+            [RunContent::FootnoteReference(id)] => (Kind::Footnote, *id),
+            [RunContent::EndnoteReference(id)] => (Kind::Endnote, *id),
+            _ => return Ok(None),
+        };
+        Ok(notes(self.docx, note_kind(kind))?
+            .iter()
+            .position(|note| note.id() == id)
+            .map(|index| crate::node::Node::Docx(note_node(self.docx, kind, index))))
+    }
+}
+
 /// The index `select` picks among `len` children.
 fn pick(len: usize, select: &Select<'_>) -> Option<Option<usize>> {
     Some(match *select {
@@ -1414,15 +1434,23 @@ crate::registry::registry! {
 }
 
 // `/footnotes/footnote[N]` and `/endnotes/endnote[N]` (`FootnoteToNode`).
+const fn note_run(name: &'static str, from: &'static str, setter: S) -> Entry<PartSetter> {
+    let mut entry = run(name, from, setter);
+    entry.access = Access::Set(PartSetter::Run(setter));
+    entry.clear = false;
+    entry
+}
+
 crate::registry::registry! {
     pub(crate) NOTE_PROPS, NOTE_REGISTRY: PartSetter {
     read("id", ValueType::Int),
     rsa("text", ValueType::Text, PartSetter::Text, Constraint::None),
-    read("font", RUN_PROPS[index_of(RUN_PROPS, "font.latin")].ty),
-    read("size", RUN_PROPS[index_of(RUN_PROPS, "size")].ty),
-    read("bold", RUN_PROPS[index_of(RUN_PROPS, "bold")].ty),
-    read("italic", RUN_PROPS[index_of(RUN_PROPS, "italic")].ty),
-    read("color", RUN_PROPS[index_of(RUN_PROPS, "color")].ty),
+    note_run("font", "font.latin", S::RunFontLatin),
+    note_run("size", "size", S::RunSize),
+    note_run("bold", "bold", S::RunBold),
+    note_run("italic", "italic", S::RunItalic),
+    note_run("color", "color", S::RunColor),
+    note_run("underline", "underline", S::RunUnderline),
     }
 }
 
@@ -1569,7 +1597,7 @@ pub(super) fn props<'a>(docx: &'a Docx, value: PartValue) -> Result<PartProps<'a
                         .contents()
                         .map_err(Error::from)?
                         .iter()
-                        .any(|content| matches!(content, litchi_docx::RunContent::Text(_)));
+                        .any(|content| matches!(content, litchi_docx::RunContent::Text(value) if !value.is_empty()));
                     if holds_text {
                         run = Some(Box::new(
                             candidate.direct_properties().map_err(Error::from)?,

@@ -3299,7 +3299,7 @@ pub mod element {
 pub mod endnote {
     use super::*;
 
-    /// `bold` (bool, read only), scoped to the `endnote` element.
+    /// `bold` (bool), scoped to the `endnote` element.
     /// Declared by docx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
@@ -3311,11 +3311,11 @@ pub mod endnote {
     /// Declared by odm, odt, oth.
     pub const CLASS: PropKey<tokens::endnote::Class> = PropKey::new("class");
 
-    /// `color` (color, read only), scoped to the `endnote` element.
+    /// `color` (color), scoped to the `endnote` element.
     /// Declared by docx.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
-    /// `font` (string, read only), scoped to the `endnote` element.
+    /// `font` (string), scoped to the `endnote` element.
     /// Declared by docx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
@@ -3323,7 +3323,7 @@ pub mod endnote {
     /// Declared by docx.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
-    /// `italic` (bool, read only), scoped to the `endnote` element.
+    /// `italic` (bool), scoped to the `endnote` element.
     /// Declared by docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
@@ -3339,13 +3339,17 @@ pub mod endnote {
     /// Declared by pages.
     pub const SCOPE: PropKey<Text> = PropKey::new("scope");
 
-    /// `size` (font-size, read only), scoped to the `endnote` element.
+    /// `size` (font-size), scoped to the `endnote` element.
     /// Declared by docx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `text` (string), scoped to the `endnote` element.
     /// Declared by doc, docx, odm, odt, oth, pages, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `underline` (enum), scoped to the `endnote` element.
+    /// Declared by docx.
+    pub const UNDERLINE: PropKey<tokens::endnote::Underline> = PropKey::new("underline");
 }
 
 /// The `endnotes.*` properties.
@@ -3633,7 +3637,7 @@ pub mod footer {
 pub mod footnote {
     use super::*;
 
-    /// `bold` (bool, read only), scoped to the `footnote` element.
+    /// `bold` (bool), scoped to the `footnote` element.
     /// Declared by docx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
@@ -3645,11 +3649,11 @@ pub mod footnote {
     /// Declared by odm, odt, oth.
     pub const CLASS: PropKey<tokens::footnote::Class> = PropKey::new("class");
 
-    /// `color` (color, read only), scoped to the `footnote` element.
+    /// `color` (color), scoped to the `footnote` element.
     /// Declared by docx.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
-    /// `font` (string, read only), scoped to the `footnote` element.
+    /// `font` (string), scoped to the `footnote` element.
     /// Declared by docx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
@@ -3657,7 +3661,7 @@ pub mod footnote {
     /// Declared by docx.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
-    /// `italic` (bool, read only), scoped to the `footnote` element.
+    /// `italic` (bool), scoped to the `footnote` element.
     /// Declared by docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
@@ -3669,13 +3673,17 @@ pub mod footnote {
     /// Declared by doc, rtf.
     pub const NUMBER: PropKey<i64> = PropKey::new("number");
 
-    /// `size` (font-size, read only), scoped to the `footnote` element.
+    /// `size` (font-size), scoped to the `footnote` element.
     /// Declared by docx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `text` (string), scoped to the `footnote` element.
     /// Declared by doc, docx, odm, odt, oth, pages, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `underline` (enum), scoped to the `footnote` element.
+    /// Declared by docx.
+    pub const UNDERLINE: PropKey<tokens::footnote::Underline> = PropKey::new("underline");
 }
 
 /// The `footnotes.*` properties.

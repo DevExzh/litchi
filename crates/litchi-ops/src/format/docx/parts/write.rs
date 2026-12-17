@@ -311,7 +311,37 @@ impl Docx {
             };
             self.set_part(eager, value, props)?;
         }
-        Ok(Ok(edit.commit(self)?))
+        let commit = edit.commit(self)?;
+        for node in nodes {
+            if let Value::Part(value @ PartValue::Note(kind, index)) = node.value {
+                let current = super::notes(self, kind)?.get(index as usize);
+                let updated = super::notes(commit.file(), kind)?.get(index as usize);
+                if current.map(litchi_docx::footnote::Note::id)
+                    != updated.map(litchi_docx::footnote::Note::id)
+                {
+                    return Err(refusal("the edited note changed identity"));
+                }
+                // Read back through the same catalog and property mapping as get.
+                let actual = super::props(commit.file(), value)?;
+                for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
+                    stage(&assignment, Operation::Set, |_, expected| {
+                        let index = super::index_of(super::NOTE_PROPS, assignment.entry.spec.name);
+                        if actual
+                            .get(index)
+                            .as_ref()
+                            .map(crate::node::Value::as_scalar)
+                            != Some(expected.unwrap_or(Scalar::Text("")))
+                        {
+                            return Err(refusal(
+                                "the edited note does not read back the requested value",
+                            ));
+                        }
+                        Ok(())
+                    })?;
+                }
+            }
+        }
+        Ok(Ok(commit))
     }
 
     fn set_part(
@@ -383,15 +413,40 @@ impl Docx {
                     .get(index as usize)
                     .map(litchi_docx::footnote::Note::id)
                     .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?;
-                let current = super::text(self, value)?;
+                let mut text = None;
+                let mut run = direct::Run::default();
                 for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
-                    let text = stage(&assignment, Operation::Set, |_, value| {
-                        Ok(text_of(value).unwrap_or_default())
+                    stage(&assignment, Operation::Set, |setter, value| {
+                        match setter {
+                            PartSetter::Text => text = Some(text_of(value).unwrap_or_default()),
+                            PartSetter::Run(setter) => {
+                                if let Some(Scalar::Length(length)) = value
+                                    && length.emu() % 6350 != 0
+                                {
+                                    return Err(error(
+                                        Code::InvalidValue,
+                                        "note font sizes require whole half points",
+                                    ));
+                                }
+                                setter.apply_run(&mut run, value)?;
+                            },
+                            _ => return Err(refusal("unknown note assignment")),
+                        }
+                        Ok(())
                     })?;
-                    // Writing a note's own text back is an exact no-op.
-                    if current.as_deref() != Some(text.as_str()) {
-                        eager.set_note_text(kind, id, &text).map_err(Error::from)?;
-                    }
+                }
+                if let Some(text) = text {
+                    eager.set_note_text(kind, id, &text).map_err(Error::from)?;
+                }
+                if run != direct::Run::default() {
+                    let mut change = litchi_docx::document::NoteFormat::default();
+                    change.bold = run.bold;
+                    change.italic = run.italic;
+                    change.size = run.size;
+                    change.font = run.fonts.and_then(|fonts| fonts.ascii);
+                    change.color = run.color;
+                    change.underline = run.underline.map(|line| line.style);
+                    eager.format_note(kind, id, &change).map_err(Error::from)?;
                 }
                 Ok(())
             },
