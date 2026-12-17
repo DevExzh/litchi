@@ -1096,10 +1096,9 @@ impl Edit {
     /// these replacements preserves surrounding XML and refuses fields
     /// or multiple text runs that cannot be replaced unambiguously.
     ///
-    /// When combined with structural edits such as [`Edit::add_paragraph`],
-    /// replacements share the structural editor's paragraph model. This
-    /// retains newly authored hyperlinks but can discard source markup
-    /// the model does not represent.
+    /// Mixed transactions can rebuild the body from the paragraph model.
+    /// Markup outside that model, including hyperlinks, can be lost. Use
+    /// a replacement-only transaction when surrounding XML must be preserved.
     pub fn replace_paragraph_at(
         &mut self,
         position: Position,

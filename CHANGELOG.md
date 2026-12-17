@@ -669,7 +669,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- In packaged ODT files, edits consisting of `replace_paragraph_at` calls preserve surrounding scripts, sections and date fields and refuse ambiguous replacements. Combining replacements with structural edits keeps newly added hyperlinks. Replacements refuse incompatible XML encodings and ambiguous namespace declarations.
+- In packaged ODT files, a single `replace_paragraph_at` call or a batch of these replacements preserves surrounding XML, including scripts, sections and date fields. Mixed transactions can still lose markup such as hyperlinks when they rebuild the body from the paragraph model. Replacements refuse incompatible XML encodings and ambiguous paragraph positions.
 - Editing paragraphs in a flat ODT file with a UTF-8 byte order mark now preserves multibyte text without panicking. ODT and flat ODT readers preserve section boundaries and script contents and recognize document type declarations after the mark. Paragraph and run queries preserve a leading U+FEFF in the text and the requested number of spaces.
 - Streamed XLSB cells report the same grid bounds errors as worksheet drafts and reject oversized style indices and formula metadata on scalar values.
 - Compressed RTF preserves overlapping text across dictionary wraps. Unix document and picture readers reject named pipes without waiting for a writer. Stream readers still accept piped process descriptors. PPT slide insertion explains refusals, and PPTX comments and XLSX conversion findings have a stable order.
