@@ -1545,6 +1545,75 @@ fn native_if_reuses_a_string_added_in_the_same_batch() -> TestResult {
 }
 
 #[test]
+fn authored_if_preserves_lazy_branches_and_recomputes_literal_text() -> TestResult {
+    use litchi_numbers::table::FormulaCachedValue;
+    let source = Package::open(fixture_path())?;
+    let host = At::from_a1("C3")?;
+    let authored = source
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("B3", Input::number(1.0)?)?
+        .set_formula_cached_a1(
+            "C3",
+            Expression::parse(r#"IF(B3,"ready","🪴")"#)?,
+            CachedValue::text("ready")?,
+        )?
+        .commit()?
+        .into_package();
+    let bytes = exact_bytes(&authored);
+    let key = match formula_cell(&bytes, host)?.stored_value() {
+        litchi_numbers_wire::StoredValue::Formula(key) => key,
+        _ => panic!("expected formula key"),
+    };
+    let entries = formula_entries(&bytes)?;
+    let nodes = &entries
+        .iter()
+        .find(|item| item.key == key)
+        .unwrap()
+        .formula
+        .as_ref()
+        .unwrap()
+        .ast_node_array
+        .ast_node;
+    assert_eq!(
+        nodes
+            .iter()
+            .map(|node| node.ast_node_type)
+            .collect::<Vec<_>>(),
+        [36, 34, 19, 35, 34, 19, 35, 16]
+    );
+    let original_key = formula_cell(&bytes, host)?.string_identifier();
+    let mut current = Package::from_bytes(&bytes)?;
+    for (number, expected) in [
+        (Some(-0.125), "ready"),
+        (Some(0.0), "🪴"),
+        (Some(42.0), "ready"),
+        (None, "🪴"),
+        (Some(1.0), "ready"),
+    ] {
+        let change = match number {
+            Some(value) => {
+                current.set_table_cell_a1(0usize, 0usize, "B3", Input::number(value)?)?
+            },
+            None => current.clear_table_cell_a1(0usize, 0usize, "B3")?,
+        };
+        let updated = exact_bytes(change.package());
+        assert_eq!(formula_entries(&updated)?, entries);
+        if number == Some(-0.125) {
+            assert_eq!(
+                formula_cell(&updated, host)?.string_identifier(),
+                original_key
+            );
+        }
+        current = Package::from_bytes(&updated)?;
+        assert_eq!(
+            current.table(0usize, 0usize)?.unwrap().formula_cache(host),
+            Some(&FormulaCachedValue::Text(expected.into()))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn editing_a_precedent_cannot_preserve_an_unsupported_formula_result() -> TestResult {
     let source = Package::open(fixture_path())?;
     let conditional = || {
@@ -1553,7 +1622,14 @@ fn editing_a_precedent_cannot_preserve_an_unsupported_formula_result() -> TestRe
             [
                 Expression::cell(CellReference::relative(2, 1)),
                 Expression::text("ready")?,
-                Expression::text("wait")?,
+                Expression::function(
+                    "IF",
+                    [
+                        Expression::boolean(true),
+                        Expression::text("wait")?,
+                        Expression::text("later")?,
+                    ],
+                )?,
             ],
         )
     };

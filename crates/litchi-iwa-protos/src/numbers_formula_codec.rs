@@ -711,6 +711,10 @@ pub enum FormulaWriteNode<'text> {
         argument_count: u32,
     },
     Range,
+    /// Open one deferred argument after the condition or selector.
+    BeginThunk,
+    /// Close a deferred argument containing one complete expression.
+    EndThunk,
     /// An absolute pivot-category aggregate reference.
     CategoryReference(FormulaWriteCategoryReference),
 }
@@ -1707,6 +1711,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
     }
     validate_write_context(context, owners)?;
     let mut stack = 0usize;
+    let mut thunks = ThunkStack::new();
     let mut ast_bytes = 0usize;
     let mut fields = 1usize;
     let mut text_bytes = 0usize;
@@ -1740,7 +1745,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
                 maximum: options.max_work,
             }));
         }
-        validate_write_node(node, &mut stack, context, owners)?;
+        validate_write_node(node, &mut stack, &mut thunks, context, owners)?;
         let wire = wire_node_requirements(node, context, owners)?;
         ast_bytes = checked(ast_bytes, wire.ast_bytes)?;
         fields = checked(fields, wire.fields)?;
@@ -1759,7 +1764,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
             }));
         }
     }
-    if nodes.is_empty() || stack != 1 {
+    if nodes.is_empty() || stack != 1 || thunks.depth != 0 || thunks.pending != 0 {
         return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
     }
     let mut output_bytes = length_delimited_field_len(1, ast_bytes)?;
@@ -1885,13 +1890,104 @@ pub fn encode_formula_archive(
     execute_formula_archive_plan(plan_formula_archive(nodes, options)?, options)
 }
 
+/// Whether the native function defers this zero-based argument.
+/// IF, IFS and CHOOSE evaluate the selector first and delimit each
+/// remaining argument. IFERROR, AND and OR use ordinary postfix nodes.
+#[must_use]
+pub const fn is_deferred_argument(function: u32, index: usize) -> bool {
+    index != 0 && matches!(function, 19 | 62 | 313)
+}
+
+// Each branch starts with an empty value stack. An operator inside the
+// branch must never consume the selector or a previous argument.
+// Use bounded storage even for arbitrary caller-provided postfix input.
+struct ThunkStack {
+    frames: [(usize, u32); 64],
+    depth: usize,
+    pending: u32,
+}
+
+impl ThunkStack {
+    const fn new() -> Self {
+        Self {
+            frames: [(0, 0); 64],
+            depth: 0,
+            pending: 0,
+        }
+    }
+
+    fn begin(&mut self, stack: &mut usize) -> Result<(), DecodeError> {
+        if *stack == 0 {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        }
+        let maximum = self.frames.len();
+        let frame = self.frames.get_mut(self.depth).ok_or_else(|| {
+            DecodeError::limited(DecodeLimit::Nesting {
+                observed: u32::try_from(self.depth + 1).unwrap_or(u32::MAX),
+                maximum: u32::try_from(maximum).unwrap_or(u32::MAX),
+            })
+        })?;
+        *frame = (*stack, self.pending);
+        self.depth += 1;
+        *stack = 0;
+        self.pending = 0;
+        Ok(())
+    }
+
+    fn end(&mut self, stack: &mut usize) -> Result<(), DecodeError> {
+        if self.depth == 0 || *stack != 1 || self.pending != 0 {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        }
+        self.depth -= 1;
+        let (outer, pending) = self.frames[self.depth];
+        *stack = checked(outer, 1)?;
+        self.pending = pending.checked_add(1).ok_or_else(malformed)?;
+        Ok(())
+    }
+
+    fn consume(&mut self, identifier: u32, count: u32) -> Result<(), DecodeError> {
+        if self.pending == 0 {
+            return Ok(());
+        }
+        if count.checked_sub(1) != Some(self.pending)
+            || !is_deferred_argument(identifier, 1)
+            || (identifier == 62 && count > 3)
+            || (identifier == 313 && !count.is_multiple_of(2))
+        {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        }
+        self.pending = 0;
+        Ok(())
+    }
+}
+
 fn validate_write_node(
     node: &FormulaWriteNode<'_>,
     stack: &mut usize,
+    thunks: &mut ThunkStack,
     context: Option<FormulaWriteContext>,
     owners: &[ResolvedFormulaWriteOwner],
 ) -> Result<(), DecodeError> {
     match node {
+        FormulaWriteNode::BeginThunk => return thunks.begin(stack),
+        FormulaWriteNode::EndThunk => return thunks.end(stack),
+        FormulaWriteNode::Function {
+            identifier,
+            argument_count,
+        } => {
+            thunks.consume(*identifier, *argument_count)?;
+            if *identifier == 0 {
+                return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
+            }
+            let arguments = usize::try_from(*argument_count).map_err(|_error| malformed())?;
+            if *stack < arguments {
+                return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+            }
+            *stack = checked(*stack - arguments, 1)?;
+        },
+        _ if thunks.pending != 0 => {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        },
         FormulaWriteNode::Number(value) => {
             if !value.is_finite() || (value.is_sign_negative() && *value != 0.0) {
                 return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
@@ -1949,19 +2045,6 @@ fn validate_write_node(
             if *stack == 0 {
                 return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
             }
-        },
-        FormulaWriteNode::Function {
-            identifier,
-            argument_count,
-        } => {
-            if *identifier == 0 {
-                return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
-            }
-            let arguments = usize::try_from(*argument_count).map_err(|_error| malformed())?;
-            if *stack < arguments {
-                return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
-            }
-            *stack = checked(*stack - arguments, 1)?;
         },
     }
     Ok(())
@@ -2795,6 +2878,8 @@ fn write_node_kind(node: &FormulaWriteNode<'_>) -> u32 {
         FormulaWriteNode::Percent => 15,
         FormulaWriteNode::Function { .. } => 16,
         FormulaWriteNode::Range => 29,
+        FormulaWriteNode::BeginThunk => 34,
+        FormulaWriteNode::EndThunk => 35,
         FormulaWriteNode::CategoryReference(_) => 66,
     }
 }
@@ -2813,6 +2898,8 @@ const fn write_node_field_count(node: &FormulaWriteNode<'_>) -> usize {
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => 1,
     }
 }
@@ -2898,6 +2985,8 @@ fn encoded_write_node_len_in(
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => Ok(base),
     }
 }
@@ -3002,6 +3091,8 @@ fn encode_write_node_in(
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => {},
     }
     Ok(())
@@ -3476,6 +3567,8 @@ fn validate_canonical_write_node(
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => {},
         _ => return Err(malformed()),
     }
@@ -8446,6 +8539,107 @@ mod tests {
             1_000_000,
             16,
         )
+    }
+
+    #[test]
+    fn writer_encodes_each_lazy_argument_as_an_isolated_expression() {
+        use FormulaWriteNode as N;
+
+        let options = broad_write_options();
+        let call = |identifier, argument_count| N::Function {
+            identifier,
+            argument_count,
+        };
+        let nodes = [
+            N::CellReference {
+                column: FormulaWriteAxis::new(-1, false),
+                row: FormulaWriteAxis::new(0, false),
+            },
+            N::BeginThunk,
+            N::Text("ready"),
+            N::EndThunk,
+            N::BeginThunk,
+            N::Text("wait"),
+            N::EndThunk,
+            call(62, 3),
+        ];
+        let plan = plan_formula_archive(&nodes, options).unwrap();
+        assert_eq!(plan.requirements().nodes(), 8);
+        let (actual, _) = execute_formula_archive_plan(plan, options).unwrap();
+        assert_eq!(
+            actual,
+            formula(&[
+                node(36, |out| {
+                    bytes(out, 26, &[8, 1, 16, 0]);
+                    bytes(out, 27, &[8, 0, 16, 0]);
+                }),
+                node(34, |_| {}),
+                node(19, |out| bytes(out, 6, b"ready")),
+                node(35, |_| {}),
+                node(34, |_| {}),
+                node(19, |out| bytes(out, 6, b"wait")),
+                node(35, |_| {}),
+                node(16, |out| {
+                    varint(out, 2, 62);
+                    varint(out, 3, 3);
+                }),
+            ])
+        );
+        let flag = N::Boolean(true);
+        let open = N::BeginThunk;
+        let close = N::EndThunk;
+        let two = call(62, 2);
+        let binary = N::Binary(BinaryOperator::Add);
+        for invalid in [
+            vec![open, flag, close],
+            vec![flag, close],
+            vec![flag, open, flag, two],
+            vec![flag, open, close, two],
+            vec![flag, open, flag, binary, flag, close, two],
+            vec![flag, open, flag, flag, close, call(62, 3)],
+            vec![flag, open, flag, close, flag, call(62, 3)],
+            vec![flag, open, flag, close, call(235, 2)],
+            vec![flag, open, flag, close, open, flag, close, call(313, 3)],
+            vec![
+                flag,
+                open,
+                flag,
+                close,
+                open,
+                flag,
+                close,
+                open,
+                flag,
+                close,
+                call(62, 4),
+            ],
+        ] {
+            assert!(
+                plan_formula_archive(&invalid, options).is_err(),
+                "{invalid:?}"
+            );
+        }
+        let mut nested = Vec::new();
+        for _ in 0..64 {
+            nested.extend([flag, open]);
+        }
+        nested.push(flag);
+        for _ in 0..64 {
+            nested.extend([close, two]);
+        }
+        let plan = plan_formula_archive(&nested, options).unwrap();
+        execute_formula_archive_plan(plan, options).unwrap();
+        nested.splice(..0, [flag, open]);
+        nested.extend([close, two]);
+        assert!(matches!(
+            plan_formula_archive(&nested, options)
+                .unwrap_err()
+                .resource_limit(),
+            Some(DecodeLimit::Nesting {
+                observed: 65,
+                maximum: 64
+            })
+        ));
     }
 
     #[test]
