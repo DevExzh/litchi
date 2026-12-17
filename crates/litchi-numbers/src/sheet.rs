@@ -301,6 +301,10 @@ impl Builder {
     ///
     /// Returns the rejected table if its name duplicates an existing table or
     /// the backing vector cannot reserve one more entry.
+    #[allow(
+        clippy::result_large_err,
+        reason = "The rejected table must be returned intact without another allocation when reservation fails"
+    )]
     pub fn push_table(&mut self, table: Table) -> InsertResult<(), Table> {
         if self
             .tables
