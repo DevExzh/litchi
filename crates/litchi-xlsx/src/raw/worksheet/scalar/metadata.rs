@@ -69,12 +69,12 @@ fn attributes(name: &[u8], parent: &[u8]) -> Option<&'static str> {
 pub(super) struct Layout<'a> {
     pub(super) envelope: Envelope<'a>,
     pub(super) store: crate::cell::Store,
-    pub(super) outer: Vec<u8>,
+    outer: Vec<u8>,
     descent: bool,
 }
 
 /// Check the worksheet around the rows without compacting it for publication.
-pub(super) fn layout(xml: &[u8]) -> Option<Layout<'_>> {
+pub(super) fn layout(xml: &[u8], accept: impl FnOnce(&[u8]) -> bool) -> Option<Layout<'_>> {
     if (xml.starts_with(b"<?xml") && !xml.starts_with(DECL))
         || xml.len() > crate::raw::web::MAX_XML_BYTES
     {
@@ -86,6 +86,9 @@ pub(super) fn layout(xml: &[u8]) -> Option<Layout<'_>> {
         return None;
     }
     let outer = [&xml[..start], &xml[end..]].concat();
+    if !accept(&outer) {
+        return None;
+    }
     let mut reader = NsReader::from_reader(outer.as_slice());
     let mut stack = Vec::<Vec<u8>>::new();
     let mut events = 0;
@@ -210,7 +213,7 @@ pub(super) fn envelope(xml: &[u8]) -> Option<Envelope<'_>> {
         store,
         outer,
         descent,
-    } = layout(xml)?;
+    } = layout(xml, |_| true)?;
     let mut root = Vec::new();
     super::super::edit::validate_scalar_layout(&outer).ok()?;
     let compact = crate::raw::compact::changed_worksheet(&outer, "compact worksheet metadata")

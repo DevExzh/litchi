@@ -33,14 +33,11 @@ impl<'a> Records<'a> {
         } else {
             // Producer metadata is checked independently of the row body.
             // Leave namespace rewriting and extension capture to the codec.
-            let layout = metadata::layout(xml)?;
-            let outer = layout.outer;
-            if outer.contains(&b'&')
-                || memchr::memmem::find(&outer, b"markup-compatibility").is_some()
-                || memchr::memmem::find(&outer, b"dyDescent").is_some()
-            {
-                return None;
-            }
+            let layout = metadata::layout(xml, |outer| {
+                !outer.contains(&b'&')
+                    && memchr::memmem::find(outer, b"markup-compatibility").is_none()
+                    && memchr::memmem::find(outer, b"dyDescent").is_none()
+            })?;
             (layout.envelope, layout.store)
         };
         let mut max_style = layout
