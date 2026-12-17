@@ -146,6 +146,105 @@ fn xlsb_text_offsets_use_utf16_and_report_unrepresentable_fonts() {
 }
 
 #[test]
+fn xlsb_pronunciation_guides_preserve_mappings_and_report_missing_ranges() {
+    let input = include_bytes!("../../../test-data/ooxml/xlsb/51519.xlsb");
+    for (target, lost) in [
+        (FileFormat::Xlsx, 8),
+        (FileFormat::Xls, 24),
+        #[cfg(feature = "ods")]
+        (FileFormat::Ods, 24),
+    ] {
+        let result = convert(input, target, &Options::new()).unwrap();
+        if target == FileFormat::Xlsx {
+            let package =
+                litchi_opc::OpcPackage::from_bytes(&result.output, Default::default()).unwrap();
+            let uri = litchi_opc::PackURI::new("/xl/sharedStrings.xml").unwrap();
+            let text = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+            assert!(text.contains(concat!(
+                r#"<rPh sb="0" eb="1"><t>トヨ</t></rPh>"#,
+                r#"<rPh sb="1" eb="2"><t>タ</t></rPh>"#,
+                r#"<phoneticPr fontId="1"/>"#,
+            )));
+            assert!(text.contains(r#"<rPh sb="4" eb="6"><t>ニホン</t></rPh>"#));
+            assert_eq!(text.matches("<rPh ").count(), 28);
+        }
+        let losses: Vec<_> = result
+            .report
+            .findings()
+            .iter()
+            .filter(|item| item.category == Category::CharacterFormatting)
+            .collect();
+        assert_eq!(losses.len(), lost, "{target:?}");
+        assert!(
+            losses
+                .iter()
+                .all(|item| item.reason == Reason::NotYetSupported
+                    && matches!(item.location, litchi_convert::Location::Cell { .. }))
+        );
+        let capped = Options::new().limits(litchi_convert::Limits::new().max_findings(0));
+        let limited = convert(input, target, &capped).unwrap();
+        assert_eq!(limited.output, result.output);
+        assert!(limited.report.omitted_findings() >= lost as u64);
+        assert!(matches!(
+            convert(input, target, &capped.on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { finding })
+                if finding.category == Category::CharacterFormatting
+        ));
+    }
+}
+
+#[test]
+fn xlsb_guide_boundaries_cannot_split_a_surrogate_pair() {
+    use litchi_opc::{OpcPackage, PackURI};
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let input = include_bytes!("../../../test-data/ooxml/xlsb/51519.xlsb");
+    // The second shared item has two base characters and two readings
+    // starting at UTF-16 offsets zero and two. Keep both string lengths.
+    for (offset, invalid) in [(5, true), (15, true), (13, false)] {
+        let mut package = OpcPackage::from_bytes(input, Default::default()).unwrap();
+        let uri = PackURI::new("/xl/sharedStrings.bin").unwrap();
+        let mut data = package.get_part(&uri).unwrap().blob().to_vec();
+        let mut records = Records::new(&data, Limits::DEFAULT);
+        let entry = records
+            .by_ref()
+            .map(Result::unwrap)
+            .filter(|r| r.kind() == kind::SST_ITEM)
+            .nth(1)
+            .unwrap();
+        let at = records.offset() - entry.payload().len() + offset;
+        let units: Vec<_> = "🍁".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        data[at..at + 4].copy_from_slice(&units);
+        package.replace_part_payloads(vec![(uri, data)]).unwrap();
+        let mut source = Vec::new();
+        package.write_to(&mut source).unwrap();
+        let result = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+        let found = result.report.findings().iter().any(|item| {
+            item.category == Category::CharacterFormatting
+                && item.reason == Reason::UnreadableSource
+                && matches!(
+                    item.location,
+                    litchi_convert::Location::Cell {
+                        row: 1,
+                        column: 1,
+                        ..
+                    }
+                )
+        });
+        assert_eq!(found, invalid);
+        let output = OpcPackage::from_bytes(&result.output, Default::default()).unwrap();
+        let part = output
+            .get_part(&PackURI::new("/xl/sharedStrings.xml").unwrap())
+            .unwrap();
+        let xml = std::str::from_utf8(part.blob()).unwrap();
+        assert!(!xml.contains('\u{fffd}'));
+        assert_eq!(
+            xml.contains(r#"<rPh sb="0" eb="1"><t>🍁</t></rPh>"#),
+            !invalid
+        );
+    }
+}
+
+#[test]
 fn legacy_excel_exports_report_cached_formulas_names_and_removed_chart_tabs() {
     use litchi_convert::Location;
     let files: [(&[u8], u32, u32, u32); 3] = [

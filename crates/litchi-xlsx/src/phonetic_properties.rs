@@ -15,7 +15,7 @@ const MAX_DEPTH: usize = 128;
 const MAX_EVENTS: usize = 1_000_000;
 
 /// East Asian character conversion used for worksheet phonetic text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhoneticType {
     HalfWidthKatakana,
     FullWidthKatakana,
@@ -24,6 +24,15 @@ pub enum PhoneticType {
 }
 
 impl PhoneticType {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::HalfWidthKatakana => "halfwidthKatakana",
+            Self::FullWidthKatakana => "fullwidthKatakana",
+            Self::Hiragana => "Hiragana",
+            Self::NoConversion => "noConversion",
+        }
+    }
+
     fn parse(value: &str) -> Result<Self> {
         match value {
             "halfwidthKatakana" => Ok(Self::HalfWidthKatakana),
@@ -38,7 +47,7 @@ impl PhoneticType {
 }
 
 /// Alignment of phonetic text relative to its base text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhoneticAlignment {
     NoControl,
     Left,
@@ -47,6 +56,15 @@ pub enum PhoneticAlignment {
 }
 
 impl PhoneticAlignment {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoControl => "noControl",
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Distributed => "distributed",
+        }
+    }
+
     fn parse(value: &str) -> Result<Self> {
         match value {
             "noControl" => Ok(Self::NoControl),

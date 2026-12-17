@@ -2,7 +2,7 @@
 
 use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait as _, Worksheet as _};
 use litchi_core::{FileFormat, RGBColor};
-use litchi_xlsb::package::SharedString;
+use litchi_xlsb::package::{PhoneticAlignment, PhoneticString, PhoneticType, SharedString};
 use litchi_xlsb::{Package, page_setup::PageSetup as XlsbPageSetup, sheet::FeatureSet};
 use std::collections::HashMap;
 
@@ -64,24 +64,106 @@ fn font_details(source: &litchi_xlsb::Workbook, font: &mut Font, index: usize) {
     }
 }
 
+/// Advance only forward through the text. Numeric bounds alone cannot tell
+/// whether a run boundary splits a surrogate pair.
+fn valid_offsets(text: &str, offsets: impl Iterator<Item = u32>) -> bool {
+    let mut chars = text.chars();
+    let mut position = 0u32;
+    for offset in offsets {
+        while position < offset {
+            let Some(c) = chars.next() else { return false };
+            position += c.len_utf16() as u32;
+        }
+        if position != offset {
+            return false;
+        }
+    }
+    true
+}
+
+fn phonetic_text(
+    base: &str,
+    guide: &PhoneticString,
+) -> std::result::Result<crate::sheet::model::Phonetic, Reason> {
+    // XLSB stores the start of each reading. Its end is the beginning of
+    // the next one. Without a first mapping there is no XML range for the
+    // unassigned text, even when the whole base string looks plausible.
+    if !guide.text.is_empty()
+        && guide
+            .runs
+            .first()
+            .is_none_or(|r| r.phonetic_character_index != 0)
+    {
+        return Err(Reason::NotYetSupported);
+    }
+    let base_offsets = guide.runs.iter().flat_map(|r| {
+        let start = u32::from(r.base_character_index);
+        [start, start + u32::from(r.base_character_count)]
+    });
+    let offsets = guide
+        .runs
+        .iter()
+        .map(|r| u32::from(r.phonetic_character_index));
+    if guide.runs.iter().any(|r| r.base_character_count == 0)
+        || !valid_offsets(base, base_offsets)
+        || !valid_offsets(&guide.text, offsets)
+    {
+        return Err(Reason::UnreadableSource);
+    }
+    let end =
+        u32::try_from(guide.text.encode_utf16().count()).map_err(|_| Reason::UnreadableSource)?;
+    let runs = guide
+        .runs
+        .iter()
+        .enumerate()
+        .map(|(i, run)| {
+            let start = u32::from(run.base_character_index);
+            (
+                start,
+                start + u32::from(run.base_character_count),
+                u32::from(run.phonetic_character_index),
+                guide
+                    .runs
+                    .get(i + 1)
+                    .map_or(end, |r| u32::from(r.phonetic_character_index)),
+            )
+        })
+        .collect();
+    Ok(crate::sheet::model::Phonetic {
+        font: u32::from(guide.font_id),
+        text: guide.text.clone(),
+        runs,
+    })
+}
+
+#[derive(Clone)]
+struct FormattedText {
+    index: u32,
+    invalid_runs: bool,
+    missing_guide: Option<Reason>,
+}
+
 /// A shared item can be referenced across worksheets. Store its runs once,
 /// but report malformed formatting at every cell that uses it.
 fn formatted_text(
     source: &litchi_xlsb::Workbook,
     rich: &SharedString,
     workbook: &mut Workbook,
-) -> (u32, Option<Reason>) {
+    target: FileFormat,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+) -> FormattedText {
     let mut text = RichText::plain(rich.text.clone());
-    let mut loss = None;
+    let index = u32::try_from(workbook.strings.len()).unwrap_or(0);
     let fonts = &mut workbook.styles.fonts;
-    if rich
+    let invalid_runs = rich
         .runs
         .iter()
         .any(|r| usize::from(r.font_id) >= fonts.len())
-        || rich.text_runs().is_err()
-    {
-        loss = Some(Reason::UnreadableSource);
-    } else {
+        || !valid_offsets(
+            &rich.text,
+            rich.runs.iter().map(|r| u32::from(r.character_index)),
+        );
+    if !invalid_runs {
         for run in &rich.runs {
             let i = usize::from(run.font_id);
             font_details(source, &mut fonts[i], i);
@@ -91,9 +173,54 @@ fn formatted_text(
             });
         }
     }
-    let index = u32::try_from(workbook.strings.len()).unwrap_or(0);
+    let mut missing_guide = None;
+    if let Some(guide) = &rich.phonetic {
+        let i = usize::from(guide.font_id);
+        if target != FileFormat::Xlsx {
+            if !guide.text.is_empty() {
+                missing_guide = Some(Reason::NotYetSupported);
+            }
+        } else if let Some(font) = fonts.get_mut(i) {
+            match phonetic_text(&rich.text, guide) {
+                Ok(phonetic) => {
+                    font_details(source, font, i);
+                    text.phonetic = Some(phonetic);
+                    objects.set_phonetic_format(
+                        index,
+                        match guide.phonetic_type {
+                            PhoneticType::FullWidthKatakana => {
+                                litchi_xlsx::PhoneticType::FullWidthKatakana
+                            },
+                            PhoneticType::HalfWidthKatakana => {
+                                litchi_xlsx::PhoneticType::HalfWidthKatakana
+                            },
+                            PhoneticType::Hiragana => litchi_xlsx::PhoneticType::Hiragana,
+                            PhoneticType::NoConversion => litchi_xlsx::PhoneticType::NoConversion,
+                        },
+                        match guide.alignment {
+                            PhoneticAlignment::Left => litchi_xlsx::PhoneticAlignment::Left,
+                            PhoneticAlignment::NoControl => {
+                                litchi_xlsx::PhoneticAlignment::NoControl
+                            },
+                            PhoneticAlignment::Center => litchi_xlsx::PhoneticAlignment::Center,
+                            PhoneticAlignment::Distributed => {
+                                litchi_xlsx::PhoneticAlignment::Distributed
+                            },
+                        },
+                    );
+                },
+                Err(reason) => missing_guide = Some(reason),
+            }
+        } else {
+            missing_guide = Some(Reason::UnreadableSource);
+        }
+    }
     workbook.strings.push(text);
-    (index, loss)
+    FormattedText {
+        index,
+        invalid_runs,
+        missing_guide,
+    }
 }
 
 fn line(side: Option<&litchi_xlsb::package::styles::BorderSide>) -> Line {
@@ -395,6 +522,9 @@ pub(crate) fn read(
             };
             let row = cell.row() - 1;
             let column = cell.column() - 1;
+            if target == FileFormat::Xlsx && cell.show_phonetic() {
+                objects.show_phonetic(index, row, column);
+            }
             let plain = |value: &CellValue, strings: &mut Vec<RichText>| match value {
                 CellValue::Empty | CellValue::Formula { .. } => Value::Blank,
                 CellValue::Bool(flag) => Value::Bool(*flag),
@@ -453,24 +583,31 @@ pub(crate) fn read(
                     let rich = cell
                         .rich_string()
                         .or_else(|| key.and_then(|i| source.shared_strings().get(i)));
-                    let value = if let Some(rich) = rich.filter(|item| !item.runs.is_empty()) {
-                        let mut project = || formatted_text(source, rich, &mut workbook);
-                        let (id, loss) = match key {
+                    let value = if let Some(rich) =
+                        rich.filter(|item| !item.runs.is_empty() || item.phonetic.is_some())
+                    {
+                        let mut project =
+                            || formatted_text(source, rich, &mut workbook, target, &mut objects);
+                        let projected = match key {
                             Some(i) => shared_rich.entry(i).or_insert_with(project).clone(),
                             None => project(),
                         };
-                        if let Some(reason) = loss {
+                        let location = Location::Cell {
+                            sheet: index,
+                            row,
+                            column,
+                        };
+                        if projected.invalid_runs {
                             recorder.degraded(
                                 Category::CharacterFormatting,
-                                Location::Cell {
-                                    sheet: index,
-                                    row,
-                                    column,
-                                },
-                                reason,
+                                location,
+                                Reason::UnreadableSource,
                             )?;
                         }
-                        Value::Text(id)
+                        if let Some(reason) = projected.missing_guide {
+                            recorder.dropped(Category::CharacterFormatting, location, reason)?;
+                        }
+                        Value::Text(projected.index)
                     } else {
                         plain(cell.value(), &mut workbook.strings)
                     };

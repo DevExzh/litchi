@@ -5,7 +5,12 @@ use super::{
     model::{ConditionalFormat, Range, Sheet},
 };
 use crate::conditional_formatting::{ColorScale, DataBar, IconSet, Icons};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+pub(super) type PhoneticFormat = (crate::PhoneticType, crate::PhoneticAlignment);
 
 /// Visual comparison applied to a cell range.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +34,7 @@ pub(super) struct VisualFormat {
 #[derive(Default)]
 pub(super) struct SheetObjects {
     pub(super) first_page: Option<litchi_sheet::print::PageNumber>,
+    pub(super) visible_guides: BTreeSet<(u32, u32)>,
     pub(super) blank_runs: Vec<(usize, u32)>,
     pub(super) formulas: Vec<(usize, super::model::FormulaKind, String)>,
     pub(super) drawings: Vec<Drawing>,
@@ -86,6 +92,7 @@ impl SheetObjects {
 #[non_exhaustive]
 pub struct ObjectParts {
     pub(super) external_links: BTreeMap<usize, Vec<u8>>,
+    pub(super) phonetic_formats: BTreeMap<u32, PhoneticFormat>,
     pub(super) sheets: BTreeMap<usize, SheetObjects>,
     pub(super) macro_enabled: bool,
     pub(super) workbook_code_name: Option<String>,
@@ -94,6 +101,36 @@ pub struct ObjectParts {
 }
 
 impl ObjectParts {
+    /// Select the type and alignment of a pronunciation guide by index in
+    /// the authored workbook's string table, before shared-string deduplication.
+    pub fn set_phonetic_format(
+        &mut self,
+        index: u32,
+        kind: crate::PhoneticType,
+        alignment: crate::PhoneticAlignment,
+    ) {
+        if (kind, alignment)
+            == (
+                crate::PhoneticType::FullWidthKatakana,
+                crate::PhoneticAlignment::Left,
+            )
+        {
+            self.phonetic_formats.remove(&index);
+        } else {
+            self.phonetic_formats.insert(index, (kind, alignment));
+        }
+    }
+
+    /// Display the pronunciation guide for this zero-based cell. Other
+    /// cells sharing the same string retain their own visibility.
+    pub fn show_phonetic(&mut self, sheet: usize, row: u32, column: u32) {
+        self.sheets
+            .entry(sheet)
+            .or_default()
+            .visible_guides
+            .insert((row, column));
+    }
+
     /// Select the workbook's formula recalculation mode. The default is automatic.
     pub fn set_calculation_mode(&mut self, mode: crate::calculation_properties::Mode) {
         self.calculation_mode = mode;
