@@ -31,7 +31,7 @@ pub use comments::{CommentChange, NewComment};
 #[cfg(feature = "equation")]
 pub use equation_object::{EquationContent, EquationSource};
 pub use graph::HyperlinkTarget;
-pub use notes::{NewNote, NoteKind};
+pub use notes::{NewNote, NoteFormat, NoteKind};
 pub use picture::{NewPicture, PictureChange};
 pub use smartart::{NewSmartArt, SmartArtParts};
 pub use stories::NewStory;

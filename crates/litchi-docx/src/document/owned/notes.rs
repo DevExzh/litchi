@@ -6,6 +6,10 @@
 //! reference run as an inline insertion, so one commit publishes both, as
 //! comments do. Removal strips the note and every run holding its reference.
 
+mod format;
+mod guard;
+pub use format::NoteFormat;
+
 use litchi_core::Position;
 
 use super::super::{ElementPath, Error, Refusal, Result};
@@ -232,19 +236,19 @@ impl Edit<Package> {
     /// [`Refusal::ComplexContent`] for a note holding a field, and
     /// [`Refusal::InvalidPropertyValue`] for text XML cannot carry.
     pub fn set_note_text(&mut self, kind: NoteKind, id: u32, text: &str) -> Result<&mut Self> {
-        let (name, xml) = self.notes_part(kind)?;
-        // Down to the runs' children, where the reference mark is.
-        let tree = part_scan::scan(&xml, 4).map_err(Error::Document)?;
-        let note = find_note(&tree, kind, id).ok_or_else(not_found)?;
-        // A field is refused rather than kept or dropped.
+        let (name, xml) = self.note_target(kind)?;
+        let guard::Target { tree, note, runs } =
+            guard::Target::resolve(&xml, kind, id, self.is_strict()?)?;
         let element = &tree.elements[note];
-        if part_scan::holds_any(&xml[element.start..element.end], part_scan::FIELD_MARKUP)
-            .map_err(Error::Document)?
+        if text.contains(['\u{fffe}', '\u{ffff}']) {
+            return Err(invalid_value());
+        }
+        if part_scan::run_text(
+            &xml[element.start..element.end],
+            &[b"footnoteRef", b"endnoteRef"],
+        )? == text
         {
-            return Err(Error::Refused {
-                position: 0,
-                reason: Refusal::ComplexContent,
-            });
+            return Ok(self);
         }
         let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
         let mut first_content = true;
@@ -252,30 +256,32 @@ impl Edit<Package> {
             .children(note)
             .filter(|child| tree.elements[*child].is(b"p"))
             .collect();
-        for paragraph in &paragraphs {
-            for run in tree
-                .children(*paragraph)
-                .filter(|child| tree.elements[*child].is(b"r"))
-                .collect::<Vec<_>>()
-            {
-                if tree.child(run, kind.mark().as_bytes()).is_some() {
-                    continue;
-                }
-                let element = &tree.elements[run];
-                if first_content {
-                    first_content = false;
-                    let properties = tree.child(run, b"rPr").map(|child| {
-                        let rpr = &tree.elements[child];
-                        xml[rpr.start..rpr.end].to_vec()
-                    });
-                    edits.push((
-                        element.start,
-                        element.end,
-                        text_run(&element.prefix, properties.as_deref(), text)?,
-                    ));
-                } else {
-                    edits.push((element.start, element.end, Vec::new()));
-                }
+        for run in runs {
+            let element = &tree.elements[run];
+            if first_content {
+                first_content = false;
+                let properties = tree.child(run, b"rPr").map(|child| {
+                    let rpr = &tree.elements[child];
+                    xml[rpr.start..rpr.end].to_vec()
+                });
+                edits.push((element.start, element.end, {
+                    let mut markup = text_run(&element.prefix, properties.as_deref(), text)?;
+                    // A run can introduce the prefix of its own properties.
+                    if !element.declarations.is_empty() {
+                        let end = markup
+                            .iter()
+                            .position(|byte| *byte == b'>')
+                            .ok_or_else(guard::complex)?;
+                        let mut tag = xml[element.start..element.tag_end].to_vec();
+                        if element.empty {
+                            tag.remove(tag.len() - 2);
+                        }
+                        markup.splice(..=end, tag);
+                    }
+                    markup
+                }));
+            } else {
+                edits.push((element.start, element.end, Vec::new()));
             }
         }
         if first_content {
@@ -303,9 +309,22 @@ impl Edit<Package> {
             cursor = end;
         }
         output.extend_from_slice(&xml[cursor..]);
-        if output != xml.as_slice() {
-            self.replace_part(&name, output)?;
+        // Native text runs also support break and tab controls. The facade
+        // separately checks its concatenated w:t view before publishing.
+        let expected: String = text
+            .chars()
+            .filter(|ch| !matches!(ch, '\t' | '\r' | '\n'))
+            .collect();
+        let after = guard::Target::resolve(&output, kind, id, self.is_strict()?)?;
+        let updated = &after.tree.elements[after.note];
+        if part_scan::run_text(
+            &output[updated.start..updated.end],
+            &[b"footnoteRef", b"endnoteRef"],
+        )? != expected
+        {
+            return Err(guard::complex());
         }
+        self.replace_part(&name, output)?;
         Ok(self)
     }
 
