@@ -92,15 +92,17 @@ the colour displayed everywhere it is referenced, including in cell styles,
 charts, drawings and `&K` header and footer codes. The references stay intact.
 
 A new XLSX workbook has no theme, so a batch dump warns when it skips a
-palette. The dump omits default iteration and precision values. It schedules
-calculation settings before cell edits to keep replay snapshots small and
-restores `firstSheet` after creating all tabs.
+palette. The dump omits default iteration and precision values. It combines
+calculation settings with other workbook settings in one command after
+creating all tabs, so `firstSheet` can refer to any tab. When calculation
+settings are the only workbook settings, the dump places them before cell
+edits to keep replay snapshots small.
 
-Check `dump.warnings()` before replay. At the default 10,000-item limit,
-the dump can combine calculation settings with a later workbook command.
-If there is no room for them, it omits even non-default calculation settings
-and issues a warning. Replay can then succeed with different calculation
-settings.
+Check `dump.warnings()` before replay. If adding iteration or precision
+settings would exceed the default 10,000-item limit or the cumulative
+snapshot budget, the dump can omit those settings and issue a warning.
+It keeps `calc.mode`. Replay can then succeed with different iteration
+or precision settings.
 
 ## XLSX cell selection
 
