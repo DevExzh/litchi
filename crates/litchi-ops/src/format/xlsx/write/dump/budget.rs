@@ -1,0 +1,472 @@
+//! Snapshot accounting for separate formatted string edits on a fresh sheet.
+//! This is a dump planning estimate only. Batch admission always uses the
+//! actual retained endpoints and native patches under the caller's limits.
+
+use super::{Item, Key, PropValue, Props, TextCell};
+use litchi_xlsx::workbook::{Change, Patch};
+
+// Byte lengths of the three XML payloads in Package::new(). The first
+// cell edit adds dirty calculation flags to the workbook part.
+const SHEET: usize = 177;
+const STYLES: usize = 603;
+const BOOK: usize = 283;
+const DIRTY: usize = r#"<calcPr calcId="0" fullCalcOnLoad="true" calcCompleted="false" calcOnSave="true" forceFullCalc="true"/>"#.len();
+const BOOK_PART: usize = Patch::part_change_overhead("/xl/workbook.xml");
+const STYLE_PART: usize = Patch::part_change_overhead("/xl/styles.xml");
+const SHEET_PART: usize = Patch::part_change_overhead("/xl/worksheets/sheet1.xml");
+
+pub(super) struct Projection {
+    /// Charge of the plan without the new iteration and precision attributes.
+    pub baseline: usize,
+    /// Additional fixed cost to include any of the optional attributes.
+    fixed: usize,
+    /// Number of copies of the early attributes in later workbook images.
+    copies: usize,
+    renamed: bool,
+}
+
+impl Projection {
+    /// A trailing patch reserves the same capacity for any subset. For
+    /// early assignments the dirty workbook contains canonical XML text.
+    fn extra(&self, key: &Key<'_>, value: &PropValue<'_>) -> usize {
+        if self.copies == 0 {
+            return 0;
+        }
+        let name = key.as_str().trim_start_matches("calc.");
+        let len = match value {
+            PropValue::Bool(true) => "true".len(),
+            PropValue::Bool(false) => "false".len(),
+            PropValue::Int(n) => n.to_string().len(),
+            PropValue::Text(t) => t.len(),
+            _ => return 0,
+        };
+        let width = name.len() + r#" ="""#.len();
+        let raw = if matches!(value, PropValue::Bool(_)) {
+            1
+        } else {
+            len
+        };
+        self.copies * (width + len) + usize::from(self.renamed) * 4 * (width + raw)
+    }
+
+    pub(super) fn total(&self, calc: &Props<'_>) -> usize {
+        if calc.len() == usize::from(calc.get(Key::wire("calc.mode")).is_some()) {
+            return self.baseline;
+        }
+        let xml: usize = calc.iter().map(|(key, value)| self.extra(key, value)).sum();
+        self.baseline.saturating_add(self.fixed + xml)
+    }
+
+    /// Keep mode and as many independent keys as fit, in schema order.
+    pub(super) fn retain(&self, calc: &mut Props<'static>, limit: usize) -> String {
+        let mut room = limit.checked_sub(self.baseline + self.fixed);
+        let mut omitted = Vec::new();
+        *calc = std::mem::take(calc)
+            .into_iter()
+            .filter(|(key, value)| {
+                if key.as_str() == "calc.mode" {
+                    return true;
+                }
+                if let Some(left) = room.and_then(|n| n.checked_sub(self.extra(key, value))) {
+                    room = Some(left);
+                    true
+                } else {
+                    omitted.push(key.as_str().to_owned());
+                    false
+                }
+            })
+            .collect();
+        omitted.join(", ")
+    }
+}
+
+// XML entities and SpreadsheetML's escaped controls both expand the
+// inline value. Count their bytes without allocating a second string.
+fn encoded_len(text: &str) -> usize {
+    let mut len = text.len();
+    for (at, byte) in text.bytes().enumerate() {
+        len += match byte {
+            b'&' => 4,
+            b'<' | b'>' => 3,
+            b'"' | b'\'' => 5,
+            b'\t' | b'\n' | b'\r' => 0,
+            0..=31 => 6,
+            b'_' if text.as_bytes().get(at..at + 7).is_some_and(|s| {
+                s[1] == b'x' && s[6] == b'_' && s[2..6].iter().all(u8::is_ascii_hexdigit)
+            }) =>
+            {
+                6
+            },
+            _ => 0,
+        };
+    }
+    len
+}
+
+#[derive(Default)]
+struct Sheet {
+    body: usize,
+    growth: usize,
+    styles: usize,
+    fonts: [bool; 4],
+    row: u32,
+    first_ref: usize,
+    last_col: usize,
+}
+
+impl Sheet {
+    /// A cell is retained in the new endpoint and its part patch. Each
+    /// subsequent edit retains both the before and after copies of each.
+    fn push(&mut self, item: &Item) -> Option<usize> {
+        let cell = TextCell::read(item)?;
+        let address = item.path.as_deref()?.strip_prefix("/sheet[1]/")?;
+        let mut font = 0usize;
+        for (key, value) in cell.font {
+            if !matches!(value, PropValue::Bool(true)) {
+                return None;
+            }
+            font |= match key.as_str() {
+                "font.bold" => 1,
+                "font.italic" => 2,
+                _ => return None,
+            };
+        }
+        let row = cell.address.row().get() + 1;
+        let digits = row.ilog10() as usize + 1;
+        self.last_col = self.last_col.max(address.len() - digits);
+        if row != self.row {
+            self.row = row;
+            self.body += r#"<row r=""></row>"#.len() + digits;
+        }
+        self.body += r#"<c r="" t="inlineStr" s="1"><is><t xml:space="preserve"></t></is></c>"#
+            .len()
+            + address.len()
+            + encoded_len(cell.text);
+        let dimension = if self.growth == 0 {
+            self.first_ref = address.len();
+            self.first_ref
+        } else {
+            self.first_ref + 1 + self.last_col + digits
+        };
+        let next = self.body + "</sheetData>".len() - 1 + dimension - "A1".len();
+        let mut charge = 2 * (self.growth + next + self.styles);
+        self.growth = next;
+        if !self.fonts[font] {
+            self.fonts[font] = true;
+            // New fonts append one font and one cell format.
+            self.styles += r#"<font></font><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>"#.len()
+                + "<b/>".len() * font.count_ones() as usize;
+            charge += STYLE_PART + 2 * (STYLES + self.styles);
+        }
+        Some(charge)
+    }
+}
+
+/// Separate cell edits dominate the cumulative budget. Don't extrapolate
+/// that cost to scalar runs, which the transaction coalesces, or to other
+/// worksheet features with different native patch shapes.
+pub(super) fn project(
+    items: &[Item],
+    settings: &Props<'_>,
+    calc: &Props<'_>,
+) -> Option<Projection> {
+    if items.len() < 16 {
+        return None;
+    }
+    let (first, rest) = items.split_first()?;
+    let rename = first.path.as_deref() == Some("/sheet[1]");
+    let (cells, name) = if rename {
+        let props = first.props.as_ref()?;
+        if props.len() != 1 {
+            return None;
+        }
+        (rest, props.get(Key::wire("name"))?.as_text()?)
+    } else {
+        (items, "Sheet1")
+    };
+    let (cells, added) = match cells.last()? {
+        item if item.parent.as_deref() == Some("/") => {
+            let name = item.props.as_ref()?.get(Key::wire("name"))?.as_text()?;
+            (&cells[..cells.len() - 1], name.len())
+        },
+        _ => (cells, 0),
+    };
+    let mut sheet = Sheet::default();
+    let mut charge = 0usize;
+    for item in cells {
+        charge = charge.saturating_add(sheet.push(item)?);
+    }
+    // Size the empty endpoint once. Its layout depends on enabled features.
+    // No edits, history or replay snapshots are constructed.
+    let blank = litchi_xlsx::Package::new().ok()?.retained_bytes();
+    // The name occurs in the catalog, its comparison key and the workbook XML.
+    let n = cells.len();
+    let renamed = name != "Sheet1";
+    let base = blank - 3 * "Sheet1".len() + 2 * name.len() + encoded_len(name);
+    let book = BOOK - "Sheet1".len() + encoded_len(name);
+    if rename {
+        charge = charge.saturating_add(blank + base);
+        if renamed {
+            charge = charge.saturating_add(BOOK_PART + size_of::<Change>() + BOOK + book);
+        }
+    }
+    let fixed = 2 * (base + SHEET + DIRTY) + SHEET_PART + size_of::<Change>();
+    charge = charge.saturating_add(n * fixed + BOOK_PART + 2 * book);
+    let mode = calc
+        .get(Key::wire("calc.mode"))
+        .and_then(PropValue::as_text);
+    if settings.is_empty() && mode.is_none() {
+        // The splice reserves twice the original XML capacity. The first
+        // cell rewrite normalizes that capacity to the dirty XML length.
+        let mut fixed = 2 * blank + workbook_patch(BOOK, false) + 2 * BOOK;
+        if renamed {
+            fixed += 4 * "<calcPr/>".len();
+        } else if rename {
+            fixed += 2 * BOOK;
+        }
+        return Some(Projection {
+            baseline: charge,
+            fixed,
+            copies: 2 * n,
+            renamed,
+        });
+    }
+    let endpoint = base + sheet.growth + sheet.styles + DIRTY;
+    Some(trailing(
+        charge,
+        endpoint,
+        book + DIRTY,
+        added,
+        settings,
+        mode,
+    ))
+}
+
+// The reversible workbook part edit retains the URI, content type and
+// relationship images on both sides. A second tab adds a worksheet edge.
+// Splicing an attribute grows the workbook buffer to twice its old length.
+fn workbook_patch(xml: usize, second_tab: bool) -> usize {
+    const OWNER: usize = 1390;
+    const EDGE: usize = 486;
+    OWNER + 4 * xml + usize::from(second_tab) * EDGE
+}
+
+fn trailing(
+    mut charge: usize,
+    endpoint: usize,
+    mut xml: usize,
+    added: usize,
+    settings: &Props<'_>,
+    mode: Option<&str>,
+) -> Projection {
+    // Fixed payloads of an empty new sheet, its catalog entry and the
+    // accompanying package changes. Names grow XML and catalog storage.
+    const ADD_SHEET: usize = 3521;
+    const SHEET_ENDPOINT: usize = 1177;
+    const APP_CREATION: usize = 2266;
+    if added != 0 {
+        charge = charge.saturating_add(2 * endpoint + ADD_SHEET + 4 * added);
+        charge = charge.saturating_add(2 * (SHEET_ENDPOINT + 3 * added));
+        xml += r#"<sheet name="" sheetId="2" r:id="rId3"/>"#.len() + added;
+    }
+    charge = charge.saturating_add(2 * endpoint);
+    let app = settings
+        .get(Key::wire("extended.application"))
+        .and_then(PropValue::as_text);
+    if let Some(name) = app {
+        charge = charge.saturating_add(APP_CREATION + 2 * encoded_len(name));
+    }
+    // One workbook patch has room for all attributes in its replacement
+    // buffer. When only app properties were present, adding calculation
+    // settings instead introduces a workbook patch and its staged capacity.
+    let has_workbook_patch = mode.is_some()
+        || settings.get(Key::wire("workbook.date1904")).is_some()
+        || settings.get(Key::wire("firstSheet")).is_some();
+    let patch = workbook_patch(xml, added != 0) + if app.is_some() { xml } else { 0 };
+    if has_workbook_patch {
+        charge = charge.saturating_add(patch);
+    }
+    Projection {
+        baseline: charge,
+        fixed: if has_workbook_patch { 0 } else { patch },
+        copies: 0,
+        renamed: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transaction::SemanticLimits;
+    use crate::{BatchMode, EditOptions, create};
+    use litchi_core::FileFormat;
+
+    fn set(path: String, props: Props<'static>) -> Item {
+        let mut item = Item::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        item
+    }
+
+    fn column(name: &'static str) -> Vec<Item> {
+        let mut items = vec![set(
+            "/sheet[1]".into(),
+            Props::new().with(Key::wire("name"), name),
+        )];
+        for row in 1..=20 {
+            let font = if row % 2 == 0 {
+                "font.bold"
+            } else {
+                "font.italic"
+            };
+            items.push(set(
+                format!("/sheet[1]/A{row}"),
+                Props::new()
+                    .with(Key::wire(font), true)
+                    .with(Key::wire("value"), "x<&>_x0001_"),
+            ));
+        }
+        items
+    }
+
+    /// Exercise the real native writer independently of the pricing pass.
+    /// Changes in templates or retained buffer capacities must be reflected
+    /// in the estimate on both sides of the admission boundary.
+    fn check_price(mut cells: Vec<Item>, mut settings: Props<'static>, calc: Props<'static>) {
+        let blank = create(FileFormat::Xlsx).unwrap();
+        let price = project(&cells, &settings, &calc).unwrap().total(&calc);
+        let early = settings.is_empty() && calc.get(Key::wire("calc.mode")).is_none();
+        settings.extend(calc);
+        if !settings.is_empty() {
+            cells.insert(
+                if early { 0 } else { cells.len() },
+                set("/".into(), settings),
+            );
+        }
+        let replay = |maximum| {
+            let limits = SemanticLimits::builder()
+                .max_snapshot_bytes(maximum)
+                .unwrap()
+                .build()
+                .unwrap();
+            blank.batch_with_options(
+                &cells,
+                BatchMode::Atomic,
+                EditOptions::new().semantic_limits(limits),
+            )
+        };
+        let actual = blank
+            .batch(&cells, BatchMode::Atomic)
+            .unwrap()
+            .diagnostics()
+            .snapshot_bytes();
+        assert!(
+            replay(price).is_ok(),
+            "underestimate {price}, charged {actual}"
+        );
+        assert!(
+            replay(price - 1).is_err(),
+            "overestimate {price}, charged {actual}"
+        );
+    }
+
+    #[test]
+    fn standalone_charges_match_the_native_writer() {
+        for name in ["Sheet1", "Sales"] {
+            let cells = column(name);
+            check_price(cells.clone(), Props::new(), Props::new());
+            check_price(
+                cells,
+                Props::new(),
+                Props::new()
+                    .with(Key::wire("calc.iterate"), true)
+                    .with(Key::wire("calc.iterateCount"), 7)
+                    .with(Key::wire("calc.iterateDelta"), "0.5")
+                    .with(Key::wire("calc.fullPrecision"), false),
+            );
+        }
+    }
+
+    #[test]
+    fn a_partial_budget_keeps_independent_attributes_and_names_the_omission() {
+        let cells = column("Sheet1");
+        let kept = Props::new()
+            .with(Key::wire("calc.iterate"), true)
+            .with(Key::wire("calc.iterateCount"), 7);
+        let mut all = kept.clone().with(Key::wire("calc.fullPrecision"), false);
+        let estimate = project(&cells, &Props::new(), &all).unwrap();
+        let limit = estimate.total(&kept);
+        assert!(estimate.total(&all) > limit);
+        assert_eq!(estimate.retain(&mut all, limit), "calc.fullPrecision");
+        assert_eq!(all, kept);
+    }
+
+    #[test]
+    fn grouping_is_independent_of_calculation_and_cannot_mask_an_unrelated_limit() {
+        let mut items = column("Sheet1");
+        let mut settings = Props::new();
+        for (index, item) in items.iter_mut().enumerate().skip(1) {
+            item.props = Some(
+                Props::new()
+                    .with(
+                        Key::wire(if index % 2 == 0 {
+                            "font.bold"
+                        } else {
+                            "font.italic"
+                        }),
+                        true,
+                    )
+                    .with(Key::wire("value"), "a".repeat(14_000)),
+            );
+        }
+        for row in 21..=100 {
+            items.push(set(
+                format!("/sheet[1]/A{row}"),
+                items[row % 2 + 1].props.clone().unwrap(),
+            ));
+        }
+        let mut uniform = items.clone();
+        for item in uniform.iter_mut().skip(1) {
+            item.props = items[1].props.clone();
+        }
+        assert!(
+            super::super::plan_calculation(&mut uniform, 0, &mut settings, Props::new()).is_none()
+        );
+        assert_eq!(uniform[1].path.as_deref(), Some("/sheet[1]/A1:A100"));
+
+        let calc = Props::new().with(Key::wire("calc.iterate"), true);
+        assert!(
+            super::super::plan_calculation(&mut items, 0, &mut settings, calc.clone()).is_none()
+        );
+        assert_eq!(items[0].props.as_ref(), Some(&calc));
+    }
+
+    #[test]
+    fn shared_workbook_charges_include_intermediate_buffers() {
+        let cells = column("Sheet1");
+        for calc in [
+            Props::new(),
+            Props::new().with(Key::wire("calc.iterate"), true),
+        ] {
+            let app = Props::new().with(Key::wire("extended.application"), "Spreadsheet");
+            check_price(cells.clone(), app.clone(), calc.clone());
+            check_price(
+                cells.clone(),
+                app,
+                calc.clone().with(Key::wire("calc.mode"), "manual"),
+            );
+            check_price(
+                cells.clone(),
+                Props::new().with(Key::wire("workbook.date1904"), true),
+                calc.clone(),
+            );
+            let mut add = Item::new("add");
+            add.parent = Some("/".into());
+            add.kind = Some("sheet".into());
+            add.props = Some(Props::new().with(Key::wire("name"), "Notes"));
+            let mut two = cells.clone();
+            two.push(add);
+            check_price(two, Props::new().with(Key::wire("firstSheet"), 1), calc);
+        }
+    }
+}

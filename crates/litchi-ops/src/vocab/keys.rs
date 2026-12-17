@@ -1966,6 +1966,23 @@ pub mod break_ {
     pub const TYPE: PropKey<tokens::break_::Type> = PropKey::new("type");
 }
 
+/// The `calc.*` properties.
+pub mod calc {
+    use super::*;
+
+    /// `calc.fullPrecision` (bool): workbook in xlsx.
+    pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
+
+    /// `calc.iterate` (bool): workbook in xlsx.
+    pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
+
+    /// `calc.iterateCount` (int): workbook in xlsx.
+    pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
+
+    /// `calc.iterateDelta` (number): workbook in xlsx.
+    pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
+}
+
 /// The `cell.*` properties.
 pub mod cell {
     use super::*;
@@ -8569,6 +8586,35 @@ pub mod theme {
     /// `bodyFont.ea` (string), scoped to the `theme` element.
     /// Declared by ppt, pptx.
     pub const EA: PropKey<Text> = PropKey::new("bodyFont.ea");
+
+    /// The `theme.color.*` properties.
+    pub mod color {
+        use super::*;
+
+        /// `theme.color.accent1` (color): workbook in xlsx.
+        pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
+
+        /// `theme.color.accent2` (color): workbook in xlsx.
+        pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
+
+        /// `theme.color.accent3` (color): workbook in xlsx.
+        pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
+
+        /// `theme.color.accent4` (color): workbook in xlsx.
+        pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
+
+        /// `theme.color.accent5` (color): workbook in xlsx.
+        pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
+
+        /// `theme.color.accent6` (color): workbook in xlsx.
+        pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
+
+        /// `theme.color.folHlink` (color): workbook in xlsx.
+        pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
+
+        /// `theme.color.hlink` (color): workbook in xlsx.
+        pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
+    }
 }
 
 /// The `toc.*` properties.
@@ -8870,6 +8916,22 @@ pub mod workbook {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
+    /// `calc.fullPrecision` (bool), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
+
+    /// `calc.iterate` (bool), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
+
+    /// `calc.iterateCount` (int), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
+
+    /// `calc.iterateDelta` (number), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
+
     /// `calc.mode` (enum), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const MODE: PropKey<tokens::workbook::CalcMode> = PropKey::new("calc.mode");
@@ -8905,6 +8967,38 @@ pub mod workbook {
     /// `extended.words` (int), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `theme.color.accent1` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
+
+    /// `theme.color.accent2` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
+
+    /// `theme.color.accent3` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
+
+    /// `theme.color.accent4` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
+
+    /// `theme.color.accent5` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
+
+    /// `theme.color.accent6` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
+
+    /// `theme.color.folHlink` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
+
+    /// `theme.color.hlink` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
 }
 
 pub mod doc {
