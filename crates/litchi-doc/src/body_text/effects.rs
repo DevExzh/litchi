@@ -175,7 +175,10 @@ impl Effects {
         let mut baseline = self;
         let mut current = self;
         let mut relief_enabled = false;
-        for sprm in Grpprl::parse(group).map_err(|_| dependency())?.iter() {
+        for sprm in Grpprl::parse(group)
+            .map_err(|_malformed| dependency())?
+            .iter()
+        {
             let operand = || sprm.operand_byte().ok_or_else(dependency);
             match sprm.opcode {
                 op::SPRM_C_ISTD => {
@@ -319,7 +322,7 @@ fn paragraph_style(sheet: &StyleSheet, papx: &[u8]) -> Result<u16> {
     let index = properties::papx_style(papx)?;
     let direct = properties::papx_body_without(&papx[2..], &[])?;
     if Grpprl::parse(&direct)
-        .map_err(|_| dependency())?
+        .map_err(|_malformed| dependency())?
         .iter()
         .any(|s| {
             matches!(
