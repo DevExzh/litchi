@@ -1,5 +1,7 @@
 //! Final-overlay formula-cache admission for grouped cell transactions.
 
+pub(super) mod conditional;
+
 use core::mem::size_of;
 
 use litchi_iwa_common::formula::FormulaCachedValue;
@@ -27,7 +29,8 @@ pub(super) struct PreparedTileCache {
 
 /// Cache changes prepared for the grouped parent tile pass.
 #[derive(Debug, Default)]
-pub(super) struct PreparedCache {
+pub(super) struct PreparedCache<'source> {
+    pub(super) text: Vec<conditional::TextRefresh<'source>>,
     pub(super) refreshed_hosts: usize,
     pub(super) tiles: Vec<PreparedTileCache>,
 }
@@ -998,8 +1001,8 @@ fn authorized_cache_phase<T>(
 /// Cache rewrites are grouped by physical tile for the parent's single tile
 /// pass. Formula dependency deletion remains fail-closed until its owner
 /// archives can be rewritten in the same publication.
-pub(super) fn prepare_final_cache(
-    source: &Package,
+pub(super) fn prepare_final_cache<'source>(
+    source: &'source Package,
     target: &resolve::Target,
     table: &Table,
     changes: &[Change],
@@ -1007,7 +1010,7 @@ pub(super) fn prepare_final_cache(
     baseline: &[ExternalBaselineTable<'_>],
     budget: &mut budget::TransactionBudget,
     path: Path,
-) -> Result<PreparedCache, Error> {
+) -> Result<PreparedCache<'source>, Error> {
     if target.dependencies.engine.is_none()
         && target.dependencies.formula_owners.is_empty()
         && target.dependencies.cell_record_tiles.is_empty()
@@ -1155,6 +1158,16 @@ pub(super) fn prepare_final_cache(
     })?;
     let (formula_cells, formula_entries, formula_payloads, formula_caches) =
         prepare_complete_formula_cells(source, target, identity, budget, path)?;
+    let conditional = conditional::prepare(
+        source,
+        target,
+        table,
+        changes,
+        &formula_payloads,
+        &formula_caches,
+        budget,
+        path,
+    )?;
     let authored = prepare_final_cache_from_sets(
         source,
         target,
@@ -1173,7 +1186,7 @@ pub(super) fn prepare_final_cache(
             cells: &formula_cells,
             entries: &formula_entries,
             payloads: &formula_payloads,
-            authored: &[],
+            authored: &conditional.supplied,
         },
         baseline,
         None,
@@ -1195,6 +1208,7 @@ pub(super) fn prepare_final_cache(
         materialize_tile_changes(source, target, authored.rewrites, path)
     })?;
     Ok(PreparedCache {
+        text: conditional.refreshes,
         refreshed_hosts: authored.refreshed_hosts,
         tiles,
     })
@@ -2108,18 +2122,14 @@ fn materialize_tile_changes(
             .map_err(|_error| allocation(rewrite.cells.len()))?;
         exact_capacity(&changes, rewrite.cells.len(), path)?;
         for cell in rewrite.cells {
-            if cell.coordinate.row / target.storage.tile_size != tile_id
-                || !matches!(
-                    cell.value,
-                    FormulaCachedValue::Number(_) | FormulaCachedValue::Boolean(_)
-                )
-            {
+            if cell.coordinate.row / target.storage.tile_size != tile_id {
                 return Err(cache_refusal(path));
             }
             changes.push(tile::CacheChange {
                 row: cell.coordinate.row % target.storage.tile_size,
                 column: cell.coordinate.column,
-                value: cell.value,
+                value: tile::PlannedCacheValue::prepare(cell.value)
+                    .ok_or_else(|| cache_refusal(path))?,
             });
         }
         tiles.push(PreparedTileCache { tile_id, changes });

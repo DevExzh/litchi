@@ -1428,7 +1428,7 @@ fn merge_requirement_usage(
     Ok(())
 }
 
-fn map_codec(error: codec::DecodeError, path: Path) -> Error {
+pub(super) fn map_codec(error: codec::DecodeError, path: Path) -> Error {
     let (kind, observed, maximum) = match error.resource_limit() {
         Some(DecodeLimit::Bytes { observed, maximum }) => {
             (LimitKind::RetainedBytes, observed, maximum)

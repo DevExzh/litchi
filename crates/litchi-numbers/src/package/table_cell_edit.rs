@@ -1695,7 +1695,7 @@ fn commit_existing_scalar_tiles(
         budget.release_retained(usize_u64(previous.capacity()), usize_u64(previous_bytes))?;
         prepare_formula_cache_registry(source, &target, &formula_context, &mut budget, path)?
     };
-    let cache_prepared = if formula_publication {
+    let mut cache_prepared = if formula_publication {
         cache_commit::PreparedCache::default()
     } else {
         let prepared = cache_commit::prepare_final_cache(
@@ -1781,8 +1781,13 @@ fn commit_existing_scalar_tiles(
                 && matches!(change.input_ref(), Some(Input::Text(_)))
         })
         .count();
+    let string_slots = changes
+        .len()
+        .checked_add(cache_prepared.text.len())
+        .ok_or(Error::InvalidSource { path })?;
     let text_count = scalar_text_count
         .checked_add(formula_text_change_indices.len())
+        .and_then(|count| count.checked_add(cache_prepared.text.len()))
         .ok_or(Error::InvalidSource { path })?;
     let mut text_requests = Vec::new();
     let mut text_change_indices = Vec::new();
@@ -1828,6 +1833,10 @@ fn commit_existing_scalar_tiles(
         text_requests.push(lists::StringRequest::new(text));
         text_change_indices.push(change_index);
     }
+    for (index, refresh) in cache_prepared.text.iter().enumerate() {
+        text_requests.push(lists::StringRequest::new(refresh.text));
+        text_change_indices.push(changes.len() + index);
+    }
     if !text_requests.is_empty() && !target.storage.lists.string.segments.is_empty() {
         return Err(Error::Refused(
             crate::package::table_cells::Refusal::UnsupportedDependency {
@@ -1840,21 +1849,21 @@ fn commit_existing_scalar_tiles(
     let mut string_keys = Vec::new();
     reserve_retained_vec::<Option<u32>>(
         &mut budget,
-        if text_count == 0 { 0 } else { changes.len() },
+        if text_count == 0 { 0 } else { string_slots },
         path,
     )?;
     string_keys
-        .try_reserve_exact(if text_count == 0 { 0 } else { changes.len() })
+        .try_reserve_exact(if text_count == 0 { 0 } else { string_slots })
         .map_err(|_error| Error::Allocation {
             kind: crate::package::table_cells::LimitKind::RetainedElements,
-            amount: if text_count == 0 { 0 } else { changes.len() },
+            amount: if text_count == 0 { 0 } else { string_slots },
         })?;
     if text_count != 0 {
-        string_keys.resize(changes.len(), None);
+        string_keys.resize(string_slots, None);
     }
     if !text_requests.is_empty() {
         let remaining = budget.remaining()?;
-        let limits = string_list_limits(source, changes.len(), path, remaining)?;
+        let limits = string_list_limits(source, string_slots, path, remaining)?;
         budget.authorize(remaining)?;
         let preliminary = match lists::preflight_string_assignments(
             string_list_payload,
@@ -1905,6 +1914,16 @@ fn commit_existing_scalar_tiles(
                 _ => return Err(Error::Verification { path }),
             }
         }
+    }
+    if !cache_prepared.text.is_empty() {
+        cache_commit::conditional::bind(
+            &mut cache_prepared.tiles,
+            target.storage.tile_size,
+            &cache_prepared.text,
+            &string_keys[changes.len()..],
+            &mut budget,
+            path,
+        )?;
     }
     let cache_row_capacity = cache_prepared
         .tiles
@@ -1974,14 +1993,20 @@ fn commit_existing_scalar_tiles(
         })?;
     require_exact_capacity(&prepared, prepared_capacity, path)?;
     let mut releases: Vec<(u32, u32)> = Vec::new();
-    reserve_retained_vec::<(u32, u32)>(&mut budget, changes.len(), path)?;
+    reserve_retained_vec::<(u32, u32)>(&mut budget, string_slots, path)?;
     releases
-        .try_reserve_exact(changes.len())
+        .try_reserve_exact(string_slots)
         .map_err(|_| Error::Allocation {
             kind: crate::package::table_cells::LimitKind::RetainedElements,
-            amount: changes.len(),
+            amount: string_slots,
         })?;
-    require_exact_capacity(&releases, changes.len(), path)?;
+    require_exact_capacity(&releases, string_slots, path)?;
+    releases.extend(
+        cache_prepared
+            .text
+            .iter()
+            .map(|refresh| (refresh.old_key, 1)),
+    );
     let column_capacity = changes.len().min(
         usize::try_from(target.native.columns).map_err(|_error| Error::InvalidSource { path })?,
     );
@@ -2310,7 +2335,7 @@ fn commit_existing_scalar_tiles(
             ));
         }
         let remaining = budget.remaining()?;
-        let limits = string_list_limits(source, changes.len(), path, remaining)?;
+        let limits = string_list_limits(source, string_slots, path, remaining)?;
         budget.authorize(remaining)?;
         let prepared_list = match lists::prepare_string_list(
             string_list_payload,

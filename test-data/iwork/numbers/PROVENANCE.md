@@ -1,0 +1,3 @@
+# Numbers fixtures
+
+- `literal-if.numbers` is a table with a checkbox and conditional formulas, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.

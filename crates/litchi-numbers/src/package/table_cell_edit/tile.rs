@@ -91,8 +91,17 @@ pub(crate) enum BncChange {
 /// The cache subset admitted by the formula planner and raw BNC writer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum CacheScalarInput {
-    Number(FiniteF64),
-    Boolean(bool),
+    Scalar(CachedScalar),
+    Text(CacheTextKeys),
+}
+
+/// The existing formula and saved display key must match before changing
+/// a string reference accounted for by the shared-string planner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CacheTextKeys {
+    pub(crate) formula: u32,
+    pub(crate) old: u32,
+    pub(crate) new: u32,
 }
 
 /// One sorted tile-local change.  `row` is the tile's native row index (not a
@@ -109,7 +118,42 @@ pub(crate) struct TileChange {
 pub(crate) struct CacheChange {
     pub(crate) row: u32,
     pub(crate) column: u32,
-    pub(crate) value: FormulaCachedValue,
+    pub(crate) value: PlannedCacheValue,
+}
+
+/// The list planner resolves text before a tile is admitted. Reuse the
+/// storage for the pending string when replacing it with native keys.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PlannedCacheValue {
+    PendingText(String),
+    Ready(CacheScalarInput),
+}
+
+impl PlannedCacheValue {
+    pub(crate) fn prepare(value: FormulaCachedValue) -> Option<Self> {
+        let scalar = match value {
+            FormulaCachedValue::Number(value) => {
+                CachedScalar::Number(FiniteF64::new(value.get()).ok()?)
+            },
+            FormulaCachedValue::Boolean(value) => CachedScalar::Boolean(value),
+            FormulaCachedValue::Text(text) => return Some(Self::PendingText(text)),
+            FormulaCachedValue::Date(_) | FormulaCachedValue::Duration(_) => return None,
+        };
+        Some(Self::Ready(CacheScalarInput::Scalar(scalar)))
+    }
+}
+
+impl CacheChange {
+    fn input(&self) -> Result<CacheScalarInput> {
+        match self.value {
+            PlannedCacheValue::Ready(input) => Ok(input),
+            PlannedCacheValue::PendingText(_) => Err(TileError::UnsupportedValue {
+                row: self.row,
+                column: self.column,
+                kind: 3,
+            }),
+        }
+    }
 }
 
 /// Independent limits used before allocating a rewritten tile payload.
@@ -1985,7 +2029,7 @@ fn merge_tile_changes(
                 merged.push(TileChange {
                     row: change.row,
                     column: change.column,
-                    change: BncChange::FormulaCache(cache_scalar(&change.value, change)?),
+                    change: BncChange::FormulaCache(change.input()?),
                 });
                 cache += 1;
             },
@@ -3079,7 +3123,13 @@ fn plan_cell_mutation(
         BncChange::FormulaSet { identifier, cache } => {
             view.plan_formula_rewrite(identifier, cache.map(ScalarInput::as_wire))
         },
-        BncChange::FormulaCache(input) => view.plan_formula_cache_rewrite(input.as_wire()),
+        BncChange::FormulaCache(CacheScalarInput::Scalar(input)) => {
+            view.plan_formula_cache_rewrite(input)
+        },
+        BncChange::FormulaCache(CacheScalarInput::Text(keys)) => {
+            keys.check_source(&view)?;
+            view.plan_formula_rewrite(keys.formula, Some(ScalarValue::String(keys.new)))
+        },
         BncChange::CommentClear {
             expected_identifier,
         } => {
@@ -3164,8 +3214,14 @@ fn mutate_cell(
         }
         .map(CellMutation::Replace)
         .map_err(map_bnc_error),
-        BncChange::FormulaCache(input) => view
-            .rewrite_formula_cache(input.as_wire(), &limits)
+        BncChange::FormulaCache(CacheScalarInput::Text(keys)) => {
+            keys.check_source(&view)?;
+            view.rewrite_formula(keys.formula, ScalarValue::String(keys.new), &limits)
+                .map(CellMutation::Replace)
+                .map_err(map_bnc_error)
+        },
+        BncChange::FormulaCache(CacheScalarInput::Scalar(input)) => view
+            .rewrite_formula_cache(input, &limits)
             .map(CellMutation::Replace)
             .map_err(map_bnc_error),
         BncChange::CommentClear {
@@ -3220,12 +3276,16 @@ impl ScalarInput {
     }
 }
 
-impl CacheScalarInput {
-    const fn as_wire(self) -> CachedScalar {
-        match self {
-            Self::Number(value) => CachedScalar::Number(value),
-            Self::Boolean(value) => CachedScalar::Boolean(value),
+impl CacheTextKeys {
+    fn check_source(self, view: &BncCellView<'_>) -> Result<()> {
+        if view.formula_error_identifier().is_some()
+            || !view
+                .formula_value_equals(self.formula, ScalarValue::String(self.old))
+                .map_err(map_bnc_error)?
+        {
+            return Err(TileError::InvalidSource);
         }
+        Ok(())
     }
 }
 
@@ -3360,7 +3420,13 @@ pub(crate) fn bnc_change_is_noop(cell: Option<&[u8]>, change: BncChange) -> Resu
                     && view.cached_scalar().is_none()
             },
         },
-        BncChange::FormulaCache(input) => view.formula_cache_equals(input.as_wire()),
+        BncChange::FormulaCache(CacheScalarInput::Scalar(input)) => {
+            view.formula_cache_equals(input)
+        },
+        BncChange::FormulaCache(CacheScalarInput::Text(keys)) => {
+            keys.check_source(&view)?;
+            keys.new == keys.old
+        },
         BncChange::CommentClear { .. } => view.comment_identifier().is_none(),
         BncChange::CommentSet { identifier } => view.comment_identifier() == Some(identifier),
     })
@@ -3726,7 +3792,7 @@ fn validate_cache_changes(changes: &[CacheChange], columns: u32, limits: TileLim
                 column: change.column,
             });
         }
-        let _ = cache_scalar(&change.value, change)?;
+        let _ = change.input()?;
         previous = Some((change.row, change.column));
     }
     Ok(())
@@ -3755,30 +3821,6 @@ fn validate_disjoint_changes(scalar: &[TileChange], cache: &[CacheChange]) -> Re
         }
     }
     Ok(())
-}
-
-fn cache_scalar(value: &FormulaCachedValue, change: &CacheChange) -> Result<CacheScalarInput> {
-    match value {
-        FormulaCachedValue::Number(value) => Ok(CacheScalarInput::Number(
-            FiniteF64::new(value.get()).expect("formula cache scalar is finite"),
-        )),
-        FormulaCachedValue::Boolean(value) => Ok(CacheScalarInput::Boolean(*value)),
-        FormulaCachedValue::Text(_) => Err(TileError::UnsupportedValue {
-            row: change.row,
-            column: change.column,
-            kind: 3,
-        }),
-        FormulaCachedValue::Date(_) => Err(TileError::UnsupportedValue {
-            row: change.row,
-            column: change.column,
-            kind: 5,
-        }),
-        FormulaCachedValue::Duration(_) => Err(TileError::UnsupportedValue {
-            row: change.row,
-            column: change.column,
-            kind: 7,
-        }),
-    }
 }
 
 struct Counters {
@@ -4558,7 +4600,8 @@ mod tests {
         let cache_noop = [CacheChange {
             row: 1,
             column: 1,
-            value: FormulaCachedValue::number(323.0).expect("finite"),
+            value: PlannedCacheValue::prepare(FormulaCachedValue::number(323.0).expect("finite"))
+                .unwrap(),
         }];
         let unchanged = rewrite_tile_with_cache(
             TileRewriteRequest {
@@ -4583,7 +4626,8 @@ mod tests {
         let cache_changes = [CacheChange {
             row: 1,
             column: 1,
-            value: FormulaCachedValue::number(324.0).expect("finite"),
+            value: PlannedCacheValue::prepare(FormulaCachedValue::number(324.0).expect("finite"))
+                .unwrap(),
         }];
         let outcome = rewrite_tile_with_cache(
             TileRewriteRequest {
