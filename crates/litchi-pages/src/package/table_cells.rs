@@ -15,7 +15,7 @@ use std::num::NonZeroU64;
 
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
-use litchi_iwa_common::table::model::{Cell as TableCell, Dimensions};
+use litchi_iwa_common::table::model::Dimensions;
 use litchi_iwa_common::table::read::{
     CellComment, Comment, CommentAuthor, CommentReply, TableRead,
 };
@@ -147,7 +147,6 @@ pub(crate) struct SelectedBodyTableStorage<'source> {
     data_store: storage::DataStoreSnapshot<'source>,
     tile_size: u32,
     tiles: Vec<wire_cells::TileReference>,
-    limits: litchi_numbers_wire::Limits,
 }
 
 impl<'source> SelectedBodyTableStorage<'source> {
@@ -177,11 +176,54 @@ impl<'source> SelectedBodyTableStorage<'source> {
     pub(crate) fn tiles(&self) -> &[wire_cells::TileReference] {
         &self.tiles
     }
+}
+
+// Only routing facts survive the counting pass. The full model and its
+// data store are dropped before decoding the first cell.
+struct CellInput<'source> {
+    dimensions: wire_cells::TableDimensions,
+    name: &'source str,
+    tiles: Box<[wire_cells::TileReference]>,
+    strings: u64,
+    formulas: u64,
+    errors: Option<u64>,
+    rich_text: Option<u64>,
+    comments: Option<u64>,
+}
+
+impl<'source> CellInput<'source> {
+    fn new(selected: SelectedBodyTableStorage<'source>) -> Self {
+        let store = selected.data_store();
+        Self {
+            dimensions: selected.dimensions(),
+            name: selected.model().table_name(),
+            tiles: selected.tiles.into_boxed_slice(),
+            strings: store.string_table().identifier(),
+            formulas: store.formula_table().identifier(),
+            errors: store.formula_error_table().map(|r| r.identifier()),
+            rich_text: store.rich_text_table().map(|r| r.identifier()),
+            comments: store.comment_storage_table().map(|r| r.identifier()),
+        }
+    }
+
+    fn sidecars(&self) -> impl Iterator<Item = (SidecarKind, u64)> {
+        [
+            (SidecarKind::Strings, Some(self.strings)),
+            (SidecarKind::Formulas, Some(self.formulas)),
+            (SidecarKind::FormulaErrors, self.errors),
+            (SidecarKind::RichTextPayloads, self.rich_text),
+            (SidecarKind::Comments, self.comments),
+        ]
+        .into_iter()
+        .filter_map(|(kind, id)| id.map(|id| (kind, id)))
+    }
 
     /// Feed all selected cells to a Pages-owned semantic sink.
-    pub(crate) fn read_into<Budget, Sink, Resolve>(
+    fn read_into<Budget, Sink, Resolve>(
         &self,
+        limits: &litchi_numbers_wire::Limits,
         resolve_tile: Resolve,
+        cache: Option<&mut wire_cells::TileCache<'source>>,
         budget: &mut Budget,
         sink: &mut Sink,
     ) -> Result<wire_cells::TableCellReadReport, Budget::Error>
@@ -191,13 +233,24 @@ impl<'source> SelectedBodyTableStorage<'source> {
         Resolve: FnMut(u64, &mut Budget) -> Result<Option<NativeMessages<'source>>, Budget::Error>,
     {
         let tile_references = self.tiles.iter().copied();
-        wire_cells::read_table_cells(
-            self.dimensions(),
-            &self.limits,
+        if cache.is_none() {
+            return wire_cells::read_table_cells(
+                self.dimensions,
+                limits,
+                tile_references,
+                resolve_tile,
+                budget,
+                sink,
+            );
+        }
+        wire_cells::read_table_cells_cached(
+            self.dimensions,
+            limits,
             tile_references,
             resolve_tile,
             budget,
             sink,
+            cache,
         )
     }
 }
@@ -207,6 +260,7 @@ impl<'source> SelectedBodyTableStorage<'source> {
 /// does not clone native objects or protobuf payloads.  Building it once also
 /// prevents a table with many tiles from repeatedly scanning every component.
 struct ObjectIndex<'source> {
+    messages: litchi_iwa_core::archive::MessageIndex<'source>,
     entries: Vec<(NonZeroU64, &'source [RawMessage])>,
 }
 
@@ -246,20 +300,34 @@ impl<'source> ObjectIndex<'source> {
         if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(Error::InvalidSource);
         }
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            messages: Default::default(),
+        })
     }
 
-    fn resolve(&self, identifier: u64) -> Result<Option<NativeMessages<'source>>, Error> {
+    fn resolve(
+        &self,
+        identifier: u64,
+        kinds: &[u32],
+    ) -> Result<Option<NativeMessages<'source>>, Error> {
         let Some(identifier) = NonZeroU64::new(identifier) else {
             return Err(Error::InvalidSource);
         };
-        Ok(self
+        let Ok(index) = self
             .entries
             .binary_search_by_key(&identifier, |(key, _)| *key)
-            .ok()
-            .map(|index| NativeMessages {
-                messages: self.entries[index].1,
-            }))
+        else {
+            return Ok(None);
+        };
+        let all = self.entries[index].1;
+        let selected = self
+            .messages
+            .select(identifier.get(), all, kinds)
+            .map_err(|_| Error::Allocation { amount: all.len() })?;
+        Ok(Some(NativeMessages {
+            messages: selected.candidates(),
+        }))
     }
 }
 
@@ -292,6 +360,7 @@ const MAX_SIDECAR_ENTRIES: usize = 1_000_000;
 /// and model/DataStore admission.
 struct PagesCellReadBudget {
     wire: table_lock::WireBudget,
+    decoded: sidecars::DecodedSidecars,
     materialized_cells: usize,
     output_bytes: usize,
 }
@@ -300,6 +369,7 @@ impl PagesCellReadBudget {
     fn new(wire: table_lock::WireBudget) -> Self {
         Self {
             wire,
+            decoded: Default::default(),
             materialized_cells: 0,
             output_bytes: 0,
         }
@@ -350,6 +420,10 @@ impl TableCellReadBudget for PagesCellReadBudget {
         self.wire
             .charge_payload_work(amount)
             .map_err(map_lock_error)
+    }
+
+    fn charge_tile_cache(&mut self, bytes: usize) -> Result<(), Self::Error> {
+        self.wire.charge_payload_work(bytes).map_err(map_lock_error)
     }
 
     fn map_issue(&mut self, issue: wire_cells::TableCellIssue) -> Self::Error {
@@ -796,6 +870,20 @@ impl FormulaNameResolver {
         // and no synthetic sheet name is valid for the Pages profile.
         let targets = table_lock::body_table_catalog_with_budget(package, budget.wire_mut())
             .map_err(map_lock_error)?;
+        Self::from_targets(
+            targets
+                .iter()
+                .map(|t| (t.drawable_identifier.get(), t.table_name.as_ref())),
+            index,
+            budget,
+        )
+    }
+
+    fn from_targets<'a>(
+        targets: impl ExactSizeIterator<Item = (u64, &'a str)>,
+        index: &ObjectIndex<'_>,
+        budget: &mut PagesCellReadBudget,
+    ) -> Result<Self, Error> {
         let target_count = targets.len();
         budget
             .wire_mut()
@@ -821,13 +909,12 @@ impl FormulaNameResolver {
             .map_err(|_| Error::Allocation {
                 amount: target_count,
             })?;
-        for target in targets {
-            let table_info = target.drawable_identifier.get();
+        for (table_info, name) in targets {
             let index = table_names.len();
             if table_indices.insert(table_info, index).is_some() {
                 return Err(Error::InvalidSource);
             }
-            table_names.push(target.table_name);
+            table_names.push(Box::<str>::from(name));
         }
 
         let mut owners = HashMap::new();
@@ -1040,47 +1127,33 @@ fn read_formula_categories(
 
 fn read_sidecars(
     index: &ObjectIndex<'_>,
-    data_store: storage::DataStoreSnapshot<'_>,
+    input: &CellInput<'_>,
     budget: &mut PagesCellReadBudget,
+    remaining: &mut HashMap<(u64, SidecarKind), usize>,
 ) -> Result<SidecarTables, Error> {
     let mut tables = SidecarTables::new();
-    let required = [
-        (SidecarKind::Strings, data_store.string_table().identifier()),
-        (
-            SidecarKind::Formulas,
-            data_store.formula_table().identifier(),
-        ),
-    ];
-    for (kind, identifier) in required {
-        let list = read_one_sidecar(index, kind, identifier, budget)?;
-        tables
-            .insert(list)
-            .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
-    }
-    if let Some(reference) = data_store.formula_error_table() {
-        let list = read_one_sidecar(
-            index,
-            SidecarKind::FormulaErrors,
-            reference.identifier(),
-            budget,
-        )?;
-        tables
-            .insert(list)
-            .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
-    }
-    if let Some(reference) = data_store.rich_text_table() {
-        let list = read_one_sidecar(
-            index,
-            SidecarKind::RichTextPayloads,
-            reference.identifier(),
-            budget,
-        )?;
-        tables
-            .insert(list)
-            .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
-    }
-    if let Some(reference) = data_store.comment_storage_table() {
-        let list = read_one_sidecar(index, SidecarKind::Comments, reference.identifier(), budget)?;
+    for (kind, identifier) in input.sidecars() {
+        let key = (identifier, kind);
+        let retain = remaining.get_mut(&key).is_some_and(|count| {
+            *count -= 1;
+            *count != 0
+        });
+        let list = if !retain && let Some(list) = budget.decoded.lists.remove(&key) {
+            list
+        } else if let Some(list) = budget.decoded.lists.get(&key) {
+            list.clone()
+        } else {
+            let list = read_one_sidecar(index, kind, identifier, budget)?;
+            if retain {
+                budget
+                    .decoded
+                    .lists
+                    .try_reserve(1)
+                    .map_err(|_| Error::Allocation { amount: 1 })?;
+                budget.decoded.lists.insert(key, list.clone());
+            }
+            list
+        };
         tables
             .insert(list)
             .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
@@ -1094,7 +1167,14 @@ fn read_one_sidecar(
     identifier: u64,
     budget: &mut PagesCellReadBudget,
 ) -> Result<sidecars::SidecarList, Error> {
-    let Some(root) = index.resolve(identifier)? else {
+    let Some(root) = index.resolve(
+        identifier,
+        &[
+            litchi_numbers_wire::table_data_list::TABLE_DATA_LIST_MESSAGE_KIND,
+            litchi_numbers_wire::table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND,
+        ],
+    )?
+    else {
         return Err(SidecarReadBudget::map_issue(
             budget,
             SidecarIssue::MissingPayload { kind },
@@ -1104,7 +1184,12 @@ fn read_one_sidecar(
         kind,
         identifier,
         root,
-        |segment_id, _budget| index.resolve(segment_id),
+        |segment_id, _budget| {
+            index.resolve(
+                segment_id,
+                &[litchi_numbers_wire::table_data_list::TABLE_DATA_LIST_SEGMENT_MESSAGE_KIND],
+            )
+        },
         budget,
     )
 }
@@ -1172,18 +1257,13 @@ impl CellValueSink<PagesCellReadBudget> for PagesCellSink<'_, '_, '_> {
             rows: self.rows,
             columns: self.columns,
         };
-        let (value, comment) = self.sidecars.materialize_cell(
-            cell.value(),
-            cell.row(),
-            cell.column(),
-            &mut resolver,
-        )?;
+        let (stored, comment) = self.sidecars.materialize_stored_cell(cell, &mut resolver)?;
         budget
             .wire_mut()
             .charge_payload_work(1)
             .map_err(map_lock_error)?;
         self.table
-            .push(TableCell::new(At::new(cell.row(), cell.column()), value))
+            .push(stored)
             .map_err(|error| map_common_table_error(error.into_parts().0))?;
         if let Some(comment) = comment {
             budget
@@ -1216,65 +1296,99 @@ impl CellSidecarResolver for PagesCellSidecarResolver<'_, '_, '_, '_> {
     type Error = Error;
 
     fn rich_text(&mut self, reference: SidecarReference) -> Result<String, Self::Error> {
-        let Some(messages) = self.index.resolve(reference.identifier())? else {
-            return Err(Error::InvalidSource);
-        };
-        let mut payload = None;
-        for message in messages {
-            if message.kind != RICH_TEXT_PAYLOAD_MESSAGE_KIND {
-                continue;
-            }
-            if payload.replace(message.data).is_some() {
+        let id = reference.identifier();
+        let storage_identifier = if let Some(&storage) = self.budget.decoded.payloads.get(&id) {
+            storage
+        } else {
+            let Some(messages) = self
+                .index
+                .resolve(reference.identifier(), &[RICH_TEXT_PAYLOAD_MESSAGE_KIND])?
+            else {
                 return Err(Error::InvalidSource);
+            };
+            let mut payload = None;
+            for message in messages {
+                if message.kind != RICH_TEXT_PAYLOAD_MESSAGE_KIND {
+                    continue;
+                }
+                if payload.replace(message.data).is_some() {
+                    return Err(Error::InvalidSource);
+                }
             }
-        }
-        let Some(payload) = payload else {
-            return Err(Error::InvalidSource);
+            let Some(payload) = payload else {
+                return Err(Error::InvalidSource);
+            };
+            let (storage_identifier, report) = preflight_rich_text_payload(payload)?;
+            self.budget
+                .wire_mut()
+                .charge_payload_work(report.scanned_bytes())
+                .map_err(map_lock_error)?;
+            self.budget
+                .wire_mut()
+                .charge_codec_report(
+                    report.fields(),
+                    report.scanned_bytes(),
+                    u32::try_from(report.max_depth()).unwrap_or(u32::MAX),
+                    1,
+                )
+                .map_err(map_lock_error)?;
+            self.budget
+                .decoded
+                .payloads
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget.decoded.payloads.insert(id, storage_identifier);
+            storage_identifier
         };
-        let (storage_identifier, report) = preflight_rich_text_payload(payload)?;
-        self.budget
-            .wire_mut()
-            .charge_payload_work(report.scanned_bytes())
-            .map_err(map_lock_error)?;
-        self.budget
-            .wire_mut()
-            .charge_codec_report(
-                report.fields(),
-                report.scanned_bytes(),
-                u32::try_from(report.max_depth()).unwrap_or(u32::MAX),
-                1,
+        let value = if let Some(value) = self.budget.decoded.text.get(&storage_identifier) {
+            std::sync::Arc::clone(value)
+        } else {
+            let Some(messages) = self.index.resolve(storage_identifier, &[2_001, 2_022])? else {
+                return Err(Error::InvalidSource);
+            };
+            let mut storage_payload = None;
+            for message in messages {
+                if !matches!(message.kind, 2_001 | 2_022) {
+                    continue;
+                }
+                if storage_payload.replace(message.data).is_some() {
+                    return Err(Error::InvalidSource);
+                }
+            }
+            let Some(storage_payload) = storage_payload else {
+                return Err(Error::InvalidSource);
+            };
+            self.budget
+                .wire_mut()
+                .charge_payload_work(storage_payload.len())
+                .map_err(map_lock_error)?;
+            let limits = litchi_iwa_text_wire::Limits::new(
+                storage_payload.len().max(1),
+                self.budget.wire().remaining_wire_fields().max(1),
+                self.budget.wire().remaining_wire_fields().max(1),
+                self.budget.wire().remaining_wire_work().max(1),
             )
-            .map_err(map_lock_error)?;
-        let Some(messages) = self.index.resolve(storage_identifier)? else {
-            return Err(Error::InvalidSource);
-        };
-        let mut storage_payload = None;
-        for message in messages {
-            if !matches!(message.kind, 2_001 | 2_022) {
-                continue;
-            }
-            if storage_payload.replace(message.data).is_some() {
-                return Err(Error::InvalidSource);
-            }
-        }
-        let Some(storage_payload) = storage_payload else {
-            return Err(Error::InvalidSource);
-        };
-        self.budget
-            .wire_mut()
-            .charge_payload_work(storage_payload.len())
-            .map_err(map_lock_error)?;
-        let limits = litchi_iwa_text_wire::Limits::new(
-            storage_payload.len().max(1),
-            self.budget.wire().remaining_wire_fields().max(1),
-            self.budget.wire().remaining_wire_fields().max(1),
-            self.budget.wire().remaining_wire_work().max(1),
-        )
-        .map_err(|_| Error::InvalidSource)?;
-        let storage = litchi_iwa_text_wire::from_bytes(storage_payload, limits)
             .map_err(|_| Error::InvalidSource)?;
-        self.budget.charge(storage.len())?;
-        Ok(storage.into_text())
+            let storage = litchi_iwa_text_wire::from_bytes(storage_payload, limits)
+                .map_err(|_| Error::InvalidSource)?;
+            self.budget.charge_retained(
+                SidecarKind::RichTextPayloads,
+                SidecarAllocation::Text,
+                storage.len(),
+            )?;
+            let value = std::sync::Arc::<str>::from(storage.into_text());
+            self.budget
+                .decoded
+                .text
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .text
+                .insert(storage_identifier, std::sync::Arc::clone(&value));
+            value
+        };
+        self.retain_text(SidecarKind::RichTextPayloads, 0, &value)
     }
 
     fn formula(
@@ -1304,11 +1418,11 @@ impl CellSidecarResolver for PagesCellSidecarResolver<'_, '_, '_, '_> {
     }
 
     fn comment(&mut self, reference: SidecarReference) -> Result<Comment, Self::Error> {
-        let Some(messages) = self.index.resolve(reference.identifier())? else {
-            return Err(Error::InvalidSource);
-        };
-        let storage = sidecars::read_comment_storage(reference, messages, self.budget)?;
-        let (text, timestamp, author_reference, replies, _storage_uuid) = storage.into_parts();
+        let storage = self.comment_storage(reference)?;
+        let text = Box::<str>::from(storage.text());
+        let timestamp = storage.creation_timestamp();
+        let author_reference = storage.author_reference();
+        let replies = storage.replies();
         let author = author_reference
             .map(|reference| self.author(reference))
             .transpose()?;
@@ -1332,7 +1446,7 @@ impl CellSidecarResolver for PagesCellSidecarResolver<'_, '_, '_, '_> {
             .map_err(|_| Error::Allocation {
                 amount: replies.len(),
             })?;
-        for reply in replies {
+        for &reply in replies {
             retained_replies.push(self.read_reply(reply)?);
         }
         Ok(Comment::from_owned_parts(
@@ -1370,12 +1484,49 @@ impl CellSidecarResolver for PagesCellSidecarResolver<'_, '_, '_, '_> {
 }
 
 impl PagesCellSidecarResolver<'_, '_, '_, '_> {
-    fn read_reply(&mut self, reference: SidecarReference) -> Result<CommentReply, Error> {
-        let Some(messages) = self.index.resolve(reference.identifier())? else {
-            return Err(Error::InvalidSource);
+    fn comment_storage(
+        &mut self,
+        reference: SidecarReference,
+    ) -> Result<std::sync::Arc<sidecars::CommentStorage>, Error> {
+        let id = reference.identifier();
+        let value = if let Some(value) = self.budget.decoded.comments.get(&id) {
+            std::sync::Arc::clone(value)
+        } else {
+            let Some(messages) = self.index.resolve(
+                reference.identifier(),
+                &[sidecars::COMMENT_STORAGE_MESSAGE_KIND],
+            )?
+            else {
+                return Err(Error::InvalidSource);
+            };
+            let storage = sidecars::read_comment_storage(reference, messages, self.budget)?;
+            let value = std::sync::Arc::new(storage);
+            self.budget
+                .decoded
+                .comments
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .comments
+                .insert(id, std::sync::Arc::clone(&value));
+            value
         };
-        let storage = sidecars::read_comment_storage(reference, messages, self.budget)?;
-        let (text, timestamp, author_reference, replies, _storage_uuid) = storage.into_parts();
+        let references = value.replies().len() + usize::from(value.author_reference().is_some());
+        self.budget
+            .wire_mut()
+            .charge_payload_references(references)
+            .map_err(map_lock_error)?;
+        self.budget.charge(value.text().len())?;
+        Ok(value)
+    }
+
+    fn read_reply(&mut self, reference: SidecarReference) -> Result<CommentReply, Error> {
+        let storage = self.comment_storage(reference)?;
+        let text = Box::<str>::from(storage.text());
+        let timestamp = storage.creation_timestamp();
+        let author_reference = storage.author_reference();
+        let replies = storage.replies();
         if !replies.is_empty() {
             return Err(Error::UnsupportedSource);
         }
@@ -1386,7 +1537,36 @@ impl PagesCellSidecarResolver<'_, '_, '_, '_> {
     }
 
     fn author(&mut self, reference: SidecarReference) -> Result<CommentAuthor, Error> {
-        let Some(messages) = self.index.resolve(reference.identifier())? else {
+        let id = reference.identifier();
+        let author = if let Some(value) = self.budget.decoded.authors.get(&id) {
+            std::sync::Arc::clone(value)
+        } else {
+            let value = std::sync::Arc::new(self.decode_author(reference)?);
+            self.budget
+                .decoded
+                .authors
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .authors
+                .insert(id, std::sync::Arc::clone(&value));
+            value
+        };
+        let bytes = author
+            .display_name()
+            .map_or(0, str::len)
+            .saturating_add(author.public_id().map_or(0, str::len));
+        self.budget.charge(bytes)?;
+        CommentAuthor::try_new(author.display_name(), author.public_id())
+            .map_err(map_common_table_error)
+    }
+
+    fn decode_author(&mut self, reference: SidecarReference) -> Result<CommentAuthor, Error> {
+        let Some(messages) = self
+            .index
+            .resolve(reference.identifier(), &[ANNOTATION_AUTHOR_MESSAGE_KIND])?
+        else {
             return Err(Error::InvalidSource);
         };
         let mut payload = None;
@@ -1786,7 +1966,7 @@ fn map_author_decode_error(
     }
 }
 
-fn map_common_wire_error(error: litchi_iwa_common::Error) -> Error {
+pub(super) fn map_common_wire_error(error: litchi_iwa_common::Error) -> Error {
     match error {
         litchi_iwa_common::Error::LimitExceeded {
             kind,
@@ -1845,7 +2025,8 @@ impl Package {
         let selected = selected_body_table_storage(self, selector.into(), &mut wire)?;
         let index = ObjectIndex::new(self, &mut wire)?;
         let mut budget = PagesCellReadBudget::new(wire);
-        let sidecars = read_sidecars(&index, selected.data_store(), &mut budget)?;
+        let selected = CellInput::new(selected);
+        let sidecars = read_sidecars(&index, &selected, &mut budget, &mut HashMap::new())?;
         let formula_names = if sidecars
             .list(SidecarKind::Formulas)
             .is_some_and(|list| !list.is_empty())
@@ -1854,25 +2035,126 @@ impl Package {
         } else {
             None
         };
-        let dimensions = Dimensions::new(
-            selected.model().number_of_rows(),
-            selected.model().number_of_columns(),
-        );
-        let table_name = retain_table_name(selected.model().table_name(), &mut budget)?;
-        let mut sink = PagesCellSink::new(
-            table_name,
-            dimensions,
+        read_table(
+            &package_limits(self)?,
+            &selected,
             &sidecars,
             &index,
-            formula_names.as_ref(),
-        );
-        selected.read_into(
-            |object_id, _budget| index.resolve(object_id),
             &mut budget,
-            &mut sink,
-        )?;
-        sink.finish()
+            formula_names.as_ref(),
+            None,
+        )
     }
+}
+
+fn package_limits(package: &Package) -> Result<litchi_numbers_wire::Limits, Error> {
+    package
+        .numbers_wire_limits()
+        .map_err(|_| Error::InvalidSource)
+}
+
+/// Read every rooted inline table using one object index, one formula
+/// name resolver and one ledger, independent of the declared grid area.
+pub(super) fn inline_tables(
+    package: &Package,
+    positions: &std::collections::HashSet<usize>,
+    mut visit: impl FnMut(usize, TableRead) -> super::PackageResult<()>,
+) -> super::PackageResult<()> {
+    let mut wire =
+        table_lock::WireBudget::new(package.state.source.limits()).map_err(map_lock_error)?;
+    wire.for_tables(positions.len());
+    let targets =
+        table_lock::inline_tables(package, &mut wire, positions).map_err(map_lock_error)?;
+    let index = ObjectIndex::new(package, &mut wire)?;
+    let mut budget = PagesCellReadBudget::new(wire);
+    let mut names = None;
+    let mut inputs = Vec::new();
+    inputs
+        .try_reserve_exact(targets.len())
+        .map_err(|_| Error::Allocation {
+            amount: targets.len(),
+        })?;
+    let limits = package_limits(package)?;
+    for target in &targets {
+        let selected = storage_from_model(
+            target.message,
+            &target.table_name,
+            target.table_rows,
+            target.table_columns,
+            budget.wire_mut(),
+        )?;
+        inputs.push((target.anchor_character_index, CellInput::new(selected)));
+    }
+    let mut remaining = HashMap::new();
+    let mut cache = if inputs.len() > 1 {
+        for (kind, id) in inputs.iter().flat_map(|(_, t)| t.sidecars()) {
+            remaining
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            *remaining.entry((id, kind)).or_insert(0usize) += 1;
+        }
+        Some(
+            wire_cells::TileCache::for_references(
+                inputs.iter().flat_map(|(_, t)| t.tiles.iter().copied()),
+            )
+            .map_err(map_table_cell_issue)?,
+        )
+    } else {
+        None
+    };
+    let mut cells = 0usize;
+    for (anchor, selected) in inputs {
+        let sidecars = read_sidecars(&index, &selected, &mut budget, &mut remaining)?;
+        if names.is_none()
+            && sidecars
+                .list(SidecarKind::Formulas)
+                .is_some_and(|list| !list.is_empty())
+        {
+            names = Some(FormulaNameResolver::from_targets(
+                targets
+                    .iter()
+                    .map(|t| (t.drawable_identifier.get(), t.table_name.as_ref())),
+                &index,
+                &mut budget,
+            )?);
+        }
+        budget.materialized_cells = 0;
+        let read = read_table(
+            &limits,
+            &selected,
+            &sidecars,
+            &index,
+            &mut budget,
+            names.as_ref(),
+            cache.as_mut(),
+        )?;
+        cells = cells.saturating_add(read.table().cell_count());
+        check_materialized_cell_limit(cells)?;
+        visit(anchor, read)?;
+    }
+    Ok(())
+}
+
+fn read_table<'source>(
+    limits: &litchi_numbers_wire::Limits,
+    selected: &CellInput<'source>,
+    sidecars: &SidecarTables,
+    index: &ObjectIndex<'source>,
+    budget: &mut PagesCellReadBudget,
+    formula_names: Option<&FormulaNameResolver>,
+    cache: Option<&mut wire_cells::TileCache<'source>>,
+) -> Result<TableRead, Error> {
+    let dimensions = Dimensions::new(selected.dimensions.rows(), selected.dimensions.columns());
+    let table_name = retain_table_name(selected.name, budget)?;
+    let mut sink = PagesCellSink::new(table_name, dimensions, sidecars, index, formula_names);
+    selected.read_into(
+        limits,
+        |object_id, _budget| index.resolve(object_id, &[wire_cells::TILE_MESSAGE_KIND]),
+        cache,
+        budget,
+        &mut sink,
+    )?;
+    sink.finish()
 }
 
 pub(crate) struct NativeMessageIter<'source> {
@@ -1900,14 +2182,35 @@ pub(crate) fn selected_body_table_storage<'source>(
     selector: BodyTableSelector<'_>,
     budget: &mut table_lock::WireBudget,
 ) -> Result<SelectedBodyTableStorage<'source>, Error> {
-    let limits = package
-        .numbers_wire_limits()
-        .map_err(|_| Error::InvalidSource)?;
     let target = package
         .resolve_body_table_with_budget(selector, budget)
         .map_err(map_lock_error)?;
     table_lock::validate_body_table_target(package, &target, budget).map_err(map_lock_error)?;
-    let model_message = model_message(package, &target)?;
+    table_storage(package, &target, budget)
+}
+
+fn table_storage<'a>(
+    package: &'a Package,
+    target: &table_lock::BodyTableTarget,
+    budget: &mut table_lock::WireBudget,
+) -> Result<SelectedBodyTableStorage<'a>, Error> {
+    let message = model_message(package, target)?;
+    storage_from_model(
+        message,
+        &target.table_name,
+        target.table_rows,
+        target.table_columns,
+        budget,
+    )
+}
+
+fn storage_from_model<'a>(
+    model_message: &'a RawMessage,
+    name: &str,
+    rows: u32,
+    columns: u32,
+    budget: &mut table_lock::WireBudget,
+) -> Result<SelectedBodyTableStorage<'a>, Error> {
     let source = model_message.data.as_slice();
     let options = storage_options(budget, source)?;
     let mut routes = TileRoutes::default();
@@ -1917,9 +2220,9 @@ pub(crate) fn selected_body_table_storage<'source>(
     let (projection, report) = decoded;
     charge_storage_report(budget, report)?;
     let model = projection.model();
-    if model.number_of_rows() != target.table_rows
-        || model.number_of_columns() != target.table_columns
-        || model.table_name() != target.table_name.as_ref()
+    if model.number_of_rows() != rows
+        || model.number_of_columns() != columns
+        || model.table_name() != name
     {
         return Err(Error::InvalidSource);
     }
@@ -1950,7 +2253,6 @@ pub(crate) fn selected_body_table_storage<'source>(
         data_store,
         tile_size,
         tiles: routes.values,
-        limits,
     })
 }
 
@@ -2215,6 +2517,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_table_keeps_source_and_stored_result() {
+        let source =
+            include_bytes!("../../../../test-data/iwork/pages/body-table-read-native.pages");
+        let package = Package::from_bytes(source).unwrap();
+        let read = package
+            .body_table_cells(BodyTableSelector::index(0))
+            .unwrap();
+        assert_eq!(read.get_a1("B4").unwrap().unwrap().as_text(), "=SUM(B2:B3)");
+        assert_eq!(
+            read.table().formula_cache(At::new(3, 1)),
+            Some(&litchi_iwa_common::formula::FormulaCachedValue::number(5.5).unwrap())
+        );
+    }
+
+    #[test]
     fn formula_names_resolve_complete_owner_and_fail_closed_for_unknown_ids() {
         let mut owners = HashMap::new();
         owners.insert([1, 2, 3, 4], 0);
@@ -2324,6 +2641,67 @@ mod tests {
                 maximum: usize_as_u64(MAX_MATERIALIZED_CELLS),
             }
         );
+    }
+
+    #[test]
+    fn comments_replies_authors_and_rich_text_are_decoded_once_per_identity() {
+        for n in [1024, 2048, 4096] {
+            let values = [
+                (3056, vec![10, 1, b'a', 26, 2, 8, 3, 34, 2, 8, 2]),
+                (3056, vec![10, 1, b'b', 26, 2, 8, 3]),
+                (212, vec![10, 1, b'c']),
+                (6218, vec![10, 2, 8, 5, 26, 0]),
+                (2001, vec![26, 1, b'd']),
+            ];
+            let sources = values.map(|(type_, data)| {
+                let mut list = vec![
+                    RawMessage {
+                        type_: 8888,
+                        data: vec![]
+                    };
+                    n
+                ];
+                list.push(RawMessage { type_, data });
+                list
+            });
+            let index = ObjectIndex {
+                entries: sources
+                    .iter()
+                    .enumerate()
+                    .map(|(i, value)| (NonZeroU64::new(i as u64 + 1).unwrap(), value.as_slice()))
+                    .collect(),
+                messages: Default::default(),
+            };
+            let mut budget =
+                PagesCellReadBudget::new(table_lock::WireBudget::new(Default::default()).unwrap());
+            let mut resolver = PagesCellSidecarResolver {
+                index: &index,
+                budget: &mut budget,
+                formula_names: None,
+                rows: 1,
+                columns: 1,
+            };
+            let mut remaining = None;
+            for _ in 0..n {
+                let comment = resolver.comment(SidecarReference::new(1).unwrap()).unwrap();
+                assert_eq!(comment.text(), "a");
+                assert_eq!(comment.replies().unwrap()[0].text(), "b");
+                assert_eq!(comment.author().unwrap().display_name(), Some("c"));
+                assert_eq!(
+                    resolver
+                        .rich_text(SidecarReference::new(4).unwrap())
+                        .unwrap(),
+                    "d"
+                );
+                let fields = resolver.budget.wire().remaining_wire_fields();
+                assert_eq!(*remaining.get_or_insert(fields), fields);
+            }
+            assert_eq!(budget.decoded.comments.len(), 2);
+            assert_eq!(budget.decoded.authors.len(), 1);
+            assert_eq!(budget.decoded.payloads.len(), 1);
+            assert_eq!(budget.decoded.text.len(), 1);
+            assert_eq!(budget.output_bytes, n * 5);
+        }
     }
 
     #[test]

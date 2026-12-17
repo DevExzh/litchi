@@ -634,14 +634,14 @@ fn deprecated_body_reference(source: &[u8]) -> TestResult<Vec<u8>> {
     })
 }
 
-fn shared_storage_reference(source: &[u8]) -> TestResult<Vec<u8>> {
+fn first_storage_reference(source: &[u8], identifier: u64) -> TestResult<Vec<u8>> {
     rewrite_object_payload(
         source,
         DOCUMENT_MEMBER,
         FIRST_REFERENCE_IDENTIFIER,
         |_type_, data| {
             let mut attachment = tswp::FootnoteReferenceAttachmentArchive::decode(data.as_slice())?;
-            attachment.contained_storage = Some(reference(SECOND_STORAGE_IDENTIFIER));
+            attachment.contained_storage = Some(reference(identifier));
             Ok((FOOTNOTE_REFERENCE_MESSAGE_TYPE, attachment.encode_to_vec()))
         },
     )
@@ -1341,13 +1341,29 @@ fn assert_insert_graph_rejection(bytes: Vec<u8>) -> TestResult {
 }
 
 #[test]
+fn plain_text_rejects_self_referencing_and_missing_footnote_storages() -> TestResult {
+    let fixture = build_fixture()?;
+    let original = Package::from_bytes(&fixture.bytes)?;
+    assert!(original.text().is_ok());
+    for id in [FIRST_REFERENCE_IDENTIFIER, 999_999] {
+        let bytes = first_storage_reference(&fixture.bytes, id)?;
+        let package = Package::from_bytes(&bytes)?;
+        assert!(matches!(
+            package.text(),
+            Err(litchi_pages::PackageError::InvalidFormat(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn malformed_and_aliased_graphs_reject_before_publication() -> TestResult {
     let fixture = build_fixture()?;
     for malformed in [
         duplicate_body_table(&fixture.bytes)?,
         missing_body_reference(&fixture.bytes)?,
         deprecated_body_reference(&fixture.bytes)?,
-        shared_storage_reference(&fixture.bytes)?,
+        first_storage_reference(&fixture.bytes, SECOND_STORAGE_IDENTIFIER)?,
         shared_marker_attachment(&fixture.bytes)?,
         extra_marker_attachment(&fixture.bytes)?,
         typed_reference_alias(&fixture.bytes)?,

@@ -56,6 +56,7 @@ pub struct Slide {
     text_content: Box<[String]>,
     notes: Option<Box<str>>,
     text_storages: Box<[Storage]>,
+    groups: Box<[(usize, std::ops::Range<usize>)]>,
     movies: Box<[media::MovieInfo]>,
     builds: Box<[Build]>,
     transition: Option<Transition>,
@@ -66,6 +67,14 @@ impl Slide {
     #[must_use]
     pub fn builder(index: usize) -> Builder {
         Builder::new(index)
+    }
+
+    pub(crate) fn at_position(&self, index: usize, is_skipped: bool) -> Self {
+        Self {
+            index,
+            is_skipped,
+            ..self.clone()
+        }
     }
 
     /// Return the zero-based position in the semantic show snapshot.
@@ -203,6 +212,19 @@ impl Slide {
         all
     }
 
+    pub(crate) fn grouped_text(&self) -> impl Iterator<Item = (usize, String)> + '_ {
+        self.groups
+            .iter()
+            .filter(|(_, range)| !range.is_empty())
+            .map(|(position, range)| {
+                let lines: Vec<_> = self.text_storages[range.clone()]
+                    .iter()
+                    .map(Storage::text)
+                    .collect();
+                (*position, lines.join("\n"))
+            })
+    }
+
     /// Return all modeled text joined with newlines.
     #[must_use]
     pub fn plain_text(&self) -> String {
@@ -289,6 +311,7 @@ pub struct Builder {
     text_content: Vec<String>,
     notes: Option<Box<str>>,
     text_storages: Vec<Storage>,
+    groups: Vec<(usize, std::ops::Range<usize>)>,
     movies: Vec<media::MovieInfo>,
     builds: Vec<Build>,
     transition: Option<Transition>,
@@ -349,6 +372,28 @@ impl Builder {
         self.text_content.push(text);
     }
 
+    pub(crate) fn start_group(&mut self, drawable: usize) {
+        self.groups
+            .push((drawable, self.text_storages.len()..self.text_storages.len()));
+    }
+
+    pub(crate) fn finish_group(&mut self) {
+        if let Some((_, range)) = self.groups.last_mut() {
+            range.end = self.text_storages.len();
+        }
+    }
+
+    pub(crate) fn try_repeat_text_storage(
+        &mut self,
+        storage: Storage,
+        count: usize,
+    ) -> Result<(), TryReserveError> {
+        self.text_storages.try_reserve(count)?;
+        self.text_storages
+            .extend(std::iter::repeat_n(storage, count));
+        Ok(())
+    }
+
     /// Append one rich-text storage.
     pub fn push_text_storage(&mut self, storage: Storage) {
         self.text_storages.push(storage);
@@ -380,6 +425,7 @@ impl Builder {
             text_content: self.text_content.into_boxed_slice(),
             notes: self.notes,
             text_storages: self.text_storages.into_boxed_slice(),
+            groups: self.groups.into_boxed_slice(),
             movies: self.movies.into_boxed_slice(),
             builds: self.builds.into_boxed_slice(),
             transition: self.transition,

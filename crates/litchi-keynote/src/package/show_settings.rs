@@ -1703,6 +1703,7 @@ fn map_read_error(error: ReadError) -> Error {
         | ReadError::InvalidFormat(_)
         | ReadError::Decode(_)
         | ReadError::TextStorage { .. }
+        | ReadError::UnsupportedTable
         | ReadError::Metadata(_) => Error::InvalidSource,
     }
 }

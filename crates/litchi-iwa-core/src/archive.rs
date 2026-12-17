@@ -23,6 +23,7 @@ use crate::{Error, HeaderKind, HeaderOperation, LimitKind, Limits, Result};
 mod identity_clone;
 mod ingress;
 mod inventory;
+mod message_index;
 pub use ingress::ArchiveIngressRequirements;
 pub use inventory::{
     ArchiveCloneInventory, ArchiveCloneInventoryChunk, ArchiveCloneInventoryError,
@@ -31,6 +32,7 @@ pub use inventory::{
     ArchiveEncodingPreparationKind, ArchiveEncodingPreparationResult,
     ArchiveEncodingPreparationVisitor,
 };
+pub use message_index::{MessageIndex, Selection as MessageSelection};
 
 use identity_clone::{
     checked_replacement_lengths, clone_archive_info_with_identity_remap,
@@ -10590,6 +10592,7 @@ const fn descent_for(node: Option<HeaderNode>, field: u32) -> WireDescent {
     }
 }
 
+#[inline]
 fn field_memory_charge(node: Option<HeaderNode>, visit: WireVisit<'_, '_>) -> usize {
     let field = visit.field();
     let number = field.number();
@@ -10671,6 +10674,7 @@ fn unknown_field_memory_charge(field: litchi_iwa_common::wire::WireFieldView<'_>
         .saturating_add(2 * size_of::<[usize; 6]>())
 }
 
+#[inline]
 fn metadata_item_charge(
     node: Option<HeaderNode>,
     visit: WireVisit<'_, '_>,

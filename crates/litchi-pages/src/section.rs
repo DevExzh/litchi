@@ -366,7 +366,7 @@ pub struct Section {
     /// Semantic kind of the section.
     section_type: SectionType,
     /// Optional producer-visible section name.
-    name: Option<Box<str>>,
+    name: Option<Arc<str>>,
     /// Optional section heading.
     heading: Option<Box<str>>,
     /// Paragraph values extracted from the section.
@@ -414,6 +414,10 @@ impl Section {
     #[must_use]
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    pub(crate) fn shared_name(&self) -> Option<Arc<str>> {
+        self.name.clone()
     }
 
     /// Return a semantic selector, preferring the producer-visible name.
@@ -656,7 +660,7 @@ impl Builder {
         Section {
             index: self.index,
             section_type: self.section_type,
-            name: self.name,
+            name: self.name.map(Arc::from),
             heading: self.heading,
             paragraphs: self.paragraphs.into_boxed_slice(),
             text_storages: self.text_storages.into_boxed_slice(),

@@ -232,6 +232,7 @@ struct HarnessBudget {
     cell_count: usize,
     cell_source_limit: usize,
     cell_source_bytes: usize,
+    cached_bytes: usize,
     allocation_limit: usize,
     allocations: usize,
     storage_reports: Vec<usize>,
@@ -292,6 +293,11 @@ impl TableCellReadBudget for HarnessBudget {
             });
         }
         self.cell_count = observed;
+        Ok(())
+    }
+
+    fn charge_tile_cache(&mut self, bytes: usize) -> Result<(), Self::Error> {
+        self.cached_bytes += bytes;
         Ok(())
     }
 
@@ -1312,4 +1318,94 @@ fn aggregate_work_limit_is_checked_at_the_strict_decode_boundary() {
     // No successful projection may publish a partial tile after the aggregate
     // strict pass fails. A streaming codec can observe a prefix internally,
     // but its caller must stage it until this result is Ok.
+}
+
+#[test]
+fn shared_tile_payloads_decode_once_with_independent_coordinates_and_budgets() {
+    use litchi_numbers_wire::table_cells::{TileCache, read_table_cells_cached};
+    for owners in [64u32, 256, 1024] {
+        let number = bnc_number(42.0);
+        let offsets = narrow_offsets(&[None, Some(0), None]);
+        let mut source = tile(2, 1, 1, 1, &[row(1, 1, &number, &offsets, None, None)]);
+        for _ in 0..owners {
+            source.extend(field_varint(99, 1));
+        }
+        let mut cache =
+            TileCache::for_references((0..owners + 4).map(|index| TileReference::new(index, 7)))
+                .unwrap();
+        let mut budget = HarnessBudget::permissive();
+        let mut sink = CellSink::default();
+        let mut read =
+            |index, rows, columns, stride, budget: &mut HarnessBudget, sink: &mut CellSink| {
+                read_table_cells_cached(
+                    TableDimensions::new(rows, columns, stride),
+                    &TEST_LIMITS,
+                    [TileReference::new(index, 7)],
+                    |_, _| Ok(Some([Message::new(TILE_MESSAGE_KIND, &source)])),
+                    budget,
+                    sink,
+                    Some(&mut cache),
+                )
+            };
+        for owner in 0..owners {
+            let report = read(owner, owners * 2, 2, 2, &mut budget, &mut sink).unwrap();
+            assert_eq!(report.cells(), 1);
+            let cell = sink.cells.last().unwrap();
+            assert_eq!((cell.row, cell.column), (owner * 2 + 1, 1));
+            assert_cell_source_in(&source, cell);
+        }
+        assert_eq!(budget.storage_reports.len(), 2);
+        assert_eq!(budget.cell_source_bytes, owners as usize * number.len());
+        assert!(read(0, 2, 1, 2, &mut budget, &mut sink).is_err());
+        assert!(read(0, 1, 2, 2, &mut budget, &mut sink).is_err());
+        assert!(read(0, 2, 2, 1, &mut budget, &mut sink).is_err());
+        budget.cell_count_limit = 0;
+        assert!(matches!(
+            read(0, 2, 2, 2, &mut budget, &mut sink),
+            Err(HarnessError::CellBudget { .. })
+        ));
+        assert_eq!(sink.cells.len(), owners as usize);
+    }
+}
+
+#[test]
+fn only_shared_tiles_retain_facts_until_the_last_owner() {
+    use litchi_numbers_wire::table_cells::{TileCache, read_table_cells_cached};
+    let number = bnc_number(42.0);
+    let offsets = narrow_offsets(&[Some(0)]);
+    let source = tile(1, 1, 1, 1, &[row(0, 1, &number, &offsets, None, None)]);
+    for owners in [64u64, 256, 1024] {
+        let shared = TileReference::new(0, 1);
+        let private = (2..=owners + 1).map(|id| TileReference::new(0, id));
+        let mut cache = TileCache::for_references(private.clone().chain([shared, shared])).unwrap();
+        let mut budget = HarnessBudget::permissive();
+        let mut sink = CellSink::default();
+        let mut read = |tile, budget: &mut HarnessBudget| {
+            read_table_cells_cached(
+                TableDimensions::new(1, 1, 1),
+                &TEST_LIMITS,
+                [tile],
+                |_, _| Ok(Some([Message::new(TILE_MESSAGE_KIND, &source)])),
+                budget,
+                &mut sink,
+                Some(&mut cache),
+            )
+            .unwrap();
+        };
+        for tile in private {
+            read(tile, &mut budget);
+        }
+        assert_eq!(budget.cached_bytes, 0);
+        read(shared, &mut budget);
+        let retained = budget.cached_bytes;
+        let reports = budget.storage_reports.len();
+        assert!(retained > 0);
+        read(shared, &mut budget);
+        assert_eq!(budget.storage_reports.len(), reports);
+        // An unplanned later read must decode again without retaining it.
+        read(shared, &mut budget);
+        assert_eq!(budget.storage_reports.len(), reports + 2);
+        assert_eq!(budget.cached_bytes, retained);
+        assert_eq!(sink.cells.len(), owners as usize + 3);
+    }
 }

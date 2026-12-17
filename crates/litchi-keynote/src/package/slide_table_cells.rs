@@ -13,14 +13,14 @@ use std::fmt;
 use std::fmt::Write as _;
 
 use litchi_core::Position;
+use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
 use litchi_iwa_common::table::model::{Cell, Dimensions};
 use litchi_iwa_common::table::read::{
     CellComment, Comment, CommentAuthor, CommentReply, TableRead,
 };
-use litchi_iwa_common::wire::{WireDescent, WireView, preflight_wire_tree};
-use litchi_iwa_common::{WireLimits, decode_varint_from_bytes};
+use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_core::RawMessage;
 use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 use litchi_iwa_protos::{annotation_author_codec, comment_storage_codec, numbers_formula_codec};
@@ -31,6 +31,7 @@ use litchi_numbers_wire::formula_render::{
     FormulaCategoryId, FormulaEventRenderBudget, FormulaTablePrefix, ReferenceResolver,
 };
 use litchi_numbers_wire::table_cells::{self as wire_cells, CellValueSink, TableCellReadBudget};
+use litchi_numbers_wire::table_data_list;
 use litchi_numbers_wire::table_sidecars::{
     self as sidecars, CellSidecarResolver, SidecarAllocation, SidecarIssue, SidecarKind,
     SidecarReadBudget, SidecarReference, SidecarTables,
@@ -38,8 +39,8 @@ use litchi_numbers_wire::table_sidecars::{
 use std::mem::size_of;
 use thiserror::Error as ThisError;
 
-use super::Package;
 use super::slide_table_core as core;
+use super::{Package, STORAGE_MESSAGE_TYPE};
 use crate::{SlideSelector, slide::table::TableSelector};
 
 /// One source-backed model/DataStore selection owned by a focused Keynote
@@ -85,6 +86,7 @@ impl<'source> SelectedSlideTableStorage<'source> {
     pub(crate) fn read_into<Budget, Sink, Resolve>(
         &self,
         resolve_tile: Resolve,
+        cache: Option<&mut wire_cells::TileCache<'source>>,
         budget: &mut Budget,
         sink: &mut Sink,
     ) -> Result<wire_cells::TableCellReadReport, Budget::Error>
@@ -93,13 +95,24 @@ impl<'source> SelectedSlideTableStorage<'source> {
         Sink: CellValueSink<Budget>,
         Resolve: FnMut(u64, &mut Budget) -> Result<Option<NativeMessages<'source>>, Budget::Error>,
     {
-        wire_cells::read_table_cells(
+        if cache.is_none() {
+            return wire_cells::read_table_cells(
+                self.dimensions(),
+                &self.limits,
+                self.tiles.iter().copied(),
+                resolve_tile,
+                budget,
+                sink,
+            );
+        }
+        wire_cells::read_table_cells_cached(
             self.dimensions(),
             &self.limits,
             self.tiles.iter().copied(),
             resolve_tile,
             budget,
             sink,
+            cache,
         )
     }
 }
@@ -115,32 +128,69 @@ pub(crate) fn selected_slide_table_storage<'source>(
     table: TableSelector,
     budget: &mut core::Budget,
 ) -> core::Result<SelectedSlideTableStorage<'source>> {
-    let target = core::select_table(package, slide, table, budget)?;
+    select_storage(
+        package,
+        slide,
+        table,
+        budget,
+        core::SlideMetadata::EditTarget,
+    )
+}
+
+fn select_storage<'source>(
+    package: &'source Package,
+    slide: SlideSelector<'_>,
+    table: TableSelector,
+    budget: &mut core::Budget,
+    usage: core::SlideMetadata,
+) -> core::Result<SelectedSlideTableStorage<'source>> {
+    let target = core::select_physical_table(package, slide, table, budget, usage)?;
     let payload = core::model_payload(package, &target)?;
+    let selected = table_storage(package, payload, budget, false)?;
+    if selected.model().number_of_rows() != target.rows
+        || selected.model().number_of_columns() != target.columns
+    {
+        return Err(core::Error::InvalidSource);
+    }
+    Ok(selected)
+}
+
+fn table_storage<'a>(
+    package: &Package,
+    payload: &'a [u8],
+    budget: &mut core::Budget,
+    presentation: bool,
+) -> core::Result<SelectedSlideTableStorage<'a>> {
     let options = budget.storage_codec_options(package)?;
     let mut routes = TileRoutes::default();
     let (projection, report) =
         storage::decode_table_model_with_data_store_and_visitor(payload, options, &mut routes)
-            .map_err(|_| core::Error::Codec)?;
+            .map_err(core::storage_failure)?;
     budget.storage_codec_report(report)?;
 
-    let model = projection.model();
-    if model.number_of_rows() != target.rows || model.number_of_columns() != target.columns {
-        return Err(core::Error::InvalidSource);
+    if presentation {
+        // The model catalog and the storage ownership walk each follow
+        // their own references. Both can use the validated cell snapshot.
+        budget.references(report.references())?;
+        budget.references(projection.store_references())?;
     }
-
+    let model = projection.model();
     let data_store = projection.data_store();
     let tile_options = budget.storage_codec_options(package)?;
     let (tile_storage, tile_report) =
         storage::decode_tile_storage_with_report(data_store.tiles(), tile_options)
-            .map_err(|_| core::Error::Codec)?;
+            .map_err(core::storage_failure)?;
     budget.storage_codec_report(tile_report)?;
-    let tile_size = tile_storage.tile_size().ok_or(core::Error::InvalidSource)?;
-    if tile_size == 0 {
-        return Err(core::Error::InvalidSource);
-    }
+    // The shared iterator requires a nonzero stride even for zero tiles.
+    // No coordinates are resolved in that case. Never infer a stride for
+    // a physical tile route.
+    let tile_size = match tile_storage.tile_size() {
+        Some(size) if size != 0 => size,
+        _ if routes.values.is_empty() => 1,
+        _ => return Err(core::Error::InvalidSource),
+    };
 
-    let tile_count = usize::try_from(target.rows)
+    let tile_count = usize::try_from(model.number_of_rows())
         .map_err(|_| core::Error::InvalidSource)?
         .checked_add(
             usize::try_from(tile_size)
@@ -154,11 +204,19 @@ pub(crate) fn selected_slide_table_storage<'source>(
     // shared reader treats that as an empty semantic result; only routes that
     // cannot fit the selected tile grid are malformed.
     if routes.values.len() > tile_count {
-        return Err(core::Error::UnsupportedDependency);
+        return Err(core::Error::InvalidSource);
     }
     for tile in &routes.values {
-        let _ = core::locate_object(package, tile.object_id())?;
-        core::ensure_unique_identity(package, tile.object_id(), budget)?;
+        if presentation {
+            // The package index has already established unique ownership.
+            budget.work(1)?;
+            package
+                .object(tile.object_id())
+                .ok_or(core::Error::InvalidSource)?;
+        } else {
+            let _ = core::locate_object(package, tile.object_id())?;
+            core::ensure_unique_identity(package, tile.object_id(), budget)?;
+        }
     }
     budget.allocations(routes.values.len())?;
     budget.retained(
@@ -183,30 +241,11 @@ pub(crate) fn selected_slide_table_storage<'source>(
     })
 }
 
-/// Resolve one selected object to borrowed native messages.
-///
-/// The object index is authoritative and the identity check was completed for
-/// every selected tile during admission, so this hot path performs only the
-/// logarithmic lookup and exact object check. No object or message is cloned.
-pub(crate) fn resolve_messages<'source>(
-    package: &'source Package,
-    object_id: u64,
-    budget: &mut core::Budget,
-) -> core::Result<Option<NativeMessages<'source>>> {
-    if object_id == 0 {
-        return Err(core::Error::InvalidSource);
-    }
-    let location = core::locate_object(package, object_id)?;
-    let object = core::object_at(package, &location)?;
-    budget.payload_messages(object.messages.len())?;
-    Ok(Some(NativeMessages {
-        messages: object.messages.as_slice(),
-    }))
-}
-
 #[derive(Default)]
 struct TileRoutes {
     values: Vec<wire_cells::TileReference>,
+    tiles: std::collections::HashSet<u32>,
+    objects: std::collections::HashSet<u64>,
 }
 
 impl storage::StorageVisitor for TileRoutes {
@@ -214,27 +253,20 @@ impl storage::StorageVisitor for TileRoutes {
         &mut self,
         record: storage::TileReferenceRecord<'_>,
     ) -> Result<(), storage::DecodeError> {
-        if self
-            .values
-            .iter()
-            .any(|route| route.tile_index() == record.tile_id())
+        let object_id = record.reference().identifier();
+        self.tiles
+            .try_reserve(1)
+            .map_err(|_| storage::DecodeError::allocation(1))?;
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| storage::DecodeError::allocation(1))?;
+        if object_id == 0 || !self.tiles.insert(record.tile_id()) || !self.objects.insert(object_id)
         {
             return Err(storage::DecodeError::invalid_visitor_result());
         }
         self.values
             .try_reserve(1)
             .map_err(|_| storage::DecodeError::allocation(1))?;
-        let object_id = record.reference().identifier();
-        if object_id == 0 {
-            return Err(storage::DecodeError::invalid_visitor_result());
-        }
-        if self
-            .values
-            .iter()
-            .any(|route| route.object_id() == object_id)
-        {
-            return Err(storage::DecodeError::invalid_visitor_result());
-        }
         self.values
             .push(wire_cells::TileReference::new(record.tile_id(), object_id));
         Ok(())
@@ -419,6 +451,8 @@ const ANNOTATION_AUTHOR_MESSAGE_KIND: u32 = 212;
 struct ReadBudget<'package> {
     package: &'package Package,
     budget: core::Budget,
+    selected_messages: litchi_iwa_core::archive::MessageIndex<'package>,
+    decoded: sidecars::DecodedSidecars,
     materialized_cells: usize,
     output_bytes: usize,
 }
@@ -428,9 +462,51 @@ impl<'package> ReadBudget<'package> {
         Ok(Self {
             package,
             budget: core::Budget::new(package).map_err(map_core_error)?,
+            selected_messages: Default::default(),
+            decoded: Default::default(),
             materialized_cells: 0,
             output_bytes: 0,
         })
+    }
+
+    // Repeated cells can name one rich-text value, comment or author.
+    // Index the selected message of multi-message objects once by role.
+    // The source payload and all per-cell budget checks remain unchanged.
+    fn messages(&mut self, id: u64, kind: u32) -> Result<NativeMessages<'package>, Error> {
+        let object = self
+            .package
+            .object(id)
+            .filter(|_| id != 0)
+            .ok_or(Error::InvalidSource)?;
+        let kinds: &[u32] = match kind {
+            table_data_list::TABLE_DATA_LIST_MESSAGE_KIND => &[
+                table_data_list::TABLE_DATA_LIST_MESSAGE_KIND,
+                table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND,
+            ],
+            STORAGE_MESSAGE_TYPE => &RICH_TEXT_STORAGE_MESSAGE_KINDS,
+            _ => std::slice::from_ref(&kind),
+        };
+        let selection = self
+            .selected_messages
+            .select(id, &object.messages, kinds)
+            .map_err(|_| Error::Allocation {
+                amount: object.messages.len(),
+            })?;
+        self.budget
+            .payload_messages(selection.scanned())
+            .map_err(map_core_error)?;
+        if selection.scanned() > 1 {
+            self.budget.allocations(1).map_err(map_core_error)?;
+            self.budget
+                .retained(
+                    selection
+                        .scanned()
+                        .saturating_mul(size_of::<(u32, usize, usize)>()),
+                )
+                .map_err(map_core_error)?;
+        }
+        let messages = selection.candidates();
+        Ok(NativeMessages { messages })
     }
 
     fn limits(&self) -> Result<WireLimits, Error> {
@@ -555,6 +631,10 @@ impl TableCellReadBudget for ReadBudget<'_> {
         let bytes = amount
             .checked_mul(size_of::<u32>())
             .ok_or(Error::InvalidSource)?;
+        self.budget.retained(bytes).map_err(map_core_error)
+    }
+
+    fn charge_tile_cache(&mut self, bytes: usize) -> Result<(), Self::Error> {
         self.budget.retained(bytes).map_err(map_core_error)
     }
 
@@ -949,6 +1029,14 @@ impl FormulaNameResolver {
     fn build(package: &Package, budget: &mut ReadBudget<'_>) -> Result<Self, Error> {
         let rooted =
             core::rooted_table_name_catalog(package, &mut budget.budget).map_err(map_core_error)?;
+        Self::from_catalog(package, budget, rooted)
+    }
+
+    fn from_catalog(
+        package: &Package,
+        budget: &mut ReadBudget<'_>,
+        rooted: Vec<core::RootedTableName>,
+    ) -> Result<Self, Error> {
         let target_count = rooted.len();
         let mut table_names = Vec::new();
         if target_count != 0 {
@@ -1193,7 +1281,6 @@ fn read_formula_categories(
 }
 
 fn read_sidecars(
-    package: &Package,
     data_store: storage::DataStoreSnapshot<'_>,
     budget: &mut ReadBudget<'_>,
 ) -> Result<SidecarTables, Error> {
@@ -1206,7 +1293,7 @@ fn read_sidecars(
         ),
     ];
     for (kind, identifier) in required {
-        let list = read_one_sidecar(package, kind, identifier, budget)?;
+        let list = read_one_sidecar(kind, identifier, budget)?;
         tables
             .insert(list)
             .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
@@ -1219,7 +1306,7 @@ fn read_sidecars(
         let Some(reference) = reference else {
             continue;
         };
-        let list = read_one_sidecar(package, kind, reference.identifier(), budget)?;
+        let list = read_one_sidecar(kind, reference.identifier(), budget)?;
         tables
             .insert(list)
             .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
@@ -1228,29 +1315,38 @@ fn read_sidecars(
 }
 
 fn read_one_sidecar(
-    package: &Package,
     kind: SidecarKind,
     identifier: u64,
     budget: &mut ReadBudget<'_>,
 ) -> Result<sidecars::SidecarList, Error> {
-    let Some(root) =
-        resolve_messages(package, identifier, &mut budget.budget).map_err(map_core_error)?
-    else {
-        return Err(SidecarReadBudget::map_issue(
-            budget,
-            SidecarIssue::MissingPayload { kind },
-        ));
-    };
-    sidecars::read_sidecar_list(
+    if let Some(list) = budget.decoded.lists.get(&(identifier, kind)) {
+        return Ok(list.clone());
+    }
+    let root = budget.messages(identifier, table_data_list::TABLE_DATA_LIST_MESSAGE_KIND)?;
+    let list = sidecars::read_sidecar_list(
         kind,
         identifier,
         root,
         |segment_id, sidecar_budget| {
-            resolve_messages(package, segment_id, &mut sidecar_budget.budget)
-                .map_err(map_core_error)
+            sidecar_budget
+                .messages(
+                    segment_id,
+                    table_data_list::TABLE_DATA_LIST_SEGMENT_MESSAGE_KIND,
+                )
+                .map(Some)
         },
         budget,
-    )
+    )?;
+    budget
+        .decoded
+        .lists
+        .try_reserve(1)
+        .map_err(|_| Error::Allocation { amount: 1 })?;
+    budget
+        .decoded
+        .lists
+        .insert((identifier, kind), list.clone());
+    Ok(list)
 }
 
 struct KeynoteCellSink<'sidecars, 'names> {
@@ -1302,14 +1398,9 @@ impl CellValueSink<ReadBudget<'_>> for KeynoteCellSink<'_, '_> {
             rows: self.rows,
             columns: self.columns,
         };
-        let (value, comment) = self.sidecars.materialize_cell(
-            cell.value(),
-            cell.row(),
-            cell.column(),
-            &mut resolver,
-        )?;
+        let (stored, comment) = self.sidecars.materialize_stored_cell(cell, &mut resolver)?;
         self.table
-            .push(Cell::new(At::new(cell.row(), cell.column()), value))
+            .push(stored)
             .map_err(|error| map_common_table_error(error.into_parts().0))?;
         if let Some(comment) = comment {
             budget.budget.allocations(1).map_err(map_core_error)?;
@@ -1376,17 +1467,37 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
         reference: SidecarReference,
         kind: u32,
     ) -> Result<&'package [u8], Error> {
-        let messages = resolve_messages(
-            self.budget.package,
-            reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
+        let messages = self.budget.messages(reference.identifier(), kind)?;
         Self::canonical_message(messages, kind)
     }
 
     fn read_author(&mut self, reference: SidecarReference) -> Result<CommentAuthor, Error> {
+        let id = reference.identifier();
+        let author = if let Some(value) = self.budget.decoded.authors.get(&id) {
+            std::sync::Arc::clone(value)
+        } else {
+            let value = std::sync::Arc::new(self.decode_author(reference)?);
+            self.budget
+                .decoded
+                .authors
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .authors
+                .insert(id, std::sync::Arc::clone(&value));
+            value
+        };
+        let bytes = author
+            .display_name()
+            .map_or(0, str::len)
+            .saturating_add(author.public_id().map_or(0, str::len));
+        self.budget.charge_text(bytes)?;
+        CommentAuthor::try_new(author.display_name(), author.public_id())
+            .map_err(map_common_table_error)
+    }
+
+    fn decode_author(&mut self, reference: SidecarReference) -> Result<CommentAuthor, Error> {
         let payload = self.resolve_object_payload(reference, ANNOTATION_AUTHOR_MESSAGE_KIND)?;
         let limits = self.budget.limits()?;
         let bytes = payload.len().max(1);
@@ -1418,7 +1529,7 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
         );
         let (snapshot, report) =
             annotation_author_codec::decode_annotation_author_with_report(payload, options)
-                .map_err(|_| Error::InvalidSource)?;
+                .map_err(map_author_decode_error)?;
         self.budget
             .budget
             .input(report.source_bytes())
@@ -1444,16 +1555,46 @@ impl<'package, 'budget, 'names> KeynoteCellSidecarResolver<'package, 'budget, 'n
             .map_err(map_common_table_error)
     }
 
+    fn comment_storage(
+        &mut self,
+        reference: SidecarReference,
+    ) -> Result<std::sync::Arc<sidecars::CommentStorage>, Error> {
+        let id = reference.identifier();
+        let value = if let Some(value) = self.budget.decoded.comments.get(&id) {
+            std::sync::Arc::clone(value)
+        } else {
+            let messages = self.budget.messages(
+                reference.identifier(),
+                sidecars::COMMENT_STORAGE_MESSAGE_KIND,
+            )?;
+            let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
+            let value = std::sync::Arc::new(storage);
+            self.budget
+                .decoded
+                .comments
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .comments
+                .insert(id, std::sync::Arc::clone(&value));
+            value
+        };
+        let references = value.replies().len() + usize::from(value.author_reference().is_some());
+        self.budget
+            .budget
+            .references(references)
+            .map_err(map_core_error)?;
+        self.budget.charge_text(value.text().len())?;
+        Ok(value)
+    }
+
     fn read_reply(&mut self, reference: SidecarReference) -> Result<CommentReply, Error> {
-        let messages = resolve_messages(
-            self.budget.package,
-            reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
-        let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
-        let (text, timestamp, author_reference, replies, _storage_uuid) = storage.into_parts();
+        let storage = self.comment_storage(reference)?;
+        let text = Box::<str>::from(storage.text());
+        let timestamp = storage.creation_timestamp();
+        let author_reference = storage.author_reference();
+        let replies = storage.replies();
         if !replies.is_empty() {
             return Err(Error::UnsupportedDependency);
         }
@@ -1468,41 +1609,69 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
     type Error = Error;
 
     fn rich_text(&mut self, reference: SidecarReference) -> Result<String, Self::Error> {
-        let payload = self.resolve_object_payload(reference, RICH_TEXT_PAYLOAD_MESSAGE_KIND)?;
-        let limits = self.budget.limits()?;
-        let (storage_identifier, report) = preflight_rich_text_payload(payload, limits)?;
-        self.budget.charge_budget_report(
-            report.fields(),
-            report.scanned_bytes(),
-            0,
-            report.max_depth(),
-        )?;
-        let storage_reference =
-            SidecarReference::new(storage_identifier).ok_or(Error::InvalidSource)?;
-        let messages = resolve_messages(
-            self.budget.package,
-            storage_reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
-        let storage_payload =
-            Self::canonical_message_kinds(messages, &RICH_TEXT_STORAGE_MESSAGE_KINDS)?;
-        self.budget
-            .budget
-            .work(storage_payload.len())
-            .map_err(map_core_error)?;
-        let text_limits = litchi_iwa_text_wire::Limits::new(
-            storage_payload.len().max(1),
-            limits.max_fields().max(1),
-            limits.max_fields().max(1),
-            limits.max_rewrite_work().max(1),
-        )
-        .map_err(|_| Error::InvalidSource)?;
-        let storage = litchi_iwa_text_wire::from_bytes(storage_payload, text_limits)
+        let id = reference.identifier();
+        let storage_identifier = if let Some(&storage) = self.budget.decoded.payloads.get(&id) {
+            storage
+        } else {
+            let payload = self.resolve_object_payload(reference, RICH_TEXT_PAYLOAD_MESSAGE_KIND)?;
+            let limits = self.budget.limits()?;
+            let (storage_identifier, report) = preflight_rich_text_payload(payload, limits)?;
+            self.budget.charge_budget_report(
+                report.fields(),
+                report.scanned_bytes(),
+                0,
+                report.max_depth(),
+            )?;
+            self.budget
+                .decoded
+                .payloads
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget.decoded.payloads.insert(id, storage_identifier);
+            storage_identifier
+        };
+        let value = if let Some(value) = self.budget.decoded.text.get(&storage_identifier) {
+            std::sync::Arc::clone(value)
+        } else {
+            let limits = self.budget.limits()?;
+            let storage_reference =
+                SidecarReference::new(storage_identifier).ok_or(Error::InvalidSource)?;
+            let messages = self
+                .budget
+                .messages(storage_reference.identifier(), STORAGE_MESSAGE_TYPE)?;
+            let storage_payload =
+                Self::canonical_message_kinds(messages, &RICH_TEXT_STORAGE_MESSAGE_KINDS)?;
+            self.budget
+                .budget
+                .work(storage_payload.len())
+                .map_err(map_core_error)?;
+            let text_limits = litchi_iwa_text_wire::Limits::new(
+                storage_payload.len().max(1),
+                limits.max_fields().max(1),
+                limits.max_fields().max(1),
+                limits.max_rewrite_work().max(1),
+            )
             .map_err(|_| Error::InvalidSource)?;
-        self.budget.charge_text(storage.len())?;
-        Ok(storage.into_text())
+            let storage = litchi_iwa_text_wire::from_bytes(storage_payload, text_limits)
+                .map_err(|_| Error::InvalidSource)?;
+            self.budget.charge_retained(
+                SidecarKind::RichTextPayloads,
+                SidecarAllocation::Text,
+                storage.len(),
+            )?;
+            let value = std::sync::Arc::<str>::from(storage.into_text());
+            self.budget
+                .decoded
+                .text
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            self.budget
+                .decoded
+                .text
+                .insert(storage_identifier, std::sync::Arc::clone(&value));
+            value
+        };
+        self.retain_text(SidecarKind::RichTextPayloads, 0, &value)
     }
 
     fn formula(
@@ -1532,16 +1701,11 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
     }
 
     fn comment(&mut self, reference: SidecarReference) -> Result<Comment, Self::Error> {
-        let messages = resolve_messages(
-            self.budget.package,
-            reference.identifier(),
-            &mut self.budget.budget,
-        )
-        .map_err(map_core_error)?
-        .ok_or(Error::InvalidSource)?;
-        let storage = sidecars::read_comment_storage(reference, messages, &mut *self.budget)?;
-        let (text, timestamp, author_reference, reply_references, _storage_uuid) =
-            storage.into_parts();
+        let storage = self.comment_storage(reference)?;
+        let text = Box::<str>::from(storage.text());
+        let timestamp = storage.creation_timestamp();
+        let author_reference = storage.author_reference();
+        let reply_references = storage.replies();
         let author = author_reference
             .map(|reference| self.read_author(reference))
             .transpose()?;
@@ -1563,7 +1727,7 @@ impl CellSidecarResolver for KeynoteCellSidecarResolver<'_, '_, '_> {
             .map_err(|_| Error::Allocation {
                 amount: reply_references.len(),
             })?;
-        for reply in reply_references {
+        for &reply in reply_references {
             replies.push(self.read_reply(reply)?);
         }
         Ok(Comment::from_owned_parts(
@@ -1624,7 +1788,10 @@ fn preflight_rich_text_payload(
                     ));
                 }
                 field.validate_canonical_framing()?;
-                storage_identifier = Some(parse_local_reference(field.payload(), limits)?);
+                storage_identifier = Some(super::drawable_projection::local_reference(
+                    field.payload(),
+                    limits,
+                )?);
             },
             3 => {
                 if has_cell_owner || field.wire_type() != 2 {
@@ -1646,36 +1813,6 @@ fn preflight_rich_text_payload(
     Ok((storage_identifier.ok_or(Error::InvalidSource)?, report))
 }
 
-fn parse_local_reference(
-    source: &[u8],
-    limits: WireLimits,
-) -> Result<u64, litchi_iwa_common::Error> {
-    let view = WireView::parse(source, limits)
-        .map_err(|_| litchi_iwa_common::Error::InvalidFormat("invalid local reference".into()))?;
-    let mut identifier = None;
-    for field in view.fields() {
-        if field.number() != 1 || field.wire_type() != 0 || identifier.is_some() {
-            return Err(litchi_iwa_common::Error::InvalidFormat(
-                "invalid local reference".into(),
-            ));
-        }
-        field.validate_canonical_framing().map_err(|_| {
-            litchi_iwa_common::Error::InvalidFormat("invalid local reference".into())
-        })?;
-        let (value, length) = decode_varint_from_bytes(field.payload()).map_err(|_| {
-            litchi_iwa_common::Error::InvalidFormat("invalid local reference".into())
-        })?;
-        if length != field.payload().len() || value == 0 {
-            return Err(litchi_iwa_common::Error::InvalidFormat(
-                "invalid local reference".into(),
-            ));
-        }
-        identifier = Some(value);
-    }
-    identifier
-        .ok_or_else(|| litchi_iwa_common::Error::InvalidFormat("invalid local reference".into()))
-}
-
 impl Package {
     /// Read one selected slide table into the archive-free common table model.
     ///
@@ -1689,18 +1826,32 @@ impl Package {
         table: impl Into<TableSelector>,
     ) -> Result<TableRead, Error> {
         let mut budget = ReadBudget::new(self)?;
-        let selected =
-            selected_slide_table_storage(self, slide.into(), table.into(), &mut budget.budget)
-                .map_err(map_core_error)?;
-        let sidecars = read_sidecars(self, selected.data_store(), &mut budget)?;
-        let formula_names = if sidecars
-            .list(SidecarKind::Formulas)
-            .is_some_and(|list| !list.is_empty())
+        let selected = select_storage(
+            self,
+            slide.into(),
+            table.into(),
+            &mut budget.budget,
+            core::SlideMetadata::Discovery,
+        )
+        .map_err(map_core_error)?;
+        self.read_table(&selected, &mut budget, &mut None, None)
+    }
+
+    fn read_table<'source>(
+        &self,
+        selected: &SelectedSlideTableStorage<'source>,
+        budget: &mut ReadBudget<'source>,
+        formula_names: &mut Option<FormulaNameResolver>,
+        cache: Option<&mut wire_cells::TileCache<'source>>,
+    ) -> Result<TableRead, Error> {
+        let sidecars = read_sidecars(selected.data_store(), budget)?;
+        if formula_names.is_none()
+            && sidecars
+                .list(SidecarKind::Formulas)
+                .is_some_and(|list| !list.is_empty())
         {
-            Some(FormulaNameResolver::build(self, &mut budget)?)
-        } else {
-            None
-        };
+            *formula_names = Some(FormulaNameResolver::build(self, budget)?);
+        }
         let dimensions = Dimensions::new(
             selected.model().number_of_rows(),
             selected.model().number_of_columns(),
@@ -1710,13 +1861,196 @@ impl Package {
             KeynoteCellSink::new(table_name, dimensions, &sidecars, formula_names.as_ref());
         selected.read_into(
             |object_id, cell_budget| {
-                resolve_messages(cell_budget.package, object_id, &mut cell_budget.budget)
-                    .map_err(map_core_error)
+                cell_budget
+                    .messages(object_id, wire_cells::TILE_MESSAGE_KIND)
+                    .map(Some)
             },
-            &mut budget,
+            cache,
+            budget,
             &mut sink,
         )?;
         sink.finish()
+    }
+}
+
+/// Build the optional slide text in one catalog pass with a shared wire
+/// budget. Retain only the rendered text, never a dense cell rectangle.
+pub(super) fn presentation_tables(
+    package: &Package,
+    routes: &[(u64, u64, u64)],
+    semantic: &mut super::SemanticBudget,
+) -> super::ReadResult<HashMap<u64, String>> {
+    if routes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut budget = ReadBudget::new(package).map_err(projection_error)?;
+    budget.budget.for_tables(routes.len());
+    budget
+        .budget
+        .references(semantic.references)
+        .map_err(map_core_error)
+        .map_err(projection_error)?;
+    let tables = render_tables(package, routes, &mut budget).map_err(projection_error)?;
+    semantic.references = budget.budget.reference_count();
+    Ok(tables)
+}
+
+fn render_tables<'a>(
+    package: &'a Package,
+    routes: &[(u64, u64, u64)],
+    budget: &mut ReadBudget<'a>,
+) -> Result<HashMap<u64, String>, Error> {
+    // The drawable walk already read the model edge. Inspect the list
+    // envelopes before decoding any table names, stores or tile routes.
+    let mut models = Vec::new();
+    models
+        .try_reserve_exact(routes.len())
+        .map_err(|_| Error::Allocation {
+            amount: routes.len(),
+        })?;
+    let mut seen = std::collections::HashSet::new();
+    seen.try_reserve(routes.len())
+        .map_err(|_| Error::Allocation {
+            amount: routes.len(),
+        })?;
+    for &(_, id, model) in routes {
+        if !seen.insert(model) {
+            return Err(Error::InvalidSource);
+        }
+        let object = package.object(model).ok_or(Error::InvalidSource)?;
+        let (slot, message) = budget
+            .selected_messages
+            .select(model, &object.messages, &[6001])
+            .map_err(|_| Error::Allocation { amount: 1 })?
+            .unique()
+            .map_err(|_| Error::UnsupportedDependency)?
+            .ok_or(Error::InvalidSource)?;
+        models.push((id, model, slot, message.data.as_slice()));
+    }
+    drop(seen);
+    let mut eligible = sidecars::eligible_tables(
+        models.iter().map(|t| t.3),
+        |id| {
+            // An empty store may encode its unused lists with the proto2
+            // default ID. It has no segment edges. Populated tables still
+            // resolve their required lists through the strict reader below.
+            if id == 0 {
+                return Ok(NativeMessages { messages: &[] });
+            }
+            budget.messages(id, table_data_list::TABLE_DATA_LIST_MESSAGE_KIND)
+        },
+        map_common_wire_error,
+    )?;
+    if !eligible.iter().any(|&include| include) {
+        budget
+            .budget
+            .references(routes.len().saturating_mul(2))
+            .map_err(map_core_error)?;
+        return Ok(HashMap::new());
+    }
+    // Names outside the eligible set may still be referenced by formulas.
+    let mut catalog = Vec::new();
+    catalog
+        .try_reserve_exact(routes.len())
+        .map_err(|_| Error::Allocation {
+            amount: routes.len(),
+        })?;
+    catalog.extend(routes.iter().map(|&(parent, id, _)| (parent, id)));
+    let rooted =
+        core::rooted_tables(package, &mut budget.budget, &catalog, true).map_err(map_core_error)?;
+    let mut cache = wire_cells::TileCache::default();
+    for (table, include) in models.iter().zip(&mut eligible) {
+        if *include
+            && core::empty_tiles(table.3, package, &mut budget.budget, &mut cache)
+                .map_err(map_core_error)?
+        {
+            *include = false;
+        }
+    }
+    let mut tables = HashMap::new();
+    let count = eligible.iter().filter(|v| **v).count();
+    if count == 0 {
+        return Ok(tables);
+    }
+    tables
+        .try_reserve(count)
+        .map_err(|_| Error::Allocation { amount: count })?;
+    let mut roles = HashMap::new();
+    let mut names = Some(FormulaNameResolver::from_catalog(package, budget, rooted)?);
+    let mut remaining = package.semantic_limits().max_text_bytes();
+    let mut cells = 0usize;
+    for ((id, model, slot, payload), include) in models.into_iter().zip(eligible) {
+        if !include {
+            continue;
+        }
+        let selected =
+            table_storage(package, payload, &mut budget.budget, true).map_err(map_core_error)?;
+        core::validate_storage_routes::<false>(
+            package,
+            &mut core::StorageChecks {
+                messages: &budget.selected_messages,
+                roles: &mut roles,
+            },
+            model,
+            slot,
+            selected.data_store(),
+            core::SlideMetadata::Discovery,
+            &mut budget.budget,
+        )
+        .map_err(map_core_error)?;
+        budget.materialized_cells = 0;
+        let read = package.read_table(&selected, budget, &mut names, Some(&mut cache))?;
+        cells = cells.saturating_add(read.table().cell_count());
+        check_materialized_cell_limit(cells)?;
+        let text = read.table().display_text(remaining).ok_or_else(|| {
+            limit_error(
+                LimitKind::OutputBytes,
+                remaining.saturating_add(1),
+                remaining,
+            )
+        })?;
+        remaining -= text.len();
+        tables.insert(id, text);
+    }
+    Ok(tables)
+}
+
+pub(super) fn projection_error(error: Error) -> super::ReadError {
+    use super::{PayloadLimitKind, ReadError, SemanticPath};
+    match error {
+        Error::UnsupportedSource | Error::UnsupportedTopology | Error::UnsupportedDependency => {
+            ReadError::UnsupportedTable
+        },
+        Error::Allocation { amount } => ReadError::Allocation {
+            resource: "Keynote table text",
+            amount,
+        },
+        Error::Limit {
+            kind: LimitKind::References,
+            observed,
+            maximum,
+        } => ReadError::SemanticLimit {
+            kind: super::SemanticLimitKind::References,
+            observed: usize::try_from(observed).unwrap_or(usize::MAX),
+            maximum: usize::try_from(maximum).unwrap_or(usize::MAX),
+            path: SemanticPath::Show,
+        },
+        Error::Limit {
+            kind,
+            observed,
+            maximum,
+        } => ReadError::PayloadLimit {
+            kind: match kind {
+                LimitKind::WireNesting => PayloadLimitKind::Nesting,
+                LimitKind::WireFields | LimitKind::PayloadItems => PayloadLimitKind::Fields,
+                LimitKind::WireWork => PayloadLimitKind::Work,
+                _ => PayloadLimitKind::Bytes,
+            },
+            observed: usize::try_from(observed).unwrap_or(usize::MAX),
+            maximum: usize::try_from(maximum).unwrap_or(usize::MAX),
+            path: SemanticPath::Show,
+        },
+        _ => ReadError::InvalidFormat("invalid Keynote table or reference".into()),
     }
 }
 
@@ -1877,20 +2211,187 @@ fn map_common_wire_error(error: litchi_iwa_common::Error) -> Error {
 
 fn map_sidecar_issue(issue: SidecarIssue) -> Error {
     match issue {
+        SidecarIssue::StorageDecode { error, .. } => map_storage_error(error),
+        SidecarIssue::CommentDecode(error) => map_comment_decode_error(error),
+        SidecarIssue::FormulaDecode(error) => map_formula_decode_error(error),
+        SidecarIssue::Coordinator(issue) => map_coordinator_issue(issue),
         SidecarIssue::Allocation { amount, .. } => Error::Allocation { amount },
-        SidecarIssue::Coordinator(_)
-        | SidecarIssue::StorageDecode { .. }
-        | SidecarIssue::CommentDecode(_)
-        | SidecarIssue::FormulaDecode(_)
-        | SidecarIssue::InvalidEntry { .. }
+        SidecarIssue::InvalidEntry { .. }
         | SidecarIssue::ZeroReference { .. }
         | SidecarIssue::MissingPayload { .. }
         | SidecarIssue::DuplicatePayload { .. }
         | SidecarIssue::DuplicateKey { .. }
         | SidecarIssue::DuplicateSegmentReference { .. }
         | SidecarIssue::DuplicateList { .. }
+        | SidecarIssue::ZeroUuid
         | SidecarIssue::InvalidReplies => Error::InvalidSource,
-        _ => Error::InvalidSource,
+    }
+}
+
+fn map_coordinator_issue(issue: table_data_list::CoordinatorIssue) -> Error {
+    use table_data_list::CoordinatorIssue;
+    match issue {
+        CoordinatorIssue::EntryLimit { observed, maximum } => Error::Limit {
+            kind: LimitKind::PayloadItems,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        CoordinatorIssue::Allocation { amount, .. } => Error::Allocation { amount },
+        CoordinatorIssue::MissingRoot { .. }
+        | CoordinatorIssue::DuplicateRoot { .. }
+        | CoordinatorIssue::MissingSegment { .. }
+        | CoordinatorIssue::MissingSegmentPayload { .. }
+        | CoordinatorIssue::DuplicateSegmentPayload { .. }
+        | CoordinatorIssue::WrongSegmentType { .. }
+        | CoordinatorIssue::KeyRangeOverflow { .. }
+        | CoordinatorIssue::MissingKeyRange { .. }
+        | CoordinatorIssue::EntryOutsideKeyRange { .. }
+        | CoordinatorIssue::DuplicateEntryKey { .. } => Error::InvalidSource,
+    }
+}
+
+fn map_comment_decode_error(error: comment_storage_codec::DecodeError) -> Error {
+    use comment_storage_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::InputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::OutputBytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::OutputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::References { observed, maximum })
+        | Some(DecodeLimit::Replies { observed, maximum })
+        | Some(DecodeLimit::ReferenceBytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::References,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => Error::Limit {
+            kind: LimitKind::PayloadItems,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireFields,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Work { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireNesting,
+            observed: u64::from(observed),
+            maximum: u64::from(maximum),
+        },
+        Some(DecodeLimit::Allocations { observed, maximum })
+        | Some(DecodeLimit::Scratch { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Retained { observed, maximum }) => Error::Limit {
+            kind: LimitKind::Retained,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(_) | None => Error::InvalidSource,
+    }
+}
+
+fn map_formula_decode_error(error: numbers_formula_codec::DecodeError) -> Error {
+    use numbers_formula_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::InputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireFields,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Work { observed, maximum })
+        | Some(DecodeLimit::Nodes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Owners { observed, maximum }) => Error::Limit {
+            // The Pages compatibility reader exposes resolved owner entries
+            // through its existing payload-reference dimension.
+            kind: LimitKind::References,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireNesting,
+            observed: u64::from(observed),
+            maximum: u64::from(maximum),
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => Error::Limit {
+            kind: LimitKind::OutputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Allocation { requested }) => Error::Allocation { amount: requested },
+        None => Error::InvalidSource,
+    }
+}
+
+fn map_author_decode_error(error: annotation_author_codec::DecodeError) -> Error {
+    use annotation_author_codec::DecodeLimit;
+    match error.resource_limit() {
+        Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::InputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::OutputBytes { observed, maximum }) => Error::Limit {
+            kind: LimitKind::OutputBytes,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Fields { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireFields,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Work { observed, maximum })
+        | Some(DecodeLimit::Allocations { observed, maximum })
+        | Some(DecodeLimit::Scratch { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireWork,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Nesting { observed, maximum }) => Error::Limit {
+            kind: LimitKind::WireNesting,
+            observed: u64::from(observed),
+            maximum: u64::from(maximum),
+        },
+        Some(DecodeLimit::References { observed, maximum }) => Error::Limit {
+            kind: LimitKind::References,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Text { observed, maximum }) => Error::Limit {
+            kind: LimitKind::PayloadItems,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(DecodeLimit::Retained { observed, maximum }) => Error::Limit {
+            kind: LimitKind::Retained,
+            observed: usize_as_u64(observed),
+            maximum: usize_as_u64(maximum),
+        },
+        Some(_) | None => Error::InvalidSource,
     }
 }
 
@@ -1910,6 +2411,28 @@ fn map_common_table_error(error: litchi_iwa_common::table::model::Error) -> Erro
 mod tests {
     use super::*;
     use litchi_iwa_common::table::cell::value::Value;
+
+    #[test]
+    fn projection_preserves_unsupported_corrupt_and_limit_categories() {
+        use crate::ReadError;
+        assert!(matches!(
+            projection_error(Error::UnsupportedSource),
+            ReadError::UnsupportedTable
+        ));
+        assert!(matches!(
+            projection_error(Error::InvalidSource),
+            ReadError::InvalidFormat(_)
+        ));
+        assert!(matches!(
+            projection_error(limit_error(LimitKind::References, 9, 8)),
+            ReadError::SemanticLimit {
+                kind: crate::SemanticLimitKind::References,
+                observed: 9,
+                maximum: 8,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn native_slide_table_read_resolves_values_comments_and_empty_replies() {
@@ -1937,6 +2460,17 @@ mod tests {
             Some(&Value::Formula("=(B2+1)".into()))
         );
 
+        assert_eq!(
+            read.table().formula_cache(At::new(1, 3)),
+            Some(&litchi_iwa_common::formula::FormulaCachedValue::number(13.5).unwrap())
+        );
+
+        assert!(
+            package
+                .text()
+                .unwrap()
+                .contains("Café 北京\t12.5\tTRUE\t13.5")
+        );
         let comment = read.get_comment_a1("D2").unwrap().expect("formula comment");
         assert_eq!(comment.text(), "Focused Keynote table read — Café 北京");
         assert_eq!(
@@ -2037,6 +2571,57 @@ mod tests {
     }
 
     #[test]
+    fn presentation_checks_the_same_storage_edges_without_retaining_edit_routes() {
+        let source =
+            include_bytes!("../../../../test-data/iwork/keynote/slide-table-read-native.key");
+        let package = Package::from_bytes(source).expect("native Keynote table fixture");
+        let mut budget = ReadBudget::new(&package).expect("read budget");
+        let names = core::rooted_table_name_catalog(&package, &mut budget.budget).unwrap();
+        let (model, slot) = names[0].model;
+        let payload = &package.object(model).unwrap().messages[slot].data;
+        let selected = table_storage(&package, payload, &mut budget.budget, true).unwrap();
+        let mut roles = HashMap::new();
+        let mut checks = core::StorageChecks {
+            messages: &budget.selected_messages,
+            roles: &mut roles,
+        };
+        let routes = core::validate_storage_routes::<true>(
+            &package,
+            &mut checks,
+            model,
+            slot,
+            selected.data_store(),
+            core::SlideMetadata::Discovery,
+            &mut budget.budget,
+        )
+        .unwrap();
+        assert!(!routes.is_empty());
+        let expected = checks.roles.clone();
+        checks.roles.clear();
+        for _ in 0..2 {
+            let routes = core::validate_storage_routes::<false>(
+                &package,
+                &mut checks,
+                model,
+                slot,
+                selected.data_store(),
+                core::SlideMetadata::Discovery,
+                &mut budget.budget,
+            )
+            .unwrap();
+            assert!(routes.is_empty());
+            assert_eq!(*checks.roles, expected);
+        }
+    }
+
+    #[test]
+    fn rich_text_accepts_local_storage_with_optional_fields() {
+        let source = [10, 6, 8, 7, 24, 0, 32, 1, 26, 1, 0];
+        let (id, _) = preflight_rich_text_payload(&source, WireLimits::default()).unwrap();
+        assert_eq!(id, 7);
+    }
+
+    #[test]
     fn rich_text_reference_preflight_rejects_duplicate_storage_fields() {
         let source = [
             0x0a, 0x02, 0x08, 0x07, // field 1: storage ref
@@ -2099,7 +2684,6 @@ mod tests {
         )
         .expect("selected native table");
         let formulas = read_one_sidecar(
-            &package,
             SidecarKind::Formulas,
             selected.data_store().formula_table().identifier(),
             &mut budget,

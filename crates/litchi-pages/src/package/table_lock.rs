@@ -692,6 +692,8 @@ fn native_body_table_targets_with_budget_mode(
         budget,
         allow_empty,
         Some(package),
+        None,
+        |target, _| target,
     )
 }
 
@@ -706,17 +708,69 @@ pub(crate) fn body_table_targets_from_components_with_budget(
     budget: &mut WireBudget,
 ) -> Result<Vec<BodyTableTarget>, Error> {
     native_body_table_targets_from_components_with_budget_mode(
-        components, limits, budget, false, None,
+        components,
+        limits,
+        budget,
+        false,
+        None,
+        None,
+        |target, _| target,
     )
 }
 
-fn native_body_table_targets_from_components_with_budget_mode(
-    components: &ComponentCatalog,
+/// The ownership walk validates the full native target. A read then
+/// needs just the selected model and its semantic position, not the
+/// physical addresses used to rewrite all of its owners.
+pub(super) struct InlineModel<'source> {
+    pub(super) message: &'source RawMessage,
+    pub(super) anchor_character_index: usize,
+    pub(super) table_name: Box<str>,
+    pub(super) table_rows: u32,
+    pub(super) table_columns: u32,
+    pub(super) drawable_identifier: NonZeroU64,
+}
+
+/// The mixed-content read knows which attachment positions own tables.
+/// Still validate all attachment declarations and marker positions before
+/// selecting any table. Editing retains its stricter table-only contract.
+pub(super) fn inline_tables<'a>(
+    package: &'a Package,
+    budget: &mut WireBudget,
+    positions: &std::collections::HashSet<usize>,
+) -> Result<Vec<InlineModel<'a>>, Error> {
+    let source = physical_source(package)?;
+    budget.charge_source_catalog(source)?;
+    let targets = native_body_table_targets_from_components_with_budget_mode(
+        source.components(),
+        source.limits(),
+        budget,
+        true,
+        Some(package),
+        Some(positions),
+        |target, message| InlineModel {
+            message,
+            anchor_character_index: target.anchor_character_index,
+            table_name: target.table_name,
+            table_rows: target.table_rows,
+            table_columns: target.table_columns,
+            drawable_identifier: target.drawable_identifier,
+        },
+    )?;
+    if targets.len() != positions.len() {
+        return Err(Error::InvalidSource);
+    }
+    Ok(targets)
+}
+
+fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
+    components: &'a ComponentCatalog,
     limits: Limits,
     budget: &mut WireBudget,
     allow_empty: bool,
     package: Option<&Package>,
-) -> Result<Vec<BodyTableTarget>, Error> {
+    positions: Option<&std::collections::HashSet<usize>>,
+    project: impl Fn(BodyTableTarget, &'a RawMessage) -> T,
+) -> Result<Vec<T>, Error> {
     let object_index = index_objects(components, budget)?;
     let root_component_index = components
         .iter()
@@ -724,7 +778,6 @@ fn native_body_table_targets_from_components_with_budget_mode(
         .ok_or(Error::InvalidSource)?;
     let root_location = object_index
         .get(&ROOT_OBJECT_IDENTIFIER)
-        .copied()
         .ok_or(Error::InvalidSource)?;
     if root_location.component_index != root_component_index
         || root_location.object.archive_info.identifier != Some(ROOT_OBJECT_IDENTIFIER)
@@ -783,7 +836,6 @@ fn native_body_table_targets_from_components_with_budget_mode(
     }
     let body_location = object_index
         .get(&body_identifier.get())
-        .copied()
         .ok_or(Error::InvalidSource)?;
     let body_message = unique_text_message(body_location.object, body_identifier, budget)?;
     validate_selected_metadata(body_location.object, body_message.0)?;
@@ -853,10 +905,13 @@ fn native_body_table_targets_from_components_with_budget_mode(
         .fields()
         .filter(|field| field.number() == TABLE_ENTRY_FIELD)
         .count();
-    if entry_count > MAX_BODY_TABLES {
+    // A mixed-content read has already classified its selected anchors.
+    // The edit path still admits every entry against the table ceiling.
+    let selected_count = positions.map_or(entry_count, |set| set.len());
+    if selected_count > MAX_BODY_TABLES {
         return Err(Error::Limit {
             kind: LimitKind::PayloadItems,
-            observed: usize_as_u64(entry_count),
+            observed: usize_as_u64(selected_count),
             maximum: usize_as_u64(MAX_BODY_TABLES),
         });
     }
@@ -901,21 +956,21 @@ fn native_body_table_targets_from_components_with_budget_mode(
         .map_err(|_| Error::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_attachments = Vec::new();
+    let mut seen_attachments = std::collections::HashSet::new();
     budget.charge_payload_items(entries.len())?;
     seen_attachments
         .try_reserve(entries.len())
         .map_err(|_| Error::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_drawables = Vec::new();
+    let mut seen_drawables = std::collections::HashSet::new();
     budget.charge_payload_items(entries.len())?;
     seen_drawables
         .try_reserve(entries.len())
         .map_err(|_| Error::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_models = Vec::new();
+    let mut seen_models = std::collections::HashSet::new();
     budget.charge_payload_items(entries.len())?;
     seen_models
         .try_reserve(entries.len())
@@ -929,11 +984,13 @@ fn native_body_table_targets_from_components_with_budget_mode(
         validate_body_placeholders_from_wire(body_payload, &entries, body_validation, budget)?;
     }
     for entry in entries {
-        let Some(attachment_location) = object_index.get(&entry.identifier.get()).copied() else {
+        if positions.is_some_and(|set| !set.contains(&entry.character_index)) {
+            continue;
+        }
+        let Some(attachment_location) = object_index.get(&entry.identifier.get()) else {
             return Err(Error::InvalidSource);
         };
-        budget.charge_payload_work(seen_attachments.len())?;
-        budget.charge_payload_work(seen_drawables.len().saturating_add(seen_models.len()))?;
+        budget.charge_payload_work(3)?;
         if seen_attachments.contains(&entry.identifier)
             || seen_drawables.contains(&entry.identifier)
             || seen_models.contains(&entry.identifier)
@@ -942,7 +999,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         {
             return Err(Error::InvalidSource);
         }
-        seen_attachments.push(entry.identifier);
+        seen_attachments.insert(entry.identifier);
         let Some((attachment_message_index, attachment_message)) = unique_message_index(
             attachment_location.object.messages.as_slice(),
             DRAWABLE_ATTACHMENT_MESSAGE_TYPE,
@@ -953,11 +1010,10 @@ fn native_body_table_targets_from_components_with_budget_mode(
         };
         validate_selected_metadata(attachment_location.object, attachment_message_index)?;
         let drawable_identifier = parse_drawable_attachment(budget, &attachment_message.data)?;
-        let Some(drawable_location) = object_index.get(&drawable_identifier.get()).copied() else {
+        let Some(drawable_location) = object_index.get(&drawable_identifier.get()) else {
             return Err(Error::InvalidSource);
         };
-        budget.charge_payload_work(seen_drawables.len())?;
-        budget.charge_payload_work(seen_attachments.len().saturating_add(seen_models.len()))?;
+        budget.charge_payload_work(3)?;
         if seen_drawables.contains(&drawable_identifier)
             || seen_attachments.contains(&drawable_identifier)
             || seen_models.contains(&drawable_identifier)
@@ -966,7 +1022,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         {
             return Err(Error::InvalidSource);
         }
-        seen_drawables.push(drawable_identifier);
+        seen_drawables.insert(drawable_identifier);
         let Some((message_index, message)) =
             unique_table_info(drawable_location.object.messages.as_slice(), budget)?
         else {
@@ -975,7 +1031,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         validate_selected_metadata(drawable_location.object, message_index)?;
         let snapshot = decode_table_info(&message.data, budget, body_identifier)?;
         let model_identifier = snapshot.table_model;
-        let Some(model_location) = object_index.get(&model_identifier.get()).copied() else {
+        let Some(model_location) = object_index.get(&model_identifier.get()) else {
             return Err(Error::InvalidSource);
         };
         if model_location.object.archive_info.identifier != Some(model_identifier.get()) {
@@ -996,8 +1052,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         ) {
             return Err(Error::InvalidSource);
         }
-        budget.charge_payload_work(seen_models.len())?;
-        budget.charge_payload_work(seen_attachments.len().saturating_add(seen_drawables.len()))?;
+        budget.charge_payload_work(3)?;
         if seen_models.contains(&model_identifier)
             || seen_attachments.contains(&model_identifier)
             || seen_drawables.contains(&model_identifier)
@@ -1006,7 +1061,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         {
             return Err(Error::InvalidSource);
         }
-        seen_models.push(model_identifier);
+        seen_models.insert(model_identifier);
         let (table_name, table_rows, table_columns) =
             decode_table_model_facts(budget, &model_message.data)?;
         let table_position = targets.len();
@@ -1055,7 +1110,7 @@ fn native_body_table_targets_from_components_with_budget_mode(
         } else {
             validate_selected_ownership_in_components(components, &target, budget)?;
         }
-        targets.push(target);
+        targets.push(project(target, model_message));
     }
     if targets.is_empty() {
         return if allow_empty {
@@ -1537,10 +1592,36 @@ fn decode_table_info(
     })
 }
 
+// Index component and object slots, looking up the borrowed record
+// only for selected anchors. The package ceilings fit both in u32.
+struct ObjectLocations<'a> {
+    components: &'a ComponentCatalog,
+    slots: Vec<(u64, u32, u32)>,
+}
+
+impl<'a> ObjectLocations<'a> {
+    fn get(&self, id: &u64) -> Option<ObjectLocation<'a>> {
+        let pos = self.slots.binary_search_by_key(id, |entry| entry.0).ok()?;
+        let (_, component, slot) = self.slots[pos];
+        let component_index = component as usize;
+        let object_index = slot as usize;
+        Some(ObjectLocation {
+            component_index,
+            object_index,
+            object: self
+                .components
+                .get_index(component_index)?
+                .archive()
+                .objects
+                .get(object_index)?,
+        })
+    }
+}
+
 fn index_objects<'a>(
     components: &'a ComponentCatalog,
     budget: &mut WireBudget,
-) -> Result<HashMap<u64, ObjectLocation<'a>>, Error> {
+) -> Result<ObjectLocations<'a>, Error> {
     let object_count = components.iter().try_fold(0usize, |count, component| {
         count
             .checked_add(component.archive().objects.len())
@@ -1550,35 +1631,32 @@ fn index_objects<'a>(
     // small transaction budget cannot be bypassed by a large preallocation.
     budget.charge_payload_objects(object_count)?;
     budget.charge_payload_work(object_count)?;
-    let mut index = HashMap::new();
+    let mut index = Vec::new();
     index
-        .try_reserve(object_count)
+        .try_reserve_exact(object_count)
         .map_err(|_| Error::Allocation {
             amount: object_count,
         })?;
     for (component_index, component) in components.iter().enumerate() {
+        let component_index = u32::try_from(component_index).map_err(|_| Error::InvalidSource)?;
         for (object_index, object) in component.archive().objects.iter().enumerate() {
-            let Some(identifier) = object.archive_info.identifier else {
-                continue;
-            };
-            if index
-                .insert(
+            if let Some(identifier) = object.archive_info.identifier {
+                index.push((
                     identifier,
-                    ObjectLocation {
-                        component_index,
-                        object_index,
-                        object,
-                    },
-                )
-                .is_some()
-            {
-                // A native reference is not semantically resolvable when the
-                // same identifier is present in more than one component.
-                return Err(Error::InvalidSource);
+                    component_index,
+                    u32::try_from(object_index).map_err(|_| Error::InvalidSource)?,
+                ));
             }
         }
     }
-    Ok(index)
+    index.sort_unstable_by_key(|entry| entry.0);
+    if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(Error::InvalidSource);
+    }
+    Ok(ObjectLocations {
+        components,
+        slots: index,
+    })
 }
 
 /// Read the selected table through a previously resolved physical ownership
@@ -2474,6 +2552,7 @@ pub(crate) struct WireBudget {
     physical_limits: Limits,
     total_bytes: usize,
     total_fields: usize,
+    table_count: usize,
     total_work: usize,
     payload_work: usize,
     payload_references: usize,
@@ -2536,6 +2615,7 @@ impl WireBudget {
             physical_limits,
             total_bytes: 0,
             total_fields: 0,
+            table_count: 1,
             total_work: 0,
             payload_work: 0,
             payload_references: 0,
@@ -2562,14 +2642,37 @@ impl WireBudget {
         self.limits
     }
 
+    /// Full document projection shares a ledger across tables. Each
+    /// message still uses the original field ceiling, even in a large batch.
+    pub(super) fn for_tables(&mut self, count: usize) {
+        self.table_count = count.max(1);
+    }
+
+    fn field_allowance(&self) -> usize {
+        self.limits
+            .max_fields()
+            .saturating_mul(self.table_count)
+            .min(WireLimits::MAX_FIELDS)
+    }
+
+    fn work_allowance(&self) -> usize {
+        self.limits
+            .max_rewrite_work()
+            .saturating_mul(self.field_allowance() / self.limits.max_fields())
+            .min(self.maximum_payload_work)
+            .max(self.limits.max_rewrite_work())
+    }
+
     pub(crate) fn remaining_wire_fields(&self) -> usize {
-        self.limits.max_fields().saturating_sub(self.total_fields)
+        self.field_allowance()
+            .saturating_sub(self.total_fields)
+            .min(self.limits.max_fields())
     }
 
     pub(crate) fn remaining_wire_work(&self) -> usize {
-        self.limits
-            .max_rewrite_work()
+        self.work_allowance()
             .saturating_sub(self.total_work)
+            .min(self.limits.max_rewrite_work())
     }
 
     pub(crate) fn precharge_candidate_reopen(
@@ -2678,10 +2781,11 @@ impl WireBudget {
         max_depth: u32,
         references: usize,
     ) -> Result<(), Error> {
+        let maximum = self.field_allowance();
         Self::charge_counter(
             &mut self.total_fields,
             fields,
-            usize_as_u64(self.limits.max_fields()),
+            usize_as_u64(maximum),
             LimitKind::WireFields,
         )?;
         self.charge_wire_work(work_bytes)?;
@@ -2722,13 +2826,13 @@ impl WireBudget {
         let work = self.total_work.checked_add(amount).ok_or(Error::Limit {
             kind: LimitKind::WireWork,
             observed: u64::MAX,
-            maximum: usize_as_u64(self.limits.max_rewrite_work()),
+            maximum: usize_as_u64(self.work_allowance()),
         })?;
-        if work > self.limits.max_rewrite_work() {
+        if work > self.work_allowance() {
             return Err(Error::Limit {
                 kind: LimitKind::WireWork,
                 observed: usize_as_u64(work),
-                maximum: usize_as_u64(self.limits.max_rewrite_work()),
+                maximum: usize_as_u64(self.work_allowance()),
             });
         }
         self.total_work = work;
@@ -3088,19 +3192,19 @@ impl WireBudget {
             .ok_or(Error::Limit {
                 kind: LimitKind::WireFields,
                 observed: u64::MAX,
-                maximum: usize_as_u64(self.limits.max_fields()),
+                maximum: usize_as_u64(self.field_allowance()),
             })?;
-        if fields > self.limits.max_fields() {
+        if fields > self.field_allowance() {
             return Err(Error::Limit {
                 kind: LimitKind::WireFields,
                 observed: usize_as_u64(fields),
-                maximum: usize_as_u64(self.limits.max_fields()),
+                maximum: usize_as_u64(self.field_allowance()),
             });
         }
         let work = source.len().checked_add(view.len()).ok_or(Error::Limit {
             kind: LimitKind::WireWork,
             observed: u64::MAX,
-            maximum: usize_as_u64(self.limits.max_rewrite_work()),
+            maximum: usize_as_u64(self.work_allowance()),
         })?;
         self.charge_wire_work(work)?;
         self.total_bytes = bytes;

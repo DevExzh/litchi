@@ -50,6 +50,11 @@ pub(crate) fn numbers(file: &File) -> Result<&litchi::numbers::Package, Failure>
     .ok_or_else(|| not_iwork(FileFormat::Numbers))
 }
 
+/// Keep the same categories as the unified text and query readers.
+pub(crate) fn pages_failure(error: litchi::pages::PackageError) -> Failure {
+    Failure::read(&error.into())
+}
+
 /// Classify a Keynote slide read error.
 pub(crate) fn keynote_failure(error: &litchi::keynote::ReadError) -> Failure {
     use litchi::keynote::ReadError;
@@ -85,4 +90,28 @@ pub(crate) fn pages_paragraphs(package: &litchi::pages::Package) -> Vec<String> 
         })
         .map(str::to_owned)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pages_table_failures_preserve_the_reader_category() {
+        use litchi::{Code, pages::PackageError};
+        for (error, code) in [
+            (
+                PackageError::PayloadLimit {
+                    observed: 376,
+                    limit: 375,
+                },
+                Code::LimitExceeded,
+            ),
+            (PackageError::Allocation { amount: 1 }, Code::InternalError),
+            (
+                PackageError::InvalidFormat("bad attachment".into()),
+                Code::CorruptFile,
+            ),
+        ] {
+            assert_eq!(super::pages_failure(error).code(), code);
+        }
+    }
 }

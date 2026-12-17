@@ -1021,8 +1021,17 @@ fn selected_slide_snapshot(package: &Package, position: Position) -> Result<crat
         .required_object(record.slide_identifier, "Keynote slide")
         .map_err(map_read_error)?;
     let mut budget = SemanticBudget::new(package.semantic_limits());
+    let drawables =
+        super::Drawables::read(package, &[record], &mut budget).map_err(map_read_error)?;
     package
-        .parse_slide(position.get(), slide, record.is_skipped, &mut budget)
+        .parse_slide(
+            position.get(),
+            slide,
+            record.is_skipped,
+            &drawables,
+            &mut budget,
+            &mut super::SlideText::default(),
+        )
         .map_err(map_read_error)
 }
 

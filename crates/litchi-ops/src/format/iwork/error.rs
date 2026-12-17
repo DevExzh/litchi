@@ -776,6 +776,7 @@ fn keynote_code(error: &litchi_keynote::ReadError) -> Code {
         E::Detection(error) => detection_code(error),
         E::Archive(error) => archive_code(error),
         E::UnexpectedFormat { .. } => Code::UnsupportedFormat,
+        E::UnsupportedTable => Code::UnsupportedElement,
         E::SemanticLimit { .. } | E::PayloadLimit { .. } => Code::LimitExceeded,
         E::Allocation { .. } => Code::InternalError,
         _ => Code::CorruptFile,

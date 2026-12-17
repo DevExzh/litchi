@@ -92,6 +92,10 @@ impl<'f, F: Flavor> Navigate<'f> for Nav<'f, F> {
         if let Some(gap) = F::SPEC.elements[usize::from(kind.ordinal())].gap {
             return Ok(Lookup::Gap(gap));
         }
+        #[cfg(feature = "pages")]
+        if F::FORMAT == FileFormat::Pages && matches!(kind.name(), "header" | "footer") {
+            self.file.check_regions()?;
+        }
         let parent_kind = kind_of::<F>(parent);
         if !F::SPEC.elements[usize::from(parent_kind.ordinal())]
             .children
@@ -101,6 +105,7 @@ impl<'f, F: Flavor> Navigate<'f> for Nav<'f, F> {
         }
         let file = self.file;
         let kids = file.kids(parent.at());
+        file.check_expansion(parent.at())?;
         let ordinal = kind.ordinal();
         let mut of_kind = kids.iter().filter(|child| file.kind_at(*child) == ordinal);
         let found = match step.select {
@@ -161,7 +166,9 @@ impl<'f, F: Flavor> Navigate<'f> for Nav<'f, F> {
                 mask |= 1_u128 << (element.kind.ordinal() & 127);
             }
         }
-        Ok(Children::filtered(self.file, parent.at(), mask))
+        let children = Children::filtered(self.file, parent.at(), mask);
+        self.file.check_expansion(parent.at())?;
+        Ok(children)
     }
 }
 
@@ -189,6 +196,7 @@ impl<'f, F: Flavor> Inspect<'f> for Nav<'f, F> {
 
     fn format<'n>(&'n self, node: &'n Node<'f>) -> Result<Format<'n>> {
         let item = node.item();
+        self.file.check_expansion(node.at())?;
         Ok(Format::new(item.props(), Source::Tree(item.values())))
     }
 
