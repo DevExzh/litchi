@@ -541,3 +541,28 @@ fn titles_require_one_exact_qualifier_and_a_replayable_sheet_identity() {
         .unwrap();
     assert!(!text(&replay(&renamed, &["print titles"]), BOOK).contains("Print_Titles"));
 }
+
+#[test]
+fn replay_preserves_character_references_in_sheet_names() {
+    for ch in [9, 10, 13] {
+        let bytes = modify(&blank_with("<sheetData/>", ""), |parts| {
+            let book = parts.get_mut(BOOK).unwrap();
+            *book = book.replace("Sheet1", &format!("a&#{ch};b"));
+        });
+        let file = open_bytes_owner(bytes, false);
+        let cols = Props::new().with(Key::wire("printTitleCols"), "A:C");
+        let file = if ch == 13 {
+            assert!(file.set(TAB, cols).is_err());
+            file
+        } else {
+            file.set(TAB, cols).unwrap()
+        };
+        let saved = replay(&file, &[]);
+        assert!(text(&saved, BOOK).contains(&format!("a&#{ch};b")));
+        let reopened = open_bytes_owner(saved, true);
+        assert_eq!(
+            file.dump().unwrap().items(),
+            reopened.dump().unwrap().items()
+        );
+    }
+}

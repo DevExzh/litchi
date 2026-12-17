@@ -668,6 +668,28 @@ fn optional_usize(
         .transpose()
 }
 
+// XML normalizes literal whitespace in attributes. In particular, sheet
+// names from character references must survive an add or rename on replay.
+fn write_attribute(output: &mut Vec<u8>, name: &str, value: &str) {
+    output.extend_from_slice(b" ");
+    output.extend_from_slice(name.as_bytes());
+    output.extend_from_slice(b"=\"");
+    let escaped = escape_xml(value);
+    if name == "name" && value.contains(['\t', '\n', '\r']) {
+        for byte in escaped.bytes() {
+            match byte {
+                b'\t' => output.extend_from_slice(b"&#9;"),
+                b'\n' => output.extend_from_slice(b"&#10;"),
+                b'\r' => output.extend_from_slice(b"&#13;"),
+                _ => output.push(byte),
+            }
+        }
+    } else {
+        output.extend_from_slice(escaped.as_bytes());
+    }
+    output.push(b'"');
+}
+
 pub(super) fn write_tag(
     output: &mut Vec<u8>,
     tag: &Tag,
@@ -681,18 +703,10 @@ pub(super) fn write_tag(
         if removed.iter().any(|name| *name == attribute.name.as_ref()) {
             continue;
         }
-        output.extend_from_slice(b" ");
-        output.extend_from_slice(attribute.name.as_bytes());
-        output.extend_from_slice(b"=\"");
-        output.extend_from_slice(escape_xml(&attribute.value).as_bytes());
-        output.extend_from_slice(b"\"");
+        write_attribute(output, &attribute.name, &attribute.value);
     }
     for (name, value) in appended {
-        output.extend_from_slice(b" ");
-        output.extend_from_slice(name.as_bytes());
-        output.extend_from_slice(b"=\"");
-        output.extend_from_slice(escape_xml(value).as_bytes());
-        output.extend_from_slice(b"\"");
+        write_attribute(output, name, value);
     }
     if empty {
         output.extend_from_slice(b"/>");
