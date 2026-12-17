@@ -1157,10 +1157,26 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn props_for(&self, requested: Option<&str>) -> Result<Format<'_>> {
-        self.file.0.owner.finish(|| self.props_unfenced(requested))
+        self.file
+            .0
+            .owner
+            .finish(|| self.props_unfenced(requested, true))
     }
 
-    fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
+    /// A dump targets a blank workbook, so only the presence of a theme
+    /// matters. Neither the theme data nor the colour slots are needed.
+    pub(crate) fn workbook_dump_props(&self) -> Result<(Format<'_>, bool)> {
+        self.file.0.owner.finish(|| {
+            let theme = match &self.file.0.owner {
+                XlsxOwner::Source(w) => w.has_theme(),
+                XlsxOwner::Eager(p) => p.has_theme(),
+            }
+            .unwrap_or(false);
+            Ok((self.props_unfenced(None, false)?, theme))
+        })
+    }
+
+    fn props_unfenced(&self, requested: Option<&str>, include_theme: bool) -> Result<Format<'_>> {
         let file = self.file;
         let (table, props) = match &self.item {
             Item::Workbook => {
@@ -1202,18 +1218,19 @@ impl<'f> Node<'f> {
                 } else {
                     Calculation::default()
                 };
-                let colors = if requested.is_none_or(|k| k.starts_with("theme.color.")) {
-                    // A damaged optional theme must not hide independent
-                    // workbook properties. The enclosing source fence still
-                    // reports a changed source. Writers load the part strictly.
-                    match &file.0.owner {
-                        XlsxOwner::Source(w) => w.theme_colors(),
-                        XlsxOwner::Eager(p) => p.theme_colors(),
-                    }
-                    .unwrap_or_default()
-                } else {
-                    theme::Colors::default()
-                };
+                let colors =
+                    if include_theme && requested.is_none_or(|k| k.starts_with("theme.color.")) {
+                        // A damaged optional theme must not hide independent
+                        // workbook properties. The enclosing source fence still
+                        // reports a changed source. Writers load the part strictly.
+                        match &file.0.owner {
+                            XlsxOwner::Source(w) => w.theme_colors(),
+                            XlsxOwner::Eager(p) => p.theme_colors(),
+                        }
+                        .unwrap_or_default()
+                    } else {
+                        theme::Colors::default()
+                    };
                 (
                     WORKBOOK_PROPS,
                     Props::Workbook(file, first, mode, calculation, colors),

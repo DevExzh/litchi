@@ -181,6 +181,18 @@ fn palette(xml: &[u8]) -> Result<Palette> {
 }
 
 impl SourceBackedWorkbook {
+    /// Whether a workbook relationship identifies a theme part. Checks
+    /// the package directory without opening or validating the theme XML.
+    pub fn has_theme(&self) -> Result<bool> {
+        let package = self.source_backed_package()?;
+        let Some(name) = target(package.main_document_part()?.rels())? else {
+            return Ok(false);
+        };
+        Ok(package
+            .part(&name)
+            .is_ok_and(|part| part.content_type() == ct::OFC_THEME))
+    }
+
     /// Read the directly represented RGB slots of the workbook theme.
     /// Missing or non-scalar palettes have no such projection.
     pub fn theme_colors(&self) -> Result<Colors> {
@@ -200,6 +212,18 @@ impl SourceBackedWorkbook {
 }
 
 impl Package {
+    /// Whether a workbook relationship identifies a theme part. Checks
+    /// the package directory without opening or validating the theme XML.
+    pub fn has_theme(&self) -> Result<bool> {
+        let opc = self.opc();
+        let Some(name) = target(opc.main_document_part()?.rels())? else {
+            return Ok(false);
+        };
+        Ok(opc
+            .part_metadata(&name)
+            .is_some_and(|part| part.content_type() == ct::OFC_THEME))
+    }
+
     /// Read the directly represented RGB slots of the workbook theme.
     /// Missing or non-scalar palettes have no such projection.
     pub fn theme_colors(&self) -> Result<Colors> {

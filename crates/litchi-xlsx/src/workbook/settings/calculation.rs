@@ -97,6 +97,13 @@ impl Calculation {
     }
 
     fn read(xml: &[u8], sheets: usize) -> Self {
+        // Most workbooks specify only a mode or a calculation engine ID.
+        // Attribute names are literal even when their values use entities.
+        if memchr::memmem::find(xml, b"iterate").is_none()
+            && memchr::memmem::find(xml, b"fullPrecision").is_none()
+        {
+            return Self::default();
+        }
         // Optional projection. An ambiguous physical source supplies no
         // direct settings and must not invalidate an otherwise readable book.
         let mut values = guard::calculation(xml, sheets)

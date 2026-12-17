@@ -1331,21 +1331,18 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
-        let mut palette = false;
+        let (properties, palette) = root
+            .as_xlsx()
+            .ok_or_else(|| refused(file))?
+            .workbook_dump_props()?;
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
-        for prop in root.view().format()? {
+        for prop in properties {
             let key = prop.key();
             if crate::format::xlsx::WORKBOOK_WRITE_TABLE
                 .lookup(key)
                 .is_none()
             {
-                continue;
-            }
-            // A blank XLSX has no theme. Palette assignments require an
-            // existing part and cannot be replayed on that blank workbook.
-            if key.starts_with("theme.color.") {
-                palette = true;
                 continue;
             }
             let value = match prop.value() {

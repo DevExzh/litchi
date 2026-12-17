@@ -672,7 +672,7 @@ fn existing_theme_changes_only_selected_rgb_and_preserves_all_references() {
 }
 
 #[test]
-fn unreadable_optional_theme_is_absent_from_root_and_dump_but_not_writable() {
+fn dump_warns_about_a_theme_without_opening_its_damaged_payload() {
     let mut damaged = with_theme(&create(FileFormat::Xlsx).unwrap().to_bytes().unwrap());
     // The fixture uses stored ZIP members. Keep its original CRC.
     let start = damaged.windows(6).position(|b| b == b"4472C4").unwrap();
@@ -687,7 +687,8 @@ fn unreadable_optional_theme_is_absent_from_root_and_dump_but_not_writable() {
                 .all(|p| !p.key().starts_with("theme.color."))
         );
         let dump = file.dump().unwrap();
-        assert!(dump.warnings().is_empty());
+        assert_eq!(dump.warnings().len(), 1);
+        assert!(dump.warnings()[0].to_string().contains("palette"));
         let replay = create(FileFormat::Xlsx)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
