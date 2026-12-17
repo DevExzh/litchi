@@ -181,31 +181,35 @@ pub(crate) struct Located<'a> {
 /// Identifier → object index over every component, built once per operation.
 pub(crate) struct ObjectIndex<'a> {
     package: &'a Package,
-    objects: HashMap<u64, (usize, usize)>,
+    objects: Vec<(u64, u32, u32)>,
     messages: litchi_iwa_core::archive::MessageIndex<'a>,
 }
 
 impl<'a> ObjectIndex<'a> {
     pub(crate) fn new(package: &'a Package, budget: &mut Budget) -> GraphResult<Self> {
         budget.work(package.state.object_count)?;
-        let mut objects = HashMap::new();
+        let mut objects = Vec::new();
         objects
-            .try_reserve(package.state.object_count)
+            .try_reserve_exact(package.state.object_count)
             .map_err(|_| GraphError::Allocation {
                 amount: package.state.object_count,
             })?;
         for (component_index, component) in package.state.source.components().iter().enumerate() {
+            let component_index =
+                u32::try_from(component_index).map_err(|_| GraphError::InvalidSource)?;
             for (object_index, object) in component.archive().objects.iter().enumerate() {
-                let Some(identifier) = object.archive_info.identifier else {
-                    continue;
-                };
-                if objects
-                    .insert(identifier, (component_index, object_index))
-                    .is_some()
-                {
-                    return Err(GraphError::InvalidSource);
+                if let Some(identifier) = object.archive_info.identifier {
+                    objects.push((
+                        identifier,
+                        component_index,
+                        u32::try_from(object_index).map_err(|_| GraphError::InvalidSource)?,
+                    ));
                 }
             }
+        }
+        objects.sort_unstable_by_key(|entry| entry.0);
+        if objects.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(GraphError::InvalidSource);
         }
         Ok(Self {
             package,
@@ -229,10 +233,13 @@ impl<'a> ObjectIndex<'a> {
     }
 
     pub(crate) fn get(&self, identifier: NonZeroU64) -> GraphResult<Located<'a>> {
-        let &(component_index, object_index) = self
+        let pos = self
             .objects
-            .get(&identifier.get())
-            .ok_or(GraphError::InvalidSource)?;
+            .binary_search_by_key(&identifier.get(), |entry| entry.0)
+            .map_err(|_| GraphError::InvalidSource)?;
+        let (_, component_index, object_index) = self.objects[pos];
+        let component_index = component_index as usize;
+        let object_index = object_index as usize;
         let component = self
             .package
             .state

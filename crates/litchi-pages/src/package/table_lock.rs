@@ -778,7 +778,6 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         .ok_or(Error::InvalidSource)?;
     let root_location = object_index
         .get(&ROOT_OBJECT_IDENTIFIER)
-        .copied()
         .ok_or(Error::InvalidSource)?;
     if root_location.component_index != root_component_index
         || root_location.object.archive_info.identifier != Some(ROOT_OBJECT_IDENTIFIER)
@@ -837,7 +836,6 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
     }
     let body_location = object_index
         .get(&body_identifier.get())
-        .copied()
         .ok_or(Error::InvalidSource)?;
     let body_message = unique_text_message(body_location.object, body_identifier, budget)?;
     validate_selected_metadata(body_location.object, body_message.0)?;
@@ -989,7 +987,7 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         if positions.is_some_and(|set| !set.contains(&entry.character_index)) {
             continue;
         }
-        let Some(attachment_location) = object_index.get(&entry.identifier.get()).copied() else {
+        let Some(attachment_location) = object_index.get(&entry.identifier.get()) else {
             return Err(Error::InvalidSource);
         };
         budget.charge_payload_work(3)?;
@@ -1012,7 +1010,7 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         };
         validate_selected_metadata(attachment_location.object, attachment_message_index)?;
         let drawable_identifier = parse_drawable_attachment(budget, &attachment_message.data)?;
-        let Some(drawable_location) = object_index.get(&drawable_identifier.get()).copied() else {
+        let Some(drawable_location) = object_index.get(&drawable_identifier.get()) else {
             return Err(Error::InvalidSource);
         };
         budget.charge_payload_work(3)?;
@@ -1033,7 +1031,7 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         validate_selected_metadata(drawable_location.object, message_index)?;
         let snapshot = decode_table_info(&message.data, budget, body_identifier)?;
         let model_identifier = snapshot.table_model;
-        let Some(model_location) = object_index.get(&model_identifier.get()).copied() else {
+        let Some(model_location) = object_index.get(&model_identifier.get()) else {
             return Err(Error::InvalidSource);
         };
         if model_location.object.archive_info.identifier != Some(model_identifier.get()) {
@@ -1594,10 +1592,36 @@ fn decode_table_info(
     })
 }
 
+// Index component and object slots, looking up the borrowed record
+// only for selected anchors. The package ceilings fit both in u32.
+struct ObjectLocations<'a> {
+    components: &'a ComponentCatalog,
+    slots: Vec<(u64, u32, u32)>,
+}
+
+impl<'a> ObjectLocations<'a> {
+    fn get(&self, id: &u64) -> Option<ObjectLocation<'a>> {
+        let pos = self.slots.binary_search_by_key(id, |entry| entry.0).ok()?;
+        let (_, component, slot) = self.slots[pos];
+        let component_index = component as usize;
+        let object_index = slot as usize;
+        Some(ObjectLocation {
+            component_index,
+            object_index,
+            object: self
+                .components
+                .get_index(component_index)?
+                .archive()
+                .objects
+                .get(object_index)?,
+        })
+    }
+}
+
 fn index_objects<'a>(
     components: &'a ComponentCatalog,
     budget: &mut WireBudget,
-) -> Result<HashMap<u64, ObjectLocation<'a>>, Error> {
+) -> Result<ObjectLocations<'a>, Error> {
     let object_count = components.iter().try_fold(0usize, |count, component| {
         count
             .checked_add(component.archive().objects.len())
@@ -1607,35 +1631,32 @@ fn index_objects<'a>(
     // small transaction budget cannot be bypassed by a large preallocation.
     budget.charge_payload_objects(object_count)?;
     budget.charge_payload_work(object_count)?;
-    let mut index = HashMap::new();
+    let mut index = Vec::new();
     index
-        .try_reserve(object_count)
+        .try_reserve_exact(object_count)
         .map_err(|_| Error::Allocation {
             amount: object_count,
         })?;
     for (component_index, component) in components.iter().enumerate() {
+        let component_index = u32::try_from(component_index).map_err(|_| Error::InvalidSource)?;
         for (object_index, object) in component.archive().objects.iter().enumerate() {
-            let Some(identifier) = object.archive_info.identifier else {
-                continue;
-            };
-            if index
-                .insert(
+            if let Some(identifier) = object.archive_info.identifier {
+                index.push((
                     identifier,
-                    ObjectLocation {
-                        component_index,
-                        object_index,
-                        object,
-                    },
-                )
-                .is_some()
-            {
-                // A native reference is not semantically resolvable when the
-                // same identifier is present in more than one component.
-                return Err(Error::InvalidSource);
+                    component_index,
+                    u32::try_from(object_index).map_err(|_| Error::InvalidSource)?,
+                ));
             }
         }
     }
-    Ok(index)
+    index.sort_unstable_by_key(|entry| entry.0);
+    if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(Error::InvalidSource);
+    }
+    Ok(ObjectLocations {
+        components,
+        slots: index,
+    })
 }
 
 /// Read the selected table through a previously resolved physical ownership
