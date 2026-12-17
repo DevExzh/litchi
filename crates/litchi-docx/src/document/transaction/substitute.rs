@@ -1093,7 +1093,7 @@ impl Edit {
             });
         }
         self.replacement_text_bytes = text_bytes;
-        self.projected = candidate;
+        self.stage_ranges(candidate, &ranges);
         Ok(plan.outcome)
     }
 }

@@ -10,6 +10,24 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// All focused edits with known ranges pass through this splice. The
+/// revision editor can instead return a fully reconstructed document.
+pub(super) fn splice(
+    xml: &[u8],
+    replacements: Vec<(std::ops::Range<usize>, Vec<u8>)>,
+    budget: usize,
+) -> Result<Arc<Vec<u8>>> {
+    let mut check = litchi_docx::document::BlockReadback::default();
+    for (range, new) in &replacements {
+        if let Some(old) = xml.get(range.clone()) {
+            check.record(old, new);
+        }
+    }
+    let after = super::review::splice(xml, replacements, budget)?;
+    check.validate(&after)?;
+    Ok(after)
+}
+
 impl Docx {
     pub(super) fn change_main(
         &self,
@@ -69,7 +87,9 @@ impl Docx {
             }
             .into());
         }
-        source.validate_replacement(&after)?;
+        if review {
+            source.validate_replacement(&after)?;
+        }
         let next = match self.owner() {
             DocxOwner::Source(package)
                 if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>

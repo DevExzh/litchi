@@ -961,7 +961,7 @@ impl Edit {
             after: Arc::clone(after),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, located.start..located.end);
         Ok(self)
     }
 
@@ -1008,7 +1008,7 @@ impl Edit {
             xml: Arc::clone(xml),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, offset..offset);
         Ok(self)
     }
 
@@ -1045,7 +1045,7 @@ impl Edit {
             child,
             xml: Arc::clone(xml),
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(self)
     }
 
