@@ -1472,7 +1472,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "table",
         "native-table-structure",
         TABLE_EDITOR,
-        "table dimensions are read-only. Row layout requires a single flat definition with explicit cell boundaries",
+        "table dimensions are read-only. Row layout requires flat definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary",
     ),
     operation_gap(
         "add",
@@ -1521,7 +1521,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "hyperlink",
         "native-field-editor",
         FIELD_EDITOR,
-        "hyperlink edits require a standalone instruction, the address before any switches, lowercase switches and the screen tip last. Literal tabs between operands, coordinate switches, unknown switches and target changes that alter an untouched screen tip are unsupported. Cached results are read-only",
+        "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses require plain ASCII without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Screen tips cannot accompany an anchor or frame. Cached results are read-only",
     ),
     operation_gap(
         "add",
@@ -1542,7 +1542,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "picture",
         "native-picture-properties",
         PICTURE_EDITOR,
-        "picture format is read-only. Width and height require a standalone body picture and exact dimensions at its existing scale",
+        "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, positive display goals, 100% scale and no cropping",
     ),
     operation_gap(
         "remove",

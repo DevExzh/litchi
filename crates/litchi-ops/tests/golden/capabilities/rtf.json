@@ -2097,7 +2097,7 @@
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table dimensions are read-only. Row layout requires a single flat definition with explicit cell boundaries"
+      "reason": "table dimensions are read-only. Row layout requires flat definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary"
     },
     {
       "subject": "operation",
@@ -2160,7 +2160,7 @@
       "context": "native-field-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "hyperlink edits require a standalone instruction, the address before any switches, lowercase switches and the screen tip last. Literal tabs between operands, coordinate switches, unknown switches and target changes that alter an untouched screen tip are unsupported. Cached results are read-only"
+      "reason": "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses require plain ASCII without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Screen tips cannot accompany an anchor or frame. Cached results are read-only"
     },
     {
       "subject": "operation",
@@ -2187,7 +2187,7 @@
       "context": "native-picture-properties",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF picture insertion",
-      "reason": "picture format is read-only. Width and height require a standalone body picture and exact dimensions at its existing scale"
+      "reason": "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, positive display goals, 100% scale and no cropping"
     },
     {
       "subject": "operation",

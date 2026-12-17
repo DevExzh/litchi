@@ -36,7 +36,14 @@ def exported_link(path):
         match = re.search(r'HYPERLINK\s+"([^"]+)"', instruction)
         if match is None:
             raise AssertionError(f"missing exported hyperlink in {path}")
-        return {"url": match[1], "instruction": instruction}
+        operands = dict(re.findall(r'\\([lot])\s+"([^"]*)"', instruction))
+        return {
+            "url": match[1],
+            "anchor": operands.get("l"),
+            "tooltip": operands.get("o"),
+            "tgtFrame": operands.get("t"),
+            "label": "".join(node.text or "" for node in tree.iter(WORD + "t")).removeprefix("X").removesuffix("Y"),
+        }
     return {
         "url": targets[link.attrib[REL + "id"]],
         "anchor": link.get(WORD + "anchor"),
@@ -50,26 +57,26 @@ def cases():
     for address in (URL, f'"{URL}"'):
         for line_break in ("\r", "\n", "\r\n", "\r\n\r\n"):
             for controls in (r"\uc2", "\\uc0\r\n\\uc2"):
-                yield address + line_break + controls, "tooltip", "Café", True
+                yield address + line_break + controls, "tooltip", "Café", False
         for controls in (r"\uc2", r"\uc0\uc3", r"\uc2 \uc1"):
-            yield address + controls, "tooltip", "Café", True
+            yield address + controls, "tooltip", "Café", False
     for tail in (r"\uc2", r"\uc2 ", r"\uc0\uc3", r" \uc2", r" \uc2\uc1  "):
         for old_tip in ('"Old"', "Old"):
-            yield f'"{URL}"' + r' \\o ' + old_tip + tail, "tooltip", "Café", True
+            yield f'"{URL}"' + r' \\o ' + old_tip + tail, "tooltip", "Café", False
     for control in (r"\uc0 ", r"\uc2 ", r"\uc1\uc3 "):
         for position in range(3):
             words = [f'"{URL}"', r"\\o", '"Old"']
             words[position] = control + words[position]
-            yield " ".join(words), "tooltip", "Café", True
+            yield " ".join(words), "tooltip", "Café", False
     for separator in ("\t", " \t", "\t ", " \t "):
         yield f'"{URL}"{separator}' + r'\\o "Old"', "tooltip", "New tip", False
         yield f'"{URL}"' + r' \\o' + separator + '"Old"', "tooltip", "New tip", False
     for padding in (" ", "  ", "\r\n", " \r\n "):
         for tip in ("", r' \\o "Old"', r" \\o Old"):
-            yield f'"{URL}"{tip}{padding}', "tooltip", "New tip", True
-    yield f'"{URL}"' + r' \\o "Old"' + "\t", "tooltip", "New tip", True
+            yield f'"{URL}"{tip}{padding}', "tooltip", "New tip", False
+    yield f'"{URL}"' + r' \\o "Old"' + "\t", "tooltip", "New tip", False
     for pad in ("\t", "\t ", " \t \r\n "):
-        yield f'"{URL}"' + r' \\o "Old"' + pad, "tooltip", "", True
+        yield f'"{URL}"' + r' \\o "Old"' + pad, "tooltip", "", False
     for switch in "OTL":
         yield f'"{URL}" \\\\{switch} "{URL}"', "tooltip", "Private tip", False
     yield f'"{URL}"', "tooltip", "New tip", True
@@ -85,7 +92,22 @@ def cases():
         switches = [r"\\l " + operand("Mark"), r"\\t " + operand("Frame"),
                     r"\\n", r"\\o " + operand("Keep")]
         for order in itertools.permutations(switches):
-            yield " ".join([operand(URL), *order]), "anchor", "New", order[-1] == switches[-1]
+            yield " ".join([operand(URL), *order]), "anchor", "New", False
+
+
+    for gap in (r"\uc2 ", r"\uc0 ", r"\uc1", r"\uc2  ", "\r\n", "  "):
+        yield f'"{URL}"{gap}' + r'\\o "Old"', "tooltip", "New", False
+    for suffix in ("", r' \\l "Mark"', r' \\o "Keep"'):
+        for value in ("https://new.example/y#Part", "https://new.example/a "):
+            yield f'"{URL}"{suffix}', "url", value, False
+    for value in (" leading", "trailing ", "one  two", 'a"b', "a\\b", "a\tb"):
+        yield f'"{URL}"', "tooltip", value, False
+    yield f'"{URL}"', "anchor", "Mark", True
+    yield f'"{URL}"', "tgtFrame", "_blank", True
+    yield f'"{URL}"', "tooltip", "Café", True
+    yield f'"{URL}"' + r' \\o "Old"', "tooltip", "", True
+    yield f'"{URL}"' + r' \\l "Mark"', "anchor", "New", True
+    yield f'"{URL}"' + r' \\l "Mark" \\t "Frame"', "anchor", "New", True
 
 
 @unittest.skipUnless(CLI and OFFICE, "requires the Litchi CLI and LibreOffice")
@@ -129,21 +151,6 @@ class HyperlinkReopen(unittest.TestCase):
                     self.assertEqual(native(after), expected)
                 pairs.append((before, after, key, value, writable, URL))
 
-            for index, (prefix, suffix, decoded) in enumerate([
-                ("", r"\uc0\u233 ", "é"), ("", r"\uc2\u233??", "é"),
-                ("", r"\uc3\u233???", "é"), ("", r"\uc1\u233?\uc2\u945??", "éα"),
-                (r"\uc0\uc2 ", "", ""), (r"\uc0\uc2\uc3 ", r"\u233???", "é"),
-            ]):
-                before = folder / f"unicode{index}.rtf"
-                after = folder / f"edited{index}.rtf"
-                before.write_text(r'{\rtf1\ansi\pard X{\field{\*\fldinst ' + prefix
-                                  + 'HYPERLINK "' + URL + suffix + r'" \\o "Old"}{\fldrslt Label}}Y\par}', encoding="ascii")
-                shutil.copyfile(before, after)
-                subprocess.run([cli, "set", after, LINK, "--prop", "tooltip=New tip"],
-                               capture_output=True, check=True, timeout=120)
-                self.assertEqual(after.read_bytes(), before.read_bytes().replace(b'"Old"', b'"New tip"'))
-                pairs.append((before, after, "tooltip", "New tip", True, URL + decoded))
-
             subprocess.run(
                 [office, "--headless", "-env:UserInstallation=" + (folder / "profile").as_uri(),
                  "--convert-to", "docx", "--outdir", folder, *folder.glob("*.rtf")],
@@ -152,8 +159,7 @@ class HyperlinkReopen(unittest.TestCase):
             for before, after, key, value, writable, address in pairs:
                 with self.subTest(source=before.name):
                     expected = exported_link(before.with_suffix(".docx"))
-                    if "\t" not in before.read_text().rstrip() or writable:
-                        self.assertEqual(expected["url"], address)
                     if writable:
+                        self.assertEqual(expected["url"], address)
                         expected[key] = value or None
                     self.assertEqual(exported_link(after.with_suffix(".docx")), expected)
