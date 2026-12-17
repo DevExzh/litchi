@@ -1508,7 +1508,7 @@ pub(super) fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<V
         let mut reader = Reader::from_reader(raw);
         if let Ok(Event::Start(own) | Event::Empty(own)) = reader.read_event()
             && own
-                .attributes()
+                .checked_attributes()
                 .any(|attribute| attribute.is_ok_and(|a| a.key.as_ref() == declaration))
         {
             return Err(Error::refused(
