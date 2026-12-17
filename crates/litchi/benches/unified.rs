@@ -140,8 +140,8 @@ mod bench {
         group.finish();
     }
 
-    /// Use identical image bytes for the continuous and space-separated
-    /// forms. Report throughput in decoded bytes for every run length.
+    /// Split hexadecimal digits, including odd runs that divide a byte.
+    /// Report throughput in decoded bytes for every layout.
     #[cfg(feature = "rtf")]
     fn rtf_picture_hex(c: &mut Criterion) {
         use std::fmt::Write as _;
@@ -150,18 +150,49 @@ mod bench {
                 .join("../../test-data/images/png/lena.png"),
         )
         .unwrap();
+        let mut hex = String::with_capacity(png.len() * 2);
+        for byte in &png {
+            write!(hex, "{byte:02x}").unwrap();
+        }
+        // Use the same sequence of run lengths on every benchmark run.
+        let mut state = 0x9e37_79b9_u32;
+        let random: Vec<_> = (0..4096)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                1 + (state >> 26) as usize
+            })
+            .collect();
+        let layouts: &[(&str, &[usize], &str)] = &[
+            ("continuous", &[hex.len()], ""),
+            ("2", &[2], " "),
+            ("8", &[8], " "),
+            ("16", &[16], " "),
+            ("30", &[30], " "),
+            ("64", &[64], " "),
+            ("128", &[128], " "),
+            ("24_8", &[24, 8], " "),
+            ("14_18", &[14, 18], " "),
+            ("8_2", &[8, 2], " "),
+            ("3_5", &[3, 5], " "),
+            ("random_1_to_64", &random, " "),
+            ("crlf64", &[64], "\r\n"),
+            ("crlf128", &[128], "\r\n"),
+        ];
         let mut group = c.benchmark_group("cold/rtf/picture_hex");
         group.throughput(Throughput::Bytes(png.len() as u64));
-        for (label, run) in [("continuous", png.len()), ("2", 1), ("8", 4), ("64", 32)] {
-            let mut source =
-                String::from(r"{\rtf1\ansi\sectd\cols2\pard Image {\pict\pngblip\picw512\pich512 ");
-            for (i, chunk) in png.chunks(run).enumerate() {
-                if i != 0 {
-                    source.push(' ');
+        for &(label, widths, separator) in layouts {
+            let mut source = String::from(
+                r"{\rtf1\ansi\sectd\cols2\pard Image {\pict\pngblip\picw512\pich512\picwgoal1440\pichgoal960 ",
+            );
+            let mut rest = hex.as_str();
+            for &width in widths.iter().cycle() {
+                let (run, tail) = rest.split_at(width.min(rest.len()));
+                source.push_str(run);
+                if tail.is_empty() {
+                    break;
                 }
-                for byte in chunk {
-                    write!(source, "{byte:02x}").unwrap();
-                }
+                source.push_str(separator);
+                rest = tail;
             }
             source.push_str(r"} End\par}");
             let bytes = source.into_bytes();
