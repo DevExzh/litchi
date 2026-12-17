@@ -575,12 +575,24 @@ pub(crate) struct PartRelationship {
 }
 
 /// One exact replacement of an existing part's payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ReplacedPart {
     pub(crate) name: String,
     pub(crate) before: Arc<Vec<u8>>,
     pub(crate) after: Arc<Vec<u8>>,
+    /// A local proof about these exact bytes, never trusted from a durable
+    /// patch. Raw replacements have no splice information.
+    pub(crate) story_splices: Option<super::BlockReadback>,
 }
+
+// Splice information is an optimization, outside the durable operation.
+impl PartialEq for ReplacedPart {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.before == other.before && self.after == other.after
+    }
+}
+
+impl Eq for ReplacedPart {}
 
 impl RevisionKind {
     const fn local_name(self) -> &'static [u8] {
@@ -3214,7 +3226,7 @@ pub enum CompactionPolicy {
 pub struct Edit {
     base: Snapshot,
     projected: Snapshot,
-    block_readback: super::BlockReadback,
+    pub(super) block_readback: super::BlockReadback,
     operations: Vec<Operation>,
     replacement_text_bytes: usize,
     operation_admission: Option<Arc<OperationAdmission>>,

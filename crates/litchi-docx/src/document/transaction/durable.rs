@@ -2048,6 +2048,7 @@ fn decode_graph_change(bytes: &[u8]) -> TransactionResult<GraphChange> {
         let after = decoder.bytes()?;
         total_bytes = checked_transfer_graph_bytes(total_bytes, after.len())?;
         replaced.push(ReplacedPart {
+            story_splices: None,
             name,
             before,
             after: Arc::new(after.to_vec()),

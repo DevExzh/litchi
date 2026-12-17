@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use super::super::transaction::GraphChange;
-use super::super::{Error, Refusal, Result};
+use super::super::{BlockReadback, Error, Refusal, Result};
 use super::Edit;
 use crate::Package;
 use crate::document::{TransferPart, TransferRelationship};
@@ -539,11 +539,9 @@ impl Edit<Package> {
     /// carry.
     pub fn set_story_text(&mut self, name: &str, text: &str) -> Result<&mut Self> {
         let xml = self.part_payload(name)?.ok_or_else(not_found)?;
-        let updated = story_with_text(&xml, text, self.is_strict()?)?;
-        if updated != xml.as_slice() {
-            self.replace_part(name, updated)?;
-        }
-        Ok(self)
+        let mut check = BlockReadback::default();
+        let updated = story_with_text(&xml, text, self.is_strict()?, &mut check)?;
+        self.replace_part_with_splices(name, updated, Some(check))
     }
 
     /// Change the story part `name`'s formatting: `paragraph` applies to its
@@ -563,11 +561,9 @@ impl Edit<Package> {
         run: Option<&dyn Fn(&mut properties::Run)>,
     ) -> Result<&mut Self> {
         let xml = self.part_payload(name)?.ok_or_else(not_found)?;
-        let updated = formatted_story(&xml, paragraph, run, self.is_strict()?)?;
-        if updated != xml.as_slice() {
-            self.replace_part(name, updated)?;
-        }
-        Ok(self)
+        let mut check = BlockReadback::default();
+        let updated = formatted_story(&xml, paragraph, run, self.is_strict()?, &mut check)?;
+        self.replace_part_with_splices(name, updated, Some(check))
     }
 
     /// Turn on `w:evenAndOddHeaders` in the settings part, creating the part
@@ -905,7 +901,12 @@ pub(crate) fn text_run(prefix: &[u8], properties: Option<&[u8]>, text: &str) -> 
 
 /// A story part with its first paragraph's text replaced (see
 /// [`Edit::set_story_text`]).
-fn story_with_text(xml: &[u8], text: &str, strict: bool) -> Result<Vec<u8>> {
+fn story_with_text(
+    xml: &[u8],
+    text: &str,
+    strict: bool,
+    check: &mut BlockReadback,
+) -> Result<Vec<u8>> {
     // A text set replaces the story's text and keeps or refuses everything
     // else: a field is refused, and so is text the first paragraph's direct
     // runs do not hold, which the set would leave beside the new text.
@@ -942,6 +943,7 @@ fn story_with_text(xml: &[u8], text: &str, strict: bool) -> Result<Vec<u8>> {
             .children(0)
             .find(|child| tree.elements[*child].is(b"sectPr"))
             .map_or(root.close, |child| tree.elements[child].start);
+        check.record(&[], &markup);
         return Ok(part_scan::splice(xml, offset, offset, &markup));
     };
     let runs: Vec<usize> = tree
@@ -998,6 +1000,7 @@ fn story_with_text(xml: &[u8], text: &str, strict: bool) -> Result<Vec<u8>> {
         replacement.extend_from_slice(&markup);
         replacement
             .extend_from_slice(format!("</{}>", qualified(&paragraph_prefix, "p")).as_bytes());
+        check.record(&xml[node.start..node.end], &replacement);
         return Ok(part_scan::splice(xml, node.start, node.end, &replacement));
     }
     let offset = field_runs
@@ -1005,7 +1008,7 @@ fn story_with_text(xml: &[u8], text: &str, strict: bool) -> Result<Vec<u8>> {
         .map_or(node.close, |run| tree.elements[*run].start);
     edits.push((offset, offset, markup));
     edits.sort_by_key(|(start, end, _)| (*start, *end != *start));
-    apply(xml, edits)
+    apply(xml, edits, check)
 }
 
 /// A story part with its formatting changed (see [`Edit::format_story`]).
@@ -1014,6 +1017,7 @@ fn formatted_story(
     paragraph_change: Option<&dyn Fn(&mut properties::Paragraph)>,
     run_change: Option<&dyn Fn(&mut properties::Run)>,
     strict: bool,
+    check: &mut BlockReadback,
 ) -> Result<Vec<u8>> {
     let tree = part_scan::scan(xml, 2).map_err(Error::Document)?;
     let paragraphs: Vec<usize> = tree
@@ -1112,11 +1116,11 @@ fn formatted_story(
                 inner.push((element.start, element.end, bytes.clone()));
             }
         }
-        let paragraph_bytes = apply(&spliced, inner)?;
+        let paragraph_bytes = apply(&spliced, inner, check)?;
         part_edits.push((first_element.start, first_element.end, paragraph_bytes));
     }
     part_edits.sort_by_key(|(start, _, _)| *start);
-    apply(xml, part_edits)
+    apply(xml, part_edits, check)
 }
 
 enum ParagraphEdit {
@@ -1125,7 +1129,11 @@ enum ParagraphEdit {
 }
 
 /// `xml` with non-overlapping `(start, end, bytes)` edits applied.
-fn apply(xml: &[u8], edits: Vec<(usize, usize, Vec<u8>)>) -> Result<Vec<u8>> {
+fn apply(
+    xml: &[u8],
+    edits: Vec<(usize, usize, Vec<u8>)>,
+    check: &mut BlockReadback,
+) -> Result<Vec<u8>> {
     let mut output = Vec::with_capacity(xml.len());
     let mut cursor = 0usize;
     for (start, end, bytes) in edits {
@@ -1134,6 +1142,7 @@ fn apply(xml: &[u8], edits: Vec<(usize, usize, Vec<u8>)>) -> Result<Vec<u8>> {
                 "story edits overlap".into(),
             )));
         }
+        check.record(&xml[start..end], &bytes);
         output.extend_from_slice(&xml[cursor..start]);
         output.extend_from_slice(&bytes);
         cursor = end;
@@ -1221,19 +1230,21 @@ mod tests {
 
     #[test]
     fn text_refuses_fields_and_text_beside_the_first_paragraph() {
-        assert!(story_with_text(HEADER.as_bytes(), "New", false).is_err());
+        let mut check = BlockReadback::default();
+        assert!(story_with_text(HEADER.as_bytes(), "New", false, &mut check).is_err());
         let plain = r#"<w:hdr xmlns:w="w"><w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Old</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><w:p/></w:hdr>"#;
-        let updated =
-            String::from_utf8(story_with_text(plain.as_bytes(), "New\tText", false).unwrap())
-                .unwrap();
+        let updated = String::from_utf8(
+            story_with_text(plain.as_bytes(), "New\tText", false, &mut check).unwrap(),
+        )
+        .unwrap();
         assert!(
             updated.contains(r#"<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">New</w:t><w:tab/><w:t xml:space="preserve">Text</w:t></w:r></w:p>"#),
             "{updated}"
         );
         assert!(!updated.contains("Old") && !updated.contains("tail"));
-        assert!(story_with_text(plain.as_bytes(), "bad\u{1}", false).is_err());
+        assert!(story_with_text(plain.as_bytes(), "bad\u{1}", false, &mut check).is_err());
         let beside = r#"<w:hdr xmlns:w="w"><w:p><w:r><w:t>A</w:t></w:r></w:p><w:p><w:r><w:t>B</w:t></w:r></w:p></w:hdr>"#;
-        assert!(story_with_text(beside.as_bytes(), "C", false).is_err());
+        assert!(story_with_text(beside.as_bytes(), "C", false, &mut check).is_err());
     }
 
     #[test]
@@ -1242,8 +1253,14 @@ mod tests {
             paragraph.justification = Some(properties::Justification::Center);
         };
         let italic = |run: &mut properties::Run| run.italic = Some(true);
-        let updated =
-            formatted_story(HEADER.as_bytes(), Some(&center), Some(&italic), false).unwrap();
+        let updated = formatted_story(
+            HEADER.as_bytes(),
+            Some(&center),
+            Some(&italic),
+            false,
+            &mut BlockReadback::default(),
+        )
+        .unwrap();
         let text = String::from_utf8(updated).unwrap();
         assert!(text.contains(r#"<w:jc w:val="center"/>"#), "{text}");
         assert_eq!(text.matches("<w:i/>").count(), 9, "{text}");

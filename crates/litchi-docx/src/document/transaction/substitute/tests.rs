@@ -8,7 +8,13 @@ fn substitute_part(
     current: &[u8],
     replacements: &[Replacement],
 ) -> Result<(Option<Vec<u8>>, Outcome)> {
-    super::substitute_part(story, current, replacements, |_run| {})
+    super::substitute_part(
+        story,
+        current,
+        replacements,
+        |_run| {},
+        &mut crate::document::BlockReadback::default(),
+    )
 }
 
 fn scan(xml: &[u8], main: bool) -> Result<Vec<super::Paragraph>> {
@@ -619,6 +625,7 @@ mod unified {
             xml.as_bytes(),
             &[Replacement::new(1, 0..6, "2nd").formatted()],
             |run| run.italic = Some(true),
+            &mut crate::document::BlockReadback::default(),
         )
         .unwrap();
         assert_eq!(outcome.formatted(), 1);

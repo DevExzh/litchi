@@ -264,6 +264,7 @@ impl Edit<Package> {
                 .ok_or_else(|| crate::Error::PartNotFound(name.to_owned()))?;
             if before.as_slice() != bytes.as_slice() {
                 replaced.push(ReplacedPart {
+                    story_splices: None,
                     name: name.to_owned(),
                     before,
                     after: Arc::new(bytes),
