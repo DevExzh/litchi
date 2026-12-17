@@ -147,7 +147,6 @@ pub(crate) struct SelectedBodyTableStorage<'source> {
     data_store: storage::DataStoreSnapshot<'source>,
     tile_size: u32,
     tiles: Vec<wire_cells::TileReference>,
-    limits: litchi_numbers_wire::Limits,
 }
 
 impl<'source> SelectedBodyTableStorage<'source> {
@@ -177,10 +176,52 @@ impl<'source> SelectedBodyTableStorage<'source> {
     pub(crate) fn tiles(&self) -> &[wire_cells::TileReference] {
         &self.tiles
     }
+}
+
+// Only routing facts survive the counting pass. The full model and its
+// data store are dropped before decoding the first cell.
+struct CellInput<'source> {
+    dimensions: wire_cells::TableDimensions,
+    name: &'source str,
+    tiles: Box<[wire_cells::TileReference]>,
+    strings: u64,
+    formulas: u64,
+    errors: Option<u64>,
+    rich_text: Option<u64>,
+    comments: Option<u64>,
+}
+
+impl<'source> CellInput<'source> {
+    fn new(selected: SelectedBodyTableStorage<'source>) -> Self {
+        let store = selected.data_store();
+        Self {
+            dimensions: selected.dimensions(),
+            name: selected.model().table_name(),
+            tiles: selected.tiles.into_boxed_slice(),
+            strings: store.string_table().identifier(),
+            formulas: store.formula_table().identifier(),
+            errors: store.formula_error_table().map(|r| r.identifier()),
+            rich_text: store.rich_text_table().map(|r| r.identifier()),
+            comments: store.comment_storage_table().map(|r| r.identifier()),
+        }
+    }
+
+    fn sidecars(&self) -> impl Iterator<Item = (SidecarKind, u64)> {
+        [
+            (SidecarKind::Strings, Some(self.strings)),
+            (SidecarKind::Formulas, Some(self.formulas)),
+            (SidecarKind::FormulaErrors, self.errors),
+            (SidecarKind::RichTextPayloads, self.rich_text),
+            (SidecarKind::Comments, self.comments),
+        ]
+        .into_iter()
+        .filter_map(|(kind, id)| id.map(|id| (kind, id)))
+    }
 
     /// Feed all selected cells to a Pages-owned semantic sink.
-    pub(crate) fn read_into<Budget, Sink, Resolve>(
+    fn read_into<Budget, Sink, Resolve>(
         &self,
+        limits: &litchi_numbers_wire::Limits,
         resolve_tile: Resolve,
         cache: Option<&mut wire_cells::TileCache<'source>>,
         budget: &mut Budget,
@@ -194,8 +235,8 @@ impl<'source> SelectedBodyTableStorage<'source> {
         let tile_references = self.tiles.iter().copied();
         if cache.is_none() {
             return wire_cells::read_table_cells(
-                self.dimensions(),
-                &self.limits,
+                self.dimensions,
+                limits,
                 tile_references,
                 resolve_tile,
                 budget,
@@ -203,8 +244,8 @@ impl<'source> SelectedBodyTableStorage<'source> {
             );
         }
         wire_cells::read_table_cells_cached(
-            self.dimensions(),
-            &self.limits,
+            self.dimensions,
+            limits,
             tile_references,
             resolve_tile,
             budget,
@@ -1094,47 +1135,33 @@ fn read_formula_categories(
 
 fn read_sidecars(
     index: &ObjectIndex<'_>,
-    data_store: storage::DataStoreSnapshot<'_>,
+    input: &CellInput<'_>,
     budget: &mut PagesCellReadBudget,
+    remaining: &mut HashMap<(u64, SidecarKind), usize>,
 ) -> Result<SidecarTables, Error> {
     let mut tables = SidecarTables::new();
-    let required = [
-        (SidecarKind::Strings, data_store.string_table().identifier()),
-        (
-            SidecarKind::Formulas,
-            data_store.formula_table().identifier(),
-        ),
-    ];
-    for (kind, identifier) in required {
-        let list = read_one_sidecar(index, kind, identifier, budget)?;
-        tables
-            .insert(list)
-            .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
-    }
-    if let Some(reference) = data_store.formula_error_table() {
-        let list = read_one_sidecar(
-            index,
-            SidecarKind::FormulaErrors,
-            reference.identifier(),
-            budget,
-        )?;
-        tables
-            .insert(list)
-            .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
-    }
-    if let Some(reference) = data_store.rich_text_table() {
-        let list = read_one_sidecar(
-            index,
-            SidecarKind::RichTextPayloads,
-            reference.identifier(),
-            budget,
-        )?;
-        tables
-            .insert(list)
-            .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
-    }
-    if let Some(reference) = data_store.comment_storage_table() {
-        let list = read_one_sidecar(index, SidecarKind::Comments, reference.identifier(), budget)?;
+    for (kind, identifier) in input.sidecars() {
+        let key = (identifier, kind);
+        let retain = remaining.get_mut(&key).is_some_and(|count| {
+            *count -= 1;
+            *count != 0
+        });
+        let list = if !retain && let Some(list) = budget.decoded.lists.remove(&key) {
+            list
+        } else if let Some(list) = budget.decoded.lists.get(&key) {
+            list.clone()
+        } else {
+            let list = read_one_sidecar(index, kind, identifier, budget)?;
+            if retain {
+                budget
+                    .decoded
+                    .lists
+                    .try_reserve(1)
+                    .map_err(|_| Error::Allocation { amount: 1 })?;
+                budget.decoded.lists.insert(key, list.clone());
+            }
+            list
+        };
         tables
             .insert(list)
             .map_err(|issue| SidecarReadBudget::map_issue(budget, issue))?;
@@ -1148,9 +1175,6 @@ fn read_one_sidecar(
     identifier: u64,
     budget: &mut PagesCellReadBudget,
 ) -> Result<sidecars::SidecarList, Error> {
-    if let Some(list) = budget.decoded.lists.get(&(identifier, kind)) {
-        return Ok(list.clone());
-    }
     let Some(root) = index.resolve(
         identifier,
         &[
@@ -1164,7 +1188,7 @@ fn read_one_sidecar(
             SidecarIssue::MissingPayload { kind },
         ));
     };
-    let list = sidecars::read_sidecar_list(
+    sidecars::read_sidecar_list(
         kind,
         identifier,
         root,
@@ -1175,17 +1199,7 @@ fn read_one_sidecar(
             )
         },
         budget,
-    )?;
-    budget
-        .decoded
-        .lists
-        .try_reserve(1)
-        .map_err(|_| Error::Allocation { amount: 1 })?;
-    budget
-        .decoded
-        .lists
-        .insert((identifier, kind), list.clone());
-    Ok(list)
+    )
 }
 
 struct PagesCellSink<'sidecars, 'source, 'names> {
@@ -2019,7 +2033,8 @@ impl Package {
         let selected = selected_body_table_storage(self, selector.into(), &mut wire)?;
         let index = ObjectIndex::new(self, &mut wire)?;
         let mut budget = PagesCellReadBudget::new(wire);
-        let sidecars = read_sidecars(&index, selected.data_store(), &mut budget)?;
+        let selected = CellInput::new(selected);
+        let sidecars = read_sidecars(&index, &selected, &mut budget, &mut HashMap::new())?;
         let formula_names = if sidecars
             .list(SidecarKind::Formulas)
             .is_some_and(|list| !list.is_empty())
@@ -2029,6 +2044,7 @@ impl Package {
             None
         };
         read_table(
+            &package_limits(self)?,
             &selected,
             &sidecars,
             &index,
@@ -2039,12 +2055,19 @@ impl Package {
     }
 }
 
+fn package_limits(package: &Package) -> Result<litchi_numbers_wire::Limits, Error> {
+    package
+        .numbers_wire_limits()
+        .map_err(|_| Error::InvalidSource)
+}
+
 /// Read every rooted inline table using one object index, one formula
 /// name resolver and one ledger, independent of the declared grid area.
 pub(super) fn inline_tables(
     package: &Package,
     positions: &std::collections::HashSet<usize>,
-) -> Result<Vec<(usize, TableRead)>, Error> {
+    mut visit: impl FnMut(usize, TableRead) -> super::PackageResult<()>,
+) -> super::PackageResult<()> {
     let mut wire =
         table_lock::WireBudget::new(package.state.source.limits()).map_err(map_lock_error)?;
     wire.for_tables(positions.len());
@@ -2053,24 +2076,43 @@ pub(super) fn inline_tables(
     let index = ObjectIndex::new(package, &mut wire)?;
     let mut budget = PagesCellReadBudget::new(wire);
     let mut names = None;
-    let mut result = Vec::new();
-    result
+    let mut inputs = Vec::new();
+    inputs
         .try_reserve_exact(targets.len())
         .map_err(|_| Error::Allocation {
             amount: targets.len(),
         })?;
-    let mut cells = 0usize;
-    let mut cache = (targets.len() > 1).then(wire_cells::TileCache::default);
+    let limits = package_limits(package)?;
     for target in &targets {
         let selected = storage_from_model(
-            package,
             target.message,
             &target.table_name,
             target.table_rows,
             target.table_columns,
             budget.wire_mut(),
         )?;
-        let sidecars = read_sidecars(&index, selected.data_store(), &mut budget)?;
+        inputs.push(CellInput::new(selected));
+    }
+    let mut remaining = HashMap::new();
+    let mut cache = if inputs.len() > 1 {
+        for (kind, id) in inputs.iter().flat_map(CellInput::sidecars) {
+            remaining
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1 })?;
+            *remaining.entry((id, kind)).or_insert(0usize) += 1;
+        }
+        Some(
+            wire_cells::TileCache::for_references(
+                inputs.iter().flat_map(|t| t.tiles.iter().copied()),
+            )
+            .map_err(map_table_cell_issue)?,
+        )
+    } else {
+        None
+    };
+    let mut cells = 0usize;
+    for (target, selected) in targets.iter().zip(inputs) {
+        let sidecars = read_sidecars(&index, &selected, &mut budget, &mut remaining)?;
         if names.is_none()
             && sidecars
                 .list(SidecarKind::Formulas)
@@ -2086,6 +2128,7 @@ pub(super) fn inline_tables(
         }
         budget.materialized_cells = 0;
         let read = read_table(
+            &limits,
             &selected,
             &sidecars,
             &index,
@@ -2095,26 +2138,25 @@ pub(super) fn inline_tables(
         )?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
-        result.push((target.anchor_character_index, read));
+        visit(target.anchor_character_index, read)?;
     }
-    Ok(result)
+    Ok(())
 }
 
 fn read_table<'source>(
-    selected: &SelectedBodyTableStorage<'source>,
+    limits: &litchi_numbers_wire::Limits,
+    selected: &CellInput<'source>,
     sidecars: &SidecarTables,
     index: &ObjectIndex<'source>,
     budget: &mut PagesCellReadBudget,
     formula_names: Option<&FormulaNameResolver>,
     cache: Option<&mut wire_cells::TileCache<'source>>,
 ) -> Result<TableRead, Error> {
-    let dimensions = Dimensions::new(
-        selected.model().number_of_rows(),
-        selected.model().number_of_columns(),
-    );
-    let table_name = retain_table_name(selected.model().table_name(), budget)?;
+    let dimensions = Dimensions::new(selected.dimensions.rows(), selected.dimensions.columns());
+    let table_name = retain_table_name(selected.name, budget)?;
     let mut sink = PagesCellSink::new(table_name, dimensions, sidecars, index, formula_names);
     selected.read_into(
+        limits,
         |object_id, _budget| index.resolve(object_id, &[wire_cells::TILE_MESSAGE_KIND]),
         cache,
         budget,
@@ -2162,7 +2204,6 @@ fn table_storage<'a>(
 ) -> Result<SelectedBodyTableStorage<'a>, Error> {
     let message = model_message(package, target)?;
     storage_from_model(
-        package,
         message,
         &target.table_name,
         target.table_rows,
@@ -2172,16 +2213,12 @@ fn table_storage<'a>(
 }
 
 fn storage_from_model<'a>(
-    package: &Package,
     model_message: &'a RawMessage,
     name: &str,
     rows: u32,
     columns: u32,
     budget: &mut table_lock::WireBudget,
 ) -> Result<SelectedBodyTableStorage<'a>, Error> {
-    let limits = package
-        .numbers_wire_limits()
-        .map_err(|_| Error::InvalidSource)?;
     let source = model_message.data.as_slice();
     let options = storage_options(budget, source)?;
     let mut routes = TileRoutes::default();
@@ -2224,7 +2261,6 @@ fn storage_from_model<'a>(
         data_store,
         tile_size,
         tiles: routes.values,
-        limits,
     })
 }
 

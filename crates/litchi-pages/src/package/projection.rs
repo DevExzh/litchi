@@ -13,8 +13,8 @@ use litchi_iwa_common::table::cell::value::{FormulaCachedValue, Value};
 use litchi_iwa_common::table::read::{CommentAuthor, TableRead};
 
 #[derive(Debug)]
-pub(super) struct TextProjection {
-    attachments: Box<[(usize, Attachment)]>,
+pub(super) struct TextProjection<A = Attachment> {
+    attachments: Box<[(usize, A)]>,
     pub(super) notes: Box<[Footnote]>,
     pub(super) regions: Box<[HeaderFooter]>,
 }
@@ -78,6 +78,30 @@ fn text_limit(limit: usize) -> PackageError {
     }
 }
 
+impl From<table_cells::Error> for PackageError {
+    fn from(error: table_cells::Error) -> Self {
+        match error {
+            table_cells::Error::Limit {
+                observed, maximum, ..
+            } => PackageError::PayloadLimit {
+                observed: usize::try_from(observed).unwrap_or(usize::MAX),
+                limit: usize::try_from(maximum).unwrap_or(usize::MAX),
+            },
+            table_cells::Error::Allocation { amount } => PackageError::Allocation { amount },
+            _ => PackageError::InvalidFormat(error.to_string()),
+        }
+    }
+}
+
+fn display_table(table: &TableRead, remaining: &mut usize, limit: usize) -> PackageResult<String> {
+    let display = table
+        .table()
+        .display_text(*remaining)
+        .ok_or_else(|| text_limit(limit))?;
+    *remaining -= display.len();
+    Ok(display)
+}
+
 impl Package {
     /// Return text boxes and tables in reading order with their zero-based
     /// UTF-16 offsets in the body story. The positions refer to the original
@@ -97,6 +121,16 @@ impl Package {
         if let Some(projection) = self.state.projection.get() {
             return Ok(projection);
         }
+        let projection =
+            self.build_projection(Attachment::TextBox, |table| Ok(Attachment::Table(table)))?;
+        Ok(self.state.projection.get_or_init(|| projection))
+    }
+
+    fn build_projection<A>(
+        &self,
+        from_text: impl Fn(String) -> A,
+        from_table: impl FnMut(TableRead) -> PackageResult<A>,
+    ) -> PackageResult<TextProjection<A>> {
         let limits = self.state.source.limits();
         let maximum =
             super::effective_text_limit(limits).min(self.state.semantic_limits.max_text_bytes());
@@ -109,7 +143,7 @@ impl Package {
                 0,
             )?;
         }
-        let attachments = self.read_attachments(&mut text)?;
+        let attachments = self.read_attachments(&mut text, from_text, from_table)?;
         let notes = if self.state.body_tables.footnotes {
             super::project_body_footnotes_with_budget(
                 self.state.source.components(),
@@ -122,17 +156,19 @@ impl Package {
             Vec::new()
         };
         let regions = self.read_regions(&mut text)?;
-        Ok(self.state.projection.get_or_init(|| TextProjection {
+        Ok(TextProjection {
             attachments: attachments.into_boxed_slice(),
             notes: notes.into_boxed_slice(),
             regions,
-        }))
+        })
     }
 
-    fn read_attachments(
+    fn read_attachments<A>(
         &self,
         retained: &mut RetainedTextBudget,
-    ) -> PackageResult<Vec<(usize, Attachment)>> {
+        from_text: impl Fn(String) -> A,
+        mut from_table: impl FnMut(TableRead) -> PackageResult<A>,
+    ) -> PackageResult<Vec<(usize, A)>> {
         if !self.state.body_tables.attachments {
             return Ok(Vec::new());
         }
@@ -201,7 +237,7 @@ impl Package {
                 })?
                 .into_text();
             retained.charge(text.len(), 0)?;
-            attachments.push((at, Attachment::TextBox(text)));
+            attachments.push((at, from_text(text)));
         }
         // The classification pass is complete. Do not keep its graph
         // and identity index alive while projecting the table cells.
@@ -214,20 +250,11 @@ impl Package {
                 .map_err(|_| PackageError::Allocation {
                     amount: tables.len(),
                 })?;
-            let reads = table_cells::inline_tables(self, &tables).map_err(|error| match error {
-                table_cells::Error::Limit {
-                    observed, maximum, ..
-                } => PackageError::PayloadLimit {
-                    observed: usize::try_from(observed).unwrap_or(usize::MAX),
-                    limit: usize::try_from(maximum).unwrap_or(usize::MAX),
-                },
-                table_cells::Error::Allocation { amount } => PackageError::Allocation { amount },
-                _ => PackageError::InvalidFormat(error.to_string()),
-            })?;
-            for (at, table) in reads {
+            table_cells::inline_tables(self, &tables, |at, table| {
                 retained.charge_table(&table)?;
-                attachments.push((at, Attachment::Table(table)));
-            }
+                attachments.push((at, from_table(table)?));
+                Ok(())
+            })?;
             attachments.sort_unstable_by_key(|(at, _)| *at);
         }
         Ok(attachments)
@@ -246,6 +273,45 @@ impl Package {
         // Retained strings are already charged. Bound the transient grid
         // displays separately, including generated dates and numbers.
         let mut display_bytes = limit;
+        self.render_blocks(projection, |attachment| {
+            Ok(match attachment {
+                Attachment::TextBox(text) => Cow::Borrowed(text.as_str()),
+                Attachment::Table(table) => {
+                    Cow::Owned(display_table(table, &mut display_bytes, limit)?)
+                },
+            })
+        })
+    }
+
+    /// Render text blocks for a single consumer. Inline tables can be
+    /// discarded after rendering each one. No partial projection reaches
+    /// the consumer if a later attachment fails validation.
+    ///
+    /// # Errors
+    ///
+    /// Reports the same attachment and resource failures as [Self::text].
+    pub fn with_text_blocks<R>(
+        &self,
+        consume: impl FnOnce(Vec<Cow<'_, str>>) -> R,
+    ) -> PackageResult<R> {
+        if !self.state.body_tables.attachments || self.state.projection.get().is_some() {
+            return Ok(consume(self.text_blocks()?));
+        }
+        let limit = self.state.semantic_limits.max_text_bytes();
+        let mut remaining = limit;
+        let projection = self.build_projection(std::convert::identity, |table| {
+            display_table(&table, &mut remaining, limit)
+        })?;
+        Ok(consume(self.render_blocks(&projection, |text| {
+            Ok(Cow::Borrowed(text.as_str()))
+        })?))
+    }
+
+    fn render_blocks<'a, A>(
+        &'a self,
+        projection: &'a TextProjection<A>,
+        mut display: impl FnMut(&'a A) -> PackageResult<Cow<'a, str>>,
+    ) -> PackageResult<Vec<Cow<'a, str>>> {
         let mut blocks = Vec::new();
         let mut attachments = projection.attachments.iter().peekable();
         let mut utf16 = 0;
@@ -264,17 +330,7 @@ impl Package {
                 if ch == '\u{fffc}'
                     && let Some((_, attachment)) = attachments.next_if(|(at, _)| *at == utf16)
                 {
-                    let text = match attachment {
-                        Attachment::TextBox(text) => Cow::Borrowed(text.as_str()),
-                        Attachment::Table(table) => {
-                            let display = table
-                                .table()
-                                .display_text(display_bytes)
-                                .ok_or_else(|| text_limit(limit))?;
-                            display_bytes -= display.len();
-                            Cow::Owned(display)
-                        },
-                    };
+                    let text = display(attachment)?;
                     if !text.is_empty() {
                         let end = byte + ch.len_utf8();
                         let closing_break =
@@ -315,10 +371,11 @@ impl Package {
     }
 
     pub(super) fn project_text(&self) -> PackageResult<String> {
-        let mut blocks = self.text_blocks()?;
-        if blocks.len() == 1 {
-            return Ok(blocks.remove(0).into_owned());
-        }
-        Ok(blocks.join("\n"))
+        self.with_text_blocks(|mut blocks| {
+            if blocks.len() == 1 {
+                return blocks.remove(0).into_owned();
+            }
+            blocks.join("\n")
+        })
     }
 }

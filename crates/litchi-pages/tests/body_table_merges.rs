@@ -555,6 +555,9 @@ fn inline_merges_and_cells_admit_the_same_table_batch() -> TestResult {
     for count in [64, 256, 1024] {
         let bytes = shared_body_tables(count)?;
         let package = Package::from_bytes(&bytes)?;
+        let plain = package.text()?;
+        let streamed = package.with_text_blocks(|blocks| blocks.join("\n"))?;
+        assert_eq!(streamed, plain);
         let merges = package.inline_table_merges()?;
         assert_eq!(merges.len(), count as usize + 1);
         assert_eq!(package.body_attachments()?.len(), merges.len());
