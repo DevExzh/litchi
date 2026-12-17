@@ -438,12 +438,12 @@ impl super::Xlsx {
                 }
                 let source = handle.grid()?;
                 let mut grid = book.grid();
-                for (at, cell) in source.cells(Rect::ALL)? {
+                for (index, at, cell) in source.cells(Rect::ALL)?.indexed() {
                     if matches!(cell, xlsx::Cell::Empty) {
                         continue;
                     }
                     let key = match &handle {
-                        SheetHandle::Source { sheet } => sheet.style_key(at)?,
+                        SheetHandle::Source { sheet } => sheet.style_key_at_record(index)?,
                         SheetHandle::Eager { sheet, .. } => match sheet.local_style(at)? {
                             Some(xlsx::LocalStyle::Shared(style)) => Some(style.key()),
                             _ => None,
