@@ -51,7 +51,7 @@ use litchi_odf_common::XmlStreamLimits;
 
 type FamilyResult<T> = Result<T, PackageError>;
 
-const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DURABLE_TRANSFER_EXPANSION_BYTES: usize = MAX_PACKAGE_BYTES;
 const MAX_OPERATIONS: usize = 1_024;
 /// Body edits compile to one splice publication, so one edit admits more of
@@ -1893,21 +1893,60 @@ impl Edit {
                 audit_changed_xml_is_compact(&before_operation, document.transaction_package())?;
                 continue;
             }
-            if matches!(operation, Operation::Document { .. }) {
-                let mut mutable = MutableDocument::from_document(document)?;
-                while let Some(Operation::Document { apply, .. }) =
-                    self.operations.get(operation_index)
+            if is_document_operation(operation) {
+                let run = &self.operations[operation_index..];
+                let count = run
+                    .iter()
+                    .take_while(|op| is_document_operation(op))
+                    .count();
+                let run = &run[..count];
+                if run
+                    .iter()
+                    .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
                 {
-                    results.push(apply(&mut mutable)?);
-                    operation_index += 1;
+                    crate::package::paragraph_text::check_source(
+                        document.transaction_content_xml(),
+                    )?;
                 }
-                document = Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
-                audit_changed_xml_is_compact(&before_operation, document.transaction_package())?;
+                if run
+                    .iter()
+                    .all(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
+                {
+                    let replacements = run.iter().map(|op| match op {
+                        Operation::ReplaceParagraphAt { index, text } => (*index, text.as_str()),
+                        _ => unreachable!("checked paragraph run"),
+                    });
+                    crate::package::paragraph_text::replace(&mut document, replacements)?;
+                    results.extend((0..count).map(|_| OperationResult::Unit));
+                } else {
+                    // Keep authored runs and hyperlinks in the same model until
+                    // the last structural verb. Reopening would flatten them.
+                    let mut mutable = MutableDocument::from_document(document)?;
+                    for step in run {
+                        results.push(match step {
+                            Operation::Document { apply, .. } => apply(&mut mutable)?,
+                            Operation::ReplaceParagraphAt { index, text } => {
+                                mutable.replace_semantic_paragraph(*index, text)?;
+                                OperationResult::Unit
+                            },
+                            _ => unreachable!("checked document run"),
+                        });
+                    }
+                    document =
+                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    audit_changed_xml_is_compact(
+                        &before_operation,
+                        document.transaction_package(),
+                    )?;
+                }
+                operation_index += count;
                 continue;
             }
             let result = match operation {
                 Operation::Noop => OperationResult::Unit,
-                Operation::Document { .. } => unreachable!("document operations run above"),
+                Operation::Document { .. } | Operation::ReplaceParagraphAt { .. } => {
+                    unreachable!("document operations run above")
+                },
                 Operation::Body { count } => {
                     // One result per staged body edit; the edits were applied
                     // together before this loop.
@@ -1935,10 +1974,6 @@ impl Edit {
                         xml_limits,
                     )?;
                     OperationResult::Index(*index)
-                },
-                Operation::ReplaceParagraphAt { index, text } => {
-                    crate::package::paragraph_text::replace(&mut document, *index, text)?;
-                    OperationResult::Unit
                 },
                 Operation::ReplaceParagraph { index, text } => {
                     let mut mutable = MutableDocument::from_document(document)?;
@@ -2591,9 +2626,7 @@ impl Edit {
             // pass a second compactness check on the entire source part.
             if !matches!(
                 operation,
-                Operation::ReplaceParagraphAt { .. }
-                    | Operation::MovePlainParagraph { .. }
-                    | Operation::TransferPlainParagraphs(_)
+                Operation::MovePlainParagraph { .. } | Operation::TransferPlainParagraphs(_)
             ) {
                 audit_changed_xml_is_compact(&before_operation, document.transaction_package())?;
             }
@@ -2605,6 +2638,13 @@ impl Edit {
         // by `after`, so the commit never returns an unparsed candidate.
         Ok(Commit::new(self.source, after, results, self.operations))
     }
+}
+
+fn is_document_operation(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        Operation::Document { .. } | Operation::ReplaceParagraphAt { .. }
+    )
 }
 
 fn is_model_content_operation(operation: &Operation) -> bool {
@@ -4183,12 +4223,7 @@ impl DurablePatch {
         let restoring = operations
             .iter()
             .all(|operation| matches!(operation, Operation::RestoreSnapshot))
-            || operations.iter().any(|operation| {
-                matches!(
-                    operation,
-                    Operation::Document { .. } | Operation::ReplaceParagraphAt { .. }
-                )
-            });
+            || operations.iter().any(is_document_operation);
         if restoring {
             let target_blob = forward_blobs
                 .insert(patch.after.as_bytes())
