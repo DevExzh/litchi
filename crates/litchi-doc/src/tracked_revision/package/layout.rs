@@ -49,12 +49,29 @@ impl RevisionEditor {
             || u16_at(&self.word, 10)? & 0x8100 != 0
             || self.section_bounds == SectionBounds::InvalidSource
             || self.unmodeled_cp_tables.contains(&super::PLCFFLD_MOM)
-            || self.private_text_range(start, end)?.is_none()
-            // The FKP builder joins successive FCs. A gap could silently
-            // extend the preceding modifier group into unrelated text.
-            || self.chpx.windows(2).any(|pair| pair[0].end != pair[1].start)
         {
             return Ok(false);
+        }
+        let Some(range) = self.private_text_range(start, end)? else {
+            return Ok(false);
+        };
+        // The FKP builder extends the preceding run across gaps. Staged
+        // appends can leave padding between old and new FCs. A gap is safe
+        // only when it covers no live text in any story.
+        for pair in self.chpx.windows(2) {
+            let (left, right) = (pair[0].end, pair[1].start);
+            if left == right {
+                continue;
+            }
+            let index = range.pieces.partition_point(|&(_, limit)| limit <= left);
+            if left > right
+                || range
+                    .pieces
+                    .get(index)
+                    .is_some_and(|&(first, _)| first < right)
+            {
+                return Ok(false);
+            }
         }
         if self.section_bounds == SectionBounds::Unchecked {
             super::properties::validate_section_streams(&self.word, &self.table)?;

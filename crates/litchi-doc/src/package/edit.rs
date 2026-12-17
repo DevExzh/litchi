@@ -791,6 +791,23 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Stage a direct effect or highlight, retaining an explicit off setting
+    /// when replaying a run that would otherwise inherit the same value.
+    ///
+    /// # Errors
+    ///
+    /// Refuses other character values and targets that cannot be formatted
+    /// exactly, as in [`Self::stage_character_value`].
+    pub fn stage_explicit_run_effect(
+        &mut self,
+        target: body_text::TextTarget,
+        value: body_text::CharacterValue<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .stage_explicit_run_effect(target, value)
+            .map_err(Error::from)
+    }
+
     /// Apply paragraph style `istd` to one ordinary main-story paragraph.
     pub fn set_paragraph_style(&mut self, position: Position, istd: u16) -> Result<()> {
         self.inner_mut()?

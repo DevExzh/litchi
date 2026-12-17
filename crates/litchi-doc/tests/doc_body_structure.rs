@@ -495,3 +495,155 @@ fn effects_refuse_the_interior_of_a_field_even_without_delimiters_in_the_span() 
     assert_eq!(refusal(error), Refusal::ComplexField);
     assert!(!edit.commit().unwrap().diagnostics().changed());
 }
+
+/// Point the first run at a private modifier group in the FKP's free space.
+fn effect_document(group: &[u8], style: Option<u8>) -> Package {
+    let mut bytes = include_bytes!("../../../test-data/ole/doc/NoHeadFoot.doc").to_vec();
+    assert_eq!(bytes[3092], 252);
+    bytes[3092] = 64;
+    bytes[3200] = u8::try_from(group.len()).unwrap();
+    bytes[3201..][..group.len()].copy_from_slice(group);
+    if let Some(op) = style {
+        // Give Normal an enabled effect in place of the font modifiers.
+        bytes[9888..9900].copy_from_slice(&[op, 8, 1, 0x35, 8, 0, 0x36, 8, 0, 0x39, 8, 0]);
+    }
+    Package::from_bytes(&bytes).unwrap()
+}
+
+#[test]
+fn run_effects_use_the_style_baseline_and_never_strip_history() {
+    use litchi_doc::body_text::CharacterEffect as E;
+    let target = TextTarget::BodySpan {
+        paragraph: Position::new(0),
+        start: 0,
+        end: 5,
+    };
+    let apply = |package: &Package, effect: E, enabled| {
+        let mut edit = package.edit().unwrap();
+        edit.set_character_value(target, CharacterValue::Effect(effect, enabled))?;
+        edit.commit()
+    };
+    for (op, effect) in [(0x3b, E::Caps), (0x58, E::Emboss), (0x54, E::Imprint)] {
+        for (group, style) in [
+            (vec![op, 8, 1, op, 8, 0x80], None),
+            (vec![op, 8, 0x81], Some(op)),
+        ] {
+            let package = effect_document(&group, style);
+            let commit = apply(&package, effect, true).unwrap();
+            assert!(commit.diagnostics().changed());
+            let doc = reopen(commit.package());
+            let runs = doc
+                .body_paragraph(Position::new(0))
+                .unwrap()
+                .unwrap()
+                .runs()
+                .unwrap();
+            assert_eq!(effect.value(runs[0].properties()), Some(true));
+            let same = apply(commit.package(), effect, true).unwrap();
+            assert!(!same.diagnostics().changed());
+        }
+    }
+    for group in [
+        &[0x0c, 0x2a, 7, 0x33, 0x2a, 0][..],
+        &[0x37, 8, 1, 0x47, 0xca, 3, 0x37, 8, 1],
+        &[0x3b, 8, 1, 0x83, 0x2a, 1],
+        &[0x3b, 8, 1, 0x83, 0x2a, 1, 0x3b, 8, 0],
+        &[0x01, 8, 1, 0x01, 8, 0x81],
+        &[0x00, 8, 1, 0x00, 8, 0x81],
+        &[0x3b, 8, 0x82],
+    ] {
+        let package = effect_document(group, None);
+        for enabled in [false, true] {
+            assert!(matches!(
+                refusal(apply(&package, E::Caps, enabled).unwrap_err()),
+                Refusal::FormattingDependency | Refusal::TrackedText
+            ));
+        }
+    }
+    let full = effect_document(&[0x35, 8, 0].repeat(85), None);
+    assert_eq!(
+        refusal(apply(&full, E::Caps, true).unwrap_err()),
+        Refusal::CharacterFormattingCapacity
+    );
+    let fits = effect_document(&[0x35, 8, 0].repeat(84), None);
+    assert!(apply(&fits, E::Caps, true).unwrap().diagnostics().changed());
+}
+
+#[test]
+fn run_effects_cannot_borrow_a_style_across_a_section_break() {
+    use litchi_doc::body_text::CharacterEffect;
+    use litchi_doc::writer::StyleDefinition;
+    let mut builder = Builder::new();
+    let outline = builder
+        .add_style(
+            StyleDefinition::new(litchi_doc::StyleKind::Paragraph, "Outlined")
+                .with_base_style(0)
+                .with_property_sets(vec![vec![], vec![0x38, 8, 1]]),
+        )
+        .unwrap();
+    builder
+        .add_paragraph_with_format(
+            "alpha",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                style_index: Some(outline),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    builder.add_section_break_at_cp(6).unwrap();
+    builder.add_paragraph("beta").unwrap();
+    let package = builder.build().unwrap();
+    let mut edit = package.edit().unwrap();
+    let target = TextTarget::BodySpan {
+        paragraph: Position::new(0),
+        start: 0,
+        end: 5,
+    };
+    for (effect, enabled) in [
+        (CharacterEffect::Outline, false),
+        (CharacterEffect::Outline, true),
+        (CharacterEffect::Emboss, true),
+    ] {
+        let error = edit
+            .set_character_value(target, CharacterValue::Effect(effect, enabled))
+            .unwrap_err();
+        assert_eq!(refusal(error), Refusal::FormattingDependency);
+    }
+    assert!(!edit.commit().unwrap().diagnostics().changed());
+}
+
+#[test]
+fn a_character_style_switch_replaces_the_toggle_baseline() {
+    use litchi_doc::body_text::CharacterEffect;
+    // Style 15 in NoHeadFoot is a character style. Replace its bold
+    // modifier with caps, then select it and invert its caps setting.
+    let mut bytes = effect_document(&[0x30, 0x4a, 15, 0, 0x3b, 8, 0x81], None)
+        .to_bytes()
+        .unwrap();
+    assert_eq!(bytes[10288..10291], [0x35, 8, 1]);
+    bytes[10288] = 0x3b;
+    let source = Package::from_bytes(&bytes).unwrap();
+    let target = TextTarget::BodySpan {
+        paragraph: Position::new(0),
+        start: 0,
+        end: 5,
+    };
+    let (same, changed) = commit(&source, |edit| {
+        edit.set_character_value(target, CharacterValue::Effect(CharacterEffect::Caps, false))
+            .unwrap();
+    });
+    assert!(!changed);
+    assert_eq!(same.to_bytes().unwrap(), bytes);
+    let (changed, _) = commit(&source, |edit| {
+        edit.set_character_value(target, CharacterValue::Effect(CharacterEffect::Caps, true))
+            .unwrap();
+    });
+    let paragraph = reopen(&changed)
+        .body_paragraph(Position::new(0))
+        .unwrap()
+        .unwrap();
+    let runs = paragraph.runs().unwrap();
+    assert_eq!(runs[0].all_caps(), Some(true));
+    assert_eq!(runs[0].properties().style_index, Some(15));
+}

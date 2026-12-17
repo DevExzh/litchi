@@ -1,11 +1,14 @@
 //! Script-independent character effects on ordinary body runs.
 
 use super::{
-    CharacterValueProperty, Edit, Error, Refusal, Result, SourceSpan, TextTarget, properties,
+    Change, CharacterValueProperty, Edit, Error, Refusal, Result, SourceSpan, TextTarget,
+    properties,
 };
 use crate::parts::chp::{CharacterProperties, HighlightColor};
 use crate::parts::pap::ParagraphProperties;
 use crate::parts::paragraph_extractor::cascade_character_properties_with_table;
+use crate::parts::styles::{StyleKind, StyleSheet};
+use crate::sprm::Grpprl;
 use crate::sprm_operations as op;
 
 /// A character effect shared by all scripts in a DOC run.
@@ -98,6 +101,268 @@ impl CharacterEffect {
     }
 }
 
+const EFFECTS: [CharacterEffect; 9] = [
+    CharacterEffect::Strike,
+    CharacterEffect::DoubleStrike,
+    CharacterEffect::Caps,
+    CharacterEffect::SmallCaps,
+    CharacterEffect::Vanish,
+    CharacterEffect::Outline,
+    CharacterEffect::Shadow,
+    CharacterEffect::Emboss,
+    CharacterEffect::Imprint,
+];
+
+fn dependency() -> Error {
+    Error::Refused(Refusal::FormattingDependency)
+}
+
+/// [MS-DOC] 2.9.327. The last two operands refer to the applied style,
+/// even if another direct modifier for this property precedes this one.
+fn toggle(value: u8, baseline: bool) -> Result<bool> {
+    match value {
+        0 => Ok(false),
+        1 => Ok(true),
+        0x80 => Ok(baseline),
+        0x81 => Ok(!baseline),
+        _ => Err(dependency()),
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Effects {
+    flags: [bool; EFFECTS.len()],
+    highlight: u8,
+    inserted: Option<bool>,
+    deleted: Option<bool>,
+    ambiguous: bool,
+}
+
+impl Effects {
+    fn style(sheet: &StyleSheet, index: u16, kind: StyleKind, mut inherited: Self) -> Result<Self> {
+        use crate::{Defect, StyleDefect};
+        let report = sheet.tolerance_report();
+        let style = sheet.get(index).ok_or_else(dependency)?;
+        for style in sheet.style_chain(style) {
+            // Repaired parent links and truncated property sets cannot
+            // supply a known baseline for a relative assignment.
+            if style.kind != kind
+                || style.revision.is_some()
+                || report.unrecorded() != 0
+                || report.defects().iter().any(|repair| {
+                    repair.context == u32::from(style.index)
+                        && matches!(
+                            repair.defect,
+                            Defect::Style(
+                                StyleDefect::BaseStyle
+                                    | StyleDefect::TruncatedPropertySet
+                                    | StyleDefect::PropertyCount
+                                    | StyleDefect::ForeignSprm
+                            )
+                        )
+                })
+            {
+                return Err(dependency());
+            }
+            if let Some(group) = style.character_properties() {
+                inherited = inherited.apply(group, None)?;
+            }
+        }
+        Ok(inherited)
+    }
+
+    fn apply(self, group: &[u8], sheet: Option<&StyleSheet>) -> Result<Self> {
+        let mut baseline = self;
+        let mut current = self;
+        let mut relief_enabled = false;
+        for sprm in Grpprl::parse(group).map_err(|_| dependency())?.iter() {
+            let operand = || sprm.operand_byte().ok_or_else(dependency);
+            match sprm.opcode {
+                op::SPRM_C_ISTD => {
+                    // [MS-DOC] 2.6.1. Each switch starts again from the
+                    // paragraph style. Highlight and revision marks survive.
+                    baseline = Self::style(
+                        sheet.ok_or_else(dependency)?,
+                        sprm.operand_word().ok_or_else(dependency)?,
+                        StyleKind::Character,
+                        self,
+                    )?;
+                    current.flags = baseline.flags;
+                    current.ambiguous |= baseline.ambiguous;
+                },
+                op::SPRM_C_F_RMARK | op::SPRM_C_F_RMARK_DEL if sheet.is_none() => {
+                    return Err(Error::Refused(Refusal::TrackedText));
+                },
+                op::SPRM_C_F_RMARK => {
+                    current.inserted = Some(toggle(operand()?, baseline.inserted.unwrap_or(false))?)
+                },
+                op::SPRM_C_F_RMARK_DEL => {
+                    current.deleted = Some(toggle(operand()?, baseline.deleted.unwrap_or(false))?)
+                },
+                op::SPRM_C_WALL
+                | op::SPRM_C_PROP_RMARK90
+                | op::SPRM_C_PROP_RMARK_CURRENT
+                | op::SPRM_C_DISP_FLD_RMARK => return Err(Error::Refused(Refusal::TrackedText)),
+                op::SPRM_C_DEFAULT
+                | op::SPRM_C_PLAIN
+                | op::SPRM_C_MAJORITY
+                | op::SPRM_C_MAJORITY50
+                | op::SPRM_C_ISTD_PERMUTE
+                | op::SPRM_C_CNF => return Err(dependency()),
+                op::SPRM_C_ICO_HIGHLIGHT => {
+                    current.highlight = operand()?;
+                    if sheet.is_none() || current.highlight > 16 {
+                        return Err(dependency());
+                    }
+                },
+                opcode => {
+                    if let Some(effect) = EFFECTS.into_iter().find(|e| e.opcodes()[0] == opcode) {
+                        let index = effect as usize;
+                        let value = operand()?;
+                        // Relative changes inside a style over an enabled
+                        // parent are not interpreted uniformly by readers.
+                        if sheet.is_none() && baseline.flags[index] && value >= 0x80 {
+                            current.ambiguous = true;
+                        }
+                        // Some importers toggle relief on encountering its
+                        // modifier, even for literal operands. Do not publish
+                        // layered relief settings whose readers disagree.
+                        if matches!(effect, CharacterEffect::Emboss | CharacterEffect::Imprint) {
+                            current.ambiguous |= relief_enabled
+                                || baseline.flags[CharacterEffect::Emboss as usize]
+                                || baseline.flags[CharacterEffect::Imprint as usize];
+                            relief_enabled = value != 0;
+                        }
+                        current.flags[index] = toggle(value, baseline.flags[index])?;
+                    } else if op::get_sprm_type(opcode) == 2
+                        // The reader dispatches on ispmd. An unrecognized
+                        // encoding of one of these operations is ambiguous.
+                        && matches!(
+                            op::get_sprm_operation(opcode),
+                            0 | 1 | 0x0c | 0x30..=0x33 | 0x37..=0x3c | 0x47
+                                | 0x4c | 0x53 | 0x54 | 0x57 | 0x58 | 0x62 | 0x83 | 0x89
+                        )
+                    {
+                        return Err(dependency());
+                    }
+                },
+            }
+        }
+        if current.inserted == Some(true) || current.deleted == Some(true) {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        // An explicit off marker still opens a revision in LibreOffice.
+        if current.inserted.is_some() || current.deleted.is_some() {
+            return Err(Error::Refused(Refusal::AmbiguousReviewRanges));
+        }
+        Ok(current)
+    }
+
+    fn value(self, property: CharacterValueProperty) -> Result<u8> {
+        match property {
+            CharacterValueProperty::Effect(effect) => Ok(u8::from(self.flags[effect as usize])),
+            CharacterValueProperty::Highlight => Ok(self.highlight),
+            _ => Err(dependency()),
+        }
+    }
+
+    fn verify(self, projection: &CharacterProperties) -> Result<()> {
+        if self.ambiguous
+            || EFFECTS.iter().any(|&effect| {
+                let enabled = effect.value(projection).unwrap_or(false);
+                self.flags[effect as usize] != enabled || (enabled && effect.conflicts(projection))
+            })
+            || self.highlight
+                != projection
+                    .highlight
+                    .unwrap_or(HighlightColor::None)
+                    .wire_code()
+            || projection.is_revision_inserted == Some(true)
+            || projection.is_revision_deleted == Some(true)
+        {
+            return Err(dependency());
+        }
+        Ok(())
+    }
+}
+
+/// Compare both the file-format result and the public reader's projection.
+/// Refuse when either would contradict the requested value.
+fn verify_group(
+    sheet: &StyleSheet,
+    style: u16,
+    direct: &[u8],
+    property: CharacterValueProperty,
+    value: u8,
+) -> Result<()> {
+    let state = Effects::style(sheet, style, StyleKind::Paragraph, Effects::default())?
+        .apply(direct, Some(sheet))?;
+    if state.value(property)? != value {
+        return Err(dependency());
+    }
+    let baseline = sheet
+        .resolve_paragraph_style_sprms(style)
+        .map_err(Error::Invalid)?
+        .2;
+    let projected = cascade_character_properties_with_table(
+        Some(sheet),
+        &[],
+        &baseline,
+        &CharacterProperties::default(),
+        direct,
+    )
+    .map_err(Error::Invalid)?;
+    state.verify(&projected)
+}
+
+fn paragraph_style(sheet: &StyleSheet, papx: &[u8]) -> Result<u16> {
+    let index = properties::papx_style(papx)?;
+    let direct = properties::papx_body_without(&papx[2..], &[])?;
+    if Grpprl::parse(&direct)
+        .map_err(|_| dependency())?
+        .iter()
+        .any(|s| {
+            matches!(
+                s.opcode,
+                op::SPRM_P_ISTD_PERMUTE
+                    | op::SPRM_P_ISTD_LIST_PERMUTE
+                    | op::SPRM_P_HUGE_PAPX
+                    | op::SPRM_P_WALL
+            )
+        })
+    {
+        return Err(dependency());
+    }
+    let pap = ParagraphProperties::cascade_styles(
+        Some(index),
+        &direct,
+        sheet,
+        &mut crate::ToleranceReport::default(),
+    )
+    .map_err(Error::Invalid)?;
+    if pap.locked || pap.in_table || pap.table_nesting_level != 0 || pap.style_index != Some(index)
+    {
+        return Err(dependency());
+    }
+    Ok(index)
+}
+
+fn relief(property: CharacterValueProperty) -> bool {
+    matches!(
+        property,
+        CharacterValueProperty::Effect(CharacterEffect::Emboss | CharacterEffect::Imprint)
+    )
+}
+
+// A removed direct relief modifier restores an enabled inherited effect.
+fn requested(property: CharacterValueProperty, fragment: &[u8]) -> Result<u8> {
+    match fragment {
+        [] if relief(property) => Ok(1),
+        [_, _, value] => Ok(*value),
+        _ => Err(dependency()),
+    }
+}
+
 impl Edit {
     /// Validate the mapping and style cascade before staging. Return true
     /// when the effective setting is already present, including inheritance.
@@ -105,11 +370,11 @@ impl Edit {
         &self,
         span: &SourceSpan,
         property: CharacterValueProperty,
-        fragment: &[u8],
+        fragment: &mut Vec<u8>,
+        explicit: bool,
     ) -> Result<bool> {
-        let refused = || Error::Refused(Refusal::FormattingDependency);
         let TextTarget::BodySpan { paragraph, .. } = span.target else {
-            return Err(refused());
+            return Err(dependency());
         };
         let (start, end) = (span.start_cp, span.end_cp);
         if !self
@@ -117,7 +382,7 @@ impl Edit {
             .can_format_run(start, end)
             .map_err(Error::Invalid)?
         {
-            return Err(refused());
+            return Err(dependency());
         }
         // Check the text as well as PlcffldMom. A missing begin marker
         // would otherwise expose part of a field result as plain text.
@@ -145,7 +410,17 @@ impl Edit {
         if depth != 0 || markers.next().is_some() {
             return Err(Error::Refused(Refusal::ComplexField));
         }
-        let (_, _, papx) = self.untracked_paragraph(paragraph)?;
+        let (paragraph_start, mark, papx) = self.untracked_paragraph(paragraph)?;
+        // The transaction numbers CR-terminated paragraphs. A section
+        // break or a style separator can put another PAPX inside one.
+        if text
+            .encode_utf16()
+            .skip(paragraph_start as usize)
+            .take((mark - paragraph_start) as usize)
+            .any(|unit| matches!(unit, 0x0b | 0x0c))
+        {
+            return Err(dependency());
+        }
         if self
             .editor
             .revisions()
@@ -156,49 +431,94 @@ impl Edit {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let pap = ParagraphProperties::cascade_styles(
-            Some(properties::papx_style(&papx)?),
-            &properties::papx_body_without(&papx[2..], &[])?,
-            &sheet,
-            &mut crate::ToleranceReport::default(),
-        )
-        .map_err(Error::Invalid)?;
-        if pap.locked || pap.in_table || pap.table_nesting_level != 0 {
-            return Err(refused());
-        }
-        let baseline = sheet
-            .resolve_paragraph_style_sprms(pap.style_index.unwrap_or(0))
-            .map_err(Error::Invalid)?
-            .2;
+        let style = paragraph_style(&sheet, &papx)?;
         let direct = self
             .editor
             .character_grpprl_at(start)
             .map_err(Error::Invalid)?;
-        let current = cascade_character_properties_with_table(
-            Some(&sheet),
-            &[],
-            &baseline,
-            &CharacterProperties::default(),
-            &direct,
-        )
-        .map_err(Error::Invalid)?;
-        let Some(&value) = fragment.get(2) else {
-            // A patch can restore an inherited setting.
-            return Ok(false);
-        };
-        match property {
-            CharacterValueProperty::Effect(effect) => {
-                if value == 1 && effect.conflicts(&current) {
-                    return Err(refused());
-                }
-                Ok(u8::from(effect.value(&current).unwrap_or(false)) == value)
-            },
-            CharacterValueProperty::Highlight => Ok(current
-                .highlight
-                .unwrap_or(HighlightColor::None)
-                .wire_code()
-                == value),
-            _ => Err(refused()),
+        let current = Effects::style(&sheet, style, StyleKind::Paragraph, Effects::default())?
+            .apply(&direct, Some(&sheet))?;
+        let value = requested(property, fragment)?;
+        let opcodes = property.opcodes();
+        let mut updated = properties::grpprl_without(&direct, opcodes)?;
+        let equal = current.value(property)? == value
+            && (!explicit || value != 0 || updated.len() != direct.len());
+        if equal {
+            verify_group(&sheet, style, &direct, property, value)?;
+            return Ok(true);
         }
+        // A direct "on" over inherited relief can render as off. If the
+        // style already supplies the requested effect, drop its override.
+        if relief(property)
+            && value == 1
+            && verify_group(&sheet, style, &updated, property, value).is_ok()
+        {
+            fragment.clear();
+            return Ok(false);
+        }
+        if updated.len().saturating_add(fragment.len()) > usize::from(u8::MAX) {
+            return Err(Error::Refused(Refusal::CharacterFormattingCapacity));
+        }
+        updated.extend_from_slice(fragment);
+        verify_group(&sheet, style, &updated, property, value)?;
+        Ok(false)
+    }
+
+    /// Check the emitted FKPs against the effective style of each edited
+    /// run, including style changes staged after the effect assignment.
+    pub(super) fn verify_saved_effects(&self, bytes: &[u8]) -> Result<()> {
+        let mut final_values = std::collections::BTreeMap::new();
+        for change in &self.changes {
+            if let Change::CharacterValue {
+                target:
+                    TextTarget::BodySpan {
+                        paragraph,
+                        start,
+                        end,
+                    },
+                property:
+                    property @ (CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight),
+                after,
+                ..
+            } = change
+            {
+                final_values.insert(
+                    (*paragraph, *start, *end, *property),
+                    requested(*property, after)?,
+                );
+            }
+        }
+        if final_values.is_empty() {
+            return Ok(());
+        }
+        let saved = self.reopen_editor(bytes.to_vec())?;
+        let paragraphs = super::source_paragraphs(&saved)?;
+        let sheet = saved.stylesheet().map_err(Error::Invalid)?;
+        for ((position, first, last, property), value) in final_values {
+            let paragraph = paragraphs.get(position.get()).ok_or_else(dependency)?;
+            let start = paragraph
+                .start_cp
+                .checked_add(first)
+                .ok_or_else(dependency)?;
+            let end = paragraph
+                .start_cp
+                .checked_add(last)
+                .ok_or_else(dependency)?;
+            if end > paragraph.end_cp
+                || paragraph.text.contains(['\u{b}', '\u{c}'])
+                || !saved
+                    .has_uniform_character_format(start, end)
+                    .map_err(Error::Invalid)?
+            {
+                return Err(dependency());
+            }
+            let papx = saved
+                .paragraph_grpprl(paragraph.end_cp)
+                .map_err(Error::Invalid)?;
+            let style = paragraph_style(&sheet, &papx)?;
+            let direct = saved.character_grpprl_at(start).map_err(Error::Invalid)?;
+            verify_group(&sheet, style, &direct, property, value)?;
+        }
+        Ok(())
     }
 }

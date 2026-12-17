@@ -576,6 +576,15 @@ fn editor_open_error(error: PackageError) -> Error {
     }
 }
 
+fn character_edit_error(error: PackageError) -> Error {
+    match error {
+        PackageError::UnsupportedStructure(
+            crate::package::UnsupportedStructure::CharacterFormattingCapacity,
+        ) => Error::Refused(Refusal::CharacterFormattingCapacity),
+        other => Error::Invalid(other),
+    }
+}
+
 /// A reason why an edit is outside this intentionally small safe closure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -607,6 +616,8 @@ pub enum Refusal {
     /// Character formatting or another CP-bound dependency is not uniform or
     /// cannot be shifted without changing its meaning.
     FormattingDependency,
+    /// The resulting CHPX would exceed the one-byte length field.
+    CharacterFormattingCapacity,
     /// Physical text ownership or competing paragraph settings prevent
     /// an isolated change to the selected paragraph's layout.
     ParagraphLayoutDependency,
@@ -745,6 +756,7 @@ impl Refusal {
             | Self::TrackedText
             | Self::ReplacementContainsStructuralContent
             | Self::AmbiguousReviewRanges
+            | Self::CharacterFormattingCapacity
             | Self::FormattingDependency
             | Self::ParagraphLayoutDependency
             | Self::PositionDependency { .. }
@@ -798,6 +810,7 @@ impl std::fmt::Display for Refusal {
             Self::ParagraphLayoutDependency => formatter.write_str(
                 "the DOC paragraph has shared text or layout controls that prevent an isolated layout change",
             ),
+            Self::CharacterFormattingCapacity => std::fmt::Display::fmt(&crate::package::UnsupportedStructure::CharacterFormattingCapacity,formatter),
             Self::FormattingDependency => formatter.write_str(
                 "body paragraph has character formatting or CP-bound dependencies that cannot be resized losslessly",
             ),
@@ -2206,6 +2219,7 @@ impl Edit {
                 return Err(Error::Refused(Refusal::SignedSource));
             }
         }
+        self.verify_saved_effects(&bytes)?;
         Ok(bytes)
     }
 
@@ -2661,7 +2675,22 @@ impl Edit {
         defer_pages: bool,
     ) -> Result<()> {
         let fragment = self.character_value_fragment(value)?;
-        self.set_character_fragment(target, value.property(), fragment, defer_pages)
+        self.set_character_fragment(target, value.property(), fragment, defer_pages, false)
+    }
+
+    pub(crate) fn stage_explicit_run_effect(
+        &mut self,
+        target: TextTarget,
+        value: CharacterValue<'_>,
+    ) -> Result<()> {
+        if !matches!(
+            value,
+            CharacterValue::Effect(..) | CharacterValue::Highlight(_)
+        ) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let fragment = self.character_value_fragment(value)?;
+        self.set_character_fragment(target, value.property(), fragment, true, true)
     }
 
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
@@ -2833,8 +2862,9 @@ impl Edit {
         &mut self,
         target: TextTarget,
         property: CharacterValueProperty,
-        fragment: Vec<u8>,
+        mut fragment: Vec<u8>,
         defer_pages: bool,
+        explicit: bool,
     ) -> Result<()> {
         let span = resolve_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
@@ -2851,7 +2881,7 @@ impl Edit {
             CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight
         );
         if effect {
-            if self.check_run_effect(&span, property, &fragment)? {
+            if self.check_run_effect(&span, property, &mut fragment, explicit)? {
                 return Ok(());
             }
         } else if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
@@ -2887,7 +2917,7 @@ impl Edit {
                 &fragment,
             )
         }
-        .map_err(Error::Invalid)?;
+        .map_err(character_edit_error)?;
         self.changes.push(Change::CharacterValue {
             target,
             property,
@@ -3815,7 +3845,7 @@ impl Edit {
             property,
             value,
         )
-        .map_err(Error::Invalid)?;
+        .map_err(character_edit_error)?;
         self.changes.push(Change::Format {
             target,
             property,
@@ -5712,7 +5742,7 @@ fn apply_change_after(edit: &mut Edit, change: &Change) -> Result<()> {
             property,
             after,
             ..
-        } => edit.set_character_fragment(*target, *property, after.clone(), false),
+        } => edit.set_character_fragment(*target, *property, after.clone(), false, true),
         Change::Paragraph {
             position,
             before: None,
