@@ -1385,14 +1385,12 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 "dump skipped the XLSX palette because a new workbook has no theme",
             ));
         }
-        if !calculation.is_empty()
-            && let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
-                &mut out.items,
-                workbook_start,
-                &mut settings,
-                calculation,
-            )
-        {
+        if let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
+            &mut out.items,
+            workbook_start,
+            &mut settings,
+            calculation,
+        ) {
             out.warnings.push(warning);
         }
         out.set("/", settings);

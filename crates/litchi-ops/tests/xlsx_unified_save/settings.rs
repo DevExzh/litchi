@@ -905,6 +905,32 @@ fn a_palette_and_default_calculation_settings_cost_no_batch_items_at_the_limit()
         assert_eq!(replay.file().dump().unwrap().items(), dump.items());
     }
 
+    // With one more cell the name is redundant even on the next dump,
+    // after the iteration setting has been omitted.
+    let crowded = modify(&input, |parts| {
+        let book = parts.get_mut("xl/workbook.xml").unwrap();
+        *book = book.replace(r#"iterate="0""#, r#"iterate="1""#);
+        let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+        *sheet = sheet.replace("A1:A9998", "A1:A9999").replace(
+            "</sheetData>",
+            r#"<row r="9999"><c r="A9999"><v>9999</v></c></row></sheetData>"#,
+        );
+    });
+    let dump = open_bytes_owner(crowded, false).dump().unwrap();
+    assert_eq!(dump.items().len(), limit);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.to_string().contains("batch item limit"))
+    );
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let next = open_bytes_owner(replay.file().to_bytes().unwrap(), true)
+        .dump()
+        .unwrap();
+    assert_eq!(next.items(), dump.items());
+    blank.batch(next.items(), BatchMode::Atomic).unwrap();
+
     // Renaming the first sheet consumes the item we could otherwise reuse.
     // With one fewer cell, an existing firstSheet command can carry both.
     for combined in [false, true] {

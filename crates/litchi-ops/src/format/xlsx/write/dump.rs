@@ -22,7 +22,12 @@ pub(crate) fn plan_calculation(
     let mode = calculation.get(Key::wire("calc.mode"));
     let has_optional = calculation.len() > usize::from(mode.is_some());
     let early = trailing.is_empty();
-    let redundant = items.len() >= limits.max_operations()
+    // A blank workbook already has Sheet1. Omit that no-op when it
+    // would put replay over the limit, including after a skipped setting
+    // is absent from the next dump.
+    let limit = limits.max_operations();
+    let needs_command = !early || !calculation.is_empty();
+    let redundant = (items.len() > limit || (items.len() == limit && needs_command))
         && items.get(start).is_some_and(|item| {
             item.path.as_deref() == Some("/sheet[1]")
                 && item.props.as_ref().is_some_and(|props| {
@@ -30,22 +35,20 @@ pub(crate) fn plan_calculation(
                         && matches!(props.get(Key::wire("name")), Some(PropValue::Text(name)) if name == "Sheet1")
                 })
         });
-    if items.len() >= limits.max_operations() && !redundant {
-        if !early {
+    let rename = redundant.then(|| items.remove(start));
+    if calculation.is_empty() {
+        return None;
+    }
+    if items.len() >= limit {
+        if !early || mode.is_some() {
             trailing.extend(calculation);
             return None;
         }
-        if let Some(mode) = mode {
-            trailing.push(Key::wire("calc.mode"), mode.clone());
-        }
-        return has_optional.then(|| {
-            Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped calculation settings at the batch item limit",
-            )
-        });
+        return Some(Error::new(
+            Code::UnsupportedProperty,
+            "dump skipped calculation settings at the batch item limit",
+        ));
     }
-    let rename = redundant.then(|| items.remove(start));
     if !early && !has_optional {
         // The existing mode shares the same command and charge as before.
         trailing.extend(calculation);
@@ -93,7 +96,9 @@ pub(crate) fn plan_calculation(
         .into_iter()
         .filter(|(key, _)| !key.as_str().starts_with("calc.") || key.as_str() == "calc.mode")
         .collect();
-    if let Some(rename) = rename {
+    if trailing.is_empty()
+        && let Some(rename) = rename
+    {
         items.insert(start, rename);
     }
     has_optional.then(|| {
