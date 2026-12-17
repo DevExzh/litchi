@@ -2,7 +2,7 @@
 
 use super::{admit_properties_with_limits, check_range_area, per_target_charge};
 use crate::transaction::SemanticLimits;
-use crate::{BatchItem, BatchMode, Code, Error, Key, PropValue, Props};
+use crate::{BatchItem, BatchMode, Code, Error, File, Key, PropValue, Props};
 use litchi_core::FileFormat;
 use litchi_sheet::Cell;
 use std::ops::Range;
@@ -19,28 +19,21 @@ pub(crate) fn plan_calculation(
     calculation: Props<'static>,
 ) -> Option<Error> {
     let limits = SemanticLimits::default();
-    let mode = calculation.get(Key::wire("calc.mode"));
-    let has_optional = calculation.len() > usize::from(mode.is_some());
     let early = trailing.is_empty();
-    // A blank workbook already has Sheet1. Omit that no-op when it
-    // would put replay over the limit, including after a skipped setting
-    // is absent from the next dump.
     let limit = limits.max_operations();
     let needs_command = !early || !calculation.is_empty();
-    let redundant = (items.len() > limit || (items.len() == limit && needs_command))
-        && items.get(start).is_some_and(|item| {
-            item.path.as_deref() == Some("/sheet[1]")
-                && item.props.as_ref().is_some_and(|props| {
-                    props.len() == 1
-                        && matches!(props.get(Key::wire("name")), Some(PropValue::Text(name)) if name == "Sheet1")
-                })
-        });
-    let rename = redundant.then(|| items.remove(start));
+    let rename = if items.len() > limit || (items.len() == limit && needs_command) {
+        remove_default_rename(items, start)
+    } else {
+        None
+    };
     if calculation.is_empty() {
         return None;
     }
+    let mode = calculation.get(Key::wire("calc.mode")).is_some();
+    let has_optional = calculation.len() > usize::from(mode);
     if items.len() >= limit {
-        if !early || mode.is_some() {
+        if !early || mode {
             trailing.extend(calculation);
             return None;
         }
@@ -66,25 +59,12 @@ pub(crate) fn plan_calculation(
     command.props = Some(props);
     items.insert(index, command);
     let blank = crate::create(FileFormat::Xlsx).ok()?;
-    let replay = |items: &[Item]| blank.batch(items.iter(), BatchMode::Atomic);
-    if !replay(items).is_err_and(|error| error.code() == Code::LimitExceeded) {
-        return None;
-    }
-
-    // Keep the original cell commands (and XML attribute order) whenever
-    // they fit. Try a range only when it could avoid dropping settings.
-    if items.len() < limits.max_operations()
-        && let Some(run) = group_text(items, &limits)
+    if !blank
+        .batch(items.iter(), BatchMode::Atomic)
+        .is_err_and(|error| error.code() == Code::LimitExceeded)
+        || retry_grouped(&blank, items, &limits)
     {
-        if replay(items).is_ok() {
-            return None;
-        }
-        let font = items.remove(run.start).props.expect("range font");
-        for item in &mut items[run] {
-            let mut props = font.clone();
-            props.extend(item.props.take().expect("grouped text value"));
-            item.props = Some(props);
-        }
+        return None;
     }
 
     // Restore the original dump including calc.mode. Only the optional
@@ -107,6 +87,40 @@ pub(crate) fn plan_calculation(
             "dump skipped iteration and precision settings at the replay snapshot limit",
         )
     })
+}
+
+/// Sheet1 already exists on a blank workbook. Reclaim this command at
+/// the limit, including when a skipped setting is absent on the next dump.
+#[cold]
+fn remove_default_rename(items: &mut Vec<Item>, start: usize) -> Option<Item> {
+    let item = items.get(start)?;
+    let props = item.props.as_ref()?;
+    (item.path.as_deref() == Some("/sheet[1]")
+        && props.len() == 1
+        && matches!(props.get(Key::wire("name")), Some(PropValue::Text(name)) if name == "Sheet1"))
+    .then(|| items.remove(start))
+}
+
+/// Keep ordinary cell commands and XML attribute order whenever they fit.
+/// A failed range retry must leave the original commands intact.
+#[cold]
+fn retry_grouped(blank: &File, items: &mut Vec<Item>, limits: &SemanticLimits) -> bool {
+    if items.len() >= limits.max_operations() {
+        return false;
+    }
+    let Some(run) = group_text(items, limits) else {
+        return false;
+    };
+    if blank.batch(items.iter(), BatchMode::Atomic).is_ok() {
+        return true;
+    }
+    let font = items.remove(run.start).props.expect("range font");
+    for item in &mut items[run] {
+        let mut props = font.clone();
+        props.extend(item.props.take().expect("grouped text value"));
+        item.props = Some(props);
+    }
+    false
 }
 
 struct TextCell<'a> {
