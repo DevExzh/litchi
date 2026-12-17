@@ -136,7 +136,7 @@ fn blank_document_dump_reports_retained_groups_and_only_emits_replayable_command
 }
 
 #[test]
-fn decoys_do_not_shift_fields_and_ambiguous_layouts_are_refused() {
+fn ambiguous_fields_and_layouts_are_refused() {
     let before = source(
         1252,
         r"{\*\future{\field{\*\fldinst PAGE}}{\pict\pngblip 00}{\trowd\cellx900}}",
@@ -144,17 +144,6 @@ fn decoys_do_not_shift_fields_and_ambiguous_layouts_are_refused() {
     .replace(r"\sectd", r"\sectd\sectd");
     let file = open_bytes(before.as_bytes().to_vec()).unwrap();
     for &(path, key, value) in EDITS {
-        if matches!(path, FIELD | LINK) {
-            let after = file
-                .set(path, Props::new().with(Key::wire(key), value))
-                .unwrap();
-            let bytes = after.to_bytes().unwrap();
-            assert!(
-                String::from_utf8_lossy(&bytes).contains(r"{\*\future{\field{\*\fldinst PAGE}}")
-            );
-            check(&open_bytes(bytes).unwrap(), path, key, value);
-            continue;
-        }
         let error = file
             .set(path, Props::new().with(Key::wire(key), value))
             .unwrap_err();

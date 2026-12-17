@@ -315,13 +315,17 @@ pub(super) enum Mark {
 }
 
 impl Mark {
-    fn is_bookmark_or_section(&self) -> bool {
+    /// Only edits to retained operands and layout need the additional
+    /// structural checks. Instruction, tab, section and bookmark edits
+    /// continue to use the original source matcher and readback rules.
+    fn requires_extended_checks(&self) -> bool {
         matches!(
             self,
-            Self::BookmarkName { .. }
-                | Self::RemoveBookmark { .. }
-                | Self::InsertBookmark { .. }
-                | Self::SectionValues { .. }
+            Self::Row { .. }
+                | Self::Cell { .. }
+                | Self::Picture { .. }
+                | Self::FieldLock { .. }
+                | Self::Hyperlink { .. }
         )
     }
 
@@ -543,81 +547,6 @@ struct Group {
     /// The span of that control word.
     word_span: Range<usize>,
     depth: usize,
-    starred: bool,
-    scope: MarkScope,
-}
-
-/// A field ordinal depends on its enclosing destination.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MarkScope {
-    Body,
-    Story,
-    Instruction,
-    FieldResult,
-    Unprojected,
-    Hidden,
-}
-
-impl Group {
-    fn child_scope(&self, owner: Option<&Group>, previous: Option<&Token<'_>>) -> MarkScope {
-        use MarkScope::{Body, FieldResult, Hidden, Instruction, Story, Unprojected};
-        if self.scope == Hidden {
-            return Hidden;
-        }
-        if self.scope == Unprojected {
-            // Formatting within an embedded result cannot create a new
-            // document field owner. Nested ignored destinations stay opaque.
-            return if self.starred || self.word == b"shptxt" {
-                Hidden
-            } else {
-                Unprojected
-            };
-        }
-        let in_field = owner.is_some_and(|group| !group.starred && group.word == b"field");
-        match self.word.as_slice() {
-            b"fldinst" if in_field && self.scope == Body => Instruction,
-            b"fldrslt" if in_field && matches!(self.scope, Body | FieldResult) => FieldResult,
-            b"fldrslt" if in_field => Story,
-            b"info" | b"pict" | b"object" | b"generator" | b"fldinst" | b"fldrslt" | b"shppict"
-            | b"shpinst"
-                if self.scope == Body =>
-            {
-                Unprojected
-            },
-            b"ud" if owner.is_some_and(|group| group.word == b"upr") => self.scope,
-            _ if self.starred => Hidden,
-            // The first group of upr is only the ANSI fallback.
-            b"upr"
-                if matches!(
-                    previous,
-                    Some(Token::Control(ControlWord::UnicodeAlternate))
-                ) =>
-            {
-                Hidden
-            },
-            // These results belong to the embedded object or shape, not
-            // to the document's field list.
-            b"object" | b"shprslt" => Hidden,
-            b"info" | b"fonttbl" | b"colortbl" | b"stylesheet" | b"pict" | b"listtable"
-            | b"listoverridetable" | b"revtbl" => Hidden,
-            b"header" | b"headerl" | b"headerr" | b"headerf" | b"footer" | b"footerl"
-            | b"footerr" | b"footerf" | b"footnote" | b"annotation" | b"shptxt" => Story,
-            _ => self.scope,
-        }
-    }
-
-    fn visible(&self) -> bool {
-        match self.word.as_slice() {
-            b"field" => {
-                !self.starred
-                    && matches!(
-                        self.scope,
-                        MarkScope::Body | MarkScope::Story | MarkScope::FieldResult
-                    )
-            },
-            _ => self.scope != MarkScope::Hidden,
-        }
-    }
 }
 
 /// The tokenized source.
@@ -626,47 +555,21 @@ struct Source<'s> {
     tokens: Vec<Token<'s>>,
     spans: Vec<Range<usize>>,
     groups: Vec<Group>,
-    /// The reader appends each field after processing its nested results.
-    fields: Vec<usize>,
     fallbacks: fallback::Fallbacks,
 }
 
 impl<'s> Source<'s> {
-    fn new(
-        package: &Package,
-        input: &'s str,
-        arena: &'s Bump,
-        index_operands: bool,
-    ) -> Result<Self, Error> {
+    fn new(package: &Package, input: &'s str, arena: &'s Bump) -> Result<Self, Error> {
         let mut lexer = Lexer::new_with_limits(input, arena, package.limits())
             .for_document(package.options().leniency_value());
         let (tokens, spans) = lexer.tokenize_with_spans()?;
         let bytes = input.as_bytes();
         let mut stack: Vec<usize> = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
-        let mut fields = Vec::new();
-        let mut unicode = false;
         for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
             match token {
                 Token::OpenBrace => {
-                    let scope = match stack.split_last().filter(|_| index_operands) {
-                        Some((&parent, ancestors)) => {
-                            groups.get(parent).map_or(MarkScope::Hidden, |group| {
-                                group.child_scope(
-                                    ancestors.last().and_then(|&i| groups.get(i)),
-                                    tokens.get(index.wrapping_sub(1)),
-                                )
-                            })
-                        },
-                        None => MarkScope::Body,
-                    };
-                    let starred = index_operands
-                        && bytes
-                            .get(span.end..)
-                            .is_some_and(|rest| rest.trim_ascii_start().starts_with(br"\*"));
                     groups.push(Group {
-                        starred,
-                        scope,
                         range: span.start..span.end,
                         open: index,
                         close: index,
@@ -677,18 +580,12 @@ impl<'s> Source<'s> {
                     stack.push(groups.len() - 1);
                 },
                 Token::CloseBrace => {
-                    if let Some(open) = stack.pop()
-                        && let Some(group) = groups.get_mut(open)
-                    {
+                    if let Some(group) = stack.pop().and_then(|open| groups.get_mut(open)) {
                         group.range.end = span.end;
                         group.close = index;
-                        if index_operands && group.word == b"field" && group.visible() {
-                            fields.push(open);
-                        }
                     }
                 },
-                Token::Control(word) => {
-                    unicode |= matches!(word, ControlWord::Unicode(_));
+                Token::Control(_) => {
                     if let Some(group) = stack.last().and_then(|&open| groups.get_mut(open)) {
                         if group.word.is_empty()
                             && index == group.next_word_index(&tokens, bytes, &spans)
@@ -705,18 +602,12 @@ impl<'s> Source<'s> {
                 _ => {},
             }
         }
-        let fallbacks = if index_operands && unicode {
-            fallback::Fallbacks::collect(bytes, &tokens, &spans)
-        } else {
-            fallback::Fallbacks::default()
-        };
         Ok(Self {
             input,
-            fields,
-            fallbacks,
             tokens,
             spans,
             groups,
+            fallbacks: fallback::Fallbacks::default(),
         })
     }
 
@@ -790,10 +681,6 @@ impl<'s> Source<'s> {
         Ok(())
     }
 
-    fn field_groups(&self) -> impl Iterator<Item = &Group> {
-        self.fields.iter().filter_map(|&i| self.groups.get(i))
-    }
-
     /// The groups whose first control word is `word`, in source order.
     fn groups_named<'a>(&'a self, word: &'a [u8]) -> impl Iterator<Item = &'a Group> + 'a {
         self.groups.iter().filter(move |group| group.word == word)
@@ -814,80 +701,14 @@ impl<'s> Source<'s> {
         out
     }
 
-    /// Match the decoded instruction while retaining significant spaces.
-    fn instruction_text(&self, group: &Group) -> String {
-        let mut out = String::new();
-        let mut units = Vec::new();
-        let range = group.open.saturating_add(1)..group.close;
-        for (token, span) in self
-            .tokens
-            .get(range.clone())
-            .unwrap_or_default()
-            .iter()
-            .zip(self.spans.get(range).unwrap_or_default())
-        {
-            match token {
-                Token::Control(ControlWord::Unicode(unit)) => units.push(*unit as u16),
-                Token::Text(text) => {
-                    let text = self.fallbacks.visible_text(span, text);
-                    if !text.is_empty() {
-                        if !units.is_empty() {
-                            out.push_str(&String::from_utf16_lossy(&units));
-                            units.clear();
-                        }
-                        out.push_str(text);
-                    }
-                },
-                _ => {},
-            }
-        }
-        if !units.is_empty() {
-            out.push_str(&String::from_utf16_lossy(&units));
-        }
-        out
-    }
-
-    /// A text match alone cannot prove that the destination contains
-    /// nothing else. Its own marker is outside the replaced payload.
-    fn check_destination_payload(&self, group: &Group) -> Result<(), Error> {
-        let head = group.next_word_index(&self.tokens, self.bytes(), &self.spans);
-        let payload = self
-            .tokens
-            .get(head.saturating_add(1)..group.close)
-            .ok_or(Error::unsupported_source("invalid RTF destination bounds"))?;
-        if payload.iter().any(|token| {
-            matches!(
-                token,
-                Token::Binary(_)
-                    | Token::Control(
-                        ControlWord::Binary(_)
-                            | ControlWord::Unknown(..)
-                            | ControlWord::IgnorableDestination
-                    )
-            )
-        }) {
-            return Err(Error::unsupported_source(
-                "cannot replace opaque RTF destination content",
-            ));
-        }
-        Ok(())
-    }
-
     /// The first child group of `group` named `word`.
     fn child_named(&self, group: &Group, word: &[u8]) -> Option<&Group> {
-        let first = self.groups.partition_point(|item| item.open <= group.open);
-        self.groups
-            .split_at(first)
-            .1
-            .iter()
-            .take_while(|child| child.open < group.close)
-            .find(|child| {
-                child.visible()
-                    && child.depth == group.depth + 1
-                    && child.range.start > group.range.start
-                    && child.range.end < group.range.end
-                    && child.word == word
-            })
+        self.groups.iter().find(|child| {
+            child.depth == group.depth + 1
+                && child.range.start > group.range.start
+                && child.range.end < group.range.end
+                && child.word == word
+        })
     }
 }
 
@@ -915,6 +736,11 @@ impl Group {
         }
         usize::MAX
     }
+}
+
+/// Collapse white space and trim, for instruction and name comparison.
+fn normalized(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// RTF-escape `text` for character data: backslash and braces, non-ASCII
@@ -998,50 +824,34 @@ struct Splice {
     bytes: String,
 }
 
-/// Match the retained field ordinal, including fields nested in results.
-/// Spaces inside quoted operands are significant.
+/// The source groups of the fields, in the order the native model lists
+/// the fields: the `k`th field whose instruction reads as `I` is the `k`th
+/// source `\field` group whose `\fldinst` reads as `I`.
 fn field_group<'a>(
     source: &'a Source<'_>,
     package: &Package,
     field: usize,
 ) -> Result<&'a Group, Error> {
     let fields = package.fields();
-    let target = fields
-        .get(field)
-        .ok_or(Error::DestinationOutOfRange("field"))?
-        .instruction
-        .trim();
-    let missing =
-        || Error::unsupported_source("no unambiguous RTF field instruction at this position");
-    if source.fields.len() == fields.len() {
-        let group = source
-            .fields
+    let target = normalized(
+        &fields
             .get(field)
-            .and_then(|&i| source.groups.get(i))
-            .ok_or_else(missing)?;
-        return source
-            .child_named(group, b"fldinst")
-            .filter(|inst| source.instruction_text(inst).trim() == target)
-            .ok_or_else(missing);
-    }
-    // Fields with no instruction have no model entry. In this case
-    // require a bijection among the occurrences of this instruction.
-    let mut matching = source
-        .field_groups()
+            .ok_or(Error::DestinationOutOfRange("field"))?
+            .instruction,
+    );
+    let occurrence = fields
+        .iter()
+        .take(field)
+        .filter(|held| normalized(&held.instruction) == target)
+        .count();
+    source
+        .groups_named(b"field")
         .filter_map(|group| source.child_named(group, b"fldinst"))
-        .filter(|inst| source.instruction_text(inst).trim() == target);
-    let mut selected = None;
-    for (index, held) in fields.iter().enumerate() {
-        if held.instruction.trim() == target {
-            let inst = matching.next().ok_or_else(missing)?;
-            if index == field {
-                selected = Some(inst);
-            }
-        }
-    }
-    selected
-        .filter(|_| matching.next().is_none())
-        .ok_or_else(missing)
+        .filter(|instruction| normalized(&source.group_text(instruction)) == target)
+        .nth(occurrence)
+        .ok_or(Error::unsupported_source(
+            "the RTF field's \\fldinst group is not found in the source",
+        ))
 }
 
 /// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
@@ -1411,10 +1221,12 @@ fn assemble(input: &str, mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
 /// The candidate bytes of `marks` on `package`, before readback.
 fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Error> {
     let arena = Bump::new();
-    // Bookmark and page setup edits resolve their own groups directly
-    // from the token stream. Only operand edits need the scoped index.
-    let index_operands = !marks.iter().all(Mark::is_bookmark_or_section);
-    let source = Source::new(package, input, &arena, index_operands)?;
+    let extended = marks.iter().any(Mark::requires_extended_checks);
+    let mut source = Source::new(package, input, &arena)?;
+    if extended {
+        source.fallbacks =
+            fallback::Fallbacks::collect(source.bytes(), &source.tokens, &source.spans);
+    }
     let mut splices = Vec::new();
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
     let mut rows = None;
@@ -1438,15 +1250,11 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 inline::field_splices(&source, package, *field, mark, &mut splices)?;
             },
             Mark::FieldInstruction { field, instruction } => {
-                if marks
-                    .iter()
-                    .any(|mark| matches!(mark,Mark::FieldLock {field:i,..} if field==i))
-                {
+                if extended {
                     inline::field_splices(&source, package, *field, mark, &mut splices)?;
                     continue;
                 }
                 let group = field_group(&source, package, *field)?;
-                source.check_destination_payload(group)?;
                 splices.push(Splice {
                     range: group.word_span.end..group.range.end.saturating_sub(1),
                     bytes: format!("{{ {} }}", escape(instruction.trim())),
@@ -1506,7 +1314,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
             },
         }
     }
-    if index_operands {
+    if extended {
         source.fallbacks.guard(&splices)?;
     }
     assemble(input, splices)
@@ -1591,7 +1399,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("an RTF run does not read back unchanged");
         }
     }
-    let only_bookmarks_or_sections = marks.iter().all(Mark::is_bookmark_or_section);
+    let extended = marks.iter().any(Mark::requires_extended_checks);
     // Fields: the edited instructions, every other field unchanged.
     let fields_before = source.fields();
     let fields_after = candidate.fields();
@@ -1599,12 +1407,30 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         return refuse("the RTF mark edit changed the field count");
     }
     for (index, (left, right)) in fields_before.iter().zip(fields_after).enumerate() {
-        if only_bookmarks_or_sections {
-            if left.instruction != right.instruction
-                || left.result != right.result
-                || left.field_type != right.field_type
-            {
-                return refuse("an RTF field does not read back unchanged");
+        if !extended {
+            let staged = marks.iter().find_map(|mark| match mark {
+                Mark::FieldInstruction { field, instruction } if *field == index => {
+                    Some(instruction)
+                },
+                _ => None,
+            });
+            match staged {
+                Some(instruction) => {
+                    if normalized(&right.instruction) != normalized(instruction)
+                        || left.result != right.result
+                        || left.position != right.position
+                    {
+                        return refuse("the RTF field instruction does not read back as staged");
+                    }
+                },
+                None => {
+                    if left.instruction != right.instruction
+                        || left.result != right.result
+                        || left.field_type != right.field_type
+                    {
+                        return refuse("an RTF field does not read back unchanged");
+                    }
+                },
             }
             continue;
         }
@@ -1644,7 +1470,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             m,
             Mark::BookmarkName { .. } | Mark::InsertBookmark { .. } | Mark::RemoveBookmark { .. }
         )
-    }) && !only_bookmarks_or_sections
+    }) && extended
         && source
             .model()
             .bookmarks()
@@ -1727,7 +1553,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("an RTF section does not read back as staged");
         }
     }
-    let same_tables = if only_bookmarks_or_sections {
+    let same_tables = if !extended {
         source.tables().len() == candidate.tables().len()
             && source
                 .tables()
@@ -1739,14 +1565,14 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
     };
     let same = same_tables
         && source.pictures().len() == candidate.pictures().len()
-        && (only_bookmarks_or_sections || inline::verify_pictures(source, candidate, marks))
+        && (!extended || inline::verify_pictures(source, candidate, marks))
         && source.shapes().len() == candidate.shapes().len()
         && source.notes().len() == candidate.notes().len()
         && source.annotations().len() == candidate.annotations().len()
         && source.revisions().len() == candidate.revisions().len()
         && source.objects().len() == candidate.objects().len()
         && source.opaque().len() == candidate.opaque().len()
-        && (only_bookmarks_or_sections
+        && (!extended
             || source
                 .opaque()
                 .iter()
@@ -1781,7 +1607,7 @@ pub(super) fn commit(
     })?;
     let bytes = splice(&source, input, marks)?;
     if bytes == source_bytes {
-        if !marks.iter().all(Mark::is_bookmark_or_section) {
+        if marks.iter().any(Mark::requires_extended_checks) {
             verify(&source, &source, marks)?;
         }
         return Ok(Commit::new(

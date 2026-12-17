@@ -243,23 +243,17 @@ pub(super) fn field_splices(
     change: &Mark,
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
-    let group = source
-        .fields
-        .get(field)
-        .and_then(|&i| source.groups.get(i))
-        .filter(|group| {
-            source.fields.len() == package.fields().len()
-                && source.plain_body_wrapper(group)
-                && group.word_span.start == group.range.start + 1
-        })
-        .ok_or(Error::unsupported_source(
-            "RTF field edit requires a standalone body field",
-        ))?;
+    let group = source.body_group(b"field", package.fields().len(), field)?;
+    if source
+        .groups_named(b"field")
+        .any(|inner| group.open < inner.open && inner.open < group.close)
+    {
+        return Err(Error::unsupported_source(
+            "nested RTF field edits are ambiguous",
+        ));
+    }
     let mut instructions = source.groups_named(b"fldinst").filter(|child| {
-        child.visible()
-            && child.depth == group.depth + 1
-            && child.open > group.open
-            && child.close < group.close
+        child.depth == group.depth + 1 && child.open > group.open && child.close < group.close
     });
     let inst = instructions
         .next()

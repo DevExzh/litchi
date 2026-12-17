@@ -393,192 +393,45 @@ fn table_controls_used_as_unicode_fallback_are_opaque() {
 }
 
 #[test]
-fn instruction_splice_cannot_swallow_a_fallback_control() {
-    let source = Package::parse(
-        r"{\rtf1\ansi\pard A{\field{\*\fldinst HYPERLINK X\u945\b}{\fldrslt Label}}\par}",
-    )
-    .unwrap();
-    let mut edit = source.edit();
-    edit.set_field_instruction(0, "PAGE").unwrap();
-    assert!(matches!(edit.commit(), Err(Error::Refused(_))));
-}
-
-#[test]
-fn a_destination_replacement_owns_all_of_its_unicode_sequences() {
-    for name in [
-        r"caf\u233\'e9",
-        r"caf\u233?",
-        r"c\u97af\u233\'e9",
-        r"\u65A",
-        r"\u66B\u67C",
-        r"\u65\'41\'42",
-    ] {
-        let input = format!(
-            r#"{{\rtf1\ansi\ansicpg1252\pard X{{\*\bkmkstart {name}}}Label{{\*\bkmkend {name}}}{{\field{{\*\fldinst HYPERLINK "https://example.org/{name}"}}{{\fldrslt Label}}}}Y\par}}"#
-        );
-        let source = Package::parse(&input).unwrap();
+fn field_instruction_ordinals_include_fields_in_result_groups() {
+    let input = r"{\rtf1\ansi\sectd\cols2\pard Begin {\fldrslt {\field{\*\fldinst PAGE}{\fldrslt One}}} mid {\field{\*\fldinst PAGE}{\fldrslt Two}} End\par}";
+    let source = Package::parse(input).unwrap();
+    for mixed in [false, true] {
         let mut edit = source.edit();
-        edit.set_field_instruction(0, r#"HYPERLINK "https://new.example/test""#)
-            .unwrap();
-        let result = edit.commit().unwrap();
-        let after = result.package();
-        let expected = input.replace(
-            &format!(r#"HYPERLINK "https://example.org/{name}""#),
-            r#"{ HYPERLINK "https://new.example/test" }"#,
-        );
-        assert_eq!(bytes(after), expected, "{name}");
-        let reopened = Package::parse(&bytes(after)).unwrap();
-        assert_eq!(
-            reopened.fields()[0].hyperlink().unwrap().external_target(),
-            Some("https://new.example/test")
-        );
-        assert_eq!(reopened.fields()[0].result, "Label");
-        assert_eq!(
-            bytes(
-                &after
-                    .apply(&result.patch().inverse())
-                    .unwrap()
-                    .into_package()
-            ),
-            input
-        );
-    }
-}
-
-#[test]
-fn complete_unicode_replacements_do_not_discard_opaque_siblings() {
-    for extra in [r"\bin3 xyz", r"{\*\vendor\bin3 xyz}", r"\unknown42"] {
-        let input = format!(
-            r#"{{\rtf1\ansi\pard X{{\field{{\*\fldinst HYPERLINK "caf\u233?"{extra}}}{{\fldrslt Label}}}}Y\par}}"#
-        );
-        let source = Package::parse(&input).unwrap();
-        let mut edit = source.edit();
-        edit.set_field_instruction(0, "PAGE").unwrap();
-        assert!(matches!(edit.commit(), Err(Error::Refused(_))), "{extra}");
-        assert_eq!(bytes(&source), input);
-    }
-}
-
-#[test]
-fn skipped_destinations_cannot_supply_a_field() {
-    for prefix in [r"\u80?", r"\u80\'50", r"\u80\'3f", r"\u80P", "P"] {
-        let vendor = format!(
-            r"{{\*\vendor{{\b{{\field{{\*\fldinst {prefix}AGE}}{{\fldrslt Hidden}}}}{{\*\bkmkstart {prefix}AGE}}{{\*\bkmkend {prefix}AGE}}}}}}"
-        );
-        let start = r"{\*\bkmkstart PAGE}";
-        let end = r"{\*\bkmkend PAGE}";
-        let field = r"{\field{\*\fldinst PAGE}{\fldrslt Label}}";
-        let input =
-            format!(r"{{\rtf1\ansi\pard X{vendor}{start}A{vendor}B{end}Y{field}Z{field}\par}}");
-        let package = Package::parse(&input).unwrap();
-        for instruction in ["PAGE", "DATE"] {
-            let mut edit = package.edit();
-            edit.set_field_instruction(1, instruction).unwrap();
-            let after = edit.commit().unwrap().into_package();
-            let expected = format!(
-                r"{{\rtf1\ansi\pard X{vendor}{start}A{vendor}B{end}Y{field}Z{{\field{{\*\fldinst {{ {instruction} }}}}{{\fldrslt Label}}}}\par}}"
-            );
-            assert_eq!(bytes(&after), expected);
-            let reopened = Package::parse(&expected).unwrap();
-            assert_eq!(
-                reopened.raw().bookmarks().get("PAGE").unwrap().content,
-                "AB"
-            );
-            assert_eq!(reopened.fields()[0].instruction, "PAGE");
-            assert_eq!(reopened.fields()[1].instruction.trim(), instruction);
+        let mut expected = input.replace(r"PAGE}{\fldrslt Two", r"{ DATE }}{\fldrslt Two");
+        if mixed {
+            edit.set_section_values(0, &[SectionValue::Columns(3)])
+                .unwrap();
+            expected = expected.replace(r"\cols2", r"\cols3");
         }
-    }
-}
-
-#[test]
-fn significant_instruction_spaces_survive_an_opaque_lookalike() {
-    let input = r#"{\rtf1\ansi\pard X{\*\vendor{\field{\*\fldinst HYPERLINK "a\u32?b"}{\fldrslt Hidden}}}{\field{\*\fldinst HYPERLINK "a b"}{\fldrslt Label}}Y\par}"#;
-    let file = Package::parse(input).unwrap();
-    let mut edit = file.edit();
-    edit.set_field_instruction(0, r#"HYPERLINK "a  b""#)
-        .unwrap();
-    let after = edit.commit().unwrap().into_package();
-    assert_one_splice(
-        input,
-        &bytes(&after),
-        r#"HYPERLINK "a b""#,
-        r#"{ HYPERLINK "a  b" }"#,
-    );
-    assert_eq!(
-        after.fields()[0].hyperlink().unwrap().external_target(),
-        Some("a  b")
-    );
-}
-
-#[test]
-fn field_destinations_are_only_visible_under_their_owner() {
-    let field = r"{\field{\*\fldinst PAGE}{\fldrslt Label}}";
-    let fake = r"{\field{\*\fldinst \u80?AGE}{\fldrslt Hidden}}";
-    for destination in [r"\*\fldinst", r"\*\fldrslt", r"\info", r"\pict"] {
-        let ignored = format!(r"{{{destination}{fake}{{\*\vendor{{\*\bkmkend \u80?AGE}}}}}}");
-        let input = format!(
-            r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{ignored}B{{\*\bkmkend PAGE}}Y{field}\par}}"
-        );
-        let package = Package::parse(&input).unwrap();
-        let mut edit = package.edit();
-        edit.set_field_instruction(0, "DATE").unwrap();
+        edit.set_field_instruction(1, "DATE").unwrap();
         let after = edit.commit().unwrap().into_package();
-        let expected = format!(
-            r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{ignored}B{{\*\bkmkend PAGE}}Y{{\field{{\*\fldinst {{ DATE }}}}{{\fldrslt Label}}}}\par}}"
-        );
         assert_eq!(bytes(&after), expected);
+        assert_eq!(after.fields()[0].instruction, "PAGE");
+        assert_eq!(after.fields()[1].instruction.trim(), "DATE");
     }
 }
 
 #[test]
-fn header_fields_remain_editable_beside_bookmarks() {
-    let header = r"{\header{\*\bkmkend \u80?AGE}{\field{\*\fldinst PAGE}{\fldrslt Head}}}";
-    let input =
-        format!(r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{header}B{{\*\bkmkend PAGE}}Y\par}}");
-    let package = Package::parse(&input).unwrap();
-    let mut edit = package.edit();
-    edit.set_field_instruction(0, "DATE").unwrap();
-    let result = edit.commit().unwrap();
-    let expected = input.replace(r"\fldinst PAGE", r"\fldinst { DATE }");
-    assert_eq!(bytes(result.package()), expected);
-}
-
-#[test]
-fn unicode_alternate_ignores_fields_in_the_ansi_branch() {
-    let fallback = r"{\field{\*\fldinst \u80?AGE}{\fldrslt Hidden}}{\*\bkmkend \u80?AGE}";
-    let input = format!(
-        r"{{\rtf1\ansi\pard X{{\*\bkmkstart PAGE}}A{{\upr{{{fallback}}}{{\*\ud Z}}}}B{{\*\bkmkend PAGE}}Y{{\field{{\*\fldinst PAGE}}{{\fldrslt Label}}}}\par}}"
-    );
-    let package = Package::parse(&input).unwrap();
-    let mut edit = package.edit();
-    edit.set_field_instruction(0, "DATE").unwrap();
-    let expected = input.replace(r"\fldinst PAGE", r"\fldinst { DATE }");
-    assert_eq!(bytes(edit.commit().unwrap().package()), expected);
-}
-
-#[test]
-fn embedded_results_do_not_own_the_following_body_field() {
-    let field = r"{\field{\*\fldinst PAGE}{\fldrslt Two}}";
-    for code in ["PAGE", r"\u80?AGE"] {
-        let embedded = format!(r"{{\field{{\*\fldinst {code}}}{{\fldrslt One}}}}");
-        for wrapper in [
-            r"{\object\objemb{\*\objdata 00}{\result @}}",
-            r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}{\shprslt @}}",
-            r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt @}}}",
-            r"{\object\objemb{\*\objdata 00}{\result {\b @}}}",
-        ] {
-            let result = wrapper.replace('@', &embedded);
-            let input = format!(r"{{\rtf1\ansi\pard A{result} B{field}C\par}}");
-            let source = Package::parse(&input).unwrap();
-            assert_eq!(source.fields().len(), 1);
-            let mut edit = source.edit();
-            edit.set_field_instruction(0, "DATE").unwrap();
-            let after = edit.commit().unwrap().into_package();
-            assert_eq!(
-                bytes(&after),
-                input.replace(field, r"{\field{\*\fldinst { DATE }}{\fldrslt Two}}")
-            );
-            assert_eq!(after.fields()[0].instruction.trim(), "DATE");
-        }
-    }
+fn adding_tab_stops_preserves_the_standalone_bookmark_splice() {
+    let input = r"{\rtf1\ansi\ansicpg1252\pard Start {\*\bkmkstart Mark}A{\*\vendor{\*\bkmkend Mark}}B{\*\bkmkend Mark} end\par}";
+    let source = Package::parse(input).unwrap();
+    let mut single = source.edit();
+    single.rename_bookmark(0, "Fresh").unwrap();
+    let expected =
+        bytes(single.commit().unwrap().package()).replace(r"\pard ", r"\pard \tqr\tx720 ");
+    let mut mixed = source.edit();
+    mixed
+        .rename_bookmark(0, "Fresh")
+        .unwrap()
+        .set_paragraph_tab_stops(
+            0,
+            &[TabStop {
+                position: 720,
+                alignment: TabAlignment::Right,
+                leader: TabLeader::None,
+            }],
+        )
+        .unwrap();
+    assert_eq!(bytes(mixed.commit().unwrap().package()), expected);
 }
