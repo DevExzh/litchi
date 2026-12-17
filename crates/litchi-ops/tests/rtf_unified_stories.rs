@@ -692,18 +692,20 @@ fn table_layout_survives_text_edits_and_undo() {
     let file = file();
     let row = "/body/tbl[1]/tr[2]";
     let cell = "/body/tbl[1]/tr[2]/tc[1]";
-    let commit = file.edit(|edit| {
-        edit.set(row, props! { litchi_ops::Key::wire("header") => true, litchi_ops::Key::wire("cantSplit") => true, litchi_ops::Key::wire("height") => "24pt" })?;
-        edit.set(cell, props! { litchi_ops::Key::wire("text") => "new" })?;
-        edit.set(cell, props! { litchi_ops::Key::wire("valign") => "bottom" })?;
-        Ok(())
-    }).unwrap();
+    let commit = file
+        .edit(|edit| {
+            edit.set(row, props! { litchi_ops::Key::wire("cantSplit") => true })?;
+            edit.set(cell, props! { litchi_ops::Key::wire("text") => "new" })?;
+            edit.set(cell, props! { litchi_ops::Key::wire("valign") => "bottom" })?;
+            Ok(())
+        })
+        .unwrap();
     let after = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
     assert_eq!(text(&after, cell), "new");
     assert_eq!(property(&after, cell, "valign").unwrap(), "bottom");
-    assert_eq!(property(&after, row, "height").unwrap(), "24pt");
-    for key in ["header", "cantSplit"] {
-        assert_eq!(property(&after, row, key).unwrap(), "true");
+    assert_eq!(property(&after, row, "cantSplit").unwrap(), "true");
+    for key in ["header", "height"] {
+        assert_eq!(property(&after, row, key), property(&file, row, key));
     }
     assert_eq!(
         commit
@@ -715,13 +717,7 @@ fn table_layout_survives_text_edits_and_undo() {
             .unwrap(),
         input().as_bytes()
     );
-    for (path, key, value) in [
-        (row, "height", "0pt"),
-        (row, "height", "1585pt"),
-        (row, "header", "maybe"),
-        (row, "cantSplit", "maybe"),
-        (cell, "valign", "left"),
-    ] {
+    for (path, key, value) in [(row, "cantSplit", "maybe"), (cell, "valign", "left")] {
         let error = file
             .set(path, props! {litchi_ops::Key::wire(key) => value})
             .unwrap_err();

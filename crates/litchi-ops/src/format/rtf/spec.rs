@@ -645,9 +645,9 @@ const DIMENSION: Constraint = Constraint::Length {
 
 /// Row properties, in node property-table order.
 pub(crate) const ROW_PROPS: &[PropSpec] = &[
-    prop("header", ValueType::Bool, READ_SET),
+    prop("header", ValueType::Bool, Access::READ),
     prop("cantSplit", ValueType::Bool, READ_SET),
-    bounded("height", ValueType::Length(SPACING), DIMENSION),
+    prop("height", ValueType::Length(SPACING), Access::READ),
 ];
 
 /// Cell properties, in node property-table order.
@@ -1472,7 +1472,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "table",
         "native-table-structure",
         TABLE_EDITOR,
-        "table dimensions are read-only. Row layout requires flat, unmerged definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary",
+        "table dimensions, row headers and row heights are read-only. Row splitting requires a flat, unmerged row with explicit cell boundaries",
     ),
     operation_gap(
         "add",

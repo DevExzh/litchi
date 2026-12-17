@@ -4,58 +4,25 @@
 use std::ops::Range;
 
 use super::{ControlWord, Error, Mark, Package, Source, Splice, Token};
-use crate::table::{Row, TableCellVerticalAlignment, TableRowHeight};
-
-/// Properties of an existing table row. Omitted values retain their spelling.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RowPatch {
-    /// Repeat the row as a header. Repeating rows must form a contiguous
-    /// prefix. Only its last row can be removed or its next row added.
-    pub header: Option<bool>,
-    /// Keep the row together across page breaks.
-    pub keep_together: Option<bool>,
-    /// Height in twips. The existing exact or minimum height mode is retained.
-    pub height: Option<u16>,
-}
-
-impl RowPatch {
-    fn height_mode(self, row: &Row<'_>) -> Option<TableRowHeight> {
-        self.height.map(|twips| match row.geometry().height() {
-            TableRowHeight::Exact(_) => TableRowHeight::Exact(twips),
-            _ => TableRowHeight::Minimum(twips),
-        })
-    }
-
-    fn apply(self, row: &mut Row<'_>) {
-        let mut layout = *row.layout();
-        if let Some(value) = self.header {
-            layout.header = value;
-        }
-        if let Some(value) = self.keep_together {
-            layout.keep_together = value;
-        }
-        row.set_layout(layout);
-        if let Some(height) = self.height_mode(row) {
-            let mut geometry = row.geometry();
-            geometry.set_height(height);
-            row.set_geometry(geometry);
-        }
-    }
-}
+use crate::table::{Row, TableCellVerticalAlignment};
 
 impl super::super::Edit {
-    /// Stage layout changes to a top-level table row, using zero-based indices.
+    /// Set the keep-together flag of a flat row, using zero-based indices.
+    /// The row's height and header status are preserved.
     ///
     /// # Errors
-    /// Returns an error for missing rows, empty changes, heights outside
-    /// 1 through 31680 twips, conflicting edits or finite limits.
-    pub fn set_row_layout(
+    /// Returns an error for missing rows, conflicting edits or finite limits.
+    pub fn set_row_keep_together(
         &mut self,
         table: usize,
         row: usize,
-        patch: RowPatch,
+        keep_together: bool,
     ) -> Result<&mut Self, Error> {
-        self.stage_mark(Mark::Row { table, row, patch })
+        self.stage_mark(Mark::Row {
+            table,
+            row,
+            keep_together,
+        })
     }
 
     /// Stage vertical alignment for a top-level cell, using zero-based indices.
@@ -198,7 +165,6 @@ impl Rows {
     pub(super) fn splice(
         &self,
         source: &Source<'_>,
-        package: &Package,
         mark: &Mark,
         out: &mut Vec<Splice>,
     ) -> Result<(), Error> {
@@ -217,66 +183,26 @@ impl Rows {
         match *mark {
             Mark::Row {
                 table,
-                row: index,
-                patch,
+                row,
+                keep_together,
             } => {
-                let row = row(package, table, index)?;
-                let def = definition(table, index)?;
-                if let Some(header) = patch.header {
-                    let definitions = self.0.get(table).ok_or_else(bounds)?;
-                    let rows = package.tables().get(table).ok_or_else(bounds)?.rows();
-                    if definitions
-                        .iter()
-                        .zip(rows)
-                        .any(|(def, row)| def.ambiguous || def.header != row.layout().header)
-                        || !header_prefix(rows.iter().map(|row| row.layout().header))
-                        || !header_prefix(rows.iter().enumerate().map(|(i, row)| {
-                            if i == index {
-                                header
-                            } else {
-                                row.layout().header
-                            }
-                        }))
-                    {
-                        return Err(Error::unsupported_source(
-                            "RTF header rows must form one contiguous prefix starting at the first row",
-                        ));
-                    }
-                }
+                let def = definition(table, row)?;
                 let anchor = source
                     .spans
                     .get(def.controls.start)
                     .ok_or_else(bounds)?
                     .start;
-                for (value, name) in [(patch.header, "trhdr"), (patch.keep_together, "trkeep")] {
-                    if let Some(on) = value {
-                        source.control_splice(
-                            def.controls.clone(),
-                            anchor,
-                            &[name.as_bytes()],
-                            if on {
-                                format!("\\{name}")
-                            } else {
-                                String::new()
-                            },
-                            out,
-                        )?;
-                    }
-                }
-                if let Some(height) = patch.height_mode(row) {
-                    let signed = match height {
-                        TableRowHeight::Exact(h) => -i32::from(h),
-                        TableRowHeight::Minimum(h) => i32::from(h),
-                        TableRowHeight::Automatic => 0,
-                    };
-                    source.control_splice(
-                        def.controls.clone(),
-                        anchor,
-                        &[b"trrh"],
-                        format!("\\trrh{signed}"),
-                        out,
-                    )?;
-                }
+                source.control_splice(
+                    def.controls.clone(),
+                    anchor,
+                    &[b"trkeep"],
+                    if keep_together {
+                        r"\trkeep".to_owned()
+                    } else {
+                        String::new()
+                    },
+                    out,
+                )?;
             },
             Mark::Cell {
                 table,
@@ -310,25 +236,12 @@ impl Rows {
     }
 }
 
-// A header after an ordinary row is ineffective. Requiring a prefix
-// both before and after the splice makes each flag its effective value.
-fn header_prefix(flags: impl Iterator<Item = bool>) -> bool {
-    !flags.skip_while(|flag| *flag).any(|flag| flag)
-}
-
 pub(super) fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> bool {
     if source.tables().len() != candidate.tables().len() {
         return false;
     }
     for (table, (left, right)) in source.tables().iter().zip(candidate.tables()).enumerate() {
         if left.direction() != right.direction() || left.row_count() != right.row_count() {
-            return false;
-        }
-        // Two separately valid edits can still create a gap together.
-        if marks.iter().any(
-            |m| matches!(m, Mark::Row {table:t, patch, ..} if *t==table && patch.header.is_some()),
-        ) && !header_prefix(right.rows().iter().map(|row| row.layout().header))
-        {
             return false;
         }
         for (row, (before, after)) in left.rows().iter().zip(right.rows()).enumerate() {
@@ -338,8 +251,13 @@ pub(super) fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> b
                     Mark::Row {
                         table: t,
                         row: r,
-                        patch,
-                    } if (t, r) == (table, row) => patch.apply(expected.to_mut()),
+                        keep_together,
+                    } if (t, r) == (table, row) => {
+                        let row = expected.to_mut();
+                        let mut layout = *row.layout();
+                        layout.keep_together = keep_together;
+                        row.set_layout(layout);
+                    },
                     Mark::Cell {
                         table: t,
                         row: r,

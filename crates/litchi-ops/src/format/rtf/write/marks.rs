@@ -519,29 +519,6 @@ pub(super) fn set_cells(
     })
 }
 
-fn row_patch(props: &Props<'_>) -> Result<litchi_rtf::edit::RowPatch> {
-    let specs = spec::ROW_PROPS;
-    admit_keys(props, specs, false)?;
-    let flag = |key| {
-        props
-            .get(crate::Key::wire(key))
-            .map(|value| boolean(specs, key, value))
-            .transpose()
-    };
-    let height = props
-        .get(crate::Key::wire("height"))
-        .map(|value| {
-            u16::try_from(twips(specs, "height", value)?)
-                .map_err(|_| invalid("height", "invalid RTF row height"))
-        })
-        .transpose()?;
-    Ok(litchi_rtf::edit::RowPatch {
-        header: flag("header")?,
-        keep_together: flag("cantSplit")?,
-        height,
-    })
-}
-
 /// Set `props` on every selected entry in one native edit.
 pub(super) fn set(
     file: &Rtf,
@@ -581,11 +558,16 @@ pub(super) fn set(
             })
         },
         Some(Target::Row(..)) => {
-            let patch = row_patch(props)?;
+            let specs = spec::ROW_PROPS;
+            admit_keys(props, specs, false)?;
+            let value = props
+                .get(crate::Key::wire("cantSplit"))
+                .ok_or_else(|| invalid("cantSplit", "missing RTF row split setting"))?;
+            let keep = boolean(specs, "cantSplit", value)?;
             publish(file, targets.len(), limits, |edit| {
                 for &target in targets {
                     if let Target::Row(table, row) = target {
-                        edit.set_row_layout(table, row, patch)?;
+                        edit.set_row_keep_together(table, row, keep)?;
                     }
                 }
                 Ok(())

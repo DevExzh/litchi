@@ -10,9 +10,7 @@ const FIELD: &str = "/field[1]";
 const LINK: &str = "/body/p[1]/hyperlink[1]";
 
 const EDITS: &[(&str, &str, &str)] = &[
-    (ROW, "header", "true"),
     (ROW, "cantSplit", "true"),
-    (ROW, "height", "24pt"),
     (CELL, "valign", "bottom"),
     (PICTURE, "width", "5.08cm"),
     (PICTURE, "height", "2.54cm"),
@@ -166,7 +164,7 @@ fn a_late_refusal_discards_earlier_edits() {
     let file = open_bytes(before.as_bytes().to_vec()).unwrap();
     let error = file
         .edit(|edit| {
-            edit.set(ROW, Props::new().with(Key::wire("header"), true))?;
+            edit.set(ROW, Props::new().with(Key::wire("cantSplit"), true))?;
             edit.set(LINK, Props::new().with(Key::wire("url"), "new"))
         })
         .unwrap_err();
@@ -245,48 +243,30 @@ fn hyperlink_switch_order_cannot_redirect_an_unrelated_edit() {
 }
 
 #[test]
-fn only_the_boundary_of_the_repeating_header_prefix_can_change() {
-    for mask in 0u8..8 {
-        let mut input = String::from(r"{\rtf1\ansi");
-        for index in 0..3 {
-            input.push_str(r"\trowd");
-            if mask & (1 << index) != 0 {
-                input.push_str(r"\trhdr");
-            }
-            input.push_str(r"\cellx2400\pard\intbl A\cell\row");
-        }
-        input.push_str(r"\pard End\par}");
+fn row_header_and_height_are_read_only_across_layout_boundaries() {
+    for input in [
+        r"{\rtf1\ansi\trowd\trhdr\cellx2400\pard\intbl A\cell\row \pard\line \trowd\trhdr\cellx2400\pard\intbl B\cell\row \pard End\par}",
+        r"{\rtf1\ansi\trowd\trhdr\trrh-400\cellx2400\pard\intbl A\cell\row \trowd\cellx2400\pard\intbl B\cell\row \pard End\par}",
+    ] {
         let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        for index in 0..3 {
-            let path = format!("/body/tbl[1]/tr[{}]", index + 1);
-            let next = mask ^ (1 << index);
-            let result = file.set(
-                path.as_str(),
-                Props::new().with(Key::wire("header"), next & (1 << index) != 0),
-            );
-            if matches!(mask, 0 | 1 | 3 | 7) && matches!(next, 0 | 1 | 3 | 7) {
-                let after = open_bytes(result.unwrap().to_bytes().unwrap()).unwrap();
-                for row in 0..3 {
-                    check(
-                        &after,
-                        &format!("/body/tbl[1]/tr[{}]", row + 1),
-                        "header",
-                        if next & (1 << row) != 0 {
-                            "true"
-                        } else {
-                            "false"
-                        },
-                    );
-                }
-            } else {
-                assert_eq!(
-                    result.unwrap_err().code(),
-                    litchi_ops::Code::UnsupportedCapability,
-                    "{mask} {index}"
-                );
-            }
+        for (key, value) in [("header", "false"), ("height", "650pt")] {
+            let error = file
+                .set(ROW, Props::new().with(Key::wire(key), value))
+                .unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
             assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
         }
+        let changed = file
+            .set(ROW, Props::new().with(Key::wire("cantSplit"), true))
+            .unwrap();
+        assert_eq!(
+            changed.to_bytes().unwrap(),
+            input.replacen(r"\trowd", r"\trowd\trkeep", 1).as_bytes()
+        );
+        let restored = changed
+            .set(ROW, Props::new().with(Key::wire("cantSplit"), false))
+            .unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), input.as_bytes());
     }
 }
 
@@ -484,7 +464,7 @@ fn merged_and_nested_table_definitions_cannot_be_edited_as_flat_cells() {
     for controls in [r"\clmgf", r"\clvmgf", r"\itap2"] {
         let input = source(1252, "").replace(r"\trowd", &format!(r"\trowd{controls}"));
         let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        for (path, key, value) in [(ROW, "header", "true"), (CELL, "valign", "bottom")] {
+        for (path, key, value) in [(ROW, "cantSplit", "true"), (CELL, "valign", "bottom")] {
             let err = file
                 .set(path, Props::new().with(Key::wire(key), value))
                 .unwrap_err();

@@ -244,20 +244,10 @@ fn a_paragraph_moves_across_a_section_break_and_back() {
 
 #[test]
 fn flat_row_and_cell_splices_preserve_exact_height_mode_and_siblings() {
-    use litchi_rtf::edit::RowPatch;
     use litchi_rtf::table::TableCellVerticalAlignment;
     let package = Package::from_bytes(br"{\rtf1\ansi\trowd\trhdr\trrh-240\cellx1000\clvertalt\cellx2000\pard\intbl a\cell b\cell\row}").unwrap();
     let mut edit = package.edit();
-    edit.set_row_layout(
-        0,
-        0,
-        RowPatch {
-            header: Some(false),
-            keep_together: Some(true),
-            height: Some(360),
-        },
-    )
-    .unwrap();
+    edit.set_row_keep_together(0, 0, true).unwrap();
     edit.set_cell_alignment(0, 0, 1, TableCellVerticalAlignment::Center)
         .unwrap();
     let commit = edit.commit().unwrap();
@@ -265,7 +255,7 @@ fn flat_row_and_cell_splices_preserve_exact_height_mode_and_siblings() {
         &bytes(&package),
         &bytes(commit.package()),
         r"\trhdr\trrh-240\cellx1000\clvertalt",
-        r"\trkeep\trrh-360\cellx1000\clvertalc",
+        r"\trkeep\trhdr\trrh-240\cellx1000\clvertalc",
     );
 }
 
@@ -324,7 +314,7 @@ fn opaque_instruction_content_cannot_be_rewritten() {
 
 #[test]
 fn layout_and_field_changes_share_a_durable_mark_patch() {
-    use litchi_rtf::edit::{HyperlinkPatch, RowPatch};
+    use litchi_rtf::edit::HyperlinkPatch;
     use litchi_rtf::table::TableCellVerticalAlignment;
     let input = br#"{\rtf1\ansi\sectd\cols2\pard Start{\field{\*\fldinst HYPERLINK "old"}{\fldrslt label}}{\pict\pngblip\picw1\pich1 89504e470d0a1a0a0000000d49484452}end\par
 \trowd\cellx1440\cellx2880\pard\intbl One\cell Two\cell\row
@@ -333,16 +323,7 @@ fn layout_and_field_changes_share_a_durable_mark_patch() {
     let mut edit = file.edit();
     edit.set_section_values(0, &[SectionValue::Columns(3)])
         .unwrap();
-    edit.set_row_layout(
-        0,
-        0,
-        RowPatch {
-            header: Some(true),
-            keep_together: Some(true),
-            height: Some(720),
-        },
-    )
-    .unwrap();
+    edit.set_row_keep_together(0, 0, true).unwrap();
     edit.set_cell_alignment(0, 0, 1, TableCellVerticalAlignment::Bottom)
         .unwrap();
     edit.set_picture_extent(0, Some(2880), Some(1440)).unwrap();
@@ -380,16 +361,8 @@ fn table_controls_used_as_unicode_fallback_are_opaque() {
         Package::parse(r"{\rtf1\ansi\pard\uc1\u945\trowd\trowd\cellx900\pard\intbl Row\cell\row}")
             .unwrap();
     let mut edit = source.edit();
-    edit.set_row_layout(
-        0,
-        0,
-        litchi_rtf::edit::RowPatch {
-            header: Some(true),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert!(bytes(edit.commit().unwrap().package()).contains(r"\u945\trowd\trowd\trhdr"));
+    edit.set_row_keep_together(0, 0, true).unwrap();
+    assert!(bytes(edit.commit().unwrap().package()).contains(r"\u945\trowd\trowd\trkeep"));
 }
 
 #[test]
@@ -434,25 +407,4 @@ fn adding_tab_stops_preserves_the_standalone_bookmark_splice() {
         )
         .unwrap();
     assert_eq!(bytes(mixed.commit().unwrap().package()), expected);
-}
-
-#[test]
-fn multiple_header_edits_cannot_move_a_header_past_an_ordinary_row() {
-    use litchi_rtf::edit::RowPatch;
-    let input = r"{\rtf1\ansi\trowd\trhdr\cellx2400\pard\intbl A\cell\row\trowd\cellx2400\pard\intbl B\cell\row\pard End\par}";
-    let doc = Package::parse(input).unwrap();
-    let mut edit = doc.edit();
-    for (row, header) in [(0, false), (1, true)] {
-        edit.set_row_layout(
-            0,
-            row,
-            RowPatch {
-                header: Some(header),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    }
-    assert!(matches!(edit.commit(), Err(Error::Refused(_))));
-    assert_eq!(bytes(&doc), input);
 }

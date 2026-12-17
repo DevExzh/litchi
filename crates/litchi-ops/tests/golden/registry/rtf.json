@@ -465,7 +465,7 @@
         "header": {
           "type": "bool",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "cantSplit": {
@@ -477,12 +477,8 @@
         "height": {
           "type": "length",
           "unit": "twip",
-          "constraint": {
-            "minEmu": 635,
-            "maxEmu": 20116800
-          },
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         }
       },
@@ -1996,7 +1992,7 @@
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table dimensions are read-only. Row layout requires flat, unmerged definitions with explicit cell boundaries. Header rows must form a contiguous prefix and can change only at its boundary"
+      "reason": "table dimensions, row headers and row heights are read-only. Row splitting requires a flat, unmerged row with explicit cell boundaries"
     },
     {
       "subject": "operation",

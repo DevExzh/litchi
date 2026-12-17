@@ -21,7 +21,6 @@ mod hyperlink;
 mod inline;
 mod table;
 pub use inline::HyperlinkPatch;
-pub use table::RowPatch;
 
 use std::ops::Range;
 
@@ -281,7 +280,7 @@ pub(super) enum Mark {
     Row {
         table: usize,
         row: usize,
-        patch: RowPatch,
+        keep_together: bool,
     },
     Cell {
         table: usize,
@@ -394,17 +393,8 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
                 .get(*picture)
                 .ok_or(Error::DestinationOutOfRange("picture"))?;
         },
-        Mark::Row { table, row, patch } => {
+        Mark::Row { table, row, .. } => {
             table::row(source, *table, *row)?;
-            if patch
-                .height
-                .is_some_and(|value| !(1..=31680).contains(&value))
-                || *patch == RowPatch::default()
-            {
-                return Err(Error::invalid_value(
-                    "RTF row layout needs a property and heights from 1 to 31680 twips",
-                ));
-            }
         },
         Mark::Cell {
             table, row, cell, ..
@@ -1235,7 +1225,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                     Some(rows) => rows,
                     None => rows.insert(table::Rows::locate(&source, package)?),
                 };
-                rows.splice(&source, package, mark, &mut splices)?;
+                rows.splice(&source, mark, &mut splices)?;
             },
             Mark::FieldLock { field, .. } | Mark::Hyperlink { field, .. } => {
                 inline::field_splices(&source, package, *field, mark, &mut splices)?;
