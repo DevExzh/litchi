@@ -369,6 +369,37 @@ fn failed_formula_is_an_error_in_both_worksheet_reads() {
 }
 
 #[test]
+fn a_scalar_edit_keeps_an_independent_formula_error_visible() {
+    let file = read("cell-value-native.numbers");
+    let edited = file
+        .set(
+            "/sheet[1]/table[1]/B2",
+            props! { litchi_ops::Key::wire("value") => 90.5 },
+        )
+        .unwrap();
+    let reopened = reopen(&edited);
+    assert_eq!(
+        prop(&reopened, "/sheet[1]/table[1]/B6", "cachedValue").as_deref(),
+        Some("91.5")
+    );
+    assert!(
+        reopened
+            .view(Mode::Text)
+            .unwrap()
+            .lines()
+            .any(|line| line == "ERROR: =(1/0)")
+    );
+    assert!(
+        reopened
+            .set(
+                "/sheet[1]/table[1]/C3",
+                props! { litchi_ops::Key::wire("formula") => "=2" },
+            )
+            .is_err()
+    );
+}
+
+#[test]
 fn formula_selectors_keep_the_expression_and_can_match_the_saved_result() {
     let file = read("formula-events-native.numbers");
     for (address, shown) in [

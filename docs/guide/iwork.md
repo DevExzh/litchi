@@ -106,6 +106,13 @@ identifies the failing expression, for example `ERROR: =(1/0)`. In a
 Numbers worksheet the formula has a cached `CellValue::Error`. A formula
 with no saved result has no cached value.
 
+In Numbers, an unrelated division-by-zero error can remain in place when
+you edit a scalar cell. The writer checks that the error still belongs to
+the same formula and that the edit leaves it untouched. If an input changes
+and the writer cannot refresh a dependent formula's saved result, the edit
+is refused. A formula with no saved result can remain unevaluated when no
+other affected formula needs its value.
+
 Dates use `YYYY-MM-DD` with the time if the cell stores a nonzero time of
 day. Durations use hours, minutes and seconds. These projections preserve
 the time even when a custom date format hides it. The Numbers cell's

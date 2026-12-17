@@ -1180,6 +1180,15 @@ pub(super) fn prepare_final_cache(
         budget,
         path,
     )?;
+    if !target.dependencies.error_hosts.is_empty() {
+        verify_preserved_errors(
+            &target.dependencies.error_hosts,
+            &formula_caches,
+            &authored,
+            budget,
+            path,
+        )?;
+    }
     let materialization_envelope =
         materialization_envelope(target, &authored.rewrites, authored.refreshed_hosts, path)?;
     let tiles = authorized_phase(budget, materialization_envelope, || {
@@ -1188,6 +1197,53 @@ pub(super) fn prepare_final_cache(
     Ok(PreparedCache {
         refreshed_hosts: authored.refreshed_hosts,
         tiles,
+    })
+}
+
+/// An engine error must have a physical formula host with no scalar cache
+/// or separate error-list key. No dependent refresh may publish a value at
+/// that coordinate while retaining the old engine error.
+fn verify_preserved_errors(
+    errors: &[crate::table::At],
+    caches: &[ExistingFormulaCache],
+    planned: &PreparedAuthoredCache,
+    budget: &mut budget::TransactionBudget,
+    path: Path,
+) -> Result<(), Error> {
+    let work = planned
+        .refreshed_hosts
+        .checked_mul(binary_search_work(errors.len()) + 2)
+        .and_then(|work| work.checked_add(caches.len()))
+        .ok_or(Error::InvalidSource { path })?;
+    let usage = budget::Usage {
+        lookups: as_u64(planned.refreshed_hosts),
+        transaction_work: as_u64(work),
+        ..budget::Usage::default()
+    };
+    authorized_phase(budget, usage, || {
+        let error_cells = caches
+            .iter()
+            .filter(|cache| {
+                cache.value == Some(tile::FormulaCacheValue::Error) || cache.formula_error.is_some()
+            })
+            .map(|cache| {
+                (
+                    crate::table::At::new(cache.row, cache.column),
+                    cache.formula_error,
+                )
+            });
+        if !error_cells.eq(errors.iter().map(|&at| (at, None))) {
+            return Err(cache_refusal(path));
+        }
+        for rewrite in &planned.rewrites {
+            for cell in &rewrite.cells {
+                let at = crate::table::At::new(cell.coordinate.row, cell.coordinate.column);
+                if errors.binary_search(&at).is_ok() {
+                    return Err(cache_refusal(path));
+                }
+            }
+        }
+        Ok(((), usage))
     })
 }
 
@@ -2354,6 +2410,46 @@ mod tests {
             max_reopen_work: 100_000,
             max_transaction_work: 100_000,
         }
+    }
+
+    #[test]
+    fn native_errors_must_match_the_tile_and_stay_out_of_cache_rewrites() {
+        let path = Path::Table { sheet: 0, table: 0 };
+        let errors = [At::new(6, 1)];
+        let mut cache = ExistingFormulaCache {
+            owner: 2,
+            row: 6,
+            column: 1,
+            value: Some(tile::FormulaCacheValue::Error),
+            formula_error: None,
+        };
+        let mut plan = PreparedAuthoredCache {
+            refreshed_hosts: 0,
+            rewrites: Vec::new(),
+        };
+        let check = |cache, plan: &PreparedAuthoredCache| {
+            let mut budget = budget::TransactionBudget::from_limits(limits(10)).unwrap();
+            verify_preserved_errors(&errors, &[cache], plan, &mut budget, path)
+        };
+        assert!(check(cache, &plan).is_ok());
+        cache.formula_error = Some(1);
+        assert!(check(cache, &plan).is_err());
+        cache.formula_error = None;
+        cache.value = None;
+        assert!(check(cache, &plan).is_err());
+        cache.value = Some(tile::FormulaCacheValue::Error);
+        plan.refreshed_hosts = 1;
+        plan.rewrites.push(cache::CacheRewrite {
+            cache_object: 3,
+            cells: vec![cache::CacheCellRewrite {
+                owner: 2,
+                coordinate: cache::Coordinate { row: 6, column: 1 },
+                value: FormulaCachedValue::Boolean(false),
+            }],
+        });
+        assert!(check(cache, &plan).is_err());
+        plan.rewrites[0].cells[0].coordinate.row = 5;
+        assert!(check(cache, &plan).is_ok());
     }
 
     #[test]

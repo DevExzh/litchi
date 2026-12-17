@@ -1070,6 +1070,16 @@ fn commit_existing_scalar_tiles(
                 formula_publication = false;
                 break 'formula;
             }
+            // Replacing a formula can change the engine's error lists.
+            // Only scalar edits with a disjoint cache plan preserve them.
+            if !target.dependencies.error_hosts.is_empty() {
+                return Err(Error::Refused(
+                    crate::package::table_cells::Refusal::UnsupportedDependency {
+                        path,
+                        kind: crate::package::table_cells::DependencyKind::FormulaCache,
+                    },
+                ));
+            }
             ensure_formula_owner_context_coverage(&target, &formula_context, &mut budget, path)?;
             let canonical_match_usage = budget::Usage {
                 lookups: usize_u64(

@@ -185,6 +185,9 @@ pub(super) struct DependencyRoutes {
     pub(super) engine_sidecars: Vec<MessageRoute>,
     pub(super) formula_owners: Vec<FormulaOwnerRoute>,
     pub(super) selected_formula_owner: Option<SelectedFormulaOwnerRoute>,
+    /// Sorted coordinates with matching simple and enhanced engine errors.
+    /// The cache planner must prove these hosts remain untouched.
+    pub(super) error_hosts: Vec<At>,
     pub(super) inert_marker_tiles: Vec<MessageRoute>,
     pub(super) cell_record_tiles: Vec<MessageRoute>,
     pub(super) range_precedent_tiles: Vec<MessageRoute>,
@@ -1428,7 +1431,6 @@ fn validate_selected_formula_owner_closure(
         && owner
             .whole_owner_dependencies()
             .is_none_or(empty_whole_owner_dependencies)
-        && owner.cell_errors().is_none_or(empty_message)
         // A native pivot table's owner lists its category formulas' UUIDs; the
         // formula set is validated node by node.
         && owner.uuid_references().is_none_or(well_formed_uuid_references)
@@ -1457,6 +1459,116 @@ fn validate_selected_formula_owner_closure(
 fn well_formed_uuid_references(payload: &[u8]) -> bool {
     litchi_iwa_common::wire::WireView::parse(payload, litchi_iwa_common::WireLimits::DEFAULT)
         .is_ok()
+}
+
+/// Numbers stores a formula error twice in TSCE.CellErrorsArchive. Admit
+/// only the plain ERROR and its matching division-by-zero detail. Imported
+/// warnings, propagated errors and additional metadata need their own rules.
+fn selected_error_hosts(
+    payload: &[u8],
+    positions: &[At],
+    budget: &mut ResolutionBudget,
+    path: Path,
+) -> Result<Vec<At>, Error> {
+    use litchi_iwa_common::wire::RawWireFields;
+
+    let refused = Error::Refused(
+        crate::package::table_cells::Refusal::UnsupportedDependency {
+            path,
+            kind: DependencyKind::FormulaCache,
+        },
+    );
+    // Only the table receiving edits passes through the cache proof.
+    if positions.is_empty() {
+        return Err(refused);
+    }
+    let mut scan = RawWireFields::new(payload, Default::default());
+    let mut count = 0_usize;
+    while let Some(entry) = scan.next().map_err(|_| refused)? {
+        if entry.wire_type() != 2 || !entry.key_is_canonical() || !entry.length_is_canonical() {
+            return Err(refused);
+        }
+        match entry.number() {
+            1 => count += 1,
+            2 => {},
+            _ => return Err(refused),
+        }
+    }
+    if count == 0 || scan.fields() != count * 2 {
+        return Err(refused);
+    }
+    // Two passes over the envelope, followed by two fields per entry,
+    // two coordinate fields and one enhanced code per pair.
+    budget.charge_wire_scan(payload.len(), scan.fields(), 1)?;
+    budget.charge_wire_scan(payload.len(), count * 11, 3)?;
+    budget.charge_auxiliary_work(sort_work_bound(count, path)?)?;
+    budget.charge_auxiliary_work(
+        count
+            .checked_mul(binary_lookup_work(positions.len(), path)? + 2)
+            .ok_or(Error::InvalidSource { path })?,
+    )?;
+    let mut hosts = budget.reserve_retained(count, LimitKind::RetainedElements)?;
+    let mut scan = RawWireFields::new(payload, Default::default());
+    for index in 0..count * 2 {
+        let entry = scan.next().map_err(|_| refused)?.ok_or(refused)?;
+        let host = error_coordinate(entry.payload(), entry.number()).ok_or(refused)?;
+        if index < count {
+            if entry.number() != 1 || positions.binary_search(&host).is_ok() {
+                return Err(refused);
+            }
+            hosts.push(host);
+        } else if entry.number() != 2 || hosts[index - count] != host {
+            return Err(refused);
+        }
+    }
+    hosts.sort_unstable();
+    if hosts.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(refused);
+    }
+    Ok(hosts)
+}
+
+fn error_coordinate(payload: &[u8], kind: u32) -> Option<At> {
+    use litchi_iwa_common::wire::RawWireFields;
+
+    let mut fields = RawWireFields::new(payload, Default::default());
+    let coord = fields.next().ok()??;
+    if coord.number() != 1
+        || coord.wire_type() != 2
+        || !coord.key_is_canonical()
+        || !coord.length_is_canonical()
+        || coord.payload().len() > 12
+    {
+        return None;
+    }
+    let mut axes = RawWireFields::new(coord.payload(), Default::default());
+    let mut axis = |tag| {
+        let field = axes.next().ok()??;
+        if field.number() != tag
+            || field.wire_type() != 0
+            || !field.key_is_canonical()
+            || !field.value_is_canonical()
+        {
+            return None;
+        }
+        let (value, _) =
+            litchi_iwa_common::varint::decode_varint_from_bytes(field.payload()).ok()?;
+        u32::try_from(value).ok()
+    };
+    let column = axis(2)?;
+    let row = axis(3)?;
+    if axes.next().ok()?.is_some() {
+        return None;
+    }
+    let detail = fields.next().ok()??;
+    // Field 2 holds ErrorFlavor.ERROR (1) or a nested ErrorArchive
+    // containing only the error type code (field 1, value 5).
+    if !matches!((kind, detail.raw()), (1, [0x10, 1]) | (2, [0x12, 2, 8, 5]))
+        || fields.next().ok()?.is_some()
+    {
+        return None;
+    }
+    Some(At::new(row, column))
 }
 
 fn validate_selected_cell_dependencies(
@@ -3635,6 +3747,7 @@ fn resolve_dependencies(
     let mut haunted_owner_matches = 0usize;
     let mut active_spill_owner = false;
     let mut selected_formula_owner = None;
+    let mut error_hosts = Vec::new();
     for &reference in &stage.formula_owners {
         let id = checked_reference(reference, path)?;
         identities.claim(id, Role::FormulaOwner, false, budget, path)?;
@@ -3752,6 +3865,12 @@ fn resolve_dependencies(
                 budget,
                 path,
             )?;
+            if let Some(errors) = owner_snapshot
+                .cell_errors()
+                .filter(|bytes| !bytes.is_empty())
+            {
+                error_hosts = selected_error_hosts(errors, positions, budget, path)?;
+            }
         }
         validate_formula_owner_reference(
             source,
@@ -3909,6 +4028,7 @@ fn resolve_dependencies(
         engine_sidecars,
         formula_owners: owner_routes,
         selected_formula_owner,
+        error_hosts,
         inert_marker_tiles,
         cell_record_tiles: cell_routes,
         range_precedent_tiles: range_routes,
@@ -5576,6 +5696,41 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn native_error_coordinates_require_both_lists_and_an_unmodified_host() {
+        let path = Path::Table { sheet: 0, table: 0 };
+        let simple = [10, 8, 10, 4, 16, 1, 24, 6, 16, 1];
+        let enhanced = [18, 10, 10, 4, 16, 1, 24, 6, 18, 2, 8, 5];
+        let payload = [simple.as_slice(), enhanced.as_slice()].concat();
+        let changed = [At::new(1, 1)];
+        let host = At::new(6, 1);
+        let check = |bytes: &[u8], positions: &[At]| {
+            selected_error_hosts(bytes, positions, &mut test_resolution_budget(path), path)
+        };
+        assert_eq!(check(&payload, &changed), Ok(vec![host]));
+        assert!(check(&payload, &[]).is_err());
+        assert!(check(&payload, &[host]).is_err());
+        assert!(check(&simple, &changed).is_err());
+        assert!(check(&enhanced, &changed).is_err());
+        let duplicate = [simple.as_slice(), &payload, enhanced.as_slice()].concat();
+        assert!(check(&duplicate, &changed).is_err());
+        for (offset, replacement) in [(0, 26), (7, 7), (9, 2), (16, 8), (21, 6)] {
+            let mut bytes = payload.clone();
+            bytes[offset] = replacement;
+            assert!(check(&bytes, &changed).is_err());
+        }
+        let mut limits = test_resolution_budget(path);
+        limits.maximum_retained_elements = 0;
+        assert!(matches!(
+            selected_error_hosts(&payload, &changed, &mut limits, path),
+            Err(Error::Limit {
+                kind: LimitKind::RetainedElements,
+                ..
+            })
+        ));
+        assert_eq!(limits.allocation_events, 0);
+    }
 
     #[test]
     fn native_basic_body_admits_and_header_name_coordinate_refuses() {
