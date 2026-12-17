@@ -1104,3 +1104,26 @@ fn strict_workbook_accepts_empty_x14_marker_without_changing_the_extension() {
         );
     }
 }
+
+#[test]
+fn optional_layout_cannot_exhaust_a_previously_replayable_snapshot() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let source = alternating_fonts(&blank, 8000);
+    let original = source.dump().unwrap();
+    let commands = source
+        .set(
+            "/sheet[1]",
+            Props::new().with(Key::wire("gridlines"), false),
+        )
+        .unwrap()
+        .dump()
+        .unwrap();
+    assert!(
+        commands
+            .warnings()
+            .iter()
+            .any(|w| w.to_string().contains("snapshot"))
+    );
+    assert_eq!(commands.items(), original.items());
+    blank.batch(commands.items(), BatchMode::Atomic).unwrap();
+}
