@@ -642,6 +642,7 @@ fn write_workbook(
     let mut styled = Vec::new();
     let mut string_runs = CellTextFormats::new();
     let mut run_fonts = HashMap::new();
+    let mut newest_run = None;
     let mut encoded_runs = HashMap::new();
     let mut streams = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
@@ -796,9 +797,17 @@ fn write_workbook(
                 row,
                 column,
             };
-            let (format, loss) = encoded_runs.entry(index).or_insert_with(|| {
-                text_format(workbook, objects, &mut builder, &mut run_fonts, index)
-            });
+            // New strings normally arrive in index order. Keep the newest
+            // format for adjacent repeats, and grow the map only for older
+            // indices that occur again or arrive out of order.
+            let mut encode = || text_format(workbook, objects, &mut builder, &mut run_fonts, index);
+            if newest_run.as_ref().is_none_or(|(id, _)| index > *id) {
+                newest_run = Some((index, encode()));
+            }
+            let (format, loss) = match &newest_run {
+                Some((id, cached)) if index == *id => cached,
+                _ => encoded_runs.entry(index).or_insert_with(encode),
+            };
             if let Some(reason) = loss {
                 recorder.degraded(Category::CharacterFormatting, location, reason.clone())?;
             }
@@ -1037,6 +1046,7 @@ fn write_workbook(
             Reason::NotYetSupported,
         )?;
     }
+    drop(newest_run);
     drop(encoded_runs);
     drop(run_fonts);
     builder

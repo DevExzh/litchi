@@ -903,6 +903,20 @@ fn inline_and_shared_guides_keep_base_formatting_and_cell_visibility() {
         r#"<c r="B1" t="s"><v>1</v></c>"#,
         &format!(r#"<c r="B1" t="inlineStr" ph="1"><is>{item}</is></c>"#),
     );
+    // Revisit the first shared string after the inline string. Each reuse
+    // has its own visibility flag, including after the format is cached.
+    let source = replace_xlsx_xml(
+        &source,
+        "/xl/worksheets/sheet1.xml",
+        r#"<c r="A2" t="s"><v>2</v></c>"#,
+        r#"<c r="A2" t="s" ph="1"><v>0</v></c>"#,
+    );
+    let source = replace_xlsx_xml(
+        &source,
+        "/xl/worksheets/sheet1.xml",
+        r#"<c r="A3" t="s"><v>3</v></c>"#,
+        r#"<c r="A3" t="s"><v>0</v></c>"#,
+    );
     let xml = litchi_xlsx::Package::from_bytes(&source).unwrap();
     let cells = xml.workbook().sheet(0usize).unwrap().unwrap();
     let readings = cells.readings().unwrap();
@@ -926,6 +940,11 @@ fn inline_and_shared_guides_keep_base_formatting_and_cell_visibility() {
     let b = sheet.get_cell(0, 1).unwrap();
     assert!(!a.show_phonetic() && b.show_phonetic());
     assert_eq!(a.shared_string_index(), b.shared_string_index());
+    for (row, visible) in [(1, true), (2, false)] {
+        let repeated = sheet.get_cell(row, 0).unwrap();
+        assert_eq!(repeated.shared_string_index(), a.shared_string_index());
+        assert_eq!(repeated.show_phonetic(), visible);
+    }
     let text = &workbook.shared_strings()[a.shared_string_index().unwrap()];
     assert_eq!(text.text, "🎼音");
     assert_eq!(text.runs[0].character_index, 2);
