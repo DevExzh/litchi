@@ -1096,6 +1096,12 @@ impl Edit {
     /// these replacements preserves surrounding XML and refuses fields
     /// or multiple text runs that cannot be replaced unambiguously.
     ///
+    /// Replacement refuses documents that use character references in
+    /// namespace declarations for ODF paragraphs, lists, tables, note
+    /// citations or the text body. This check includes elements inside
+    /// excluded subtrees and elements scheduled for removal. Use literal
+    /// namespace URIs, for example `text` instead of `t&#x65;xt` in the URI.
+    ///
     /// Mixed transactions can rebuild the body from the paragraph model.
     /// Markup outside that model, including hyperlinks, can be lost. Use
     /// a replacement-only transaction when surrounding XML must be preserved.
