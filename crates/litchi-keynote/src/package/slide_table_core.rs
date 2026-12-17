@@ -7193,11 +7193,11 @@ fn ensure_unique_table_owner(
 }
 
 #[derive(Clone, Copy)]
-struct MetadataTarget<'a> {
-    identifier: u64,
-    component_name: &'a str,
-    requires_uuid: bool,
-    storage: bool,
+pub(super) struct MetadataTarget<'a> {
+    pub(super) identifier: u64,
+    pub(super) component_name: &'a str,
+    pub(super) requires_uuid: bool,
+    pub(super) storage: bool,
 }
 
 fn validate_package_metadata(
@@ -7362,43 +7362,7 @@ fn validate_package_metadata(
     )
     .map_err(|_| Error::Codec)?;
     budget.metadata_report(inspection.report())?;
-    let storage_targets = selected_targets
-        .iter()
-        .filter(|target| target.storage)
-        .count();
-    let bound_storage_targets = selected_targets
-        .iter()
-        .filter(|target| {
-            target.storage && visitor.object_components.contains_key(&target.identifier)
-        })
-        .count();
-    let partial_storage_authority =
-        bound_storage_targets != 0 && bound_storage_targets != storage_targets;
-    let incomplete_data_reference = match visitor.owner_run {
-        OwnerRunState::Idle => false,
-        OwnerRunState::Expecting { .. } => true,
-    };
-    if visitor.unknown
-        || visitor
-            .external_component_identifiers
-            .iter()
-            .any(|id| !visitor.component_identifiers.contains(id))
-        || visitor
-            .external_object_identifiers
-            .iter()
-            .any(|id| !physical_identifiers.contains(id))
-        || inspection.last_object_identifier() < physical_maximum
-        || visitor.authority_invalid
-        || visitor.duplicate_uuid
-        || visitor.duplicate_component
-        || visitor.selected_mismatch
-        || partial_storage_authority
-        || incomplete_data_reference
-        || visitor.seen_data_owners.len() != physical_data_references.len()
-        || selected_targets.iter().any(|target| {
-            target.requires_uuid && !visitor.object_components.contains_key(&target.identifier)
-        })
-    {
+    if visitor.has_invalid_bindings(inspection.last_object_identifier(), physical_maximum) {
         return Err(Error::UnsupportedDependency);
     }
     Ok(())
@@ -7442,7 +7406,7 @@ enum OwnerRunState {
     },
 }
 
-struct StrictPackageMetadataVisitor<'a> {
+pub(super) struct StrictPackageMetadataVisitor<'a> {
     physical_identifiers: &'a HashSet<u64>,
     physical_data_references: &'a HashMap<(u64, u64), usize>,
     selected_targets: &'a [MetadataTarget<'a>],
@@ -7463,7 +7427,56 @@ struct StrictPackageMetadataVisitor<'a> {
 }
 
 impl<'a> StrictPackageMetadataVisitor<'a> {
-    fn new(
+    pub(super) fn has_unknown_fields(&self) -> bool {
+        self.unknown
+    }
+
+    pub(super) fn has_invalid_bindings(
+        &self,
+        last_object_identifier: u64,
+        physical_maximum: u64,
+    ) -> bool {
+        let storage_targets = self
+            .selected_targets
+            .iter()
+            .filter(|target| target.storage)
+            .count();
+        let bound_storage_targets = self
+            .selected_targets
+            .iter()
+            .filter(|target| {
+                target.storage && self.object_components.contains_key(&target.identifier)
+            })
+            .count();
+        let partial_storage_authority =
+            bound_storage_targets != 0 && bound_storage_targets != storage_targets;
+        let incomplete_data_reference = match self.owner_run {
+            OwnerRunState::Idle => false,
+            OwnerRunState::Expecting { .. } => true,
+        };
+        self.unknown
+            || self
+                .external_component_identifiers
+                .iter()
+                .any(|id| !self.component_identifiers.contains(id))
+            || self
+                .external_object_identifiers
+                .iter()
+                .any(|id| !self.physical_identifiers.contains(id))
+            || last_object_identifier < physical_maximum
+            || self.authority_invalid
+            || self.duplicate_uuid
+            || self.duplicate_component
+            || self.selected_mismatch
+            || partial_storage_authority
+            || incomplete_data_reference
+            || self.seen_data_owners.len() != self.physical_data_references.len()
+            || self.selected_targets.iter().any(|target| {
+                target.requires_uuid && !self.object_components.contains_key(&target.identifier)
+            })
+    }
+
+    pub(super) fn new(
         physical_identifiers: &'a HashSet<u64>,
         physical_data_references: &'a HashMap<(u64, u64), usize>,
         selected_targets: &'a [MetadataTarget<'a>],
