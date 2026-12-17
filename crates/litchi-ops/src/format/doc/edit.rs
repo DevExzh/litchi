@@ -70,6 +70,8 @@ impl Format {
         match self {
             // Dumps distinguish explicit false from an absent toggle.
             // Ordinary setters compare the effective boolean instead.
+            Self::Effect(effect, value) if replay => effect.value(run.properties()) == Some(*value),
+            Self::Highlight(value) if replay => run.properties().highlight == Some(*value),
             Self::Effect(effect, value) => {
                 effect.value(run.properties()).unwrap_or(false) == *value
             },
@@ -121,7 +123,9 @@ impl Format {
         replay: bool,
     ) -> Result<()> {
         let mut set_value = |value| {
-            if replay {
+            if self.is_effect() && replay {
+                edit.stage_explicit_run_effect(target, value)
+            } else if replay || self.is_effect() {
                 edit.stage_character_value(target, value)
             } else {
                 edit.set_character_value(target, value)
@@ -139,12 +143,8 @@ impl Format {
                 CharacterProperty::Underline,
                 *value == UnderlineStyle::Single,
             ),
-            Self::Effect(effect, enabled) => {
-                edit.stage_character_value(target, CharacterValue::Effect(*effect, *enabled))
-            },
-            Self::Highlight(color) => {
-                edit.stage_character_value(target, CharacterValue::Highlight(*color))
-            },
+            Self::Effect(effect, enabled) => set_value(CharacterValue::Effect(*effect, *enabled)),
+            Self::Highlight(color) => set_value(CharacterValue::Highlight(*color)),
             Self::Size(value) => set_value(CharacterValue::Size(*value)),
             Self::Color(value) => set_value(CharacterValue::Color(*value)),
             // Older v2 batches use the builder's three modifiers. A slot
@@ -242,6 +242,15 @@ impl Assignment {
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Doc));
             }
+        }
+        if assignment.formats.iter().any(Format::is_effect) {
+            if assignment.text.is_some() {
+                return Err(effect_target_error());
+            }
+            // Turn off an incompatible effect before enabling another.
+            assignment
+                .formats
+                .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
         }
         Ok(assignment)
     }
@@ -599,7 +608,7 @@ impl AppendedRun {
                 matches!(
                     key.as_str(),
                     "bold" | "italic" | "size" | "underline" | "color" | "font"
-                )
+                ) || (replay && super::run_effect_key(key.as_str()))
             })
         {
             return None;
@@ -628,7 +637,11 @@ impl AppendedRun {
         let target = &targets[0];
         let mut count = 0;
         for format in &self.formats {
-            if !target.holds(format, replay) {
+            if format.is_effect() {
+                let before = edit.changes()?.len();
+                format.stage(edit, target.effect_target(doc)?, replay)?;
+                count += usize::from(edit.changes()?.len() != before);
+            } else if !target.holds(format, replay) {
                 format.stage(edit, target.leaf(), replay)?;
                 count += 1;
             }
@@ -908,7 +921,7 @@ impl Target {
 
     /// Rebuilding CHPX may merge adjacent equal runs. Verify the original
     /// absolute CP interval instead of looking up a possibly new run ordinal.
-    fn verify_effects(&self, doc: &Doc, formats: &[Format]) -> Result<()> {
+    fn verify_effects(&self, doc: &Doc, formats: &[Format], replay: bool) -> Result<()> {
         let Self::Run { paragraph, run, .. } = self else {
             return Err(effect_target_error());
         };
@@ -925,7 +938,12 @@ impl Target {
                 return Err(effect_target_error());
             }
             for format in formats {
-                if !format.matches_saved(doc.reader()?, &actual)? {
+                let matches = if format.is_effect() {
+                    format.holds(&actual, None, replay)
+                } else {
+                    format.matches_saved(doc.reader()?, &actual)?
+                };
+                if !matches {
                     return Err(effect_target_error());
                 }
             }
@@ -1189,15 +1207,6 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             }
             let effects = assignment.formats.iter().any(Format::is_effect);
-            if effects {
-                if assignment.text.is_some() {
-                    return Err(effect_target_error());
-                }
-                // Turn off an incompatible effect before enabling another.
-                assignment
-                    .formats
-                    .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
-            }
             let paragraph_style = assignment.resolve_styles(self)?;
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
             let mut targets = resolve_targets(
@@ -1336,7 +1345,7 @@ impl Doc {
             let candidate = self.publish(edit, operations, limits)?;
             if effects {
                 for target in &targets {
-                    target.verify_effects(&candidate.after, &assignment.formats)?;
+                    target.verify_effects(&candidate.after, &assignment.formats, replay)?;
                 }
             }
             if let Some(style) = mixed_style {

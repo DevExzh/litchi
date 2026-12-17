@@ -884,7 +884,19 @@ fn group_doc_settings(
                 let (_, targets) = characters
                     .entry(signature)
                     .or_insert_with(|| (props.clone(), Vec::new()));
-                targets.push((index, paragraph.trim_start_matches("/body/").to_owned()));
+                let step = paragraph.trim_start_matches("/body/").to_owned();
+                // These effects are writable only on a run. Address the
+                // reconstructed run in every alternative of the selector.
+                #[cfg(feature = "doc")]
+                let step = if props
+                    .iter()
+                    .any(|(key, _)| crate::format::doc::run_effect_key(key.as_str()))
+                {
+                    format!("{step} > r[1]")
+                } else {
+                    step
+                };
+                targets.push((index, step));
             }
             continue;
         }
@@ -1217,6 +1229,10 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
     // split it across several runs. Preserve the loss warning above.
     let groupable = !content.chars().any(|ch| ch.is_control() && ch != '\t')
         && props.iter().all(|(key, _)| {
+            #[cfg(feature = "doc")]
+            if crate::format::doc::run_effect_key(key.as_str()) {
+                return true;
+            }
             matches!(
                 key.as_str(),
                 "bold" | "italic" | "underline" | "size" | "color" | "font"

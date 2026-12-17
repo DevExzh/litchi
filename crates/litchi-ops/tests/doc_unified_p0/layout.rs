@@ -1456,3 +1456,71 @@ fn malformed_doc_font_lists_are_atomic_and_confined_to_blank_replay() {
     );
     assert_eq!(blank.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn replay_keeps_explicit_off_run_effects_and_groups_overrides() {
+    for count in [2, 340, 500] {
+        let mut writer = Builder::new();
+        for i in 0..count {
+            writer
+                .add_paragraph_with_format(
+                    &format!("P{i}"),
+                    CharacterFormatting {
+                        bold: Some(true),
+                        strike: Some(true),
+                        ..Default::default()
+                    },
+                    ParagraphFormatting {
+                        alignment: Some(1),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let file = built(writer);
+        let dump = file.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        if count == 340 {
+            assert!(dump.items().len() <= 348);
+        }
+        let blank = create(litchi_core::FileFormat::Doc).unwrap();
+        let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let back = reopen(commit.file());
+        assert_eq!(
+            prop(&back, &format!("/body/p[{count}]/r[1]"), "strike").as_deref(),
+            Some("true")
+        );
+        assert_eq!(back.dump().unwrap().items(), dump.items());
+    }
+
+    let mut writer = Builder::new();
+    writer.add_paragraph("body").unwrap();
+    let file = built(writer);
+    let path = "/body/p[1]/r[1]";
+    for key in [
+        "caps",
+        "smallcaps",
+        "strike",
+        "dstrike",
+        "vanish",
+        "outline",
+        "shadow",
+        "emboss",
+        "imprint",
+        "highlight",
+    ] {
+        let (on, off) = if key == "highlight" {
+            ("yellow", "none")
+        } else {
+            ("true", "false")
+        };
+        let enabled = file.set(path, props! {Key::wire(key) => on}).unwrap();
+        let cleared = enabled.set(path, props! {Key::wire(key) => off}).unwrap();
+        let back = strict_doc_roundtrip(&cleared);
+        assert_eq!(prop(&back, path, key).as_deref(), Some(off), "{key}");
+        assert_eq!(
+            back.dump().unwrap().items(),
+            cleared.dump().unwrap().items()
+        );
+    }
+}
