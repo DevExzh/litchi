@@ -507,7 +507,7 @@ fn push_t(xml: &mut String, text: &str) {
     } else {
         xml.push_str("<t>");
     }
-    xml.push_str(&escape(text));
+    opc::push_cell_text(xml, text);
     xml.push_str("</t>");
 }
 
@@ -1407,7 +1407,9 @@ fn cell_xml<'a>(
         Value::Text(index) => {
             let text = text_of(workbook, *index);
             if formula.is_some() {
-                let _ = write!(xml, "<v>{}</v>", escape(&text.text));
+                xml.push_str("<v>");
+                opc::push_cell_text(xml, &text.text);
+                xml.push_str("</v>");
             } else {
                 let _ = write!(xml, "<v>{}</v>", strings.add(*index, text));
             }

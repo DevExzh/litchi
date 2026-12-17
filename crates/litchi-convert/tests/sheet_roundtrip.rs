@@ -26,6 +26,69 @@ fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 #[test]
+fn binary_returns_to_xml_keep_literal_cell_and_cached_formula_escapes() {
+    use litchi_xlsx::{Cell, Value};
+
+    let input = replace_xlsx_xml(
+        include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx"),
+        "/xl/worksheets/sheet1.xml",
+        "</x:row>",
+        concat!(
+            r#"<x:c r="B1" t="inlineStr"><x:is><x:t>z_x005F_x0041_w</x:t></x:is></x:c>"#,
+            r#"<x:c r="C1" t="inlineStr"><x:is><x:r><x:rPr><x:b/></x:rPr><x:t>_x005F_x000D_</x:t></x:r>"#,
+            r#"<x:r><x:t>&amp;_x000D_😀</x:t></x:r></x:is></x:c>"#,
+            r#"<x:c r="D1" t="str"><x:f>B1</x:f><x:v>z_x005F_x0041_w</x:v></x:c>"#,
+            r#"<x:c r="E1" t="inlineStr"><x:is><x:t>_x005F_x0041_x000B_</x:t></x:is></x:c>"#,
+            r#"<x:c r="F1" t="str"><x:f>"_x005F_"</x:f><x:v>_x005F_x005F_</x:v></x:c>"#,
+            "</x:row>",
+        ),
+    );
+    let check = |bytes: &[u8]| {
+        let document = litchi_xlsx::Package::from_bytes(bytes).unwrap();
+        let sheet = document.workbook().sheet(0usize).unwrap().unwrap();
+        let mut strings = Vec::new();
+        for address in ["B1", "C1", "D1", "E1", "F1"] {
+            let value = match sheet.cell(address).unwrap().stored().unwrap() {
+                Cell::Value(value) if matches!(address, "B1" | "C1" | "E1") => value,
+                Cell::Formula(formula) if matches!(address, "D1" | "F1") => {
+                    assert_eq!(
+                        formula.text(),
+                        if address == "D1" {
+                            "B1"
+                        } else {
+                            r#""_x005F_""#
+                        }
+                    );
+                    formula.cached().unwrap().value()
+                },
+                other => panic!("unexpected {address} cell: {other:?}"),
+            };
+            let Value::Text(text) = value else {
+                panic!("expected text in {address}");
+            };
+            strings.push(text.as_str());
+        }
+        assert_eq!(
+            strings,
+            [
+                "z_x0041_w",
+                "_x000D_&\r😀",
+                "z_x0041_w",
+                "_x0041\u{b}",
+                "_x005F_"
+            ]
+        );
+    };
+    check(&input);
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let binary = convert(&input, target, &strict).unwrap();
+        let xml = convert(&binary.output, FileFormat::Xlsx, &strict).unwrap();
+        check(&xml.output);
+    }
+}
+
+#[test]
 fn unresolved_shared_formulas_report_the_follower_without_discarding_the_master() {
     use litchi_convert::Location;
 

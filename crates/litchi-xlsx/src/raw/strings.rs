@@ -1212,22 +1212,31 @@ fn decode_spreadsheet_text_with(
     Ok((decoded, replaced))
 }
 
+/// A literal `_xHHHH` may already end in an underscore, or gain one when
+/// the next character is encoded as a SpreadsheetML escape.
+pub(crate) fn needs_underscore_escape(tail: &str) -> bool {
+    let Some((digits, rest)) = tail.strip_prefix("_x").and_then(|s| s.split_at_checked(4)) else {
+        return false;
+    };
+    digits.bytes().all(|b| b.is_ascii_hexdigit())
+        && rest.starts_with(|c| c == '_' || needs_spreadsheet_escape(c))
+}
+
+fn needs_spreadsheet_escape(c: char) -> bool {
+    matches!(c, '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
+}
+
 /// Encode XML-illegal controls and carriage returns (which XML otherwise
 /// normalizes to LF). Protect literal `_xHHHH_` sequences from
 /// `SpreadsheetML`'s second decoding layer.
 pub(crate) fn encode_spreadsheet_text(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for (at, character) in value.char_indices() {
-        if character == '_'
-            && value
-                .as_bytes()
-                .get(at..at.saturating_add(7))
-                .is_some_and(|bytes| spreadsheet_escape_at(bytes, 0).is_some())
-        {
+        if character == '_' && needs_underscore_escape(&value[at..]) {
             encoded.push_str("_x005F_");
             continue;
         }
-        if matches!(character, '\u{9}' | '\u{A}') || character >= '\u{20}' {
+        if !needs_spreadsheet_escape(character) {
             encoded.push(character);
             continue;
         }
@@ -1741,6 +1750,31 @@ mod tests {
             decode_spreadsheet_text(&encoded).expect("decode encoded text"),
             original
         );
+    }
+
+    #[test]
+    fn encoded_controls_cannot_complete_a_literal_escape() {
+        use crate::source_attributes::{escaped_xstring, escaped_xstring_len, try_escaped_xstring};
+
+        for original in [
+            "_x0041\u{b}",
+            "_x0041\r",
+            "_xD800\u{fffe}",
+            "_x0000\u{ffff}",
+            "_x0041_x005F_",
+            "_x00😀_\t&<_x004A\n",
+        ] {
+            let encoded = encode_spreadsheet_text(original);
+            assert!(!encoded.contains(['\u{b}', '\r', '\u{fffe}', '\u{ffff}']));
+            assert_eq!(decode_spreadsheet_text(&encoded).unwrap(), original);
+
+            let attribute = try_escaped_xstring(original).unwrap();
+            assert_eq!(attribute.len(), escaped_xstring_len(original).unwrap());
+            assert_eq!(attribute, escaped_xstring(original));
+            let xml = std::str::from_utf8(&attribute).unwrap();
+            let unescaped = quick_xml::escape::unescape(xml).unwrap();
+            assert_eq!(decode_spreadsheet_text(&unescaped).unwrap(), original);
+        }
     }
 
     fn scalar_decode_spreadsheet_text(value: &str) -> Result<String> {
