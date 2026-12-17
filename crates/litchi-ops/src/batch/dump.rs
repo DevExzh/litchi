@@ -1432,14 +1432,14 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     let path = format!("/sheet[{sheet}]/{}", last_step(cell));
     let mut kind = None;
     let mut formula = None;
-    let format = cell.view().format()?;
+    let mut format = cell.view().format()?;
     #[cfg(feature = "xls")]
     let mut builtin = if separate {
-        crate::format::xls::builtin_format(&format)
+        crate::format::xls::builtin_format(&mut format)
     } else {
         None
     };
-    for prop in format {
+    for prop in &mut format {
         match prop.key() {
             "type" => kind = Some(prop.to_string()),
             "formula" => formula = Some(prop.to_string()),

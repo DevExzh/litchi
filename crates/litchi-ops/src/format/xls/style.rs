@@ -280,7 +280,7 @@ pub(crate) fn default_palette_color(color: Color) -> bool {
 
 /// The format ID is raw metadata, hidden from ordinary property iteration.
 /// A dump can still use it to recover the display code for a built-in XF.
-pub(crate) fn builtin_format(format: &crate::node::Format<'_>) -> Option<&'static str> {
+pub(crate) fn builtin_format(format: &mut crate::node::Format<'_>) -> Option<&'static str> {
     let index = super::spec::CELL_PROPS
         .iter()
         .position(|p| p.name == "numFmtId")?;
