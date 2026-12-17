@@ -1454,6 +1454,24 @@ pub(super) fn rooted_tables(
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
     let mut seen_models = HashSet::new();
+    let slots = routes.len();
+    budget.allocations(slots.checked_mul(2).ok_or(Error::InvalidSource)?)?;
+    budget.retained(
+        slots
+            .checked_mul(size_of::<RootedTableName>() + size_of::<u64>())
+            .ok_or(Error::InvalidSource)?,
+    )?;
+    names
+        .try_reserve_exact(routes.len())
+        .map_err(|_| Error::Allocation(routes.len()))?;
+    seen_table_info
+        .try_reserve(routes.len())
+        .map_err(|_| Error::Allocation(routes.len()))?;
+    if read_cells {
+        seen_models
+            .try_reserve(routes.len())
+            .map_err(|_| Error::Allocation(routes.len()))?;
+    }
     for &(parent, table_info_identifier) in routes {
         let info_location = locate_object(package, table_info_identifier)?;
         let info_object = object_at(package, &info_location)?;
@@ -1515,16 +1533,9 @@ pub(super) fn rooted_tables(
             table_model_discovery_codec::decode_table_model_with_report(model_payload, options)
                 .map_err(model_failure)?;
         budget.codec_report(report)?;
-        budget.allocations(1)?;
-        budget.retained(size_of::<u64>())?;
-        seen_table_info
-            .try_reserve(1)
-            .map_err(|_| Error::Allocation(1))?;
         if !seen_table_info.insert(table_info_identifier) {
             return Err(Error::UnsupportedDependency);
         }
-        budget.allocations(1)?;
-        budget.retained(size_of::<RootedTableName>())?;
         let name = model.table_name();
         budget.allocations(1)?;
         budget.retained(name.len())?;
@@ -1534,7 +1545,6 @@ pub(super) fn rooted_tables(
             .try_reserve_exact(name.len())
             .map_err(|_| Error::Allocation(name.len()))?;
         owned_name.push_str(name);
-        names.try_reserve(1).map_err(|_| Error::Allocation(1))?;
         names.push(RootedTableName {
             table_info_identifier,
             model: (!empty).then_some((model_identifier, model_message_index)),

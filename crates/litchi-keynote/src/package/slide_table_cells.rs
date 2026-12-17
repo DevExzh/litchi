@@ -1916,6 +1916,11 @@ fn render_tables<'a>(
         .collect();
     let mut names = Some(FormulaNameResolver::from_catalog(package, budget, rooted)?);
     let mut tables = HashMap::new();
+    tables
+        .try_reserve(routes.len())
+        .map_err(|_| Error::Allocation {
+            amount: routes.len(),
+        })?;
     let mut remaining = package.semantic_limits().max_text_bytes();
     let mut cells = 0usize;
     for (id, model) in routes {
