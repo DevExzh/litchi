@@ -2846,10 +2846,11 @@ impl Edit {
         if has_structural_content(&span.text) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
-        if matches!(
+        let effect = matches!(
             property,
             CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight
-        ) {
+        );
+        if effect {
             if self.check_run_effect(&span, property, &fragment)? {
                 return Ok(());
             }
@@ -2862,7 +2863,13 @@ impl Edit {
             .map_err(Error::Invalid)?
             .ok_or(Error::Refused(Refusal::FormattingDependency))?;
         if before == fragment {
-            return Ok(());
+            // An equal effective effect returned above. An identical
+            // modifier masked by a later style switch is insufficient.
+            return if effect {
+                Err(Error::Refused(Refusal::FormattingDependency))
+            } else {
+                Ok(())
+            };
         }
         self.ensure_operation_capacity()?;
         if defer_pages {
