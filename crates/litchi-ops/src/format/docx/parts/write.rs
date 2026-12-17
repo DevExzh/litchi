@@ -263,9 +263,8 @@ fn set_indentation(paragraph: &mut direct::Paragraph, key: LevelKey, value: Opti
 }
 
 impl Docx {
-    /// A direct text write needs an owning package anyway. Read the
-    /// visible catalog there so navigation and the guarded physical splice
-    /// share a single inflation of the notes part.
+    /// Resolve the position on the current owner before materializing
+    /// the write package. A missing note needs only the catalog.
     pub(in super::super) fn set_note_at(
         &self,
         kind: NoteKind,
@@ -273,6 +272,10 @@ impl Docx {
         props: &Props<'_>,
         budget: usize,
     ) -> Result<Self> {
+        let id = super::notes(self, kind)?
+            .get(index.get())
+            .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?
+            .id();
         let editor = self.edit_for_write_with_snapshot_budget(budget)?;
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
         let WorkEdit::Eager(eager) = &mut edit else {
@@ -282,16 +285,7 @@ impl Docx {
             let text = stage(&assignment, Operation::Set, |_, value| {
                 Ok(text_of(value).unwrap_or_default())
             })?;
-            eager
-                .set_note_text_at(kind, index, &text)
-                .map_err(|failure| {
-                    let result = Error::from(failure);
-                    if result.code() == Code::NotFound {
-                        error(Code::PathNotFound, "the note is gone")
-                    } else {
-                        result
-                    }
-                })?;
+            eager.set_note_text(kind, id, &text).map_err(Error::from)?;
         }
         edit.commit_file(self)
     }
