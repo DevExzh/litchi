@@ -163,11 +163,17 @@ impl Styles {
             style: p
                 .paragraph_style
                 .and_then(|id| self.paragraphs.get(&id).copied()),
-            shading: p.shading.background_color.map(|id| Shading {
-                fill: rgb(raw, id),
-                color: None,
-                pattern: ShadingPattern(0),
-            }),
+            // Without a colour table, cbpat0 is the implicit background.
+            // A populated table can instead define an actual colour at zero.
+            shading: p
+                .shading
+                .background_color
+                .filter(|&id| id != 0 || !raw.color_table().colors().is_empty())
+                .map(|id| Shading {
+                    fill: rgb(raw, id),
+                    color: None,
+                    pattern: ShadingPattern(0),
+                }),
             alignment: Some(match p.alignment {
                 r::Alignment::Left => Alignment::Left,
                 r::Alignment::Right => Alignment::Right,

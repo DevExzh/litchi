@@ -281,3 +281,18 @@ fn off_palette_highlight_cannot_replace_an_explicit_background() {
                 && matches!(&f.reason, Reason::UnmappedSourceItem{name} if name=="RTF highlight1"))
     );
 }
+
+#[test]
+fn implicit_rtf_background_does_not_introduce_a_formatting_loss() {
+    let input = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/fdo47764.rtf"
+    );
+    let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    assert!(result.report.is_lossless(), "{:?}", result.report);
+    let output = litchi_docx::Package::from_bytes(&result.output).unwrap();
+    let (model, _) = litchi_docx::compose::read(&output).unwrap();
+    let litchi_docx::compose::Block::Paragraph(p) = &model.body[0] else {
+        panic!("expected a paragraph")
+    };
+    assert_eq!(p.props.shading, None);
+}
