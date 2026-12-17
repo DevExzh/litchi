@@ -1174,7 +1174,7 @@ fn default_archive_info_bounds_are_safe(message_infos: &[MessageInfo]) -> bool {
     outside == 0
 }
 
-// Bound lookahead by one small allocation. Dense components often have
+// Bound lookahead by one allocation. Dense components often have
 // hundreds of consecutive objects with one short message header. Count
 // their frames without walking payloads or retaining any metadata. This
 // is only a capacity hint. Admission always runs on every original byte.
@@ -4683,7 +4683,10 @@ impl Archive {
                         .min(remaining.len().saturating_add(1))
                         .min(available);
                     if objects.is_empty() && selected_identifier.is_none() {
-                        let bound = (64 * 1024 / size_of::<ArchiveObject>()).min(available - 1);
+                        // A run of short frames can span several thousand
+                        // objects. Reserve their actual slot count once, up
+                        // to one MiB of metadata, before retaining messages.
+                        let bound = (1024 * 1024 / size_of::<ArchiveObject>()).min(available - 1);
                         growth = growth.max(short_frames(remaining, bound) + 1);
                     }
                     objects
