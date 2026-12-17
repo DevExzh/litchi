@@ -114,15 +114,6 @@ fn pptx_slide(slide: crate::format::pptx::Slide) -> Slide {
     })
 }
 
-#[cfg(feature = "keynote")]
-fn keynote_slide_text(
-    package: &litchi_keynote::Package,
-    slide: &litchi_keynote::Slide,
-) -> Result<String> {
-    crate::format::iwork::plain::slide_text(package, slide)
-        .map_err(|error| error.with_format(FileFormat::Keynote))
-}
-
 #[cfg(feature = "ppt")]
 fn ppt_slide(slide: &litchi_ppt::Slide<'_>) -> Result<Slide> {
     Ok(Slide::Ppt(PptSlide {
@@ -265,7 +256,7 @@ impl<'a> PresentationView<'a> {
 
     /// Plain text for each slide in presentation order, including empty slides.
     /// Keynote text includes body tables at their positions and speaker notes
-    /// after the body. Resolving table cells requires the open presentation.
+    /// after the body.
     ///
     /// # Errors
     ///
@@ -278,10 +269,10 @@ impl<'a> PresentationView<'a> {
             reason = "the Keynote-only feature set has one presentation variant"
         )]
         if let Inner::Keynote { package, .. } = self.0 {
-            return keynote_slides(package)?
+            return Ok(keynote_slides(package)?
                 .iter()
-                .map(|slide| keynote_slide_text(package, slide))
-                .collect();
+                .map(litchi_keynote::Slide::plain_text)
+                .collect());
         }
         Ok(self.slides()?.into_iter().map(Slide::into_text).collect())
     }
@@ -352,8 +343,7 @@ impl<'a> PresentationView<'a> {
         if let Inner::Keynote { package, .. } = self.0 {
             let mut writer = SequentialTextWriter::new(output, options);
             for slide in keynote_slides(package).map_err(|error| writer.document_error(error))? {
-                let text = keynote_slide_text(package, slide)
-                    .map_err(|error| writer.document_error(error))?;
+                let text = slide.plain_text();
                 writer.write_object(TextObjectKind::Slide, &text)?;
             }
             return Ok(writer.finish());

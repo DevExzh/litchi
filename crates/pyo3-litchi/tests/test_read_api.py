@@ -439,7 +439,7 @@ class KeynoteReadTests(unittest.TestCase):
     def test_slide_text_includes_table_cells_in_place(self) -> None:
         presentation = L.Presentation.open(fixture(self.TABLE))
         self.assertEqual(presentation.slide_count(), 1)
-        expected = self.TEXT + "\nBuffa discovery\nCafé 北京\t12.5\tTRUE\t13.5"
+        expected = self.TEXT + "\nBuffa discovery\n\nCafé 北京\t12.5\tTRUE\t13.5"
         self.assertEqual(slide_texts(presentation), [expected])
         self.assertEqual(presentation.text(), expected)
 

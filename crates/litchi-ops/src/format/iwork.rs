@@ -66,7 +66,7 @@ mod error;
 mod nav;
 mod node;
 mod part;
-#[cfg(any(feature = "pages", feature = "keynote"))]
+#[cfg(feature = "pages")]
 pub(crate) mod plain;
 mod tree;
 pub(crate) mod views;
@@ -656,7 +656,9 @@ impl Iwork {
             #[cfg(feature = "pages")]
             Owner::Pages(package) => plain::pages(package),
             #[cfg(feature = "keynote")]
-            Owner::Keynote(package) => plain::keynote(package),
+            Owner::Keynote(package) => package
+                .text()
+                .map_err(|error| Error::from(LeafError::Keynote(error))),
             #[cfg(feature = "numbers")]
             Owner::Numbers(package) => package
                 .workbook_ref()

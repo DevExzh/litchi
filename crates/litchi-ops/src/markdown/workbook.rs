@@ -375,8 +375,8 @@ impl Grid {
 
     // Include empty anchors before trimming. Otherwise a stored value in a
     // covered cell could become the first visible value of a clipped span.
-    #[cfg(feature = "pages")]
-    fn iwork_merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
+    #[cfg(any(feature = "keynote", feature = "pages"))]
+    pub(super) fn iwork_merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
         let rect = Rectangle { r, c, end_r, end_c };
         self.bounds.get_or_insert(rect).include(rect)?;
         self.merge(r, c, end_r, end_c)

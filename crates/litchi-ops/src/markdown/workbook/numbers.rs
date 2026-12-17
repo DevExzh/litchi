@@ -43,7 +43,7 @@ pub(super) fn render(package: &Package, catalog: &Catalog, book: &mut Book<'_>) 
             let mut grid = book.grid();
             for cell in table.iter_cells() {
                 let at = cell.position();
-                grid.cell(at.row(), at.column(), cell.display_text())?;
+                grid.cell(at.row(), at.column(), cell.display_value())?;
             }
             let merges = package
                 .table_merges(sheet_index, table_index)

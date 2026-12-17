@@ -946,6 +946,44 @@ fn headers_and_footers_are_read_and_written() {
 }
 
 #[test]
+fn text_blocks_keep_tables_notes_and_page_regions_together() {
+    use litchi_core::TextOutputOptions;
+
+    let source = read("pages/body-table-read-native.pages");
+    let noted = source
+        .add(
+            "/body/p[1]",
+            NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "Source note"),
+        )
+        .unwrap()
+        .file;
+    let file = reopen(
+        &noted
+            .set(
+                "/section[1]/footer[3]",
+                props! { litchi_ops::Key::wire("text") => "Footer slot" },
+            )
+            .unwrap(),
+    );
+    let text = file.text().unwrap();
+    for expected in ["Alpha", "Source note", "Footer slot"] {
+        assert_eq!(text.matches(expected).count(), 1, "{text}");
+    }
+    assert!(!text.contains('\u{fffc}'));
+    let mut raw = Vec::new();
+    let options = TextOutputOptions::new("\n", "\n", text.len() as u64, 16);
+    file.text_to(&mut raw, options).unwrap();
+    assert_eq!(raw, text.as_bytes());
+    #[cfg(feature = "markdown")]
+    {
+        let md = litchi_ops::markdown::ToMarkdown::to_markdown(&file).unwrap();
+        for expected in ["Alpha", "Source note", "Footer slot"] {
+            assert_eq!(md.matches(expected).count(), 1, "{md}");
+        }
+    }
+}
+
+#[test]
 fn footnotes_are_added_written_and_removed() {
     let file = read("pages/basic.pages");
     assert_eq!(prop(&file, "/footnotes", "count").as_deref(), Some("0"));

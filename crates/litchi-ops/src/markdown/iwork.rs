@@ -71,7 +71,7 @@ fn table(
     }
     for region in merges {
         let end = region.end();
-        grid.merge(region.row(), region.column(), end.row(), end.column())?;
+        grid.iwork_merge(region.row(), region.column(), end.row(), end.column())?;
     }
     book.table(grid)
 }
@@ -84,6 +84,7 @@ fn pages(
     book: &mut Book<'_>,
     options: &MarkdownOptions,
 ) -> Result<()> {
+    use litchi_pages::header_footer::Kind;
     use litchi_pages::table::catalog::Object;
 
     use crate::format::iwork::plain::{Anchors, BodyItem, section_body};
@@ -93,7 +94,17 @@ fn pages(
     }
     let mut anchors = Anchors::new(package)?;
     let mut notes = None;
-    for section in package.sections() {
+    let mut remaining = package.header_footer_regions().map_err(LeafError::Pages)?;
+    for (index, section) in package.sections().iter().enumerate() {
+        let count = remaining.partition_point(|region| region.section_position().get() <= index);
+        let (regions, rest) = remaining.split_at(count);
+        remaining = rest;
+        for header in regions
+            .iter()
+            .filter(|r| r.kind() == Kind::Header && !r.is_empty())
+        {
+            paragraphs(header.text(), book, options, None)?;
+        }
         anchors.visit(&section_body(section), |item, tables| {
             match item {
                 BodyItem::Text(text) => {
@@ -120,6 +131,12 @@ fn pages(
             }
             Ok(())
         })?;
+        for footer in regions
+            .iter()
+            .filter(|r| r.kind() == Kind::Footer && !r.is_empty())
+        {
+            paragraphs(footer.text(), book, options, None)?;
+        }
     }
     anchors.finish()?;
     if let Some(notes) = notes {
@@ -269,7 +286,6 @@ fn keynote(
             book.push(format_args!(" {title}"))?;
         }
         book.push("\n\n")?;
-        let mut ordinal = 0;
         for item in slide.body_items() {
             match item {
                 BodyItem::Text(text) if !text.trim().is_empty() => {
@@ -278,14 +294,16 @@ fn keynote(
                         iwork_text(&slide_lines(text), options)
                     ))?;
                 },
-                BodyItem::Drawable(Kind::Table) => {
+                BodyItem::Table {
+                    position,
+                    text: Some(_),
+                } => {
                     let selected = package
-                        .slide_body_table(index, ordinal)
+                        .slide_body_table(index, position)
                         .map_err(LeafError::KeynoteTableTitle)?;
                     let cells = selected.cells().map_err(LeafError::KeynoteTableCells)?;
                     let merges = selected.merges().map_err(LeafError::KeynoteTableMerges)?;
                     table(book, &cells, merges, selected.title().is_visible(), options)?;
-                    ordinal += 1;
                 },
                 BodyItem::Drawable(Kind::Chart) => book.placeholder("Chart")?,
                 BodyItem::Drawable(Kind::Image) => book.placeholder("Image")?,

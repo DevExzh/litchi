@@ -696,7 +696,11 @@ fn keynote_markdown_reads_shapes_and_table_values_once() {
     let file = read("keynote/slide-table-read-native.key");
     let md = file.to_markdown().unwrap();
     assert!(md.contains("2026\\-08\\-07"), "{md}");
-    assert!(md.contains("Café 北京\t12.5\tTRUE\t13.5"), "{md}");
+    assert!(
+        md.contains("<td>Café 北京</td><td>12.5</td><td>TRUE</td><td>13.5</td>"),
+        "{md}"
+    );
+    assert_eq!(md.matches("Café 北京").count(), 1, "{md}");
     assert_eq!(md.matches("migration verification").count(), 1);
     assert_eq!(md, file.presentation().unwrap().to_markdown().unwrap());
 }

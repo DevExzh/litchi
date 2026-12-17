@@ -226,7 +226,7 @@ mod pages {
             "{markdown}"
         );
         let (first, second) = markdown.split_once("2026\\-09\\-09").unwrap();
-        assert!(first.contains("| Alpha | 12.5 | true | 北京 |"));
+        assert!(first.contains("| Alpha | 12.5 | TRUE | 北京 |"));
         assert!(first.contains("| Total | 5.5 |"));
         assert!(second.contains("1h 30m"));
         assert!(second.contains("ERROR: \\=(1/0)"));
@@ -446,7 +446,7 @@ mod keynote {
             "Buffa lazy\\-view migration verification",
             "2026\\-08\\-07",
             "Buffa discovery",
-            "<td>Café 北京</td><td>12.5</td><td>true</td><td>13.5</td>",
+            "<td>Café 北京</td><td>12.5</td><td>TRUE</td><td>13.5</td>",
         ] {
             assert_eq!(markdown.matches(text).count(), 1, "{text} in {markdown}");
         }

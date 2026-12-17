@@ -120,7 +120,7 @@ mod pages {
         let file = read("pages/body-table-cells-native.pages");
         assert_single_object_text(
             &file,
-            "Alpha\t12.5\ttrue\t北京\nBeta\t-7\tfalse\tCafé\nTotal\t5.5\nTail\t0\n2026-09-09\t1h 30m",
+            "Alpha\t12.5\tTRUE\t北京\nBeta\t-7\tFALSE\tCafé\nTotal\t5.5\nTail\t0\n2026-09-09\t1h 30m",
         );
         let path = "/body/tbl[1]/tr[4]/tc[2]";
         assert_eq!(text(&file, path).as_deref(), Some("5.5"));
@@ -247,7 +247,7 @@ mod keynote {
     #[test]
     fn saved_result_and_expression_are_both_available() {
         let file = read("keynote/slide-table-read-native.key");
-        assert_single_object_text(&file, "Buffa discovery\nCafé 北京\t12.5\ttrue\t13.5");
+        assert_single_object_text(&file, "Buffa discovery\n\nCafé 北京\t12.5\tTRUE\t13.5");
         assert_eq!(
             file.presentation().unwrap().slide_texts().unwrap(),
             [file.text().unwrap()]

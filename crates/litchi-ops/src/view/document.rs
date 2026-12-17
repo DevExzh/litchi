@@ -654,14 +654,12 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "pages")]
             Inner::Pages { package, .. } => {
                 let mut writer = SequentialTextWriter::new(output, options);
-                let sections = crate::format::iwork::plain::page_sections(package)
-                    .map_err(|error| writer.document_error(error.with_format(FileFormat::Pages)))?;
-                for section in sections {
-                    let text = section.map_err(|error| {
-                        writer.document_error(error.with_format(FileFormat::Pages))
-                    })?;
-                    writer.write_object(TextObjectKind::Paragraph, &text)?;
-                }
+                crate::format::iwork::plain::with_blocks(package, |blocks| {
+                    blocks
+                        .iter()
+                        .try_for_each(|block| writer.write_object(TextObjectKind::Paragraph, block))
+                })
+                .map_err(|error| writer.document_error(error.with_format(FileFormat::Pages)))??;
                 return Ok(writer.finish());
             },
         }
