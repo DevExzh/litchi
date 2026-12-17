@@ -26,6 +26,41 @@ fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 #[test]
+fn implicit_inline_cells_keep_run_boundaries_in_strict_conversions() {
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let formatted = replace_xlsx_xml(
+        input,
+        "/xl/worksheets/sheet1.xml",
+        r#"<x:t xml:space="preserve">more text"#,
+        r#"<x:rPr><x:b/></x:rPr><x:t xml:space="preserve">more text"#,
+    );
+    for (source, bold) in [(input.as_slice(), false), (formatted.as_slice(), true)] {
+        let package = litchi_xlsx::Package::from_bytes(source).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        let rich = sheet.rich_text("A1").unwrap().unwrap();
+        assert_eq!(rich.text(), "😜more text");
+        assert_eq!(rich.runs().len(), 2);
+        assert_eq!(rich.runs()[1].is_formatted(), bold);
+        convert(source, FileFormat::Xls, &strict).unwrap();
+        let converted = convert(source, FileFormat::Xlsb, &strict).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
+        let book = package.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        let cell = sheet.get_cell(0, 0).unwrap();
+        let text = &book.shared_strings()[cell.shared_string_index().unwrap()];
+        assert_eq!(text.text, rich.text());
+        assert_eq!(text.runs.len(), 1);
+        assert_eq!(text.runs[0].character_index, 2);
+        let font = book
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        assert_eq!(font.bold, bold);
+    }
+}
+
+#[test]
 fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
     let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
     for target in [FileFormat::Xlsx, FileFormat::Xls] {

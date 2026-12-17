@@ -2401,7 +2401,7 @@ pub(super) fn rich_items(xml: &[u8]) -> Result<Box<[usize]>> {
 /// markup, text outside the runs).
 pub(crate) fn rich_item(xml: &[u8], wanted: usize) -> Result<Option<crate::RichText>> {
     use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut reader = quick_xml::NsReader::from_reader(xml);
     let mut depth = 0usize;
     let mut count = 0usize;
     loop {
@@ -2455,7 +2455,7 @@ pub(crate) fn rich_items_many(
     }
 
     use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut reader = quick_xml::NsReader::from_reader(xml);
     let mut depth = 0usize;
     let mut count = 0usize;
     loop {
@@ -2500,48 +2500,19 @@ pub(crate) fn rich_items_many(
     }
 }
 
-/// The runs of the inline string of cell `a1` in worksheet `xml`, as
-/// [`rich_item`] reads an item. One scan of the worksheet part.
+/// The runs of the inline string of cell `a1` in worksheet `xml`.
 pub(crate) fn inline_rich(xml: &[u8], a1: &str) -> Result<Option<crate::RichText>> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    let mut in_cell = false;
-    let mut depth = 0usize;
-    let mut cell_depth = 0usize;
-    loop {
-        match reader
-            .read_event()
-            .map_err(|error| invalid(format!("malformed worksheet part: {error}")))?
-        {
-            Event::Start(element) => {
-                depth += 1;
-                let local = element.local_name();
-                if local.as_ref() == b"c" {
-                    in_cell = element
-                        .try_get_attribute("r")
-                        .ok()
-                        .flatten()
-                        .is_some_and(|attribute| attribute.value.as_ref() == a1.as_bytes());
-                    cell_depth = depth;
-                } else if in_cell && depth == cell_depth + 1 && local.as_ref() == b"is" {
-                    return read_runs(&mut reader, false).map(RunsRead::into_value);
-                }
-            },
-            Event::End(_) => {
-                if in_cell && depth == cell_depth {
-                    return Ok(None);
-                }
-                depth = depth.saturating_sub(1);
-            },
-            Event::Eof => return Ok(None),
-            _ => {},
-        }
-    }
+    let mut value = None;
+    scan_inline_rich(
+        xml,
+        false,
+        |key| (key == a1.as_bytes()).then_some(()),
+        |(), rich| value = rich,
+    )?;
+    Ok(value)
 }
 
-/// Read requested inline rich cells in one worksheet XML pass. The parser
-/// keeps only the requested addresses and leaves unrelated inline strings as
-/// raw events, preserving the scalar reader's exact run/failure behavior.
+/// One pass over requested inline cells, leaving unrelated strings unparsed.
 pub(crate) fn inline_rich_many(
     xml: &[u8],
     wanted: &HashMap<Box<[u8]>, Address>,
@@ -2556,48 +2527,133 @@ pub(crate) fn inline_rich_many(
     for &address in wanted.values() {
         values.insert(address, None);
     }
-    if wanted.is_empty() {
-        return Ok(values);
+    if !wanted.is_empty() {
+        scan_inline_rich(
+            xml,
+            true,
+            |key| wanted.get(key).copied(),
+            |at, rich| {
+                values.insert(at, rich);
+            },
+        )?;
+    }
+    Ok(values)
+}
+
+/// The grid can omit either coordinate. Count empty rows and cells too,
+/// but never skip ahead for markup in unrelated namespaces or extensions.
+#[derive(Default)]
+pub(super) struct TextPosition {
+    row: u32,
+    column: u32,
+}
+
+impl TextPosition {
+    pub(super) fn row(&mut self, reference: Option<&str>) -> Result<()> {
+        self.row = match reference {
+            Some(value) => raw::worksheet::parse_one_based_row(value)?,
+            None => self.row.saturating_add(1),
+        };
+        self.column = 0;
+        Ok(())
     }
 
+    pub(super) fn cell(&mut self, reference: Option<&str>) -> Result<Address> {
+        self.column = match reference {
+            Some(value) => raw::worksheet::parse_a1(value)?.1,
+            None => self.column.saturating_add(1),
+        };
+        Ok(Address::at(self.row - 1, self.column - 1)?)
+    }
+}
+
+fn scan_inline_rich<K>(
+    xml: &[u8],
+    many: bool,
+    lookup: impl Fn(&[u8]) -> Option<K>,
+    mut insert: impl FnMut(K, Option<crate::RichText>),
+) -> Result<()> {
     use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    let mut in_cell = None;
+    use raw::namespace::{is_grid_root, is_spreadsheetml_name};
+    let mut reader = quick_xml::NsReader::from_reader(xml);
+    let mut position = TextPosition::default();
+    let mut cell = None;
     let mut depth = 0usize;
-    let mut cell_depth = 0usize;
+    let mut unqualified_root = false;
     loop {
-        match reader
+        let event = reader
             .read_event()
-            .map_err(|error| invalid(format!("malformed worksheet part: {error}")))?
-        {
-            Event::Start(element) => {
-                depth += 1;
-                let local = element.local_name();
-                if local.as_ref() == b"c" {
-                    in_cell = element
-                        .try_get_attribute("r")
-                        .ok()
-                        .flatten()
-                        .and_then(|attribute| wanted.get(attribute.value.as_ref()).copied());
-                    cell_depth = depth;
-                } else if in_cell.is_some() && depth == cell_depth + 1 && local.as_ref() == b"is" {
-                    let address = in_cell.expect("inline rich cell is present");
-                    let value = match read_runs(&mut reader, true)? {
-                        RunsRead::Complete(value) => value,
-                        RunsRead::Aborted => return Ok(values),
-                    };
-                    values.insert(address, value);
-                    // A complete read consumes the closing `</is>`.
-                    depth = cell_depth;
+            .map_err(|error| invalid(format!("malformed worksheet part: {error}")))?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
+                let (ns, local) = reader.resolver().resolve_element(element.name());
+                let name = local.as_ref();
+                let unqualified = matches!(ns, quick_xml::name::ResolveResult::Unbound);
+                let grid = is_spreadsheetml_name(&ns, element.name(), name)
+                    || (unqualified_root && unqualified);
+                match (depth, name) {
+                    (0, b"worksheet") if unqualified => unqualified_root = true,
+                    (0, _) if is_grid_root(&ns, element.name()) => {},
+                    (1, b"sheetData") if grid => {},
+                    (2, b"row") if grid => {
+                        let reference = litchi_ooxml_common::xml::unqualified_attribute_value(
+                            &element,
+                            b"r",
+                            reader.decoder(),
+                        )?;
+                        position.row(reference.as_deref())?;
+                    },
+                    (3, b"c") if grid => {
+                        let reference = element
+                            .try_get_attribute("r")
+                            .map_err(|e| invalid(format!("invalid cell reference: {e}")))?;
+                        let decoded = reference
+                            .as_ref()
+                            .map(|r| {
+                                r.decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Explicit1_0,
+                                    reader.decoder(),
+                                )
+                            })
+                            .transpose()
+                            .map_err(|e| invalid(format!("invalid cell reference: {e}")))?;
+                        let at = position.cell(decoded.as_deref())?;
+                        // Keep exact matching for explicit source references.
+                        cell = if let Some(raw) = reference {
+                            lookup(raw.value.as_ref())
+                        } else {
+                            lookup(at.a1().as_bytes())
+                        };
+                    },
+                    (4, b"is") if grid && !empty && cell.is_some() => {
+                        let rich = match read_runs(&mut reader, many)? {
+                            RunsRead::Complete(value) => value,
+                            RunsRead::Aborted => return Ok(()),
+                        };
+                        if let Some(key) = cell.take() {
+                            insert(key, rich);
+                        }
+                        if !many {
+                            return Ok(());
+                        }
+                        continue;
+                    },
+                    _ => {
+                        if !empty {
+                            reader
+                                .read_to_end(element.name())
+                                .map_err(|e| invalid(format!("malformed worksheet part: {e}")))?;
+                        }
+                        continue;
+                    },
+                }
+                if !empty {
+                    depth += 1;
                 }
             },
-            Event::End(_) => {
-                if in_cell.is_some() && depth == cell_depth {
-                    in_cell = None;
-                }
-                depth = depth.saturating_sub(1);
-            },
-            Event::Eof => return Ok(values),
+            Event::End(_) => depth = depth.saturating_sub(1),
+            Event::Eof => return Ok(()),
             _ => {},
         }
     }
@@ -2642,14 +2698,14 @@ enum RunPlace {
     Text,
 }
 
-fn read_runs(reader: &mut quick_xml::Reader<&[u8]>, consume_invalid: bool) -> Result<RunsRead> {
+fn read_runs(reader: &mut quick_xml::NsReader<&[u8]>, consume_invalid: bool) -> Result<RunsRead> {
     read_runs_inner::<false>(reader, consume_invalid)
 }
 
 /// Read-only projection of the base runs before the first annotation.
 /// A run edit must still refuse to discard that annotation.
 pub(super) fn annotated_runs(item: &[u8]) -> Result<Option<crate::RichText>> {
-    let mut reader = quick_xml::Reader::from_reader(item);
+    let mut reader = quick_xml::NsReader::from_reader(item);
     reader
         .read_event()
         .map_err(|e| invalid(format!("invalid annotated item: {e}")))?;
@@ -2657,7 +2713,7 @@ pub(super) fn annotated_runs(item: &[u8]) -> Result<Option<crate::RichText>> {
 }
 
 fn read_runs_inner<const ANNOTATED: bool>(
-    reader: &mut quick_xml::Reader<&[u8]>,
+    reader: &mut quick_xml::NsReader<&[u8]>,
     consume_invalid: bool,
 ) -> Result<RunsRead> {
     use quick_xml::events::Event;
@@ -2811,6 +2867,35 @@ mod rich_item_tests {
     use litchi_sheet::Cell as Address;
 
     #[test]
+    fn inline_lookups_count_implicit_and_empty_rows_and_cells() {
+        let xml = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:a="urn:other">
+          <sheetData><row r="6"/><row/><a:row r="80"/><row>
+            <c r="C8"/><a:c r="K8"/><c xmlns="" r="J8"/><c/>
+            <c t="inlineStr"><is><r><rPr><i/></rPr><t>first</t></r></is></c>
+            <c r="G8"><v>1</v></c>
+            <c t="inlineStr"><is><r><t>last</t></r></is></c>
+          </row></sheetData>
+          <extLst><ext><c r="E8"><is><r><t>other</t></r></is></c></ext></extLst>
+        </worksheet>"#;
+        let requested = ["E8", "H8"].map(|key| {
+            (
+                key.as_bytes().to_vec().into_boxed_slice(),
+                Address::from_a1(key).unwrap(),
+            )
+        });
+        let values = super::inline_rich_many(xml, &HashMap::from(requested)).unwrap();
+        for (key, text) in [("E8", "first"), ("H8", "last")] {
+            let rich = super::inline_rich(xml, key).unwrap().unwrap();
+            assert_eq!(rich.text(), text);
+            assert_eq!(
+                values[&Address::from_a1(key).unwrap()].as_ref(),
+                Some(&rich)
+            );
+        }
+        assert!(super::inline_rich(xml, "D8").unwrap().is_none());
+    }
+
+    #[test]
     fn bulk_rich_readers_keep_requested_runs_only() {
         let inline = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><r><rPr><b/></rPr><t>outside</t></r></is></c><c r="B1" t="inlineStr"><is><r><rPr><i/></rPr><t>inside</t></r></is></c><c r="C1"><v>3</v></c></row></sheetData></worksheet>"#;
         let requested = HashMap::from([
@@ -2894,7 +2979,7 @@ mod rich_item_tests {
     /// What `read_runs` returns for `document`, whose first tag opens the
     /// string item, and the source text the reader has not consumed.
     fn runs_outcome(document: &str, consume_invalid: bool) -> String {
-        let mut reader = quick_xml::Reader::from_reader(document.as_bytes());
+        let mut reader = quick_xml::NsReader::from_reader(document.as_bytes());
         assert!(matches!(
             reader.read_event(),
             Ok(quick_xml::events::Event::Start(_))

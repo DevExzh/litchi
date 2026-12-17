@@ -270,8 +270,7 @@ fn scan(
     reader.config_mut().expand_empty_elements = true;
     let mut stack = vec![C::Root];
     let mut count = 0usize;
-    let mut row = 0u32;
-    let mut column = 0u32;
+    let mut position = super::model::TextPosition::default();
     let mut address = None;
     let mut item = Item::default();
     let mut place = None;
@@ -297,26 +296,14 @@ fn scan(
                     (C::Root, b"worksheet") => C::Worksheet,
                     (C::Worksheet, b"sheetData") => C::Data,
                     (C::Data, b"row") => {
-                        row = attr(&element, decoder, "r")
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or_else(|| row.saturating_add(1));
-                        column = 0;
+                        position.row(attr(&element, decoder, "r").as_deref())?;
                         C::Row
                     },
                     (C::Row, b"c") => {
-                        address = if let Some(value) = attr(&element, decoder, "r") {
-                            Address::from_a1(&value).ok()
-                        } else {
-                            Address::at(row.saturating_sub(1), column).ok()
-                        };
-                        if let Some(at) = address {
-                            column = at.column().get() + 1;
-                            if matches!(
-                                attr(&element, decoder, "ph").as_deref(),
-                                Some("true" | "1")
-                            ) {
-                                visible.insert(at);
-                            }
+                        let at = position.cell(attr(&element, decoder, "r").as_deref())?;
+                        address = Some(at);
+                        if matches!(attr(&element, decoder, "ph").as_deref(), Some("true" | "1")) {
+                            visible.insert(at);
                         }
                         C::Cell
                     },
