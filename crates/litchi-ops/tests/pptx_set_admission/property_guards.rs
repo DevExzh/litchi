@@ -43,6 +43,13 @@ fn singleton_property_blocks_cannot_shadow_one_another() {
         "urn:vendor",
         "http://schemas.openxmlformats.org/drawingml/2006/main",
     ] {
+        // A part declaring a namespace with character references takes no
+        // text edit at all.
+        let code = if uri.contains('&') {
+            Code::UnsupportedCapability
+        } else {
+            Code::UnsupportedProperty
+        };
         for first in [false, true] {
             let pair = |decoy: String, visible: &str| {
                 if first {
@@ -61,24 +68,14 @@ fn singleton_property_blocks_cannot_shadow_one_another() {
                 ),
             );
             for (key, value) in [("font.ea", "NewFace"), ("lang", "de-DE")] {
-                refused(
-                    &run,
-                    RUN,
-                    Props::from_wire([(key, value)]),
-                    Code::UnsupportedProperty,
-                );
+                refused(&run, RUN, Props::from_wire([(key, value)]), code);
             }
             let blocks = pair(
                 format!(r#"<f:pPr xmlns:f="{uri}"><f:buNone/></f:pPr>"#),
                 r#"<a:pPr><a:buChar char="@"/></a:pPr>"#,
             );
             let para = variant("<a:p><a:r>", &format!("<a:p>{blocks}<a:r>"));
-            refused(
-                &para,
-                SHAPE,
-                Props::from_wire([("list", "numbered")]),
-                Code::UnsupportedProperty,
-            );
+            refused(&para, SHAPE, Props::from_wire([("list", "numbered")]), code);
         }
     }
 }
@@ -247,11 +244,13 @@ fn competing_owners_are_rejected_before_decoding_the_selected_value() {
         RPR,
         &format!("<a:rPr><a:highlight>{color}</a:highlight></a:rPr>"),
     );
+    // A text edit is refused before the duplicate is read, since the part
+    // declares a namespace with character references.
     refused(
         &run,
         RUN,
         Props::from_wire([("highlight", "FE4455")]),
-        Code::UnsupportedProperty,
+        Code::UnsupportedCapability,
     );
     let theme = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
         (part == "ppt/theme/theme1.xml")
@@ -728,161 +727,6 @@ fn search_formatting_never_repeats_run_identities() {
 }
 
 #[test]
-fn attribute_formatting_and_text_write_a_unique_encoded_owner() {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    // An unrelated typeface under an equivalent binding stays as it is.
-    for bold in ["", r#" b="1""#] {
-        let bytes = variant(
-            r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
-            &format!(
-                r#"<a:r xmlns:f="{ENCODED}"><a:rPr lang="en-US" dirty="0" smtClean="0"{bold}><f:ea typeface="KEEP"/></a:rPr>"#
-            ),
-        );
-        for file in owners(&bytes) {
-            for target in [SHAPE, RUN] {
-                let edited = file
-                    .set(target, Props::from_wire([("bold", "true")]))
-                    .unwrap();
-                let xml = slide_xml(&edited.to_bytes().unwrap());
-                assert!(
-                    xml.contains(r#" b="1"><f:ea typeface="KEEP"/></a:rPr>"#),
-                    "{xml}"
-                );
-            }
-        }
-        // A typeface edit reads that slot: the one typeface there is
-        // replaced, never repeated.
-        for file in owners(&bytes) {
-            let edited = file
-                .set(SHAPE, Props::from_wire([("font.ea", "NewFace")]))
-                .unwrap();
-            let xml = slide_xml(&edited.to_bytes().unwrap());
-            assert!(!xml.contains("KEEP"), "{xml}");
-            assert_eq!(xml.matches(r#"ea typeface="NewFace""#).count(), 1, "{xml}");
-        }
-    }
-    // The only text element of a run is its text, whatever its binding.
-    let bytes = variant(
-        "<a:t>Learning PPTX</a:t>",
-        &format!(r#"<f:t xmlns:f="{ENCODED}">Learning PPTX</f:t>"#),
-    );
-    for file in owners(&bytes) {
-        let edited = file
-            .set(RUN, Props::from_wire([("text", "Review")]))
-            .unwrap();
-        let xml = slide_xml(&edited.to_bytes().unwrap());
-        assert!(
-            xml.contains(&format!(r#"<f:t xmlns:f="{ENCODED}">Review</f:t>"#)),
-            "{xml}"
-        );
-    }
-    // A second text element competes with it.
-    let bytes = variant(
-        "<a:t>Learning PPTX</a:t>",
-        &format!(r#"<a:t>Learning PPTX</a:t><f:t xmlns:f="{ENCODED}">X</f:t>"#),
-    );
-    refused(
-        &bytes,
-        RUN,
-        Props::from_wire([("text", "Review")]),
-        Code::UnsupportedProperty,
-    );
-}
-
-#[test]
-fn paragraph_and_run_edits_reach_markup_bound_through_a_reference() {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    const PARAGRAPH: &str = "/slide[1]/shape[1]/paragraph[1]";
-    // The first paragraph is bound through the text body's declaration.
-    let declared = variant(
-        r#"<p:txBody><a:bodyPr wrap="square" rtlCol="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r><a:endParaRPr lang="en-US" dirty="0"/></a:p>"#,
-        &format!(
-            r#"<p:txBody xmlns:q="{ENCODED}"><a:bodyPr wrap="square" rtlCol="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/><q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>One</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t></a:r></a:p>"#
-        ),
-    );
-    for (path, fields, expected) in [
-        (
-            PARAGRAPH,
-            [("text", "A\nB")],
-            r#"<q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>A</q:t></q:r><q:br><q:rPr lang="fr-FR" b="1"/></q:br><q:r><q:rPr lang="fr-FR" b="1"/><q:t>B</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p>"#,
-        ),
-        (
-            RUN,
-            [("italic", "true")],
-            r#"<q:r><q:rPr lang="fr-FR" b="1" i="1"/><q:t>One</q:t></q:r>"#,
-        ),
-    ] {
-        for file in owners(&declared) {
-            let edited = file.set(path, Props::from_wire(fields)).unwrap();
-            let xml = slide_xml(&edited.to_bytes().unwrap());
-            assert!(xml.contains(expected), "{path} {xml}");
-            assert!(
-                xml.contains(&format!(r#"<p:txBody xmlns:q="{ENCODED}">"#)),
-                "{xml}"
-            );
-        }
-    }
-    // A run bound through its own declaration is the paragraph's first run.
-    let own = variant(
-        r#"<a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#,
-        &format!(
-            r#"<a:p><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#
-        ),
-    );
-    for (path, fields, expected) in [
-        (
-            RUN,
-            [("text", "Changed")],
-            r#"<g:rPr lang="fr-FR" sz="2200"/><g:t>Changed</g:t></g:r><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#,
-        ),
-        (
-            RUN,
-            [("bold", "true")],
-            r#"<g:rPr lang="fr-FR" sz="2200" b="1"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#,
-        ),
-        (
-            PARAGRAPH,
-            [("text", "Replaced")],
-            r#"<a:p><a:r><g:rPr xmlns:g="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n" lang="fr-FR" sz="2200"/><a:t>Replaced</a:t></a:r><a:endParaRPr"#,
-        ),
-    ] {
-        for file in owners(&own) {
-            let edited = file.set(path, Props::from_wire(fields)).unwrap();
-            let xml = slide_xml(&edited.to_bytes().unwrap());
-            assert!(xml.contains(expected), "{path} {xml}");
-        }
-    }
-}
-
-#[test]
-fn a_reported_value_does_not_skip_runs_bound_through_a_reference() {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n";
-    let visible = r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#;
-    let hidden = |bold: &str| {
-        format!(
-            r#"<a:rPr lang="en-US" b="1"/><a:t>Learning PPTX</a:t></a:r><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" b="{bold}"/><g:t>Hidden</g:t></g:r>"#
-        )
-    };
-    // The visible run already has the value; the decoded one does not.
-    let bytes = variant(visible, &hidden("0"));
-    for file in owners(&bytes) {
-        let edited = file
-            .set(SHAPE, Props::from_wire([("bold", "true")]))
-            .unwrap();
-        let xml = slide_xml(&edited.to_bytes().unwrap());
-        assert!(xml.contains(r#"<g:rPr lang="fr-FR" b="1"/>"#), "{xml}");
-    }
-    // When every run has it, the edit changes nothing.
-    let bytes = variant(visible, &hidden("1"));
-    for file in owners(&bytes) {
-        let edited = file
-            .set(SHAPE, Props::from_wire([("bold", "true")]))
-            .unwrap();
-        assert!(slide_xml(&edited.to_bytes().unwrap()) == slide_xml(&bytes));
-    }
-}
-
-#[test]
 fn a_reference_in_an_unrelated_declaration_keeps_reported_values_unchanged() {
     // The declaration decodes to a namespace of no text element, so the
     // reported value covers every run and reapplying it changes nothing.
@@ -1014,107 +858,35 @@ fn declarations_outside_the_text_keep_a_reported_list_unchanged() {
 }
 
 #[test]
-fn reapplying_a_reported_numbering_kind_keeps_its_punctuation() {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2&#48;06/main";
-    const RUN: &str =
-        r#"<a:p><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
-    let numbered = r#"<a:p><a:pPr><a:buAutoNum type="arabicParenR" startAt="7"/></a:pPr><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
-    // The paragraph bound through a reference reports no list, so the value
-    // is written to it; the numbered paragraph keeps its punctuation.
-    for later in [
-        format!(
-            r#"<g:p xmlns:g="{ENCODED}"><a:r><a:rPr lang="en-US"/><a:t>Three</a:t></a:r></g:p>"#
-        ),
-        format!(r#"<g:p xmlns:g="{ENCODED}"></g:p>"#),
-    ] {
-        let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
-            (name == "ppt/slides/slide1.xml").then(|| {
-                assert!(xml.contains(RUN));
-                xml.replacen(RUN, numbered, 1).replacen(
-                    "</a:p></p:txBody>",
-                    &format!("</a:p>{later}</p:txBody>"),
-                    1,
-                )
-            })
-        });
-        for file in owners(&bytes) {
-            assert_eq!(reported(&file, SHAPE, "list"), "numbered");
-            let edited = file
-                .set(SHAPE, Props::from_wire([("list", "numbered")]))
-                .unwrap();
-            let saved = edited.to_bytes().unwrap();
-            let mut xml = String::new();
-            Read::read_to_string(
-                &mut zip::ZipArchive::new(Cursor::new(saved.as_slice()))
-                    .unwrap()
-                    .by_name("ppt/slides/slide1.xml")
-                    .unwrap(),
-                &mut xml,
-            )
-            .unwrap();
-            assert!(
-                xml.contains(r#"<a:buAutoNum type="arabicParenR" startAt="7"/>"#),
-                "{xml}"
-            );
-            let saved = litchi_ops::open_bytes(saved).unwrap();
-            assert_eq!(reported(&saved, SHAPE, "list"), "numbered");
-        }
-    }
-}
-
-#[test]
-fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
+fn run_edits_beside_a_namespace_declared_through_a_reference_are_refused() {
     const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n";
-    let field = format!(
-        r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><a:rPr lang="en-US"/><a:t>Field</a:t></g:fld><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>R3</a:t></a:r>"#
-    );
-    let bytes = variant(
-        r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#,
-        &field,
-    );
-    // A link's `run[N]` counts the text runs the reader navigates, so a
-    // field bound through a reference does not change which run it selects.
-    for (path, text) in [
-        ("/slide[1]/shape[1]/paragraph[1]/run[1]", "Learning PPTX"),
-        ("/slide[1]/shape[1]/paragraph[1]/run[2]", "R3"),
-    ] {
-        for file in owners(&bytes) {
-            let edited = file
-                .set(
-                    path,
-                    Props::from_wire([("link", "https://example.org/test")]),
-                )
-                .unwrap();
-            let saved = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
-            assert_eq!(
-                saved.get(path).unwrap().view().text().unwrap().as_deref(),
-                Some(text)
-            );
-            assert_eq!(reported(&saved, path, "link"), "https://example.org/test");
+    let runs = [
+        format!(
+            r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><a:rPr lang="en-US"/><a:t>Field</a:t></g:fld><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>R3</a:t></a:r>"#
+        ),
+        // A line break bound that way puts the text and the link of one
+        // `run[N]` on different runs for a reader that decodes it.
+        format!(
+            r#"<g:br xmlns:g="{ENCODED}"/><a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>R3</a:t></a:r>"#
+        ),
+    ];
+    for run in &runs {
+        let bytes = variant(
+            r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#,
+            run,
+        );
+        for path in [
+            "/slide[1]/shape[1]/paragraph[1]/run[1]",
+            "/slide[1]/shape[1]/paragraph[1]/run[2]",
+        ] {
+            for fields in [
+                Props::from_wire([("link", "https://example.org/test")]),
+                Props::from_wire([("text", "New"), ("link", "https://example.org/test")]),
+                Props::from_wire([("link", "https://example.org/test"), ("bold", "true")]),
+                Props::from_wire([("text", "New")]),
+            ] {
+                refused(&bytes, path, fields, Code::UnsupportedCapability);
+            }
         }
-    }
-    // Replacement text counts every run-like child at its physical position,
-    // the field bound that way included, as main's writer does: with a link
-    // the text reaches the field while the link reaches the text run.
-    let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
-    for file in owners(&bytes) {
-        let edited = file
-            .set(
-                path,
-                Props::from_wire([("link", "https://example.org/test"), ("text", "New")]),
-            )
-            .unwrap();
-        let xml = slide_xml(&edited.to_bytes().unwrap());
-        assert!(
-            xml.contains(r#"<a:rPr lang="en-US"/><a:t>New</a:t></g:fld>"#),
-            "{xml}"
-        );
-        assert!(xml.contains("hlinkClick"), "{xml}");
-        assert!(
-            xml.contains(
-                r#"</a:rPr><a:t>Learning PPTX</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>R3</a:t>"#
-            ),
-            "{xml}"
-        );
     }
 }

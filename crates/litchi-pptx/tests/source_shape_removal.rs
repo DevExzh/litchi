@@ -1103,14 +1103,18 @@ fn connector_targets_are_protected_at_staging_in_both_editors() {
             let bytes = connector_deck(tag, spelling);
             let source = open_source(&bytes);
             let mut edit = source.edit().unwrap();
-            edit.set_shape_text(0, 1usize, "kept").unwrap();
+            let text = edit.set_shape_text(0, 1usize, "kept");
+            // A part declaring a namespace with character references takes
+            // no text edit.
+            let literal = spelling == "main";
+            assert_eq!(text.is_ok(), literal, "{text:?}");
             let error = edit.remove_shape(0, 0usize).unwrap_err();
             assert_eq!(
                 error.refusal().unwrap().kind(),
                 litchi_core::edit::RefusalKind::UnsupportedTarget
             );
             let (after, patch) = edit.commit().unwrap().into_parts();
-            assert_eq!(source_texts(&after)[1], "kept");
+            assert_eq!(source_texts(&after)[1] == "kept", literal);
             assert_published_source_patch(&source, &after, &patch);
             assert_eq!(source.to_bytes().unwrap(), bytes);
 
@@ -1263,8 +1267,10 @@ fn published_shape_edits_and_transfers_replay_in_both_directions() {
         }
         assert_eq!(source.to_bytes().unwrap(), bytes);
     }
+    // The text edits of the four connector decks that declare a namespace
+    // with character references are refused.
     assert!(
-        published >= 106 && transfers >= 29,
+        published >= 98 && transfers >= 29,
         "{published} edits, {transfers} transfers"
     );
 }

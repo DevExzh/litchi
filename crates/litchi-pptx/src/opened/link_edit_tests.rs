@@ -103,29 +103,43 @@ fn a_click_with_only_the_written_attributes_is_replaced_and_removed() -> Result<
 }
 
 #[test]
-fn a_text_run_link_refuses_a_run_a_decoding_reader_finds_at_its_address() -> Result<()> {
-    let package = deck(&format!(
-        r#"<g:p xmlns:g="{ENCODED}"><g:endParaRPr/></g:p><a:p><g:r xmlns:g="{ENCODED}"><g:t>Competitor</g:t></g:r></a:p><a:p><a:r><a:t>Intended</a:t></a:r><a:r><a:t>Three</a:t></a:r></a:p>"#
-    ));
-    for text_run in [true, false] {
-        let mut edit = package.edit()?;
-        let at = (Position::new(1), Position::new(0));
-        let link = link("https://example.org/fresh");
-        let result = if text_run {
-            edit.set_text_run_hyperlink(0usize, 0usize, at.0, at.1, Some(&link))
-        } else {
-            edit.set_run_hyperlink(0usize, 0usize, at.0, at.1, Some(&link))
-        };
-        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+fn links_in_a_part_with_a_namespace_form_office_does_not_write_are_refused() -> Result<()> {
+    let relationships = "http://schemas.openxmlformats.org/off&#105;ceDocument/2006/relationships";
+    for body in [
+        format!(
+            r#"<g:p xmlns:g="{ENCODED}"><a:r><a:rPr lang="en-US"/><a:t>Hidden</a:t></a:r></g:p><a:p><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
+        ),
+        format!(
+            r#"<a:p><a:r><a:rPr lang="en-US"><a:hlinkClick action="ppaction://noaction" xmlns:r="{relationships}"/></a:rPr><a:t>One</a:t></a:r></a:p>"#
+        ),
+        r#"<a:p><a:r><a:rPr lang="en-US"><a:extLst><a:ext uri="urn:x"><v:tag xmlns:v="urn:v" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:m="urn:m" xsi:type="m:string"/></a:ext></a:extLst></a:rPr><a:t>One</a:t></a:r></a:p>"#.to_owned(),
+    ] {
+        let package = deck(&body);
+        for target in [None, Some(link("https://example.org/new"))] {
+            let mut edit = package.edit()?;
+            let result =
+                edit.set_run_hyperlink(0usize, 0usize, Position::new(0), Position::new(0), target.as_ref());
+            assert!(
+                matches!(&result, Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent),
+                "{result:?}"
+            );
+            let mut edit = package.edit()?;
+            let result = edit.set_text_run_hyperlink(
+                0usize,
+                0usize,
+                Position::new(0),
+                Position::new(0),
+                target.as_ref(),
+            );
+            assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        }
     }
     Ok(())
 }
 
 #[test]
 fn link_positions_past_the_text_are_reported_promptly() -> Result<()> {
-    let package = deck(&format!(
-        r#"<g:p xmlns:g="{ENCODED}"><g:endParaRPr/></g:p><a:p><a:r><a:t>One</a:t></a:r></a:p>"#
-    ));
+    let package = deck(r#"<a:p><a:endParaRPr/></a:p><a:p><a:r><a:t>One</a:t></a:r></a:p>"#);
     let started = std::time::Instant::now();
     for (paragraph, run) in [(usize::MAX, 0), (0, usize::MAX), (usize::MAX, usize::MAX)] {
         let link = link("https://example.org/fresh");
@@ -210,39 +224,6 @@ fn retargeting_keeps_the_namespaces_of_retained_click_content() -> Result<()> {
 }
 
 #[test]
-fn a_click_bound_through_an_encoded_relationship_declaration_is_retargeted() -> Result<()> {
-    let package = deck(
-        r#"<a:p><a:r><a:rPr lang="en-US"><a:hlinkClick action="ppaction://noaction" tooltip="old" xmlns:r="http://schemas.openxmlformats.org/off&#105;ceDocument/2006/relationships" history="1"></a:hlinkClick></a:rPr><a:t>One</a:t></a:r></a:p>"#,
-    );
-    let mut edit = package.edit()?;
-    assert!(edit.set_text_run_hyperlink(
-        0usize,
-        0usize,
-        Position::new(0),
-        Position::new(0),
-        Some(&link("https://example.org/new")),
-    )?);
-    let after = slide(&edit.commit()?.into_package());
-    let click = &after[after.find("<a:hlinkClick").unwrap()..];
-    let click = &click[..click.find('>').unwrap()];
-    // The click keeps its declaration, which a reader does not recognize
-    // as the relationship namespace, and writes the id under a prefix
-    // declared as spelled, which it does.
-    assert!(click.contains(r#"history="1""#), "{click}");
-    assert!(
-        click.contains(
-            r#"xmlns:r="http://schemas.openxmlformats.org/off&#105;ceDocument/2006/relationships""#
-        ),
-        "{click}"
-    );
-    assert!(
-        click.contains(r#" xmlns:r1="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r1:id="rId"#),
-        "{click}"
-    );
-    Ok(())
-}
-
-#[test]
 fn a_click_extension_with_attributes_named_like_the_written_ones_is_kept() -> Result<()> {
     let ext = r#"<a:extLst><a:ext uri="{9D8B9621-8C41-4DB4-A83F-28BE28FCA427}"><v:q xmlns:v="urn:x" action="tag" tooltip="note"/></a:ext></a:extLst>"#;
     let package = deck(&format!(
@@ -280,34 +261,6 @@ fn a_click_with_an_empty_extension_list_is_removed() -> Result<()> {
         let after = slide(&edit.commit()?.into_package());
         assert!(!after.contains("hlinkClick"), "{after}");
     }
-    Ok(())
-}
-
-#[test]
-fn removing_an_absent_link_is_a_no_op_beside_paragraphs_bound_through_a_reference() -> Result<()> {
-    let package = deck(&format!(
-        r#"<g:p xmlns:g="{ENCODED}"><a:r><a:rPr lang="en-US"/><a:t>Hidden</a:t></a:r></g:p><a:p><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>Two</a:t></a:r></a:p>"#
-    ));
-    let mut edit = package.edit()?;
-    assert!(!edit.set_run_hyperlink(0usize, 0usize, Position::new(0), Position::new(0), None)?);
-    let mut edit = package.edit()?;
-    assert!(!edit.set_text_run_hyperlink(
-        0usize,
-        0usize,
-        Position::new(0),
-        Position::new(0),
-        None
-    )?);
-    // A link the decoding reader would place differently is still refused.
-    let mut edit = package.edit()?;
-    let result = edit.set_run_hyperlink(
-        0usize,
-        0usize,
-        Position::new(0),
-        Position::new(0),
-        Some(&link("https://example.org/new")),
-    );
-    assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
     Ok(())
 }
 

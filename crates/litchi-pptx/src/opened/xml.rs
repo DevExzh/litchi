@@ -1497,6 +1497,27 @@ pub(super) fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<V
                     .map(|length| &rest[..length])
             })
             .ok_or_else(|| invalid("opened-presentation paragraph properties are malformed"))?;
+        // The renamed element takes the paragraph's prefix, so a declaration
+        // of that prefix on the copied tag would move it to another
+        // namespace.
+        let mut declaration = b"xmlns".to_vec();
+        if let Some(name) = prefix.strip_suffix(b":") {
+            declaration.push(b':');
+            declaration.extend_from_slice(name);
+        }
+        let mut reader = Reader::from_reader(raw);
+        if let Ok(Event::Start(own) | Event::Empty(own)) = reader.read_event()
+            && own
+                .attributes()
+                .any(|attribute| attribute.is_ok_and(|a| a.key.as_ref() == declaration))
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_text_properties",
+                "the new text run would copy end-of-paragraph properties that redeclare the \
+                 paragraph's namespace prefix",
+            ));
+        }
         let mut new_name = prefix.to_vec();
         new_name.extend_from_slice(b"rPr");
         let mut end_tag = b"</".to_vec();
@@ -1893,6 +1914,9 @@ fn rewrite_shape_texts(
     refusals: TextRefusals,
     mut single_slot: Option<&mut Option<Range<usize>>>,
 ) -> Result<Option<Vec<u8>>> {
+    if !edits.is_empty() {
+        super::expanded::refuse_unwritten_namespace_forms(xml, "set_shape_text")?;
+    }
     for edit in edits {
         if edit.text.len() > max_text_bytes {
             return Err(Error::Limit {

@@ -607,6 +607,7 @@ impl Edit {
         let selected = self.resolve_slide(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
         crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
+        expanded::refuse_unwritten_namespace_forms(owner.blob(), "set_hyperlink")?;
         let xml = owner.blob().to_vec();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(&xml, shape_limits)?;

@@ -641,6 +641,14 @@ fn stage_admitted_text_edits(
     mut changes: Option<&mut Vec<bool>>,
     shape_limits: crate::shape::Limits,
 ) -> Result<(Option<Vec<u8>>, usize)> {
+    if edits.iter().any(|edit| {
+        let properties = &edit.properties;
+        properties.text.is_some()
+            || properties.has_run_properties()
+            || properties.has_paragraph_properties()
+    }) {
+        expanded::refuse_unwritten_namespace_forms(xml, "set_text_properties")?;
+    }
     if let Some(changes) = changes.as_deref_mut() {
         changes
             .try_reserve_exact(edits.len())

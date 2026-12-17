@@ -355,6 +355,7 @@ pub(crate) fn stage_text_structure_with_limits(
     max_output_bytes: usize,
     shape_limits: crate::shape::Limits,
 ) -> Result<(Vec<u8>, Option<Position>)> {
+    super::expanded::refuse_unwritten_namespace_forms(xml, change.operation())?;
     let mut inserted = None;
     let mut strict_change;
     let change = if super::strict_part(xml)? {

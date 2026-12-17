@@ -1561,8 +1561,8 @@ fn text_with_formatting_resolves_every_reused_template() -> Result<()> {
             }
         }
     }
-    // A paragraph bound through a reference is the first paragraph for a
-    // reader that decodes it, so it is the one addressed.
+    // A paragraph bound through a reference is refused before planning,
+    // as every edit of a part that declares a namespace that way is.
     let xml = source.replacen(
         "<a:p>",
         &format!(r#"<f:p xmlns:f="{encoded}"><a:r><a:t>KEEP</a:t></a:r></f:p><a:p>"#),
@@ -1580,14 +1580,8 @@ fn text_with_formatting_resolves_every_reused_template() -> Result<()> {
         1 << 20,
         1 << 20,
         crate::shape::Limits::DEFAULT,
-    )?;
-    let after = String::from_utf8(result.0.unwrap()).unwrap();
-    assert!(
-        after.contains(&format!(
-            r#"<f:p xmlns:f="{encoded}"><f:r><f:t>CHANGE</f:t></f:r></f:p><a:p>"#
-        )),
-        "{after}"
     );
+    assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
     Ok(())
 }
 
@@ -1676,8 +1670,8 @@ fn replacement_text_refuses_character_and_paragraph_formatting() -> Result<()> {
 #[test]
 fn plain_text_keeps_property_blocks_it_does_not_read() -> Result<()> {
     let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
-    let encoded = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    // A run property block in an encoded binding is not visible to
+    let encoded = "urn:foreign:drawing";
+    // A run property block in another namespace is not visible to
     // navigation, but plain text neither reads nor discards it in place.
     let block =
         format!(r#"<f:rPr xmlns:f="{encoded}" lang="de-DE"><f:ea typeface="KEEP"/></f:rPr>"#);
@@ -1951,95 +1945,6 @@ fn a_split_never_repeats_identities_extensions_or_foreign_markup() -> Result<()>
     Ok(())
 }
 
-#[test]
-fn attribute_and_text_edits_accept_a_unique_encoded_owner() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
-    let start = source.find("<a:r>").unwrap();
-    let end = source[start..].find("</a:r>").unwrap() + start;
-    let replace = |run: &str| format!("{}{run}{}", &source[..start], &source[end..]);
-    let typeface = replace(&format!(
-        r#"<a:r xmlns:f="{ENCODED}"><a:rPr lang="en-US" b="1"><f:ea typeface="KEEP"/></a:rPr><a:t>alpha</a:t>"#
-    ));
-    for value in [true, false] {
-        let after = stage(
-            &typeface,
-            &[TextAssignment::new(
-                run(0, 0),
-                TextProperties::default().with_bold(Some(value)),
-            )],
-        )?;
-        let expected = if value { r#" b="1""# } else { r#" b="0""# };
-        assert!(
-            after.contains(&format!(r#"{expected}><f:ea typeface="KEEP"/>"#)),
-            "{after}"
-        );
-    }
-    let font = super::CharacterFormat {
-        east_asian: Some(Some("NewFace")),
-        ..Default::default()
-    };
-    // The typeface slot holds the decoded typeface: it is replaced in place.
-    let after = stage(
-        &typeface,
-        &[TextAssignment::new(
-            run(0, 0),
-            TextProperties::default().with_character_format(font),
-        )],
-    )?;
-    assert!(after.contains(r#"<f:ea typeface="NewFace"/>"#), "{after}");
-    assert!(!after.contains("KEEP"), "{after}");
-    let text = replace(&format!(
-        r#"<a:r><a:rPr lang="en-US"/><f:t xmlns:f="{ENCODED}">alpha</f:t>"#
-    ));
-    let after = stage(
-        &text,
-        &[TextAssignment::new(
-            run(0, 0),
-            TextProperties::default().with_text("Review"),
-        )],
-    )?;
-    assert!(after.contains(&format!(r#"<f:t xmlns:f="{ENCODED}">Review</f:t>"#)));
-    // Run formatting reads neither the text element nor the paragraph
-    // properties.
-    for (xml, target) in [
-        (text.clone(), run(0, 0)),
-        (
-            source.replacen(
-                "<a:p>",
-                &format!(r#"<a:p><f:pPr xmlns:f="{ENCODED}" algn="r"/>"#),
-                1,
-            ),
-            TextTarget::Paragraph {
-                shape: at(0),
-                paragraph: at(0),
-            },
-        ),
-    ] {
-        let after = stage(
-            &xml,
-            &[TextAssignment::new(
-                target,
-                TextProperties::default().with_bold(Some(true)),
-            )],
-        )?;
-        assert!(after.contains(r#" b="1""#), "{after}");
-        assert_eq!(after.matches(ENCODED).count(), 1, "{after}");
-    }
-    let competing = replace(&format!(
-        r#"<a:r><a:rPr lang="en-US"/><a:t>alpha</a:t><f:t xmlns:f="{ENCODED}">X</f:t>"#
-    ));
-    let result = stage(
-        &competing,
-        &[TextAssignment::new(
-            run(0, 0),
-            TextProperties::default().with_text("Review"),
-        )],
-    );
-    assert!(matches!(result, Err(Error::Refused(_))));
-    Ok(())
-}
-
 /// The slide XML with the deck's first paragraph replaced by `paragraphs`.
 fn with_paragraphs(paragraphs: &str) -> Result<String> {
     let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
@@ -2077,46 +1982,6 @@ fn foreign_namesakes_are_never_edit_targets() -> Result<()> {
             "{after}"
         );
     }
-    Ok(())
-}
-
-#[test]
-fn formatting_every_run_reaches_runs_bound_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://sche&#109;as.openxmlformats.org/drawingml/2006/main";
-    let bold = TextProperties::default().with_bold(Some(true));
-    let paragraph = TextTarget::Paragraph {
-        shape: at(0),
-        paragraph: at(0),
-    };
-    let xml = with_paragraphs(&format!(
-        r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r><g:r xmlns:g="{ENCODED}"><g:t>beta</g:t></g:r><q:r xmlns:q="urn:vendor"><q:t>gamma</q:t></q:r></a:p>"#
-    ))?;
-    for target in [paragraph, shape_target()] {
-        let after = stage(&xml, &[TextAssignment::new(target, bold)])?;
-        assert!(after.contains(r#"<a:rPr lang="en-US" b="1"/>"#), "{after}");
-        assert!(
-            after.contains(&format!(
-                r#"<g:r xmlns:g="{ENCODED}"><g:rPr b="1"/><g:t>beta</g:t>"#
-            )),
-            "{after}"
-        );
-        // A run in a genuinely foreign namespace is not one.
-        assert!(after.contains(r#"<q:r xmlns:q="urn:vendor"><q:t>gamma</q:t></q:r>"#));
-    }
-    // A paragraph bound through a reference is one of the shape's.
-    let xml = with_paragraphs(&format!(
-        r#"<g:p xmlns:g="{ENCODED}"><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></g:p>"#
-    ))?;
-    let after = stage(&xml, &[TextAssignment::new(shape_target(), bold)])?;
-    assert!(after.contains(r#"<a:rPr lang="en-US" b="1"/>"#), "{after}");
-    // Reapplying the value it already has leaves the slide as it is.
-    let bolded = with_paragraphs(&format!(
-        r#"<a:p><g:r xmlns:g="{ENCODED}"><a:rPr lang="en-US" b="1"/><a:t>alpha</a:t></g:r></a:p>"#
-    ))?;
-    assert_eq!(
-        stage(&bolded, &[TextAssignment::new(shape_target(), bold)])?,
-        bolded
-    );
     Ok(())
 }
 
@@ -2169,7 +2034,6 @@ fn plain_run_markup_checks_field_results_and_refuses_broader_targets() -> Result
 
 #[test]
 fn a_split_repeats_only_recognized_formatting() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
     let span = |end| TextTarget::RunSpan {
         shape: at(0),
         paragraph: at(0),
@@ -2237,17 +2101,6 @@ fn a_split_repeats_only_recognized_formatting() -> Result<()> {
         "{after}"
     );
     assert!(after.contains("<a:t>&amp;pha</a:t>"), "{after}");
-    let encoded = paragraph(&format!(
-        r#"<a:r><g:rPr xmlns:g="{ENCODED}" lang="fr-CA"/><a:t>alpha</a:t></a:r>"#
-    ))?;
-    let after = stage(&encoded, &[TextAssignment::new(span(2), bold)])?;
-    assert!(
-        after.contains(&format!(
-            r#"<g:rPr xmlns:g="{ENCODED}" lang="fr-CA" b="1"/><a:t>al</a:t>"#
-        )),
-        "{after}"
-    );
-    assert_eq!(after.matches("<g:rPr").count(), 2, "{after}");
     Ok(())
 }
 
@@ -2357,8 +2210,7 @@ fn a_split_refuses_an_empty_extension_list_with_attributes() -> Result<()> {
 }
 
 #[test]
-fn a_split_repeats_picture_effects_encoded_relationships_and_named_graphs() -> Result<()> {
-    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationship&#x73;";
+fn a_split_repeats_picture_effects_and_named_graphs() -> Result<()> {
     let span = TextTarget::RunSpan {
         shape: at(0),
         paragraph: at(0),
@@ -2373,14 +2225,6 @@ fn a_split_repeats_picture_effects_encoded_relationships_and_named_graphs() -> R
             r#"<a:alphaModFix amt="50000"/>"#,
         ),
         (
-            format!(r#"<a:r><a:rPr lang="fr-CA"><a:blipFill><a:blip xmlns:q="{RELS}" q:embed="rId9"/></a:blipFill></a:rPr><a:t>alpha</a:t></a:r>"#),
-            r#"q:embed="rId9""#,
-        ),
-        (
-            format!(r#"<a:r><a:rPr lang="fr-CA"><a:hlinkClick xmlns:q="{RELS}" q:id="rId9"/></a:rPr><a:t>alpha</a:t></a:r>"#),
-            r#"q:id="rId9""#,
-        ),
-        (
             r#"<a:r><a:rPr lang="fr-CA"><a:effectDag name="graph" type="tree"><a:blur rad="12700"/></a:effectDag></a:rPr><a:t>alpha</a:t></a:r>"#.to_owned(),
             r#"name="graph""#,
         ),
@@ -2389,105 +2233,6 @@ fn a_split_repeats_picture_effects_encoded_relationships_and_named_graphs() -> R
         let after = stage(&xml, &[TextAssignment::new(span, bold)])?;
         assert!(after.contains("<a:t>al</a:t>"), "{after}");
         assert_eq!(after.matches(repeated).count(), 2, "{after}");
-    }
-    Ok(())
-}
-
-#[test]
-fn whole_shape_replacement_replaces_paragraphs_bound_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let shape = TextTarget::Shape { shape: at(0) };
-    let bold = TextProperties::default().with_bold(Some(true));
-    let text = TextProperties::default().with_text("Replaced");
-    for body in [
-        format!(
-            r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p><g:p xmlns:g="{ENCODED}"><g:r><g:rPr lang="en-US"/><g:t>Wide</g:t></g:r></g:p>"#
-        ),
-        format!(
-            r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r><g:r xmlns:g="{ENCODED}"><a:rPr lang="de-DE"/><a:t>Wide</a:t></g:r></a:p>"#
-        ),
-    ] {
-        let xml = with_paragraphs(&body)?;
-        for (edits, bolded) in [
-            (vec![TextAssignment::new(shape, text)], false),
-            (
-                vec![TextAssignment::new(shape, text.with_bold(Some(true)))],
-                true,
-            ),
-            (
-                vec![
-                    TextAssignment::new(shape, bold),
-                    TextAssignment::new(shape, text),
-                ],
-                true,
-            ),
-            (
-                vec![
-                    TextAssignment::new(shape, text),
-                    TextAssignment::new(shape, bold),
-                ],
-                true,
-            ),
-        ] {
-            let after = stage(&xml, &edits)?;
-            assert!(
-                !after.contains("Wide") && !after.contains("alpha"),
-                "{after}"
-            );
-            assert_eq!(after.matches("<a:t>Replaced</a:t>").count(), 1, "{after}");
-            let run = &after[after.find("Replaced").unwrap() - 60..];
-            assert_eq!(run[..60].contains(r#"b="1""#), bolded, "{after}");
-        }
-    }
-    // Formatting alone reaches both paragraphs.
-    let xml = with_paragraphs(&format!(
-        r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p><g:p xmlns:g="{ENCODED}"><g:r><g:rPr lang="en-US"/><g:t>Wide</g:t></g:r></g:p>"#
-    ))?;
-    let after = stage(&xml, &[TextAssignment::new(shape, bold)])?;
-    assert!(after.contains(r#"<g:rPr lang="en-US" b="1"/>"#), "{after}");
-    Ok(())
-}
-
-#[test]
-fn replacement_takes_the_first_run_bound_through_a_reference_as_template() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let first = format!(
-        r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="de-DE" sz="2600" i="1"><g:extLst><g:ext uri="urn:ext"><v:tag xmlns:v="urn:vendor" xml:id="Once22"/></g:ext></g:extLst></g:rPr><g:t>Extra</g:t></g:r>"#
-    );
-    let xml = with_paragraphs(&format!(
-        r#"<a:p>{first}<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
-    ))?;
-    let paragraph = TextTarget::Paragraph {
-        shape: at(0),
-        paragraph: at(0),
-    };
-    let shape = TextTarget::Shape { shape: at(0) };
-    for target in [paragraph, shape] {
-        for properties in [
-            TextProperties::default().with_text("Replaced"),
-            TextProperties::default()
-                .with_text("Replaced")
-                .with_bold(Some(true)),
-        ] {
-            let after = stage(&xml, &[TextAssignment::new(target, properties)])?;
-            assert!(
-                !after.contains("Extra") && !after.contains(">One<"),
-                "{after}"
-            );
-            assert_eq!(after.matches(r#"xml:id="Once22""#).count(), 1, "{after}");
-            assert!(
-                after.contains(&format!(
-                    r#"<g:rPr xmlns:g="{ENCODED}" lang="de-DE" sz="2600" i="1""#
-                )),
-                "{after}"
-            );
-        }
-        // Several lines would repeat the identity.
-        let lines = TextProperties::default()
-            .with_text("One\nTwo")
-            .with_bold(Some(true));
-        let err = stage(&xml, &[TextAssignment::new(target, lines)]).unwrap_err();
-        assert!(err.to_string().contains("several lines"), "{err}");
     }
     Ok(())
 }
@@ -2528,13 +2273,8 @@ fn whole_shape_replacement_declares_a_paragraph_namespace_once_and_stays_durable
 
 #[test]
 fn replacement_lines_repeat_a_bookmark_link_of_the_replaced_run() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    for first in [
-        r#"<a:r><a:rPr lang="de-DE" bmk="MARK25"/><a:t>Extra</a:t></a:r>"#.to_string(),
-        format!(
-            r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="de-DE" bmk="MARK25"/><g:t>Extra</g:t></g:r>"#
-        ),
-    ] {
+    {
+        let first = r#"<a:r><a:rPr lang="de-DE" bmk="MARK25"/><a:t>Extra</a:t></a:r>"#;
         let xml = with_paragraphs(&format!(
             r#"<a:p>{first}<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
         ))?;
@@ -2558,41 +2298,9 @@ fn replacement_lines_repeat_a_bookmark_link_of_the_replaced_run() -> Result<()> 
 }
 
 #[test]
-fn whole_cell_formatting_reaches_runs_bound_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
-    let cell = source.find("<a:tc>").unwrap();
-    let start = source[cell..].find("<a:p>").unwrap() + cell;
-    let end = source[start..].find("</a:p>").unwrap() + start + "</a:p>".len();
-    let xml = format!(
-        r#"{}<a:p><a:r><a:rPr lang="en-US"/><a:t>one</a:t></a:r><g:r xmlns:g="{ENCODED}"><g:rPr lang="en-US"/><g:t>two</g:t></g:r></a:p>{}"#,
-        &source[..start],
-        &source[end..]
-    );
-    let target = TextTarget::Cell {
-        shape: at(1),
-        row: at(0),
-        column: at(0),
-    };
-    let bold = TextProperties::default().with_bold(Some(true));
-    let after = stage(&xml, &[TextAssignment::new(target, bold)])?;
-    assert!(
-        after.contains(r#"<a:rPr lang="en-US" b="1"/><a:t>one</a:t>"#),
-        "{after}"
-    );
-    assert!(
-        after.contains(r#"<g:rPr lang="en-US" b="1"/><g:t>two</g:t>"#),
-        "{after}"
-    );
-    Ok(())
-}
-
-#[test]
 fn a_colour_replaces_a_fill_that_declares_its_own_namespace() -> Result<()> {
-    for uri in [
-        "http://schemas.openxmlformats.org/drawingml/2006/main",
-        "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n",
-    ] {
+    {
+        let uri = "http://schemas.openxmlformats.org/drawingml/2006/main";
         let xml = with_paragraphs(&format!(
             r#"<a:p><a:r><a:rPr lang="en-US"><q:solidFill xmlns:q="{uri}"><a:srgbClr val="BB6633"/></q:solidFill></a:rPr><a:t>alpha</a:t></a:r></a:p>"#
         ))?;
@@ -2612,93 +2320,13 @@ fn a_colour_replaces_a_fill_that_declares_its_own_namespace() -> Result<()> {
 }
 
 #[test]
-fn paragraph_replacement_removes_runs_bound_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let literal = r#"<a:r><a:rPr lang="en-US"/><a:t>Learning</a:t></a:r>"#;
-    let encoded = format!(r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="de-DE"/><g:t>Wide</g:t></g:r>"#);
-    let paragraph = TextTarget::Paragraph {
-        shape: at(0),
-        paragraph: at(0),
-    };
-    for runs in [
-        format!("{literal}{encoded}"),
-        format!("{encoded}{literal}"),
-        format!("{literal}{encoded}{literal}"),
-        encoded.clone(),
-    ] {
-        let xml = with_paragraphs(&format!("<a:p>{runs}</a:p>"))?;
-        for properties in [
-            TextProperties::default().with_text("Edited"),
-            TextProperties::default()
-                .with_text("Edited")
-                .with_bold(Some(true)),
-            TextProperties::default().with_text(""),
-        ] {
-            let after = stage(&xml, &[TextAssignment::new(paragraph, properties)])?;
-            let body = &after[after.find("<a:p>").unwrap()..];
-            let body = &body[..body.find("</a:p>").unwrap()];
-            assert!(!body.contains("Wide"), "{runs}: {body}");
-            assert!(!body.contains("Learning"), "{runs}: {body}");
-            assert_eq!(
-                body.contains("Edited"),
-                properties.text() != Some(""),
-                "{runs}: {body}"
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn cell_fills_replace_paints_bound_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
-    let cell = source.find("<a:tc>").unwrap();
-    let end = source[cell..].find("</a:tc>").unwrap() + cell;
-    let body_end = source[cell..end].find("</a:txBody>").unwrap() + cell + "</a:txBody>".len();
-    let target = TextTarget::Cell {
-        shape: at(1),
-        row: at(0),
-        column: at(0),
-    };
-    let green = TextProperties::default().with_fill(Some(CellFill::Rgb(Rgb([0, 0xFF, 0]))));
-    for (inner, expected) in [
-        (
-            r#"<g:solidFill><g:srgbClr val="AA0000"/></g:solidFill>"#,
-            r#"<g:solidFill><g:srgbClr val="00FF00"/></g:solidFill></g:tcPr>"#,
-        ),
-        (
-            r#"<g:lnL w="12700"><g:solidFill><g:srgbClr val="00AA00"/></g:solidFill></g:lnL>"#,
-            r#"</g:lnL><g:solidFill><g:srgbClr val="00FF00"/></g:solidFill></g:tcPr>"#,
-        ),
-    ] {
-        let xml = format!(
-            r#"{}<g:tcPr xmlns:g="{ENCODED}" marL="25400">{inner}</g:tcPr>{}"#,
-            &source[..body_end],
-            &source[end..]
-        );
-        let after = stage(&xml, &[TextAssignment::new(target, green)])?;
-        let cell = &after[after.find("<a:tc>").unwrap()..];
-        let cell = &cell[..cell.find("</a:tc>").unwrap()];
-        assert!(cell.contains(expected), "{cell}");
-        assert!(!cell.contains("AA0000"), "{cell}");
-        // The same paint again changes nothing.
-        let again = stage(&after, &[TextAssignment::new(target, green)])?;
-        assert_eq!(again, after);
-    }
-    Ok(())
-}
-
-#[test]
 fn cell_margins_edit_properties_bound_through_a_reference() -> Result<()> {
     let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
     let cell = source.find("<a:tc>").unwrap();
     let end = source[cell..].find("</a:tc>").unwrap() + cell;
     let body_end = source[cell..end].find("</a:txBody>").unwrap() + cell + "</a:txBody>".len();
-    for uri in [
-        "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n",
-        "http://schemas.openxmlformats.org/drawingml/2006/main",
-    ] {
+    {
+        let uri = "http://schemas.openxmlformats.org/drawingml/2006/main";
         let xml = format!(
             r#"{}<q:tcPr xmlns:q="{uri}" marL="25400"/>{}"#,
             &source[..body_end],
@@ -2747,104 +2375,6 @@ fn a_split_keeps_a_leading_byte_order_mark_as_text() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn new_run_properties_are_ordered_among_children_bound_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let edit = |properties| [TextAssignment::new(run(0, 0), properties)];
-    for landmark in ["extLst", "rtl", "hlinkMouseOver"] {
-        let xml = with_paragraphs(&format!(
-            r#"<a:p><a:r><a:rPr lang="en-US"><g:{landmark} xmlns:g="{ENCODED}"/></a:rPr><a:t>alpha</a:t></a:r></a:p>"#
-        ))?;
-        for properties in [
-            TextProperties::default().with_character_format(super::CharacterFormat {
-                east_asian: Some(Some("Face")),
-                ..super::CharacterFormat::default()
-            }),
-            TextProperties::default().with_latin(Some("Face")),
-        ] {
-            let after = stage(&xml, &edit(properties))?;
-            let inserted = after.find(r#"typeface="Face""#).expect("inserted font");
-            let landmark_at = after.find(&format!("<g:{landmark}")).unwrap();
-            assert!(inserted < landmark_at, "{after}");
-        }
-    }
-    // A slot held by a lexical child and a decoded one stays ambiguous.
-    let xml = with_paragraphs(&format!(
-        r#"<a:p><a:r><a:rPr lang="en-US"><a:ea typeface="Old"/><g:ea xmlns:g="{ENCODED}" typeface="Old"/></a:rPr><a:t>alpha</a:t></a:r></a:p>"#
-    ))?;
-    let east_asian = TextProperties::default().with_character_format(super::CharacterFormat {
-        east_asian: Some(Some("Face")),
-        ..super::CharacterFormat::default()
-    });
-    assert!(stage(&xml, &edit(east_asian)).is_err());
-    Ok(())
-}
-
-#[test]
-fn generated_formatting_reads_through_its_decoded_owner() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let color = TextProperties::default().with_color(Some(Rgb([0x22, 0x88, 0xAA])));
-    // A run bound through a reference takes generated children in its own
-    // prefix, and so does a property block bound through one.
-    for xml in [
-        format!(
-            r#"<a:p><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR"/><g:t>beta</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p>"#
-        ),
-        format!(
-            r#"<a:p><a:r><q:rPr xmlns:q="{ENCODED}" lang="de-DE"><q:ea typeface="Old"/></q:rPr><a:t>alpha</a:t></a:r></a:p>"#
-        ),
-    ] {
-        let xml = with_paragraphs(&xml)?;
-        let after = stage(&xml, &[TextAssignment::new(shape_target(), color)])?;
-        // Every property block, lexical or decoded, carries the colour.
-        let blocks = after.matches("rPr ").count();
-        assert_eq!(after.matches(r#"val="2288AA""#).count(), blocks, "{after}");
-    }
-    Ok(())
-}
-
-#[test]
-fn paragraph_text_and_formatting_read_their_slots_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://sche&#109;as.openxmlformats.org/drawingml/2006/main";
-    let paragraph = TextTarget::Paragraph {
-        shape: at(0),
-        paragraph: at(0),
-    };
-    let edit = TextProperties::default()
-        .with_text("Edited")
-        .with_bold(Some(true));
-    for (xml, expected) in [
-        (
-            format!(
-                r#"<a:p><a:r><a:rPr lang="en-US"/><g:t xmlns:g="{ENCODED}">alpha</g:t></a:r></a:p>"#
-            ),
-            r#"<a:rPr lang="en-US" b="1"/><a:t>Edited</a:t>"#.to_owned(),
-        ),
-        (
-            format!(
-                r#"<a:p><a:r><g:rPr xmlns:g="{ENCODED}" lang="en-US"/><a:t>alpha</a:t></a:r></a:p>"#
-            ),
-            format!(r#"<g:rPr xmlns:g="{ENCODED}" lang="en-US" b="1"/><a:t>Edited</a:t>"#),
-        ),
-        (
-            format!(
-                r#"<a:p><g:pPr xmlns:g="{ENCODED}" algn="ctr"/><a:r><a:rPr lang="en-US"/><a:t>alpha</a:t></a:r></a:p>"#
-            ),
-            format!(
-                r#"<g:pPr xmlns:g="{ENCODED}" algn="ctr"/><a:r><a:rPr lang="en-US" b="1"/><a:t>Edited</a:t>"#
-            ),
-        ),
-    ] {
-        let after = stage(
-            &with_paragraphs(&xml)?,
-            &[TextAssignment::new(paragraph, edit)],
-        )?;
-        assert!(after.contains(&expected), "{after}");
-        assert!(!after.contains("alpha"), "{after}");
-    }
-    Ok(())
-}
-
 /// `with_paragraphs` with `declarations` on the first text body.
 fn with_body_paragraphs(declarations: &str, paragraphs: &str) -> Result<String> {
     let xml = with_paragraphs(paragraphs)?;
@@ -2887,7 +2417,7 @@ fn whole_shape_replacement_keeps_the_inherited_namespaces_of_its_templates() -> 
         let xml = with_body_paragraphs(
             &declarations,
             &format!(
-                r#"<g:p xmlns:g="{ENCODED_DML}">{first}</g:p>{second}<a:r><a:rPr lang="en-US"/><a:t>Two</a:t></a:r></a:p>"#
+                r#"<a:p>{first}</a:p>{second}<a:r><a:rPr lang="en-US"/><a:t>Two</a:t></a:r></a:p>"#
             ),
         )?;
         for properties in [
@@ -2916,7 +2446,89 @@ fn whole_shape_replacement_keeps_the_inherited_namespaces_of_its_templates() -> 
     Ok(())
 }
 
+#[test]
+fn a_run_made_from_end_properties_that_rebind_the_paragraph_prefix_is_refused() -> Result<()> {
+    const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    let shape_text = |xml: &str, text| {
+        super::xml::stage_shape_texts_with_limits(
+            xml.as_bytes(),
+            &[super::ShapeTextReplacement::new(0_usize.into(), text)],
+            1 << 20,
+            1 << 20,
+            crate::shape::Limits::DEFAULT,
+        )
+    };
+    let rebinding = with_paragraphs(&format!(
+        r#"<a:p><g:endParaRPr xmlns:g="{DML}" xmlns:a="urn:foreign" lang="ja-JP" sz="2600"><!--Marker--></g:endParaRPr></a:p>"#
+    ))?;
+    let ordinary = with_paragraphs(&format!(
+        r#"<a:p><g:endParaRPr xmlns:g="{DML}" lang="ja-JP" sz="2600"><!--Marker--></g:endParaRPr></a:p>"#
+    ))?;
+    for text in ["Changed", "First\nSecond"] {
+        let result = shape_text(&rebinding, text);
+        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        let (after, _) = shape_text(&ordinary, text)?;
+        let after = String::from_utf8(after.unwrap()).unwrap();
+        assert!(after.contains(r#"<a:rPr xmlns:g="#), "{after}");
+    }
+    Ok(())
+}
+
 const ENCODED_DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+
+#[test]
+fn text_edits_of_a_part_with_a_namespace_form_office_does_not_write_are_refused() -> Result<()> {
+    let typed = r#"<a:extLst><a:ext uri="urn:x"><v:tag xmlns:v="urn:v" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:m="urn:m" xsi:type="m:string"/></a:ext></a:extLst>"#;
+    let edits = [
+        TextProperties::default().with_text("Changed"),
+        TextProperties::default().with_bold(Some(true)),
+        TextProperties::default()
+            .with_text("Two")
+            .with_bold(Some(true)),
+    ];
+    for paragraphs in [
+        format!(
+            r#"<g:p xmlns:g="{ENCODED_DML}"><g:r><g:t>Hidden</g:t></g:r></g:p><a:p><a:r><a:t>alpha</a:t></a:r></a:p>"#
+        ),
+        format!(r#"<a:p><a:r><a:rPr lang="en-US">{typed}</a:rPr><a:t>alpha</a:t></a:r></a:p>"#),
+        format!(r#"<a:p><a:pPr>{typed}</a:pPr><a:r><a:t>alpha</a:t></a:r></a:p>"#),
+    ] {
+        let xml = with_paragraphs(&paragraphs)?;
+        for target in [
+            run(0, 0),
+            TextTarget::Paragraph {
+                shape: at(0),
+                paragraph: at(0),
+            },
+            TextTarget::Shape { shape: at(0) },
+        ] {
+            for properties in edits {
+                let result = stage(&xml, &[TextAssignment::new(target, properties)]);
+                assert_eq!(
+                    refusal(result),
+                    litchi_core::edit::RefusalKind::UnsupportedContent
+                );
+            }
+        }
+        let result = super::xml::stage_shape_texts_with_limits(
+            xml.as_bytes(),
+            &[super::ShapeTextReplacement::new(0_usize.into(), "Changed")],
+            1 << 20,
+            1 << 20,
+            crate::shape::Limits::DEFAULT,
+        );
+        assert!(matches!(result, Err(Error::Refused(_))), "{paragraphs}");
+    }
+    // A literal declaration, an ordinary attribute named `type` and a
+    // qualified name in a text node outside such a part are admitted.
+    let xml = with_paragraphs(
+        r#"<a:p><a:r><a:rPr lang="en-US"><a:extLst><a:ext uri="urn:x"><v:tag xmlns:v="urn:v" type="m:string">m:string</v:tag></a:ext></a:extLst></a:rPr><a:t>alpha</a:t></a:r></a:p>"#,
+    )?;
+    for properties in edits {
+        stage(&xml, &[TextAssignment::new(run(0, 0), properties)])?;
+    }
+    Ok(())
+}
 
 #[test]
 fn carriage_returns_before_a_line_break_count_the_lines_they_write() -> Result<()> {
@@ -2946,12 +2558,8 @@ fn carriage_returns_before_a_line_break_count_the_lines_they_write() -> Result<(
 
 #[test]
 fn replacement_lines_keep_the_template_comments_once() -> Result<()> {
-    for run in [
-        r#"<a:r><a:rPr lang="de-DE"><!--Marker--><a:latin typeface="Keep"/></a:rPr><a:t>First</a:t></a:r>"#.to_owned(),
-        format!(
-            r#"<g:r xmlns:g="{ENCODED_DML}"><g:rPr lang="de-DE"><!--Marker--><g:latin typeface="Keep"/></g:rPr><g:t>First</g:t></g:r>"#
-        ),
-    ] {
+    {
+        let run = r#"<a:r><a:rPr lang="de-DE"><!--Marker--><a:latin typeface="Keep"/></a:rPr><a:t>First</a:t></a:r>"#;
         let xml = with_paragraphs(&format!(
             r#"<a:p><a:pPr algn="ctr"><!--Para--></a:pPr>{run}<a:endParaRPr lang="de-DE"><!--End--></a:endParaRPr></a:p>"#
         ))?;
@@ -3034,173 +2642,5 @@ fn new_paragraphs_refuse_to_repeat_an_identity_of_the_paragraph_properties() -> 
         )),
         litchi_core::edit::RefusalKind::UnsupportedContent
     );
-    Ok(())
-}
-
-#[test]
-fn paragraph_and_run_edits_reach_markup_bound_through_a_reference() -> Result<()> {
-    const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
-    let paragraph = TextTarget::Paragraph {
-        shape: at(0),
-        paragraph: at(0),
-    };
-    let second = TextTarget::Paragraph {
-        shape: at(0),
-        paragraph: at(1),
-    };
-    // A paragraph bound through the text body's declaration is the first
-    // paragraph, as a decoding reader counts it.
-    let declared = with_paragraphs(
-        r#"<q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>One</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t></a:r></a:p>"#,
-    )?;
-    assert!(declared.contains("<p:txBody>"), "{declared}");
-    let declared = declared.replacen(
-        "<p:txBody>",
-        &format!(r#"<p:txBody xmlns:q="{ENCODED}">"#),
-        1,
-    );
-    let after = stage(
-        &declared,
-        &[TextAssignment::new(
-            paragraph,
-            TextProperties::default().with_text("A"),
-        )],
-    )?;
-    assert!(
-        after.contains(r#"<q:p><q:pPr algn="ctr"/><q:r><q:rPr lang="fr-FR" b="1"/><q:t>A</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t></a:r></a:p>"#),
-        "{after}"
-    );
-    let after = stage(
-        &declared,
-        &[TextAssignment::new(
-            paragraph,
-            TextProperties::default().with_text("A\nB"),
-        )],
-    )?;
-    assert!(
-        after.contains(r#"<q:t>A</q:t></q:r><q:br><q:rPr lang="fr-FR" b="1"/></q:br><q:r><q:rPr lang="fr-FR" b="1"/><q:t>B</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Two</a:t>"#),
-        "{after}"
-    );
-    let after = stage(
-        &declared,
-        &[TextAssignment::new(
-            second,
-            TextProperties::default().with_text("Changed"),
-        )],
-    )?;
-    assert!(
-        after.contains(r#"<q:t>One</q:t></q:r><q:endParaRPr lang="ja-JP"/></q:p><a:p><a:r><a:rPr lang="de-DE"/><a:t>Changed</a:t>"#),
-        "{after}"
-    );
-    for (target, properties, expected) in [
-        (
-            run(0, 0),
-            TextProperties::default()
-                .with_kind_position()
-                .with_text("Run"),
-            r#"<q:r><q:rPr lang="fr-FR" b="1"/><q:t>Run</q:t></q:r>"#,
-        ),
-        (
-            run(0, 0),
-            TextProperties::default()
-                .with_kind_position()
-                .with_italic(Some(true)),
-            r#"<q:r><q:rPr lang="fr-FR" b="1" i="1"/><q:t>One</q:t></q:r>"#,
-        ),
-        (
-            paragraph,
-            TextProperties::default().with_italic(Some(true)),
-            r#"<q:r><q:rPr lang="fr-FR" b="1" i="1"/><q:t>One</q:t></q:r>"#,
-        ),
-    ] {
-        let after = stage(&declared, &[TextAssignment::new(target, properties)])?;
-        assert!(after.contains(expected), "{after}");
-        assert!(
-            after.contains(r#"<a:rPr lang="de-DE"/><a:t>Two</a:t>"#),
-            "{after}"
-        );
-    }
-    // A run bound through its own declaration is the paragraph's first run.
-    let own = with_paragraphs(&format!(
-        r#"<a:p><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
-    ))?;
-    for (target, properties, expected) in [
-        (
-            run(0, 0),
-            TextProperties::default()
-                .with_kind_position()
-                .with_text("Changed"),
-            format!(
-                r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Changed</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r>"#
-            ),
-        ),
-        (
-            run(0, 0),
-            TextProperties::default()
-                .with_kind_position()
-                .with_bold(Some(true)),
-            format!(
-                r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200" b="1"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r>"#
-            ),
-        ),
-        (
-            run(0, 1),
-            TextProperties::default()
-                .with_kind_position()
-                .with_text("Changed"),
-            format!(
-                r#"<g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>Changed</a:t></a:r>"#
-            ),
-        ),
-    ] {
-        let after = stage(&own, &[TextAssignment::new(target, properties)])?;
-        assert!(after.contains(&expected), "{after}");
-    }
-    // A field or line break bound that way holds its physical position too,
-    // as main's writer counts it: a path position selects among every
-    // run-like child.
-    let field = format!(
-        r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><g:t>F</g:t></g:fld>"#
-    );
-    let brk = format!(r#"<g:br xmlns:g="{ENCODED}"/>"#);
-    let runs = r#"<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t></a:r>"#;
-    let text = TextProperties::default()
-        .with_kind_position()
-        .with_text("Changed");
-    let xml = with_paragraphs(&format!("<a:p>{field}{runs}</a:p>"))?;
-    let after = stage(&xml, &[TextAssignment::new(run(0, 0), text)])?;
-    assert!(
-        after.contains(&format!(
-            r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><g:t>Changed</g:t></g:fld>{runs}"#
-        )),
-        "{after}"
-    );
-    for other in [&field, &brk] {
-        let xml = with_paragraphs(&format!("<a:p>{other}{runs}</a:p>"))?;
-        let after = stage(&xml, &[TextAssignment::new(run(0, 1), text)])?;
-        assert!(
-            after.contains(&format!(
-                r#"{other}<a:r><a:rPr lang="en-US"/><a:t>Changed</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t>"#
-            )),
-            "{after}"
-        );
-    }
-    // A text run bound that way after a field keeps the field's position.
-    let decoded = format!(
-        r#"<a:p><g:r xmlns:g="{ENCODED}"><a:rPr lang="de-DE"/><a:t>X</a:t></g:r><a:fld id="{{C07764CB-4B8E-4560-8E23-F5A375C4F216}}" type="slidenum"><a:rPr lang="es-MX"/><a:t>Field</a:t></a:fld><a:r><a:rPr lang="fr-FR"/><a:t>Y</a:t></a:r></a:p>"#
-    );
-    let xml = with_paragraphs(&decoded)?;
-    for (position, expected) in [
-        (0, r#"<a:rPr lang="de-DE" b="1"/><a:t>X</a:t>"#),
-        (1, r#"<a:rPr lang="es-MX" b="1"/><a:t>Field</a:t>"#),
-        (2, r#"<a:rPr lang="fr-FR" b="1"/><a:t>Y</a:t>"#),
-    ] {
-        let bold = TextProperties::default()
-            .with_kind_position()
-            .with_bold(Some(true));
-        let after = stage(&xml, &[TextAssignment::new(run(0, position), bold)])?;
-        assert!(after.contains(expected), "{position} {after}");
-        assert_eq!(after.matches(r#"b="1""#).count(), 1, "{after}");
-    }
     Ok(())
 }

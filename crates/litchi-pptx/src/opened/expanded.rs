@@ -521,6 +521,94 @@ pub(crate) fn without(fragment: &[u8], ranges: &[std::ops::Range<usize>]) -> Vec
     out
 }
 
+const XSI_NAMESPACE: &[u8] = b"http://www.w3.org/2001/XMLSchema-instance";
+
+/// Refuse a text, paragraph, run or hyperlink edit of a part whose markup
+/// holds a namespace declaration spelled with character references, or an
+/// `xsi:type` attribute, whose value is a qualified name. Office
+/// applications write neither, and an edit that moves, keeps or declares
+/// markup around them cannot keep the meaning of every name and value.
+pub(crate) fn refuse_unwritten_namespace_forms(xml: &[u8], operation: &'static str) -> Result<()> {
+    if !may_hold_unwritten_namespace_forms(xml) {
+        return Ok(());
+    }
+    let refusal = || {
+        Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            operation,
+            "the part declares a namespace with character references or types a value with \
+             xsi:type, which Office applications do not write; edit it in an application \
+             that rewrites the markup first",
+        )
+    };
+    let mut reader = quick_xml::NsReader::from_reader(xml);
+    loop {
+        // Markup that does not parse is left to the edit, which reports it.
+        let Ok(event) = reader.read_event() else {
+            return Ok(());
+        };
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attribute in tag.checked_attributes() {
+                    let Ok(attribute) = attribute else {
+                        return Ok(());
+                    };
+                    if is_declaration(attribute.key.as_ref()) {
+                        // A reference that does not decode is reported as
+                        // malformed markup by the edit itself.
+                        if attribute.value.contains(&b'&')
+                            && std::str::from_utf8(&attribute.value)
+                                .is_ok_and(|value| quick_xml::escape::unescape(value).is_ok())
+                        {
+                            return Err(refusal());
+                        }
+                        continue;
+                    }
+                    let (resolved, local) = reader.resolver().resolve_attribute(attribute.key);
+                    if local.as_ref() == b"type"
+                        && matches!(resolved, ResolveResult::Bound(Namespace(uri)) if uri == XSI_NAMESPACE)
+                    {
+                        return Err(refusal());
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}
+
+/// A byte scan that finds every part [`refuse_unwritten_namespace_forms`]
+/// refuses: one with a namespace declaration whose value holds `&` or is
+/// the XML Schema instance namespace. It may also find text that only
+/// looks like such a declaration, which the parse then admits.
+fn may_hold_unwritten_namespace_forms(xml: &[u8]) -> bool {
+    memchr::memmem::find_iter(xml, b"xmlns").any(|at| {
+        if !at
+            .checked_sub(1)
+            .is_some_and(|before| xml[before].is_ascii_whitespace())
+        {
+            return false;
+        }
+        let rest = &xml[at + 5..];
+        let Some(equals) = rest.iter().position(|&byte| byte == b'=') else {
+            return false;
+        };
+        let value = rest[equals + 1..].trim_ascii_start();
+        let Some((&quote, value)) = value.split_first() else {
+            return false;
+        };
+        if quote != b'"' && quote != b'\'' {
+            return false;
+        }
+        let value = value
+            .iter()
+            .position(|&byte| byte == quote)
+            .map_or(value, |end| &value[..end]);
+        value.contains(&b'&') || value == XSI_NAMESPACE
+    })
+}
+
 /// Whether `fragment` holds an `xml:id` identity, which may occur once.
 pub(crate) fn holds_identity(fragment: &[u8]) -> Result<bool> {
     let mut reader = Reader::from_reader(fragment);

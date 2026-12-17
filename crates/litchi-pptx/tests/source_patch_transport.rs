@@ -818,49 +818,6 @@ fn native_text_box_uses_the_first_tree_extension_boundary_and_replays() {
 }
 
 #[test]
-fn text_before_and_after_extension_lists_remains_durable() {
-    use soapberry_zip::office::{ArchiveLimits, ArchiveReader};
-    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
-    let slide = "ppt/slides/slide1.xml";
-    for spelling in ["ma&#105;n", "ma&#x69;n"] {
-        let payload = format!(
-            r#"<a:extLst><a:ext uri="urn:vendor"><v:vendor xmlns:v="urn:vendor" xmlns:s="http://schemas.openxmlformats.org/drawingml/2006/{spelling}"><s:t>RETAIN</s:t></v:vendor></a:ext></a:extLst>"#
-        );
-        for place in ["bodyPr", "pPr", "rPr", "endParaRPr"] {
-            let source = rewrite_parts(
-                input,
-                |name| name == slide,
-                |xml| match place {
-                    "bodyPr" => xml.replacen("</a:bodyPr>", &format!("{payload}</a:bodyPr>"), 1),
-                    "pPr" => xml.replacen("<a:p>", &format!("<a:p><a:pPr>{payload}</a:pPr>"), 1),
-                    _ => {
-                        let pos = xml.find(&format!("<a:{place} ")).unwrap();
-                        let end = pos + xml[pos..].find("/>").unwrap();
-                        format!("{}>{payload}</a:{place}>{}", &xml[..end], &xml[end + 2..])
-                    },
-                },
-            );
-            for steps in [
-                &["first"][..],
-                &["first", "first"],
-                &["append", "first"],
-                &["first", "append"],
-                &["first", "remove second"],
-                &["first", "hide"],
-            ] {
-                let out = check_sequence(&source, steps);
-                let file = ArchiveReader::new(&out, ArchiveLimits::default()).unwrap();
-                let xml = String::from_utf8(file.read(slide).unwrap()).unwrap();
-                assert!(
-                    xml.contains("<a:t>fresh</a:t>") && xml.contains(&payload),
-                    "{place}: {steps:?}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn multiline_shape_text_with_an_extension_paragraph_replays() {
     use soapberry_zip::office::{ArchiveLimits, ArchiveReader};
     let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
@@ -875,58 +832,6 @@ fn multiline_shape_text_with_an_extension_paragraph_replays() {
     let file = ArchiveReader::new(&out, ArchiveLimits::default()).unwrap();
     let xml = String::from_utf8(file.read(slide).unwrap()).unwrap();
     assert!(xml.contains("<a:t>Alpha</a:t>") && xml.contains("<a:t>Beta</a:t>"));
-}
-
-#[test]
-fn native_edit_uses_the_lexical_text_bodies_in_alternate_content() {
-    use litchi_pptx::{Package as Eager, opened};
-    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
-    let source = rewrite_parts(
-        input,
-        |name| name == "ppt/slides/slide1.xml",
-        |xml| {
-            let start = xml.find("<p:txBody>").unwrap();
-            let end = xml.find("</p:txBody>").unwrap() + "</p:txBody>".len();
-            let body = |prefix: &str, uri: &str, text: &str| {
-                xml[start..end]
-                    .replace("p:txBody", &format!("{prefix}:txBody"))
-                    .replace(
-                        &format!("<{prefix}:txBody>"),
-                        &format!(r#"<{prefix}:txBody xmlns:{prefix}="{uri}">"#),
-                    )
-                    .replace("Learning PPTX", text)
-            };
-            let choice = body(
-                "h",
-                "http://s&#x63;hemas.openxmlformats.org/presentationml/2006/main",
-                "Choice",
-            );
-            let fallback = body(
-                "b",
-                "http://schemas.openxmlformats.org/presentationml/2006/main",
-                "Fallback",
-            );
-            format!(
-                r#"{}<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:drv="urn:unimplemented"><mc:Choice Requires="drv">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>{}"#,
-                &xml[..start],
-                &xml[start..]
-            )
-        },
-    );
-    let original = Eager::from_reader(std::io::Cursor::new(source.to_bytes().unwrap())).unwrap();
-    let mut edit = original.opened_presentation().unwrap().edit();
-    edit.set_shape_text(0usize, 0usize, "fresh").unwrap();
-    let (after, patch) = edit.commit().unwrap().into_parts();
-    let decode = |p: &opened::Patch| {
-        opened::Patch::from_bytes(&p.to_bytes().unwrap(), opened::Limits::default()).unwrap()
-    };
-    let replay = original.apply(&decode(&patch)).unwrap().into_package();
-    assert!(replay.to_bytes().unwrap() == after.to_bytes().unwrap());
-    let inverse = replay
-        .apply(&decode(&patch.inverse()))
-        .unwrap()
-        .into_package();
-    assert!(inverse.to_bytes().unwrap() == original.to_bytes().unwrap());
 }
 
 #[test]

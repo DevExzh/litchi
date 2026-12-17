@@ -880,8 +880,7 @@ fn table_positions_require_the_entire_physical_list_to_agree() {
 }
 
 #[test]
-fn text_edits_count_siblings_bound_through_a_reference() {
-    const KEPT: &str = r#"rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t>"#;
+fn text_edits_beside_siblings_bound_through_a_reference_are_refused() {
     let paragraph = "/slide[1]/shape[1]/paragraph[1]";
     for tag in ["p", "r"] {
         for uri in ["ma&#x69;n", "ma&#105;n"] {
@@ -889,67 +888,29 @@ fn text_edits_count_siblings_bound_through_a_reference() {
                 let bytes = addressed_siblings(tag, uri, last);
                 for file in owners(&bytes) {
                     assert_eq!(reported(&file, RUN, "lang"), "en-US");
-                    if !last {
-                        // A paragraph or run bound through the reference
-                        // comes first for a reader that decodes it, as
-                        // main's writer counts it: the edit reaches it.
-                        for (key, value, written) in [
-                            ("text", "Updated", r#"rPr lang="de-DE"/><a:t>Updated</a:t>"#),
-                            (
-                                "bold",
-                                "true",
-                                r#"rPr lang="de-DE" b="1"/><a:t>First</a:t>"#,
-                            ),
-                            ("lang", "fr-CA", r#"rPr lang="fr-CA"/><a:t>First</a:t>"#),
-                        ] {
-                            let edited = file
-                                .set(RUN, Props::new().with(Key::wire(key), value))
-                                .unwrap();
-                            let xml = property_guards::slide_xml(&edited.to_bytes().unwrap());
-                            assert!(xml.contains(written), "{key} {xml}");
-                            assert!(xml.contains(KEPT), "{key} {xml}");
-                            assert!(xml.contains(uri), "{key} {xml}");
-                        }
-                    }
-                    let linked = [("text", "Updated"), ("link", "https://example.org/r")];
-                    if !last {
-                        check_conflict(&file, RUN, linked, Code::UnsupportedCapability);
-                    } else {
-                        // Compaction keeps the later sibling's binding as
-                        // spelled, so it stays outside the edit.
-                        for reverse in [false, true] {
-                            let edited = file.set(RUN, pair(linked, reverse)).unwrap();
-                            let mut zip =
-                                zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap()))
-                                    .unwrap();
-                            let mut xml = String::new();
-                            zip.by_name("ppt/slides/slide1.xml")
-                                .unwrap()
-                                .read_to_string(&mut xml)
-                                .unwrap();
-                            let (first, later) = xml.split_once("</a:r>").unwrap();
-                            assert!(first.contains("Updated") && first.contains("hlinkClick"));
-                            assert!(later.contains(uri), "{later}");
-                            assert!(
-                                later.contains(r#"lang="de-DE"/><a:t>First</a:t>"#),
-                                "{later}"
-                            );
-                        }
-                    }
-                    refuses_position(&file, RUN, None);
-                    if tag == "p" {
-                        if !last {
-                            let edited = file
-                                .set(paragraph, Props::new().with(Key::wire("align"), "center"))
-                                .unwrap();
-                            let xml = property_guards::slide_xml(&edited.to_bytes().unwrap());
-                            assert!(
-                                xml.contains(r#"pPr algn="ctr"/><a:r><a:rPr lang="de-DE"/>"#),
-                                "{xml}"
-                            );
-                        }
-                        refuses_position(&file, paragraph, None);
-                    }
+                }
+                for fields in [
+                    vec![("text", "Updated")],
+                    vec![("bold", "true")],
+                    vec![("lang", "fr-CA")],
+                    vec![("font.ea", "NewFace")],
+                    vec![("text", "Updated"), ("link", "https://example.org/r")],
+                    vec![("link", "https://example.org/r"), ("text", "Updated")],
+                ] {
+                    property_guards::refused(
+                        &bytes,
+                        RUN,
+                        Props::from_wire(fields),
+                        Code::UnsupportedCapability,
+                    );
+                }
+                if tag == "p" {
+                    property_guards::refused(
+                        &bytes,
+                        paragraph,
+                        Props::from_wire([("align", "center")]),
+                        Code::UnsupportedCapability,
+                    );
                 }
             }
         }
@@ -1218,7 +1179,10 @@ fn drawing_additions_keep_their_own_identity_at_the_shape_tree_boundary() {
                     let (node, item) = add_request(kind, fields, "/slide[1]");
                     let direct = file.add("/slide[1]", node);
                     let batch = file.batch([item], BatchMode::Atomic);
-                    if early && direct.is_err() {
+                    // Text written into a part that declares a namespace
+                    // with character references is refused.
+                    let encoded = ext.contains("&#");
+                    if (early || encoded) && direct.is_err() {
                         for result in [direct.err(), batch.err()] {
                             let e = result.expect("direct and atomic insertion disagree");
                             assert!(
@@ -2047,13 +2011,13 @@ fn competing_text_siblings_keep_the_original_owner_specific_result() {
             item.props = Some(props.clone());
             let direct = file.set(RUN, props);
             let batch = file.batch([item], BatchMode::Atomic);
-            // The invisible text element competes with the visible one, so
-            // neither can be chosen as the replaced text.
+            // A part that declares a namespace with character references
+            // takes no text edit.
             for outcome in [direct.as_ref(), batch.as_ref().map(|commit| commit.file())] {
                 let code = outcome.err().map(|e| e.code());
                 assert_eq!(
                     code,
-                    Some(Code::UnsupportedProperty),
+                    Some(Code::UnsupportedCapability),
                     "{declaration} {mode:?}"
                 );
             }
@@ -2212,35 +2176,6 @@ fn list_replacement_and_border_clearing_preserve_opaque_content() {
                     Props::new().with(Key::wire(key.as_str()), PropValue::Null),
                     code,
                 );
-            }
-        }
-    }
-}
-
-#[test]
-fn later_encoded_text_siblings_leave_the_first_run_editable() {
-    for tag in ["p", "r"] {
-        for spelling in ["ma&#x69;n", "ma&#105;n"] {
-            let bytes = addressed_siblings(tag, spelling, true);
-            let file =
-                open_bytes_with(bytes, &OpenOptions::new().source_mode(SourceMode::Auto)).unwrap();
-            for (key, value) in [
-                ("text", "Updated"),
-                ("bold", "true"),
-                ("font.latin", "Liberation Serif"),
-                ("font.ea", "NewFace"),
-            ] {
-                let edited = file.set(RUN, props! {Key::wire(key)=>value}).unwrap();
-                let mut zip =
-                    zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap())).unwrap();
-                let mut xml = String::new();
-                zip.by_name("ppt/slides/slide1.xml")
-                    .unwrap()
-                    .read_to_string(&mut xml)
-                    .unwrap();
-                let (first, later) = xml.split_once("</a:r>").unwrap();
-                assert!(first.contains(if key == "bold" { r#"b="1""# } else { value }));
-                assert!(later.contains(r#"lang="de-DE"/><a:t>First</a:t>"#));
             }
         }
     }
