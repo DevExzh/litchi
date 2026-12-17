@@ -562,6 +562,110 @@ fn changed_layout(before: Layout) -> TestResult<Layout> {
 }
 
 #[test]
+fn body_text_invalidates_saved_layout_and_previews_and_restores_both_on_undo() -> TestResult {
+    fn view_root(bytes: &[u8]) -> TestResult<tp::ViewStateRootArchive> {
+        let archive = Archive::parse(
+            &component_stream(bytes, VIEW_STATE_MEMBER)?,
+            Default::default(),
+        )?;
+        let root = archive
+            .objects
+            .iter()
+            .flat_map(|object| &object.messages)
+            .find(|message| message.type_ == VIEW_STATE_ROOT_MESSAGE_TYPE)
+            .ok_or_else(|| io::Error::other("missing view-state root"))?;
+        Ok(tp::ViewStateRootArchive::decode(root.data.as_slice())?)
+    }
+
+    let bytes = std::fs::read(fixture_path())?;
+    let package = Package::from_bytes(&bytes)?;
+    let before = view_root(&bytes)?;
+    assert!(before.layout_state.is_some());
+    assert!(before.view_state.is_some());
+    let mut edit = package.edit_body_text()?;
+    edit.set("A different first page 🦋")?;
+    let commit = edit.commit()?;
+    let changed = exact_bytes(commit.package())?;
+    let after = view_root(&changed)?;
+    assert!(after.layout_state.is_none());
+    assert_eq!(before.view_state, after.view_state);
+    assert_only_layout_components_and_previews_changed(&bytes, &changed)?;
+    assert_eq!(commit.diagnostics().touched_components(), 2);
+    let replay = package.apply_section_text(commit.patch())?;
+    assert_eq!(exact_bytes(replay.package())?, changed);
+    assert_eq!(replay.diagnostics().touched_components(), 2);
+    let undo = replay
+        .package()
+        .apply_section_text(&commit.patch().inverse())?;
+    assert_eq!(exact_bytes(undo.package())?, bytes);
+    assert_eq!(undo.diagnostics().touched_components(), 2);
+
+    let mut edit = commit.package().edit_body_text()?;
+    edit.set("Already invalidated")?;
+    let second = edit.commit()?;
+    assert_eq!(second.diagnostics().touched_components(), 1);
+    assert_eq!(
+        component_stream(&exact_bytes(second.package())?, VIEW_STATE_MEMBER)?,
+        component_stream(&changed, VIEW_STATE_MEMBER)?,
+    );
+    Ok(())
+}
+
+#[test]
+fn text_changes_prune_only_rooted_layout_and_exact_preview_names() -> TestResult {
+    for (has_view, shared, has_previews) in [
+        (true, true, false),
+        (true, false, true),
+        (false, false, true),
+    ] {
+        let bytes =
+            synthetic_package_with_view_location(full_layout()?, has_view, has_previews, shared)?;
+        let package = Package::from_bytes(&bytes)?;
+        let mut edit = package.edit_body_text()?;
+        edit.set("Revised")?;
+        let commit = edit.commit()?;
+        let target = exact_bytes(commit.package())?;
+        assert_only_layout_components_and_previews_changed(&bytes, &target)?;
+        assert_eq!(
+            commit.diagnostics().touched_components(),
+            1 + usize::from(has_view && !shared)
+        );
+        if has_view {
+            let member = if shared {
+                DOCUMENT_MEMBER
+            } else {
+                VIEW_STATE_MEMBER
+            };
+            let rooted = message_payload_in(
+                &target,
+                member,
+                VIEW_STATE_ROOT_IDENTIFIER,
+                VIEW_STATE_ROOT_MESSAGE_TYPE,
+            )?;
+            assert!(
+                tp::ViewStateRootArchive::decode(rooted.as_slice())?
+                    .layout_state
+                    .is_none()
+            );
+            let detached = |bytes: &[u8]| {
+                message_payload_in(
+                    bytes,
+                    member,
+                    DETACHED_VIEW_STATE_ROOT_IDENTIFIER,
+                    VIEW_STATE_ROOT_MESSAGE_TYPE,
+                )
+            };
+            assert_eq!(detached(&bytes)?, detached(&target)?);
+        }
+        let restored = commit
+            .package()
+            .apply_section_text(&commit.patch().inverse())?;
+        assert_eq!(exact_bytes(restored.package())?, bytes);
+    }
+    Ok(())
+}
+
+#[test]
 fn native_fixture_noop_change_preview_deletion_semantics_and_inverse() -> TestResult {
     let bytes = std::fs::read(fixture_path())?;
     let package = Package::from_bytes(&bytes)?;
