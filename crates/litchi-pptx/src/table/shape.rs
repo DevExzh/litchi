@@ -2368,97 +2368,49 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        let start = matches!(event, Event::Start(_));
         match event {
-            Event::Start(element) => {
+            Event::Start(element) | Event::Empty(element) => {
                 if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
                     fragment_prefix =
                         Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
                 }
-                depth = depth
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("table cell XML depth overflow"))?;
-                if depth > MAX_DEPTH {
-                    return Err(limit(
-                        crate::error::CodecLimitKind::XmlDepth,
-                        depth,
-                        MAX_DEPTH,
-                    ));
+                if start {
+                    depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("table cell XML depth overflow"))?;
+                    if depth > MAX_DEPTH {
+                        return Err(limit(
+                            crate::error::CodecLimitKind::XmlDepth,
+                            depth,
+                            MAX_DEPTH,
+                        ));
+                    }
                 }
-                if is_drawingml(
-                    &namespace,
-                    element.name(),
-                    b"p",
-                    &fragment_prefix,
-                    allow_fragment_fallback,
-                ) {
-                    if paragraph_seen && !result.is_empty() && !result.ends_with(' ') {
-                        result.push(' ');
+                let drawing = |local: &[u8]| {
+                    is_drawingml(
+                        &namespace,
+                        element.name(),
+                        local,
+                        &fragment_prefix,
+                        allow_fragment_fallback,
+                    )
+                };
+                if drawing(b"p") {
+                    // Both an empty paragraph and a paragraph after a soft
+                    // break contribute their own boundary.
+                    if paragraph_seen {
+                        result.push('\n');
                     }
                     paragraph_seen = true;
-                } else if text_depth.is_none()
-                    && is_drawingml(
-                        &namespace,
-                        element.name(),
-                        b"t",
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    )
-                {
+                } else if start && text_depth.is_none() && drawing(b"t") {
                     text_depth = Some(depth);
-                } else if is_drawingml(
-                    &namespace,
-                    element.name(),
-                    b"br",
-                    &fragment_prefix,
-                    allow_fragment_fallback,
-                ) {
+                } else if drawing(b"br") {
                     result.push('\n');
-                } else if tab_list_depth.is_none()
-                    && is_drawingml(
-                        &namespace,
-                        element.name(),
-                        b"tabLst",
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    )
-                {
+                } else if start && tab_list_depth.is_none() && drawing(b"tabLst") {
                     tab_list_depth = Some(depth);
-                } else if tab_list_depth.is_none()
-                    && is_drawingml(
-                        &namespace,
-                        element.name(),
-                        b"tab",
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    )
-                {
-                    result.push('\t');
-                }
-            },
-            Event::Empty(element) => {
-                if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
-                    fragment_prefix =
-                        Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
-                }
-                if is_drawingml(
-                    &namespace,
-                    element.name(),
-                    b"br",
-                    &fragment_prefix,
-                    allow_fragment_fallback,
-                ) {
-                    result.push('\n');
-                } else if tab_list_depth.is_none()
-                    && is_drawingml(
-                        &namespace,
-                        element.name(),
-                        b"tab",
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    )
-                {
-                    // An `a:tab` of an `a:tabLst` defines a tab stop; only
-                    // run content is a tab character.
+                } else if tab_list_depth.is_none() && drawing(b"tab") {
+                    // An a:tab in a:tabLst defines a tab stop.
                     result.push('\t');
                 }
             },
@@ -2510,7 +2462,7 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
             _ => {},
         }
     }
-    Ok(result.trim().to_owned())
+    Ok(result)
 }
 
 /// Whether `haystack` holds `needle`.
@@ -2573,6 +2525,19 @@ mod tests {
             "A & B"
         );
         assert!(table.properties().unwrap().unwrap().first_row);
+    }
+
+    #[test]
+    fn cell_text_preserves_empty_paragraphs_soft_breaks_and_spaces() {
+        let xml = format!(
+            r#"<a:tbl xmlns:a="{DML}"><a:tr><a:tc><a:txBody><a:bodyPr/>
+               <a:p/><a:p><a:r><a:t> a </a:t></a:r><a:br/><a:r><a:t>b</a:t></a:r></a:p>
+               <a:p></a:p><a:p><a:r><a:t>c </a:t></a:r></a:p><a:p/>
+               </a:txBody></a:tc></a:tr></a:tbl>"#
+        );
+        let table = Table::from_xml(xml.as_bytes()).unwrap();
+        let cell = table.cell(0, 0).unwrap().unwrap();
+        assert_eq!(cell.text().unwrap(), "\n a \nb\n\nc \n");
     }
 
     #[test]

@@ -177,6 +177,11 @@ fn main() -> litchi::Result<()> {
 Paths and selectors use the same grammar as OfficeCLI, so OfficeCLI scripts
 and their paths carry over.
 
+In a PPTX file, `query("tc")` returns table cells. Each cell's text keeps
+leading and trailing spaces and uses a line feed for each paragraph boundary
+and explicit line break. To read just the first paragraph, append
+`/paragraph[1]` to the cell path, as in `/slide[3]/table[1]/tr[4]/tc[3]/paragraph[1]`.
+
 ## Views
 
 `view(mode)` renders the whole file as text in one of these modes;
