@@ -452,7 +452,9 @@ impl AppendLayout {
             )
             .map_err(spliced(position))?,
         );
-        if litchi_ooxml_common::mce::mentions_namespace(&xml)
+        // A deferred append has no complete document to project. Route
+        // unusually large attributes through the checked insertion path.
+        if crate::document::readback::risky(&xml)
             || super::contains_namespace_declaration_marker(&xml)
         {
             return Ok(None);
@@ -668,7 +670,7 @@ impl ParagraphTail {
                 return Err(invalid("paragraph insertion failed exact readback"));
             }
         }
-        edit.projected = next;
+        edit.stage_splice(next, self.offset..self.offset);
         Ok(())
     }
 }
@@ -1793,7 +1795,7 @@ impl Edit {
         }
         self.operations.push(operation);
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(())
     }
 
@@ -1921,7 +1923,7 @@ impl Edit {
             xml: Arc::clone(xml),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, offset..offset);
         Ok(self)
     }
 
@@ -1970,7 +1972,7 @@ impl Edit {
             position,
             xml: Arc::clone(xml),
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, from..to);
         Ok(self)
     }
 

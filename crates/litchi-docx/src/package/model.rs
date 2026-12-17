@@ -143,6 +143,9 @@ pub(crate) fn validate_document_main_content_type(content_type: &str) -> Result<
 pub struct Package {
     /// The underlying OPC package
     pub(super) opc: SharedOpc,
+    /// Story checks awaiting the end of a group of document edits.
+    /// Each immutable candidate owns its own rollback point.
+    pub(super) pending_stories: Option<std::sync::Arc<crate::document::readback::AffectedParts>>,
     /// Package-scoped clean paragraph memo; entries are invalidated by source
     /// allocation identity when the main relationship or payload changes.
     pub(super) paragraph_index_cache: std::sync::Arc<ParagraphIndexCache>,

@@ -1359,3 +1359,224 @@ fn public_transaction_types_are_send_sync_and_debug_redacted() -> TestResult {
     assert!(!debug.contains(DOCUMENT_MEMBER));
     Ok(())
 }
+
+#[test]
+fn many_slots_share_the_section_name_and_cached_slice() -> TestResult {
+    let long_name = "x".repeat(8192);
+    let named = rewrite_object_payload(
+        &build_fixture()?,
+        DOCUMENT_MEMBER,
+        FIRST_SECTION_IDENTIFIER,
+        |kind, _| Ok((kind, section_payload(&long_name, FIRST_TEMPLATES)?)),
+    )?;
+    let source = rewrite_member(&named, DOCUMENT_MEMBER, |archive| {
+        let ids: Vec<_> = (2000..6096).collect();
+        let mut template = object(60, TEMPLATE_MESSAGE_TYPE, template_payload(&ids, &[101]))?;
+        let mut references = ids.clone();
+        references.push(101);
+        add_graph_metadata(&mut template, &references, &[(&[1], &ids), (&[2], &[101])]);
+        *archive
+            .objects
+            .iter_mut()
+            .find(|o| o.archive_info.identifier == Some(60))
+            .unwrap() = template;
+        for id in ids {
+            archive.objects.push(object(
+                id,
+                STORAGE_MESSAGE_TYPE,
+                storage_payload("Heading")?,
+            )?);
+        }
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&source)?;
+    let regions = package.header_footer_regions()?;
+    assert_eq!(regions.len(), 4107);
+    let name = package.sections()[0].name().unwrap();
+    assert_eq!(name, long_name);
+    assert!(std::ptr::eq(regions, package.header_footer_regions()?));
+    for slot in &regions[..4096] {
+        assert!(std::ptr::eq(name, slot.section_name().unwrap()));
+        assert_eq!(slot.text(), "Heading");
+    }
+    Ok(())
+}
+
+#[test]
+fn text_rejects_self_referencing_drawable_attachments() -> TestResult {
+    let source = include_bytes!("../../../test-data/iwork/pages/body-table-read-native.pages");
+    let source = rewrite_member(source, DOCUMENT_MEMBER, |archive| {
+        let owner = archive
+            .objects
+            .iter_mut()
+            .find(|object| object.messages.iter().any(|m| m.type_ == 2_003))
+            .unwrap();
+        let index = owner
+            .messages
+            .iter()
+            .position(|m| m.type_ == 2_003)
+            .unwrap();
+        let mut attachment =
+            tswp::DrawableAttachmentArchive::decode(owner.messages[index].data.as_slice())?;
+        attachment.drawable = Some(reference(owner.archive_info.identifier.unwrap()));
+        owner.replace_message_preserving_header(
+            index,
+            RawMessage {
+                type_: 2_003,
+                data: attachment.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        Ok(())
+    })?;
+    let package = Package::from_bytes(&source)?;
+    assert!(package.body_attachments().is_err());
+    assert!(matches!(
+        package.text(),
+        Err(litchi_pages::PackageError::InvalidFormat(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn retained_header_text_is_charged_once_per_storage_across_sections() -> TestResult {
+    use litchi_pages::{OpenOptions, PackageError, SemanticLimits};
+    let bytes = build_fixture()?;
+    let package = Package::from_bytes(&bytes)?;
+    // Storage 100 is referenced from three slots across two sections.
+    let regions = package.header_footer_regions()?;
+    let shared: Vec<_> = regions.iter().filter(|r| r.text() == SHARED_TEXT).collect();
+    assert_eq!(shared.len(), 3);
+    assert!(
+        shared
+            .iter()
+            .all(|r| std::ptr::eq(r.text(), shared[0].text()))
+    );
+    let total = "AlphaBetaIntroAppendix".len()
+        + regions.iter().map(|r| r.text_bytes()).sum::<usize>()
+        - 2 * SHARED_TEXT.len();
+    let open = |limit| -> TestResult<Package> {
+        let limits = SemanticLimits::builder().max_text_bytes(limit)?.build()?;
+        Ok(Package::from_bytes_with_options(
+            &bytes,
+            OpenOptions::new().semantic_limits(limits),
+        )?)
+    };
+    let exact = open(total)?;
+    assert_eq!(exact.header_footer_regions()?.len(), 12);
+    assert_eq!(exact.text()?.matches(SHARED_TEXT).count(), 3);
+    assert_eq!(
+        exact
+            .text_blocks()?
+            .iter()
+            .filter(|s| **s == SHARED_TEXT)
+            .count(),
+        3
+    );
+    let short = open(total - 1)?;
+    assert!(matches!(
+        short.header_footer_regions(),
+        Err(PackageError::Limit { .. })
+    ));
+    assert!(short.text().is_err());
+    Ok(())
+}
+
+#[test]
+fn equal_header_strings_from_distinct_storages_stay_distinct() -> TestResult {
+    let bytes = rewrite_object_payload(&build_fixture()?, DOCUMENT_MEMBER, 101, |kind, _| {
+        Ok((kind, storage_payload(SHARED_TEXT)?))
+    })?;
+    let package = Package::from_bytes(&bytes)?;
+    let slots = package.header_footer_regions()?;
+    assert_eq!(slots[0].text(), slots[1].text());
+    assert!(!std::ptr::eq(slots[0].text(), slots[1].text()));
+    assert!(std::ptr::eq(slots[0].text(), slots[3].text()));
+    Ok(())
+}
+
+#[test]
+fn many_sections_reuse_one_template_with_unrelated_messages() -> TestResult {
+    for n in [256, 1024, 4096] {
+        let source = rewrite_member(&build_fixture()?, DOCUMENT_MEMBER, |archive| {
+            let mut entries = Vec::new();
+            let mut ids = Vec::new();
+            for i in 0..n {
+                let id = 2000 + i as u64;
+                let mut section = object(
+                    id,
+                    SECTION_MESSAGE_TYPE,
+                    tp::SectionArchive {
+                        first_section_template_page: Some(reference(60)),
+                        section_template_first_page_different: Some(true),
+                        inherit_previous_header_footer: Some(false),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                )?;
+                add_graph_metadata(&mut section, &[60], &[(&[23], &[60])]);
+                archive.objects.push(section);
+                entries.push(tswp::object_attribute_table::ObjectAttribute {
+                    character_index: 2 * i as u32,
+                    object: Some(reference(id)),
+                });
+                ids.push(id);
+            }
+            let mut body = object(
+                BODY_IDENTIFIER,
+                STORAGE_MESSAGE_TYPE,
+                tswp::StorageArchive {
+                    kind: Some(tswp::storage_archive::KindType::Body as i32),
+                    text: vec!["a\u{0004}".repeat(n)],
+                    table_section: Some(tswp::ObjectAttributeTable { entries }),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            )?;
+            add_graph_metadata(&mut body, &ids, &[(&[17, 1, 2], &ids)]);
+            *archive.object_mut(BODY_IDENTIFIER).unwrap() = body;
+            let mut messages = vec![RawMessage {
+                type_: TEMPLATE_MESSAGE_TYPE,
+                data: template_payload(&[100], &[101]),
+            }];
+            messages.extend(std::iter::repeat_n(
+                RawMessage {
+                    type_: 8888,
+                    data: Vec::new(),
+                },
+                4 * n,
+            ));
+            let mut template = ArchiveObject::new(60, messages, Default::default())?;
+            add_graph_metadata(
+                &mut template,
+                &[100, 101],
+                &[(&[1], &[100]), (&[2], &[101])],
+            );
+            *archive.object_mut(60).unwrap() = template;
+            archive
+                .objects
+                .retain(|o| !matches!(o.archive_info.identifier, Some(61..=65)));
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&source)?;
+        let regions = package.header_footer_regions()?;
+        assert_eq!(regions.len(), n * 2);
+        for pair in regions.chunks_exact(2) {
+            assert!(std::ptr::eq(pair[0].text(), regions[0].text()));
+            assert!(std::ptr::eq(pair[1].text(), regions[1].text()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_native_slots_keep_their_positions_without_adding_text() -> TestResult {
+    let input = include_bytes!("../../../test-data/iwork/pages/basic.pages");
+    let package = Package::from_bytes(input)?;
+    let regions = package.header_footer_regions()?;
+    assert_eq!(regions.len(), 18);
+    assert!(regions.iter().all(|region| region.is_empty()));
+    assert_eq!(package.text()?, package.sections()[0].body_text().unwrap());
+    assert_eq!(exact_bytes(&package)?, input);
+    Ok(())
+}

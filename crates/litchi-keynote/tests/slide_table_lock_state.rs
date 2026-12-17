@@ -1004,3 +1004,14 @@ fn lock_state_limits_fail_before_publication_and_keep_source_exact() -> TestResu
     assert_eq!(exact_bytes(&package)?, before);
     Ok(())
 }
+
+#[test]
+fn empty_models_with_default_list_ids_preserve_slide_text() -> TestResult {
+    let bytes = synthetic_package([Some(false), None, Some(true)])?;
+    let package = Package::from_bytes(&bytes)?;
+    let text = package.text()?;
+    assert!(!text.contains("Revenue"));
+    assert_eq!(package.text()?, text);
+    assert_eq!(exact_bytes(&package)?, bytes);
+    Ok(())
+}

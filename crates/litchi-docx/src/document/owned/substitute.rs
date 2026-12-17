@@ -194,9 +194,11 @@ impl Edit<Package> {
         let current: Arc<Vec<u8>> = self
             .part_payload(part)?
             .ok_or_else(|| crate::Error::PartNotFound(part.to_owned()))?;
-        let (after, outcome) = story::substitute_part(story, &current, replacements, format)?;
+        let mut check = crate::document::BlockReadback::default();
+        let (after, outcome) =
+            story::substitute_part(story, &current, replacements, format, &mut check)?;
         if let Some(after) = after {
-            self.replace_part(part, after)?;
+            self.replace_part_with_splices(part, after, Some(check))?;
         }
         Ok(outcome)
     }

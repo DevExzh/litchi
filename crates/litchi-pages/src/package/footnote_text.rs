@@ -753,7 +753,7 @@ fn resolve_footnote(
             .ok_or(Error::Refused(Refusal::NotFound))?,
     };
     let graph = graphs.get(index).ok_or(Error::Refused(Refusal::NotFound))?;
-    let footnotes = package.body_footnotes().map_err(map_package_error)?;
+    let footnotes = package.read_body_footnotes().map_err(map_package_error)?;
     let footnote = footnotes.get(index).ok_or(Error::InvalidSource)?;
     Ok((graph.position, clone_footnote(footnote)?, *graph))
 }
@@ -768,7 +768,7 @@ pub(super) fn native_footnotes_with_budget(
     budget: &mut FootnoteGraphBudget,
 ) -> Result<Vec<NativeFootnote>, Error> {
     let mut semantic_budget =
-        super::FootnoteSemanticBudget::new(effective_text_limit(package.state.source.limits()));
+        super::RetainedTextBudget::new(effective_text_limit(package.state.source.limits()));
     let components = package.state.source.components();
     budget.charge_source(package.state.source.source_bytes().len())?;
     budget.charge_work(components.len())?;
@@ -895,7 +895,7 @@ pub(super) fn native_footnotes_with_budget(
         {
             return Err(Error::InvalidSource);
         }
-        super::FootnoteSemanticBudget::charge(
+        super::RetainedTextBudget::charge(
             &mut semantic_budget,
             text.len(),
             custom_mark.map_or(0, str::len),
@@ -1619,7 +1619,7 @@ fn verify_candidate(
     // ceiling together. Each projection charges before it owns any footnote
     // strings, and a rejected charge leaves the shared allowance unchanged.
     let max_text_bytes = effective_text_limit(source.state.source.limits());
-    let mut semantic_budget = super::FootnoteSemanticBudget::new(max_text_bytes);
+    let mut semantic_budget = super::RetainedTextBudget::new(max_text_bytes);
     let before = super::project_body_footnotes_with_budget(
         source.state.source.components(),
         source.state.source.limits(),

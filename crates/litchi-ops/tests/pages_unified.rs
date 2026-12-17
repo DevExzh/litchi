@@ -823,6 +823,13 @@ fn headers_and_footers_are_read_and_written() {
         Some("Page footer")
     );
     assert_eq!(paragraphs(&reopened), paragraphs(&file));
+    assert!(reopened.text().unwrap().contains("Page footer"));
+    #[cfg(feature = "markdown")]
+    assert!(
+        litchi_ops::markdown::ToMarkdown::to_markdown(&reopened)
+            .unwrap()
+            .contains("Page footer")
+    );
 }
 
 #[test]
@@ -843,6 +850,13 @@ fn footnotes_are_added_written_and_removed() {
         text(&reopened, "/footnotes/footnote[1]").as_deref(),
         Some("A note")
     );
+    assert!(reopened.text().unwrap().contains("A note"));
+    #[cfg(feature = "markdown")]
+    {
+        let md = litchi_ops::markdown::ToMarkdown::to_markdown(&reopened).unwrap();
+        assert!(md.contains("verification[^fn-1]"), "{md}");
+        assert!(md.contains("[^fn-1]: A note"), "{md}");
+    }
     // The anchor sits at the end of the paragraph, which keeps its text.
     assert_eq!(
         text(&reopened, "/body/p[2]").as_deref(),
@@ -1493,4 +1507,128 @@ fn unknown_note_placement_refuses_note_reads_only() {
     assert!(file.get("/body/p[1]").is_ok());
     assert_eq!(file.query("p").unwrap().count(), 1);
     assert_eq!(file.query("p:contains(endnote)").unwrap().count(), 0);
+}
+
+#[test]
+fn inline_text_boxes_are_read_at_the_body_anchor() {
+    use litchi_pages::drawable::{Point, Size};
+    let source = std::fs::read(fixture("pages/basic.pages")).unwrap();
+    let package = litchi_pages::Package::from_bytes(&source).unwrap();
+    let mut edit = package.edit_body_media();
+    edit.add_text_box(
+        litchi_pages::TextPosition::ZERO,
+        "Inline text",
+        Point { x: 10.0, y: 20.0 },
+        Size {
+            width: 100.0,
+            height: 40.0,
+        },
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let file = open_bytes(commit.package().to_bytes().unwrap()).unwrap();
+    assert!(file.text().unwrap().contains("Inline text"));
+    #[cfg(feature = "markdown")]
+    assert!(
+        litchi_ops::markdown::ToMarkdown::to_markdown(&file)
+            .unwrap()
+            .starts_with("Inline text\n\n")
+    );
+}
+
+#[test]
+fn page_number_preserves_both_sides_and_other_slots_on_reads() {
+    use litchi_pages::number_attachment::{
+        Target, TextNumberAttachmentKind, TextNumberAttachmentSettings,
+    };
+    use litchi_pages::{HeaderFooterSelector, Kind, Template, TextPosition};
+    let file = read("pages/basic.pages")
+        .set(
+            "/section[1]/header[1]",
+            props! { litchi_ops::Key::wire("text") => "Left Right" },
+        )
+        .unwrap()
+        .set(
+            "/section[1]/footer[3]",
+            props! { litchi_ops::Key::wire("text") => "Plain footer" },
+        )
+        .unwrap();
+    let package = litchi_pages::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let slot = HeaderFooterSelector::index(0, Template::First, Kind::Header, 0);
+    let mut edit = package
+        .edit_number_attachments(Target::HeaderFooter(slot))
+        .unwrap();
+    edit.insert(
+        TextPosition::from_utf16_index(5).unwrap(),
+        TextNumberAttachmentSettings::new(TextNumberAttachmentKind::PageNumber),
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let package = commit.package();
+    assert!(
+        package
+            .edit_header_footer_text(slot)
+            .unwrap()
+            .set("new")
+            .is_err()
+    );
+    let file = open_bytes(package.to_bytes().unwrap()).unwrap();
+    let check = |value: &str| {
+        for part in ["Left", "Right", "Plain footer"] {
+            assert!(value.contains(part), "{value}");
+        }
+    };
+    check(&file.text().unwrap());
+    #[cfg(feature = "markdown")]
+    check(&litchi_ops::markdown::ToMarkdown::to_markdown(&file).unwrap());
+}
+
+#[test]
+fn streaming_pages_text_includes_tables_and_respects_output_limits() {
+    use litchi_core::TextOutputOptions;
+    let file = read("pages/body-table-read-native.pages");
+    let text = file.text().unwrap();
+    let mut bytes = Vec::new();
+    let report = file
+        .text_to(&mut bytes, TextOutputOptions::default())
+        .unwrap();
+    assert!(text.contains("Alpha\t12.5\tTRUE\t北京"));
+    assert_eq!(bytes, text.as_bytes());
+    assert_eq!(report.bytes_written(), bytes.len() as u64);
+    bytes.clear();
+    let options = TextOutputOptions::new("\n", "\n", text.len() as u64 - 1, 100);
+    let error = file.text_to(&mut bytes, options).unwrap_err();
+    assert!(error.limit().is_some());
+    assert!(bytes.is_empty());
+}
+
+#[test]
+fn header_and_footer_queries_propagate_aggregate_text_limits() {
+    let edited = read("pages/basic.pages")
+        .set(
+            "/section[1]/header[1]",
+            props! {litchi_ops::Key::wire("text")=>"h".repeat(4096)},
+        )
+        .unwrap();
+    let options = litchi_ops::OpenOptions::new().pages_options(
+        litchi_pages::OpenOptions::new().semantic_limits(
+            litchi_pages::SemanticLimits::builder()
+                .max_text_bytes(1024)
+                .unwrap()
+                .build()
+                .unwrap(),
+        ),
+    );
+    let file = litchi_ops::open_bytes_with(edited.to_bytes().unwrap(), &options).unwrap();
+    for query in ["header", "footer", "section > header", "*"] {
+        let Err(error) = file.query(query) else {
+            panic!("query {query} must report the header projection limit");
+        };
+        assert_eq!(error.code(), Code::LimitExceeded);
+    }
+    assert_eq!(
+        file.get("/section[1]/header[1]").err().unwrap().code(),
+        Code::LimitExceeded
+    );
+    assert!(file.query("section").is_ok());
 }

@@ -55,6 +55,32 @@ pub(crate) enum Part {
     Contents(Contents),
 }
 
+/// A lazy part may lack an optional graph. A resource failure must
+/// follow the part to the fallible navigation and view entry points.
+#[cfg(any(feature = "keynote", feature = "pages"))]
+#[derive(Default)]
+pub(super) struct ReadIssue(OnceLock<Box<crate::Error>>);
+
+#[cfg(any(feature = "keynote", feature = "pages"))]
+impl ReadIssue {
+    pub(super) fn optional<T>(&self, value: crate::Result<T>) -> Option<T> {
+        match super::optional_read(value) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = self.0.set(Box::new(error));
+                None
+            },
+        }
+    }
+
+    pub(super) fn check(&self) -> crate::Result<()> {
+        match self.0.get() {
+            None => Ok(()),
+            Some(error) => Err((**error).clone()),
+        }
+    }
+}
+
 /// The contents of one table: the table item itself (the anchor, at
 /// [`ROOT`]), its rows and cells, built whole on the first read that needs
 /// them from the stand-in item the holding tree lists.
@@ -67,6 +93,7 @@ pub(crate) struct Contents {
     /// tree, a Keynote slide's part).
     stand_in: u32,
     built: OnceLock<Tree>,
+    issue: ReadIssue,
 }
 
 #[cfg(any(feature = "keynote", feature = "pages"))]
@@ -76,6 +103,7 @@ impl Contents {
             selector,
             stand_in,
             built: OnceLock::new(),
+            issue: ReadIssue::default(),
         }
     }
 }
@@ -111,6 +139,7 @@ pub(crate) struct Whole {
     /// That element's canonical path.
     path: Box<[crate::node::PathStep<'static>]>,
     built: OnceLock<Tree>,
+    issue: ReadIssue,
     /// The part with its deferred items: every item of `built` keeps its
     /// index here.
     full: OnceLock<Tree>,
@@ -126,6 +155,7 @@ impl Whole {
             position,
             path,
             built: OnceLock::new(),
+            issue: ReadIssue::default(),
             full: OnceLock::new(),
             tables: OnceLock::new(),
         }
@@ -196,8 +226,13 @@ impl Iwork {
     fn build_whole(&self, whole: &Whole, deferred: bool) -> Tree {
         match &self.0.owner {
             super::Owner::Keynote(package) => {
-                let (tree, tables) =
-                    super::keynote::build_slide(package, whole.position, &whole.path, deferred);
+                let (tree, tables) = super::keynote::build_slide(
+                    package,
+                    whole.position,
+                    &whole.path,
+                    deferred,
+                    &whole.issue,
+                );
                 // Both builds list the same tables; the first sets them.
                 let _ = whole.tables.set(
                     tables
@@ -219,11 +254,11 @@ impl Iwork {
         contents.built.get_or_init(|| match &self.0.owner {
             #[cfg(feature = "keynote")]
             super::Owner::Keynote(package) => {
-                super::keynote::build_table(package, stand_in, contents.selector)
+                super::keynote::build_table(package, stand_in, contents.selector, &contents.issue)
             },
             #[cfg(feature = "pages")]
             super::Owner::Pages(package) => {
-                super::pages::build_table(package, stand_in, contents.selector)
+                super::pages::build_table(package, stand_in, contents.selector, &contents.issue)
             },
             #[allow(unreachable_patterns, reason = "only Keynote and Pages tables")]
             _ => Tree::root_only(),
@@ -391,6 +426,60 @@ impl Iwork {
         }
         let _ = (kids, kind, row, column);
         None
+    }
+
+    pub(super) fn check_expansion(&self, at: At) -> crate::Result<()> {
+        #[cfg(any(feature = "keynote", feature = "pages"))]
+        if !at.is_chart() {
+            #[cfg(feature = "keynote")]
+            if at.part != 0 {
+                match self.part(at.part) {
+                    Part::Slides(slides) => {
+                        slides.issue.check()?;
+                        if let Part::Slide(whole) =
+                            self.part(super::keynote::Slides::child_part(at.index))
+                        {
+                            whole.issue.check()?;
+                        }
+                    },
+                    Part::Slide(whole) => whole.issue.check()?,
+                    #[allow(unreachable_patterns, reason = "the part arms depend on features")]
+                    _ => {},
+                }
+            }
+            if !self.is_slot(at)
+                && let Some((contents, _)) = self.held(at, self.stand_in(at))
+            {
+                contents.issue.check()?;
+            }
+        }
+        #[cfg(not(any(feature = "keynote", feature = "pages")))]
+        let _ = at;
+        Ok(())
+    }
+
+    pub(super) fn check_materialized_parts(&self) -> crate::Result<()> {
+        #[cfg(any(feature = "keynote", feature = "pages"))]
+        for part in &self.built().parts {
+            match part {
+                #[cfg(feature = "keynote")]
+                Part::Slides(slides) => slides.issue.check()?,
+                #[cfg(feature = "keynote")]
+                Part::Slide(whole) => {
+                    whole.issue.check()?;
+                    if let Some(tables) = whole.tables.get() {
+                        for table in tables {
+                            table.issue.check()?;
+                        }
+                    }
+                },
+                #[cfg(feature = "pages")]
+                Part::Contents(table) => table.issue.check()?,
+                #[cfg(feature = "numbers")]
+                Part::Table(_) => {},
+            }
+        }
+        Ok(())
     }
 
     /// The children of the item at `at`, building the part that holds them

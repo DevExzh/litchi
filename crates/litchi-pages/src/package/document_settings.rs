@@ -508,7 +508,11 @@ impl Package {
             return Err(Refusal::UnknownNoteKind.into());
         }
         if current != kind {
-            if !self.body_footnotes().map_err(map_package_error)?.is_empty() {
+            if !self
+                .read_body_footnotes()
+                .map_err(map_package_error)?
+                .is_empty()
+            {
                 return Err(Refusal::MixedNoteKinds.into());
             }
             notes.kind = Some(kind);

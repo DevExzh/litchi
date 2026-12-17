@@ -61,6 +61,7 @@ mod locale;
 pub(crate) mod metadata_edit;
 mod movie_playback;
 pub(crate) mod page_layout;
+mod projection;
 mod save;
 pub(crate) mod section_background;
 pub(crate) mod section_lifecycle;
@@ -133,21 +134,15 @@ const MAX_BODY_FOOTNOTES: usize = 4096;
 /// Hard package-wide ceiling for native objects inspected by Pages ingress.
 pub const MAX_OBJECTS: usize = 1_000_000;
 
-/// Aggregate semantic bytes retained while projecting one rooted body-
-/// footnote collection.
-///
-/// [`Footnote::with_custom_mark`] protects one value at a time.  The package
-/// projection also needs to bound the complete collection before publishing
-/// any owned strings, otherwise many individually-valid notes could exceed
-/// the effective Pages text ceiling together.  The same small coordinator is
-/// used by the package reader and the footnote-text selector path.
+/// UTF-8 bytes retained by a projection, including footnote custom marks.
+/// Focused note readers use the same accounting with their own scope.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct FootnoteSemanticBudget {
+pub(super) struct RetainedTextBudget {
     maximum_bytes: usize,
     retained_bytes: usize,
 }
 
-impl FootnoteSemanticBudget {
+impl RetainedTextBudget {
     pub(super) const fn new(maximum_bytes: usize) -> Self {
         Self {
             maximum_bytes,
@@ -512,6 +507,8 @@ struct State {
     metadata: Metadata,
     object_count: usize,
     semantic_limits: crate::SemanticLimits,
+    body_tables: BodyReferenceTables,
+    projection: std::sync::OnceLock<projection::TextProjection>,
 }
 
 #[derive(Debug, Default)]
@@ -545,8 +542,17 @@ struct NativeFootnoteReference {
     identifier: NonZeroU64,
 }
 
+// The presence of a native table requires anchor validation, even when
+// a damaged story no longer contains any of the corresponding markers.
+#[derive(Debug, Clone, Copy, Default)]
+struct BodyReferenceTables {
+    attachments: bool,
+    footnotes: bool,
+}
+
 #[derive(Debug)]
 struct BodyPreflight {
+    tables: BodyReferenceTables,
     section_references: Vec<NativeSectionReference>,
     fragment_count: usize,
     text_bytes: usize,
@@ -818,7 +824,7 @@ impl Package {
         let object_count = validate_components(components)?;
         let root_references = root_references_with_limits(components, limits)?;
         let text_limit = effective_text_limit(limits).min(semantic.max_text_bytes());
-        let document = decode_document(
+        let (document, body_tables) = decode_document(
             components,
             root_references,
             semantic.max_sections(),
@@ -837,6 +843,8 @@ impl Package {
                 metadata,
                 object_count,
                 semantic_limits: semantic,
+                body_tables,
+                projection: std::sync::OnceLock::new(),
             }),
         })
     }
@@ -973,14 +981,15 @@ impl Package {
         directory::save_bundle(&self.state.source, path.as_ref())
     }
 
-    /// Render all native Pages text through the immutable semantic snapshot.
+    /// Render body text, keeping the original markers and including readable
+    /// inline tables, text boxes, notes and header/footer slots.
     ///
     /// # Errors
     ///
-    /// This infallible projection is retained in a result for uniform
-    /// document-reader ergonomics across formats.
+    /// Malformed references and exhausted resource budgets are reported
+    /// before returning any text.
     pub fn text(&self) -> PackageResult<String> {
-        Ok(self.state.document.plain_text())
+        self.project_text()
     }
 
     /// Borrow semantic Pages sections in stable source order.
@@ -1005,6 +1014,15 @@ impl Package {
     /// note text or the aggregate footnote text/custom-marker collection
     /// exceeds the package text budget.
     pub fn body_footnotes(&self) -> PackageResult<Vec<Footnote>> {
+        if !self.state.body_tables.footnotes {
+            return Ok(Vec::new());
+        }
+        Ok(self.text_projection()?.notes.to_vec())
+    }
+
+    // Editors validate their selected note graph independently of unrelated
+    // headers and body attachments. This read never publishes a cache.
+    fn read_body_footnotes(&self) -> PackageResult<Vec<Footnote>> {
         project_body_footnotes(
             self.state.source.components(),
             self.state.source.limits(),
@@ -1607,22 +1625,23 @@ fn decode_document(
     max_sections: usize,
     max_text_bytes: usize,
     limits: Limits,
-) -> PackageResult<Document> {
+) -> PackageResult<(Document, BodyReferenceTables)> {
     if let Some(identifier) = root_references.body {
         let object = find_object(components, identifier.get()).ok_or_else(|| {
             PackageError::InvalidFormat(format!(
                 "Pages body storage object {identifier} is missing"
             ))
         })?;
-        let (storage, table_references) = decode_body_storage(
+        let (storage, preflight) = decode_body_storage_with_wire_error(
             &object.messages,
             identifier,
             max_sections,
             max_text_bytes,
             limits,
-        )?;
+        )
+        .map_err(map_body_storage_decode_error)?;
         let section_references = native_section_references(
-            table_references,
+            preflight.section_references,
             root_references.initial_section,
             max_sections,
         )?;
@@ -1632,13 +1651,14 @@ fn decode_document(
                 limit: max_sections,
             }));
         }
-        return project_native_body(
+        let document = project_native_body(
             components,
             storage,
             section_references,
             max_text_bytes,
             identifier,
-        );
+        )?;
+        return Ok((document, preflight.tables));
     }
 
     if root_references.initial_section.is_some() {
@@ -1656,7 +1676,9 @@ fn decode_document(
             .transpose()?
     };
     let root = body.map_or_else(Root::empty, Root::with_body);
-    Document::from_root_with_max_text_bytes(root, max_text_bytes).map_err(PackageError::Semantic)
+    let document = Document::from_root_with_max_text_bytes(root, max_text_bytes)
+        .map_err(PackageError::Semantic)?;
+    Ok((document, BodyReferenceTables::default()))
 }
 
 fn find_object(
@@ -1676,6 +1698,7 @@ fn decode_body_storage(
     limits: Limits,
 ) -> PackageResult<(Storage, Vec<NativeSectionReference>)> {
     decode_body_storage_with_wire_error(messages, identifier, max_sections, max_text_bytes, limits)
+        .map(|(storage, preflight)| (storage, preflight.section_references))
         .map_err(map_body_storage_decode_error)
 }
 
@@ -1685,7 +1708,7 @@ fn decode_body_storage_with_wire_error(
     max_sections: usize,
     max_text_bytes: usize,
     limits: Limits,
-) -> Result<(Storage, Vec<NativeSectionReference>), BodyStorageDecodeError> {
+) -> Result<(Storage, BodyPreflight), BodyStorageDecodeError> {
     let payload = unique_text_payload(messages, identifier)?;
     let wire_limits = storage_rewrite_limits(limits).map_err(|limit_error| match limit_error {
         StorageWireLimitsError::Physical(physical_error) => PackageError::Archive(physical_error),
@@ -1727,7 +1750,7 @@ fn decode_body_storage_with_wire_error(
             )),
         ));
     }
-    Ok((storage, preflight.section_references))
+    Ok((storage, preflight))
 }
 
 fn body_wire_projection_without_unknown_groups<'source>(
@@ -1925,7 +1948,7 @@ fn project_body_footnotes(
     limits: Limits,
     max_text_bytes: usize,
 ) -> PackageResult<Vec<Footnote>> {
-    let mut semantic_budget = FootnoteSemanticBudget::new(max_text_bytes);
+    let mut semantic_budget = RetainedTextBudget::new(max_text_bytes);
     project_body_footnotes_with_budget(components, limits, max_text_bytes, &mut semantic_budget)
         .map_err(map_body_storage_decode_error)
 }
@@ -1934,7 +1957,7 @@ fn project_body_footnotes_with_budget(
     components: &ComponentCatalog,
     limits: Limits,
     max_text_bytes: usize,
-    semantic_budget: &mut FootnoteSemanticBudget,
+    semantic_budget: &mut RetainedTextBudget,
 ) -> Result<Vec<Footnote>, BodyStorageDecodeError> {
     let root_references = root_references_with_limits(components, limits)?;
     let Some(body_identifier) = root_references.body else {
@@ -1968,24 +1991,41 @@ fn project_body_footnotes_with_budget(
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_references = Vec::new();
+    let mut seen_references = std::collections::HashSet::new();
     seen_references
-        .try_reserve_exact(entries.len())
+        .try_reserve(entries.len())
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_storages = Vec::new();
+    let mut seen_storages = std::collections::HashSet::new();
     seen_storages
-        .try_reserve_exact(entries.len())
+        .try_reserve(entries.len())
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
-    let mut seen_markers = Vec::new();
+    let mut seen_markers = std::collections::HashSet::new();
     seen_markers
-        .try_reserve_exact(entries.len())
+        .try_reserve(entries.len())
         .map_err(|_error| PackageError::Allocation {
             amount: entries.len(),
         })?;
+    if entries.is_empty() {
+        return Ok(footnotes);
+    }
+    // Reference, storage and marker lookups share one source-order index.
+    let mut objects = std::collections::HashMap::new();
+    for component in components.iter() {
+        let count = component.archive().objects.len();
+        objects
+            .try_reserve(count)
+            .map_err(|_| PackageError::Allocation { amount: count })?;
+        for object in &component.archive().objects {
+            if let Some(id) = object.archive_info.identifier {
+                objects.entry(id).or_insert(object);
+            }
+        }
+    }
+    let mut units = body_storage.text().encode_utf16().enumerate();
     let mut previous_position = None;
     for entry in entries {
         if previous_position.is_some_and(|previous| previous >= entry.character_index) {
@@ -2002,10 +2042,15 @@ fn project_body_footnotes_with_budget(
             ))
             .into());
         }
-        seen_references.push(entry.identifier);
-        validate_body_footnote_anchor(body_storage.text(), body_identifier, entry.character_index)?;
+        seen_references.insert(entry.identifier);
+        let at = entry.character_index as usize;
+        if units.find(|(offset, _)| *offset == at) != Some((at, FOOTNOTE_ANCHOR_UNIT)) {
+            return Err(PackageError::InvalidFormat(format!(
+                "Pages body object {body_identifier} has no U+000E footnote anchor at UTF-16 index {at}"
+            )).into());
+        }
         let (footnote, storage_identifier, marker_identifier) =
-            project_one_body_footnote(components, limits, max_text_bytes, entry, semantic_budget)?;
+            project_one_body_footnote(&objects, limits, max_text_bytes, entry, semantic_budget)?;
         if entry.identifier == storage_identifier
             || entry.identifier == marker_identifier
             || seen_storages.contains(&storage_identifier)
@@ -2016,8 +2061,8 @@ fn project_body_footnotes_with_budget(
             )
             .into());
         }
-        seen_storages.push(storage_identifier);
-        seen_markers.push(marker_identifier);
+        seen_storages.insert(storage_identifier);
+        seen_markers.insert(marker_identifier);
         footnotes.push(footnote);
     }
     Ok(footnotes)
@@ -2080,13 +2125,13 @@ fn footnote_table_entries(
 }
 
 fn project_one_body_footnote(
-    components: &ComponentCatalog,
+    objects: &std::collections::HashMap<u64, &litchi_iwa_core::ArchiveObject>,
     limits: Limits,
     max_text_bytes: usize,
     entry: NativeFootnoteReference,
-    semantic_budget: &mut FootnoteSemanticBudget,
+    semantic_budget: &mut RetainedTextBudget,
 ) -> Result<(Footnote, NonZeroU64, NonZeroU64), BodyStorageDecodeError> {
-    let reference_object = find_object(components, entry.identifier.get()).ok_or_else(|| {
+    let reference_object = objects.get(&entry.identifier.get()).ok_or_else(|| {
         PackageError::InvalidFormat(format!(
             "Pages footnote reference object {} is missing",
             entry.identifier
@@ -2126,7 +2171,7 @@ fn project_one_body_footnote(
                 entry.identifier
             ))
         })?;
-    let storage_object = find_object(components, storage_identifier.get()).ok_or_else(|| {
+    let storage_object = objects.get(&storage_identifier.get()).ok_or_else(|| {
         PackageError::InvalidFormat(format!(
             "Pages footnote storage object {} is missing",
             storage_identifier
@@ -2142,7 +2187,7 @@ fn project_one_body_footnote(
     let storage_payload = unique_text_payload(&storage_object.messages, storage_identifier)?;
     let marker_identifier =
         footnote_marker_identifier(storage_payload, storage_identifier, limits)?;
-    let marker_object = find_object(components, marker_identifier.get()).ok_or_else(|| {
+    let marker_object = objects.get(&marker_identifier.get()).ok_or_else(|| {
         PackageError::InvalidFormat(format!(
             "Pages footnote marker object {} is missing",
             marker_identifier
@@ -2430,6 +2475,7 @@ fn preflight_body_wire(
     let view = parse_wire(payload, &context)?;
     let mut fragment_count = 0usize;
     let mut text_bytes = 0usize;
+    let mut tables = BodyReferenceTables::default();
     for field in view.fields() {
         match field.number() {
             3 => {
@@ -2465,6 +2511,8 @@ fn preflight_body_wire(
                     }));
                 }
             },
+            TABLE_ATTACHMENT_FIELD => tables.attachments = true,
+            FOOTNOTE_TABLE_FIELD => tables.footnotes = true,
             17 => validate_wire_field(field, 2, &context)?,
             _ => {},
         }
@@ -2473,6 +2521,7 @@ fn preflight_body_wire(
     let optional_table_field = unique_wire_field(&view, 17, 2, false, &context)?;
     let Some(wire_table_field) = optional_table_field else {
         return Ok(BodyPreflight {
+            tables,
             section_references: Vec::new(),
             fragment_count,
             text_bytes,
@@ -2507,6 +2556,7 @@ fn preflight_body_wire(
         section_references.push(reference);
     }
     Ok(BodyPreflight {
+        tables,
         section_references,
         fragment_count,
         text_bytes,
@@ -3669,6 +3719,14 @@ mod tests {
     }
 
     fn body_footnote_package_bytes() -> PackageResult<Vec<u8>> {
+        footnotes_with_storage(101)
+    }
+
+    fn footnotes_with_storage(first_storage: u64) -> PackageResult<Vec<u8>> {
+        footnotes_in_story(first_storage, "A😀\u{e}B\u{e}C")
+    }
+
+    fn footnotes_in_story(first_storage: u64, body_text: &str) -> PackageResult<Vec<u8>> {
         let body_identifier = 42;
         let root = tp::DocumentArchive {
             body_storage: Some(Reference {
@@ -3677,7 +3735,6 @@ mod tests {
             }),
             ..tp::DocumentArchive::default()
         };
-        let body_text = "A😀\u{e}B\u{e}C";
         let body = tswp::StorageArchive {
             kind: Some(tswp::storage_archive::KindType::Body as i32),
             text: vec![body_text.to_owned()],
@@ -3712,7 +3769,11 @@ mod tests {
                     kind: Some(tswp::textual_attachment_archive::Kind::KKindFootnoteMark as i32),
                 }),
                 contained_storage: Some(Reference {
-                    identifier: storage_id,
+                    identifier: if reference_id == 100 {
+                        first_storage
+                    } else {
+                        storage_id
+                    },
                     ..Reference::default()
                 }),
                 custom_mark_string: custom_mark.map(str::to_owned),
@@ -4193,6 +4254,17 @@ mod tests {
     }
 
     #[test]
+    fn text_rejects_a_footnote_that_names_itself_as_storage() -> PackageResult<()> {
+        let package = Package::from_bytes(&footnotes_with_storage(100)?)?;
+        assert!(package.body_footnotes().is_err());
+        assert!(matches!(
+            package.text(),
+            Err(PackageError::InvalidFormat(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn package_projects_body_footnotes_in_source_order_without_mutating_source() -> PackageResult<()>
     {
         let package_bytes = body_footnote_package_bytes()?;
@@ -4223,9 +4295,221 @@ mod tests {
         Ok(())
     }
 
+    fn with_text_limit(bytes: &[u8], limit: usize) -> PackageResult<Package> {
+        let limits = text_limit(limit)?;
+        Package::from_bytes_with_options(bytes, crate::OpenOptions::new().semantic_limits(limits))
+    }
+
+    #[test]
+    fn retained_budget_includes_note_text_and_custom_marks_before_caching() -> PackageResult<()> {
+        let source = body_footnote_package_bytes()?;
+        let total = "A😀\u{e}B\u{e}C".len() + "FirstSecond†".len();
+        let short = with_text_limit(&source, total - 1)?;
+        assert!(short.body_footnotes().is_err());
+        assert!(short.text().is_err());
+        assert!(short.state.projection.get().is_none());
+        let exact = with_text_limit(&source, total)?;
+        assert_eq!(exact.body_footnotes()?.len(), 2);
+        assert!(exact.text()?.ends_with("First\nSecond"));
+        Ok(())
+    }
+
+    fn section_with_box(story: &str) -> PackageResult<Vec<u8>> {
+        use tswp::storage_archive::KindType;
+        let reference = |identifier| Reference {
+            identifier,
+            ..Default::default()
+        };
+        let object = |id, type_, data: Vec<u8>, edges: &[u64]| {
+            let mut value =
+                ArchiveObject::new(id, vec![RawMessage { type_, data }], Default::default())
+                    .unwrap();
+            value.archive_info.message_infos[0]
+                .object_references
+                .extend_from_slice(edges);
+            value
+        };
+        let document = tp::DocumentArchive {
+            body_storage: Some(reference(42)),
+            section: Some(reference(43)),
+            ..Default::default()
+        };
+        let body = tswp::StorageArchive {
+            kind: Some(KindType::Body as i32),
+            text: vec![story.into()],
+            table_attachment: Some(ObjectAttributeTable {
+                entries: vec![ObjectAttribute {
+                    character_index: 10,
+                    object: Some(reference(76)),
+                }],
+            }),
+            ..Default::default()
+        };
+        let section = tp::SectionArchive {
+            name: Some("s".repeat(12000)),
+            first_section_template_page: Some(reference(60)),
+            section_template_first_page_different: Some(true),
+            inherit_previous_header_footer: Some(false),
+            ..Default::default()
+        };
+        let template = tp::SectionTemplateArchive {
+            headers: vec![reference(100), reference(101)],
+            ..Default::default()
+        };
+        let attachment = tswp::DrawableAttachmentArchive {
+            drawable: Some(reference(77)),
+            ..Default::default()
+        };
+        let mut shape = tswp::ShapeInfoArchive {
+            owned_storage: Some(reference(78)),
+            is_text_box: Some(true),
+            ..Default::default()
+        };
+        shape.super_.super_.parent = Some(reference(42));
+        let storage = |kind, text| {
+            tswp::StorageArchive {
+                kind: Some(kind as i32),
+                text: vec![text],
+                ..Default::default()
+            }
+            .encode_to_vec()
+        };
+        archive_package_bytes(
+            vec![
+                object(1, 10_000, document.encode_to_vec(), &[42, 43]),
+                object(42, 2_001, body.encode_to_vec(), &[76]),
+                object(43, 10_011, section.encode_to_vec(), &[60]),
+                object(60, 10_143, template.encode_to_vec(), &[100, 101]),
+                object(76, 2_003, attachment.encode_to_vec(), &[77]),
+                object(77, 2_011, shape.encode_to_vec(), &[78]),
+                object(
+                    78,
+                    2_001,
+                    storage(KindType::Textbox, "b".repeat(12000)),
+                    &[],
+                ),
+                object(100, 2_001, storage(KindType::Header, "h".repeat(64)), &[]),
+                object(101, 2_001, storage(KindType::Header, "f".repeat(64)), &[]),
+            ],
+            false,
+        )
+    }
+
+    #[test]
+    fn text_rejects_footnote_entries_without_matching_utf16_markers() -> PackageResult<()> {
+        // The footnotes are anchored at code units 3 and 5. In the second
+        // story, code unit 3 is inside the surrogate pair.
+        for story in ["A😀xBxC", "AB😀\u{e}\u{e}C"] {
+            let package = Package::from_bytes(&footnotes_in_story(101, story)?)?;
+            assert!(matches!(
+                package.text(),
+                Err(PackageError::InvalidFormat(_))
+            ));
+            assert!(package.body_footnotes().is_err());
+            assert!(package.state.projection.get().is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_textual_attachments_share_the_negative_drawable_lookup()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for n in [2048, 4096, 8192] {
+            let reference = |identifier| Reference {
+                identifier,
+                ..Default::default()
+            };
+            let root = tp::DocumentArchive {
+                body_storage: Some(reference(42)),
+                ..Default::default()
+            };
+            let body = tswp::StorageArchive {
+                kind: Some(tswp::storage_archive::KindType::Body as i32),
+                text: vec!["\u{fffc}".repeat(n)],
+                table_attachment: Some(ObjectAttributeTable {
+                    entries: (0..n as u32)
+                        .map(|character_index| ObjectAttribute {
+                            character_index,
+                            object: Some(reference(76)),
+                        })
+                        .collect(),
+                }),
+                ..Default::default()
+            };
+            let mut messages = vec![
+                RawMessage {
+                    type_: 8888,
+                    data: Vec::new()
+                };
+                n
+            ];
+            messages.push(RawMessage {
+                type_: 2004,
+                data: Vec::new(),
+            });
+            let objects = vec![
+                ArchiveObject::new(
+                    1,
+                    vec![RawMessage {
+                        type_: 10000,
+                        data: root.encode_to_vec(),
+                    }],
+                    Default::default(),
+                )?,
+                ArchiveObject::new(
+                    42,
+                    vec![RawMessage {
+                        type_: 2001,
+                        data: body.encode_to_vec(),
+                    }],
+                    Default::default(),
+                )?,
+                ArchiveObject::new(76, messages, Default::default())?,
+            ];
+            let package = Package::from_bytes(&archive_package_bytes(objects, false)?)?;
+            assert!(package.body_attachments()?.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn text_rejects_attachment_entries_without_matching_utf16_markers() -> PackageResult<()> {
+        // The attachment points at code unit 10, even if no marker remains.
+        for story in ["Story textx", "Story tex😀\u{fffc}"] {
+            let package = Package::from_bytes(&section_with_box(story)?)?;
+            assert!(matches!(
+                package.text(),
+                Err(PackageError::InvalidFormat(_))
+            ));
+            assert!(package.body_attachments().is_err());
+            assert!(package.state.projection.get().is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn section_box_and_header_share_one_budget_in_any_access_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = section_with_box("Story text\u{fffc}")?;
+        let total = 12_000 + 13 + 12_000 + 128;
+        for limit in [12_144, total - 1] {
+            let short = with_text_limit(&source, limit)?;
+            assert!(short.header_footer_regions().is_err());
+            assert!(short.body_attachments().is_err());
+            assert!(short.text_blocks().is_err());
+            assert!(short.text().is_err());
+            assert!(short.state.projection.get().is_none());
+        }
+        let exact = with_text_limit(&source, total)?;
+        assert_eq!(exact.body_attachments()?.len(), 1);
+        assert_eq!(exact.header_footer_regions()?.len(), 2);
+        assert!(exact.text()?.contains(&"b".repeat(12000)));
+        Ok(())
+    }
+
     #[test]
     fn footnote_semantic_budget_accepts_cap_and_rejects_next() -> PackageResult<()> {
-        let mut budget = FootnoteSemanticBudget::new(7);
+        let mut budget = RetainedTextBudget::new(7);
         budget.charge(4, 3)?;
         assert!(matches!(
             budget.charge(0, 1),
@@ -4244,7 +4528,7 @@ mod tests {
         let package = Package::from_bytes(&body_footnote_package_bytes()?)?;
         let source_bytes = package.source_bytes().to_vec();
         let maximum = 14;
-        let mut budget = FootnoteSemanticBudget::new(maximum);
+        let mut budget = RetainedTextBudget::new(maximum);
 
         let source = project_body_footnotes_with_budget(
             package.state.source.components(),

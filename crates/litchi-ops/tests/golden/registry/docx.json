@@ -1863,20 +1863,31 @@
         },
         "rowBandSize": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 4294967295
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "colBandSize": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 4294967295
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "align": {
@@ -1894,14 +1905,21 @@
         },
         "indent": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "cellSpacing": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "layout": {
@@ -1992,14 +2010,20 @@
         },
         "caption": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "description": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "colWidths": {
@@ -2368,7 +2392,7 @@
             "tbRlV"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "nowrap": {

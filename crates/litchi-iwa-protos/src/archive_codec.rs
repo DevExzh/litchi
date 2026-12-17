@@ -359,13 +359,14 @@ fn field_info_from_lazy(
         .map(|value| copy_string(value, "FieldInfo feature identifier"))
         .transpose()?;
 
+    let [field_type, unknown_field_rule, known_field_rule] = field_rules(source, recursion_limit)?;
     Ok(FieldInfo {
         path,
-        r#type: last_int32_field(source, 2, recursion_limit)?,
-        unknown_field_rule: last_int32_field(source, 3, recursion_limit)?,
+        r#type: field_type,
+        unknown_field_rule,
         object_references: copy_slice(&view.object_references, "FieldInfo object references")?,
         data_references: copy_slice(&view.data_references, "FieldInfo data references")?,
-        known_field_rule: last_int32_field(source, 6, recursion_limit)?,
+        known_field_rule,
         known_field_version: copy_slice(
             &view.known_field_version,
             "FieldInfo known field versions",
@@ -380,22 +381,25 @@ fn field_path_from_lazy(view: &buffa_tsp::FieldPathLazyView<'_>) -> Result<Field
     })
 }
 
-fn last_int32_field(
-    mut source: &[u8],
-    field_number: u32,
-    recursion_limit: u32,
-) -> Result<Option<i32>, DecodeError> {
-    let mut value = None;
+// Buffa's closed enums do not expose unrecognised numbers. Recover all
+// three raw values in one walk, preserving the last occurrence of each.
+fn field_rules(mut source: &[u8], recursion_limit: u32) -> Result<[Option<i32>; 3], DecodeError> {
+    let mut values = [None; 3];
     while !source.is_empty() {
         let tag = buffa::encoding::Tag::decode(&mut source)?;
-        if tag.field_number() == field_number {
-            buffa::encoding::check_wire_type(tag, buffa::encoding::WireType::Varint)?;
-            value = Some(buffa::types::decode_int32(&mut source)?);
-        } else {
-            buffa::encoding::skip_field_depth(tag, &mut source, recursion_limit)?;
-        }
+        let index = match tag.field_number() {
+            2 => 0,
+            3 => 1,
+            6 => 2,
+            _ => {
+                buffa::encoding::skip_field_depth(tag, &mut source, recursion_limit)?;
+                continue;
+            },
+        };
+        buffa::encoding::check_wire_type(tag, buffa::encoding::WireType::Varint)?;
+        values[index] = Some(buffa::types::decode_int32(&mut source)?);
     }
-    Ok(value)
+    Ok(values)
 }
 
 fn copy_slice<T: Copy>(source: &[T], resource: &'static str) -> Result<Vec<T>, DecodeError> {
@@ -924,6 +928,20 @@ mod tests {
                 .and_then(|error| error.missing_required()),
             Some("TSP.FieldInfo.path")
         );
+    }
+
+    #[test]
+    fn interleaved_field_rules_preserve_each_last_value() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let source = [
+            0x08, 1, 0x18, 0, 0x22, 16, 0x0a, 0, 0x10, 1, 0x30, 2, 0x18, 73, 0x20, 9, 0x30, 99,
+            0x10, 42, 0x18, 1,
+        ];
+        assert_eq!(
+            decode_message_info(&source, options(source.len()))?,
+            neutral_message_info(tsp::MessageInfo::decode(source.as_slice())?)
+        );
+        Ok(())
     }
 
     #[test]

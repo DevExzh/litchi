@@ -22,41 +22,193 @@ pub(crate) enum LayoutKey {
     Align,
     Layout,
     VerticalAlign,
+    Width,
+    Indent,
+    CellSpacing,
+    RowBandSize,
+    ColumnBandSize,
+    Caption,
+    Description,
+    TextDirection,
 }
 
 impl LayoutKey {
     pub(super) fn apply(
         self,
-        update: &mut direct::TableLayoutUpdate,
+        update: &mut direct::TablePropertyUpdate,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         let bad = || invalid("invalid table layout value");
-        let padding = || match value {
-            Some(Scalar::Int(twips)) => Ok(direct::Twips(twips)),
+        let number = || match value {
+            Some(Scalar::Int(n)) => Ok(n),
             _ => Err(bad()),
         };
         let token = || match value {
             Some(Scalar::Token(raw)) => Ok(raw),
             _ => Err(bad()),
         };
+        let layout = &mut update.layout;
+        let string = || text(value)?.ok_or_else(bad);
         match self {
-            Self::Top => update.top = Some(padding()?),
-            Self::Bottom => update.bottom = Some(padding()?),
-            Self::Left => update.left = Some(padding()?),
-            Self::Right => update.right = Some(padding()?),
+            Self::Top => layout.top = Some(direct::Twips(number()?)),
+            Self::Bottom => layout.bottom = Some(direct::Twips(number()?)),
+            Self::Left => layout.left = Some(direct::Twips(number()?)),
+            Self::Right => layout.right = Some(direct::Twips(number()?)),
             Self::Align => {
-                update.justification =
+                layout.justification =
                     Some(direct::TableJustification::from_xml(token()?).ok_or_else(bad)?);
             },
             Self::Layout => {
-                update.layout = Some(direct::TableLayout::from_xml(token()?).ok_or_else(bad)?);
+                layout.layout = Some(direct::TableLayout::from_xml(token()?).ok_or_else(bad)?);
             },
             Self::VerticalAlign => {
-                update.vertical_align =
+                layout.vertical_align =
                     Some(direct::VerticalJc::from_xml(token()?).ok_or_else(bad)?);
+            },
+            Self::Width => update.width = Some(table_width(string()?).ok_or_else(bad)?),
+            Self::Indent => {
+                update.indent = Some(direct::Twips(table_twips(string()?).ok_or_else(bad)?))
+            },
+            Self::CellSpacing => update.cell_spacing = Some(direct::Twips(number()?)),
+            Self::RowBandSize | Self::ColumnBandSize => {
+                let count = u32::try_from(number()?).map_err(|_| bad())?;
+                if self == Self::RowBandSize {
+                    update.row_band_size = Some(count);
+                } else {
+                    update.column_band_size = Some(count);
+                }
+            },
+            Self::Caption => update.caption = Some(string()?.to_owned()),
+            Self::Description => update.description = Some(string()?.to_owned()),
+            Self::TextDirection => {
+                update.text_direction =
+                    Some(direct::TextDirection::from_xml(token()?).ok_or_else(bad)?);
             },
         }
         Ok(())
+    }
+}
+
+fn table_twips(text: &str) -> Option<i64> {
+    text.strip_suffix("dxa").unwrap_or(text).parse().ok()
+}
+
+/// Reject fractional widths that would round to a different percentage.
+fn table_width(text: &str) -> Option<direct::Width> {
+    if text == "auto" {
+        return Some(direct::Width::Auto);
+    }
+    if let Some(percent) = text.strip_suffix('%') {
+        let (whole, fraction) = match percent.split_once('.') {
+            Some((_, "")) => return None,
+            Some(parts) => parts,
+            None => (percent, ""),
+        };
+        let whole = whole.parse::<u32>().ok()?;
+        let hundredths = match fraction.trim_end_matches('0').as_bytes() {
+            [] => 0,
+            [a] if a.is_ascii_digit() => (a - b'0') * 10,
+            [a, b] if a.is_ascii_digit() && b.is_ascii_digit() => (a - b'0') * 10 + (b - b'0'),
+            _ => return None,
+        };
+        if hundredths % 2 != 0 {
+            return None;
+        }
+        let units = whole
+            .checked_mul(50)?
+            .checked_add(u32::from(hundredths / 2))?;
+        return Some(direct::Width::Percent(i64::from(units)));
+    }
+    let n = table_twips(text)?;
+    (n >= 0).then_some(direct::Width::Twips(direct::Twips(n)))
+}
+
+/// An assignment can share an XML tag with previously admitted properties.
+/// Use the actual setter and serializer for large tags, including both
+/// slots written by the Latin font shorthand.
+fn replayable_tag(prior: &crate::Props<'_>, key: &str, value: &crate::PropValue<'_>) -> bool {
+    let font = key.starts_with("font");
+    let same_tag = |k: &str| {
+        if font {
+            k == "font" || k.starts_with("font.")
+        } else {
+            k.starts_with("lang.")
+        }
+    };
+    let fields = prior
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .filter(|(k, _)| same_tag(k))
+        .chain(std::iter::once((key, value)));
+    // Four family slots at six bytes per input byte still leave over
+    // a megabyte for tag syntax and the bounded theme and hint tokens.
+    if fields
+        .clone()
+        .all(|(_, v)| v.as_text().is_some_and(|s| s.len() <= 128 * 1024))
+    {
+        return true;
+    }
+    let mut run = direct::Run::default();
+    for (k, v) in fields {
+        let k = if k == "font" { "font.latin" } else { k };
+        let Ok((_, entry)) = super::spec::RUN_REGISTRY.resolve(k) else {
+            return false;
+        };
+        if entry
+            .prepare(crate::registry::Operation::Set, v, |setter, scalar| {
+                setter.apply_run(&mut run, scalar)
+            })
+            .is_err()
+        {
+            return false;
+        }
+    }
+    run.fits_replay_tokens()
+}
+
+/// A dump replays on the default template. Only body attributes go through
+/// its block reader. A style definition can carry the same keys in a
+/// separate part with its own limits.
+pub(crate) fn replayable_property(
+    prior: &crate::Props<'_>,
+    element: crate::vocab::ElementKind,
+    key: &str,
+    value: &crate::PropValue<'_>,
+) -> bool {
+    use crate::vocab::ElementKind::{Hyperlink, Paragraph, Run, Table};
+    let attribute = || {
+        value
+            .as_text()
+            .is_some_and(|s| direct::validate_attribute_size(s).is_ok())
+    };
+    match (element, key) {
+        (
+            Run | Paragraph | Hyperlink,
+            "font" | "font.ascii" | "font.hAnsi" | "font.latin" | "font.ea" | "font.cs"
+            | "lang.latin" | "lang.ea" | "lang.cs",
+        ) => {
+            value.as_text().is_some_and(|s| !s.is_empty())
+                && attribute()
+                && replayable_tag(prior, key, value)
+        },
+        (
+            Run | Paragraph | Hyperlink,
+            "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" | "font.hint",
+        ) => replayable_tag(prior, key, value),
+        (Hyperlink, "tooltip") => attribute(),
+        // Table alternative text also has an independent physical write limit.
+        (Table, "caption" | "description") => {
+            value.as_text().is_some_and(|text| {
+                direct::TablePropertyUpdate::validate_alternative_text_size(text).is_ok()
+            }) && attribute()
+        },
+        (Table, "style") => value.as_text().is_some_and(|s| {
+            !s.is_empty() && s.len() <= litchi_docx::document::NewTable::MAX_STYLE_BYTES
+        }),
+        (Table, "width") => value.as_text().and_then(table_width).is_some(),
+        (Table, "indent") => matches!(value, crate::PropValue::Int(_)),
+        (Table, "cellSpacing") => matches!(value, crate::PropValue::Int(0..)),
+        _ => true,
     }
 }
 

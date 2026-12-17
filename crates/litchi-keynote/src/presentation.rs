@@ -435,9 +435,9 @@ fn map_package_read_error(error: PackageReadError) -> Error {
             maximum: usize_u64(maximum),
         },
         PackageReadError::Allocation { amount, .. } => Error::Allocation { amount },
-        PackageReadError::TextStorage { .. } | PackageReadError::Metadata(_) => {
-            Error::InvalidFormat
-        },
+        PackageReadError::TextStorage { .. }
+        | PackageReadError::UnsupportedTable
+        | PackageReadError::Metadata(_) => Error::InvalidFormat,
     }
 }
 

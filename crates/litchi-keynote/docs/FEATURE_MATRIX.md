@@ -26,6 +26,9 @@
 | Existing slide move/reorder (flat slide topology) | 🟡 | ✅ | 🟡 |
 | Existing slide deletion (not the last slide) | 🟡 | ✅ | 🟡 |
 | Slide insertion, duplication, or fresh slide creation | 🟡 | N/A | 🟡 |
+| Grouped shape text | 🟡 | 🟡 | N/A |
+| Slide table text and stored formula results | 🟡 | 🟡 | N/A |
+| Markdown with slide shapes and table text | 🟡 | 🟡 | N/A |
 | Existing title/body placeholder plain text | 🟡 | ✅ | 🟡 |
 | Existing speaker notes text | 🟡 | ✅ | 🟡 |
 | Creating absent speaker notes | 🟡 | N/A | 🟡 |

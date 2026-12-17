@@ -767,6 +767,7 @@ fn slide_step(index: usize) -> crate::node::PathStep<'static> {
 /// read reaches it: a slide's `layout` reads the theme's layout catalog,
 /// decoded once, on the first slide item.
 pub(crate) struct Slides {
+    pub(super) issue: super::part::ReadIssue,
     items: Box<[std::sync::OnceLock<Box<super::tree::Item>>]>,
     /// The layout each slide was made from; `None` when the layout reader
     /// refuses the theme or a slide record (`layout` is then unset; it
@@ -784,6 +785,7 @@ impl Slides {
         Self {
             items: (0..count).map(|_| std::sync::OnceLock::new()).collect(),
             layouts: std::sync::OnceLock::new(),
+            issue: Default::default(),
         }
     }
 
@@ -824,9 +826,13 @@ impl Slides {
         let Some(package) = file.keynote() else {
             return item;
         };
-        let layouts = self
-            .layouts
-            .get_or_init(|| package.slide_layout_list().ok());
+        let layouts = self.layouts.get_or_init(|| {
+            self.issue.optional(
+                package
+                    .slide_layout_list()
+                    .map_err(|e| leaf_refusal(LeafError::KeynoteCreation(e), FileFormat::Keynote)),
+            )
+        });
         let layout = layouts
             .as_ref()
             .and_then(|layouts| layouts.get(index))
@@ -834,7 +840,14 @@ impl Slides {
             .and_then(|layout| layout.name());
         // The handle's package is immutable: its slides decoded when the
         // eager tree was built.
-        let slide = package.slides().ok().and_then(|slides| slides.get(index));
+        let slide = self
+            .issue
+            .optional(
+                package
+                    .slides()
+                    .map_err(|e| leaf_refusal(LeafError::Keynote(e), FileFormat::Keynote)),
+            )
+            .and_then(|slides| slides.get(index));
         let draft = item.draft::<Kind>();
         match slide {
             Some(slide) => draft
@@ -864,15 +877,23 @@ impl Slides {
 /// reaches them ([`build_table`]). Returns the tree and, for each
 /// stand-in in order, the table's selector (its position among the
 /// slide's tables in z-order) and the stand-in's index.
-pub(crate) fn build_slide(
+pub(super) fn build_slide(
     package: &Package,
     index: usize,
     path: &[crate::node::PathStep<'static>],
     with_runs: bool,
+    issue: &super::part::ReadIssue,
 ) -> (super::Tree, Vec<(usize, u32)>) {
     let mut tree = TreeBuilder::under(SPEC.elements, Keynote::SINGLETONS, Kind::Slide, path);
     let mut selectors = Vec::new();
-    let Some(slide) = package.slides().ok().and_then(|slides| slides.get(index)) else {
+    let Some(slide) = issue
+        .optional(
+            package
+                .slides()
+                .map_err(|e| leaf_refusal(LeafError::Keynote(e), FileFormat::Keynote)),
+        )
+        .and_then(|slides| slides.get(index))
+    else {
         return (tree.build(), selectors);
     };
     let item = ROOT;
@@ -880,7 +901,11 @@ pub(crate) fn build_slide(
     let selector = SlideSelector::index(index);
     // A slide the drawable inventory refuses keeps its placeholders and
     // notes; it lists no drawables.
-    let drawables = package.slide_drawable_list(selector).ok();
+    let drawables = issue.optional(
+        package
+            .slide_drawable_list(selector)
+            .map_err(|e| leaf_refusal(LeafError::KeynoteDrawables(e), FileFormat::Keynote)),
+    );
     let drawables = drawables.as_deref().unwrap_or_default();
     // The placeholders the leaf's slide-text transaction addresses; a
     // slide without one has no such child.
@@ -889,7 +914,11 @@ pub(crate) fn build_slide(
         (BODY, Role::Body, "body", DrawableKind::BodyPlaceholder),
     ];
     for (slot, role, name, kind) in roles {
-        let Ok(Some(value)) = package.slide_text(selector, role) else {
+        let Some(Some(value)) = issue.optional(
+            package
+                .slide_text(selector, role)
+                .map_err(|e| leaf_refusal(LeafError::KeynoteText(e), FileFormat::Keynote)),
+        ) else {
             continue;
         };
         let position = drawables
@@ -897,9 +926,14 @@ pub(crate) fn build_slide(
             .position(|drawable| drawable.kind() == kind);
         let drawable = position.and_then(|position| drawables.get(position));
         // A hidden placeholder keeps its text on its slide.
-        let hidden = package
-            .slide_placeholder_visibility(selector, role)
-            .ok()
+        let hidden = issue
+            .optional(
+                package
+                    .slide_placeholder_visibility(selector, role)
+                    .map_err(|e| {
+                        leaf_refusal(LeafError::KeynotePlaceholder(e), FileFormat::Keynote)
+                    }),
+            )
             .flatten()
             .map(|state| {
                 Value::Bool(matches!(
@@ -965,6 +999,9 @@ pub(crate) fn build_slide(
             .label(drawable.name())
             .leaf([index, DRAWABLE, chart_position.unwrap_or(0), position]);
         let draft = match kind {
+            Kind::Group if drawable.text().is_some() => {
+                draft.text(drawable.text().unwrap_or_default())
+            },
             Kind::Shape => {
                 let value = drawable.text().unwrap_or_default();
                 draft.prop("text", text(Some(value))).text(value)
@@ -1015,7 +1052,11 @@ pub(crate) fn build_slide(
                     litchi_keynote::DrawableSelector::index(text.drawable),
                 )
             };
-            let Ok(read) = read else {
+            let Some(read) =
+                issue.optional(read.map_err(|e| {
+                    leaf_refusal(LeafError::KeynoteDrawables(e), FileFormat::Keynote)
+                }))
+            else {
                 continue;
             };
             runs(&mut tree, text, &read);
@@ -1029,16 +1070,27 @@ pub(crate) fn build_slide(
 /// rows and cells. A table the leaf's cell reader refuses, or one with
 /// more cells than a slide's part addresses, keeps its frame without
 /// rows.
-pub(crate) fn build_table(
+pub(super) fn build_table(
     package: &Package,
     stand_in: &super::tree::Item,
     ordinal: usize,
+    issue: &super::part::ReadIssue,
 ) -> super::Tree {
     let mut tree = TreeBuilder::from_stand_in(SPEC.elements, Keynote::SINGLETONS, stand_in);
     let [slide, _, _, drawable] = stand_in.leaf().map(|value| value as usize);
-    let Ok(read) =
-        package.slide_table_cells(SlideSelector::index(slide), TableSelector::index(ordinal))
-    else {
+    let Some(read) = issue.optional(
+        package
+            .slide_table_cells(SlideSelector::index(slide), TableSelector::index(ordinal))
+            .map_err(|error| {
+                use litchi_keynote::slide::table::cells::Error;
+                let code = match error {
+                    Error::Limit { .. } => Code::LimitExceeded,
+                    Error::Allocation { .. } => Code::InternalError,
+                    _ => Code::UnsupportedElement,
+                };
+                crate::Error::new(code, error.to_string()).with_format(FileFormat::Keynote)
+            }),
+    ) else {
         return tree.build();
     };
     let table = read.table();

@@ -2559,3 +2559,813 @@ fn table_layout_refusals_name_the_owner_and_unsafe_markup() {
         assert_eq!(source.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn table_layout_dimensions_and_alt_text_survive_save_and_two_replays() {
+    use litchi_ops::Key;
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, "");
+        let commands = items(
+            r#"[
+            {"command":"set","path":"/body/tbl[1]","props":{"width":"50.26%","cellSpacing":90,"indent":-125,"caption":"R&D <新>","description":"A \"quote\"","rowBandSize":3,"colBandSize":2,"layout":"fixed","padding.top":40}},
+            {"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"textDirection":"tbRl","valign":"center"}}
+        ]"#,
+        );
+        let saved = file
+            .batch(&commands, BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let bytes = saved.to_bytes().unwrap();
+        let mut reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let xml = main_document_xml(&reopened);
+        assert!(xml.contains("<w:vanish/></w:rPr><w:t>Hidden</w:t>"));
+        assert!(xml.contains("<w:t>Shown</w:t>"));
+        assert_eq!(
+            reopened
+                .batch(&commands, BatchMode::Atomic)
+                .unwrap()
+                .into_file()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        for _ in 0..3 {
+            for (key, value) in [
+                ("width", "50.26%"),
+                ("indent", "-125"),
+                ("cellSpacing", "90"),
+                ("caption", "R&D <新>"),
+                ("description", "A \"quote\""),
+                ("rowBandSize", "3"),
+                ("colBandSize", "2"),
+                ("layout", "fixed"),
+                ("padding.top", "40"),
+            ] {
+                assert_eq!(
+                    layout_value(&reopened, TABLE_PATH, key).as_deref(),
+                    Some(value),
+                    "{key}"
+                );
+            }
+            assert_eq!(
+                layout_value(&reopened, CELL_PATH, "textDirection").as_deref(),
+                Some("tbRl")
+            );
+            let dump = reopened.dump().unwrap();
+            let rebuilt = litchi_ops::create(litchi_core::FileFormat::Docx)
+                .unwrap()
+                .batch(
+                    items(&serde_json::to_string(&dump).unwrap()),
+                    BatchMode::Atomic,
+                )
+                .unwrap()
+                .into_file();
+            reopened = litchi_ops::open_bytes(rebuilt.to_bytes().unwrap()).unwrap();
+        }
+        for (input, expected) in [("3600dxa", "3600"), ("45.5%", "45.5%"), ("auto", "auto")] {
+            let changed = saved
+                .set(TABLE_PATH, props! {Key::wire("width")=>input})
+                .unwrap();
+            let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                layout_value(&reopened, TABLE_PATH, "width").as_deref(),
+                Some(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn table_layout_rejects_inexact_values_and_conflicting_edits_atomically() {
+    use litchi_ops::Key;
+    let file = layout_file(SourceMode::Auto, "");
+    let bytes = file.to_bytes().unwrap();
+    for (key, value) in [
+        ("width", "-1"),
+        ("width", "nil"),
+        ("caption", ""),
+        ("description", ""),
+        ("width", "50.01%"),
+        ("width", "2.009%"),
+        ("width", "9999999999999999999999999999%"),
+        ("indent", "3%"),
+        ("cellSpacing", "-1"),
+        ("rowBandSize", "-1"),
+        ("colBandSize", "4294967296"),
+    ] {
+        let err = file
+            .set(
+                TABLE_PATH,
+                props! {Key::wire("padding.top")=>15, Key::wire(key)=>value},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue, "{key} {value}");
+    }
+    for key in ["caption", "description"] {
+        assert!(
+            file.set(TABLE_PATH, props! {Key::wire(key)=>"bad\u{0}text"})
+                .is_err()
+        );
+    }
+    assert!(
+        file.set(CELL_PATH, props! {Key::wire("textDirection")=>"sideways"})
+            .is_err()
+    );
+    assert!(
+        file.set(
+            CELL_PATH,
+            props! {Key::wire("textDirection")=>"lrTb", Key::wire("text")=>"erase"}
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn table_layout_ignores_neither_compatibility_branches_nor_fields() {
+    use litchi_ops::Key;
+    let table = r#"<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+    for wrapped in [
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:test"><mc:Choice Requires="v">{table}</mc:Choice><mc:Fallback>{table}</mc:Fallback></mc:AlternateContent>"#
+        ),
+        format!("<w:sdt><w:sdtContent>{table}</w:sdtContent></w:sdt>"),
+        format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:fldChar w:fldCharType="separate"/></w:r></w:p>{table}<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+        ),
+    ] {
+        let xml = XML.replace("<w:sectPr/>", &wrapped);
+        let bytes = bytes_with_xml(&xml);
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert!(
+            file.set(TABLE_PATH, props! { Key::wire("width")=>"123" })
+                .is_err(),
+            "{wrapped}"
+        );
+        assert!(
+            file.set(CELL_PATH, props! { Key::wire("textDirection")=>"tbRl" })
+                .is_err(),
+            "{wrapped}"
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn table_layout_refuses_escaped_ordinals_inside_skipped_wrappers() {
+    use litchi_ops::Key;
+    let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/ma&#105;n";
+    let cell = "<x:tc><x:p><x:r><x:t>First</x:t></x:r></x:p></x:tc>";
+    let row = format!("<x:tr>{cell}</x:tr>");
+    for (before_row, before_cell) in [(row.as_str(), ""), ("", cell)] {
+        let wrap = |inner: &str| {
+            if inner.is_empty() {
+                String::new()
+            } else {
+                format!(r#"<w:fldSimple xmlns:x="{ns}" w:instr="TEST">{inner}</w:fldSimple>"#)
+            }
+        };
+        let table = format!(
+            "<w:tbl><w:tblPr/><w:tblGrid/>{}<w:tr>{}<w:tc><w:p/></w:tc></w:tr></w:tbl>",
+            wrap(before_row),
+            wrap(before_cell)
+        );
+        let bytes = bytes_with_xml(&XML.replace("<w:sectPr/>", &table));
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file =
+                litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            let err = file
+                .set(
+                    "/body/tbl[1]/tr[1]/tc[1]",
+                    props! {Key::wire("textDirection")=>"tbRl"},
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn table_layout_bounds_serialized_alternative_text_and_preserves_the_source() {
+    use litchi_ops::Key;
+    let source = layout_file(SourceMode::Auto, "");
+    let at_limit = format!("{}中a", "\"".repeat(174_762));
+    let over_limit = format!("{at_limit}!");
+    for key in ["caption", "description"] {
+        let set = |file: &File, value: &str| file.set(TABLE_PATH, props! {Key::wire(key) => value});
+        let original = set(&source, "before").unwrap();
+        for file in [&source, &original] {
+            let before = file.to_bytes().unwrap();
+            assert_eq!(
+                set(file, &over_limit).unwrap_err().code(),
+                Code::LimitExceeded
+            );
+            let accepted = set(file, &at_limit).unwrap();
+            let saved = litchi_ops::open_bytes(accepted.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                layout_value(&saved, TABLE_PATH, key).unwrap().len(),
+                at_limit.len()
+            );
+            assert!(saved.dump().unwrap().warnings().is_empty());
+            assert_eq!(file.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn table_layout_bounds_the_compatibility_projection_of_tabs() {
+    use litchi_ops::Key;
+    let source = layout_file(SourceMode::Auto, "");
+    let xml = main_document_xml(&source).replace(
+        "<w:document ",
+        r#"<w:document xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+    );
+    let source = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let set = |caption: &str| source.set(TABLE_PATH, props! {Key::wire("caption") => caption});
+    // A tab takes four bytes as written and five when re-escaped.
+    let at_limit = format!("{}x", "\t".repeat(209_715));
+    assert_eq!(
+        set(&format!("{at_limit}x")).unwrap_err().code(),
+        Code::LimitExceeded
+    );
+    let saved = litchi_ops::open_bytes(set(&at_limit).unwrap().to_bytes().unwrap()).unwrap();
+    assert!(layout_value(&saved, TABLE_PATH, "caption").as_deref() == Some(at_limit.as_str()));
+    // Three tabs and a greater-than sign take sixteen bytes in both forms.
+    assert!(set(&"\t\t\t>".repeat(65_536)).is_ok());
+}
+
+#[test]
+fn table_layout_dump_warns_only_for_the_unwritable_alternative_text() {
+    let quotes = "\"".repeat(174_763);
+    let table = format!(
+        r#"<w:tbl><w:tblPr><w:tblCaption w:val='{quotes}'/><w:tblDescription w:val="keep"/></w:tblPr><w:tblGrid/><w:tr><w:tc><w:p><w:r><w:t>Retained</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+    );
+    let source =
+        litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert_eq!(dump.warnings()[0].code(), Code::UnsupportedProperty);
+    assert_eq!(dump.warnings()[0].property_wire(), Some("caption"));
+    let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let saved = litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap();
+    assert_eq!(layout_value(&saved, TABLE_PATH, "caption"), None);
+    assert_eq!(
+        layout_value(&saved, TABLE_PATH, "description").as_deref(),
+        Some("keep")
+    );
+    assert_eq!(source.text().unwrap(), saved.text().unwrap());
+}
+
+#[test]
+fn table_layout_accepts_insignificant_percentage_zeros_without_rounding() {
+    use litchi_ops::Key;
+    let source = layout_file(SourceMode::Auto, "");
+    let set = |width: &str| source.set(TABLE_PATH, props! {Key::wire("width") => width});
+    for (padded, canonical) in [
+        ("50.020%", "50.02%"),
+        ("12.500%", "12.5%"),
+        ("1.000000%", "1%"),
+        ("0.000%", "0%"),
+    ] {
+        let edited = set(padded).unwrap();
+        assert_eq!(
+            edited.to_bytes().unwrap(),
+            set(canonical).unwrap().to_bytes().unwrap()
+        );
+        assert_eq!(
+            layout_value(&edited, TABLE_PATH, "width").as_deref(),
+            Some(canonical)
+        );
+    }
+    for invalid in ["50.010%", "50.02001%", "50.%", "50.0.0%"] {
+        assert_eq!(set(invalid).unwrap_err().code(), Code::InvalidValue);
+    }
+}
+
+#[test]
+fn block_attributes_use_the_destination_document_for_tab_expansion() {
+    use litchi_ops::Key;
+    let run = "/body/p[1]/r[1]";
+    let value = "x".repeat(1_048_571) + "\tZ";
+    let table = layout_file(SourceMode::Auto, "");
+    for (path, key) in [
+        (run, "font.ascii"),
+        (run, "lang.latin"),
+        (TABLE_PATH, "caption"),
+    ] {
+        let changed = table
+            .set(path, props! {Key::wire(key) => value.as_str()})
+            .unwrap();
+        let saved = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+        assert!(layout_value(&saved, path, key).as_deref() == Some(value.as_str()));
+        let bold = saved.set(run, props! {Key::wire("bold")=>true}).unwrap();
+        assert!(layout_value(&bold, path, key).as_deref() == Some(value.as_str()));
+        let projected = main_document_xml(&table).replace("<w:document ", r#"<w:document xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#);
+        let source = litchi_ops::open_bytes(bytes_with_xml(&projected)).unwrap();
+        assert_eq!(
+            source
+                .set(path, props! {Key::wire(key) => value.as_str()})
+                .unwrap_err()
+                .code(),
+            Code::LimitExceeded
+        );
+    }
+}
+
+#[test]
+fn block_attributes_do_not_restrict_style_and_numbering_parts() {
+    use litchi_ops::Key;
+    let original = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+    let before = original.to_bytes().unwrap();
+    for (path, key) in [
+        ("/styles/Normal", "font.ascii"),
+        ("/styles/Normal", "lang.latin"),
+        ("/numbering/abstractNum[1]/level[1]", "font"),
+    ] {
+        let value = "a".repeat(1_048_577);
+        let commit = original
+            .edit(|edit| {
+                edit.set(path, props! {Key::wire(key) => value.as_str()})?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        assert!(
+            layout_value(&saved, path, key).as_deref() == Some(value.as_str()),
+            "{path} {key}"
+        );
+        let added = saved
+            .add(
+                "/body",
+                NewNode::wire("paragraph").prop(Key::wire("text"), "Next"),
+            )
+            .unwrap();
+        let updated = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        assert!(layout_value(&updated, path, key).as_deref() == Some(value.as_str()));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    }
+}
+
+#[test]
+fn block_attributes_dump_warns_by_run_key_and_keeps_other_properties() {
+    let quotes = "\"".repeat(174_763);
+    for (markup, key) in [
+        ("rFonts w:ascii", "font.ascii"),
+        ("rFonts w:hAnsi", "font.hAnsi"),
+        ("rFonts w:eastAsia", "font.ea"),
+        ("rFonts w:cs", "font.cs"),
+        ("lang w:val", "lang.latin"),
+        ("lang w:eastAsia", "lang.ea"),
+        ("lang w:bidi", "lang.cs"),
+    ] {
+        let xml = XML.replace(
+            "<w:t>FIRST_PRIVATE",
+            &format!("<w:rPr><w:{markup}='{quotes}'/><w:b/></w:rPr><w:t>FIRST_PRIVATE"),
+        );
+        let source = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.warnings().len(), 1, "{key}");
+        assert_eq!(dump.warnings()[0].property_wire(), Some(key));
+        let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let saved = litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap();
+        let path = "/body/p[1]/r[1]";
+        assert!(layout_value(&saved, path, key).is_none());
+        assert_eq!(layout_value(&saved, path, "bold").as_deref(), Some("true"));
+        assert_eq!(source.text().unwrap(), saved.text().unwrap());
+    }
+}
+
+#[test]
+fn block_attributes_dump_table_style_limit_is_in_utf8_bytes() {
+    for (style, allowed) in [("é".repeat(126) + "x", true), ("é".repeat(127), false)] {
+        let table = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="{style}"/></w:tblPr><w:tblGrid/><w:tr><w:tc><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        );
+        let source =
+            litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap();
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.warnings().is_empty(), allowed);
+        if !allowed {
+            assert_eq!(dump.warnings().len(), 1);
+            assert_eq!(dump.warnings()[0].property_wire(), Some("style"));
+        }
+        let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        let saved = litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            layout_value(&saved, TABLE_PATH, "style").as_deref(),
+            allowed.then_some(style.as_str())
+        );
+        assert_eq!(source.text().unwrap(), saved.text().unwrap());
+    }
+}
+
+#[test]
+fn block_attributes_refuse_unreadable_link_picture_and_simple_field_edits() {
+    use litchi_ops::Key;
+    const IMAGE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+    let quotes = "\"".repeat(174_763);
+    let source = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Keep"),
+        )
+        .unwrap()
+        .file;
+    for (kind, key) in [
+        ("picture", "name"),
+        ("picture", "alt"),
+        ("hyperlink", "tooltip"),
+    ] {
+        let node = if kind == "picture" {
+            NewNode::wire(kind).prop(Key::wire("src"), IMAGE)
+        } else {
+            NewNode::wire(kind)
+                .prop(Key::wire("url"), "https://example.test/")
+                .prop(Key::wire("text"), "site")
+        };
+        let add = |value: &str| {
+            source.add(
+                "/body/p[1]",
+                node.clone().prop(Key::wire(key), value.to_owned()),
+            )
+        };
+        assert_eq!(add(&quotes).err().unwrap().code(), Code::LimitExceeded);
+        let original = add("old").unwrap().file;
+        let path = format!("/body/p[1]/{kind}[1]");
+        let error = original
+            .set(path.as_str(), props! {Key::wire(key)=>quotes.as_str()})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert_eq!(layout_value(&original, &path, key).as_deref(), Some("old"));
+    }
+    let field = r#"<w:p><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"#;
+    let xml = XML.replace("<w:sectPr/>", field);
+    let source = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    assert_eq!(
+        source
+            .set(
+                "/field[1]",
+                props! {Key::wire("instruction")=>format!("REF {quotes}")}
+            )
+            .unwrap_err()
+            .code(),
+        Code::LimitExceeded
+    );
+    assert_eq!(main_document_xml(&source), xml);
+}
+
+#[test]
+fn block_attributes_follow_changes_to_the_compatibility_trigger() {
+    use litchi_ops::Key;
+    let uri = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    let text = "x".repeat(1_048_571) + "\tZ";
+    let source = layout_file(SourceMode::Auto, "");
+    // The reader looks for the literal URI anywhere in the part. Removing
+    // its only occurrence makes the physical tab spelling authoritative.
+    let caption =
+        |file: &File, value: &str| file.set(TABLE_PATH, props! {Key::wire("caption") => value});
+    let first = caption(&source, uri).unwrap();
+    let saved =
+        litchi_ops::open_bytes(caption(&first, &text).unwrap().to_bytes().unwrap()).unwrap();
+    assert!(layout_value(&saved, TABLE_PATH, "caption").as_deref() == Some(text.as_str()));
+
+    // Adding the URI must not invalidate an earlier, unrelated attribute.
+    let run = "/body/p[1]/r[1]";
+    let first = source
+        .set(run, props! {Key::wire("font.ascii") => text.as_str()})
+        .unwrap();
+    assert_eq!(
+        caption(&first, uri).unwrap_err().code(),
+        Code::LimitExceeded
+    );
+    assert!(layout_value(&first, run, "font.ascii").as_deref() == Some(text.as_str()));
+}
+
+const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+#[test]
+fn block_attributes_recheck_the_entire_body_when_the_last_uri_is_removed() {
+    use litchi_ops::Key;
+    let font = ">".repeat(262_145);
+    let run = "/body/p[1]/r[1]";
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, "");
+        let prepared = file
+            .set(
+                TABLE_PATH,
+                props! {Key::wire("caption") => COMPATIBILITY_URI},
+            )
+            .unwrap()
+            .set(run, props! {Key::wire("font.ascii") => font.as_str()})
+            .unwrap();
+        let before = prepared.to_bytes().unwrap();
+        let reopened =
+            litchi_ops::open_bytes_with(before.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        assert!(layout_value(&reopened, run, "font.ascii").as_deref() == Some(font.as_str()));
+        let err = reopened
+            .set(TABLE_PATH, props! {Key::wire("caption") => "Done"})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::LimitExceeded);
+        let commands = serde_json::json!([
+            {"command":"set","path":TABLE_PATH,"props":{"caption":COMPATIBILITY_URI}},
+            {"command":"set","path":run,"props":{"font.ascii":font}},
+            {"command":"set","path":TABLE_PATH,"props":{"caption":"Done"}}
+        ])
+        .to_string();
+        assert_eq!(
+            file.batch(items(&commands), BatchMode::Atomic)
+                .unwrap_err()
+                .code(),
+            Code::LimitExceeded
+        );
+        assert_eq!(before, reopened.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn block_attributes_recheck_plain_text_cell_and_deferred_paragraph_edits() {
+    use litchi_ops::Key;
+    let tab = "x".repeat(1_048_571) + "\tZ";
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = layout_file(mode, "")
+            .set(
+                TABLE_PATH,
+                props! {Key::wire("description") => tab.as_str()},
+            )
+            .unwrap();
+        let before = file.to_bytes().unwrap();
+        let file =
+            litchi_ops::open_bytes_with(before.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        assert!(layout_value(&file, TABLE_PATH, "description").as_deref() == Some(tab.as_str()));
+        for path in ["/body/p[2]", "/body/p[2]/r[1]", "/body/tbl[1]/tr[1]/tc[1]"] {
+            let err = file
+                .set(path, props! {Key::wire("text") => COMPATIBILITY_URI})
+                .unwrap_err();
+            assert_eq!(err.code(), Code::LimitExceeded, "{path}");
+            let commands = serde_json::json!([
+                {"command":"set","path":"/body/p[1]","props":{"text":"prefix"}},
+                {"command":"set","path":path,"props":{"text":COMPATIBILITY_URI}}
+            ])
+            .to_string();
+            assert_eq!(
+                file.batch(items(&commands), BatchMode::Atomic)
+                    .unwrap_err()
+                    .code(),
+                Code::LimitExceeded
+            );
+        }
+        assert_eq!(before, file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn block_attributes_check_added_and_replaced_header_and_footer_stories() {
+    use litchi_ops::Key;
+    let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+    let oversized = "x".repeat(1_048_577);
+    for kind in ["header", "footer"] {
+        let add = |font: &str| {
+            blank.add(
+                "/",
+                NewNode::wire(kind)
+                    .prop(Key::wire("text"), "Page")
+                    .prop(Key::wire("font"), font.to_owned()),
+            )
+        };
+        assert_eq!(add(&oversized).err().unwrap().code(), Code::LimitExceeded);
+        let source = add("Before").unwrap().file;
+        let path = format!("/{kind}[1]");
+        let error = source
+            .set(
+                path.as_str(),
+                props! {Key::wire("font")=>oversized.as_str()},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        let run = format!("{path}/p[1]/r[1]");
+        assert_eq!(
+            layout_value(&source, &run, "font.latin").as_deref(),
+            Some("Before")
+        );
+    }
+}
+
+fn story_group_file(kind: &str, bom: bool, shared: bool) -> File {
+    let xml = XML.replace("<w:sectPr/>", &format!(
+        r#"<w:sectPr><w:{kind}Reference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="rId1"/></w:sectPr>"#
+    ));
+    let stem = if kind == "header" { "hdr" } else { "ftr" };
+    let marker = if bom { "\u{feff}" } else { "" };
+    let story = format!(
+        r#"{marker}<w:{stem} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:{stem}>"#
+    );
+    let relation = format!(
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{kind}1.xml"/>"#
+    );
+    let other = if shared {
+        relation.replace("rId1", "rId2")
+    } else {
+        String::new()
+    };
+    let rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{relation}{other}</Relationships>"#
+    );
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes_with_xml(&xml))).unwrap();
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        writer
+            .raw_copy_file(input.by_index(index).unwrap())
+            .unwrap();
+    }
+    for (name, data) in [
+        ("word/_rels/document.xml.rels".to_owned(), rels),
+        (format!("word/{kind}1.xml"), story),
+    ] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn story_group_checks_only_the_final_payload_and_replays_both_endpoints() {
+    for (kind, bom, shared) in [
+        ("header", false, false),
+        ("footer", false, false),
+        ("header", true, false),
+        ("header", false, true),
+    ] {
+        let file = story_group_file(kind, bom, shared);
+        let original = file.to_bytes().unwrap();
+        let path = format!("/{kind}[1]");
+        let run = format!("{path}/p[1]/r[1]");
+        let commands = serde_json::json!([
+            {"command":"set","path":path,"props":{"font":"z".repeat(1_048_577)}},
+            {"command":"set","path":"/body/p[1]","props":{"align":"center"}},
+            {"command":"set","path":path,"props":{"font":"Arial"}}
+        ])
+        .to_string();
+        let commands = items(&commands);
+        for count in [1, 2] {
+            let error = file
+                .batch(&commands[..count], BatchMode::Atomic)
+                .unwrap_err();
+            assert_eq!(error.code(), Code::LimitExceeded);
+            assert_eq!(error.item(), Some(0));
+            assert_eq!(file.to_bytes().unwrap(), original);
+        }
+        let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let saved = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(
+            layout_value(&saved, &run, "font.latin").as_deref(),
+            Some("Arial")
+        );
+        let undone = commit.patch().inverse().apply(&saved).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), original);
+        assert_eq!(
+            commit.patch().apply(&undone).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+fn story_group_closure_and_best_effort_have_distinct_validation_boundaries() {
+    use litchi_ops::Key;
+    let file = story_group_file("footer", false, false);
+    let font = "x".repeat(1_048_577);
+    let path = "/footer[1]";
+    let commit = file
+        .edit(|edit| {
+            edit.set(path, props! {Key::wire("font") => font.as_str()})?;
+            edit.set(path, props! {Key::wire("font") => "Arial"})
+        })
+        .unwrap();
+    let run = "/footer[1]/p[1]/r[1]";
+    assert_eq!(
+        layout_value(commit.file(), run, "font.latin").as_deref(),
+        Some("Arial")
+    );
+    assert_eq!(
+        commit
+            .file()
+            .set(path, props! {Key::wire("font") => font.as_str()})
+            .unwrap_err()
+            .code(),
+        Code::LimitExceeded
+    );
+    let commands = serde_json::json!([
+        {"command":"set","path":path,"props":{"font":font}},
+        {"command":"set","path":path,"props":{"font":"Arial"}}
+    ])
+    .to_string();
+    // A resource limit is fatal even in best-effort mode. Each item
+    // publishes independently, so the correction cannot rescue the first.
+    let error = file
+        .batch(items(&commands), BatchMode::BestEffort)
+        .unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded);
+    assert_eq!(error.item(), Some(0));
+    assert_eq!(layout_value(&file, run, "font.latin"), None);
+}
+
+#[test]
+fn story_group_metadata_retains_snapshot_charge_and_validates_the_last_story() {
+    for eager in [false, true] {
+        let file = open(eager);
+        let meta = items(r#"[{"command":"set","path":"/metadata","props":{"title":"New title"}}]"#);
+        let ordinary = file.batch(&meta, BatchMode::BestEffort).unwrap();
+        let grouped = file.batch(&meta, BatchMode::Atomic).unwrap();
+        assert_eq!(ordinary.diagnostics(), grouped.diagnostics());
+        assert_eq!(
+            ordinary.file().to_bytes().unwrap(),
+            grouped.file().to_bytes().unwrap()
+        );
+        assert_eq!(
+            grouped
+                .patch()
+                .inverse()
+                .apply(grouped.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes()
+        );
+        let charge = grouped.diagnostics().snapshot_bytes();
+        assert_eq!(charge, 2 * XML.len());
+        let limits = SemanticLimits::builder()
+            .max_snapshot_bytes(charge - 1)
+            .unwrap()
+            .build()
+            .unwrap();
+        let error = file
+            .batch_with_options(
+                &meta,
+                BatchMode::Atomic,
+                litchi_ops::EditOptions::new().semantic_limits(limits),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert_eq!(file.to_bytes().unwrap(), bytes());
+    }
+
+    let file = story_group_file("header", true, true);
+    let original = file.to_bytes().unwrap();
+    let commands = serde_json::json!([
+        {"command":"set","path":"/header[1]","props":{"font":"x".repeat(1_048_577)}},
+        {"command":"set","path":"/metadata","props":{"title":"New title"}},
+        {"command":"set","path":"/header[1]","props":{"font":"Arial"}}
+    ])
+    .to_string();
+    let commands = items(&commands);
+    let error = file.batch(&commands[..2], BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded);
+    assert_eq!(error.item(), Some(0));
+    assert_eq!(file.to_bytes().unwrap(), original);
+    let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+    let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        layout_value(&saved, "/header[1]/p[1]/r[1]", "font.latin").as_deref(),
+        Some("Arial")
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&saved)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+}

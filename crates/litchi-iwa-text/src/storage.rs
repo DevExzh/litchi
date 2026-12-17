@@ -4,6 +4,8 @@
 //! identifiers, style-table references, protobuf messages, and package
 //! traversal stay in the owning IWA adapter.
 
+use std::sync::Arc;
+
 /// Maximum number of runs retained by one semantic storage.
 ///
 /// The limit protects callers that construct a storage from untrusted range
@@ -89,12 +91,27 @@ impl Run {
 /// An immutable rich-text storage value.
 ///
 /// The text owns one UTF-8 allocation and the run metadata is kept in one
-/// compact boxed slice. No field contains a native object ID, style-table ID,
-/// protobuf message, archive, or package handle.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// compact boxed slice. Clones share this immutable data. No field contains
+/// a native object ID, style-table ID, protobuf message, archive, or package handle.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Storage {
+    content: Option<Arc<Content>>,
+    length: usize,
+}
+
+#[derive(PartialEq, Eq)]
+struct Content {
     text: String,
     runs: Box<[Run]>,
+}
+
+impl std::fmt::Debug for Storage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Storage")
+            .field("text", &self.text())
+            .field("runs", &self.runs())
+            .finish()
+    }
 }
 
 impl Storage {
@@ -112,7 +129,17 @@ impl Storage {
         } else {
             Box::new([Run::new(0, text.len())])
         };
-        Self { text, runs }
+        Self::from_parts(text, runs)
+    }
+
+    fn from_parts(text: String, runs: Box<[Run]>) -> Self {
+        if text.is_empty() && runs.is_empty() {
+            return Self::new();
+        }
+        Self {
+            length: text.len(),
+            content: Some(Arc::new(Content { text, runs })),
+        }
     }
 
     /// Create storage from text and explicit semantic ranges.
@@ -146,55 +173,59 @@ impl Storage {
             }
         }
 
-        Ok(Self {
-            text,
-            runs: runs.into_boxed_slice(),
-        })
+        Ok(Self::from_parts(text, runs.into_boxed_slice()))
     }
 
     /// Borrow the UTF-8 text without copying it.
     #[must_use]
     pub fn text(&self) -> &str {
-        &self.text
+        self.content
+            .as_ref()
+            .map_or("", |value| value.text.as_str())
     }
 
     /// Consume the storage and return its owned UTF-8 text.
     ///
     /// The semantic range metadata is intentionally dropped at this boundary;
     /// callers that need it should borrow [`Self::runs`] before consuming the
-    /// value. Moving the string avoids a second allocation when an adapter
-    /// needs to hand plain text to another owner.
+    /// value. The string is moved when this is the last owner.
     #[must_use]
     pub fn into_text(self) -> String {
-        self.text
+        match self.content.map(Arc::try_unwrap) {
+            Some(Ok(value)) => value.text,
+            Some(Err(value)) => value.text.clone(),
+            None => String::new(),
+        }
     }
 
     /// Return the UTF-8 byte length of the text.
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.text.len()
+        self.length
     }
 
     /// Return whether the storage contains no text.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.text.is_empty()
+        self.length == 0
     }
 
     /// Borrow all validated semantic runs, including empty runs.
     #[must_use]
     pub fn runs(&self) -> &[Run] {
-        &self.runs
+        self.content
+            .as_ref()
+            .map_or(&[], |value| value.runs.as_ref())
     }
 
     /// Iterate over non-empty borrowed text fragments in run order.
     pub fn fragments(&self) -> impl Iterator<Item = Fragment<'_>> {
-        self.runs.iter().filter_map(|run| {
+        self.runs().iter().filter_map(|run| {
             if run.is_empty() {
                 return None;
             }
             let end = run.end()?;
-            self.text
+            self.text()
                 .get(run.start..end)
                 .map(|text| Fragment { text, run })
         })
@@ -245,6 +276,18 @@ mod tests {
         let empty = Storage::from_text(String::new());
         assert!(empty.runs().is_empty());
         assert!(empty.fragments().next().is_none());
+    }
+
+    #[test]
+    fn cloned_storage_shares_text_and_runs_until_the_last_owner() {
+        let storage = Storage::from_text("Shared 🌿".to_owned());
+        let clone = storage.clone();
+        assert!(std::ptr::eq(clone.text(), storage.text()));
+        assert!(std::ptr::eq(clone.runs(), storage.runs()));
+        assert_eq!(clone.into_text(), "Shared 🌿");
+        let ptr = storage.text().as_ptr();
+        let text = storage.into_text();
+        assert_eq!(text.as_ptr(), ptr);
     }
 
     #[test]

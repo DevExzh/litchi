@@ -30,10 +30,17 @@ mod rtf;
     feature = "xls",
     feature = "xlsx",
     feature = "xlsb",
-    feature = "ods"
+    feature = "ods",
+    feature = "pages"
 ))]
 mod table;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(any(
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "ods",
+    feature = "pages"
+))]
 pub(crate) mod workbook;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod writer;

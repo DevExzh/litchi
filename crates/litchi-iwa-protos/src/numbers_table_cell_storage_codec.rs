@@ -415,11 +415,20 @@ pub struct TableModelSnapshot<'source> {
 /// materializing either generated message.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TableModelDataStoreSnapshot<'source> {
+    store_references: usize,
     model: TableModelSnapshot<'source>,
     data_store: DataStoreSnapshot<'source>,
 }
 
 impl<'source> TableModelDataStoreSnapshot<'source> {
+    /// References decoded inside the data store, including nested storage.
+    /// A separate ownership walk can account for these edges without
+    /// reparsing their protobuf envelopes.
+    #[must_use]
+    pub const fn store_references(self) -> usize {
+        self.store_references
+    }
+
     #[must_use]
     pub const fn model(self) -> TableModelSnapshot<'source> {
         self.model
@@ -2115,6 +2124,7 @@ fn decode_table_model_in<'source>(
     let mut table_name = None;
     let mut base_data_store = None;
     let mut base_data_store_snapshot = None;
+    let mut store_references = 0;
     let mut number_of_rows = None;
     let mut number_of_columns = None;
     let mut table_style = None;
@@ -2151,8 +2161,10 @@ fn decode_table_model_in<'source>(
                 if base_data_store.is_some() {
                     return Err(DecodeError::invalid());
                 }
+                let before = budget.report().references();
                 let store =
                     decode_data_store_in(raw, budget, child_depth, visitor, data_store_projection)?;
+                store_references = budget.report().references() - before;
                 base_data_store = Some(raw);
                 base_data_store_snapshot = Some(store);
             },
@@ -2374,6 +2386,7 @@ fn decode_table_model_in<'source>(
         }
     }
     Ok(TableModelDataStoreSnapshot {
+        store_references,
         model: snapshot,
         data_store: base_data_store_snapshot.ok_or_else(DecodeError::invalid)?,
     })

@@ -543,6 +543,23 @@ impl<P: Clone> Edit<P> {
         Ok(self)
     }
 
+    /// Set selected properties of a direct body table or cell in one edit.
+    ///
+    /// Only the specified properties change. Table captions and descriptions
+    /// are alternative text and leave the cell contents untouched.
+    ///
+    /// # Errors
+    /// Refuses ambiguous targets, invalid properties and unrecognized content
+    /// in a property to be changed before staging any edit.
+    pub fn set_table_properties_at(
+        &mut self,
+        path: &super::ElementPath,
+        update: &crate::properties::TablePropertyUpdate,
+    ) -> Result<&mut Self> {
+        self.inner_mut()?.set_table_properties_at(path, update)?;
+        Ok(self)
+    }
+
     /// Change the direct properties of the table row at `path`.
     ///
     /// See [`super::raw::Tree::format_row_at`].
@@ -1461,6 +1478,27 @@ impl<P: Clone> Edit<P> {
 }
 
 impl Edit<Package> {
+    /// Stage one step of an atomic group. Later steps can replace an
+    /// intermediate header or footer, so only the final story is checked.
+    /// Continue editing the returned package, then call
+    /// [`Package::finish_staged_stories`] before exposing the group.
+    /// Serializing a staged package also checks its pending stories.
+    ///
+    /// # Errors
+    /// As [`Self::commit`], except for deferred story readback.
+    pub fn stage(self) -> Result<Commit> {
+        let mut package = self.package.clone();
+        let committed = self.into_inner()?.commit()?;
+        let diagnostics = committed.diagnostics();
+        let (_, patch) = committed.into_parts();
+        package.stage_document_patch(&patch)?;
+        Ok(Commit {
+            package,
+            patch,
+            diagnostics,
+        })
+    }
+
     /// Validate the staged document and publish a complete immutable package.
     ///
     /// ```

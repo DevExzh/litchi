@@ -18,6 +18,29 @@ use crate::{LimitKind, Limits};
 /// Native message type for one table tile.
 pub const TILE_MESSAGE_KIND: u32 = 6_002;
 
+// The focused Pages and Keynote projections also resolve textual
+// results stored as sidecar keys on modern formula cells.
+fn stored_result(
+    source: &[u8],
+    limits: &Limits,
+) -> Result<Option<cell_value::CachedValueSource>, cell_value::DecodeError> {
+    use cell_value::CachedValueSource;
+    let result = cell_value::formula_cache(source, limits)?;
+    if result.is_some() || source.first() != Some(&5) {
+        return Ok(result);
+    }
+    let cell = crate::BncCellView::parse(source, limits).map_err(cell_value::DecodeError::Bnc)?;
+    Ok(match cell.cached_scalar() {
+        Some(crate::CachedScalar::Unsupported(crate::CELL_TYPE_TEXT)) => {
+            cell.formula_text_key().map(CachedValueSource::Text)
+        },
+        Some(crate::CachedScalar::Unsupported(crate::CELL_TYPE_RICH_TEXT_OR_NUMBER)) => {
+            cell.rich_text_identifier().map(CachedValueSource::RichText)
+        },
+        _ => None,
+    })
+}
+
 /// Dimensions and tile geometry already selected by a format adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableDimensions {
@@ -97,6 +120,7 @@ pub struct CellSource<'source> {
     column: u32,
     bytes: &'source [u8],
     value: CellValueSource,
+    pub(crate) cache: Option<cell_value::CachedValueSource>,
 }
 
 impl<'source> CellSource<'source> {
@@ -245,6 +269,11 @@ pub trait TableCellReadBudget {
         Ok(())
     }
 
+    /// Charge physical cache storage once, before retaining the decoded facts.
+    fn charge_tile_cache(&mut self, _bytes: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// Map a shared issue into the adapter's format-specific error type.
     fn map_issue(&mut self, issue: TableCellIssue) -> Self::Error;
 }
@@ -259,6 +288,185 @@ pub trait CellValueSink<Budget: TableCellReadBudget> {
         cell: CellSource<'_>,
         budget: &mut Budget,
     ) -> Result<(), Budget::Error>;
+}
+
+/// Physical tiles decoded during a single immutable document read. The
+/// borrowed payload proves source identity even if object IDs are reused.
+/// Only local coordinates and unresolved values are shared across owners.
+#[derive(Default)]
+pub struct TileCache<'source> {
+    tiles: std::collections::HashMap<u64, PhysicalTile<'source>>,
+    remaining: std::collections::HashMap<u64, usize>,
+}
+
+impl TileCache<'_> {
+    /// Count the validated tile routes of a batch. A physical tile needs
+    /// storage only between the first and last occurrences in that batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or counter error if the plan cannot be built.
+    pub fn for_references(
+        routes: impl IntoIterator<Item = TileReference>,
+    ) -> Result<Self, TableCellIssue> {
+        let mut cache = Self::default();
+        for tile in routes {
+            cache.register(tile.object_id)?;
+        }
+        Ok(cache)
+    }
+
+    fn register(&mut self, id: u64) -> Result<(), TableCellIssue> {
+        self.remaining
+            .try_reserve(1)
+            .map_err(|_| TableCellIssue::Allocation {
+                target: AllocationTarget::TileRows,
+                amount: self.remaining.len().saturating_add(1),
+            })?;
+        let count = self.remaining.entry(id).or_default();
+        *count = count
+            .checked_add(1)
+            .ok_or(TableCellIssue::CounterOverflow)?;
+        Ok(())
+    }
+
+    fn needed_again(&mut self, id: u64) -> bool {
+        let Some(count) = self.remaining.get_mut(&id) else {
+            return false;
+        };
+        *count = count.saturating_sub(1);
+        *count != 0
+    }
+}
+
+// The presentation catalog already visits every tile storage envelope.
+// Count its references in that pass, before materializing the first table.
+impl storage::StorageVisitor for TileCache<'_> {
+    fn visit_tile_reference(
+        &mut self,
+        record: storage::TileReferenceRecord<'_>,
+    ) -> Result<(), storage::DecodeError> {
+        self.register(record.reference().identifier())
+            .map_err(|issue| match issue {
+                TableCellIssue::Allocation { amount, .. } => {
+                    storage::DecodeError::allocation(amount)
+                },
+                _ => storage::DecodeError::invalid_visitor_result(),
+            })
+    }
+}
+
+struct PhysicalTile<'source> {
+    payload: &'source [u8],
+    limits: Limits,
+    last_row: Option<u32>,
+    rows: usize,
+    cells: Vec<CellSource<'source>>,
+}
+
+impl<'source> PhysicalTile<'source> {
+    fn record<B: TableCellReadBudget>(
+        &mut self,
+        cell: CellSource<'_>,
+        budget: &mut B,
+    ) -> Result<(), B::Error> {
+        // The wire visitor supplies a short-lived slice of this exact tile.
+        // Recover the same slice from the long-lived immutable payload,
+        // checking its bounds before keeping it for later owners.
+        let bytes = cell
+            .bytes
+            .as_ptr()
+            .addr()
+            .checked_sub(self.payload.as_ptr().addr())
+            .and_then(|start| self.payload.get(start..)?.get(..cell.bytes.len()))
+            .filter(|bytes| std::ptr::eq(*bytes, cell.bytes))
+            .ok_or_else(|| budget.map_issue(TableCellIssue::CounterOverflow))?;
+        budget.charge_tile_cache(size_of::<CellSource<'_>>())?;
+        self.cells.try_reserve(1).map_err(|_| {
+            budget.map_issue(TableCellIssue::Allocation {
+                target: AllocationTarget::TileRows,
+                amount: 1,
+            })
+        })?;
+        self.cells.push(CellSource { bytes, ..cell });
+        Ok(())
+    }
+
+    fn replay<B: TableCellReadBudget, S: CellValueSink<B>>(
+        &self,
+        index: u32,
+        dimensions: TableDimensions,
+        report: &mut TableCellReadReport,
+        budget: &mut B,
+        sink: &mut S,
+    ) -> Result<(), B::Error> {
+        let origin = index
+            .checked_mul(dimensions.tile_size)
+            .ok_or_else(|| budget.map_issue(TableCellIssue::CounterOverflow))?;
+        if let Some(row_index) = self.last_row {
+            if row_index >= dimensions.tile_size {
+                return Err(budget.map_issue(TableCellIssue::TileRowOutOfBounds {
+                    tile_index: index,
+                    row_index,
+                    tile_size: dimensions.tile_size,
+                }));
+            }
+            let row = origin.checked_add(row_index).ok_or_else(|| {
+                budget.map_issue(TableCellIssue::RowCoordinateOverflow {
+                    tile_index: index,
+                    row_index,
+                })
+            })?;
+            if row >= dimensions.rows {
+                return Err(budget.map_issue(TableCellIssue::TableRowOutOfBounds {
+                    row,
+                    rows: dimensions.rows,
+                }));
+            }
+        }
+        let rows = report
+            .rows
+            .checked_add(self.rows)
+            .ok_or_else(|| budget.map_issue(TableCellIssue::CounterOverflow))?;
+        let cells = report
+            .cells
+            .checked_add(self.cells.len())
+            .ok_or_else(|| budget.map_issue(TableCellIssue::CounterOverflow))?;
+        let observed = rows.max(cells);
+        if observed > self.limits.max_items() {
+            return Err(budget.map_issue(TableCellIssue::RawLimitExceeded {
+                kind: LimitKind::Items,
+                observed,
+                maximum: self.limits.max_items(),
+            }));
+        }
+        // The original span decoder proved that unused offset slots are
+        // padding. A narrower owner must still contain every present column.
+        if self
+            .cells
+            .iter()
+            .any(|cell| cell.column >= dimensions.columns)
+        {
+            return Err(budget.map_issue(TableCellIssue::StorageDecode(
+                storage::DecodeError::invalid_visitor_result(),
+            )));
+        }
+        budget.check_materialized_cells(cells)?;
+        for cell in &self.cells {
+            budget.charge_cell_source(cell.bytes.len())?;
+            sink.visit_cell(
+                CellSource {
+                    row: origin + cell.row,
+                    ..*cell
+                },
+                budget,
+            )?;
+        }
+        report.tiles += 1;
+        report.rows = rows;
+        report.cells = cells;
+        Ok(())
+    }
 }
 
 /// Read all cells from already-selected tile references.
@@ -276,9 +484,42 @@ pub fn read_table_cells<'source, Tiles, Messages, Resolve, Budget, Sink>(
     dimensions: TableDimensions,
     limits: &Limits,
     tile_references: Tiles,
+    resolve_tile: Resolve,
+    budget: &mut Budget,
+    sink: &mut Sink,
+) -> Result<TableCellReadReport, Budget::Error>
+where
+    Tiles: IntoIterator<Item = TileReference>,
+    Messages: IntoIterator<Item = Message<'source>>,
+    Resolve: FnMut(u64, &mut Budget) -> Result<Option<Messages>, Budget::Error>,
+    Budget: TableCellReadBudget,
+    Sink: CellValueSink<Budget>,
+{
+    read_table_cells_cached(
+        dimensions,
+        limits,
+        tile_references,
+        resolve_tile,
+        budget,
+        sink,
+        None,
+    )
+}
+
+/// Read one table, optionally retaining physical tile facts for other
+/// owners. The sink resolves each owner's references independently.
+///
+/// # Errors
+///
+/// Rejects the same malformed inputs and budget failures as [`read_table_cells`].
+pub fn read_table_cells_cached<'source, Tiles, Messages, Resolve, Budget, Sink>(
+    dimensions: TableDimensions,
+    limits: &Limits,
+    tile_references: Tiles,
     mut resolve_tile: Resolve,
     budget: &mut Budget,
     sink: &mut Sink,
+    mut cache: Option<&mut TileCache<'source>>,
 ) -> Result<TableCellReadReport, Budget::Error>
 where
     Tiles: IntoIterator<Item = TileReference>,
@@ -347,6 +588,26 @@ where
             }));
         }
 
+        let retain = cache
+            .as_deref_mut()
+            .is_some_and(|c| c.needed_again(tile_reference.object_id));
+        if let Some(cache) = cache.as_deref_mut()
+            && let Some(physical) = cache.tiles.get(&tile_reference.object_id)
+            && std::ptr::eq(physical.payload, payload)
+            && physical.limits == *limits
+        {
+            physical.replay(
+                tile_reference.tile_index,
+                dimensions,
+                &mut report,
+                budget,
+                sink,
+            )?;
+            if !retain {
+                cache.tiles.remove(&tile_reference.object_id);
+            }
+            continue;
+        }
         let options = budget.storage_options(payload)?;
         let mut visitor = TileVisitor::new(
             tile_reference.tile_index,
@@ -358,6 +619,18 @@ where
             budget,
             sink,
         );
+        if retain {
+            visitor
+                .budget
+                .charge_tile_cache(size_of::<PhysicalTile<'_>>())?;
+            visitor.recording = Some(PhysicalTile {
+                payload,
+                limits: *limits,
+                rows: 0,
+                last_row: None,
+                cells: Vec::new(),
+            });
+        }
         let decoded = storage::decode_tile_with_visitor(payload, options, &mut visitor);
         let (_, storage_report) = match decoded {
             Ok(decoded) => decoded,
@@ -368,6 +641,11 @@ where
             },
         };
         visitor.budget.charge_storage_report(storage_report)?;
+        let mut physical = visitor.recording.take();
+        if let Some(tile) = &mut physical {
+            tile.last_row = visitor.seen_rows.iter().copied().max();
+            tile.rows = visitor.report.rows;
+        }
         let (tile_report, structural_error, semantic_error) = visitor.into_parts();
         report.tiles = report
             .tiles
@@ -387,12 +665,21 @@ where
         if let Some(error) = semantic_error {
             return Err(error);
         }
+        if let (Some(cache), Some(tile)) = (cache.as_deref_mut(), physical) {
+            cache.tiles.try_reserve(1).map_err(|_| {
+                budget.map_issue(TableCellIssue::Allocation {
+                    target: AllocationTarget::TileRows,
+                    amount: 1,
+                })
+            })?;
+            cache.tiles.insert(tile_reference.object_id, tile);
+        }
     }
 
     Ok(report)
 }
 
-struct TileVisitor<'budget, 'sink, Budget, Sink>
+struct TileVisitor<'source, 'budget, 'sink, Budget, Sink>
 where
     Budget: TableCellReadBudget,
 {
@@ -404,13 +691,14 @@ where
     limits: Limits,
     budget: &'budget mut Budget,
     sink: &'sink mut Sink,
+    recording: Option<PhysicalTile<'source>>,
     seen_rows: HashSet<u32>,
     report: TableCellReadReport,
     structural_error: Option<Budget::Error>,
     semantic_error: Option<Budget::Error>,
 }
 
-impl<'budget, 'sink, Budget, Sink> TileVisitor<'budget, 'sink, Budget, Sink>
+impl<'source, 'budget, 'sink, Budget, Sink> TileVisitor<'source, 'budget, 'sink, Budget, Sink>
 where
     Budget: TableCellReadBudget,
     Sink: CellValueSink<Budget>,
@@ -434,6 +722,7 @@ where
             limits,
             budget,
             sink,
+            recording: None,
             seen_rows: HashSet::new(),
             report: TableCellReadReport::default(),
             structural_error: None,
@@ -504,7 +793,7 @@ where
     }
 }
 
-impl<Budget, Sink> storage::StorageVisitor for TileVisitor<'_, '_, Budget, Sink>
+impl<Budget, Sink> storage::StorageVisitor for TileVisitor<'_, '_, '_, Budget, Sink>
 where
     Budget: TableCellReadBudget,
     Sink: CellValueSink<Budget>,
@@ -687,12 +976,43 @@ where
                     continue;
                 },
             };
+            let cache = if matches!(value.value, cell_value::ValueSource::Formula(_)) {
+                match stored_result(cell_bytes, &self.limits) {
+                    Ok(cache) => cache,
+                    Err(error) => {
+                        self.record_semantic(TableCellIssue::CellValueDecode {
+                            row: global_row,
+                            column: column_u32,
+                            error,
+                        });
+                        continue;
+                    },
+                }
+            } else {
+                None
+            };
+            if let Some(physical) = &mut self.recording
+                && let Err(error) = physical.record(
+                    CellSource {
+                        row: row_index,
+                        column: column_u32,
+                        bytes: cell_bytes,
+                        value,
+                        cache,
+                    },
+                    self.budget,
+                )
+            {
+                self.record_budget_error(error);
+                continue;
+            }
             if let Err(error) = self.sink.visit_cell(
                 CellSource {
                     row: global_row,
                     column: column_u32,
                     bytes: cell_bytes,
                     value,
+                    cache,
                 },
                 self.budget,
             ) {

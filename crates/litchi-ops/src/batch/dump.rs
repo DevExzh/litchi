@@ -440,6 +440,21 @@ impl Out {
                     PropValue::Text(Cow::Owned(text))
                 },
             };
+            #[cfg(feature = "docx")]
+            if self.format == FileFormat::Docx {
+                // The table add already supplies automatic width.
+                if element == ElementKind::Table
+                    && key == "width"
+                    && value.as_text() == Some("auto")
+                {
+                    continue;
+                }
+                if !crate::format::docx::setters::replayable_property(&props, element, key, &value)
+                {
+                    dropped.push(key);
+                    continue;
+                }
+            }
             props.push(crate::Key::wire(key), value);
         }
         for key in dropped {

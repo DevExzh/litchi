@@ -536,6 +536,14 @@ pub(super) fn check_note_placement(file: &Iwork) -> Result<()> {
 }
 
 pub(super) fn check_note_query(file: &Iwork, plan: &crate::query::Plan<'_>) -> Result<()> {
+    const REGIONS: u128 = (1 << Kind::Header as u8) | (1 << Kind::Footer as u8);
+    if plan
+        .compounds
+        .iter()
+        .any(|c| c.any || c.kinds & REGIONS != 0)
+    {
+        file.check_regions()?;
+    }
     const NOTES: u128 = (1 << Kind::Footnotes as u8)
         | (1 << Kind::Footnote as u8)
         | (1 << Kind::Endnotes as u8)
@@ -607,9 +615,13 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
     // table APIs, but it must not hide unrelated body charts. The chart
     // projection has its own rooted attachment walk and can still build the
     // chart nodes when table metadata is damaged.
-    let parts = build_tables(package, &mut tree, body).unwrap_or_default();
+    let parts = super::optional_read(build_tables(package, &mut tree, body))?.unwrap_or_default();
     let tables = parts.len();
-    if let Ok(charts) = package.body_chart_arrangements() {
+    if let Some(charts) = super::optional_read(
+        package
+            .body_chart_arrangements()
+            .map_err(|e| failure(LeafError::PagesChartArrangement(e))),
+    )? {
         for chart in 0..charts.len() {
             tree.push(body, Kind::Chart).leaf([chart, 0, 0, 0]).done();
         }
@@ -627,8 +639,12 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
             .done();
         section_indices.push(section);
     }
-    if let Ok(notes) = package.body_footnotes()
-        && let Ok(kind) = package.body_note_kind()
+    if let Some(notes) = super::optional_read(package.body_footnotes().map_err(Into::into))?
+        && let Some(kind) = super::optional_read(
+            package
+                .body_note_kind()
+                .map_err(|e| failure(LeafError::PagesSettings(e))),
+        )?
     {
         let scope = match kind {
             NoteKind::DocumentEndnotes => Some("document"),
@@ -675,7 +691,9 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
         .prop("paragraphCount", count(paragraphs))
         .done();
     if regions {
-        for region in package.header_footers().unwrap_or_default() {
+        for region in super::optional_read(package.header_footer_regions().map_err(Into::into))?
+            .unwrap_or_default()
+        {
             let index = region.section_position().get();
             let Some(&section) = section_indices.get(index) else {
                 continue;
@@ -733,13 +751,18 @@ fn build_tables(
 /// Build the contents of the body table whose stand-in is `stand_in` and
 /// whose catalog position is `index`: its size, rows and cells. A table
 /// the leaf's cell reader refuses keeps its name without rows.
-pub(crate) fn build_table(
+pub(super) fn build_table(
     package: &Package,
     stand_in: &super::tree::Item,
     index: usize,
+    issue: &super::part::ReadIssue,
 ) -> super::Tree {
     let mut tree = TreeBuilder::from_stand_in(SPEC.elements, Pages::SINGLETONS, stand_in);
-    let Ok(read) = package.body_table_cells(BodyTableSelector::index(index)) else {
+    let Some(read) = issue.optional(
+        package
+            .body_table_cells(BodyTableSelector::index(index))
+            .map_err(|e| failure(LeafError::PagesTableCells(e))),
+    ) else {
         return tree.build();
     };
     let rows = usize::try_from(read.row_count()).unwrap_or(usize::MAX);
