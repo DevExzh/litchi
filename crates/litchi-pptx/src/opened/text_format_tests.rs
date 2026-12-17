@@ -2488,96 +2488,51 @@ fn a_run_made_from_end_properties_that_rebind_the_paragraph_prefix_is_refused() 
 }
 
 #[test]
-fn lines_repeat_formatting_extensions_without_identities() -> Result<()> {
+fn lines_refuse_to_repeat_nonempty_extensions() -> Result<()> {
     let ext = |payload: &str| {
         format!(r#"<a:extLst><a:ext uri="urn:formatting">{payload}</a:ext></a:extLst>"#)
     };
-    let font = r#"<v:font xmlns:v="urn:formatting" weight="400"/>"#;
     let paragraph = TextTarget::Paragraph {
         shape: at(0),
         paragraph: at(0),
     };
-    for rpr in [
-        format!(r#"<a:rPr lang="hu-HU" sz="2700">{}</a:rPr>"#, ext(font)),
-        format!(
-            r#"<a:rPr lang="hu-HU" sz="2700"><a:ln>{}</a:ln></a:rPr>"#,
-            ext(font)
-        ),
+    // What an extension means is unknown, so none is repeated: plain
+    // formatting, identities, asset references, text, comments and
+    // processing instructions alike.
+    for payload in [
+        r#"<v:font xmlns:v="urn:formatting" weight="400"/>"#,
+        r#"<v:bookmark xmlns:v="urn:formatting" name="Start"/>"#,
+        r#"<v:point xmlns:v="urn:formatting" uuid="0f1e"/>"#,
+        r#"<v:cue xmlns:v="urn:formatting" embed="rId2"/>"#,
+        r#"<v:cue xmlns:v="urn:formatting" link="rId2"/>"#,
+        r#"<v:token xmlns:v="urn:formatting">Once</v:token>"#,
+        r#"<v:font xmlns:v="urn:f" xml:id="Once"/>"#,
+        r#"<v:font xmlns:v="urn:f" r:embed="rId2"/>"#,
+        r#"<v:font xmlns:v="urn:f"><!--Note--></v:font>"#,
+        r#"<v:font xmlns:v="urn:f"><?pi x?></v:font>"#,
     ] {
-        let xml = with_paragraphs(&format!("<a:p><a:r>{rpr}<a:t>X</a:t></a:r></a:p>"))?;
-        for target in [paragraph, TextTarget::Shape { shape: at(0) }] {
-            for properties in [
-                TextProperties::default().with_text("Alpha\nOmega"),
-                TextProperties::default()
-                    .with_text("Alpha\nOmega")
-                    .with_bold(Some(true)),
-            ] {
-                let after = stage(&xml, &[TextAssignment::new(target, properties)])?;
-                // One font property for each formatted segment.
-                let fonts = after.matches("<v:font ").count();
-                assert!(fonts >= 2, "{after}");
-                assert_eq!(fonts, after.matches(r#"sz="2700""#).count(), "{after}");
-                assert!(
-                    after.contains(">Alpha<") && after.contains(">Omega<"),
-                    "{after}"
+        for rpr in [
+            format!(r#"<a:rPr lang="hu-HU" sz="2700">{}</a:rPr>"#, ext(payload)),
+            format!(
+                r#"<a:rPr lang="hu-HU" sz="2700"><a:ln>{}</a:ln></a:rPr>"#,
+                ext(payload)
+            ),
+        ] {
+            let xml = with_paragraphs(&format!("<a:p><a:r>{rpr}<a:t>X</a:t></a:r></a:p>"))?;
+            for target in [paragraph, TextTarget::Shape { shape: at(0) }] {
+                let lines = TextProperties::default().with_text("Alpha\nOmega");
+                assert_eq!(
+                    refusal(stage(&xml, &[TextAssignment::new(target, lines)])),
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "{rpr}"
                 );
             }
+            // A single line copies nothing and is still written.
+            let line = TextProperties::default().with_text("Alpha");
+            let after = stage(&xml, &[TextAssignment::new(paragraph, line)])?;
+            assert!(after.contains(">Alpha<"), "{after}");
         }
     }
-    // Identities, relationship references, other prefixed attributes,
-    // comments, processing instructions and hyperlink extensions stay once.
-    for rpr in [
-        format!(
-            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
-            ext(r#"<v:font xmlns:v="urn:f" xml:id="Once"/>"#)
-        ),
-        format!(
-            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
-            ext(r#"<v:font xmlns:v="urn:f" id="7"/>"#)
-        ),
-        format!(
-            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
-            ext(r#"<v:font xmlns:v="urn:f" r:embed="rId2"/>"#)
-        ),
-        format!(
-            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
-            ext(r#"<v:font xmlns:v="urn:f" v:w="1"/>"#)
-        ),
-        format!(
-            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
-            ext(r#"<v:font xmlns:v="urn:f"><!--Note--></v:font>"#)
-        ),
-        format!(
-            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
-            ext(r#"<v:font xmlns:v="urn:f"><?pi x?></v:font>"#)
-        ),
-        format!(
-            r#"<a:rPr lang="hu-HU"><a:hlinkClick action="ppaction://noaction">{}</a:hlinkClick></a:rPr>"#,
-            ext(font)
-        ),
-    ] {
-        let xml = with_paragraphs(&format!("<a:p><a:r>{rpr}<a:t>X</a:t></a:r></a:p>"))?;
-        let lines = TextProperties::default().with_text("Alpha\nOmega");
-        assert_eq!(
-            refusal(stage(&xml, &[TextAssignment::new(paragraph, lines)])),
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "{rpr}"
-        );
-    }
-    // A split of a run with extension content is still refused.
-    let xml = with_paragraphs(&format!(
-        r#"<a:p><a:r><a:rPr lang="hu-HU">{}</a:rPr><a:t>alpha</a:t></a:r></a:p>"#,
-        ext(font)
-    ))?;
-    let span = TextTarget::RunSpan {
-        shape: at(0),
-        paragraph: at(0),
-        run: at(0),
-        start: 0,
-        end: 2,
-    };
-    let bold = TextProperties::default().with_bold(Some(true));
-    assert!(stage(&xml, &[TextAssignment::new(span, bold)]).is_err());
     Ok(())
 }
 
