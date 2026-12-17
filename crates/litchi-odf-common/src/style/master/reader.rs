@@ -70,11 +70,6 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }
 
-fn byte_offset(offset: u64, context: &str) -> Result<usize> {
-    usize::try_from(offset)
-        .map_err(|error| invalid(format!("{context} byte offset is out of range: {error}")))
-}
-
 fn expanded(reader: &ResolvedReader<'_>, name: quick_xml::name::QName<'_>) -> ExpandedName {
     let (namespace, local) = reader.resolver().resolve_element(name);
     ExpandedName {
@@ -275,6 +270,7 @@ pub(crate) fn validate_schema(
         page.children.clear();
     }
 
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, limits)?;
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -282,9 +278,9 @@ pub(crate) fn validate_schema(
     let mut active: Option<ActiveMaster> = None;
     let mut page_index = 0usize;
     loop {
-        let start = byte_offset(reader.buffer_position(), "styles XML")?;
+        let start = offsets.position(reader.buffer_position())?;
         let (_, event) = reader.read_resolved_event_into(&mut buffer)?;
-        let end = byte_offset(reader.buffer_position(), "styles XML")?;
+        let end = offsets.position(reader.buffer_position())?;
         match event.into_owned() {
             Event::Start(element) => {
                 let current = expanded(&reader, element.name());
@@ -419,9 +415,8 @@ pub(crate) fn validate_schema(
 /// Returns an error when the XML is malformed, exceeds resource limits, or
 /// cannot be reconciled with the ODF master-page schema.
 pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
-    // quick-xml strips a UTF-8 BOM and reports positions relative to the
-    // stripped text, so slice against the same view.
-    let xml = source.strip_prefix('\u{FEFF}').unwrap_or(source);
+    let xml = source;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = ResolvedReader::from_xml(xml, limits)?;
     let mut buffer = Vec::new();
     let mut pages = Vec::new();
@@ -429,12 +424,12 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
     let mut active_region: Option<RegionBuilder> = None;
 
     loop {
-        let event_start = byte_offset(reader.buffer_position(), "styles XML")?;
+        let event_start = offsets.position(reader.buffer_position())?;
         let (namespace, parsed_event) = reader.read_resolved_event_into(&mut buffer)?;
         let style_element = bound_to(&namespace, STYLE_NAMESPACE);
         let text_element = bound_to(&namespace, TEXT_NAMESPACE);
         let event = parsed_event.into_owned();
-        let event_end = byte_offset(reader.buffer_position(), "styles XML")?;
+        let event_end = offsets.position(reader.buffer_position())?;
 
         match event {
             Event::Start(element)

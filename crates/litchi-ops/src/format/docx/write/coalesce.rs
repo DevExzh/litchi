@@ -7,6 +7,7 @@
 //! so a later target inside such a paragraph, or any element-path target,
 //! closes the run and resolves against the published candidate.
 
+use litchi_docx::document::ParagraphTextReplacement;
 use std::collections::BTreeSet;
 
 use super::{
@@ -47,6 +48,11 @@ pub(crate) struct Run {
     /// Transaction positions of the body paragraphs whose text this run
     /// replaced: their run ordinals no longer match the base.
     texted: BTreeSet<usize>,
+    // An increasing prefix of independent text edits can use one native
+    // multi-splice. Each command still observes its own snapshot bound.
+    deferred: Vec<ParagraphTextReplacement>,
+    projected_bytes: usize,
+    authored_bytes: usize,
 }
 impl Docx {
     /// Formatting leaves paragraph/run ordinals unchanged. Only structural
@@ -109,6 +115,9 @@ impl Docx {
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
         let Some(position) = self.direct_body_paragraph(target, props) else {
+            // A table cell must publish before the following command. Its
+            // first actual change can fail document policy even if earlier
+            // cells were unchanged.
             return Ok(None);
         };
         let result = admit_assignments(TargetKind::Paragraph, props).map(|assignments| {
@@ -184,6 +193,9 @@ impl Run {
             items: Vec::new(),
             last_target: None,
             texted: BTreeSet::new(),
+            deferred: Vec::new(),
+            projected_bytes: 0,
+            authored_bytes: 0,
         })
     }
     /// [`Docx::text_plan`] against the run's base.
@@ -233,6 +245,7 @@ impl Run {
             WorkEdit::Eager(edit) => edit.remaining_operations(),
             WorkEdit::Source(edit) => edit.remaining_operations(),
         }
+        .saturating_sub(self.deferred.len())
     }
     fn projected(&self) -> Result<litchi_docx::document::Snapshot> {
         match &self.edit {
@@ -245,10 +258,74 @@ impl Run {
             WorkEdit::Eager(edit) => edit.source(),
             WorkEdit::Source(edit) => edit.source(),
         }?;
-        Ok(source
-            .xml_bytes()
-            .len()
-            .saturating_add(self.projected()?.xml_bytes().len()))
+        let projected = if self.deferred.is_empty() {
+            self.projected()?.xml_bytes().len()
+        } else {
+            self.projected_bytes
+        };
+        Ok(source.xml_bytes().len().saturating_add(projected))
+    }
+
+    fn defer(&mut self, plan: &Plan) -> Result<bool> {
+        let Selection::Body(WriteSelection::Paragraph(position)) = plan.target.selection else {
+            return Ok(false);
+        };
+        let [assignment] = &plan.assignments[..] else {
+            return Ok(false);
+        };
+        if self.items.len() != self.deferred.len()
+            || self
+                .deferred
+                .last()
+                .is_some_and(|last| last.position().get() >= position.get())
+            || assignment.key.as_str() != "text"
+        {
+            return Ok(false);
+        }
+        let text = assignment
+            .entry
+            .prepare(Operation::Set, &assignment.value, |_, value| {
+                super::text_value(value)
+            })
+            .map_err(|error| super::property_error(error, &assignment.key))?;
+        let replacement = ParagraphTextReplacement::new(position, text);
+        let base = self.projected()?;
+        let current = if self.deferred.is_empty() {
+            base.xml_bytes().len()
+        } else {
+            self.projected_bytes
+        };
+        let Some(len) =
+            base.preview_paragraph_replacement(&replacement, current, self.authored_bytes)
+        else {
+            return Ok(false);
+        };
+        if base.xml_bytes().len().saturating_add(len) > self.snapshot_budget {
+            // Preserve the native error and the property and item attribution.
+            return Ok(false);
+        }
+        self.deferred
+            .try_reserve(1)
+            .map_err(|source| crate::transaction::Error::Allocation { source })?;
+        self.authored_bytes += replacement.text().len();
+        self.projected_bytes = len;
+        self.deferred.push(replacement);
+        Ok(true)
+    }
+
+    fn flush_text(&mut self) -> Result<()> {
+        if !self.deferred.is_empty() {
+            match &mut self.edit {
+                WorkEdit::Eager(edit) => {
+                    edit.replace_body_paragraph_texts(&self.deferred)?;
+                },
+                WorkEdit::Source(edit) => {
+                    edit.replace_body_paragraph_texts(&self.deferred)?;
+                },
+            }
+            self.deferred.clear();
+        }
+        Ok(())
     }
     /// A staging failure poisons the caller transaction or discards its whole
     /// isolated item; no partially staged command can be published.
@@ -262,9 +339,14 @@ impl Run {
             self.items
                 .try_reserve(1)
                 .map_err(|source| crate::transaction::Error::Allocation { source })?;
-            let before = self.projected()?;
-            plan.stage(&mut self.edit)?;
-            let changed = before.xml_bytes() != self.projected()?.xml_bytes();
+            let changed = if self.defer(&plan)? {
+                true
+            } else {
+                self.flush_text()?;
+                let before = self.projected()?;
+                plan.stage(&mut self.edit)?;
+                before.xml_bytes() != self.projected()?.xml_bytes()
+            };
             if let Selection::Body(WriteSelection::Paragraph(position)) = plan.target.selection
                 && plan
                     .assignments
@@ -289,7 +371,8 @@ impl Run {
         })();
         self.base.owner().finish(result)
     }
-    pub(crate) fn commit(self) -> Result<(Docx, Commit)> {
+    pub(crate) fn commit(mut self) -> Result<(Docx, Commit)> {
+        let staged = self.flush_text();
         let Self {
             base,
             edit,
@@ -298,7 +381,9 @@ impl Run {
             ..
         } = self;
         let authored_operations = items.len();
-        let result = base.owner().finish(edit.commit(&base));
+        let result = base
+            .owner()
+            .finish(staged.and_then(|()| edit.commit(&base)));
         match result {
             Ok(commit)
                 if base.signature() == crate::format::signature::Signature::Signed

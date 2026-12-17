@@ -62,6 +62,7 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
         return Ok(Vec::new());
     }
     let prefixes = node.body.prefixes();
+    let offsets = crate::core::private::XmlOffsets::new(content);
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -71,6 +72,9 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
         pending_break: false,
         blocks: 0,
     };
+    if offsets.start() != 0 {
+        walk.push("\u{feff}");
+    }
     let mut kept = Vec::new();
     let mut depth = 0usize;
     // An element skipped whole: its start, its depth, and whether it is kept.
@@ -78,11 +82,11 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
     // An element kept only if it adds no text: start, depth, offset, name.
     let mut object: Option<(usize, usize, usize, String)> = None;
     loop {
-        let start = usize::try_from(reader.buffer_position()).unwrap_or(0);
+        let start = offsets.position(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT text markup: {error}")))?;
-        let end = usize::try_from(reader.buffer_position()).unwrap_or(content.len());
+        let end = offsets.position(reader.buffer_position())?;
         let (tag, empty) = match event {
             Event::Start(tag) => (tag, false),
             Event::Empty(tag) => (tag, true),
@@ -177,16 +181,8 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
                     }
                 },
                 Some((Ns::Text, b"s")) => {
-                    let count = super::xml::attributes(&content[start..end])
-                        .find_map(|(name, value)| {
-                            prefixes
-                                .is(name.as_bytes(), Ns::Text, "c")
-                                .then(|| value.parse::<usize>().ok())
-                                .flatten()
-                        })
-                        .unwrap_or(1)
-                        .min(super::MAX_TEXT_BYTES);
-                    walk.push_spaces(count);
+                    let count = super::text::space_count(prefixes, &tag, reader.decoder());
+                    walk.push_spaces(count.min(super::MAX_TEXT_BYTES));
                     Class::Wrapper
                 },
                 Some((Ns::Text, b"tab")) => {

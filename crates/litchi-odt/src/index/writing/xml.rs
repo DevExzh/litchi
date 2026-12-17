@@ -1219,6 +1219,7 @@ fn scan_xml(xml: &str) -> Result<XmlScan> {
     if xml.len() > MAX_XML_BYTES {
         return invalid("content XML exceeds 64 MiB");
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
@@ -1227,7 +1228,7 @@ fn scan_xml(xml: &str) -> Result<XmlScan> {
     let mut index_stack = Vec::<(usize, usize)>::new();
     let mut spans = Vec::new();
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| {
@@ -1238,7 +1239,7 @@ fn scan_xml(xml: &str) -> Result<XmlScan> {
         let is_office = bound(&namespace, OFFICE);
         let is_text = bound(&namespace, TEXT.as_bytes());
         drop(namespace);
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref value) => {
                 let local = value.local_name();

@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Dual-format presentations use the PowerPoint 97 document when present and fall back to the PowerPoint 95 copy when it is absent.
 - Tables directly in the DOCX document body support horizontal alignment, fixed or autofit layout, and default cell padding. Individual cells support vertical alignment and padding on all four sides. Use `document::Edit::set_table_layout_at` in `litchi-docx` or the unified `set` operation.
   DOCX batch dumps preserve these layout settings, including signed 64-bit padding values in twips, and skip formatting reads for plain cells.
+- ODT text extraction supports XML with a UTF-8 byte order mark. Plain text and Markdown now include list and outline labels. Markdown retains table headers, row groups, repeated rows and cells, horizontal and vertical merges, and explicit cell spacing. Separate paragraphs in a cell keep their line breaks. Captions and endnotes follow the complete host paragraph. ODT to DOCX conversion preserves list numbering across inline notes and shares definitions for matching starts. Sequences Word cannot reproduce use literal labels.
+- ODT text, Markdown and Word conversion retain nested frame text, table cells and cached fixed dates. Empty cells use supported date, decimal and percentage styles with English, German and French number separators. Decimal and percentage styles accept Unicode space separators before percent signs. Only percentage styles scale the value.
 - XLSX workbook edits and batch dumps support the date system, leftmost tab, calculation mode, application name, reported page, word and character counts, and editing time.
 - `litchi_spreadsheet_drawing::shape::read_ignoring_invalid_run_flags` lets editors inspect shapes with malformed bold, italic or underline values. The default shape reader remains strict.
 - XLSX and XLSB edits can move notes, reorder conditional rules, select existing styles, format shapes and chart series, adjust axes, and change picture titles. Picture `anchorMode` can be set only at creation, and series `smooth` is read-only. XLSX also supports sheet visibility and linked data bar colors and axis position.
@@ -354,6 +356,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
   ODT and FODT filters and format iterators reuse each node's style and decode formatting groups only as needed. Reading the style name skips both groups. JSON serialization reuses preview text. Conversion borrows the original bytes of in-memory OpenDocument text, spreadsheet and presentation snapshots.
 - DOCX Markdown export reuses namespace bindings for hyperlinks and releases images as it writes. Word conversion uses a compact XML index for DOCX input and output verification.
@@ -664,6 +667,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Editing paragraphs in a flat ODT file with a UTF-8 byte order mark now preserves multibyte text without panicking. ODT and flat ODT readers preserve section boundaries and script contents and recognize document type declarations after the mark. Paragraph and run queries preserve a leading U+FEFF in the text and the requested number of spaces.
 - Streamed XLSB cells report the same grid bounds errors as worksheet drafts and reject oversized style indices and formula metadata on scalar values.
 - Compressed RTF preserves overlapping text across dictionary wraps. Unix document and picture readers reject named pipes without waiting for a writer. Stream readers still accept piped process descriptors. PPT slide insertion explains refusals, and PPTX comments and XLSX conversion findings have a stable order.
 - ODP edits and saves use the opened file even after a path replacement. ODS export keeps case-distinct names, prefers user declarations in exact collisions with Excel built-ins and reports the original source positions. OPC and OOXML attribute wildcard imports work together again. Evaluator documentation builds with default features, and XML asset checks ignore the checkout name.

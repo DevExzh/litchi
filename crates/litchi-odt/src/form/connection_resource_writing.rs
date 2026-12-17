@@ -203,6 +203,7 @@ fn scan_document(xml: &str) -> Result<ScanResult> {
             "ODF XML exceeds the supported {MAX_XML_SIZE}-byte limit"
         )));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_reader(xml.as_bytes());
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -213,7 +214,7 @@ fn scan_document(xml: &str) -> Result<ScanResult> {
     let mut aggregate = 0usize;
 
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = offsets.position(reader.buffer_position())?;
         let (resolution, event) =
             reader
                 .read_resolved_event_into(&mut buffer)
@@ -221,7 +222,7 @@ fn scan_document(xml: &str) -> Result<ScanResult> {
                     Error::InvalidFormat(format!("invalid form connection-resource XML: {error}"))
                 })?;
         let namespace = resolved_namespace(resolution)?;
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref element) | Event::Empty(ref element) => {
                 if stack.len() >= MAX_DEPTH {

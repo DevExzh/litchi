@@ -84,6 +84,7 @@ mod stream_xml;
 pub mod writer;
 /// ODF XML utilities
 pub mod xml;
+mod xml_offsets;
 /// Provenance-bearing publication of source-preserving XML splices.
 pub mod xml_splice;
 
@@ -98,6 +99,7 @@ pub mod private {
         ContentDocumentValidator, neutralize_prologue_doctype, neutralize_prologue_doctype_bytes,
     };
     pub use super::stream_xml::{XmlStreamEvent, XmlStreamLimits, XmlStreamReport, scan_xml};
+    pub use super::xml_offsets::XmlOffsets;
 }
 
 pub use crate::limits::SourceLimits;

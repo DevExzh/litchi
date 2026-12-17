@@ -23,12 +23,11 @@ pub use model::{
 pub use package::{parse_flat, parse_package, remove_data_style_xml, set_data_style_xml};
 
 pub(crate) use codec::{
-    Attribute, Frame, Node, byte_offset, collect_attributes, decode, direct_style_section,
-    ensure_empty_node, ensure_no_children, ensure_whitespace, event_start, frame_section,
-    namespace_uri, parse_locale, read_document_version, reject_remaining, required, required_i64,
-    take, take_bool, take_f64, take_i64, take_versioned_bool, take_versioned_i64,
-    take_versioned_u64, validate_cell_address, validate_locale, validate_name,
-    validate_optional_string, validate_text,
+    Attribute, Frame, Node, collect_attributes, decode, direct_style_section, ensure_empty_node,
+    ensure_no_children, ensure_whitespace, event_start, frame_section, namespace_uri, parse_locale,
+    read_document_version, reject_remaining, required, required_i64, take, take_bool, take_f64,
+    take_i64, take_versioned_bool, take_versioned_i64, take_versioned_u64, validate_cell_address,
+    validate_locale, validate_name, validate_optional_string, validate_text,
 };
 
 pub(crate) const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";

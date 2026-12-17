@@ -632,21 +632,20 @@ fn locate_frames(xml: &str) -> Result<Vec<FrameOwner>> {
         start: usize,
         inner_start: usize,
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut active = Vec::new();
     let mut spans = Vec::new();
     loop {
-        let start = usize::try_from(reader.buffer_position())
-            .map_err(|_error| Error::InvalidFormat("XML position overflow".to_string()))?;
+        let start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid frame-owner XML: {error}")))?;
         let is_draw =
             matches!(namespace, ResolveResult::Bound(Namespace(value)) if value == DRAW_NS);
-        let end = usize::try_from(reader.buffer_position())
-            .map_err(|_error| Error::InvalidFormat("XML position overflow".to_string()))?;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if is_draw && element.local_name().as_ref() == b"frame" {
@@ -1376,21 +1375,20 @@ fn locate_images(xml: &str) -> Result<Vec<ObjectSpan>> {
         depth: usize,
         start: usize,
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut active: Option<Active> = None;
     let mut spans = Vec::new();
     loop {
-        let start = usize::try_from(reader.buffer_position())
-            .map_err(|_error| Error::InvalidFormat("XML position overflow".to_string()))?;
+        let start = offsets.position(reader.buffer_position())?;
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| Error::InvalidFormat(format!("invalid image host XML: {error}")))?;
         let is_draw =
             matches!(namespace, ResolveResult::Bound(Namespace(value)) if value == DRAW_NS);
-        let end = usize::try_from(reader.buffer_position())
-            .map_err(|_error| Error::InvalidFormat("XML position overflow".to_string()))?;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(element) => {
                 if is_draw && element.local_name().as_ref() == b"image" {

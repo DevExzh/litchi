@@ -173,17 +173,22 @@ pub fn validate(xml: &[u8], requested_limits: Limits) -> Result<(), Error> {
         return Err(Error::new(ErrorKind::InputTooLarge, xml.len()));
     }
 
+    let offsets = crate::core::private::XmlOffsets::from_bytes(xml);
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().check_end_names = true;
     let mut preserve_stack = Vec::new();
     let mut root_seen = false;
 
     loop {
-        let start = source_offset(reader.buffer_position());
+        let start = offsets
+            .position(reader.buffer_position())
+            .map_err(|_| Error::new(ErrorKind::MalformedXml, xml.len()))?;
         let event = reader
             .read_event()
             .map_err(|_read_error| Error::new(ErrorKind::MalformedXml, start))?;
-        let end = source_offset(reader.buffer_position());
+        let end = offsets
+            .position(reader.buffer_position())
+            .map_err(|_| Error::new(ErrorKind::MalformedXml, xml.len()))?;
 
         match event {
             Event::Start(element) => {
@@ -346,10 +351,6 @@ fn xml_space(
         }
     }
     Ok(preserve)
-}
-
-fn source_offset(position: u64) -> usize {
-    usize::try_from(position).unwrap_or(usize::MAX)
 }
 
 #[cfg(test)]

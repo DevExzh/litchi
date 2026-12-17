@@ -363,9 +363,10 @@ fn scan(xml: &str) -> Result<Scan> {
     if xml.len() > MAX_RAW {
         return invalid("form XML exceeds 64 MiB");
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
-    let mut previous = 0usize;
+    let mut previous = offsets.start();
     let mut stack = Vec::<Open>::new();
     let mut owner_stack = Vec::<usize>::new();
     let mut container_stack = Vec::<usize>::new();
@@ -378,7 +379,7 @@ fn scan(xml: &str) -> Result<Scan> {
             .map_err(|error| Error::InvalidFormat(format!("invalid form property XML: {error}")))?;
         let form = matches!(namespace, quick_xml::name::ResolveResult::Bound(ref uri) if uri.as_ref() == FORM.as_bytes());
         drop(namespace);
-        let end = reader.buffer_position() as usize;
+        let end = offsets.position(reader.buffer_position())?;
         match event {
             Event::Start(ref element) => {
                 if stack.len() >= 128 {

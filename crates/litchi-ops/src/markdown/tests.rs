@@ -1381,3 +1381,549 @@ fn a_locked_file_is_refused_as_protected() {
         .expect_err("an encrypted file has no Markdown");
     assert_eq!(error.code(), Code::DocumentProtected, "{error:?}");
 }
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_list_markers_keep_writer_counters_and_custom_labels() {
+    let file = crate::open(test_data("odf/odt/list-counters.fodt")).unwrap();
+    let md = file.to_markdown().unwrap();
+    for line in [
+        "# I. Heading",
+        "(C) Alpha",
+        "More",
+        "C.ii. Child",
+        "C.ii.1: Grandchild",
+        "C.iv. Fourth",
+        "D.ii. Reset",
+        "(E) Resume",
+        "6. New style",
+        "# V. Chapter",
+        "## V.1. Section",
+        "7. Seven",
+        "8. Eight",
+    ] {
+        assert!(
+            md.lines().any(|actual| actual == line),
+            "{line:?} in {md:?}"
+        );
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_nested_frames_keep_caption_and_table_without_metadata() {
+    let file = crate::open(test_data("odf/odt/frame-content.fodt")).unwrap();
+    let md = file.to_markdown().unwrap();
+    assert!(
+        md.starts_with("Host tail\n\nBefore after\n\nNested caption\n\nNext line\n\n"),
+        "{md:?}"
+    );
+    assert!(md.contains("| West | East |"), "{md:?}");
+    assert!(md.ends_with("End of frame\n\n"));
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_markdown_formats_empty_field_and_table_displays() {
+    let file = crate::open(test_data("odf/odt/uncached-values.fodt")).unwrap();
+    let markdown = file.to_markdown().unwrap();
+    assert!(markdown.contains(r"Day 2025\-04\-06"), "{markdown:?}");
+    assert!(markdown.contains("| 9,876.50 | 12.5% |"), "{markdown:?}");
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_deep_list_headings_remain_exportable_and_restarts_survive_commonmark() {
+    let list = |items: &str| format!(r#"<text:list text:style-name="N">{items}</text:list>"#);
+    let md = |body: &str| {
+        let source = format!(
+            r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
+        <office:body><office:text>{body}<text:p>End</text:p></office:text></office:body></office:document>"#
+        );
+        crate::open_bytes(source.into_bytes())
+            .unwrap()
+            .to_markdown()
+            .unwrap()
+    };
+    let first = "<text:list-item><text:p>One</text:p></text:list-item>";
+    let second = "<text:list-item><text:p>Two</text:p></text:list-item>";
+    for level in [7, 8, 9, 10] {
+        let body = list(&format!(
+            r#"<text:list-item><text:h text:outline-level="{level}">One</text:h></text:list-item>{second}"#
+        ));
+        assert_eq!(md(&body), "1. One\n\n2. Two\n\nEnd\n\n");
+    }
+    let body = list(&format!(
+        r#"{first}{second}<text:list-item text:start-value="8"><text:p>Eight</text:p></text:list-item><text:list-item><text:p>Nine</text:p></text:list-item>"#
+    ));
+    assert_eq!(
+        md(&body),
+        "1. One\n\n2. Two\n\n8\\. Eight\n\n9. Nine\n\nEnd\n\n"
+    );
+    assert_eq!(
+        md(&list(first).repeat(3)),
+        "1. One\n\n1\\. One\n\n1. One\n\nEnd\n\n"
+    );
+    let nested = list(&format!(
+        "<text:list-item><text:p>Outer</text:p>{}</text:list-item>{second}",
+        list(&format!("{first}{second}"))
+    ));
+    assert_eq!(
+        md(&nested),
+        "1. Outer\n\n   1. One\n\n   2. Two\n\n2. Two\n\nEnd\n\n"
+    );
+    let children = list(&format!(
+        r#"{first}<text:list-item text:start-value="7"><text:p>Seven</text:p></text:list-item><text:list-item><text:p>Eight</text:p></text:list-item>"#
+    ));
+    let nested = list(&format!(
+        "<text:list-item><text:p>Outer</text:p>{children}</text:list-item>{second}"
+    ));
+    assert_eq!(
+        md(&nested),
+        "1. Outer\n\n   1. One\n\n   7\\. Seven\n\n   8. Eight\n\n2. Two\n\nEnd\n\n"
+    );
+    let table = format!(
+        "<table:table><table:table-column/><table:table-row><table:table-cell>{}</table:table-cell></table:table-row></table:table>",
+        list(&format!("{first}{second}"))
+    );
+    let result = md(&table);
+    assert!(
+        result.contains("One<br>2") && result.contains("Two"),
+        "{result}"
+    );
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_nested_note_tables_keep_resumed_labels_in_paragraph_order() {
+    let table = |cell: &str| {
+        format!(
+            "<table:table><table:table-column/><table:table-row><table:table-cell>{cell}</table:table-cell></table:table-row></table:table>"
+        )
+    };
+    let markdown = |body: &str| {
+        let xml = format!(
+            r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles><text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
+        <office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        crate::open_bytes(xml.into_bytes())
+            .unwrap()
+            .to_markdown()
+            .unwrap()
+    };
+    let before = r#"<text:list xml:id="first" text:style-name="L"><text:list-item text:start-value="6"><text:p>Six</text:p></text:list-item></text:list>"#;
+    for attr in [
+        r#"text:continue-list="first""#,
+        r#"text:continue-numbering="true""#,
+    ] {
+        let inner = format!(
+            r#"<text:list text:style-name="L" {attr}><text:list-header><text:p>Heading</text:p></text:list-header><text:list-item><text:p>A<text:span>lph</text:span>a</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list>"#
+        );
+        for nested in [table(&inner), table(&table(&inner))] {
+            let outer = table(&format!(
+                "<text:p>Outer</text:p>{nested}<text:p>Tail</text:p>"
+            ));
+            let body = format!(
+                r#"<text:p>Host<text:note text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:p>Lead</text:p>{before}{outer}</text:note-body></text:note></text:p>"#
+            );
+            let md = markdown(&body);
+            assert!(
+                md.contains(r#"| Outer<br>Heading<br>7\. Alpha<br>8\. Beta<br>Tail |"#),
+                "{md}"
+            );
+        }
+    }
+    assert_eq!(
+        markdown(&table(&table("<text:p>Inner</text:p>"))),
+        "| Inner |\n|----------|\n\n\n"
+    );
+    let controls = table(
+        r#"<text:p>A<text:s/>B<text:s text:c="invalid"/>C<text:s text:c="1000001"/>D</text:p>"#,
+    );
+    assert!(markdown(&table(&controls)).contains("| A BCD |"));
+    let nested = table("<text:p>One</text:p><text:p>Two</text:p>");
+    let md = markdown(&table(&format!(
+        "<text:p>Outer</text:p>{nested}<text:p>Tail</text:p>"
+    )));
+    assert!(md.contains("| Outer<br>One<br>Two<br>Tail |"), "{md}");
+}
+
+#[cfg(feature = "odt")]
+fn nested_cell_markdown(
+    inner: &str,
+    before: &str,
+    after: &str,
+    depth: usize,
+    note: bool,
+) -> String {
+    let table = |content: &str| {
+        format!(
+            "<table:table><table:table-column/><table:table-row><table:table-cell>{content}</table:table-cell></table:table-row></table:table>"
+        )
+    };
+    let mut nested = inner.to_owned();
+    for _ in 1..depth {
+        nested = table(&nested);
+    }
+    let outer = table(&format!("{before}{nested}{after}"));
+    let body = if note {
+        format!(
+            r#"<text:p>Host<text:note text:id="n" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:p>Lead</text:p>{outer}</text:note-body></text:note></text:p>"#
+        )
+    } else {
+        outer
+    };
+    odt_table_markdown(&body)
+}
+
+#[cfg(feature = "odt")]
+fn odt_table_markdown(body: &str) -> String {
+    let xml = format!(
+        r#"<office:document xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><text:list-style style:name="L"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles>
+        <office:body><office:text>{body}</office:text></office:body></office:document>"#
+    );
+    let flat = litchi_odt::flat::Document::from_bytes(xml.as_bytes()).unwrap();
+    let packed = flat.to_package().unwrap().to_bytes().unwrap();
+    let md = crate::open_bytes(xml.into_bytes())
+        .unwrap()
+        .to_markdown()
+        .unwrap();
+    assert_eq!(
+        md,
+        crate::open_bytes(packed).unwrap().to_markdown().unwrap()
+    );
+    md
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_row_wrappers_keep_list_headers_notes_and_continuations() {
+    let note = r#"<text:note text:id="n" text:note-class="endnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Head</text:p><text:list text:style-name="L"><text:list-item><text:p>Alpha</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list></text:note-body></text:note>"#;
+    let first = format!(
+        r#"<table:table-row><table:table-cell><text:list text:style-name="L" xml:id="start"><text:list-header><text:p>Left{note}Right</text:p></text:list-header><text:list-item text:start-value="5"><text:p>First</text:p></text:list-item><text:list-item><text:p>Next</text:p></text:list-item></text:list></table:table-cell></table:table-row>"#
+    );
+    let last = r#"<table:table-row><table:table-cell><text:list text:style-name="L" text:continue-list="start"><text:list-item><text:p>After</text:p></text:list-item><text:list-item><text:p>Last</text:p></text:list-item></text:list></table:table-cell></table:table-row>"#;
+    let table =
+        |rows: &str| format!("<table:table><table:table-column/>{rows}{last}</table:table>");
+    let direct = odt_table_markdown(&table(&first));
+    assert_eq!(
+        direct,
+        "| LeftRight<br>Head<br>1\\. Alpha<br>2\\. Beta<br>5\\. First<br>6\\. Next |\n|----------|\n| 7\\. After<br>8\\. Last |\n\n\n"
+    );
+    for wrapper in ["table-header-rows", "table-rows", "table-row-group"] {
+        let rows = format!(
+            r#"<t:{wrapper} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0">{first}</t:{wrapper}>"#
+        );
+        assert_eq!(odt_table_markdown(&table(&rows)), direct);
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_header_and_direct_rows_keep_text_after_inline_runs_in_order() {
+    for suffix in ["Right", "<![CDATA[Right]]>", "&#82;ight"] {
+        let row = format!(
+            "<table:table-row><table:table-cell><text:p><text:span>Text</text:span>{suffix}</text:p></table:table-cell></table:table-row>"
+        );
+        for rows in [
+            row.clone(),
+            format!("<table:table-header-rows>{row}</table:table-header-rows>"),
+        ] {
+            let table = format!("<table:table><table:table-column/>{rows}</table:table>");
+            assert_eq!(
+                odt_table_markdown(&table),
+                "| TextRight |\n|----------|\n\n\n"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_grouped_rows_keep_nested_tables_in_their_own_cells() {
+    let data = r#"<table:table><table:table-column/><table:table-column/>
+        <table:table-header-rows><table:table-row>
+        <table:table-cell><text:p>First</text:p></table:table-cell>
+        <table:table-cell><text:p>Second</text:p></table:table-cell>
+        </table:table-row></table:table-header-rows>
+        <table:table-row-group><table:table-row-group><table:table-rows>
+        <table:table-row><table:table-cell><text:p>A<text:span>lph</text:span>a</text:p>
+        <table:table><table:table-column/><table:table-header-rows>
+        <table:table-row><table:table-cell><text:p>Inner</text:p></table:table-cell></table:table-row>
+        </table:table-header-rows></table:table><text:p>Tail</text:p></table:table-cell>
+        <table:table-cell><text:p><text:span>Text</text:span>Right</text:p></table:table-cell>
+        </table:table-row></table:table-rows></table:table-row-group></table:table-row-group>
+        <table:table-row><table:table-cell><text:p>Last</text:p></table:table-cell>
+        <table:table-cell><text:p>End</text:p></table:table-cell></table:table-row>
+        </table:table>"#;
+    assert_eq!(
+        odt_table_markdown(data),
+        "| First | Second |\n|----------|----------|\n| Alpha<br>Inner<br>Tail | TextRight |\n| Last | End |\n\n\n"
+    );
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cell_keeps_inline_runs_and_controls_on_both_sides() {
+    let before = r#"<text:p>A<text:span>lph</text:span>a<text:s text:c="2"/>A&amp;B<text:line-break/>C<text:tab/>D</text:p>"#;
+    let after = r#"<text:p><text:span>Start</text:span>End<text:s/>X<text:line-break/>Y</text:p>"#;
+    for depth in [2, 3] {
+        for note in [false, true] {
+            let md = nested_cell_markdown("<text:p>Inner</text:p>", before, after, depth, note);
+            assert!(
+                md.contains("| Alpha  A") && md.contains("B<br>C\tD<br>Inner<br>StartEnd X<br>Y |"),
+                "{md}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cell_separates_explicit_breaks_from_paragraph_boundaries() {
+    for depth in [2, 3] {
+        for note in [false, true] {
+            let early = "<text:p><text:line-break/>Beta</text:p>";
+            for (before, expected) in [
+                ("", "| <br>Beta<br>Last |"),
+                ("<text:p>First</text:p>", "| First<br><br>Beta<br>Last |"),
+            ] {
+                let md = nested_cell_markdown(early, before, "<text:p>Last</text:p>", depth, note);
+                assert!(md.contains(expected), "{md}");
+                let empty = nested_cell_markdown(
+                    "<text:p/><text:p>Beta</text:p>",
+                    before,
+                    "<text:p>Last</text:p>",
+                    depth,
+                    note,
+                );
+                assert_eq!(md, empty);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cells_show_frame_paragraphs_without_drawing_metadata() {
+    let caption = r#"<d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+        <svg:title>Title</svg:title><d:text-box><text:p>Caption</text:p></d:text-box>
+        <svg:desc>Metadata</svg:desc></d:frame>"#;
+    for depth in [2, 3] {
+        let bare = format!("<text:p>\n  {caption}\n</text:p>");
+        let md = nested_cell_markdown(&bare, "", "", depth, false);
+        assert!(md.contains("| Caption |"), "{md}");
+        let inner = format!("<text:p>Figure{caption}Tail</text:p>");
+        let nested = caption.replace("<text:p>Caption</text:p>", &inner);
+        let host = format!("<text:p>West{nested}East</text:p>");
+        let md = nested_cell_markdown(&host, "", "", depth, false);
+        assert!(md.contains("| WestEast<br>FigureTail<br>Caption |"), "{md}");
+        assert!(!md.contains("Metadata") && !md.contains("Title"));
+        let list = caption.replace("<text:p>Caption</text:p>",r#"<text:list text:style-name="L"><text:list-item><text:p>First</text:p></text:list-item><text:list-item><text:p>Second</text:p></text:list-item></text:list>"#);
+        let p = format!("<text:p>{list}</text:p>");
+        let md = nested_cell_markdown(&p, &p, &p, depth, false);
+        let pair = r#"1\. First<br>2\. Second"#;
+        assert!(
+            md.contains(&format!("| {pair}<br>{pair}<br>{pair} |")),
+            "{md}"
+        );
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_frame_anchors_keep_explicit_spacing_and_ignore_indentation() {
+    let frame = r#"<d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><d:text-box><text:p>Caption</text:p></d:text-box></d:frame>"#;
+    for (anchor, expected) in [
+        ("<text:tab/>", "&#9;"),
+        (r#"<text:s text:c="4"/>"#, "&#32;   "),
+        ("&#160;", "&#160;"),
+    ] {
+        let cell = format!("<text:p>{anchor}{frame}</text:p>");
+        let md = nested_cell_markdown(&cell, "", "", 2, false);
+        assert!(
+            md.starts_with(&format!("| {expected}<br>Caption |")),
+            "{md:?}"
+        );
+    }
+    let saved = format!("<text:p>{frame}<text:s/></text:p>");
+    let md = nested_cell_markdown(&saved, "", "", 2, false);
+    assert!(md.starts_with("| &#32;<br>Caption |"), "{md:?}");
+    for depth in 1..=3 {
+        for (anchor, visible) in [
+            ("  ", ""),
+            ("\n  \t", ""),
+            ("<text:tab/>", "\t<br>"),
+            (r#"<text:s text:c="4"/>"#, "    <br>"),
+            ("&#160;", "\u{a0}<br>"),
+            ("\u{a0}", "\u{a0}<br>"),
+            ("<text:line-break/>", "<br><br>"),
+        ] {
+            let cell = format!(
+                "<text:p>Start</text:p><text:p>{anchor}{frame}</text:p><text:p>Stop</text:p>"
+            );
+            let md = nested_cell_markdown(&cell, "", "", depth, false);
+            assert!(
+                md.contains(&format!("| Start<br>{visible}Caption<br>Stop |")),
+                "{md:?}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn nested_odt_cells_resume_endnote_hosts_before_the_note_body() {
+    let note = r#"<text:note text:id="one" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:p>Lead</text:p><text:list text:style-name="L"><text:list-item><text:p>Alpha</text:p></text:list-item><text:list-item><text:p>Beta</text:p></text:list-item></text:list></text:note-body></text:note>"#;
+    let p = format!("<text:p>Left<text:span>In{note}side</text:span>Right</text:p>");
+    let projected = r#"LeftInsideRight<br>Lead<br>1\. Alpha<br>2\. Beta"#;
+    let center = "<text:p>Center</text:p>";
+    for depth in [2, 3] {
+        for (inner, before, after, expected) in [
+            (p.as_str(), "", "", projected.to_owned()),
+            (center, p.as_str(), "", format!("{projected}<br>Center")),
+            (center, "", p.as_str(), format!("Center<br>{projected}")),
+        ] {
+            let md = nested_cell_markdown(inner, before, after, depth, false);
+            assert!(md.contains(&format!("| {expected} |")), "{md}");
+        }
+    }
+    let other = note.replace("one", "two").replace("Alpha", "Gamma");
+    let host = format!("<text:p>A{note}B{other}C</text:p>");
+    let md = nested_cell_markdown(&host, "", "", 2, false);
+    assert!(
+        md.contains(r#"| ABC<br>Lead<br>1\. Alpha<br>2\. Beta<br>Lead<br>1\. Gamma<br>2\. Beta |"#),
+        "{md}"
+    );
+}
+#[cfg(feature = "odt")]
+fn odt_rows(rows: &str) -> String {
+    odt_table_markdown(&format!(
+        r#"<table:table><table:table-column table:number-columns-repeated="3"/>{rows}</table:table>"#
+    ))
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_repeated_headers_preserve_body_columns() {
+    let row = r#"<table:table-row table:number-rows-repeated="2"><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell><table:table-cell><text:p>C</text:p></table:table-cell></table:table-row>"#;
+    for (value, label) in [("<text:span>North</text:span>", "North"), ("", "")] {
+        let header = format!(
+            r#"<table:table-row><table:table-cell table:number-columns-repeated="2"><text:p>{value}</text:p></table:table-cell><table:table-cell><text:p>Third</text:p></table:table-cell></table:table-row>"#
+        );
+        for wrapper in ["table-header-rows", "table-rows", "table-row-group"] {
+            let md = odt_rows(&format!("<table:{wrapper}>{header}</table:{wrapper}>{row}"));
+            assert_eq!(
+                md,
+                format!(
+                    "| {label} | {label} | Third |\n|----------|----------|----------|\n| A | B | C |\n| A | B | C |\n\n\n"
+                )
+            );
+        }
+    }
+    let short = "<table:table-row><table:table-cell><text:p>First</text:p></table:table-cell></table:table-row>";
+    let md = odt_rows(&format!("{short}{row}"));
+    assert!(md.starts_with("| First |  |  |\n|----------|----------|----------|"));
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_table_repeat_products_cannot_amplify_unboundedly() {
+    for count in ["1000000", "18446744073709551615", "0", "invalid"] {
+        let md = odt_rows(&format!(
+            r#"<table:table-row table:number-rows-repeated="{count}"><table:table-cell table:number-columns-repeated="{count}"><text:p>Single</text:p></table:table-cell></table:table-row>"#
+        ));
+        assert_eq!(md, "| Single |\n|----------|\n\n\n");
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_vertical_and_rectangular_merges_keep_covered_positions() {
+    for (first, covered, span) in [
+        (
+            r#"<table:table-cell table:number-rows-spanned="2"><text:p>N</text:p></table:table-cell><table:table-cell><text:p>Two</text:p></table:table-cell>"#,
+            "<table:covered-table-cell/><table:table-cell><text:p>Next</text:p></table:table-cell>",
+            r#"<th rowspan="2">N</th><th>Two</th>"#,
+        ),
+        (
+            r#"<table:table-cell table:number-rows-spanned="2" table:number-columns-spanned="2"><text:p>N</text:p></table:table-cell><table:covered-table-cell/>"#,
+            r#"<table:covered-table-cell table:number-columns-repeated="2"/>"#,
+            r#"<th colspan="2" rowspan="2">N</th>"#,
+        ),
+    ] {
+        let md = odt_rows(&format!(
+            "<table:table-header-rows><table:table-row>{first}<table:table-cell><text:p>Third</text:p></table:table-cell></table:table-row></table:table-header-rows><table:table-row>{covered}<table:table-cell><text:p>Tail</text:p></table:table-cell></table:table-row>"
+        ));
+        let next = if covered.contains("Next") {
+            "<td>Next</td>"
+        } else {
+            ""
+        };
+        assert_eq!(
+            md,
+            format!("<table><tr>{span}<th>Third</th></tr><tr>{next}<td>Tail</td></tr></table>\n\n")
+        );
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_direct_cells_keep_word_and_paragraph_separators() {
+    for (separator, expected) in [
+        (" ", " "),
+        ("<text:s/>", " "),
+        ("<text:tab/>", "\t"),
+        ("<text:line-break/>", "<br>"),
+        ("</text:p><text:p>", "<br>"),
+        ("<![CDATA[ ]]>", " "),
+        ("<text:span> </text:span>", " "),
+    ] {
+        let xml = format!(
+            "<text:p><text:span>New</text:span>{separator}<text:span>York</text:span></text:p>"
+        );
+        let md = nested_cell_markdown(&xml, "", "", 1, false);
+        assert_eq!(md, format!("| New{expected}York |\n|----------|\n\n\n"));
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_cell_text_protects_both_edges_from_gfm_trimming() {
+    for depth in 1..=3 {
+        for (control, expected) in [
+            (r#"<text:s text:c="2"/>"#, "&#32; First Last &#32;"),
+            ("<text:tab/>", "&#9;First Last&#9;"),
+            ("&#160;", "&#160;First Last&#160;"),
+            ("&#x202f;", "&#8239;First Last&#8239;"),
+        ] {
+            let xml = format!("<text:p>{control}First Last{control}</text:p>");
+            let md = nested_cell_markdown(&xml, "", "", depth, false);
+            assert!(md.starts_with(&format!("| {expected} |")), "{md:?}");
+        }
+    }
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn repeated_nested_cells_stay_between_the_host_paragraphs() {
+    let inner = r#"<table:table><table:table-column table:number-columns-repeated="3"/><table:table-rows>
+        <table:table-row table:number-rows-repeated="2">
+        <table:table-cell table:number-columns-repeated="2"><text:p>A<text:s/>B</text:p></table:table-cell>
+        <table:table-cell><text:p>Tail</text:p></table:table-cell>
+        </table:table-row></table:table-rows></table:table>"#;
+    let md = nested_cell_markdown(
+        inner,
+        "<text:p>Before</text:p>",
+        "<text:p>After</text:p>",
+        1,
+        false,
+    );
+    assert_eq!(
+        md,
+        "| Before<br>A B<br>A B<br>Tail<br>A B<br>A B<br>Tail<br>After |\n|----------|\n\n\n"
+    );
+}
