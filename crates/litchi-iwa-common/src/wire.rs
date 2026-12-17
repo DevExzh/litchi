@@ -1502,7 +1502,32 @@ where
     Ok(())
 }
 
+// Keep the common one-byte key and length cases local to the scanner.
+// The general decoder handles longer encodings and all framing errors.
+#[inline]
 fn parse_wire_field(data: &[u8], start: usize) -> Result<WireField> {
+    if let [key @ 8..=127, value @ 0..=127, ref tail @ ..] = data[start..] {
+        let number = u32::from(key >> 3);
+        let wire_type = key & 7;
+        let key_end = start + 1;
+        let (payload_start, end) = match wire_type {
+            0 => (key_end, start + 2),
+            2 if usize::from(value) <= tail.len() => (start + 2, start + 2 + usize::from(value)),
+            _ => return parse_general_wire_field(data, start),
+        };
+        return Ok(WireField {
+            number,
+            wire_type,
+            start,
+            key_end,
+            payload_start,
+            end,
+        });
+    }
+    parse_general_wire_field(data, start)
+}
+
+fn parse_general_wire_field(data: &[u8], start: usize) -> Result<WireField> {
     let (key, key_length) = crate::varint::decode_varint_from_bytes(&data[start..])
         .map_err(|error| Error::InvalidFormat(format!("invalid protobuf key: {error}")))?;
     let key_end = start
@@ -1615,6 +1640,7 @@ where
     Ok(items)
 }
 
+#[inline]
 fn span_from_field(field: WireField) -> Result<WireSpan> {
     Ok(WireSpan {
         number: field.number,
@@ -5187,6 +5213,32 @@ mod tests {
                 limit,
             }) if observed == aggregate && limit == aggregate - 1
         ));
+    }
+
+    #[test]
+    fn short_field_framing_matches_the_general_decoder() {
+        for key in 0..=255 {
+            for value in [0, 1, 2, 3, 127, 128, 255] {
+                let bytes = [0, key, value, 0, 1];
+                let fields = |r: Result<WireField>| {
+                    r.map(|f| {
+                        (
+                            f.number,
+                            f.wire_type,
+                            f.start,
+                            f.key_end,
+                            f.payload_start,
+                            f.end,
+                        )
+                    })
+                    .map_err(|e| e.to_string())
+                };
+                assert_eq!(
+                    fields(parse_wire_field(&bytes, 1)),
+                    fields(parse_general_wire_field(&bytes, 1))
+                );
+            }
+        }
     }
 
     #[test]
