@@ -36,14 +36,14 @@ docx	doc	word-tracked-moves	16896	4477b75bf80fcccf
 docx	doc	word-vector-diagram	29184	ec2f0700cd9e7352
 docx	doc	word-visual-objects	177664	9a755a9ec99ccd56
 ppt	pptx	powerpoint-encrypted	error	cannot read the Ppt source
-ppt	pptx	powerpoint-fonts-math-handout	42779	9d9ebc8944134dbc
-ppt	pptx	powerpoint-master-motion	1142380	ebecff52251e0c19
-ppt	pptx	powerpoint-media-objects	51557	82d6fae5e20dbaaa
-ppt	pptx	powerpoint-modern-media	239060	cdc3458e18cff2cf
-ppt	pptx	powerpoint-navigation-review	25240	46a68e5b28db8493
-ppt	pptx	powerpoint-passive-macro	13560	62107850accdfe35
-ppt	pptx	powerpoint-text-table	20967	7e5b5f510fbe9360
-ppt	pptx	powerpoint-visual-objects	172960	ef8a6b23f22fe2dd
+ppt	pptx	powerpoint-fonts-math-handout	42784	25d2a5bb981a79f3
+ppt	pptx	powerpoint-master-motion	1142471	dd11c08f3e07dfb6
+ppt	pptx	powerpoint-media-objects	51560	cf7eee150a1d0cc7
+ppt	pptx	powerpoint-modern-media	239064	2a2a464004133b1f
+ppt	pptx	powerpoint-navigation-review	25244	5780a9c657ba5530
+ppt	pptx	powerpoint-passive-macro	13563	b58b31d177f8db71
+ppt	pptx	powerpoint-text-table	20970	ac901b84cc3b2447
+ppt	pptx	powerpoint-visual-objects	172964	20faf115730188ad
 pptx	ppt	powerpoint-encrypted	error	the source is encrypted and requires a password or decryption support
 pptx	ppt	powerpoint-fonts-math-handout	117760	adc2ff731a9d7700
 pptx	ppt	powerpoint-ink-replay	12288	a0f235fed7cb5c61
@@ -61,7 +61,7 @@ xls	xlsb	excel-date1904-breaks	6352	ea2c58cb432c0a64
 xls	xlsb	excel-encrypted	error	cannot read the Xls source
 xls	xlsb	excel-form-controls	5785	66a8bb0f0cc7a2da
 xls	xlsb	excel-formula-owners	7844	82ecb76053db7687
-xls	xlsb	excel-interaction-print	7850	6c098655afd3678d
+xls	xlsb	excel-interaction-print	7851	d68838f669ddc8a1
 xls	xlsb	excel-legacy-sheets	6333	260690d8ec28157e
 xls	xlsb	excel-links-objects	40813	22487a35ea8078da
 xls	xlsb	excel-metadata	10566	7a2161764559e25d
@@ -77,7 +77,7 @@ xls	xlsx	excel-date1904-breaks	5700	c45540d3c84196ce
 xls	xlsx	excel-encrypted	error	cannot read the Xls source
 xls	xlsx	excel-form-controls	5049	1126c3ba67736bbb
 xls	xlsx	excel-formula-owners	6836	cdbc768a97bbcc2c
-xls	xlsx	excel-interaction-print	7848	24441c7a33ed2766
+xls	xlsx	excel-interaction-print	7862	02c3c5dd8f332be9
 xls	xlsx	excel-legacy-sheets	5268	5c4fefba1c9182e3
 xls	xlsx	excel-links-objects	41432	5a5dea34a0411c53
 xls	xlsx	excel-metadata	9159	9e41188fd37a24d5

@@ -1775,3 +1775,72 @@ fn fine_gray_fill_keeps_its_density() {
                 && xf.fill().pattern() == litchi_xls::FillPattern::Gray0625)
     );
 }
+
+#[test]
+fn alternate_footers_and_printer_options_are_not_silently_discarded() {
+    use litchi_convert::{Error, Location, OnLoss};
+    use litchi_xls::writer::{Builder, PageSetupOptions};
+    let mut book = Builder::new();
+    let sheet = book.add_worksheet("Print").unwrap();
+    book.write_string(sheet, 0, 0, "Content").unwrap();
+    let mut extra = litchi_xls::HeaderFooter::default();
+    extra.set_even(String::new(), "&CEven".to_owned()).unwrap();
+    extra
+        .set_first(String::new(), "&CFirst".to_owned())
+        .unwrap();
+    book.set_page_setup(
+        sheet,
+        PageSetupOptions {
+            footer: "&COdd".to_owned(),
+            header_footer: Some(extra),
+            black_and_white: true,
+            draft_quality: true,
+            errors: litchi_xls::PrintErrors::Dashes,
+            horizontal_resolution_dpi: 300,
+            vertical_resolution_dpi: 600,
+            copies: 3,
+            ..PageSetupOptions::default()
+        },
+    )
+    .unwrap();
+    let input = book.build().unwrap().to_bytes().unwrap();
+    let converted = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let pkg = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    let sheet = pkg.workbook_ref().sheet(0usize).unwrap().unwrap();
+    assert_eq!(
+        sheet.print_settings().unwrap().footer.as_deref(),
+        Some("&COdd")
+    );
+    for (category, fields) in [
+        (
+            Category::HeadersFooters,
+            &["HeaderFooter.evenFooter", "HeaderFooter.firstFooter"][..],
+        ),
+        (
+            Category::PrintSettings,
+            &[
+                "Setup.blackAndWhite",
+                "Setup.draft",
+                "Setup.errors",
+                "Setup.horizontalDpi",
+                "Setup.verticalDpi",
+                "Setup.copies",
+            ][..],
+        ),
+    ] {
+        for &field in fields {
+            assert!(
+                converted
+                    .report
+                    .findings_in(category)
+                    .any(|f| f.location == Location::Sheet { sheet: 0 }
+                        && matches!(&f.reason, Reason::UnmappedSourceItem {name} if name == field)),
+                "{field}"
+            );
+        }
+    }
+    assert!(
+        matches!(convert(&input, FileFormat::Xlsx, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused{finding}) if finding.category == Category::HeadersFooters)
+    );
+}
