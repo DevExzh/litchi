@@ -53,6 +53,8 @@ pub struct XmlSplicePublication {
     /// overlaps none of them, so ascending edits are checked in O(1).
     max_end: usize,
     source: XmlSourcePart,
+    /// Expansions retain producer attributes and can inherit namespace bindings.
+    has_expansions: bool,
     source_candidate: Option<Vec<u8>>,
 }
 
@@ -327,6 +329,7 @@ impl XmlSplicePublication {
             edits: Vec::new(),
             max_end: 0,
             source,
+            has_expansions: false,
             source_candidate: None,
         }
     }
@@ -371,6 +374,7 @@ impl XmlSplicePublication {
             edits: Vec::new(),
             max_end: 0,
             source,
+            has_expansions: false,
             source_candidate: Some(candidate),
         })
     }
@@ -396,34 +400,38 @@ impl XmlSplicePublication {
             return invalid("source XML candidate exceeds the size limit");
         }
         let original_range = validate_opening_proof(&source, &proof)?;
-        let original = read_opening_token(
-            source
-                .bytes
-                .get(original_range.clone())
-                .ok_or_else(|| invalid_error("invalid XML source opening proof range"))?,
-            source.path(),
-        )?;
-        if !original.empty {
-            return invalid("XML source expansion proof must cover an empty element");
-        }
         let candidate_range = candidate_replacement_range(&source, &original_range, &candidate)?;
-        let expansion = read_empty_expansion(
+        validate_empty_expansion(
+            &proof.expected,
             candidate
                 .get(candidate_range.clone())
                 .ok_or_else(|| invalid_error("invalid XML source expansion range"))?,
             source.path(),
         )?;
-        if expansion.name != original.name || expansion.opening != original.content {
-            return invalid("XML source expansion changed the root QName or attributes");
-        }
         validate_candidate_outside_opening(&source, original_range, candidate_range, &candidate)?;
         verify_source_document(&candidate, source.path())?;
         Ok(Self {
             edits: Vec::new(),
             max_end: 0,
             source,
+            has_expansions: false,
             source_candidate: Some(candidate),
         })
+    }
+
+    /// Expand one self-closing source element alongside other disjoint edits.
+    /// The replacement must retain the exact opening name and attributes.
+    /// Publication validates the assembled document with its inherited bindings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid expansion, a stale or foreign source
+    /// range, or an overlap with an earlier edit.
+    pub fn expand_empty(&mut self, proof: XmlSourceRange, bytes: Vec<u8>) -> Result<()> {
+        validate_empty_expansion(&proof.expected, &bytes, self.source.path())?;
+        self.replace(proof, AuthoredXmlFragment { bytes })?;
+        self.has_expansions = true;
+        Ok(())
     }
 
     /// Stage one checked replacement.
@@ -517,7 +525,11 @@ impl XmlSplicePublication {
             cursor = edit.range.end;
         }
         output.extend_from_slice(&self.source.bytes[cursor..]);
-        verify_well_formed(&output, &self.source.path)?;
+        if self.has_expansions {
+            verify_source_document(&output, self.source.path())?;
+        } else {
+            verify_well_formed(&output, self.source.path())?;
+        }
         Ok((self.source.path, output, self.source.media_type))
     }
 }
@@ -744,6 +756,18 @@ fn copy_opening_content(element: &quick_xml::events::BytesStart<'_>) -> Result<V
 struct EmptyExpansion {
     name: Vec<u8>,
     opening: Vec<u8>,
+}
+
+fn validate_empty_expansion(original: &[u8], expanded: &[u8], path: &str) -> Result<()> {
+    let original = read_opening_token(original, path)?;
+    if !original.empty {
+        return invalid("XML source expansion proof must cover an empty element");
+    }
+    let expansion = read_empty_expansion(expanded, path)?;
+    if expansion.name != original.name || expansion.opening != original.content {
+        return invalid("XML source expansion changed the root QName or attributes");
+    }
+    Ok(())
 }
 
 fn read_empty_expansion(bytes: &[u8], path: &str) -> Result<EmptyExpansion> {

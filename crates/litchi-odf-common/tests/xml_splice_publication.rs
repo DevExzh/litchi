@@ -627,3 +627,51 @@ fn source_candidate_rejects_empty_element_at_the_depth_boundary() {
         "empty element at the depth boundary was accepted"
     );
 }
+
+#[test]
+fn empty_expansions_share_one_publication_and_keep_source_attributes() {
+    let content = r#"<doc xmlns:q="urn:test"><q:a id='x'  /><q:b/></doc>"#;
+    let source =
+        OwnedPackage::from_bytes(raw_package_with_content("expansions", content.as_bytes()))
+            .unwrap();
+    let part = XmlSourcePart::load(&source, "content.xml").unwrap();
+    let proof = |token: &str| {
+        let start = content.find(token).unwrap();
+        part.checked_range(start..start + token.len(), token.as_bytes())
+            .unwrap()
+    };
+    let mut publication = XmlSplicePublication::new(part.clone());
+    let first = "<q:a id='x'  />";
+    for invalid in [
+        "<q:a>one</q:a>",
+        "<q:b id='x'  >one</q:b>",
+        "<q:a id='x'  >one</q:a><q:b/>",
+    ] {
+        assert!(
+            publication
+                .expand_empty(proof(first), invalid.as_bytes().to_vec())
+                .is_err()
+        );
+    }
+    publication
+        .expand_empty(proof(first), b"<q:a id='x'  >one</q:a>".to_vec())
+        .unwrap();
+    publication
+        .expand_empty(proof("<q:b/>"), b"<q:b><q:c/></q:b>".to_vec())
+        .unwrap();
+    let output =
+        rebuild_package_with_xml_splices(&source, vec![publication], 2 * 1024 * 1024).unwrap();
+    assert_eq!(
+        OwnedPackage::from_bytes(output)
+            .unwrap()
+            .get_file("content.xml")
+            .unwrap(),
+        br#"<doc xmlns:q="urn:test"><q:a id='x'  >one</q:a><q:b><q:c/></q:b></doc>"#
+    );
+
+    let mut invalid = XmlSplicePublication::new(part.clone());
+    invalid
+        .expand_empty(proof("<q:b/>"), b"<q:b><other:c/></q:b>".to_vec())
+        .unwrap();
+    assert!(rebuild_package_with_xml_splices(&source, vec![invalid], 2 * 1024 * 1024).is_err());
+}
